@@ -1027,6 +1027,40 @@ function Get-WabiKeyPlan {
   }
 }
 
+# What to do with the site address when nobody answered the question about a
+# domain: a value that is there stays. What a run without a domain writes itself
+# (localhost, and this PC's address as the relay's name) is no such value, unless
+# a real address stands beside it.
+#   Kept     the names that stay as they are; the others follow this run
+#   HasSite  FRONTEND_URL or PUBLIC_URL holds an address of the operator's
+#   Url      that address, or "" when this script cannot be sure of it
+#   Domain   the domain in it, or ""
+function Get-WabiKeptSite {
+  param([object[]]$Entries)
+  $localhost = '^http://localhost(?::[0-9]+)?'
+  $own = @{
+    FRONTEND_URL = "$localhost\z"
+    PUBLIC_URL = "$localhost\z"
+    ALLOWED_ORIGINS = "$localhost,https://tauri\.localhost,tauri://localhost\z"
+    TURN_REALM = '^(?:[0-9.]+|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*)(?:/|\z)'
+  }
+  $filled = @(@('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_REALM') | ForEach-Object { Get-WabiEnvKeyLines $Entries $_ } |
+    Where-Object { -not ($_.Sure -and [string]::IsNullOrWhiteSpace($_.Value)) })
+  $given = @($filled | Where-Object { -not ($_.Sure -and $_.Value -cmatch $own[$_.Name]) })
+  $sites = @($given | Where-Object { $_.Name -cmatch '_URL\z' })
+  $url = [string](@($sites | Where-Object { $_.Sure } | ForEach-Object { $_.Value }) | Select-Object -First 1)
+  $domain = ""
+  $match = [regex]::Match($url, '^https://([^/:]+)/?\z')
+  if ($match.Success) { $domain = [string](Normalize-DomainValue -Value $match.Groups[1].Value) }
+  $kept = if ($sites.Count -gt 0) { $filled } else { $given }
+  return [pscustomobject]@{
+    Kept = @($kept | ForEach-Object { $_.Name }); HasSite = $sites.Count -gt 0; Url = $url; Domain = $domain
+  }
+}
+
+# A blank $ResolvedPublicIp, and $DomainAnswered $false, mean that nobody answered
+# that question: what .env has then stays. Only where it has nothing does this PC
+# count as 127.0.0.1, or as one without a domain.
 function Write-WabiEnvFiles {
   param(
     [string]$Root,
@@ -1034,7 +1068,8 @@ function Write-WabiEnvFiles {
     [string]$ResolvedPublicIp,
     [bool]$EnableTurn,
     [string]$ResolvedGiphyApiKey,
-    [bool]$Podman = $false
+    [bool]$Podman = $false,
+    [bool]$DomainAnswered = $true
   )
 
   # A full path, so [System.IO.File] calls do not resolve against the process's
@@ -1097,12 +1132,27 @@ function Write-WabiEnvFiles {
   $jwtSecret = $keyPlan.JwtSecret
   $turnSecret = $keyPlan.TurnSecret
 
+  $externalIpLines = Get-WabiEnvKeyLines $envEntries 'TURN_EXTERNAL_IP'
+  $ipAnswered = -not [string]::IsNullOrWhiteSpace($ResolvedPublicIp)
+  $ipKept = (-not $ipAnswered) -and
+    -not ($externalIpLines.Sure -and [string]::IsNullOrWhiteSpace($externalIpLines.Value))
+  $ipUnknown = $ipKept -and -not $externalIpLines.Sure
+  if ($ipKept -and -not $ipUnknown) { $ResolvedPublicIp = $externalIpLines.Value }
+
+  $noDomainUrl = "http://localhost:3000"
+  $site = $null
+  if (-not $DomainAnswered) {
+    $site = Get-WabiKeptSite $envEntries
+    $ResolvedDomain = $site.Domain
+  }
+  $siteKept = $null -ne $site -and $site.HasSite
+
   $hasDomain = -not [string]::IsNullOrWhiteSpace($ResolvedDomain)
   if ($hasDomain) {
     $baseUrl = "https://$ResolvedDomain"
     $turnRealm = $ResolvedDomain
   } else {
-    $baseUrl = "http://localhost:3000"
+    $baseUrl = if ($siteKept -and $site.Url) { $site.Url } else { $noDomainUrl }
     $turnRealm = if ([string]::IsNullOrWhiteSpace($ResolvedPublicIp)) { "127.0.0.1" } else { $ResolvedPublicIp }
   }
 
@@ -1171,12 +1221,16 @@ function Write-WabiEnvFiles {
   # certainty. On such a line it never switches the relay on or off and changes
   # no relay line: it names the line and leaves the decision to the server.
   $relayUnsure = @()
-  $externalIpLines = Get-WabiEnvKeyLines $envEntries 'TURN_EXTERNAL_IP'
   foreach ($lines in @($enabledLines, $uriLines, $secretLines, $keyPlan.TurnKeyLines)) {
     if (-not $lines.Sure) { $relayUnsure += $lines }
   }
   # Any other TURN_EXTERNAL_IP line is replaced by this run's plain address.
-  if ($externalIpLines.OtherForm -or $externalIpLines.ManyLines) { $relayUnsure += $externalIpLines }
+  if ($ipUnknown -or $externalIpLines.OtherForm -or $externalIpLines.ManyLines) { $relayUnsure += $externalIpLines }
+
+  # Nobody gave an address and .env has none this script would use: a relay that
+  # is on, with an address of its own, stays on.
+  $relayLeft = (-not $ipAnswered) -and (-not $relayUsable) -and $hasEnabled -and ($enabledText -in @('true', '1')) -and
+    -not [string]::IsNullOrWhiteSpace($uriText)
 
   # Values the server refuses to start with stop the script before anything is written.
   if ($hasEnabled -and $enabledLines.Sure -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
@@ -1193,7 +1247,7 @@ function Write-WabiEnvFiles {
   if ($hasSecret -or $secretLines.OtherForm) { $relayKept += 'WABI_TURN_SECRET' }
   $relayReason = ""
 
-  if ((-not $enabledLines.Sure) -or ($EnableTurn -and (-not $enabledByHand) -and $relayUnsure.Count -gt 0)) {
+  if ((-not $enabledLines.Sure) -or ($EnableTurn -and (-not $enabledByHand) -and ($relayLeft -or $relayUnsure.Count -gt 0))) {
     # Change no relay line. A relay this script switched on earlier stays on, and
     # one that is off stays off. Not for -DisableTurn with a switch it can read:
     # that is the operator's own answer, and switching off needs no other line.
@@ -1386,6 +1440,13 @@ gateway.$ResolvedDomain {
   # template is added only when missing; every other line stays as written.
   $envAnswerNames = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM',
     'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER')
+  # No answer to a question: its values are added only when missing, like a default.
+  $unanswered = @()
+  if ($null -ne $site) { $unanswered += $site.Kept }
+  if ($ipKept) { $unanswered += 'TURN_EXTERNAL_IP' }
+  if (-not $ipAnswered) { $unanswered += 'VITE_TURN_SERVER' }
+  if ($ipUnknown -and -not $hasDomain) { $unanswered += 'TURN_REALM' }
+  $envAnswerNames = @($envAnswerNames | Where-Object { $unanswered -cnotcontains $_ })
   # Never added as a default: a sign-in or relay key is written only when
   # Get-WabiKeyPlan made a new one ($keyPlan.Answers), and is left alone otherwise.
   $neverDefault = @('JWT_SECRET', 'WABI_JWT_KEY', 'TURN_HMAC_KEY')
@@ -1411,7 +1472,8 @@ gateway.$ResolvedDomain {
   }
 
   # frontend/.env: an empty Giphy answer keeps the key already there.
-  $frontendAnswerNames = @('VITE_TURN_SERVER')
+  $frontendAnswerNames = @()
+  if ($ipAnswered) { $frontendAnswerNames += 'VITE_TURN_SERVER' }
   if (-not [string]::IsNullOrEmpty($ResolvedGiphyApiKey)) { $frontendAnswerNames += 'VITE_GIPHY_API_KEY' }
   $frontendLayout = @(ConvertFrom-WabiEnvTemplate $frontendEnvContent)
   $frontendAnswers = [ordered]@{}
@@ -1429,6 +1491,8 @@ gateway.$ResolvedDomain {
   $frontendPlan = Get-WabiEnvKeysPlan -Path $frontendEnvPath -Label "frontend/.env" -Layout $frontendLayout `
     -Answers $frontendAnswers -Defaults $frontendDefaults
   $caddyPlan = Get-WabiWholeFilePlan -Path $caddyPath -Label "Caddyfile" -Text $caddyContent
+  $caddyKept = $null -ne $site -and $caddyPlan.Exists -and $caddyPlan.Differs
+  if ($caddyKept) { $caddyPlan.Differs = $false }
 
   Save-WabiPlannedFiles -Plans @($frontendPlan, $caddyPlan, $envPlan) -BeforeWrite {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
@@ -1441,6 +1505,16 @@ gateway.$ResolvedDomain {
   Write-WabiPlanReport -Plan $envPlan -HoldsSecrets $true -ShowValues $shownValues
   Write-WabiPlanReport -Plan $frontendPlan -HoldsSecrets $true
   Write-WabiPlanReport -Plan $caddyPlan -HoldsSecrets $false
+  $kept = @()
+  if ($null -ne $site) { $kept += $site.Kept }
+  if ($caddyKept) { $kept += "the Caddyfile" }
+  if ($kept.Count -gt 0) {
+    Write-Host "  No domain was given, so this script left these as they are: $($kept -join ', '). To change them, run it again with -Domain <your domain>, or with -Domain no for $noDomainUrl."
+  }
+  if ($ipKept -and -not (Test-WabiSameText $ResolvedPublicIp '127.0.0.1')) {
+    $stays = if ($ipUnknown) { "stays as it is" } else { "stays $ResolvedPublicIp" }
+    Write-Host "  No public address was given or found, so TURN_EXTERNAL_IP in .env $stays. To change it, run this script again with -PublicIp <your public IP>."
+  }
   # What happened to the sign-in key and the relay key. Never a value.
   foreach ($note in @($keyPlan.Notes)) {
     if ($note.Kind -eq 'warn') { Write-Warn $note.Text }
@@ -1449,7 +1523,7 @@ gateway.$ResolvedDomain {
   }
 
   return @{
-    BaseUrl = $baseUrl
+    BaseUrl = $(if ($siteKept) { if ($site.Url) { $site.Url } else { "the address in FRONTEND_URL in .env" } } else { $baseUrl })
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
     RelayOn = $relayOn
@@ -1575,20 +1649,23 @@ if ($Domain -and $null -eq $resolvedDomain) {
   throw "The provided domain '$Domain' is invalid."
 }
 
+# A question without an answer leaves .env as it is: see Write-WabiEnvFiles.
+$domainAnswered = -not [string]::IsNullOrWhiteSpace($Domain)
+
 $detectedPublicIp = Get-DetectedPublicIp
 
 if ($NonInteractive) {
   if ([string]::IsNullOrWhiteSpace($PublicIp)) {
-    $PublicIp = if ($detectedPublicIp) { $detectedPublicIp } else { "127.0.0.1" }
+    $PublicIp = $detectedPublicIp
   }
 } else {
   if ([string]::IsNullOrWhiteSpace($Domain)) {
-    $domainInput = Read-TrimmedLine "Do you have a public domain pointed at this server? (enter domain or 'no')"
+    $domainInput = Read-TrimmedLine "Do you have a public domain pointed at this server? (enter domain or 'no'; Enter keeps the one in .env, if there is one)"
     $candidateDomain = Normalize-DomainValue -Value $domainInput
     if ($null -eq $candidateDomain -and -not [string]::IsNullOrWhiteSpace($domainInput) -and $domainInput.ToLowerInvariant() -notin @("no", "n")) {
-      Write-Warn "'$domainInput' does not look like a valid domain. Continuing with localhost/direct mode."
-      $candidateDomain = ""
+      Write-Warn "'$domainInput' does not look like a valid domain, so it was not used. This script keeps the address .env has, or uses localhost when there is none."
     }
+    $domainAnswered = $null -ne $candidateDomain -and -not [string]::IsNullOrWhiteSpace($domainInput)
     $resolvedDomain = $candidateDomain
   }
 
@@ -1599,10 +1676,7 @@ if ($NonInteractive) {
       }
     }
     if ([string]::IsNullOrWhiteSpace($PublicIp)) {
-      $PublicIp = Read-TrimmedLine "Public IP for TURN/direct access (blank for 127.0.0.1)"
-    }
-    if ([string]::IsNullOrWhiteSpace($PublicIp)) {
-      $PublicIp = "127.0.0.1"
+      $PublicIp = Read-TrimmedLine "Public IP for TURN/direct access (Enter keeps what .env has, or 127.0.0.1 when there is none)"
     }
   }
 
@@ -1617,17 +1691,14 @@ if ($NonInteractive) {
   }
 }
 
-if ([string]::IsNullOrWhiteSpace($PublicIp)) {
-  $PublicIp = "127.0.0.1"
-}
-
 $result = Write-WabiEnvFiles `
   -Root $OutputRoot `
   -ResolvedDomain $(if ($null -eq $resolvedDomain) { "" } else { $resolvedDomain }) `
   -ResolvedPublicIp $PublicIp `
   -EnableTurn (-not $DisableTurn.IsPresent) `
   -ResolvedGiphyApiKey $(if ($null -eq $GiphyApiKey) { "" } else { $GiphyApiKey }) `
-  -Podman ($runtimeInfo.EngineCommand -eq "podman")
+  -Podman ($runtimeInfo.EngineCommand -eq "podman") `
+  -DomainAnswered $domainAnswered
 
 foreach ($nextStep in @(Get-WabiNextSteps -Result $result -ComposeDisplay $runtimeInfo.ComposeDisplay)) {
   if ($null -eq $nextStep.Color) {

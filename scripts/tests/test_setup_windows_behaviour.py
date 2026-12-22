@@ -8,9 +8,8 @@ WABI_TEST_PWSH names something that is not an executable file the tests fail.
 
 They cannot prove how Windows PowerShell 5.1 runs the script (the syntax guard
 only refuses forms 5.1 is known to reject), what Docker Compose reads from the
-files, or that the server or coturn starts with them. The prompts at the
-script's top level are not covered; one test runs the top level, with stand-ins
-for docker and podman.
+files, or that the server or coturn starts with them. A few tests run the whole
+script, with stand-ins for docker and podman and with answers on standard input.
 
 A failure message never prints the content of .env: it holds the sign-in key.
 """
@@ -267,6 +266,29 @@ def run_functions(tmp_path: pathlib.Path, calls: list[tuple[str, dict]], culture
         raise AssertionError(f'{len(calls)} calls gave {len(answers)} answers')
     return [{'stopped': a['Stopped'], 'error': a['Error'], 'said': a['Said'], 'result': a['Result'],
              'next_steps': a['NextSteps']} for a in answers]
+
+
+def run_whole_script(root: pathlib.Path, *args: str, answers: str | None = None,
+                     program: str = 'docker') -> subprocess.CompletedProcess:
+    """Run the script itself against root, as an operator does.
+
+    answers holds the lines typed at the questions; None runs it with
+    -NonInteractive. A stand-in answers 'docker compose version', and the look-up
+    of the public address fails.
+    """
+    tools = root.parent / 'bin'
+    tools.mkdir(exist_ok=True)
+    (tools / program).write_text('#!/bin/sh\nexit 0\n')
+    (tools / program).chmod(0o755)
+    (root / 'docker-compose.yml').write_text('services: {}\n')
+    # A closed port: the look-up must not leave this machine.
+    closed = 'http://127.0.0.1:9'
+    env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off', PATH=str(tools),
+               HTTPS_PROXY=closed, https_proxy=closed, NO_PROXY='', no_proxy='')
+    options = ['-NonInteractive'] if answers is None else []
+    return subprocess.run([PWSH, '-NoProfile', *options, '-File', str(WINDOWS), '-OutputRoot', str(root),
+                           *options, *args],
+                          input=answers, capture_output=True, text=True, timeout=120, env=env)
 
 
 def env_lines(raw: bytes | None) -> dict[str, list[str]]:
@@ -1201,8 +1223,9 @@ class WindowsEnvReadingTest(unittest.TestCase):
 
         A case holds env (the old .env, text or bytes) and, when they differ from a run
         at a public address with the relay chosen: files, public_ip,
-        enable_turn, podman (Podman runs the stack), and runs (how often it runs;
-        the last run is returned).
+        enable_turn, podman (Podman runs the stack), no_domain_answer (nothing was
+        said about a domain), and runs (how often it runs; the last run is
+        returned).
         """
         with tempfile.TemporaryDirectory(prefix='wabi-win-reading-') as tmp:
             tmp_path = pathlib.Path(tmp)
@@ -1215,6 +1238,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
                              'EnableTurn': case.get('enable_turn', True), 'ResolvedGiphyApiKey': ''}
                 if case.get('podman'):
                     arguments['Podman'] = True
+                if case.get('no_domain_answer'):
+                    arguments['DomainAnswered'] = False
                 calls += [(name, arguments)] * case.get('runs', 1)
             answers = run_functions(tmp_path, [('Write-WabiEnvFiles', arguments) for _, arguments in calls],
                                     culture=culture, script=script)
@@ -1224,7 +1249,11 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 out['env'] = (root / '.env').read_bytes() if (root / '.env').is_file() else None
                 old = cases[name].get('env') or ''
                 out['old'] = old if isinstance(old, bytes) else old.encode('utf-8')
+                frontend = root / 'frontend' / '.env'
+                out['frontend'] = frontend.read_bytes() if frontend.is_file() else None
                 out['copies'] = [p.name for p in root.glob('.env.bak-*')]
+                caddyfile = root / 'Caddyfile'
+                out['caddyfile'] = caddyfile.read_text() if caddyfile.is_file() else None
                 out['text'] = '\n'.join([*out['said'], *(step['Text'] for step in out['next_steps'])])
             return outs
 
@@ -1883,6 +1912,80 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertIn('.env (unchanged)', out['text'])
         self.assert_not_shown(out, 'q7')
 
+    # Questions nobody answered
+
+    def test_an_unanswered_question_keeps_a_value_it_cannot_read(self):
+        line = 'TURN_EXTERNAL_IP=${HOST_IP}'
+        env = f'{self.KEYS}HOST_IP={self.PUBLIC}\n{line}\nVITE_TURN_SERVER=turn.example\n'
+        site = 'FRONTEND_URL: https://chat.example.org\n'
+        outs = self.run_all({
+            'relay on': {'env': env + self.OWN_RELAY, 'public_ip': ''},
+            'relay not set': {'env': env, 'public_ip': ''},
+            'relay not chosen': {'env': env + self.OWN_RELAY, 'public_ip': '', 'enable_turn': False},
+            'site address': {'env': self.KEYS + site, 'no_domain_answer': True},
+        })
+        for name in ('relay on', 'relay not set'):
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(outs[name], 'TURN_EXTERNAL_IP', relay_on=name == 'relay on')
+        out = self.ok(outs['relay not chosen'])
+        self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+        self.assertIn(line.encode(), out['env'].splitlines())
+        out = self.ok(outs['site address'])
+        self.assert_kept(out)
+        self.assertNotIn(b'FRONTEND_URL=', out['env'])
+        self.assertIn('the address in FRONTEND_URL in .env', out['text'])
+
+    def test_an_unanswered_address_leaves_a_relay_that_is_on(self):
+        # A name works for coturn, though this script would not write one itself.
+        lines = ('TURN_EXTERNAL_IP=turn.example.org\n', 'TURN_EXTERNAL_IP=192.168.1.10\n', '')
+        outs = self.run_all({f'{line!r}, {answer}': {'env': self.KEYS + line + self.OWN_RELAY, 'public_ip': ip,
+                                                     'enable_turn': turn}
+                             for line in lines
+                             for answer, ip, turn in (('no answer', '', True), ('relay not chosen', '', False),
+                                                      ('answered', '127.0.0.1', True))})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                on = name.endswith('no answer')
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['true' if on else 'false'])
+                self.assertEqual(env_lines(out['env']).get('WABI_TURN_URI'), [self.URI] if on else None)
+                self.assertEqual(f'the address an earlier run wrote ({self.URI})' in out['text'], on)
+                if on:
+                    self.assert_kept(out)
+
+    def test_only_what_a_run_without_a_domain_wrote_follows_an_unanswered_question(self):
+        # What such a run writes itself is no answer; anything else is.
+        origins = 'https://tauri.localhost,tauri://localhost'
+        outs = self.run_all({
+            'its own values': {'no_domain_answer': True, 'env': (
+                f'{self.KEYS}FRONTEND_URL=http://localhost:9\nPUBLIC_URL=http://localhost\n'
+                f'ALLOWED_ORIGINS=http://localhost:9,{origins}\nTURN_REALM=192.0.2.9\n')},
+            'longer list and own realm': {'no_domain_answer': True, 'env': (
+                f'{self.KEYS}FRONTEND_URL=http://localhost:9\nTURN_REALM=calls.example\n'
+                f'ALLOWED_ORIGINS=http://localhost:9,http://192.0.2.7,{origins}\n')},
+            'a relay name of its own': {'public_ip': '', 'env': f'{self.KEYS}VITE_TURN_SERVER=calls.example\n',
+                                       'files': {'frontend/.env': 'VITE_TURN_SERVER=calls.example\n'}},
+            'an address without a domain': {'no_domain_answer': True, 'env': (
+                f'{self.KEYS}PUBLIC_URL=http://192.0.2.10:8000\nTURN_REALM=192.0.2.9\n')},
+        })
+        new = env_lines(self.ok(outs['its own values'])['env'])
+        self.assertEqual(new['FRONTEND_URL'], new['PUBLIC_URL'])
+        self.assertNotIn(new['FRONTEND_URL'], (['http://localhost:9'], ['http://localhost']))
+        self.assertEqual(new['ALLOWED_ORIGINS'], [f'{new["PUBLIC_URL"][0]},{origins}'])
+        self.assertEqual(new['TURN_REALM'], [self.PUBLIC])
+        new = env_lines(self.ok(outs['longer list and own realm'])['env'])
+        self.assertEqual(new['TURN_REALM'], ['calls.example'])
+        self.assertIn('192.0.2.7', new['ALLOWED_ORIGINS'][0])
+        self.assertNotEqual(new['FRONTEND_URL'], ['http://localhost:9'])
+        out = self.ok(outs['a relay name of its own'])
+        self.assert_kept(out)
+        self.assertEqual(env_lines(out['frontend'])['VITE_TURN_SERVER'], ['calls.example'])
+        out = self.ok(outs['an address without a domain'])
+        self.assert_kept(out)
+        self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://192.0.2.10:8000'])
+        self.assertIn(':80 {', out['caddyfile'])
+        self.assertIn('     http://192.0.2.10:8000', out['text'])
+
     # The relay key of an operator's own relay
 
     OUTSIDE = 'turn:relay.example:3478'
@@ -2054,6 +2157,117 @@ class WindowsFailedWriteTest(unittest.TestCase):
             copies = list(root.glob('.env.bak-*'))
             self.assertEqual([copy.read_text() for copy in copies], ['FOO=bar\n'])
             self.assertEqual([copy.stat().st_mode & 0o777 for copy in copies], [0o600])
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsUnansweredQuestionsTest(unittest.TestCase):
+    """The whole script: a question nobody answered changes nothing in .env.
+
+    What these cannot prove: how the prompts look in a Windows console, or the
+    look-up of the public address, which always fails here.
+    """
+    DOMAIN = 'chat.example.org'
+    PUBLIC = '203.0.113.5'
+    NAMES = ('.env', 'frontend/.env', 'Caddyfile')
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+        tmp = tempfile.TemporaryDirectory(prefix='wabi-win-whole-')
+        self.addCleanup(tmp.cleanup)
+        self.root = make_root(pathlib.Path(tmp.name), None)
+
+    def run_ok(self, *args: str, answers: str | None = None) -> str:
+        done = run_whole_script(self.root, *args, answers=answers)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return done.stdout
+
+    def set_up(self) -> dict[str, bytes]:
+        """A server at a domain with its relay on, and the operator's own changes."""
+        self.run_ok('-Domain', self.DOMAIN, '-PublicIp', self.PUBLIC)
+        env = (self.root / '.env').read_bytes()
+        env = env.replace(b'ALLOWED_ORIGINS=', b'ALLOWED_ORIGINS=http://192.0.2.7:3001,')
+        env = env.replace(f'TURN_REALM={self.DOMAIN}'.encode(), b'TURN_REALM=calls.example.org')
+        env = env.replace(f'VITE_TURN_SERVER={self.PUBLIC}'.encode(), b'VITE_TURN_SERVER=turn.example.org')
+        (self.root / '.env').write_bytes(env)
+        with (self.root / 'Caddyfile').open('a') as caddyfile:
+            caddyfile.write('# my own line\n')
+        return self.files()
+
+    def files(self) -> dict[str, bytes]:
+        return {name: (self.root / name).read_bytes() for name in self.NAMES}
+
+    def value(self, name: str) -> str:
+        values = env_lines((self.root / '.env').read_bytes())[name]
+        self.assertEqual(len(values), 1, name)
+        return values[0]
+
+    def assert_same(self, old: dict[str, bytes]):
+        for name, content in self.files().items():
+            self.assertTrue(content == old[name], f'{name} changed')
+        self.assertEqual(list(self.root.rglob('*.bak-*')), [])
+
+    def test_a_run_that_is_told_nothing_changes_nothing(self):
+        old = self.set_up()
+        said = self.run_ok()
+        self.assert_same(old)
+        self.assertIn(f'Call relay: on at turn:{self.PUBLIC}:3478', said)
+        self.assertIn(f'     https://{self.DOMAIN}\n', said)
+        self.assertIn('No domain was given, so this script left these as they are: FRONTEND_URL, PUBLIC_URL, '
+                      'ALLOWED_ORIGINS, TURN_REALM, the Caddyfile. To change them, run it again with '
+                      '-Domain <your domain>, or with -Domain no for http://localhost:', said)
+        self.assertIn(f'No public address was given or found, so TURN_EXTERNAL_IP in .env stays {self.PUBLIC}.', said)
+
+    def test_enter_at_the_questions_keeps_what_is_there(self):
+        old = self.set_up()
+        # Domain, public address, relay, Giphy key.
+        said = self.run_ok(answers='\n\n\n\n')
+        self.assert_same(old)
+        self.assertIn('Enter keeps', said)
+        said = self.run_ok(answers='not a domain\n\n\n\n')
+        self.assert_same(old)
+        self.assertIn("'not a domain' does not look like a valid domain, so it was not used.", said)
+
+    def test_an_answer_is_still_followed(self):
+        old = self.set_up()
+        self.run_ok('-PublicIp', '198.51.100.4')
+        self.assertEqual(self.value('TURN_EXTERNAL_IP'), '198.51.100.4')
+        self.assertEqual(self.value('WABI_TURN_URI'), 'turn:198.51.100.4:3478')
+        self.assertEqual(self.value('FRONTEND_URL'), f'https://{self.DOMAIN}')
+        self.assertTrue(self.files()['Caddyfile'] == old['Caddyfile'], 'the Caddyfile changed')
+        for args, answers in ((('-Domain', 'no'), None), ((), 'no\n\n\n\n')):
+            with self.subTest(args=args):
+                (self.root / '.env').write_bytes(old['.env'])
+                (self.root / 'Caddyfile').write_bytes(old['Caddyfile'])
+                self.run_ok(*args, answers=answers)
+                self.assertTrue(self.value('FRONTEND_URL').startswith('http://localhost:'))
+                self.assertEqual(self.value('TURN_EXTERNAL_IP'), self.PUBLIC)
+                self.assertEqual(self.value('WABI_TURN_ENABLED'), 'true')
+                self.assertIn(b':80 {', self.files()['Caddyfile'])
+        self.run_ok('-Domain', 'new.example.org')
+        self.assertEqual(self.value('PUBLIC_URL'), 'https://new.example.org')
+        self.assertEqual(self.value('TURN_REALM'), 'new.example.org')
+        self.assertIn(b'new.example.org {', self.files()['Caddyfile'])
+
+    def test_a_first_run_without_answers_falls_back(self):
+        for answers in (None, '\n\n\n\n'):
+            with self.subTest(answers=answers):
+                said = self.run_ok(answers=answers)
+                self.assertTrue(self.value('FRONTEND_URL').startswith('http://localhost:'))
+                self.assertEqual(self.value('TURN_EXTERNAL_IP'), '127.0.0.1')
+                self.assertEqual(self.value('WABI_TURN_ENABLED'), 'false')
+                self.assertNotIn('No domain was given', said)
+                self.assertNotIn('No public address was given', said)
+                for name in self.NAMES:
+                    (self.root / name).unlink()
+
+    def test_a_missing_line_is_added_for_the_domain_that_is_there(self):
+        (self.root / '.env').write_text(f'FRONTEND_URL=https://{self.DOMAIN}/ # mine\n')
+        self.run_ok('-PublicIp', self.PUBLIC)
+        self.assertTrue((self.root / '.env').read_text().startswith(f'FRONTEND_URL=https://{self.DOMAIN}/ # mine\n'))
+        self.assertEqual(self.value('PUBLIC_URL'), f'https://{self.DOMAIN}')
+        self.assertEqual(self.value('TURN_REALM'), self.DOMAIN)
+        self.assertIn(f'{self.DOMAIN} {{\n'.encode(), self.files()['Caddyfile'])
 
 
 if __name__ == '__main__':
