@@ -875,10 +875,18 @@ impl AppState {
     /// the first registrant). Persists to the WDB store so it is the
     /// authoritative source of truth and survives restarts.
     /// Fails silently if an owner already exists.
+    ///
+    /// Every registration asks this, so an owned server answers from a plain
+    /// read and never queues the owner writer: a bot key change holds the
+    /// owner reader while it waits for that bot's open request, and the
+    /// request may ask who the owner is. The owner never goes back to none.
+    /// The check is repeated under the writer, so claims that start together
+    /// still give one owner.
     pub async fn claim_ownership(&self, user_id: i64, _username: &str) -> anyhow::Result<bool> {
         let owner = Arc::clone(&self.owner_user_id);
         let wdb = Arc::clone(&self.wdb);
         Ok(self.instance_operations.spawn(async move {
+            if owner.read().await.is_some() { return Ok(false); }
             let mut guard = owner.write_owned().await;
             if guard.is_some() { return Ok(false); }
             wdb.claim_owner(user_id as u64).await?;
@@ -891,10 +899,17 @@ impl AppState {
     /// Serialize ownership writes with code recovery and publish only after
     /// durability/application. A caller's disappearance does not stop the
     /// owned worker. An expected owner prevents a stale transfer from winning.
+    ///
+    /// Takes the revocations writer first, in the order transfer and code
+    /// recovery use (revocations -> owner). A bot key change holds both
+    /// readers while it waits for that bot's open request; waiting on
+    /// revocations keeps the owner record readable for the request.
     pub async fn set_owner_durably(&self, user_id: i64, expected_owner: Option<i64>) -> wabidb::error::Result<bool> {
         let owner = Arc::clone(&self.owner_user_id);
+        let revocations = Arc::clone(&self.revocations);
         let wdb = Arc::clone(&self.wdb);
         self.instance_operations.spawn(async move {
+            let _revocations = revocations.write_owned().await;
             let mut guard = owner.write_owned().await;
             if expected_owner.is_some_and(|expected| *guard != Some(expected)) { return Ok(false); }
             if user_id <= 0 || wdb.get_user(user_id as u64).await?.is_none() {
