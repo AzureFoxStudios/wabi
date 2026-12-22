@@ -1334,6 +1334,20 @@ async fn get_policy(
     .into_response()
 }
 
+/// `guestDeparture` and `graceMinutes` of a join setting save, if sent.
+fn departure_from_query(query: &str) -> Option<crate::guest_departure::Departure> {
+    let mut mode = None;
+    let mut grace = None;
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            Some(("guestDeparture", value)) => mode = Some(json!(value)),
+            Some(("graceMinutes", value)) => grace = Some(value.parse::<u64>().map_or_else(|_| json!(value), |minutes| json!(minutes))),
+            _ => {}
+        }
+    }
+    crate::guest_departure::parse_departure(mode.as_ref(), grace.as_ref())
+}
+
 async fn save_policy(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -1360,6 +1374,9 @@ async fn save_policy(
             "Only the server owner can change this setting",
         );
     }
+    // What happens to the guests inside travels with the save that closes guest
+    // access, in the address: nothing of it is stored with the setting.
+    let departure = (key == "auth_policy").then(|| departure_from_query(request.uri().query().unwrap_or(""))).flatten();
     let input = match <Json<SavePolicyInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
         Ok(Json(input)) => input,
         Err(rejection) => return rejection.into_response(),
@@ -1573,11 +1590,11 @@ async fn save_policy(
         if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
-        // Note whether guest access was open before this save, so a closing
-        // is seen as one (question 2).
-        crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
     }
-    {
+    // Note whether guest access was open before this save, so a closing is seen
+    // as one, and what the admin chose for the guests inside (question 2).
+    let guests_were_in = key == "auth_policy" && crate::guest_departure::before_closing(&state, departure).await;
+    let refused = {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         if key == "frontend_app_metadata" {
             let current = match guard.get(&key) {
@@ -1591,15 +1608,20 @@ async fn save_policy(
             }
             merged["revision"] = json!(current_revision.saturating_add(1));
         }
-        if let Err(error) = guard.set(key.clone(), merged.clone()) {
-            return policy_unavailable(&error);
+        guard.set(key.clone(), merged.clone()).err()
+    };
+    let mut answer = json!({ "config": merged });
+    if key == "auth_policy" {
+        // Closing guest access signs out the guests already inside, now or
+        // after the notice chosen.
+        if let Some(applied) = crate::guest_departure::after_closing(&state, guests_were_in, departure).await {
+            answer["guestDeparture"] = applied.as_json();
         }
     }
-    if key == "auth_policy" {
-        // Closing guest access signs out the guests already inside.
-        crate::guest_departure::enforce_guest_admission(&state).await;
+    match refused {
+        Some(error) => policy_unavailable(&error),
+        None => Json(answer).into_response(),
     }
-    Json(json!({ "config": merged })).into_response()
 }
 
 // ─── Compression Handlers ───────────────────────────────────────────────────

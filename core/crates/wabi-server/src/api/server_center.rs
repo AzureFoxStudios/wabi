@@ -1451,7 +1451,14 @@ async fn put_member_roles(
 }
 
 #[derive(Debug, Deserialize)]
-struct PutRaidModeInput { minutes: u32 }
+#[serde(rename_all = "camelCase")]
+struct PutRaidModeInput {
+    minutes: u32,
+    /// What happens to the guests inside: `{mode, graceMinutes}`. Kept as it
+    /// came, so a choice that makes no sense never holds up raid mode.
+    #[serde(default)]
+    guest_departure: Value,
+}
 
 async fn put_raid_mode(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
@@ -1462,21 +1469,30 @@ async fn put_raid_mode(
     let until = if input.minutes == 0 { None } else {
         Some((chrono::Utc::now() + chrono::Duration::minutes(input.minutes as i64)).to_rfc3339())
     };
-    // Note whether guest access was open before raid mode (question 2).
-    crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
-    {
+    let departure = if input.minutes == 0 || input.guest_departure.is_null() { None } else {
+        crate::guest_departure::parse_departure(
+            Some(input.guest_departure.get("mode").unwrap_or(&Value::Null)), input.guest_departure.get("graceMinutes"))
+    };
+    // Note whether guest access was open before raid mode, and what the admin
+    // chose for the guests inside (question 2).
+    let guests_were_in = crate::guest_departure::before_closing(&state, departure).await;
+    let saved = {
         let mut guard = store.write().await;
         let before = guard.data.clone();
         guard.data.raid_mode.until = until.clone();
         if let Err(error) = guard.persist() {
             guard.data = before;
             tracing::error!(%error, "failed to persist raid posture");
-            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
-        }
-    }
-    // Raid mode closes guest access: sign out the guests already inside.
-    crate::guest_departure::enforce_guest_admission(&state).await;
-    Json(json!({ "active": until.is_some(), "until": until })).into_response()
+            false
+        } else { true }
+    };
+    // Raid mode closes guest access: sign out the guests already inside, now or
+    // after the notice chosen.
+    let applied = crate::guest_departure::after_closing(&state, guests_were_in, departure).await;
+    if !saved { return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved"); }
+    let mut answer = json!({ "active": until.is_some(), "until": until });
+    if let Some(applied) = applied { answer["guestDeparture"] = applied.as_json(); }
+    Json(answer).into_response()
 }
 
 #[derive(Debug, Deserialize)]
