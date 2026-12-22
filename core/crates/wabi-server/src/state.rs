@@ -579,6 +579,9 @@ impl AppState {
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
         std::fs::create_dir_all(&wdb_data_dir)?;
 
+        // Read before the engine opens and writes to this data itself.
+        let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
+
         // If a peer endpoint is configured, enable replication.
         let peer_endpoint = std::env::var("WABIDB_PEER_ENDPOINT")
             .ok()
@@ -668,7 +671,7 @@ impl AppState {
         let revocation_file = Self::revocation_file_path(&config.data_dir);
         let mut revocation_store = crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?;
         // Owner's answer 42: sign everyone out after a restore, before serving.
-        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store).await?;
+        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store, newest_change).await?;
         let revocations = Arc::new(RwLock::new(revocation_store));
 
         // Load persisted recovery codes.

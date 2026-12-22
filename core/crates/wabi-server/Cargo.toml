@@ -109,6 +109,10 @@ wabi-payments-crypto = { path = "../../addons/payments-crypto/backend", optional
 wabi-payments-eu = { path = "../../addons/payments-eu/backend", optional = true }
 wabi-payments-us = { path = "../../addons/payments-us/backend", optional = true }
 
+# Opening the restore sign-out marker without following a link or waiting on a pipe.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 libc = "0.2"
 tower = { version = "0.5", features = ["util", "timeout"] }

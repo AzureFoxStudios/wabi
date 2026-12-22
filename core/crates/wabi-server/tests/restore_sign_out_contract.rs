@@ -255,6 +255,120 @@ async fn a_copied_backup_with_a_rotated_key_signs_everyone_out_with_an_unchanged
     assert_signed_out_once(&copy, &before).await;
 }
 
+/// Everything the server wrote to its log file, which lies beside `data` here.
+fn server_log(data: &Path) -> String {
+    std::fs::read_dir(data.parent().unwrap().join("logs"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect()
+}
+
+/// A session token for the person `like` belongs to, signed with the server's own
+/// key and made at `issued`.
+fn token_made_at(like: &str, issued: i64) -> String {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    let key = jsonwebtoken::DecodingKey::from_secret(ENV_KEY.as_bytes());
+    let user_id = jsonwebtoken::decode::<Value>(like, &key, &validation).unwrap().claims["sub"].clone();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &json!({
+            "sub": user_id, "username": OWNER.0, "is_guest": false,
+            "iat": issued, "exp": chrono::Utc::now().timestamp() + 7200,
+            "jti": uuid::Uuid::new_v4().to_string(), "stepup": false, "token_type": "access",
+        }),
+        &jsonwebtoken::EncodingKey::from_secret(ENV_KEY.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// What a person does after the restore: sign in, load the app, refresh, and
+/// confirm the password. Nothing of it may wait for a clock.
+async fn assert_sign_in_works(server: &Server) -> Tokens {
+    let (status, auth) = server
+        .call(Method::POST, "/auth/login", None,
+            Some(json!({ "username": OWNER.0, "password": OWNER.1 })))
+        .await;
+    assert!(status.is_success(), "login: {status} {auth}");
+    let fresh = tokens(&auth);
+    let (status, me) = server.call(Method::GET, "/user/me", Some(&fresh.access), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let (status, body) = server
+        .call(Method::POST, "/auth/stepup", Some(&fresh.access), Some(json!({ "password": OWNER.1 })))
+        .await;
+    assert!(status.is_success(), "confirm the password: {status} {body}");
+    let (status, refreshed) = server
+        .call(Method::POST, "/auth/refresh", None, Some(json!({ "refreshToken": fresh.refresh })))
+        .await;
+    assert!(status.is_success(), "refresh: {status} {refreshed}");
+    let refreshed = tokens(&refreshed);
+    let (status, me) = server.call(Method::GET, "/user/me", Some(&refreshed.access), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    refreshed
+}
+
+/// The server's clock can be behind the restore (a small computer with no clock
+/// battery), or the restoring machine's clock can be ahead. Either way every
+/// sign-in made up to the restore's time ends, and a new one works at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_time_ahead_of_the_clock_still_signs_out_later_sign_ins() {
+    for ahead in [3600, 86_400] {
+        let root = tempfile::tempdir().unwrap();
+        let (data, before) = original(root.path()).await;
+        let now = chrono::Utc::now().timestamp();
+        let later = token_made_at(&before.access, now + ahead / 2);
+        let control = token_made_at(&before.access, now + 2 * ahead);
+        std::fs::write(
+            data.join(RESTORE_SIGN_OUT_MARKER),
+            format!("sign everyone out at the next start\nnot-before-unix-seconds: {}\n", now + ahead),
+        )
+        .unwrap();
+        let server = Server::start(&data).await;
+        assert!(std::fs::symlink_metadata(data.join(RESTORE_SIGN_OUT_MARKER)).is_err());
+        for old in [&before.access, &later] {
+            let (status, body) = server.call(Method::GET, "/user/me", Some(old), None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{ahead} s ahead: an old sign-in still works: {body}");
+        }
+        // The made-up tokens are otherwise good ones: only their time decides.
+        let (status, body) = server.call(Method::GET, "/user/me", Some(&control), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let after = assert_sign_in_works(&server).await;
+        server.stop();
+        let log = server_log(&data);
+        assert!(log.contains("ERROR") && log.contains("WABI_JWT_KEY if it is set"), "{log}");
+        // A later start neither signs people out again nor needs the clock to catch up.
+        let again = Server::start(&data).await;
+        let (status, me) = again.call(Method::GET, "/user/me", Some(&after.access), None).await;
+        assert_eq!(status, StatusCode::OK, "{me}");
+        assert_sign_in_works(&again).await;
+        again.stop();
+    }
+}
+
+/// Markers that say no usable time: the one line earlier builds write, an empty
+/// file, and one from a machine whose clock was an hour behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marker_without_a_later_time_signs_everyone_out_as_before() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, before) = original(root.path()).await;
+    let mut old = vec![before.access.clone()];
+    let behind = format!("sign everyone out at the next start\nnot-before-unix-seconds: {}\n",
+        chrono::Utc::now().timestamp() - 3600);
+    for marker in ["sign everyone out at the next start\n", "", behind.as_str()] {
+        std::fs::write(data.join(RESTORE_SIGN_OUT_MARKER), marker).unwrap();
+        let server = Server::start(&data).await;
+        for token in &old {
+            let (status, body) = server.call(Method::GET, "/user/me", Some(token), None).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{marker:?}: {body}");
+        }
+        old.push(assert_sign_in_works(&server).await.access);
+        server.stop();
+        let log = server_log(&data);
+        assert!(log.contains("every account was signed out after a restore"), "{log}");
+        assert!(!log.contains("clocks is wrong"), "{marker:?}: {log}");
+    }
+}
+
 /// A plain restart, with no restore, signs nobody out.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_without_a_restore_keeps_every_sign_in() {
