@@ -3691,6 +3691,7 @@ impl WabiStore for WdbAdapter {
         channel_id: i64,
         user_id: i64,
         scopes: &str,
+        created_at_micros: i64,
     ) -> Result<()> {
         use wabidb::projections::lore::{encode_token_record, LoreTokenRecord};
         let record = LoreTokenRecord {
@@ -3698,7 +3699,7 @@ impl WabiStore for WdbAdapter {
             channel_id,
             user_id,
             scopes: scopes.to_string(),
-            created_at_micros: now_micros(),
+            created_at_micros,
             revoked: false,
         };
         let payload = encode_token_record(&record);

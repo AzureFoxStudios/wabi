@@ -2027,6 +2027,10 @@ async fn mint_connect_token(
 ) -> Result<Json<serde_json::Value>> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
+    // A sign-out cutoff can lie ahead of the clock (after a restore, or in the
+    // second after a password change). As for a sign-in, a token made after it
+    // carries at least that time, or it would be refused for ever.
+    let made_after = admission.sign_out_cutoff(auth.user_id);
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
@@ -2063,10 +2067,15 @@ async fn mint_connect_token(
             let secret: [u8; 32] = rand::thread_rng().gen();
             let token = format!("wblore_{}", hex::encode(secret));
             let token_hash = sha256_hex(token.as_bytes());
+            let created_at_micros = chrono::Utc::now().timestamp_micros().max(
+                i64::try_from(made_after)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(1_000_000),
+            );
 
             state
                 .wdb
-                .lore_mint_token(&token_hash, channel_id, auth.user_id, scopes)
+                .lore_mint_token(&token_hash, channel_id, auth.user_id, scopes, created_at_micros)
                 .await?;
 
             info!(

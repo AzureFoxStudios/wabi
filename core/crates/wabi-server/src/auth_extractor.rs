@@ -18,6 +18,14 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
 
+/// When a step-up token was really made. Its `iat` is raised to a sign-out
+/// cutoff that lies ahead of the clock (after a restore), its `exp` never is.
+/// Never later than `iat`, so "made in the last two minutes" is never looser
+/// than counting from `iat`.
+pub(crate) fn stepup_made_at(iat: i64, exp: i64) -> i64 {
+    iat.min(exp.saturating_sub(STEPUP_TTL_SECONDS))
+}
+
 /// The one answer every valid bot key gets while bots are paused. It names both
 /// causes, so it stays true when the settings file is damaged. The connectors
 /// (`helpers/wabi-project`, `scripts/wabi-project-*.mjs`) compare it word for
@@ -166,6 +174,19 @@ pub(crate) struct CurrentAuthorizationGuard {
 }
 
 impl CurrentAuthorizationGuard {
+    /// The second (unix) an account's credentials must not be older than: the
+    /// later of the global and its own sign-out. 0 for a bot key, which no
+    /// sign-out cutoff applies to.
+    pub(crate) fn sign_out_cutoff(&self, user_id: i64) -> u64 {
+        match &self._credential {
+            CurrentCredentialGuard::Account { _guard: guard } => {
+                let (epoch, floor) = guard.account_watermark(user_id);
+                epoch.max(floor)
+            }
+            CurrentCredentialGuard::Bot { .. } => 0,
+        }
+    }
+
     /// Use the retained registry snapshot for bot callers. Reacquiring a
     /// reader would wait behind rotation while still holding its first reader.
     pub(crate) async fn is_bot_user(&self, state: &AppState, user_id: u64) -> bool {
@@ -580,6 +601,17 @@ pub async fn extract_user_id(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_up_is_as_old_as_its_real_making() {
+        use super::stepup_made_at;
+        let made = 1_800_000_000;
+        assert_eq!(stepup_made_at(made, made + 600), made);
+        assert_eq!(stepup_made_at(made + 3600, made + 600), made);
+        // From a build with another lifetime: never looser than counting from iat.
+        assert_eq!(stepup_made_at(made, made + 900), made);
+        assert_eq!(stepup_made_at(made, made + 300), made - 300);
+    }
+
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
 

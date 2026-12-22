@@ -937,7 +937,9 @@ async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState,
         return Err(json_error(StatusCode::UNAUTHORIZED, &e.to_string()));
     }
     let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
-        Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
+        Ok(claims) => {
+            chrono::Utc::now().timestamp() - crate::auth_extractor::stepup_made_at(claims.iat, claims.exp) <= 120
+        },
         Err(_) => false,
     };
     if !fresh {
