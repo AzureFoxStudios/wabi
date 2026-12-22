@@ -185,7 +185,8 @@
 	});
 
 	$: if (mathEditorOpen) {
-		tick().then(() => mathInputEl?.focus());
+		// A frame later: the press on the board that opened this still has to move focus there first.
+		void tick().then(() => requestAnimationFrame(() => mathInputEl?.focus()));
 	}
 
 	function commitMath() {

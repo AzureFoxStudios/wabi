@@ -481,6 +481,19 @@
 /* Below 760 (§7.23) the crumb collapses to its tool glyph and a scope tag to its dot. The words
    stay in the title tooltip and for assistive tech (visually hidden, not removed). */
 @container stage (max-width: 759.98px) {
+	/* An action that folds keeps its glyph; its word stays for assistive tech and the tooltip. */
+	.stage-bar .stage-a__folds {
+		width: 32px;
+		padding-inline: 0;
+	}
+	.stage-bar .stage-a__folds .stage-a__word {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 	.stage-bar .stage-a__crumb-glyph {
 		display: block;
 	}

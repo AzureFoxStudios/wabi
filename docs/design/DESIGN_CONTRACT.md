@@ -460,7 +460,7 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 | Documents / Sheets / Present | The editor header (below) |
 
 - **Editor header (office tools):** row A *is* the editor header, no extra bands. Left to right: tool crumb (`--w-t-label` `--w-mute`, links to the library) · `PREVIEW` tag · 14px chevron · document title as a borderless serif input (`--w-t-heading` 19px; hover `--w-line-strong` edge; focus accent edge + ring; `aria-label="Document title"`) · locality tag ("Private · this device", or seal chip "Server-readable" + tag "Shared · Editor") · "Saved 09:41" (`role=status`). Right: mode seg (Documents: Write | Read; Sheets: none; Present: Edit | Present split), "Share…" default button with share glyph, ⋯ menu (Export ▸ with format truths, Make private copy, Original file, Private drafts (N), Discuss in chat…, Create private task, divider, Turn off <tool> on this device… (confirm), Server sharing settings (admins only)).
-- Below 760px stage width the crumb collapses to the tool glyph and the locality tag to its dot with the full words in the tooltip and in ⋯ (the words stay available, never removed).
+- Below 760px stage width the crumb collapses to the tool glyph and the locality tag to its dot with the full words in the tooltip and in ⋯ (the words stay available, never removed). The PREVIEW tag steps out while the tab below shows it, and Share… folds to its glyph (`folds` on the action). The seal chip and the mode segment never fold or clip.
 - **Search:** quiet icon button that expands into a 280px field "Search messages in #general"; operator syntax help lives in the results dropdown.
 
 ### 7.24 Jump palette `JumpPalette.svelte` (Ctrl K)
