@@ -3362,6 +3362,29 @@ class MediaNodeRemovalWorkerTests(unittest.TestCase):
         go_on.set()
         self.assertEqual(self.outcome(session, server, thread), {"Completed": 13})
 
+    def test_a_busy_wabi_server_is_asked_again_after_a_second(self):
+        """The server allows ten claims a second and hands jobs out in order. The
+        token behind a long row of removals must not wait for whole poll times."""
+        for status, pause in ((429, 1.0), (500, 5.0)):
+            server = WabiJobQueue(self.REMOVAL, self.TOKEN)
+            session = self.session(server, remove=lambda _payload: self.DONE)
+            session.profile.poll_seconds = 5.0
+            refused, waits = [True], []
+
+            def claim():
+                if server.jobs[0]["status"] != "Pending" and refused:
+                    refused.clear()
+                    raise media_node.HttpStatusError(status, "request rejected")
+                return server.claim()
+
+            session.claim_job = claim
+            session._expect_removal = lambda _job_id: None  # no worker: only the main loop is looked at
+            session.stop = SimpleNamespace(is_set=lambda: len(waits) > 1, wait=waits.append, set=lambda: None)
+            with self.subTest(status=status):
+                session._serve()
+                self.assertEqual(waits, [pause, 5.0])
+                self.assertEqual(server.jobs[1]["status"], "Completed")
+
     def test_a_result_that_got_lost_is_sent_again(self):
         """While the node is online the server never hands a Running job out again,
         so a lost result would leave it Running for good."""

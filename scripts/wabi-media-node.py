@@ -88,6 +88,10 @@ MAX_KEPT_REPORTS = 1024
 REMOVAL_GAP_SECONDS = 0.2
 # How often a worker with nothing to do sends one kept result.
 REMOVAL_IDLE_SECONDS = 1.0
+# The pause after the Wabi server answered 429. It then lets ten more requests
+# through each second. A whole pollSeconds would hold up the join token that waits
+# behind a long row of removals.
+BUSY_SECONDS = 1.0
 # Stopping. Docker kills a container ten seconds after asking it to stop, so one
 # session may spend HAND_BACK_SECONDS on what is unfinished, plus two results that
 # are still on their way, and all sessions together get STOP_SECONDS.
@@ -1450,7 +1454,9 @@ class AuthoritySession:
 
     def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
         """Hand a removal job to its own worker. Nothing here blocks: a join token
-        behind a removal must not wait.
+        behind a removal must not wait for LiveKit. It does wait until the removals
+        ahead of it are claimed, because the server hands jobs out in order and
+        allows ten claims a second.
 
         With a full queue the refusal is kept and sent once there is room. The
         server hands a refused job out again at once, so a refusal sent now would
@@ -1715,6 +1721,7 @@ class AuthoritySession:
         next_advertisement = 0.0
         while not self.stop.is_set():
             now = time.monotonic()
+            pause = self.profile.poll_seconds
             try:
                 if now >= next_heartbeat:
                     self.heartbeat()
@@ -1733,12 +1740,14 @@ class AuthoritySession:
                         f"To pair again, see {PAIR_AGAIN_GUIDE}")
                     return
                 log(f"{self.label}: HTTP error: {exc}")
+                if exc.status == 429:
+                    pause = min(pause, BUSY_SECONDS)
             except ControllerError as exc:
                 log(f"{self.label}: {exc}")
             except Exception as exc:  # keep another Authority from taking down the node
                 log(f"{self.label}: unexpected error: {type(exc).__name__}: {exc}")
 
-            self.stop.wait(self.profile.poll_seconds)
+            self.stop.wait(pause)
 
     def dispatch_job(self, job: dict[str, Any]) -> None:
         """Send a removal job to its worker; run anything else on this thread.
