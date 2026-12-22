@@ -1108,6 +1108,8 @@
     "summary_mic_in": "ไมค์อยู่ใน {room}",
     "in_call": "อยู่ในสาย",
     "other_rooms": "ห้องอื่น",
+    "removed_by_moderator": "ผู้ดูแลนำคุณออกจากห้องเสียง {room}",
+    "removed_by_moderator_unnamed": "ผู้ดูแลนำคุณออกจากห้องเสียง",
     "listen": "ฟัง",
     "join": "เข้าร่วม",
     "joining": "กำลังเข้าร่วม…",

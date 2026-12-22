@@ -1108,6 +1108,8 @@
     "summary_mic_in": "mic in {room}",
     "in_call": "In call",
     "other_rooms": "Other rooms",
+    "removed_by_moderator": "A moderator removed you from the voice room {room}.",
+    "removed_by_moderator_unnamed": "A moderator removed you from the voice room.",
     "listen": "Listen",
     "join": "Join",
     "joining": "Joining…",
