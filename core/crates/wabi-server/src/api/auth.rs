@@ -473,7 +473,10 @@ struct LoginRequest {
 /// typing it may mean that name. New accounts cannot clash like this, older
 /// ones can.
 async fn account_for_sign_in(state: &AppState, typed: &str) -> Result<Option<wabidb::domain::User>> {
-    use wabidb::projections::users::{names_clash, Clash};
+    use wabidb::projections::users::{names_clash, Clash, MAX_TYPED_NAME};
+    if typed.len() > MAX_TYPED_NAME {
+        return Ok(None);
+    }
     let accounts = state.wdb.list_users().await
         .map_err(|e| AppError::Internal(format!("wdb list_users: {e}")))?;
     let trimmed = typed.trim();
@@ -598,9 +601,9 @@ async fn handle_login(
             .admit(guard.stranger(&caller.source(&state), &req.username))
             .map_err(wait_for_password)
     };
-    let proof = crate::device_proof::read(&state.config.jwt_secret, &caller.headers);
+    let proofs = crate::device_proof::read(&state.config.jwt_secret, &caller.headers);
     // Without a device proof nothing is looked up before the count is checked.
-    let counted = if proof.is_none() { Some(as_stranger()?) } else { None };
+    let counted = if proofs.is_empty() { Some(as_stranger()?) } else { None };
     let (account, authenticated_at, known_device) = {
         // Capture the password row and its revocation cut together. A reset
         // during password verification must not turn the old password proof
@@ -610,7 +613,7 @@ async fn handle_login(
         let user_id = account.as_ref().map_or(0, |account| account.user_id as i64);
         let watermark = revocations.account_watermark(user_id);
         // A password change or account sign-out makes older proofs void.
-        let known_device = proof.filter(|proof| {
+        let known_device = proofs.into_iter().find(|proof| {
             proof.user_id == user_id && proof.issued_at.max(0) as u64 >= watermark.1
         });
         (account, watermark, known_device)
@@ -620,7 +623,7 @@ async fn handle_login(
         // A known device has its own count. When that is used up (somebody
         // else may hold a copy of the proof) the address count still serves.
         None => match known_device
-            .and_then(|proof| guard.admit(guard.sign_in(proof.user_id, Some(&proof.sign_in))).ok())
+            .and_then(|proof| guard.admit(guard.known_device(proof.user_id, &proof.sign_in)).ok())
         {
             Some(attempt) => attempt,
             None => as_stranger()?,

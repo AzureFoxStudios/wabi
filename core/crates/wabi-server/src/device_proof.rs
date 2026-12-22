@@ -31,25 +31,45 @@ pub fn mint(secret: &str, user_id: i64, sign_in: &str, issued_at: i64) -> String
     format!("{body}.{tag}")
 }
 
+/// The account and sign-in a session token of ours names. Only the signature
+/// is checked: this decides whose share a request uses, never what it may do.
+fn claims(secret: &str, access_token: &str) -> Option<crate::auth_extractor::JwtClaims> {
+    let mut validation = jsonwebtoken::Validation::default();
+    validation.validate_exp = false;
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    jsonwebtoken::decode(access_token, &key, &validation).ok().map(|data| data.claims)
+}
+
+pub(crate) fn session_of(secret: &str, headers: &axum::http::HeaderMap) -> Option<(String, String)> {
+    let bearer = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let claims = claims(secret, bearer.strip_prefix("Bearer ")?)?;
+    let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti)?.to_owned();
+    Some((claims.sub, sign_in))
+}
+
 /// The proof for the session an access token of ours belongs to. Guests and
 /// tokens without a sign-in id get none.
 pub fn for_session(secret: &str, access_token: &str) -> Option<String> {
-    let mut validation = jsonwebtoken::Validation::default();
-    validation.validate_exp = false;
-    let claims = jsonwebtoken::decode::<crate::auth_extractor::JwtClaims>(
-        access_token,
-        &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .ok()?
-    .claims;
+    let claims = claims(secret, access_token)?;
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti)?;
     (!claims.is_guest).then(|| mint(secret, claims.sub.parse().unwrap_or(0), sign_in, claims.iat))
 }
 
-/// The proof in the headers, if this server signed it.
-pub fn read(secret: &str, headers: &axum::http::HeaderMap) -> Option<DeviceProof> {
-    let value = headers.get(DEVICE_PROOF_HEADER)?.to_str().ok()?;
+/// How many proofs one request may carry: a browser can hold several accounts.
+const MAX_PROOFS: usize = 5;
+
+/// The proofs in the headers that this server signed.
+pub fn read(secret: &str, headers: &axum::http::HeaderMap) -> Vec<DeviceProof> {
+    let value = headers.get(DEVICE_PROOF_HEADER).and_then(|value| value.to_str().ok());
+    value
+        .unwrap_or_default()
+        .split(',')
+        .take(MAX_PROOFS)
+        .filter_map(|proof| read_one(secret, proof.trim()))
+        .collect()
+}
+
+fn read_one(secret: &str, value: &str) -> Option<DeviceProof> {
     if value.len() > 256 {
         return None;
     }
@@ -80,11 +100,13 @@ mod tests {
         let proof = mint("key", 7, "ab-12", 1000);
         assert_eq!(
             read("key", &headers(&proof)),
-            Some(DeviceProof { user_id: 7, sign_in: "ab-12".into(), issued_at: 1000 })
+            [DeviceProof { user_id: 7, sign_in: "ab-12".into(), issued_at: 1000 }]
         );
-        assert_eq!(read("other", &headers(&proof)), None);
-        assert_eq!(read("key", &headers(&proof.replace("1.7.", "1.8."))), None);
-        assert_eq!(read("key", &headers("1.7.ab-12.1000.")), None);
-        assert_eq!(read("key", &headers("")), None);
+        assert!(read("other", &headers(&proof)).is_empty());
+        assert!(read("key", &headers(&proof.replace("1.7.", "1.8."))).is_empty());
+        assert!(read("key", &headers("1.7.ab-12.1000.")).is_empty());
+        assert!(read("key", &headers("")).is_empty());
+        let two = format!("{}, {proof}", mint("key", 8, "cd", 1));
+        assert_eq!(read("key", &headers(&two)).len(), 2);
     }
 }

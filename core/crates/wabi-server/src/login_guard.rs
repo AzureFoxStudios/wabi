@@ -24,16 +24,15 @@ pub const FREE_TRIES: u32 = 5;
 pub const WAITS: [u64; 6] = [30, 60, 120, 240, 480, 900];
 /// A count is forgotten this long after its last wait ended.
 pub const FORGET_AFTER: u64 = 3600;
-/// One IPv6 customer often owns a whole /48. All of it together gets this many
-/// wrong tries for one name, then waits of at most `WIDE_MAX_WAIT` seconds.
-pub const WIDE_FREE_TRIES: u32 = 25;
-pub const WIDE_MAX_WAIT: u64 = 60;
+/// The most counts one network (an IPv4 address or an IPv6 /48) may hold. Its
+/// further tries share 256 counts, with waits of at most `SHARED_MAX_WAIT`.
+pub const MAX_PER_NETWORK: u32 = 1024;
+pub const SHARED_MAX_WAIT: u64 = 30;
 /// The most counts kept for strangers, and for signed-in or known devices.
 pub const MAX_STRANGERS: usize = 65_536;
 pub const MAX_SIGN_INS: usize = 16_384;
-/// Where new strangers are counted, by name, while the table is full.
-const OVERFLOW_SLOTS: usize = 1024;
-const OVERFLOW_MAX_WAIT: u64 = 30;
+/// Where new tries are counted while a table is full, by who tries what.
+const OVERFLOW_SLOTS: usize = 4096;
 /// The log line: this many wrong passwords for one name within an hour, at
 /// most one line per ten minutes.
 const ATTACK_NOTICE: u32 = 50;
@@ -47,22 +46,31 @@ enum Table {
     SignIns,
 }
 
-/// One count an attempt is charged to.
+/// The count an attempt is charged to.
 #[derive(Clone)]
 pub struct Lane {
     table: Table,
     key: Fingerprint,
     /// Whose account or typed name this is, so an admin can clear it.
     about: Fingerprint,
-    free: u32,
+    crowded: Option<Crowded>,
     max_wait: u64,
     /// A right password forgets this count, not just its own try.
     own: bool,
 }
 
+/// The network a stranger's count belongs to, and the shared count it falls
+/// back to when that network holds too many.
+#[derive(Clone)]
+struct Crowded {
+    holder: Fingerprint,
+    key: Fingerprint,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Count {
     about: Fingerprint,
+    holder: Option<Fingerprint>,
     /// Wrong tries, including tries still being checked.
     tries: u32,
     checking: u32,
@@ -74,6 +82,8 @@ struct Counts {
     strangers: HashMap<Fingerprint, Count>,
     sign_ins: HashMap<Fingerprint, Count>,
     overflow: Vec<Count>,
+    /// How many counts each network holds.
+    held: HashMap<Fingerprint, u32>,
     /// Wrong passwords per name: (count, start of the hour).
     noise: Vec<(u32, u64)>,
     noticed_at: Option<u64>,
@@ -107,7 +117,7 @@ impl Default for LoginGuard {
 pub struct Wait(pub u64);
 
 fn wait_for(tries: u32, lane: &Lane) -> u64 {
-    match tries.checked_sub(lane.free) {
+    match tries.checked_sub(FREE_TRIES) {
         None => 0,
         Some(over) => WAITS[(over as usize).min(WAITS.len() - 1)].min(lane.max_wait),
     }
@@ -131,6 +141,36 @@ impl Counts {
         let running = |_: &Fingerprint, count: &mut Count| count.checking > 0 || count.forget_at > now;
         self.strangers.retain(running);
         self.sign_ins.retain(running);
+        self.recount();
+    }
+
+    fn recount(&mut self) {
+        self.held.clear();
+        for holder in self.strangers.values().filter_map(|count| count.holder) {
+            *self.held.entry(holder).or_default() += 1;
+        }
+    }
+
+    fn let_go(&mut self, holder: Fingerprint) {
+        if let Some(held) = self.held.get_mut(&holder) {
+            *held -= 1;
+            if *held == 0 {
+                self.held.remove(&holder);
+            }
+        }
+    }
+
+    /// Whether this count exists already or may still be added.
+    fn has_room(&self, lane: &Lane, room: usize) -> bool {
+        let table = match lane.table {
+            Table::Strangers => &self.strangers,
+            Table::SignIns => &self.sign_ins,
+        };
+        table.contains_key(&lane.key)
+            || (table.len() < room
+                && lane.crowded.as_ref().is_none_or(|crowded| {
+                    self.held.get(&crowded.holder).is_none_or(|held| *held < MAX_PER_NETWORK)
+                }))
     }
 }
 
@@ -141,6 +181,7 @@ impl LoginGuard {
                 strangers: HashMap::new(),
                 sign_ins: HashMap::new(),
                 overflow: vec![Count::default(); OVERFLOW_SLOTS],
+                held: HashMap::new(),
                 noise: vec![(0, 0); OVERFLOW_SLOTS],
                 noticed_at: None,
                 swept_at: 0,
@@ -200,132 +241,126 @@ impl LoginGuard {
         self.fingerprint(&[b"account", &user_id.to_le_bytes()])
     }
 
-    fn from_address(&self, kind: &[u8], source: &Source, about: Fingerprint) -> Vec<Lane> {
-        let mut lanes = vec![Lane {
+    fn from_address(&self, kind: &[u8], source: &Source, about: Fingerprint) -> Lane {
+        let holder = self.fingerprint(&[b"holder", source.holder.as_bytes()]);
+        Lane {
             table: Table::Strangers,
             key: self.fingerprint(&[kind, source.near.as_bytes(), &about]),
             about,
-            free: FREE_TRIES,
+            crowded: Some(Crowded {
+                holder,
+                // 256 shared counts for each network, chosen by name.
+                key: self.fingerprint(&[b"crowded", &holder, &about[..1]]),
+            }),
             max_wait: u64::MAX,
             own: true,
-        }];
-        if let Some(wide) = &source.wide {
-            lanes.push(Lane {
-                table: Table::Strangers,
-                key: self.fingerprint(&[kind, b"wide", wide.as_bytes(), &about]),
-                about,
-                free: WIDE_FREE_TRIES,
-                max_wait: WIDE_MAX_WAIT,
-                own: false,
-            });
         }
-        lanes
     }
 
     /// Somebody at `source` typing the name `typed`. Whether that name exists
     /// plays no part.
-    pub fn stranger(&self, source: &Source, typed: &str) -> Vec<Lane> {
+    pub fn stranger(&self, source: &Source, typed: &str) -> Lane {
         self.from_address(b"sign-in", source, self.about_name(typed))
     }
 
     /// Somebody at `source` trying recovery codes.
-    pub fn recovery(&self, source: &Source) -> Vec<Lane> {
+    pub fn recovery(&self, source: &Source) -> Lane {
         self.from_address(b"recovery", source, self.fingerprint(&[b"recovery"]))
     }
 
-    /// One sign-in of one account: step-up, changing the password, and signing
-    /// in again on a device with a proof. Tokens from before sign-in ids share
-    /// one count per account.
-    pub fn sign_in(&self, user_id: i64, sign_in: Option<&str>) -> Vec<Lane> {
+    fn for_account(&self, kind: &[u8], user_id: i64, sign_in: &str) -> Lane {
         let about = self.about_account(user_id);
-        vec![Lane {
+        Lane {
             table: Table::SignIns,
-            key: self.fingerprint(&[b"device", &about, sign_in.unwrap_or("").as_bytes()]),
+            key: self.fingerprint(&[kind, &about, sign_in.as_bytes()]),
             about,
-            free: FREE_TRIES,
+            crowded: None,
             max_wait: u64::MAX,
             own: true,
-        }]
+        }
+    }
+
+    /// A signed-in session typing its own password: step-up and changing the
+    /// password. Tokens from before sign-in ids share one count per account.
+    pub fn sign_in(&self, user_id: i64, sign_in: Option<&str>) -> Lane {
+        self.for_account(b"session", user_id, sign_in.unwrap_or(""))
+    }
+
+    /// Signing in on a device with a proof. Apart from the session's count, so
+    /// a copied proof cannot hold up the step-up of somebody signed in.
+    pub fn known_device(&self, user_id: i64, sign_in: &str) -> Lane {
+        self.for_account(b"device", user_id, sign_in)
     }
 
     /// One staff member clearing one account's counts. Counted like wrong
     /// passwords: with a stolen admin session, clearing again and again would
     /// otherwise buy endless tries at that account.
-    pub fn clearing(&self, actor: i64, target: i64) -> Vec<Lane> {
-        vec![Lane {
-            table: Table::SignIns,
-            key: self.fingerprint(&[b"clearing", &actor.to_le_bytes(), &target.to_le_bytes()]),
+    pub fn clearing(&self, actor: i64, target: i64) -> Lane {
+        Lane {
             about: self.fingerprint(&[b"clearing"]),
-            free: FREE_TRIES,
-            max_wait: u64::MAX,
             own: false,
-        }]
+            ..self.for_account(b"clearing", target, &actor.to_string())
+        }
     }
 
     /// Ask to check one password. The try is charged at once, so tries sent
     /// together cannot all slip through; a right password takes it back.
-    pub fn admit(self: &Arc<Self>, lanes: Vec<Lane>) -> Result<Attempt, Wait> {
+    pub fn admit(self: &Arc<Self>, mut lane: Lane) -> Result<Attempt, Wait> {
         let now = self.now();
         let mut counts = self.lock();
         counts.sweep(now, 60_000);
-        let mut places = Vec::with_capacity(lanes.len());
-        let mut wait_ms = 0;
-        for lane in &lanes {
-            let (known, full) = match lane.table {
-                Table::Strangers => (
-                    counts.strangers.contains_key(&lane.key),
-                    counts.strangers.len() >= self.max_strangers,
-                ),
-                Table::SignIns => (
-                    counts.sign_ins.contains_key(&lane.key),
-                    counts.sign_ins.len() >= self.max_sign_ins,
-                ),
-            };
-            if full && !known {
-                counts.sweep(now, 1_000);
+        let room = match lane.table {
+            Table::Strangers => self.max_strangers,
+            Table::SignIns => self.max_sign_ins,
+        };
+        if !counts.has_room(&lane, room) {
+            counts.sweep(now, 1_000);
+        }
+        let mut place = Place::Table(lane.table, lane.key);
+        if !counts.has_room(&lane, room) {
+            // Nothing running is thrown out. A network that already holds its
+            // share of counts gets shared ones, so a flood of made-up names
+            // hurts only its own network.
+            if let Some(crowded) = lane.crowded.take() {
+                lane.key = crowded.key;
+                place = Place::Table(lane.table, lane.key);
             }
-            let full = match lane.table {
-                Table::Strangers => counts.strangers.len() + lanes.len() > self.max_strangers,
-                Table::SignIns => counts.sign_ins.len() >= self.max_sign_ins,
-            };
-            let place = if full && !known {
-                let slot = u16::from_le_bytes([lane.about[0], lane.about[1]]) as usize;
-                Place::Overflow(slot % OVERFLOW_SLOTS)
-            } else {
-                Place::Table(lane.table, lane.key)
-            };
-            if let Some(count) = counts.count(place) {
-                if count.checking == 0 && count.forget_at <= now {
-                    *count = Count::default();
-                } else if count.tries >= lane.free && now < count.ready_at {
-                    // Only tries still being checked stand in the way: they
-                    // may well turn out right, so ask again shortly.
-                    let wait = if count.tries - count.checking < lane.free {
-                        1_000
-                    } else {
-                        count.ready_at - now
-                    };
-                    wait_ms = wait_ms.max(wait);
-                }
+            lane.max_wait = SHARED_MAX_WAIT;
+            lane.own = false;
+            if !counts.has_room(&lane, room) {
+                let slot = u16::from_le_bytes([lane.key[0], lane.key[1]]) as usize;
+                place = Place::Overflow(slot % OVERFLOW_SLOTS);
             }
-            places.push(place);
         }
-        if wait_ms > 0 {
-            return Err(Wait(wait_ms.div_ceil(1000)));
+        if let Some(count) = counts.count(place) {
+            if count.checking == 0 && count.forget_at <= now {
+                count.tries = 0;
+                count.ready_at = 0;
+            } else if count.tries >= FREE_TRIES && now < count.ready_at {
+                // Only tries still being checked stand in the way: they may
+                // well turn out right, so ask again shortly.
+                let wait = if count.tries - count.checking < FREE_TRIES {
+                    1_000
+                } else {
+                    count.ready_at - now
+                };
+                return Err(Wait(wait.div_ceil(1000)));
+            }
+        } else if let Some(crowded) = &lane.crowded {
+            *counts.held.entry(crowded.holder).or_default() += 1;
         }
-        for (lane, place) in lanes.iter().zip(&places) {
-            let count = match *place {
-                Place::Table(Table::Strangers, key) => counts.strangers.entry(key).or_default(),
-                Place::Table(Table::SignIns, key) => counts.sign_ins.entry(key).or_default(),
-                Place::Overflow(slot) => &mut counts.overflow[slot],
-            };
-            count.about = lane.about;
-            count.tries = count.tries.saturating_add(1);
-            count.checking += 1;
-            charge(count, lane, *place, now);
-        }
+        let count = match place {
+            Place::Table(Table::Strangers, key) => counts.strangers.entry(key).or_default(),
+            Place::Table(Table::SignIns, key) => counts.sign_ins.entry(key).or_default(),
+            Place::Overflow(slot) => &mut counts.overflow[slot],
+        };
+        count.about = lane.about;
+        count.holder = lane.crowded.as_ref().map(|crowded| crowded.holder);
+        count.tries = count.tries.saturating_add(1);
+        count.checking += 1;
+        charge(count, &lane, now);
         drop(counts);
-        Ok(Attempt { guard: Arc::clone(self), charged: lanes.into_iter().zip(places).collect() })
+        Ok(Attempt { guard: Arc::clone(self), charged: Some((lane, place)) })
     }
 
     /// Forget every count about this account. `names` are what people type for
@@ -336,6 +371,7 @@ impl LoginGuard {
         let mut counts = self.lock();
         counts.strangers.retain(|_, count| !about.contains(&count.about));
         counts.sign_ins.retain(|_, count| !about.contains(&count.about));
+        counts.recount();
         for count in &mut counts.overflow {
             if about.contains(&count.about) {
                 *count = Count::default();
@@ -343,40 +379,33 @@ impl LoginGuard {
         }
     }
 
-    fn settle(&self, charged: &[(Lane, Place)], right: bool) {
+    fn settle(&self, lane: &Lane, place: Place, right: bool) {
         let now = self.now();
         let mut counts = self.lock();
-        for (lane, place) in charged {
-            let place = *place;
-            if right && lane.own {
-                if let Place::Table(table, key) = place {
-                    match table {
-                        Table::Strangers => counts.strangers.remove(&key),
-                        Table::SignIns => counts.sign_ins.remove(&key),
-                    };
-                    continue;
-                }
+        if let (true, true, Place::Table(table, key)) = (right, lane.own, place) {
+            let gone = match table {
+                Table::Strangers => counts.strangers.remove(&key),
+                Table::SignIns => counts.sign_ins.remove(&key),
+            };
+            if let Some(holder) = gone.and_then(|count| count.holder) {
+                counts.let_go(holder);
             }
-            // Missing when it was cleared meanwhile: then this try is
-            // forgotten as well.
-            let Some(count) = counts.count(place) else { continue };
-            if count.checking == 0 {
-                continue;
-            }
+            return;
+        }
+        // Missing when it was cleared meanwhile: then this try is forgotten
+        // as well.
+        if let Some(count) = counts.count(place).filter(|count| count.checking > 0) {
             count.checking -= 1;
             if right {
                 count.tries = count.tries.saturating_sub(1);
                 count.ready_at = now;
             } else {
-                charge(count, lane, place, now);
+                charge(count, lane, now);
             }
         }
-        if right {
+        if right || lane.table != Table::Strangers {
             return;
         }
-        let Some((lane, _)) = charged.iter().find(|(lane, _)| lane.table == Table::Strangers) else {
-            return;
-        };
         let slot = u16::from_le_bytes([lane.about[0], lane.about[1]]) as usize % OVERFLOW_SLOTS;
         let noise = &mut counts.noise[slot];
         if now >= noise.1 + 3_600_000 {
@@ -388,18 +417,14 @@ impl LoginGuard {
             counts.noticed_at = Some(now);
             drop(counts);
             tracing::warn!(
-                "Somebody is guessing at the password of one account: at least {ATTACK_NOTICE} wrong passwords within an hour. The tries are being slowed down."
+                "Somebody is guessing passwords: at least {ATTACK_NOTICE} wrong ones for the same name within an hour. The tries are being slowed down."
             );
         }
     }
 }
 
-fn charge(count: &mut Count, lane: &Lane, place: Place, now: u64) {
-    let mut wait = wait_for(count.tries, lane);
-    if matches!(place, Place::Overflow(_)) {
-        wait = wait.min(OVERFLOW_MAX_WAIT);
-    }
-    count.ready_at = now + wait * 1000;
+fn charge(count: &mut Count, lane: &Lane, now: u64) {
+    count.ready_at = now + wait_for(count.tries, lane) * 1000;
     count.forget_at = count.ready_at + FORGET_AFTER * 1000;
 }
 
@@ -407,13 +432,14 @@ fn charge(count: &mut Count, lane: &Lane, place: Place, now: u64) {
 /// the try counted.
 pub struct Attempt {
     guard: Arc<LoginGuard>,
-    charged: Vec<(Lane, Place)>,
+    charged: Option<(Lane, Place)>,
 }
 
 impl Attempt {
     pub fn right(mut self) {
-        let charged = std::mem::take(&mut self.charged);
-        self.guard.settle(&charged, true);
+        if let Some((lane, place)) = self.charged.take() {
+            self.guard.settle(&lane, place, true);
+        }
     }
 
     pub fn wrong(self) {
@@ -423,8 +449,8 @@ impl Attempt {
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if !self.charged.is_empty() {
-            self.guard.settle(&self.charged, false);
+        if let Some((lane, place)) = self.charged.take() {
+            self.guard.settle(&lane, place, false);
         }
     }
 }
@@ -432,20 +458,22 @@ impl Drop for Attempt {
 /// Where a request comes from, as far as counting goes.
 pub struct Source {
     near: String,
-    wide: Option<String>,
+    /// The network whose share of the table a count here uses: one customer
+    /// may own a whole IPv6 /48.
+    holder: String,
 }
 
 impl Source {
     pub fn from_ip(ip: IpAddr) -> Self {
         let near = address_group(ip);
-        let wide = match near {
+        let holder = match near {
             IpAddr::V6(v6) => {
                 let [a, b, c, ..] = v6.segments();
-                Some(format!("{a:x}:{b:x}:{c:x}"))
+                format!("{a:x}:{b:x}:{c:x}")
             }
-            IpAddr::V4(_) => None,
+            IpAddr::V4(v4) => v4.to_string(),
         };
-        Self { near: near.to_string(), wide }
+        Self { near: near.to_string(), holder }
     }
 
     /// Private access arrives through the server's own forwarder and is kept
@@ -453,7 +481,7 @@ impl Source {
     pub fn of(state: &crate::state::AppState, headers: &axum::http::HeaderMap, peer: SocketAddr) -> Self {
         let pipe = state.tailcat.rate_limit_key(headers, &peer);
         if pipe.starts_with("pipe:") {
-            return Self { near: pipe, wide: None };
+            return Self { near: pipe.clone(), holder: pipe };
         }
         Self::from_ip(crate::rate_limit::trusted_client_address(headers, peer))
     }
@@ -471,7 +499,7 @@ mod tests {
         Source::from_ip(ip.parse().unwrap())
     }
 
-    fn wrong(guard: &Arc<LoginGuard>, lanes: Vec<Lane>) -> Result<(), Wait> {
+    fn wrong(guard: &Arc<LoginGuard>, lanes: Lane) -> Result<(), Wait> {
         guard.admit(lanes).map(Attempt::wrong)
     }
 
@@ -532,18 +560,44 @@ mod tests {
     }
 
     #[test]
-    fn one_ipv6_customer_cannot_multiply_tries_with_addresses() {
+    fn one_ipv6_network_is_one_address_and_its_neighbours_are_not_held_up() {
         let guard = guard();
         for host in 1..=FREE_TRIES {
             wrong(&guard, guard.stranger(&at(&format!("2001:db8:1:1::{host:x}")), "iris")).unwrap();
         }
         assert!(wrong(&guard, guard.stranger(&at("2001:db8:1:1:ffff::1"), "iris")).is_err());
-        for net in 2..=(WIDE_FREE_TRIES - FREE_TRIES + 1) {
-            wrong(&guard, guard.stranger(&at(&format!("2001:db8:1:{net:x}::1")), "iris")).unwrap();
+        assert_eq!(wrong(&guard, guard.stranger(&at("2001:db8:1:2::1"), "iris")), Ok(()));
+    }
+
+    #[test]
+    fn a_whole_48_runs_out_of_fresh_counts() {
+        let guard = guard();
+        let mut passed = 0;
+        for net in 0..=0xffff_u32 {
+            passed += wrong(&guard, guard.stranger(&at(&format!("2001:db8:1:{net:x}::1")), "iris")).is_ok() as u32;
         }
-        assert_eq!(wrong(&guard, guard.stranger(&at("2001:db8:1:ffff::1"), "iris")), Err(Wait(30)));
+        // The networks with a count of their own, then one shared count.
+        assert_eq!(passed, MAX_PER_NETWORK + FREE_TRIES);
         assert_eq!(wrong(&guard, guard.stranger(&at("2001:db8:2:1::1"), "iris")), Ok(()));
-        assert_eq!(wrong(&guard, guard.stranger(&at("2001:db8:1:ffff::1"), "leo")), Ok(()));
+    }
+
+    #[test]
+    fn a_network_gets_its_room_back_after_right_passwords_clearing_and_time() {
+        let guard = guard();
+        let source = at("192.0.2.1");
+        for n in 0..3_000 {
+            guard.admit(guard.stranger(&source, &format!("person-{n}"))).ok().unwrap().right();
+        }
+        assert_eq!(guard.len().0, 0);
+        assert!(guard.lock().held.is_empty());
+        for n in 0..MAX_PER_NETWORK {
+            wrong(&guard, guard.stranger(&source, &format!("made-up-{n}"))).unwrap();
+        }
+        guard.clear_account(1, &["made-up-0"]);
+        assert_eq!(guard.lock().held.values().sum::<u32>(), MAX_PER_NETWORK - 1);
+        guard.skip_time_for_tests(Duration::from_secs(FORGET_AFTER + 60));
+        wrong(&guard, guard.stranger(&source, "iris")).unwrap();
+        assert_eq!(guard.len().0, 1);
     }
 
     #[test]
@@ -564,14 +618,14 @@ mod tests {
     }
 
     #[test]
-    fn a_full_table_still_slows_a_new_attack_with_short_waits() {
+    fn a_full_table_still_slows_each_stranger_with_short_waits() {
         let guard = Arc::new(LoginGuard::with_room_for(1, 1));
         wrong(&guard, guard.stranger(&at("192.0.2.1"), "leo")).unwrap();
         let mut passed = 0;
-        for host in 1..=200 {
-            match wrong(&guard, guard.stranger(&at(&format!("198.51.100.{host}")), "iris")) {
+        for _ in 0..200 {
+            match wrong(&guard, guard.stranger(&at("198.51.100.1"), "iris")) {
                 Ok(()) => passed += 1,
-                Err(Wait(wait)) => assert!(wait <= OVERFLOW_MAX_WAIT),
+                Err(Wait(wait)) => assert!(wait <= SHARED_MAX_WAIT),
             }
         }
         assert_eq!(passed, FREE_TRIES);

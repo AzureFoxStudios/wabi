@@ -506,14 +506,16 @@ belongs to whoever is guessing.
   8 and at most 15 minutes. A right password clears that person's count; an hour
   after the last wait it is forgotten. The answer is 429 with `Retry-After`,
   `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
-- An IPv6 /64 is one address, here and in the general rate limiter. A /48 as a
-  whole gets 25 tries for one name, then waits of at most a minute.
+- An IPv6 /64 is one address, here and in the general rate limiter. One network (an
+  IPv4 address or an IPv6 /48) holds at most 1,024 counts.
 - A device that signed in before sends a signed `x-wabi-device-proof`, and is
   counted on its own, so strangers behind the same address do not hold it up.
   The proof opens nothing. A password change, a staff reset or an account
   sign-out makes older ones void.
 - Only wrong recovery codes are counted. A right one always works, and that route
-  has no general rate limit.
+  has no general rate limit. No screen in the apps sends a code yet.
+- On step-up and password change a signed-in session has its own share of the
+  general rate limit, so a flood from a shared address does not stop it.
 - An unknown name, a guest, a bot and a switched-off account get the same answer
   as a wrong password, after the same hash work.
 - `POST /api/admin/users/clear-login-lockout` clears an account's counts under
@@ -524,9 +526,10 @@ belongs to whoever is guessing.
 What it does not do: an attacker with many real addresses gets the allowance for
 each of them (about 100 to 200 tries a day for one name), so weak passwords stay weak.
 While every visitor shares one address (a proxy without `WABI_TRUSTED_PROXIES`)
-and somebody floods a name, its owner can be made to wait on a **new** device; a
-known device, a recovery code, the console, or setting that variable gets
-them in.
+and somebody floods a name, its owner can be made to wait on a **new** device.
+Setting that variable ends it; a device used before is not affected. A flood of
+requests on the sign-in or refresh route behind such a proxy still holds up others,
+as before. The log warns when a proxy is in use that nobody configured.
 
 ---
 

@@ -45,6 +45,14 @@ test('a step-up that must wait carries the sentence, a wrong password does not',
 	} finally { globalThis.fetch = original; }
 });
 
+test('each account on this device keeps its own proof, the newest one', () => {
+	const at = 'https://a.example';
+	for (const proof of ['1.7.x.1.t', '1.8.y.1.t', '1.7.x.2.t']) keepDeviceProof({ deviceProof: proof }, at);
+	expect(deviceProofHeader(at)).toEqual({ 'X-Wabi-Device-Proof': '1.7.x.2.t,1.8.y.1.t' });
+	for (let id = 10; id < 20; id++) keepDeviceProof({ deviceProof: `1.${id}.z.1.t` }, at);
+	expect(Object.values(deviceProofHeader(at))[0].split(',')).toHaveLength(5);
+});
+
 test('a device proof stays with its own server and is dropped only for a server that refuses the header', async () => {
 	keepDeviceProof({ deviceProof: 'p1' }, 'https://a.example');
 	keepDeviceProof({}, 'https://a.example');

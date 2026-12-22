@@ -1,8 +1,9 @@
 # Slowing down password guessing without locking anyone out
 
-Status: design, written before the code (22 December 2026). Audit note
+Status: built. Written before the code and corrected after the review (22 December
+2026; section 8). Audit note
 `unauthenticated#8`, backlog row B-24. No task in the round 8 build order
-covers it. Section 8 says what changed while building.
+covers it.
 
 ## 1. The problem
 
@@ -33,19 +34,22 @@ own tool, not things a person thinks up. Guessing them is hopeless at any speed.
 - Then one try after each wait: 30 seconds, 1, 2, 4, 8, and at most 15 minutes.
 - One hour after the last wait ends, the count is forgotten.
 - A right password clears that person's own count at once.
-- IPv6: a whole /64 is one address. Because one customer or tunnel provider
-  account often gets a whole /48 (65,536 of those), a /48 is counted as well:
-  25 wrong tries for one name, then waits of at most 1 minute.
+- IPv6: a whole /64 is one address.
+- One network (an IPv4 address, or an IPv6 /48, which one customer may own) may
+  hold 1,024 counts. Its further tries share 256 counts with waits of at most 30
+  seconds, so whoever floods made-up names uses up only their own network's room.
 - Memory: at most 65,536 counts for strangers and 16,384 for signed-in and known
-  devices, about 80 bytes each.
+  devices, under 10 MB together.
 
 So one address gets about 100 to 200 tries a day at one name instead of
-864,000. An attacker with many real addresses gets that much for each of them.
-A cap for the account as a whole would be a button that keeps the owner out, so
-there is none. What stops a large botnet is a password that is not on a list.
+864,000. An attacker with more real addresses gets that much for each: a whole /48
+about 100,000 a day. A tighter cap for the account, or for the /48, would be a
+button that keeps the owner out, so there is none. What stops a large botnet is a
+password that is not on a list. There is also no limit across names: one address
+can still try one common password on many names at the general limit of 10 a second.
 
-An account can be typed by its name or its handle. Those are two counts when
-they differ, because joining them would tell a stranger that they belong together.
+An account can be typed by its name or its handle. Those are two counts (so
+twice the tries) when they differ, because joining them would tell a stranger that they belong together.
 
 ## 4. Known devices
 
@@ -56,9 +60,11 @@ already holds. So every sign-in and every session refresh also hands the device 
 **device proof**: the account id, the sign-in id and a time, signed with the
 server's key. It opens nothing. It only says "count this device on its own".
 
-- The app keeps one proof per server and sends it (`x-wabi-device-proof`) when
-  signing in. It survives signing out.
-- A proof counts only for the account it was made for. If that device's own
+- The web and desktop app keep the proofs of the newest five accounts for each
+  server and send them (`x-wabi-device-proof`) when signing in. They survive signing
+  out. The terminal client keeps one.
+- A proof counts only for the account it was made for, and apart from the step-up
+  count of the session it came from. If that device's own
   count is used up, the ordinary address count is tried too, so a stolen proof
   cannot keep the device out.
 - Changing the password, a staff reset, or signing out that account everywhere
@@ -68,25 +74,43 @@ server's key. It opens nothing. It only says "count this device on its own".
 - A used recovery code also returns a proof for that account.
 
 The general request limit (10 a second for each address and route) has the same
-weakness: behind a shared address one flood on the sign-in route used up everyone's
-share. A request with a genuine proof gets its account's own share on the sign-in
-route, and the recovery route has no general limit, because the code is 122 random
-bits and checking one costs next to nothing.
+weakness: behind a shared address one flood on a route uses up everyone's share. So a
+request with a genuine proof has its own share on the sign-in route, a signed-in
+session has its own on step-up and password change, and the address share still
+serves when a copy has used that up. The recovery route has no general limit: the
+code is 122 random bits and checking one costs next to nothing.
 
 ## 5. What the real owner notices while somebody floods their name
 
 | Owner's situation | What happens |
 |---|---|
-| Already signed in | nothing; sessions are not affected |
+| Already signed in | nothing from guessing at the name |
 | Signing in on a device used before | nothing |
 | New device, server sees real addresses | nothing; the owner's address has its own 5 tries |
-| New device, everyone shares one address, flood running | may be told to wait each time, because the stranger takes the turns. Ways in: a device used before, a recovery code (always works, and makes the device known), the server console, or setting `WABI_TRUSTED_PROXIES`, which ends the problem |
+| New device, everyone shares one address, flood running | may be told to wait each time, because the stranger takes the turns. See below |
 | The same, after the flood stops | at most 15 minutes |
 | Somebody guesses at step-up with a stolen session of the owner | that sign-in has to wait; signing in again starts a new count |
 
-The fourth row is the honest limit of this design. The request to the server is
-identical in every respect to the stranger's, so whatever lets one through lets the
-other through.
+The fourth row is the honest limit of this design. The request is the same in every
+respect as the stranger's, so whatever lets one through lets the other through.
+What gets the owner in, surest first:
+
+1. Set `WABI_TRUSTED_PROXIES` on the server and restart. That ends the problem
+   for everybody. The server log says so when sign-ins arrive through a proxy nobody
+   configured.
+2. Any device used before.
+3. The server's own address on the home network, past the proxy: a different address
+   for the count.
+4. A recovery code always restores ownership, but no screen in the apps sends one yet.
+   It is a request made by hand, it signs everybody out, and the proof it returns has
+   to be sent by hand as well.
+
+Two more limits behind a shared address, both older than this work:
+- A stranger who sends more than 10 requests a second to the sign-in route, naming
+  nobody, stops sign-in for every member without a proof. Right after the upgrade
+  nobody has one; each device gets one at its next refresh, within 15 minutes of use.
+- The same on the refresh route stops sessions from being renewed while it lasts.
+Setting `WABI_TRUSTED_PROXIES` ends both.
 
 ## 6. Not telling strangers which names exist
 
@@ -95,18 +119,24 @@ other through.
   wrong password gets. (Guests used to get their own sentence.)
 - All of them cost one password hash of the normal strength, and the name lookup
   reads the whole list in every case.
-- The count is checked before the lookup and the hash.
+- The count is checked before the lookup and the hash (with a device proof, after the
+  lookup and before the hash).
+- Left over: behind a shared address a right password clears the count, so a patient
+  stranger can notice that somebody signed in to a name. Signing up and joining as a
+  guest still say when a name is taken (audit note `unauthenticated#4`).
 
 ## 7. How the store behaves
 
 - A try is counted before the hash and taken back if the password was right, so
-  many tries sent at once do not get past the limit. A request that is
+  many tries sent at once do not get past the limit. More than five right sign-ins to one
+  account from one address at the same moment are asked to try again in a second. A request that is
   cut off stays counted.
 - Names are never stored, only a keyed fingerprint with a key made at start.
-- Nothing running is ever thrown out to make room. When the table is full, new
-  strangers share 1,024 overflow counts chosen by name, with waits of at most 30
-  seconds, so only a name under attack is affected. Signed-in and known
-  devices have their own table, which only genuine sign-ins can fill.
+- Nothing running is ever thrown out to make room. Filling the table takes at least
+  64 networks. Then new tries are counted in 4,096 overflow counts, chosen by address
+  and name, with waits of at most 30 seconds. Signed-in and known devices have their
+  own table, which only genuine sign-ins can fill.
+- A typed name over 1,024 bytes is treated as unknown without comparing it.
 - A restart forgets everything.
 - The lock is a plain mutex held for a table lookup, never across a hash and
   never together with the revocation or owner locks.
@@ -118,3 +148,14 @@ other through.
   step-up count for ever. For the same reason one admin can clear one account five
   times, then has to wait like after wrong passwords.
 - A staff password reset clears the member's counts too.
+
+## 8. What the independent review changed
+
+A second AI agent tried to break the first version, with tests. It proved, and these
+are fixed: filling the table kept the owner out even at an address of their own; a copied,
+void proof used up the owner's sign-in requests; a stranger in the same IPv6 /48 could
+hold up the owner (that count is gone); a copied proof held up step-up; a second account
+in one browser pushed out the first one's proof; a name of megabytes cost seconds; some
+spellings of `@name` had counts of their own. Its attacks are now tests in
+`tests/password_guessing_contract.rs`. What it proved and is not fixed is written
+above as a limit. No person has reviewed this, and nobody has tried it behind a real proxy.

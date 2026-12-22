@@ -12,7 +12,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tower::ServiceExt;
 use wabi_server::{
     config::{LoreAddonConfig, ServerConfig, ServerRole},
-    login_guard::FREE_TRIES,
+    login_guard::{LoginGuard, Source, FREE_TRIES, MAX_PER_NETWORK, MAX_STRANGERS},
     state::AppState,
 };
 use wabidb::engine::wabi_store::WabiStore;
@@ -394,4 +394,225 @@ async fn a_request_flood_from_a_shared_address_leaves_known_devices_and_recovery
     }
     let right = send(&app, "127.0.0.1", "/api/auth/recover", &[], json!({"userId": server.owner, "code": codes[0]})).await;
     assert_eq!(right.status, StatusCode::OK, "{}", right.body);
+}
+
+// From the independent review: each of these attacks once worked or was tried.
+
+fn source(ip: &str) -> Source {
+    Source::from_ip(ip.parse().unwrap())
+}
+
+/// Wrong sign-ins with made-up names, without the hash. One network gets only
+/// its own share of the table; returns how many it took to fill all of it.
+fn fill_table(state: &AppState) -> u32 {
+    let guard = &state.login_guard;
+    for network in 0.. {
+        if guard.len().0 >= MAX_STRANGERS {
+            return network;
+        }
+        let from = source(&format!("2001:db8:{network:x}:1::1"));
+        for n in 0..MAX_PER_NETWORK {
+            let _ = guard.admit(guard.stranger(&from, &format!("made-up-{n}"))).map(|attempt| attempt.wrong());
+        }
+    }
+    unreachable!()
+}
+
+/// Requests with an empty body: they never reach a password hash.
+async fn junk(app: &Router, from: &str, path: &str, headers: &[(&str, &str)], times: usize) {
+    for _ in 0..times {
+        send(app, from, path, headers, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn full_table_must_not_keep_the_owner_out_at_an_address_of_their_own() {
+    let server = server().await;
+    assert_eq!(fill_table(&server.state), 64, "it takes many networks");
+    let mut seen = vec![];
+    for round in 0..4 {
+        // The stranger takes the turn from a brand-new address each time.
+        for n in 0..FREE_TRIES + 1 {
+            server.login(&format!("198.51.{round}.{n}"), "Ronin", "guess").await;
+        }
+        let owner = server.login("192.0.2.9", "Ronin", "owner-pw").await;
+        seen.push((owner.status, owner.retry_after));
+        server.skip(30);
+    }
+    assert!(seen.iter().all(|(status, _)| *status == StatusCode::OK), "{seen:?}");
+}
+
+/// One flooding network fills only its own share, whatever names it makes up.
+#[tokio::test]
+async fn a_flood_of_made_up_names_from_one_network_leaves_everybody_else_alone() {
+    let server = server().await;
+    let guard = &server.state.login_guard;
+    for n in 0..100_000 {
+        let from = source(&format!("2001:db8:bad:{:x}::1", n % 65_536));
+        let _ = guard.admit(guard.stranger(&from, &format!("made-up-{n}"))).map(|attempt| attempt.wrong());
+    }
+    assert!(guard.len().0 as u32 <= MAX_PER_NETWORK + 256, "{:?}", guard.len());
+    for n in 0..200 {
+        assert!(guard.admit(guard.stranger(&source("192.0.2.9"), &format!("person-{n}"))).is_ok());
+    }
+    assert_eq!(server.login("192.0.2.9", "member", "member-pw").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_stranger_in_the_same_48_must_not_keep_the_owner_out() {
+    let server = server().await;
+    for net in 1..=5 {
+        for _ in 0..FREE_TRIES {
+            server.login(&format!("2001:db8:7:{net:x}::1"), "Ronin", "guess").await;
+        }
+    }
+    let mut seen = vec![];
+    for round in 0..4 {
+        server.login(&format!("2001:db8:7:{:x}::1", 100 + round), "Ronin", "guess").await;
+        // Another customer of the same provider, a /64 nobody guessed from.
+        let owner = server.login("2001:db8:7:ffff::1", "Ronin", "owner-pw").await;
+        seen.push((owner.status, owner.retry_after));
+        server.skip(60);
+    }
+    assert!(seen.iter().all(|(status, _)| *status == StatusCode::OK), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_copied_and_void_proof_must_not_use_up_the_owners_sign_in_requests() {
+    let server = server().await;
+    let app = wabi_server::app_router::build_app_router(server.state.clone());
+    let first = server.login(HOME, "Ronin", "owner-pw").await;
+    let stolen = text(&first, "deviceProof").to_owned();
+    // The owner notices and changes the password: the copied proof is void now.
+    let changed = server.bearer(HOME, text(&first, "accessToken"), "/auth/change-password",
+        json!({"currentPassword": "owner-pw", "newPassword": "owner-new"})).await;
+    let own = text(&changed, "deviceProof").to_owned();
+    junk(&app, "198.51.100.66", "/api/auth/login", &[(PROOF, &stolen)], 60).await;
+    let owner = send(&app, HOME, "/api/auth/login", &[(PROOF, &own)], json!({"username": "Ronin", "password": "owner-new"})).await;
+    assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
+}
+
+#[tokio::test]
+async fn a_copied_proof_must_not_block_the_signed_in_owners_step_up() {
+    let server = server().await;
+    let own = server.login(HOME, "Ronin", "owner-pw").await;
+    let proof = text(&own, "deviceProof");
+    for _ in 0..FREE_TRIES {
+        server.login_with("198.51.100.66", Some(proof), "Ronin", "guess").await;
+    }
+    let stepup = server.bearer(HOME, text(&own, "accessToken"), "/auth/stepup", json!({"password": "owner-pw"})).await;
+    assert_eq!(stepup.status, StatusCode::OK, "{}", stepup.body);
+}
+
+#[tokio::test]
+async fn shared_address_junk_must_not_stop_a_signed_in_persons_step_up() {
+    let server = server().await;
+    let app = wabi_server::app_router::build_app_router(server.state.clone());
+    let own = server.login("127.0.0.1", "Ronin", "owner-pw").await;
+    junk(&app, "127.0.0.1", "/api/auth/stepup", &[], 60).await;
+    let bearer = format!("Bearer {}", text(&own, "accessToken"));
+    let stepup = send(&app, "127.0.0.1", "/api/auth/stepup", &[("authorization", &bearer)], json!({"password": "owner-pw"})).await;
+    assert_eq!(stepup.status, StatusCode::OK, "{}", stepup.body);
+}
+
+#[test]
+fn every_spelling_that_reaches_one_name_must_share_one_count() {
+    use wabidb::projections::users::{login_name_key, names_clash, Clash};
+    let reaches = |account: &str, typed: &str| {
+        account.to_lowercase() == typed.to_lowercase() || names_clash(account, typed.trim(), false) == Some(Clash::Exact)
+    };
+    let mut bad = vec![];
+    // Letters whose lowercase form is the same.
+    let mut by_lower: std::collections::HashMap<String, Vec<char>> = Default::default();
+    for c in '\u{21}'..=char::MAX {
+        by_lower.entry(c.to_lowercase().collect()).or_default().push(c);
+    }
+    for same in by_lower.values().filter(|same| same.len() > 1) {
+        for typed in same {
+            let (account, typed) = (format!("a{}b", same[0]), format!("a{typed}b"));
+            if reaches(&account, &typed) && login_name_key(&account) != login_name_key(&typed) {
+                bad.push((account, typed));
+            }
+        }
+    }
+    println!("letters: {bad:?}");
+    for typed in ["@iris", "\u{FF20}iris", "\u{200D}@iris", "@Iris", "\u{FE6B}iris"] {
+        if reaches("@iris", typed) && login_name_key("@iris") != login_name_key(typed) {
+            bad.push(("@iris".into(), typed.into()));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// A name of megabytes is refused before it is compared with every account.
+#[tokio::test]
+async fn a_huge_typed_name_costs_no_more_than_a_short_one() {
+    let server = server().await;
+    for n in 0..100 {
+        server.state.wdb.create_user(&format!("person{n}"), None, "").await.unwrap();
+    }
+    let start = std::time::Instant::now();
+    assert_eq!(server.login(HOME, &"x".repeat(1_900_000), "guess").await.status, StatusCode::UNAUTHORIZED);
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn a_cut_off_request_stays_counted() {
+    let server = server().await;
+    for _ in 0..FREE_TRIES {
+        let cut = tokio::time::timeout(Duration::from_millis(30), server.login(HOME, "nobody", "guess")).await;
+        assert!(cut.is_err(), "the hash takes longer than that");
+    }
+    assert_eq!(server.login(HOME, "nobody", "guess").await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[test]
+fn racing_threads_neither_panic_nor_free_tries() {
+    let guard = Arc::new(LoginGuard::with_room_for(8, 4));
+    let threads: Vec<_> = (0..8u64).map(|t| {
+        let guard = guard.clone();
+        std::thread::spawn(move || {
+            let mut held = std::collections::VecDeque::new();
+            for n in 0..40_000u64 {
+                let lanes = match (n * 31 + t) % 4 {
+                    0 => guard.sign_in((n % 7) as i64, Some("a")),
+                    1 => guard.recovery(&source("2001:db8::1")),
+                    2 => guard.clearing(1, (n % 5) as i64),
+                    _ => guard.stranger(&source(&format!("2001:db8:{}::1", n % 5)), &format!("n{}", n % 9)),
+                };
+                if let Ok(attempt) = guard.admit(lanes) { held.push_back(attempt); }
+                if held.len() > 3 {
+                    let attempt = held.pop_front().unwrap();
+                    if n % 3 == 0 { attempt.right() } else { attempt.wrong() }
+                }
+                if n % 97 == 0 { guard.clear_account((n % 7) as i64, &["n1", "n2"]); }
+                if n % 53 == 0 { guard.skip_time_for_tests(Duration::from_secs(400)); }
+            }
+        })
+    }).collect();
+    for thread in threads { thread.join().unwrap(); }
+    // Everything runs out: nothing is stuck as "being checked".
+    guard.skip_time_for_tests(Duration::from_secs(10_000));
+    guard.admit(guard.sign_in(99, None)).ok().unwrap().wrong();
+    assert!(guard.len().0 == 0 && guard.len().1 == 1, "{:?}", guard.len());
+    for n in 0..9 {
+        for _ in 0..FREE_TRIES {
+            assert!(guard.admit(guard.stranger(&source("192.0.2.1"), &format!("n{n}"))).map(|a| a.wrong()).is_ok());
+        }
+    }
+}
+
+#[tokio::test]
+async fn sign_ins_and_a_recovery_at_once_do_not_deadlock() {
+    let server = server().await;
+    let codes = server.state.generate_recovery_codes(server.owner, 3).await.unwrap();
+    let work = async {
+        for code in codes {
+            let logins = futures::future::join_all((0..4).map(|n| server.login(["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"][n], "Ronin", "owner-pw")));
+            let recover = send(&server.app, HOME, "/auth/recover", &[], json!({"userId": server.owner, "code": code}));
+            let (_, used) = tokio::join!(logins, recover);
+            assert_eq!(used.status, StatusCode::OK);
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), work).await.expect("no deadlock");
 }
