@@ -44,13 +44,23 @@ pub(super) async fn list_pages(
     Ok(Json(json!({ "pages": pages })))
 }
 
+/// The page, unless it was deleted. A deleted page keeps its stored record,
+/// but its text and its earlier versions are not served: every read answers as
+/// if the page never existed.
+async fn readable_page(
+    state: &AppState,
+    channel_id: &str,
+    page_id: &str,
+) -> Result<Option<wabidb::domain::WikiPage>, AppError> {
+    let page = state.wdb.get_wiki_page(channel_id, page_id).await?;
+    Ok(page.filter(|page| !page.is_deleted))
+}
+
 pub(super) async fn get_page(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let page = state
-        .wdb
-        .get_wiki_page(&channel_id, &page_id)
+    let page = readable_page(&state, &channel_id, &page_id)
         .await?
         .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
     Ok(Json(json!(page)))
@@ -260,7 +270,10 @@ async fn list_revisions(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let revisions = state.wdb.list_wiki_revisions(&channel_id, &page_id).await?;
+    let revisions = match readable_page(&state, &channel_id, &page_id).await? {
+        Some(_) => state.wdb.list_wiki_revisions(&channel_id, &page_id).await?,
+        None => Vec::new(),
+    };
     Ok(Json(json!({ "revisions": revisions })))
 }
 
@@ -268,10 +281,10 @@ async fn get_revision(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id, revision_id)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let revision = state
-        .wdb
-        .get_wiki_revision(&channel_id, &page_id, &revision_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("wiki revision not found".into()))?;
+    let revision = match readable_page(&state, &channel_id, &page_id).await? {
+        Some(_) => state.wdb.get_wiki_revision(&channel_id, &page_id, &revision_id).await?,
+        None => None,
+    }
+    .ok_or_else(|| AppError::NotFound("wiki revision not found".into()))?;
     Ok(Json(json!(revision)))
 }
