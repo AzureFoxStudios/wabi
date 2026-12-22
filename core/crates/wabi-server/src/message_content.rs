@@ -8,6 +8,10 @@ use wabidb::projections::messages::{FileAttachmentRecord, MessageExtras};
 
 const MAX_URL: usize = 4096;
 const MAX_NAME: usize = 512;
+/// A file system allows 255 characters, which can take three bytes each.
+const MAX_FILE_NAME: usize = 1024;
+/// Far above a hand-picked selection; the app itself sets no limit.
+const MAX_FILES: usize = 500;
 const MAX_ENTITIES: usize = 200;
 const MAX_ENTITIES_JSON: usize = 64 * 1024;
 
@@ -26,6 +30,15 @@ fn attachment(value: &Value) -> Option<FileAttachmentRecord> {
 /// file would lose the link for good, unnoticed until the next restart.
 pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'static str> {
     const INVALID: &str = "The attached files could not be read. The message was not sent.";
+    let within_limits = |files: Vec<FileAttachmentRecord>| {
+        if files.len() > MAX_FILES {
+            return Err("One message can carry at most 500 files. The message was not sent.");
+        }
+        if files.iter().any(|file| file.file_name.len() > MAX_FILE_NAME || file.file_url.len() > MAX_URL) {
+            return Err("The name or address of a file is too long. The message was not sent.");
+        }
+        Ok(files)
+    };
     let files = match command.get("files") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(entries)) => {
@@ -34,12 +47,12 @@ pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'stati
         Some(_) => return Err(INVALID),
     };
     if !files.is_empty() {
-        return Ok(files);
+        return within_limits(files);
     }
     let named = |key: &str| command.get(key).and_then(Value::as_str).is_some_and(|url| !url.is_empty());
     match attachment(command) {
         None if named("fileUrl") || named("file_url") => Err(INVALID),
-        file => Ok(file.into_iter().collect()),
+        file => within_limits(file.into_iter().collect()),
     }
 }
 
@@ -151,6 +164,21 @@ mod tests {
             assert!(attachments(&json!({"files": files})).is_err(), "{files}");
         }
         assert!(attachments(&json!({"type": "file", "fileUrl": "/uploads/a.png"})).is_err(), "one file without a name");
+    }
+
+    #[test]
+    fn files_are_bounded_in_number_and_length() {
+        let file = |name: &str, url: &str| json!({"fileUrl": url, "fileName": name});
+        let many = |count: usize| json!({"files": vec![file("a.png", "/uploads/a.png"); count]});
+        assert_eq!(attachments(&many(MAX_FILES)).unwrap().len(), MAX_FILES);
+        assert!(attachments(&many(MAX_FILES + 1)).unwrap_err().contains(&MAX_FILES.to_string()));
+        // The longest name a file system allows, in a script of three bytes a letter.
+        let longest = "ก".repeat(255);
+        assert!(attachments(&json!({"files": [file(&longest, "/uploads/a")]})).is_ok());
+        for too_long in [file(&"n".repeat(MAX_FILE_NAME + 1), "/uploads/a"), file("a", &"u".repeat(MAX_URL + 1))] {
+            assert!(attachments(&too_long).is_err(), "one file");
+            assert!(attachments(&json!({"files": [too_long]})).is_err(), "several files");
+        }
     }
 
     #[test]

@@ -255,6 +255,15 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         );
         return;
     }
+    // A timeout stops every write path, and a pin is stored for everyone.
+    let Some(blacklist) = state.app.get_blacklist().await else {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
+        return;
+    };
+    if blacklist.is_channel_timed_out(&channel_id, user_id).await.is_some() {
+        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "timed_out", "error": "You are timed out in this channel."}));
+        return;
+    }
     // In a community channel staff pin another account's message only when
     // they strictly outrank its author; an unresolved author is left to the
     // owner. Pinning inside a DM or group is unchanged. With the owner's

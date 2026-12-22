@@ -158,6 +158,62 @@ async fn panicking_handler_is_named_at_startup_and_quarantine_skips_it() {
     refuse_then_quarantine_then_start(dir.path(), "test handler panics on this payload").await;
 }
 
+/// A full disk is not a damaged record. The first start of a new build
+/// rebuilds the read model, and following "quarantine this commit" there threw
+/// away a good message; freeing space and starting again keeps everything.
+#[tokio::test]
+async fn a_full_disk_at_startup_asks_for_space_and_never_for_quarantine() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    test_poison::DISK_FULL.store(true, Ordering::SeqCst);
+    tree_with_poison_at_commit_2(dir.path(), test_poison::NEEDS_SPACE).await;
+    let error = match crate::tests::reopen_after_drop(config(dir.path()), None).await {
+        Ok(_) => panic!("startup must refuse when the read model cannot be written"),
+        Err(error) => error.to_string(),
+    };
+    println!("startup error: {error}");
+    assert!(error.contains("database or disk is full"), "{error}");
+    assert!(error.contains("Free disk space"), "{error}");
+    assert!(error.contains("Nothing is lost"), "{error}");
+    assert!(!error.contains("--seq"), "{error}");
+    assert!(!error.contains("corrupt"), "{error}");
+
+    test_poison::DISK_FULL.store(false, Ordering::SeqCst);
+    let engine = crate::tests::reopen_after_drop(config(dir.path()), None).await.unwrap();
+    let state = engine.projection_state();
+    for seq in [1u64, 2] {
+        assert!(state.get(test_poison::INDEX, &seq.to_be_bytes()).is_some(), "commit {seq} is kept");
+    }
+}
+
+/// A rebuild keeps the port closed for as long as it takes, so the log says
+/// when it starts and when it is done. An ordinary or a first start says neither.
+#[tokio::test]
+async fn a_rebuild_is_announced_and_its_end_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let open_logged = || async {
+        let (logs, guard) = capture_warnings();
+        let engine = crate::tests::reopen_after_drop(config(dir.path()), None).await.unwrap();
+        drop(guard);
+        (engine, logs.text())
+    };
+    let said = |logs: &str| {
+        (logs.matches("rebuilding the projection read model").count(), logs.matches("read model is rebuilt (").count())
+    };
+    let (engine, logs) = open_logged().await;
+    assert_eq!(said(&logs), (0, 0), "{logs}");
+    commit(&engine, b"good").await.unwrap();
+    drop(engine);
+    drop(crate::tests::wait_for_stopped_engine(dir.path()).await);
+    let (engine, logs) = open_logged().await;
+    assert_eq!(said(&logs), (0, 0), "{logs}");
+    drop(engine);
+    drop(crate::tests::wait_for_stopped_engine(dir.path()).await);
+    crate::engine::locks::ProjectionState::remove_saved_projections_for_tests(dir.path());
+    let (_engine, logs) = open_logged().await;
+    assert_eq!(said(&logs), (1, 1), "{logs}");
+}
+
 /// A quarantine file the engine cannot read must stop startup, not be
 /// treated as empty: that would re-apply the poison event, or worse, skip
 /// nothing the operator asked to skip.

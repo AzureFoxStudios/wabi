@@ -1078,8 +1078,13 @@ async fn run_dispatcher(
                     if let Some(model) = state.read_model_if_any() {
                         model.rollback();
                     }
+                    let next = if e.is_storage_fault() {
+                        "restart replays it from the log once the disk has space and works"
+                    } else {
+                        "repair required before retry"
+                    };
                     let invariant = format!(
-                        "durable commit {} projection {} failed: {e}; engine halted, repair required before retry",
+                        "durable commit {} projection {} failed: {e}; engine halted, {next}",
                         commit.commit_seq, item.event_type
                     );
                     let error = WabiError::InternalInvariantViolated { invariant };

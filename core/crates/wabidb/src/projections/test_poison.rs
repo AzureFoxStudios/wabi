@@ -13,6 +13,11 @@ pub(crate) const FAIL: &[u8] = b"fail";
 /// The handler panics on this payload.
 pub(crate) const PANIC: &[u8] = b"panic";
 
+/// The handler's write to the read model meets a full disk while
+/// [`DISK_FULL`] is set, and works otherwise.
+pub(crate) const NEEDS_SPACE: &[u8] = b"needs space";
+pub(crate) static DISK_FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Stores every other payload in [`INDEX`], keyed by its commit_seq.
 pub(crate) struct PoisonProjection;
 
@@ -30,6 +35,9 @@ impl Projection for PoisonProjection {
         }
         if event.payload == PANIC {
             panic!("test handler panics on this payload");
+        }
+        if event.payload == NEEDS_SPACE && DISK_FULL.load(std::sync::atomic::Ordering::SeqCst) {
+            state.read_model().write(crate::projections::read_model::fill_disk_for_tests)?;
         }
         state.insert(
             INDEX,

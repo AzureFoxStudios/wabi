@@ -866,6 +866,8 @@ async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
     assert_eq!(content(sent.clone()).await, "hello");
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
 
+    admin.emit("message", json!({"channelId":channel,"clientMessageId":"own","text":"my own"})).await;
+    let own = admin.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
     // A Timeout falls on the editing admin, never on the message's author.
     admin
         .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
@@ -876,6 +878,12 @@ async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
     let blacklist = state.get_blacklist().await.unwrap();
     assert!(blacklist.is_channel_timed_out(&channel, admin_id as i64).await.is_some());
     assert!(blacklist.is_channel_timed_out(&channel, author_id as i64).await.is_none());
+
+    // A pin is stored, so the timeout stops it too, on their own message as well.
+    admin.emit("toggle-pin-message", json!({"channelId":channel,"messageId":own})).await;
+    let (outcome, error) = admin.event_one_of(&["pin-error", "message-pinned"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("pin-error", &json!("timed_out")), "{error}");
+    assert!(!state.wdb.get_message_typed(&own).await.unwrap().unwrap().extras.is_pinned);
 }
 
 #[tokio::test]
