@@ -307,12 +307,12 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     }
 
     if !e2ee && user_id_num > 0 {
-        crate::bot_delivery::spawn_message_created_delivery(
-            state.app.wdb.clone(), channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
+        crate::bot_delivery::deliver_unless_human_space(
+            &state.app, channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
                 channel_id: channel_id.clone(), message_id: message_id.clone(), content: text.clone(),
                 author: username.clone(), timestamp,
             },
-        );
+        ).await;
     }
 
     let persisted_files = files.iter().map(|f| json!({

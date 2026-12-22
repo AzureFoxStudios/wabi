@@ -11,6 +11,7 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const NAMES: &[&str] = &[
     "addons.json",
     "admin_policies.json",
+    "ai_spaces.json",
     "blacklist.txt",
     "blob_registry.json",
     "bot_post_policy.json",
@@ -74,6 +75,12 @@ mod tests {
         }
         assert!(!allowed("wabidb/root_key"));
         assert!(!allowed("../jwt_secret"));
+    }
+
+    #[test]
+    fn ai_space_marks_are_carried_and_the_list_stays_sorted() {
+        assert!(allowed("ai_spaces.json"));
+        assert!(NAMES.is_sorted());
     }
 
     #[test]

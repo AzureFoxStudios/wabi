@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod addon_switches;
+pub mod ai_spaces;
 pub mod anchor;
 pub mod api;
 pub mod app_router;

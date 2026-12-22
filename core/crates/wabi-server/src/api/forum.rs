@@ -33,17 +33,34 @@ async fn can_moderate(
         })
 }
 
+/// The moment before which this room's posts are hidden from the caller, who
+/// is then an AI account (`crate::ai_spaces`).
+async fn hidden_before(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>, AppError> {
+    if !auth.is_bot {
+        return Ok(None);
+    }
+    let channel = state.wdb.get_channel(channel_id).await?
+        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    Ok(crate::ai_spaces::history_cutoff(state, auth, &channel).await)
+}
+
+/// A post the caller may act on. One hidden from an AI account answers like a
+/// missing one, unless it wrote it.
 async fn live_post(
     state: &AppState,
+    auth: &AuthUser,
     channel_id: &str,
     thread_id: &str,
     post_id: &str,
 ) -> Result<wabidb::domain::ForumPost, AppError> {
+    let cutoff = hidden_before(state, auth, channel_id).await?;
     state
         .wdb
         .get_forum_post(channel_id, thread_id, post_id)
         .await?
         .filter(|post| !post.is_deleted)
+        .filter(|post| post.author_user_id == auth.user_id as u64
+            || !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
         .ok_or_else(|| AppError::NotFound("forum post not found".into()))
 }
 
@@ -78,9 +95,12 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
 
 async fn list_threads(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    let threads = state.wdb.list_forum_threads(&channel_id).await?;
+    let cutoff = hidden_before(&state, &auth, &channel_id).await?;
+    let mut threads = state.wdb.list_forum_threads(&channel_id).await?;
+    threads.retain(|thread| !crate::ai_spaces::is_hidden(cutoff, thread.created_at_micros));
     Ok(Json(json!({ "threads": threads })))
 }
 
@@ -131,9 +151,12 @@ async fn create_thread(
 
 async fn list_posts(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, thread_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let posts = state.wdb.list_forum_posts(&channel_id, &thread_id).await?;
+    let cutoff = hidden_before(&state, &auth, &channel_id).await?;
+    let mut posts = state.wdb.list_forum_posts(&channel_id, &thread_id).await?;
+    posts.retain(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros));
     Ok(Json(json!({ "posts": posts })))
 }
 
@@ -160,11 +183,13 @@ async fn create_post(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
+            let cutoff = hidden_before(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .get_forum_post(&channel_id, &thread_id, &thread_id)
                 .await?
                 .filter(|post| !post.is_deleted && post.is_thread_starter)
+                .filter(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
                 .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
             let post_id = state
                 .wdb
@@ -213,7 +238,7 @@ async fn update_post(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
+            let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
                 && !can_moderate(&state, &auth, &channel_id, existing.author_user_id, None).await?
             {
@@ -267,7 +292,7 @@ async fn delete_post(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
+            let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
                 && !can_moderate(
                     &state,
@@ -315,7 +340,7 @@ async fn vote_post(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            live_post(&state, &channel_id, &thread_id, &post_id).await?;
+            live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
             if !matches!(payload.direction.as_str(), "up" | "down") {
                 return Err(AppError::BadRequest(
                     "Vote direction must be up or down".into(),
@@ -354,8 +379,8 @@ async fn mark_solution(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            let target = live_post(&state, &channel_id, &thread_id, &post_id).await?;
-            let starter = Some(live_post(&state, &channel_id, &thread_id, &thread_id).await?)
+            let target = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
+            let starter = Some(live_post(&state, &auth, &channel_id, &thread_id, &thread_id).await?)
                 .filter(|starter| starter.is_thread_starter)
                 .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
             let caller = auth.user_id as u64;

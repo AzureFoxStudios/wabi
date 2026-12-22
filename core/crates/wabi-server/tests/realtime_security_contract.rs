@@ -1127,6 +1127,93 @@ async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_
     assert_eq!(parent_of(child.clone()).await, None);
 }
 
+/// Only the owner and allowed admins mark rooms. A moderator, who may move
+/// text rooms, must not open one to AI accounts by moving it out of a human
+/// voice room.
+#[tokio::test]
+async fn moving_a_room_out_of_a_human_voice_room_keeps_it_a_human_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let moderator = state.wdb.create_user("moderator", None, "registered-test-hash").await.unwrap();
+    let role = json!({"userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner});
+    state.wdb.ingest_event("rbac", "assign_role", &role).await.unwrap();
+    let mut rooms = Vec::new();
+    for (name, kind) in [("voice", ChannelKind::Voice), ("notes", ChannelKind::Text), ("topics", ChannelKind::Text)] {
+        rooms.push(state.wdb.create_channel(name, kind, owner, false).await.unwrap());
+    }
+    let [voice, notes, topics] = &rooms[..] else { unreachable!() };
+    for room in [notes, topics] {
+        state.wdb.update_channel(room, &json!({"parent_id": voice}), owner).await.unwrap();
+    }
+    let app = app(&state);
+    let marked = app.clone().oneshot(
+        Request::put(format!("/server-center/ai-spaces/{voice}"))
+            .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"mode": "human"}).to_string())).unwrap(),
+    ).await.unwrap();
+    assert_eq!(marked.status(), StatusCode::OK);
+    let closed = |id: String| {
+        let state = state.clone();
+        async move {
+            let channel = state.wdb.get_channel(&id).await.unwrap().unwrap();
+            assert_eq!(channel.parent_id, None, "the room was moved");
+            wabi_server::ai_spaces::is_human_space(&state, &channel).await
+        }
+    };
+
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    client.emit("reorder-channels", json!({"channels": [{"id": notes, "position": 0, "parentId": null}]})).await;
+    reordered(&mut client, notes, Value::Null).await;
+    assert!(closed(notes.clone()).await);
+
+    // The room settings path keeps it too.
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    admin.emit("update-channel-settings", json!({"channelId": topics, "settings": {"parentId": null}})).await;
+    admin.event("channel-settings-updated").await;
+    assert!(closed(topics.clone()).await);
+    // Someone who may mark can move a room in. People with it open are told.
+    let guest_room = state.wdb.create_channel("lounge", ChannelKind::Text, owner, false).await.unwrap();
+    admin.emit("reorder-channels", json!({"channels": [{"id": guest_room, "position": 0, "parentId": voice}]})).await;
+    loop {
+        let told = client.event("ai-space-updated").await;
+        if told["channelId"] == json!(guest_room) { assert_eq!(told["effective"], "human"); break; }
+    }
+
+    // The three ways a review got a room open: in and out in one batch, a
+    // parent that does not exist, and closing one without being allowed to.
+    let extra = state.wdb.create_channel("extra", ChannelKind::Text, owner, false).await.unwrap();
+    let inner = state.wdb.create_channel("inner", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.update_channel(&inner, &json!({"parent_id": voice}), owner).await.unwrap();
+    for refused in [
+        json!([{"id": inner, "position": 1, "parentId": null}, {"id": inner, "position": 1, "parentId": voice}]),
+        json!([{"id": extra, "position": 1, "parentId": voice}]),
+    ] {
+        client.emit("reorder-channels", json!({"channels": refused})).await;
+        let error = client.event("reorder-channels-error").await;
+        assert!(error["error"].is_string(), "{error}");
+    }
+    admin.emit("update-channel-settings", json!({"channelId": inner, "settings": {"parentId": "ch_missing"}})).await;
+    admin.event("channel-settings-error").await;
+    assert_eq!(state.wdb.get_channel(&inner).await.unwrap().unwrap().parent_id.as_deref(), Some(voice.as_str()));
+    assert_eq!(state.wdb.get_channel(&extra).await.unwrap().unwrap().parent_id, None);
+    let last = wabi_server::ai_spaces::load(dir.path().to_str().unwrap()).unwrap().changes.clone();
+    assert_eq!(last.iter().map(|change| change.actor).collect::<Vec<_>>(), [owner as i64, moderator as i64, owner as i64]);
+
+    // A room whose parent is gone (older data) does not stop the owner from
+    // ordering the rooms, nor can another room be put where it is.
+    let orphan = state.wdb.create_channel("orphan", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.update_channel(&orphan, &json!({"parent_id": "ch_missing"}), owner).await.unwrap();
+    admin.emit("reorder-channels", json!({"channels": [{"id": extra, "position": 1, "parentId": "ch_missing"}]})).await;
+    admin.event("reorder-channels-error").await;
+    admin.emit("reorder-channels", json!({"channels": [
+        {"id": extra, "position": 7, "parentId": null}, {"id": orphan, "position": 8, "parentId": "ch_missing"},
+    ]})).await;
+    reordered(&mut admin, &extra, Value::Null).await;
+    assert_eq!(state.wdb.get_channel(&orphan).await.unwrap().unwrap().position, 8);
+}
+
 #[tokio::test]
 async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization() {
     let dir = tempfile::tempdir().unwrap();

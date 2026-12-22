@@ -155,6 +155,21 @@ impl ForumProjection {
         Ok(results)
     }
 
+    /// When the newest thread or post still in a channel was written.
+    pub fn newest_created_at(state: &ProjectionState, channel_id: &str) -> Option<i64> {
+        let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
+        prefix.extend_from_slice(channel_id.as_bytes());
+        let mut newest = None;
+        state.prefix_scan("forum_posts", &prefix, |_key, value| {
+            if let Ok(record) = decode_record(value) {
+                if !record.is_deleted {
+                    newest = newest.max(Some(record.created_at_micros));
+                }
+            }
+        });
+        newest
+    }
+
     /// Remove all soft-deleted records from the `forum_posts` index.
     pub fn compact(state: &ProjectionState) -> usize {
         state.compact_index("forum_posts", |_key, value| {

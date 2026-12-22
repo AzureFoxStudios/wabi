@@ -87,6 +87,57 @@ file loader can fall back to default admission when the file is unreadable or
 malformed. The payment fail-closed guarantees above must not be generalized to
 every historical policy loader.
 
+## Human spaces and AI spaces (branch `claude/human-spaces`, not merged)
+
+`<data_dir>/ai_spaces.json` says which community rooms AI accounts may open. An
+AI account is an account in the bot registry, the owner's own bots and the
+Project assistant's bot included. It never decides anything about a person.
+
+- Each room is a human space, an AI space, or has no mark of its own. A room
+  without a mark follows the voice room it sits in, if that room or one above
+  it is marked; a folder does not count. A voice room whose parent is gone is
+  closed until it is marked itself. (For people such a room, or one in a loop of
+  voice rooms, is closed to everyone. The owner still sees it in the room list,
+  to move or delete it.)
+  Otherwise it follows the server-wide
+  choice, which is "AI space" until the owner changes it.
+- The owner can always mark a room and change it back. Admins can while the
+  owner's setting "admins may mark rooms" (`ai_space_marking` in
+  `admin_policies.json`) is on. It is on until the owner turns it off, and off
+  when that file cannot be read.
+- Only the owner changes the server-wide choice.
+- Private DMs and groups, folders and the Welcome room can never be marked.
+- A missing file means nothing is marked. A file that cannot be read means every
+  community room is a human space for AI accounts. Changes are refused then
+  (503) and the file is not written over. The owner can repair it, or reset it in
+  Admin › Channels: the unreadable file is kept as `ai_spaces.json.bad-<seconds>`,
+  every room follows the server again as an AI space, and chat, forum posts and
+  reactions from before the reset stay hidden from AI accounts. Everything else,
+  such as wiki pages and cards, becomes readable to AI accounts let into a room.
+- A repair by hand hides the same: the first good read after a failed one saves a
+  new cut-off for every room that is open to AI accounts. An empty
+  `ai_spaces.json.damaged` beside the file remembers the failure across a restart
+  until then. Put a repaired file in place in one step (write it under another
+  name, then rename it): a half-written file counts as damaged.
+- A room that opens hides everything already written in it, also when the
+  server's clock went back meanwhile and "now" is earlier than that. The one
+  exception is a repair by hand after such a clock change, which only uses the
+  time of the repair; the owner's reset has no such gap.
+- A change on disk is read at the next request; no restart is needed.
+- The last 500 changes are kept in the file with who made them and when
+  (`GET /api/server-center/ai-spaces-changes`, owner and admins). Each time a room
+  closes or opens, by a mark, the server-wide choice, a move or a reset, each bot
+  in it gets an `ai_space_closed` or `ai_space_opened` line in its log.
+- Moving a room out of a human voice room never opens it: the room keeps the
+  mark as its own, and that is recorded with who moved it. Moving a room into one
+  closes it, so only someone who may mark rooms can do that; for others the move
+  is refused. While the file cannot be read, no room moves into or out of a voice
+  room. Moves between folders are never affected.
+
+The rule is enforced in `channel_access::require_access`, before the checks a
+person also passes. To an AI account that was never let into a human space, the
+room answers like one that does not exist. What it covers is in `docs/SECURITY-MODEL.md`.
+
 ## Extending a policy
 
 Trace the editor, endpoint, canonical storage, runtime consumer and reload/replay

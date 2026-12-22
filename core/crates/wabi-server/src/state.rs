@@ -1140,6 +1140,48 @@ impl AppState {
         )
     }
 
+    /// The owner's `ai_space_marking` setting ("Admins may mark rooms").
+    pub async fn admins_may_mark_ai_spaces(&self) -> bool {
+        self.owner_switch_on_when_unset("ai_space_marking", "adminsMayMark").await
+    }
+
+    /// The owner's `bot_blob_downloads` setting ("Bots can download files by
+    /// fingerprint").
+    pub async fn bot_blob_downloads_allowed(&self) -> bool {
+        self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// An owner setting in `admin_policies.json` that is on until the owner
+    /// turns it off, read on every call without a lock or a cache. On when the
+    /// file or the key is missing; off when the file cannot be read, is not a
+    /// JSON object, or holds anything but `{<field>: true|false, ...}` there.
+    async fn owner_switch_on_when_unset(&self, key: &str, field: &str) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file unreadable; setting reads as off");
+                return false;
+            }
+        };
+        let policies = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(serde_json::Value::Object(policies)) => policies,
+            _ => {
+                tracing::warn!(key, "policy file is not a JSON object; setting reads as off");
+                return false;
+            }
+        };
+        let Some(stored) = policies.get(key) else { return true };
+        match stored.as_object().and_then(|setting| setting.get(field)) {
+            Some(serde_json::Value::Bool(on)) => *on,
+            _ => {
+                tracing::warn!(key, "stored value is malformed; setting reads as off");
+                false
+            }
+        }
+    }
+
     // ─── Token revocation ────────────────────────────────────────────────────
 
     fn revocation_file_path(data_dir: &str) -> PathBuf {

@@ -28,6 +28,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Select from '$lib/components/ui/Select.svelte';
 	import Switch from '$lib/components/ui/Switch.svelte';
+	import { canMarkRooms, effectiveChoice, loadRoomAiSpace, markWarning, planSave, roomChoiceOptions, saveProblem, saveRoomAiSpace, type RoomAiSpace, type RoomChoice } from '$lib/aiSpaceChoice';
 	import {
 		gateOptions,
 		canManageChannel,
@@ -103,7 +104,10 @@
 
 	function selectTab(id: ChannelSettingsTab): void {
 		activeTab = id;
-		if (id === 'permissions') void ensureGateLoaded();
+		if (id === 'permissions') {
+			ensureGateLoaded();
+			ensureAiSpaceLoaded();
+		}
 	}
 
 	/** At 640px and under the tablist is a row (see the style block); say so to assistive tech. */
@@ -259,6 +263,45 @@
 		if (isStaff && gateApplies && (gateStatus === 'idle' || gateStatus === 'error')) void loadGate();
 	}
 
+	// ---------------------------------------------------------------- AI accounts (human space or AI space)
+	let aiStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
+	let aiRoom: RoomAiSpace | null = null;
+	let aiBase: RoomChoice | null = null;
+	let tempAi: RoomChoice = '';
+	let aiServer = '';
+	let aiProblem = '';
+	$: aiReady = aiRoom?.state === 'ready' ? aiRoom : null;
+	$: aiEditable = aiReady !== null && canMarkRooms($currentUser?.highestRole, aiReady.adminsMayMark);
+	$: aiWarning = aiReady && aiBase !== null && tempAi !== aiBase
+		? markWarning($_, aiReady.effective, effectiveChoice(tempAi, aiReady.follows), aiReady.bots)
+		: null;
+
+	async function loadAiSpace(): Promise<void> {
+		const server = $activeServerUrl;
+		const id = channel.id;
+		aiServer = server;
+		aiStatus = 'loading';
+		try {
+			const token = getAuthToken(server);
+			if (!token) throw new Error('not signed in');
+			const answer = await loadRoomAiSpace({ server, token }, id);
+			if (aiServer !== server || channel.id !== id) return;
+			if (answer.state === 'unknown') throw new Error('unclear answer');
+			aiRoom = answer;
+			aiBase = answer.state === 'ready' ? answer.choice : null;
+			tempAi = aiBase ?? '';
+			aiStatus = 'ready';
+		} catch (error) {
+			if (aiServer !== server || channel.id !== id) return;
+			console.warn('[channel-settings] AI space load failed', error);
+			aiStatus = 'error';
+		}
+	}
+
+	function ensureAiSpaceLoaded(): void {
+		if (isStaff && gateApplies && (aiStatus === 'idle' || aiStatus === 'error')) void loadAiSpace();
+	}
+
 	// ---------------------------------------------------------------- Lore binding (spec 2026-08-28 P1.4)
 	let loreBindingAvailable = false;
 	let loreBindingActive = false;
@@ -399,6 +442,11 @@
 		draftRetention = undefined;
 		gateStatus = 'idle';
 		gateBase = null;
+		aiStatus = 'idle';
+		aiRoom = null;
+		aiBase = null;
+		tempAi = '';
+		aiProblem = '';
 		saveError = '';
 		clearState = 'idle';
 	}
@@ -417,6 +465,7 @@
 		voiceForceSolo: channel.voiceSettings?.forceSolo === true,
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
+		aiSpace: aiBase,
 		// Nothing stores this yet (see the handoff), so the client default is the baseline.
 		afkAnnounce: true
 	} satisfies ChannelDraftBaseline;
@@ -431,6 +480,7 @@
 			voiceForceSolo: tempVoiceForceSolo,
 			renderWindow: tempLiveRenderWindow,
 			gate: gateStatus === 'ready' ? tempGate : null,
+			aiSpace: aiEditable ? tempAi : null,
 			afkAnnounce: liveActive ? tempAfkAnnounce : true,
 			retention: draftRetention,
 			liveFields: liveActive ? [tempLiveTtl, tempLiveCap, tempLiveGrace, tempLiveAttachMax] : []
@@ -576,7 +626,35 @@
 	async function handleSave(): Promise<void> {
 		if (saving || !dirty) return;
 		saveError = '';
-		if (gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase) {
+		if (aiEditable && aiBase !== null && tempAi !== aiBase) {
+			// Someone may have changed the room since this opened. Warn about what is true now.
+			saving = true;
+			const wanted = tempAi;
+			await loadAiSpace();
+			tempAi = wanted;
+			saving = false;
+			await tick();
+			if (aiStatus !== 'ready' || !aiEditable) {
+				activeTab = 'permissions';
+				return;
+			}
+		}
+		// Asked before anything is sent, so Cancel leaves the role gate alone too.
+		const opening = aiReady !== null && effectiveChoice(tempAi, aiReady.follows) === 'ai';
+		const steps = await planSave(
+			{
+				gate: gateStatus === 'ready' && gateBase !== null && tempGate !== gateBase,
+				mark: aiEditable && aiBase !== null && tempAi !== aiBase,
+				warning: aiWarning
+			},
+			(warning) => confirmAction({
+				title: $_('ai_space.confirm_title'),
+				body: warning,
+				confirm: $_(opening ? 'ai_space.confirm_open' : 'ai_space.confirm_close')
+			})
+		);
+		if (!steps) return;
+		if (steps.includes('gate')) {
 			saving = true;
 			try {
 				await gateRequest(
@@ -588,6 +666,23 @@
 			} catch (error) {
 				console.warn('[channel-settings] channel gate save failed', error);
 				saveError = 'gate';
+				saving = false;
+				activeTab = 'permissions';
+				return;
+			}
+			saving = false;
+		}
+		if (steps.includes('ai_space')) {
+			saving = true;
+			try {
+				const token = getAuthToken(aiServer);
+				if (!token) throw new Error('');
+				await saveRoomAiSpace({ server: aiServer, token }, channel.id, tempAi);
+				aiBase = tempAi;
+			} catch (error) {
+				console.warn('[channel-settings] AI space save failed', error);
+				aiProblem = saveProblem($_, error);
+				saveError = 'ai_space';
 				saving = false;
 				activeTab = 'permissions';
 				return;
@@ -957,6 +1052,33 @@
 						{#if saveError === 'gate'}
 							<Notice class="cs-notice" title={$_('chset.gate_save_title')} text={$_('chset.gate_save_text')} />
 						{/if}
+						{#if isStaff}
+							<div class="w-srow w-srow--seal cs-ai-row">
+								<div class="w-srow__text">
+									<p class="w-srow__label"><Icon name="users" size={14} />{$_('ai_space.label')}</p>
+									<p class="w-srow__hint">
+										{#if aiRoom?.state === 'unreadable'}{$_('ai_space.unreadable')}{:else}{$_('ai_space.hint')}{/if}
+										{#if aiReady && !aiEditable} {$_('ai_space.hint_admin_off')}{/if}
+									</p>
+									{#if aiWarning}<p class="w-srow__hint cs-ai-warning" role="status">{aiWarning}</p>{/if}
+								</div>
+								<div class="w-srow__control">
+									{#if aiReady && aiEditable}
+										<Select ariaLabel={$_('ai_space.label')} options={roomChoiceOptions($_, aiReady)} bind:value={tempAi} align="end" />
+									{:else if aiReady}
+										<span class="cs-fact">{$_(aiReady.effective === 'human' ? 'ai_space.human' : 'ai_space.ai')}</span>
+									{:else if aiStatus === 'loading' || aiStatus === 'idle'}
+										<span class="w-skel cs-skel" aria-hidden="true"></span>
+									{/if}
+								</div>
+							</div>
+							{#if aiStatus === 'error'}
+								<Notice class="cs-notice" title={$_('ai_space.load_failed')} onretry={() => void loadAiSpace()} retryLabel={$_('ai_space.retry')} />
+							{/if}
+							{#if saveError === 'ai_space'}
+								<Notice class="cs-notice" title={$_('ai_space.label')} text={aiProblem} />
+							{/if}
+						{/if}
 					{/if}
 					<div class="w-srow w-srow--seal">
 						<div class="w-srow__text">
@@ -1200,6 +1322,11 @@
 		margin-top: 16px;
 	}
 
+	.cs-ai-warning { color: var(--w-text); }
+	/* The longest choice is a sentence: on a phone it sits under the words, not beside them. */
+	@media (max-width: 640px) {
+		.cs-ai-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+	}
 	.cs-fact {
 		color: var(--w-text);
 		font: var(--w-t-ui);

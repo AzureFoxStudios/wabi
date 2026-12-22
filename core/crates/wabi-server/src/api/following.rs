@@ -141,10 +141,12 @@ async fn poll(
         else {
             continue;
         };
-        let history = state
+        let mut history = state
             .wdb
             .list_messages_typed(&requested.channel_id, HISTORY_WINDOW)
             .await?;
+        let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+        history.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
         let (cursor_reset, selected) = select_delta(
             history,
             requested.after_message_id.as_deref(),

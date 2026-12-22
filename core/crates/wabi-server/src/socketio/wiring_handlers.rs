@@ -790,6 +790,19 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
             return;
         }
     }
+    let mut ai_spaces = None;
+    if let Some(parent) = settings.get("parentId").filter(|parent| parent.is_string() || parent.is_null()) {
+        match crate::ai_spaces::before_moves(&state.app, &[(channel_id.as_str(), parent.as_str())], caller_id).await {
+            Ok(before) => ai_spaces = before,
+            Err(refusal) => {
+                let _ = socket.emit("channel-settings-error", &json!({
+                    "channelId": channel_id,
+                    "error": refusal.message(),
+                }));
+                return;
+            }
+        }
+    }
 
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));
@@ -878,6 +891,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;
     }
     drop(relink_membership);
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;
 
     let mut payload = json!({
         "channelId": channel_id,

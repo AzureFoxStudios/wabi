@@ -78,3 +78,7 @@ The independent native helper and user service are documented in
 `helpers/wabi-project/scripts/install.sh "$HOME/.local"`; it requires no
 frontend/Authority build, Node or Docker. Live worker migration is a separate
 operator action.
+
+## Human spaces (branch `claude/human-spaces`, not merged)
+
+A Project that is marked a human space refuses the assistant: a new request for a bot is refused with the reason, and a run that was waiting or already going is refused at its next claim or step. People still see the Project, its cards, its wiki and the run. When the Project is an AI space again, a waiting request can be picked up. A run that had already started usually needs a person to press resume. Rules and limits: [security model](../SECURITY-MODEL.md).

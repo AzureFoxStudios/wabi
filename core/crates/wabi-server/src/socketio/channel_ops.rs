@@ -114,9 +114,16 @@ async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec
     // batch before applying any position changes.
     let mut relinked: Vec<String> = Vec::new();
     for entry in channels {
+        let mut stored_parent = None;
         for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
-            if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
-                return (false, relinked);
+            match state.app.wdb.get_channel(id).await {
+                Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind) => {
+                    if entry.get("id").and_then(Value::as_str) == Some(id) { stored_parent = c.parent_id; }
+                }
+                // A row that only repeats a parent that is gone moves nothing;
+                // it must not stop the owner from ordering the other rooms.
+                Ok(None) if stored_parent.as_deref() == Some(id) => {}
+                _ => return (false, relinked),
             }
         }
         // A Voice child's Voice parent carries access policy (channel_access
@@ -258,6 +265,13 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    let ai_spaces = match crate::ai_spaces::before_moves(&state.app, &changes, caller_id).await {
+        Ok(before) => before,
+        Err(refusal) => {
+            let _ = socket.emit("reorder-channels-error", &json!({"error": refusal.message()}));
+            return;
+        }
+    };
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -301,6 +315,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
     }
     drop(membership);
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it

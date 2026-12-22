@@ -269,12 +269,13 @@ async fn submit_media_operation(
 
 /// A DM or group call is private: to anyone outside the chat, the owner
 /// included, its room answers like an unknown id. Server rank is not consulted.
+/// So does a human space's room to an AI account outside it.
 async fn refuse_private_room_outsider(
     state: &AppState,
     user_id: i64,
     channel_id: &str,
 ) -> Result<(), MediaApiError> {
-    match crate::channel_access::private_chat_hidden_from(state, user_id, channel_id).await {
+    match crate::channel_access::room_hidden_from(state, user_id, channel_id).await {
         Ok(false) => Ok(()),
         Ok(true) => Err(MediaApiError::NotFound),
         Err(error) => {

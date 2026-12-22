@@ -83,17 +83,40 @@ pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id
     }
 }
 
+/// `private_chat_hidden_from`, and for an AI account also a human space it was
+/// never let into, or a room that is gone. A route that finds something by
+/// another id answers these like an id that does not exist.
+pub async fn room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    if private_chat_hidden_from(state, user_id, channel_id).await? {
+        return Ok(true);
+    }
+    if user_id <= 0 || !state.bot_registry.is_bot(user_id as u64).await {
+        return Ok(false);
+    }
+    let Some(channel) = state.wdb.get_channel(channel_id).await? else { return Ok(true) };
+    Ok(closed_to_ai_account(state, user_id, &channel).await && !is_member(state, user_id, channel_id).await?)
+}
+
 /// Persisted Server Center role gate for ordinary channels. Existing channel
 /// membership never overrides a stricter current role requirement.
+///
+/// A voice room whose voice parents cannot be followed (one is gone, or they
+/// form a loop) is closed to everyone. It is an answer about that one room, so
+/// a list of rooms survives it.
 pub async fn channel_role_allows(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    Ok(voice_tree_allows(state, user_id, channel_id).await?.unwrap_or(false))
+}
+
+/// `channel_role_allows`; `None` when the voice parents cannot be followed.
+async fn voice_tree_allows(state: &AppState, user_id: i64, channel_id: &str) -> Result<Option<bool>> {
     let mut current = channel_id.to_owned();
     let mut seen = HashSet::new();
     for _ in 0..32 {
         if !seen.insert(current.clone()) {
-            return Err(AppError::Internal("Cyclic voice parent policy".into()));
+            return Ok(None);
         }
         if !own_channel_role_allows(state, user_id, &current).await? {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let channel = state
             .wdb
@@ -101,19 +124,17 @@ pub async fn channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
             .await?
             .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
         if channel.channel_kind != ChannelKind::Voice {
-            return Ok(true);
+            return Ok(Some(true));
         }
         let Some(parent_id) = channel.parent_id else {
-            return Ok(true);
+            return Ok(Some(true));
         };
-        let parent = state
-            .wdb
-            .get_channel(&parent_id)
-            .await?
-            .ok_or_else(|| AppError::Forbidden("Voice parent is unavailable".into()))?;
+        let Some(parent) = state.wdb.get_channel(&parent_id).await? else {
+            return Ok(None);
+        };
         // Categories organize the sidebar; they are not voice authority.
         if parent.channel_kind != ChannelKind::Voice {
-            return Ok(true);
+            return Ok(Some(true));
         }
         let blacklist = state.get_blacklist().await.ok_or_else(|| {
             AppError::Internal("Channel restriction enforcement unavailable".into())
@@ -124,13 +145,12 @@ pub async fn channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
             .is_some()
             || !(is_member(state, user_id, &parent_id).await? || state.is_admin(user_id).await)
         {
-            return Ok(false);
+            return Ok(Some(false));
         }
         current = parent_id;
     }
-    Err(AppError::Internal(
-        "Voice parent policy exceeds depth limit".into(),
-    ))
+    // Deeper than any real nesting.
+    Ok(None)
 }
 
 async fn own_channel_role_allows(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
@@ -180,6 +200,15 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         }
         None => return Err(AppError::NotFound("Channel not found".into())),
     };
+    // An AI account learns about a human space only if it was placed there, and
+    // then only one fixed sentence. To any other the room is not there.
+    if closed_to_ai_account(state, user_id, &channel).await {
+        return Err(if is_member(state, user_id, channel_id).await? {
+            human_space_refusal()
+        } else {
+            AppError::NotFound("Channel not found".into())
+        });
+    }
     let blacklist = state
         .get_blacklist()
         .await
@@ -206,14 +235,30 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
     Err(AppError::Forbidden("Channel access denied".into()))
 }
 
+/// True when `user_id` is an AI account (a registered bot, enabled or not) and
+/// the room is a human space, or cannot be told to be an AI space. Never true
+/// for a person, and for a person the marks are not even looked at: a damaged
+/// marks file costs people nothing. The bot check takes no lock.
+pub async fn closed_to_ai_account(state: &AppState, user_id: i64, channel: &Channel) -> bool {
+    user_id > 0
+        && state.bot_registry.is_bot(user_id as u64).await
+        && crate::ai_spaces::is_human_space(state, channel).await
+}
+
+/// The one answer an AI account gets in a human space. It says nothing about
+/// what the room is.
+pub fn human_space_refusal() -> AppError {
+    AppError::Forbidden("This is a human space; AI accounts cannot open it".into())
+}
+
 /// True when `user_id` reaches this channel only through the admin access
 /// bypass in `require_access`: an ordinary channel it is not a member of.
 pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
     Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
 }
 
-/// Joinable ordinary channels plus the caller's private conversations. There is
-/// no persisted private/min_role flag on ordinary Channel records today.
+/// Joinable ordinary channels plus the caller's private conversations; an AI
+/// account is not shown human spaces. There is no persisted private/min_role flag on ordinary Channel records today.
 pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec<Channel>> {
     let blacklist = state
         .get_blacklist()
@@ -240,7 +285,15 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
             .await
             .is_none()
             && (is_conversation(channel.channel_kind)
-                || channel_role_allows(state, user_id, &channel.channel_id).await?)
+                || match voice_tree_allows(state, user_id, &channel.channel_id).await {
+                    // Deleted while the list was made.
+                    Err(AppError::NotFound(_)) => false,
+                    // Closed, but the owner sees that it is there, to move or
+                    // delete it.
+                    Ok(None) => state.is_owner(user_id).await,
+                    allowed => allowed? == Some(true),
+                })
+            && !closed_to_ai_account(state, user_id, &channel).await
         {
             visible.push(channel);
         }
@@ -415,7 +468,7 @@ pub async fn require_channel(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(path): Path<ChannelPath>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response> {
     let channel = require_access(&state, auth.user_id, &path.channel_id).await?;
@@ -426,6 +479,10 @@ pub async fn require_channel(
     {
         require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await?;
     }
+    // For handlers behind `require_channel_with_read_gate`: it still holds the
+    // caller's credential, and checking a bot's key again would wait for ever
+    // behind a queued key change. They read `Extension<AuthUser>` instead.
+    request.extensions_mut().insert(auth);
     Ok(next.run(request).await)
 }
 

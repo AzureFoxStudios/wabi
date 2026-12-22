@@ -104,6 +104,16 @@ async fn get_channel(
     if crate::channel_access::is_conversation(channel.channel_kind) {
         crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     } else {
+        // A room's name and description already say what it is about, and any
+        // other refusal would say that it exists: this comes first.
+        if crate::channel_access::closed_to_ai_account(&state, auth.user_id, &channel).await {
+            // To a bot that was never placed there, the room is not there.
+            return Err(if crate::channel_access::is_member(&state, auth.user_id, &id).await? {
+                crate::channel_access::human_space_refusal()
+            } else {
+                AppError::NotFound(format!("Channel {id} not found"))
+            });
+        }
         if !crate::channel_access::channel_role_allows(&state, auth.user_id, &id).await? {
             return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
         }
@@ -316,7 +326,21 @@ async fn create_channel(
     // Reject damaged/invalid defaults before creating discoverable state.
     crate::api::retention_policy::all(&state.config.data_dir)?;
     let default_retention = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
-    let channel_id = state.wdb.create_channel(&name, channel_kind, auth.user_id as u64, req.force_spoiler).await?;
+    // The parent is part of the first stored event: a room made inside a human
+    // voice room is never outside it, not even for a moment.
+    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let channel_id = {
+        // Deleting a room waits for this, so the parent is still there when the
+        // new room is stored.
+        let _membership = state.membership_gate.read().await;
+        if let Some(parent) = new_parent.as_deref() {
+            // A private chat answers like a room that does not exist.
+            if !state.wdb.get_channel(parent).await?.is_some_and(|parent| !crate::channel_access::is_conversation(parent.channel_kind)) {
+                return Err(AppError::BadRequest("The room or folder to put this in does not exist".into()));
+            }
+        }
+        state.wdb.create_channel_with_parent(&name, channel_kind, auth.user_id as u64, req.force_spoiler, new_parent.as_deref()).await?
+    };
     if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention).await {
         if let Err(cleanup) = state.wdb.delete_channel(&channel_id, auth.user_id as u64).await {
             tracing::error!(%channel_id, %cleanup, "failed to remove channel after initial retention save failed");
@@ -328,17 +352,6 @@ async fn create_channel(
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
     let _ = req.description;
-
-    let new_parent = req.parent_id().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
-    if let Some(parent) = new_parent.as_deref() {
-        if let Err(e) = state.wdb.update_channel(
-            &channel_id,
-            &serde_json::json!({ "parent_id": parent }),
-            auth.user_id as u64,
-        ).await {
-            tracing::warn!(channel_id, parent, error = %e, "failed to set parent_id on new channel");
-        }
-    }
 
     let lore_channel_id = channel_id.strip_prefix("ch_")
         .and_then(|hex| i64::from_str_radix(hex, 16).ok()).unwrap_or(0);
@@ -495,6 +508,13 @@ async fn delete_channel(
                 ));
             }
             if query.preserve_children {
+                // A room kept from inside a human voice room stays a human space.
+                let moves: Vec<(&str, Option<&str>)> = all_channels.iter()
+                    .filter(|c| c.is_active && c.parent_id.as_deref() == Some(id.as_str()))
+                    .map(|c| (c.channel_id.as_str(), None))
+                    .collect();
+                crate::ai_spaces::keep_across_moves(&state.config.data_dir, &all_channels, &moves, auth.user_id, true)
+                    .map_err(|refusal| AppError::Conflict(refusal.message().into()))?;
                 let mut root_position = all_channels
                     .iter()
                     .filter(|channel| channel.is_active && channel.parent_id.is_none())
@@ -526,7 +546,8 @@ async fn delete_channel(
                 }
                 deleted_ids.truncate(1);
             }
-            for channel_id in &deleted_ids {
+            // Innermost first: should one fail, no room is left without its parent.
+            for channel_id in deleted_ids.iter().rev() {
                 state
                     .wdb
                     .delete_channel(channel_id, auth.user_id as u64)
@@ -589,6 +610,10 @@ async fn join_channel(
         None => return Err(AppError::NotFound(format!("Channel {id} not found"))),
     };
     let already_member = crate::channel_access::is_member(&state, user_id, &id).await?;
+    // Before the answers below, which tell a Project from another room.
+    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+        return Err(if already_member { crate::channel_access::human_space_refusal() } else { AppError::NotFound(format!("Channel {id} not found")) });
+    }
     let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
     if blacklist.is_channel_banned(&id, user_id).await.is_some() {
         return Err(AppError::Forbidden("Banned from this channel".into()));
@@ -633,8 +658,10 @@ async fn list_channel_reactions(
     auth: AuthUser,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>> {
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut all_reactions = Vec::new();
     for msg in &messages {
         for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }

@@ -36,6 +36,14 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 `admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
 
+## Bot download and room marking settings
+
+The same `admin_policies.json` holds two more owner settings, on a branch that is not merged yet: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
+
+## Human space marks
+
+`ai_spaces.json` in the data directory (on a branch that is not merged yet) says which rooms AI accounts may not open, when each room last opened to them again, and who made the last 500 changes. Keep it with the rest of the data. Without the file every room is open to AI accounts that were let in, and old human-space chat becomes readable to them. Restoring an older copy can bring back old marks and lose those times, with the same effect: after a restore, check the rooms in Admin › Channels before you switch bots on. While the file cannot be read, AI accounts are kept out of every community room; people are not affected. Repair the file, or let the owner use "Reset AI settings" in Admin › Channels, which keeps the unreadable file under another name. Either way, chat, forum posts and reactions written before that moment stay hidden from AI accounts. A repair is recognised by the empty file `ai_spaces.json.damaged` next to it, which the server removes itself; replacing the whole data directory from a backup takes that file away too, and then the times in the backup hold.
+
 ## Voice moderation upgrade recovery
 
 Older server builds committed mute/deafen events without projecting them into

@@ -4024,7 +4024,7 @@ impl WdbAdapter {
         self.create_channel_with_parent(name, wabidb::domain::ChannelKind::Voice, owner_user_id, false, Some(parent)).await
     }
 
-    async fn create_channel_with_parent(
+    pub(crate) async fn create_channel_with_parent(
         &self,
         name: &str,
         channel_kind: wabidb::domain::ChannelKind,
