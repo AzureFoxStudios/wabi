@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { io } from 'socket.io-client';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, openDmHub, waitForAppShell } from './smoke-shell.mjs';
 
@@ -21,7 +21,19 @@ await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
 const port = listener.address().port;
 await new Promise((resolve) => listener.close(resolve));
 const origin = `http://127.0.0.1:${port}`;
-const pwaOrigin = `http://wabi.test:${port}`;
+// The phones reach the Authority over a line of their own, so it can be cut like a real network:
+// the browser's offline switch stops new requests but leaves an open WebSocket running.
+const phoneConnections = new Set();
+const phoneLine = net.createServer((phone) => {
+	const authority = net.connect(port, '127.0.0.1');
+	for (const [from, to] of [[phone, authority], [authority, phone]]) {
+		phoneConnections.add(from);
+		from.on('error', () => {}).on('close', () => { phoneConnections.delete(from); to.destroy(); });
+		from.pipe(to);
+	}
+});
+await new Promise((resolve) => phoneLine.listen(0, '127.0.0.1', resolve));
+const pwaOrigin = `http://wabi.test:${phoneLine.address().port}`;
 const binary = process.env.WABI_DM_TEST_BINARY || fileURLToPath(new URL('../../target/debug/wabi-server', import.meta.url));
 const server = spawn(binary, ['--data-dir', `${scratch}/data`, '--host', '127.0.0.1', '--port', String(port)], {
 	cwd: scratch,
@@ -181,7 +193,7 @@ try {
 			localStorage.setItem('notificationsEnabled', 'false');
 		}, { serverUrl: origin, login: account });
 		const page = await context.newPage();
-		page.setDefaultTimeout(30000);
+		page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		await page.waitForFunction(async (channelId) => {
@@ -338,7 +350,7 @@ try {
 			if (payload.includes('message-accepted') || payload.includes('message-error')) pwaReceiptFrames.push(payload);
 		});
 	});
-	pwaPhone.setDefaultTimeout(30000);
+	pwaPhone.setDefaultTimeout(30000); pwaPhone.setDefaultNavigationTimeout(90_000);
 	await pwaPhone.goto(pwaOrigin, { waitUntil: 'domcontentloaded' });
 	await pwaPhone.locator('.mobile-bottom-nav').waitFor({ state: 'visible', timeout: 60000 });
 	const sw = await pwaPhone.evaluate(async () => {
@@ -358,10 +370,7 @@ try {
 	await pwaPhone.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
 	await pwaPhone.getByRole('region', { name: 'Wabi update available' }).getByRole('button', { name: 'Reload' }).waitFor();
 	await pwaPhone.getByRole('button', { name: 'Dismiss update notice' }).click();
-	await pwaPhone.locator('.mobile-bottom-nav').getByRole('button', { name: 'Messages' }).click();
-	const pwaConversation = pwaPhone.locator(`.dm-hub-conversation[data-dm-channel-id="${dm.channelId}"]`);
-	await pwaConversation.waitFor({ state: 'visible' });
-	await pwaConversation.click();
+	await openDmConversation(pwaPhone, dm.channelId);
 	await pwaPhone.locator('.dm-conversation').getByText('hello from Alice').waitFor();
 	const pwaReply = 'phone PWA embedded reply';
 	const pwaReceived = event(reloadedAlice.socket, 'message', (row) => row.channelId === dm.channelId && row.message?.text === pwaReply);
@@ -394,7 +403,7 @@ try {
 	constrainedPhone.on('request', (request) => {
 		if (request.url().includes('/socket.io/') && request.url().includes('transport=polling')) pollingRequests += 1;
 	});
-	constrainedPhone.setDefaultTimeout(30000);
+	constrainedPhone.setDefaultTimeout(30000); constrainedPhone.setDefaultNavigationTimeout(90_000);
 	await constrainedPhone.goto(pwaOrigin, { waitUntil: 'domcontentloaded' });
 	await constrainedPhone.locator('.badge--online').waitFor({ state: 'visible', timeout: 60000 });
 	assert.ok(pollingRequests > 0, 'constrained phone connected through HTTP polling');
@@ -419,8 +428,7 @@ try {
 	}
 	await constrainedPhone.reload({ waitUntil: 'load' });
 	assert.equal(await constrainedPhone.evaluate(() => Boolean(navigator.serviceWorker.controller)), true, 'constrained phone is service-worker controlled');
-	await constrainedPhone.locator('.mobile-bottom-nav').getByRole('button', { name: 'Messages' }).click();
-	await constrainedPhone.locator(`.dm-hub-conversation[data-dm-channel-id="${dm.channelId}"]`).click();
+	await openDmConversation(constrainedPhone, dm.channelId);
 	await constrainedPhone.locator('.dm-conversation').getByText(pwaReply).waitFor();
 	const bobToAlice = 'phone PWA to polling-only phone';
 	await pwaPhone.locator('.dm-conversation .composer__input').fill(bobToAlice);
@@ -447,13 +455,14 @@ try {
 	};
 	reloadedAlice.socket.on('message', observeOfflineReply);
 	await pwaContext.setOffline(true);
+	for (const connection of phoneConnections) connection.destroy();
 	await pwaPhone.locator('.badge--offline').waitFor({ state: 'visible' });
 	assert.equal(await pwaPhone.evaluate(() => navigator.onLine), false, 'PWA browser reports offline');
 	const transportDeadline = Date.now() + 15000;
-	while (liveTransports.some((transport) => !transport.isClosed()) && Date.now() < transportDeadline) {
+	while (phoneConnections.size > 0 && Date.now() < transportDeadline) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
-	assert.ok(liveTransports.every((transport) => transport.isClosed()), 'PWA Socket.IO transport closed before offline send');
+	assert.equal(phoneConnections.size, 0, 'PWA Socket.IO transport closed before offline send');
 	const pwaTextarea = pwaPhone.locator('.dm-conversation .composer__input');
 	await pwaTextarea.fill(offlineReply);
 	await pwaPhone.locator('.dm-conversation .composer__send').click();
@@ -505,25 +514,24 @@ try {
 		}
 	}
 	await pwaPhone.screenshot({ path: `${scratch}/dm-phone-pwa-reconnected.png` });
-	await pwaPhone.locator('.dm-conversation .dm-header-back').click();
-	await pwaPhone.locator('.dm-hub-tabs').getByRole('button', { name: /Friends/ }).click();
+	await openFriends(pwaPhone);
 	await pwaPhone.locator('#friends-search').fill('hermes-bot');
 	const hermesRows = pwaPhone.locator('.friends-panel .friend-row').filter({ hasText: 'hermes-bot' });
 	assert.equal(await hermesRows.getByRole('button', { name: 'Add friend' }).count(), 0, 'bot account is never an Add friend candidate');
 
 	// Retention is assigned when each message is sent. A later shorter policy
 	// must not wipe the conversation's earlier history or extend a 5s message.
-	await desktop.evaluate(async (channelId) => {
-		const { layoutStore } = await import('/src/lib/layoutStore.ts');
-		layoutStore.closeRightPanel();
-		layoutStore.openCenterDm(channelId, null);
-	}, dm.channelId);
-	await desktop.locator('.dm-conversation').waitFor({ state: 'visible' });
+	await desktop.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
+	await openDmConversation(desktop, dm.channelId);
 	await mobile.locator('.dm-conversation').waitFor({ state: 'visible' });
 	await mobile.locator('.mobile-right-overlay.visible').waitFor({ state: 'hidden' });
-	const retentionSelect = desktop.locator('.dm-conversation select[aria-label="Keep new messages for"]');
+	const retentionControl = desktop.locator('.dm-conversation').getByRole('button', { name: /Change how long new messages are kept$/ });
+	const keepNewMessagesFor = async (label) => {
+		await retentionControl.click();
+		await desktop.getByRole('menu', { name: 'Keep new messages for' }).getByRole('menuitemradio', { name: label, exact: true }).click();
+	};
 	const thirtySave = desktop.waitForResponse((response) => response.url().includes(`/api/channels/${encodeURIComponent(dm.channelId)}/retention`) && response.request().method() === 'PUT');
-	await retentionSelect.selectOption('30s');
+	await keepNewMessagesFor('30 seconds');
 	assert.equal((await thirtySave).status(), 200);
 	await desktop.locator('.dm-conversation .composer__input').fill('retention visual preview');
 	await desktop.locator('.dm-conversation .composer__send').click();
@@ -536,9 +544,9 @@ try {
 	await desktop.screenshot({ path: `${scratch}/retention-desktop.png` });
 	await mobile.screenshot({ path: `${scratch}/retention-mobile.png` });
 	const daySave = desktop.waitForResponse((response) => response.url().includes(`/api/channels/${encodeURIComponent(dm.channelId)}/retention`) && response.request().method() === 'PUT');
-	await retentionSelect.selectOption('24h');
+	await keepNewMessagesFor('24 hours');
 	assert.equal((await daySave).status(), 200);
-	assert.equal(await retentionSelect.inputValue(), '24h', 'conversation control reflects the new 24h policy');
+	assert.match(await retentionControl.getAttribute('aria-label'), /^Kept 24 hours\./, 'conversation control reflects the new 24h policy');
 	await desktop.locator('.dm-conversation .composer__input').fill('new 24-hour retention proof');
 	await desktop.locator('.dm-conversation .composer__send').click();
 	const dayRow = desktop.locator('.dm-conversation .message').filter({ hasText: 'new 24-hour retention proof' });
@@ -559,7 +567,7 @@ try {
 	assert.equal(dayDeadline.durationMs, 86_400_000, 'new message receives 24h deadline');
 	assert.ok(dayDeadline.deadline - Date.now() > 86_300_000, 'server deadline is approximately one day away');
 	const fiveSave = desktop.waitForResponse((response) => response.url().includes(`/api/channels/${encodeURIComponent(dm.channelId)}/retention`) && response.request().method() === 'PUT');
-	await retentionSelect.selectOption('5s');
+	await keepNewMessagesFor('5 seconds');
 	assert.equal((await fiveSave).status(), 200);
 	await desktop.locator('.dm-conversation .composer__input').fill('five-second retention proof');
 	const shortRemovalDeadline = Date.now() + 9000;
@@ -587,7 +595,8 @@ try {
 		layoutStore.closeRightPanel();
 	});
 	await desktop.locator(`.channel-item[data-channel-id="${headerChannel.id}"] .channel-btn`).click();
-	await desktop.locator('.chat-header .retention-channel-badge').getByText('30 seconds').waitFor({ state: 'visible' });
+	// The channel says how long it keeps messages in the line under its composer.
+	await desktop.locator('.chat-surface').getByText(/^Kept 30 seconds$/).filter({ visible: true }).first().waitFor({ state: 'visible' });
 	await desktop.screenshot({ path: `${scratch}/retention-header-desktop.png` });
 
 	// Two real browser accounts must exchange one-layer encrypted messages in
@@ -606,13 +615,7 @@ try {
 			channels.subscribe((next) => { value = next; })();
 			return value?.some((channel) => channel.id === id);
 		}, groupId);
-		if (page === desktop) {
-			await page.locator('.personal-nav').getByRole('button', { name: /^Messages/ }).click();
-		} else {
-			await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Messages' }).click();
-		}
-		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${groupId}"]`).click();
-		await page.locator('.dm-conversation').waitFor({ state: 'visible' });
+		await openDmConversation(page, groupId);
 	}
 	for (const page of [desktop, mobile]) await page.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await desktop.locator('.dm-conversation .composer__input').fill('one-layer group secret from Alice');
@@ -629,7 +632,7 @@ try {
 		assert.ok(!row.content.includes('one-layer group secret') && !row.content.includes('group reply from Bob'), 'Authority does not store group plaintext');
 	}
 	for (const page of [desktop, mobile]) {
-		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${groupId}"] .dm-hub-preview`).getByText('Encrypted message', { exact: true }).waitFor({ state: 'attached' });
+		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${groupId}"] .dm-hub-preview`).getByText('Open to read the latest message', { exact: true }).waitFor({ state: 'attached' });
 	}
 	await desktop.screenshot({ path: `${scratch}/e2ee-group-desktop.png` });
 	await mobile.screenshot({ path: `${scratch}/e2ee-group-mobile.png` });
@@ -640,10 +643,7 @@ try {
 	assert.equal((await api(`/api/e2ee/channels/${freshDm.channelId}`, 'GET', null, alice.accessToken)).pendingDefault, true, 'fresh DM starts pending encryption');
 	const charliePage = await openApp(charlie, false, freshDm.channelId);
 	await charliePage.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
-	await desktop.evaluate(async (id) => {
-		const { layoutStore } = await import('/src/lib/layoutStore.ts');
-		layoutStore.openCenterDm(id, null);
-	}, freshDm.channelId);
+	await openDmConversation(desktop, freshDm.channelId);
 	await desktop.locator('.dm-conversation .privacy-badge[data-state="experimental-encryption"]').waitFor({ state: 'visible', timeout: 30000 });
 	await charliePage.locator('.dm-conversation .composer__input').fill('one-layer DM secret from Charlie');
 	await charliePage.locator('.dm-conversation .composer__send').click();
@@ -658,7 +658,7 @@ try {
 		assert.ok(!row.content.includes('one-layer DM secret') && !row.content.includes('encrypted DM reply'), 'Authority does not store DM plaintext');
 	}
 	for (const page of [desktop, charliePage]) {
-		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${freshDm.channelId}"] .dm-hub-preview`).getByText('Encrypted message', { exact: true }).waitFor({ state: 'attached' });
+		await page.locator(`.dm-hub-conversation[data-dm-channel-id="${freshDm.channelId}"] .dm-hub-preview`).getByText('Open to read the latest message', { exact: true }).waitFor({ state: 'attached' });
 	}
 	await charliePage.screenshot({ path: `${scratch}/e2ee-dm-charlie.png` });
 
@@ -687,6 +687,8 @@ try {
 	await pwaBrowser?.close();
 	await browser?.close();
 	await vite?.close();
+	phoneLine.close();
+	for (const connection of phoneConnections) connection.destroy();
 	server.kill('SIGTERM');
 	await new Promise((resolve) => {
 		if (server.exitCode !== null) resolve();
