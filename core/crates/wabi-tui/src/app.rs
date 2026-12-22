@@ -61,6 +61,8 @@ pub enum BgMsg {
         request_id: u64,
         message: String,
     },
+    /// The account behind a sign-in remembered from an earlier run.
+    WhoAmI(crate::api::WhoAmI),
     ActionOk(String),
     Error(String),
     Info(String),
@@ -151,6 +153,8 @@ pub enum PromptKind {
 pub struct LorePreview {
     pub path: String,
     pub lines: Vec<String>,
+    /// First line on screen.
+    pub scroll: usize,
 }
 
 /// One display row of the channel sidebar.
@@ -198,6 +202,8 @@ pub struct App {
     pub login_request_id: u64,
     pub msg_scroll: usize,
     pub show_help: bool,
+    /// Rows scrolled in a help page taller than the terminal.
+    pub help_scroll: usize,
     pub logs: VecDeque<String>,
     pub bg_tx: mpsc::Sender<BgMsg>,
     pub bg_rx: mpsc::Receiver<BgMsg>,
@@ -399,6 +405,7 @@ impl App {
             login_request_id: 0,
             msg_scroll: 0,
             show_help: false,
+            help_scroll: 0,
             logs: VecDeque::with_capacity(LOG_CAP),
             bg_tx,
             bg_rx,
@@ -425,10 +432,11 @@ impl App {
             match app.api.health().await {
                 Ok(blob) => {
                     app.health_blob = blob;
-                    app.status = format!("Connected · {}", app.config.server_url);
+                    app.status = "Connected".into();
                     app.log("health ok");
                     app.spawn_load_channels();
                     if app.config.token.is_some() {
+                        app.spawn_who_am_i();
                         app.spawn_load_users();
                         app.spawn_admin_stats();
                     }
@@ -490,6 +498,17 @@ impl App {
                 .as_deref(),
             Some("owner" | "admin")
         )
+    }
+
+    /// Failure changes nothing: the name stays, the role stays unknown.
+    fn spawn_who_am_i(&self) {
+        let api = self.api.clone();
+        let tx = self.bg_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(me) = api.who_am_i().await {
+                let _ = tx.send(BgMsg::WhoAmI(me)).await;
+            }
+        });
     }
 
     pub fn spawn_load_channels(&self) {
@@ -915,7 +934,7 @@ impl App {
     /// `:lore` subcommand dispatch — `new`, `push`, `import`, `health`, bare.
     fn run_lore_command(&mut self, args: &[&str]) {
         if self.config.token.is_none() {
-            self.set_error("Not logged in — press l".into());
+            self.set_error("Sign in first: press l.".into());
             return;
         }
         let sub = args.first().copied().unwrap_or("list");
@@ -1034,7 +1053,8 @@ impl App {
                     };
                     self.log(format!("loaded {} channels", self.channels.len()));
                     if self.active_channel.is_none() {
-                        let first = self.channels.first().map(|c| c.id.clone());
+                        // The first row a person could pick: never a category heading.
+                        let first = self.filtered_channels().first().map(|c| c.id.clone());
                         self.set_active_channel(first);
                     }
                     // First live connect once we have a room to join.
@@ -1089,7 +1109,7 @@ impl App {
                 }
                 BgMsg::Health(h) => {
                     self.health_blob = h;
-                    self.status = format!("Healthy · {}", self.config.server_url);
+                    self.status = "Server is healthy".into();
                     self.log("health refreshed");
                 }
                 BgMsg::SendOk {
@@ -1205,6 +1225,15 @@ impl App {
                         self.set_error(message);
                     }
                 }
+                BgMsg::WhoAmI(me) => {
+                    if let (Some(user), true) = (&mut self.user, self.config.token.is_some()) {
+                        user.id = me.user_id;
+                        user.username = me.username;
+                        if me.is_owner {
+                            user.highest_role = Some("owner".into());
+                        }
+                    }
+                }
                 BgMsg::ActionOk(m) => {
                     self.log(m.clone());
                     self.status = m;
@@ -1214,10 +1243,11 @@ impl App {
                     self.set_error(e);
                 }
                 BgMsg::Info(m) => {
-                    self.log(m);
+                    self.log(m.clone());
+                    self.status = m;
                 }
                 BgMsg::LiveConnected => {
-                    self.status = format!("LIVE · {}", self.config.server_url);
+                    self.status = "Connected".into();
                     self.log("live feed connected");
                     if let Some(ref ch) = self.active_channel {
                         self.live.join_channel(ch);
@@ -1225,7 +1255,7 @@ impl App {
                 }
                 BgMsg::LiveDisconnected(reason) => {
                     // Poll loop re-engages automatically via live_ok guard.
-                    self.status = "POLL · live offline".into();
+                    self.status = "Live updates are down".into();
                     self.log(format!("live disconnected: {reason}"));
                 }
                 BgMsg::LiveAuthFailed(reason) => {
@@ -1308,6 +1338,7 @@ impl App {
     }
 
     pub fn set_error(&mut self, error: String) {
+        let error = plain_error(&error);
         self.error = Some(error);
         self.dirty = true;
     }
@@ -1360,8 +1391,17 @@ impl App {
             return Ok(true);
         }
         if self.show_help || self.mode == AppMode::Help {
+            let end = crossterm::terminal::size().map_or(0, |(w, h)| crate::ui::help_end(w, h));
+            match key {
+                KeyCode::Char('j') | KeyCode::Down => self.help_scroll = (self.help_scroll + 1).min(end),
+                KeyCode::Char('k') | KeyCode::Up => self.help_scroll = self.help_scroll.min(end).saturating_sub(1),
+                KeyCode::PageDown | KeyCode::Char(' ') => self.help_scroll = (self.help_scroll + 10).min(end),
+                KeyCode::PageUp => self.help_scroll = self.help_scroll.min(end).saturating_sub(10),
+                _ => {}
+            }
             if matches!(key, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')) {
                 self.show_help = false;
+                self.help_scroll = 0;
                 if self.mode == AppMode::Help {
                     self.mode = AppMode::Normal;
                 }
@@ -1395,13 +1435,11 @@ impl App {
             }
             KeyCode::Tab => {
                 self.screen = self.screen.next();
-                self.status = format!("Screen · {}", self.screen.label());
                 self.on_screen_enter();
                 return Ok(true);
             }
             KeyCode::BackTab => {
                 self.screen = self.screen.prev();
-                self.status = format!("Screen · {}", self.screen.label());
                 self.on_screen_enter();
                 return Ok(true);
             }
@@ -1429,7 +1467,10 @@ impl App {
                 self.on_screen_enter();
                 return Ok(true);
             }
-            KeyCode::Char('l') | KeyCode::Char('L') => {
+            // Signed in on Lore, `l` is the pane key it says it is.
+            KeyCode::Char('l') | KeyCode::Char('L')
+                if self.screen != Screen::Lore || self.user.is_none() =>
+            {
                 self.mode = AppMode::Login;
                 self.login_username = self.config.username.clone().unwrap_or_default();
                 self.login_password.clear();
@@ -1442,6 +1483,7 @@ impl App {
                 return Ok(true);
             }
             KeyCode::Esc => {
+                self.lore_preview = None;
                 self.clear_error();
                 return Ok(true);
             }
@@ -1509,14 +1551,23 @@ impl App {
 
     fn handle_chat_keys(&mut self, key: KeyCode) -> Result<bool> {
         match key {
-            KeyCode::Char('i') | KeyCode::Char('I') => {
-                self.mode = AppMode::Input;
-            }
+            KeyCode::Char('i') | KeyCode::Char('I') => self.start_writing(),
             KeyCode::Char('/') => {
                 self.mode = AppMode::Command;
                 self.command = "filter ".into();
             }
-            KeyCode::Char('h') | KeyCode::Left => self.focus = FocusPane::Left,
+            KeyCode::Char('h') | KeyCode::Left => {
+                self.focus = match self.focus {
+                    FocusPane::Right => FocusPane::Center,
+                    _ => FocusPane::Left,
+                };
+            }
+            KeyCode::Right => {
+                self.focus = match self.focus {
+                    FocusPane::Left => FocusPane::Center,
+                    _ => FocusPane::Right,
+                };
+            }
             KeyCode::Char(' ') => {
                 self.focus = match self.focus {
                     FocusPane::Left => FocusPane::Center,
@@ -1526,19 +1577,11 @@ impl App {
             }
             KeyCode::Char('j') | KeyCode::Down => self.nav_channels(1),
             KeyCode::Char('k') | KeyCode::Up => self.nav_channels(-1),
-            KeyCode::PageUp => {
-                let max = self
-                    .active_channel
-                    .as_ref()
-                    .and_then(|id| self.messages.get(id))
-                    .map(|m| m.len().saturating_sub(1))
-                    .unwrap_or(0);
-                self.msg_scroll = (self.msg_scroll + 8).min(max);
-            }
-            KeyCode::PageDown => {
-                self.msg_scroll = self.msg_scroll.saturating_sub(8);
-            }
+            KeyCode::PageUp => self.scroll_messages(8),
+            KeyCode::PageDown => self.scroll_messages(-8),
+            KeyCode::End => self.msg_scroll = 0,
             KeyCode::Enter => {
+                self.focus = FocusPane::Center;
                 if let Some(ref ch_id) = self.active_channel.clone() {
                     self.spawn_load_messages(ch_id);
                 }
@@ -1546,6 +1589,97 @@ impl App {
             _ => {}
         }
         Ok(true)
+    }
+
+    fn start_writing(&mut self) {
+        self.screen = Screen::Chat;
+        self.focus = FocusPane::Center;
+        self.mode = AppMode::Input;
+    }
+
+    /// Positive goes back in time.
+    fn scroll_messages(&mut self, by: i32) {
+        let count = self
+            .active_channel
+            .as_ref()
+            .and_then(|id| self.messages.get(id))
+            .map_or(0, Vec::len);
+        self.msg_scroll = self
+            .msg_scroll
+            .saturating_add_signed(by as isize)
+            .min(count.saturating_sub(1));
+    }
+
+    fn scroll_preview(&mut self, by: i32) {
+        if let Some(preview) = &mut self.lore_preview {
+            preview.scroll = preview
+                .scroll
+                .saturating_add_signed(by as isize)
+                .min(preview.lines.len().saturating_sub(1));
+        }
+    }
+
+    /// Clicks and the wheel do what the keys do. Dialogs are keyboard only.
+    pub fn handle_mouse(
+        &mut self,
+        event: crossterm::event::MouseEvent,
+        area: ratatui::layout::Rect,
+    ) {
+        use crate::ui::Hit;
+        use crossterm::event::{MouseButton, MouseEventKind};
+        let open = matches!(self.mode, AppMode::Normal | AppMode::Input);
+        if !open || self.show_help || self.error.is_some() {
+            return;
+        }
+        let wheel = match event.kind {
+            MouseEventKind::ScrollUp => 1,
+            MouseEventKind::ScrollDown => -1,
+            MouseEventKind::Down(MouseButton::Left) => {
+                match crate::ui::hit(self, area, event.column, event.row) {
+                    Some(Hit::Tab(screen)) => {
+                        self.mode = AppMode::Normal;
+                        self.screen = screen;
+                        self.on_screen_enter();
+                    }
+                    Some(Hit::Channel(id)) => {
+                        self.focus = FocusPane::Center;
+                        self.set_active_channel(Some(id));
+                    }
+                    Some(Hit::User(index)) => self.selected_user = index,
+                    Some(Hit::Repo(index)) => self.select_repo(index),
+                    Some(Hit::Compose) => self.start_writing(),
+                    None => return,
+                }
+                self.dirty = true;
+                return;
+            }
+            _ => return,
+        };
+        match self.screen {
+            Screen::Chat => self.scroll_messages(wheel * 2),
+            Screen::Users => {
+                let last = self.filtered_users().len().saturating_sub(1);
+                self.selected_user = self.selected_user.saturating_add_signed(-wheel as isize).min(last);
+            }
+            Screen::Lore => self.scroll_preview(-wheel * 3),
+            Screen::Server | Screen::Logs => return,
+        }
+        self.dirty = true;
+    }
+
+    /// Pasted text goes where typed text would, all at once: a line break in it does not send.
+    pub fn handle_paste(&mut self, text: &str) {
+        let one_line = || text.replace(['\r', '\n'], " ").trim().to_string();
+        match self.mode {
+            AppMode::Input => self.input.push_str(&text.replace("\r\n", "\n").replace('\r', "\n")),
+            AppMode::Command => self.command.push_str(&one_line()),
+            AppMode::Prompt => self.prompt.push_str(&one_line()),
+            AppMode::ServerSetup => self.server_input.push_str(&one_line()),
+            AppMode::Login if self.login_field == 0 => self.login_username.push_str(&one_line()),
+            AppMode::Login => self.login_password.push_str(&one_line()),
+            AppMode::Normal | AppMode::LoginLoading | AppMode::Help => return,
+        }
+        self.dirty = true;
     }
 
     fn nav_channels(&mut self, delta: i32) {
@@ -1587,8 +1721,17 @@ impl App {
                     self.set_error("Admin/owner only".into());
                     return Ok(true);
                 }
+                let Some((id, who)) = self
+                    .filtered_users()
+                    .get(self.selected_user)
+                    .map(|u| (u.user_id, u.username.clone()))
+                else {
+                    return Ok(true);
+                };
                 self.prompt_kind = Some(PromptKind::ResetPassword);
-                self.prompt_title = "New password for selected user".into();
+                self.prompt_title = format!("New password for {who}");
+                // Fixed now: a list that reloads meanwhile must not change whose it is.
+                self.pending_reset = Some((id, who, String::new()));
                 self.prompt.clear();
                 self.mode = AppMode::Prompt;
             }
@@ -1663,6 +1806,17 @@ impl App {
         Ok(true)
     }
 
+    fn select_repo(&mut self, index: usize) {
+        self.lore_selected = index;
+        self.lore_file_cursor = 0;
+        self.lore_preview = None;
+        if let Some(id) = self.selected_lore_channel_id() {
+            if !self.lore_files.contains_key(&id) {
+                self.spawn_lore_refresh_channel(id);
+            }
+        }
+    }
+
     fn handle_lore_keys(&mut self, key: KeyCode) -> Result<bool> {
         let repos = self.lore_channels().len();
         let files = self
@@ -1682,29 +1836,19 @@ impl App {
             KeyCode::Char('j') | KeyCode::Down => {
                 if self.focus == FocusPane::Left {
                     if repos > 0 {
-                        self.lore_selected = (self.lore_selected + 1).min(repos - 1);
-                        self.lore_file_cursor = 0;
-                        self.lore_preview = None;
-                        if let Some(id) = self.selected_lore_channel_id() {
-                            if !self.lore_files.contains_key(&id) {
-                                self.spawn_lore_refresh_channel(id);
-                            }
-                        }
+                        self.select_repo((self.lore_selected + 1).min(repos - 1));
                     }
+                } else if self.lore_preview.is_some() {
+                    self.scroll_preview(1);
                 } else if files > 0 {
                     self.lore_file_cursor = (self.lore_file_cursor + 1).min(files - 1);
                 }
             }
             KeyCode::Char('k') | KeyCode::Up => {
                 if self.focus == FocusPane::Left {
-                    self.lore_selected = self.lore_selected.saturating_sub(1);
-                    self.lore_file_cursor = 0;
-                    self.lore_preview = None;
-                    if let Some(id) = self.selected_lore_channel_id() {
-                        if !self.lore_files.contains_key(&id) {
-                            self.spawn_lore_refresh_channel(id);
-                        }
-                    }
+                    self.select_repo(self.lore_selected.saturating_sub(1));
+                } else if self.lore_preview.is_some() {
+                    self.scroll_preview(-1);
                 } else {
                     self.lore_file_cursor = self.lore_file_cursor.saturating_sub(1);
                 }
@@ -1712,8 +1856,11 @@ impl App {
             KeyCode::Char('r') | KeyCode::Enter => {
                 self.spawn_lore_refresh();
             }
+            KeyCode::PageDown => self.scroll_preview(16),
+            KeyCode::PageUp => self.scroll_preview(-16),
             KeyCode::Char('v') => {
                 // Preview the selected text file (small files only).
+                self.focus = FocusPane::Center;
                 let sel = self.selected_lore_channel_id();
                 let file = sel
                     .and_then(|id| self.lore_files.get(&id))
@@ -1737,6 +1884,7 @@ impl App {
                                         .send(BgMsg::LorePreview(LorePreview {
                                             path,
                                             lines,
+                                            scroll: 0,
                                         }))
                                         .await;
                                 }
@@ -1763,7 +1911,7 @@ impl App {
                 let text = self.input.trim().to_string();
                 if !text.is_empty() {
                     if self.config.token.is_none() {
-                        self.set_error("Not logged in — press l".into());
+                        self.set_error("Sign in first: press l.".into());
                         self.input.clear();
                         self.mode = AppMode::Normal;
                         return Ok(true);
@@ -1870,10 +2018,15 @@ impl App {
                 self.command.clear();
             }
             KeyCode::Enter => {
-                let cmd = self.command.trim().to_string();
+                let cmd = crate::commands::resolve(self);
                 self.mode = AppMode::Normal;
                 self.command.clear();
                 self.run_command(&cmd);
+            }
+            KeyCode::Tab => {
+                if let Some(first) = crate::commands::suggestions(self).into_iter().next() {
+                    self.command = first.insert;
+                }
             }
             KeyCode::Char(c) => self.command.push(c),
             KeyCode::Backspace => {
@@ -1884,7 +2037,7 @@ impl App {
         Ok(true)
     }
 
-    fn run_command(&mut self, cmd: &str) {
+    pub(crate) fn run_command(&mut self, cmd: &str) {
         let mut parts = cmd.split_whitespace();
         let head = parts.next().unwrap_or("").to_lowercase();
         match head.as_str() {
@@ -1916,12 +2069,12 @@ impl App {
             }
             "filter" => {
                 self.channel_filter = parts.collect::<Vec<_>>().join(" ");
-                self.status = format!("Channel filter: {:?}", self.channel_filter);
+                self.status = filter_status("channels", &self.channel_filter);
             }
             "ufilter" => {
                 self.user_filter = parts.collect::<Vec<_>>().join(" ");
                 self.selected_user = 0;
-                self.status = format!("User filter: {:?}", self.user_filter);
+                self.status = filter_status("people", &self.user_filter);
             }
             "goto" => {
                 let name = parts.collect::<Vec<_>>().join(" ").to_lowercase();
@@ -1939,6 +2092,16 @@ impl App {
             }
             "help" => self.show_help = true,
             "lore" => self.run_lore_command(&parts.collect::<Vec<_>>()),
+            "theme" => {
+                let name = parts.next().unwrap_or("");
+                if crate::theme::choose(name) {
+                    self.config.theme = name.into();
+                    let _ = self.config.save();
+                    self.status = format!("Theme: {name}");
+                } else {
+                    self.set_error(format!("Themes: {}.", crate::theme::THEMES.join(", ")));
+                }
+            }
             "fps" => {
                 if let Some(raw) = parts.next() {
                     if let Ok(n) = raw.parse::<f32>() {
@@ -1994,7 +2157,7 @@ impl App {
             }
             "" => {}
             other => self.set_error(format!(
-                "Unknown :{other} — try :chat :users :server :logs :lore :filter :ufilter :goto :refresh :logout :fps :poll :eink :help"
+                "Unknown :{other} — try :chat :users :server :logs :lore :filter :ufilter :goto :refresh :logout :theme :fps :poll :eink :help"
             )),
         }
     }
@@ -2015,16 +2178,13 @@ impl App {
                 self.prompt_kind = None;
                 if let Some(PromptKind::ResetPassword) = kind {
                     if value.len() < 6 {
-                        self.set_error("Password must be ≥ 6 chars".into());
+                        self.pending_reset = None;
+                        self.set_error("A password needs at least 6 characters.".into());
                         return Ok(true);
                     }
-                    if let Some(u) = self
-                        .filtered_users()
-                        .get(self.selected_user)
-                        .map(|u| (*u).clone())
-                    {
+                    if let Some((_, _, new_password)) = &mut self.pending_reset {
                         // The server needs the acting admin's own step-up proof.
-                        self.pending_reset = Some((u.user_id, u.username.clone(), value));
+                        *new_password = value;
                         self.prompt_kind = Some(PromptKind::ResetPasswordOwn);
                         self.prompt_title = "Your own password (to confirm the reset)".into();
                         self.mode = AppMode::Prompt;
@@ -2198,6 +2358,30 @@ impl App {
 /// order, then unfiled channels. Categories only appear when they have
 /// visible children (with a filter active, empty ones collapse). Headers are
 /// containers, never selectable surfaces. Pure so it stays unit-testable.
+/// Servers answer a refusal with JSON; a person gets the sentence inside it.
+fn plain_error(error: &str) -> String {
+    let (lead, body) = error.split_at(error.find('{').unwrap_or(error.len()));
+    let said = serde_json::from_str::<serde_json::Value>(body).ok().and_then(|json| {
+        ["error", "message"].iter().find_map(|key| json.get(key)?.as_str().map(str::to_string))
+    });
+    match said {
+        // `Login failed: Login failed: {…}`: each layer added its own name for the same thing.
+        Some(said) => {
+            let what = lead.split(": ").next().unwrap_or("").trim();
+            if what.is_empty() { said } else { format!("{what}: {said}.").replace("..", ".") }
+        }
+        None => error.to_string(),
+    }
+}
+
+fn filter_status(what: &str, filter: &str) -> String {
+    if filter.is_empty() {
+        format!("Showing all {what}")
+    } else {
+        format!("Showing {what} matching “{filter}”")
+    }
+}
+
 pub fn channel_rows<'a>(channels: &'a [Channel], filter: &str) -> Vec<ChannelRow<'a>> {
     let q = filter.to_lowercase();
     let visible =
@@ -2330,7 +2514,7 @@ fn collect_push_files(root: &std::path::Path) -> std::io::Result<Vec<(std::path:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn ch(id: &str, name: &str, kind: ChannelKind, position: i32, parent: Option<&str>) -> Channel {
@@ -2484,9 +2668,9 @@ mod tests {
     // App::new reads and writes the real config file under dirs::config_dir(),
     // which follows XDG_CONFIG_HOME on Linux. These tests point it at a fresh
     // temp directory and hold one lock so they never race each other.
-    static CONFIG_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static CONFIG_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    async fn signed_in_app(tag: &str) -> (App, std::path::PathBuf) {
+    pub(crate) async fn signed_in_app(tag: &str) -> (App, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "wabi-tui-test-{}-{tag}",
             std::process::id()
@@ -2503,6 +2687,72 @@ mod tests {
         app.api.set_token("OLD-TOKEN".into());
         app.mode = AppMode::Normal;
         (app, dir.join("wabi").join("config.toml"))
+    }
+
+    #[tokio::test]
+    async fn a_reset_goes_to_the_person_it_names_even_if_the_list_reloads() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let person = |user_id: i64, name: &str| RegisteredUser {
+            user_id,
+            username: name.into(),
+            profile_picture: None,
+            color: String::new(),
+        };
+        let (mut app, _) = signed_in_app("reset").await;
+        app.user = Some(User { id: 1, username: "avery".into(), handle: None, highest_role: Some("owner".into()) });
+        app.screen = Screen::Users;
+        app.users = vec![person(4, "nora"), person(5, "theo")];
+        app.handle_key(KeyCode::Char('p')).expect("key");
+        assert_eq!(app.prompt_title, "New password for nora");
+        app.users.insert(0, person(3, "hermes"));
+        app.prompt = "long enough".into();
+        app.handle_key(KeyCode::Enter).expect("key");
+        let (id, name, password) = app.pending_reset.clone().expect("waits for the admin's own password");
+        assert_eq!((id, name.as_str(), password.as_str()), (4, "nora", "long enough"));
+        app.handle_key(KeyCode::Esc).expect("key");
+        assert!(app.pending_reset.is_none());
+    }
+
+    #[test]
+    fn errors_are_sentences() {
+        let raw = r#"Login failed: Login failed: {"error":"Invalid username or password","type":"Unauthorized"}"#;
+        assert_eq!(plain_error(raw), "Login failed: Invalid username or password.");
+        assert_eq!(plain_error("Channels: timed out"), "Channels: timed out");
+        assert_eq!(plain_error("odd {not json"), "odd {not json");
+    }
+
+    #[tokio::test]
+    async fn a_remembered_owner_is_recognised_and_a_signed_out_app_is_not_signed_in_again() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let me = || {
+            let body = r#"{"userId":7,"username":"avery","email":null,"isGuest":false,"isBot":false,"createdAt":0,"isOwner":true}"#;
+            BgMsg::WhoAmI(serde_json::from_str(body).expect("the server's answer"))
+        };
+        let (mut app, _) = signed_in_app("who").await;
+        app.user = Some(User { id: 0, username: "avery".into(), handle: None, highest_role: None });
+        app.bg_tx.try_send(me()).expect("queue");
+        app.poll_bg();
+        assert!(app.is_adminish());
+        assert_eq!(app.user.as_ref().map(|u| u.id), Some(7));
+
+        app.run_command("logout");
+        app.bg_tx.try_send(me()).expect("queue");
+        app.poll_bg();
+        assert!(app.user.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_first_channel_opened_is_never_a_category() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, _) = signed_in_app("first").await;
+        app.config.token = None;
+        let list = vec![
+            ch("c_a", "Cat A", ChannelKind::Category, 0, None),
+            ch("t1", "general", ChannelKind::Text, 1, Some("c_a")),
+        ];
+        app.bg_tx.try_send(BgMsg::Channels(list)).expect("queue");
+        app.poll_bg();
+        assert_eq!(app.active_channel.as_deref(), Some("t1"));
     }
 
     fn live_message(id: &str) -> BgMsg {

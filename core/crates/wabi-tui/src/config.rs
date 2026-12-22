@@ -19,8 +19,7 @@ pub struct Config {
     /// Overridable via `WABI_TUI_POLL_SECS`.
     #[serde(default = "default_poll_secs")]
     pub poll_secs: f32,
-    /// Color theme. One of: indigo (default), ember, forest, mono, slate,
-    /// violet.
+    /// Color theme, one of `theme::THEMES`; empty is `ink`. `:theme` writes it.
     #[serde(default)]
     pub theme: String,
 }
