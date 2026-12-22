@@ -45,6 +45,9 @@ MAX_REMOVAL_ROOMS = 64
 MAX_REMOVAL_TAGS = 8
 MAX_REMOVAL_IDENTITIES = 256
 SIGN_IN_TAG_HEX = 16
+# The largest difference between the Wabi server's clock and this machine's that
+# the node works with.
+CLOCK_DIFFERENCE_SECONDS = 300
 WATCH_SECONDS = 3600
 WATCH_PERIOD_SECONDS = 30
 WATCH_MAX_PER_ROOM = 1024
@@ -448,6 +451,17 @@ def _refuse_shape(condition: bool, message: str) -> None:
         raise ControllerError(message)
 
 
+def _refuse_future(cutoff_seconds: int, field: str, unit: str) -> None:
+    """Refuse a cut-off that has not come yet, such as a time in the wrong unit.
+
+    Everybody has joined before such a cut-off, so it would remove people who
+    joined after the ban or sign-out, and a release would silence later bans.
+    """
+    _refuse_shape(cutoff_seconds > int(time.time()) + CLOCK_DIFFERENCE_SECONDS,
+                  f"{field} is in the future: send unix {unit}, and check the clocks of the "
+                  "Wabi server and the Media Node")
+
+
 def _hex_tag(value: Any) -> str:
     if not isinstance(value, str) or len(value) != SIGN_IN_TAG_HEX:
         raise ControllerError("signInTags must be 16 hex characters each")
@@ -463,8 +477,9 @@ def _account_prefix(value: Any) -> str:
     """
     text = value if isinstance(value, str) else ""
     digits = text.removeprefix("user:").removesuffix(":")
-    if not text.startswith("user:") or not text.endswith(":") or not digits.isdigit() \
-            or not digits or len(digits) > 20:
+    # isdigit() alone also accepts digits of other scripts.
+    if not text.startswith("user:") or not text.endswith(":") \
+            or not (digits.isascii() and digits.isdigit()) or len(digits) > 20:
         raise ControllerError("accountPrefixes must look like 'user:<number>:'")
     return text
 
@@ -475,7 +490,12 @@ def validate_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
     Every field is checked before a single request is made, because a job that
     is half understood could remove the wrong people. Unknown extra fields are
     refused too: the server that sends this is the only writer, so an unknown
-    field means the two sides disagree about what will be removed.
+    field means the two sides disagree about what will be removed. Inside a room
+    entry only tenantNamespace, roomId and externalRoomName are read, and other
+    keys are ignored, so a server may send its whole room object.
+
+    cutoffAt and rooms are required. A missing list is an empty one: without
+    keepSignInTags no sign-in is kept.
     """
     known = {"operation", "assignedNodeId", "cutoffAt", "rooms", "signInTags",
              "accountPrefixes", "everyone", "identities", "keepSignInTags"}
@@ -485,6 +505,7 @@ def validate_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
     cutoff = payload.get("cutoffAt")
     _refuse_shape(not isinstance(cutoff, int) or isinstance(cutoff, bool)
                   or cutoff <= 0, "remove_participants job needs a unix cutoffAt")
+    _refuse_future(cutoff, "cutoffAt", "seconds")
 
     rooms = payload.get("rooms")
     _refuse_shape(not isinstance(rooms, list) or not rooms, "remove_participants job needs rooms")
@@ -530,18 +551,23 @@ def validate_room_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
     L1 (a): a voice kick or a channel ban also takes the person out of that one
     LiveKit room. Unlike the s1 job this names one whole account, because that
     is what a kick or a ban is about, and a 'release' lifts the watch again.
+
+    Every field but assignedNodeId is required; identities is [] when there is
+    none. A room entry is read as in validate_removal_payload.
     """
     known = {"operation", "assignedNodeId", "mode", "cutoffAtMs", "rooms",
              "accountPrefix", "identities"}
     _refuse_shape(bool(set(payload) - known), "remove_room_participants job has unknown fields")
 
     mode = payload.get("mode")
-    _refuse_shape(mode not in {"kick", "ban", "release"},
+    _refuse_shape(not isinstance(mode, str) or mode not in {"kick", "ban", "release"},
                   "remove_room_participants mode must be kick, ban or release")
 
     cutoff = payload.get("cutoffAtMs")
     _refuse_shape(not isinstance(cutoff, int) or isinstance(cutoff, bool) or cutoff <= 0,
                   "remove_room_participants job needs a unix cutoffAtMs")
+    # Whole seconds: dividing a very large integer into a float would raise.
+    _refuse_future(cutoff // 1000, "cutoffAtMs", "milliseconds")
 
     prefix = _account_prefix(payload.get("accountPrefix"))
 
@@ -551,7 +577,7 @@ def validate_room_removal_payload(payload: dict[str, Any]) -> dict[str, Any]:
     for room in rooms:
         _refuse_shape(not isinstance(room, dict), "each room must be an object")
 
-    identities = payload.get("identities", [])
+    identities = payload.get("identities")
     _refuse_shape(not isinstance(identities, list) or len(identities) > MAX_REMOVAL_IDENTITIES,
                   f"identities must be a list of at most {MAX_REMOVAL_IDENTITIES}")
     for identity in identities:

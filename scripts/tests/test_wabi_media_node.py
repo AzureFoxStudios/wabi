@@ -1340,12 +1340,24 @@ class MediaNodeRemovalTests(unittest.TestCase):
             {"signInTags": [self.TAG] * 9},
             {"everyone": "yes"},
             {"cutoffAt": "soon"},
+            {"cutoffAt": True},
+            # Milliseconds in a field of seconds: every join time would be before it.
+            {"cutoffAt": int(time.time() * 1000)},
+            {"cutoffAt": int(time.time()) + 3600},
+            {"cutoffAt": 10 ** 400},
+            {"unknownKey": 1},
+            {"accountPrefixes": ["user:4"]},
+            {"accountPrefixes": ["user:\u00b2:"]},
         ]
         with permission_server(rooms=["wabi-tenant-a-room-1"], participants={}) as (endpoint, attempts):
             for change in bad:
                 with self.assertRaises(media_node.ControllerError, msg=str(change)[:60]):
                     self.removal_session(endpoint).remove_livekit_participants(
                         self.removal_payload(**change))
+            without = self.removal_payload()
+            del without["cutoffAt"]
+            with self.assertRaises(media_node.ControllerError):
+                self.removal_session(endpoint).remove_livekit_participants(without)
         self.assertEqual(attempts, [], "a refused payload reached LiveKit")
 
     def test_a_slow_removal_never_delays_a_join_token(self):
@@ -1777,12 +1789,55 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             {"rooms": [{"tenantNamespace": "tenant-b", "roomId": "room-1",
                         "externalRoomName": "wabi-tenant-b-room-1"}]},
             {"mode": "suspend"},
+            {"mode": ["kick"]},
+            {"mode": {"kick": 1}},
+            {"accountPrefix": "user:\u00b2:"},
+            {"accountPrefix": "user:\u0664\u0662:"},
+            {"cutoffAtMs": int(time.time() + 3600) * 1000},
+            {"mode": "ban", "cutoffAtMs": 10 ** 400},
+            # A mark that far ahead would silence every ban until then.
+            {"mode": "release", "cutoffAtMs": int(time.time() + 3600) * 1000},
         ]
         with permission_server(rooms=[self.A], participants={}) as (endpoint, attempts):
             for change in cases:
                 with self.assertRaises(media_node.ControllerError, msg=str(change)[:60]):
                     self.session(endpoint).remove_room_participants(self.job(**change))
+            for key in ("mode", "cutoffAtMs", "rooms", "accountPrefix", "identities"):
+                without = self.job()
+                del without[key]
+                with self.assertRaises(media_node.ControllerError, msg=f"without {key}"):
+                    self.session(endpoint).remove_room_participants(without)
         self.assertEqual(attempts, [], "a refused room job reached LiveKit")
+
+    def test_the_clock_difference_a_job_may_have(self):
+        """300 seconds ahead of the node's clock is accepted, one second more is not."""
+        now = int(time.time())
+        with mock.patch.object(media_node.time, "time", return_value=now + 0.5), \
+                permission_server(rooms=[], participants={}) as (endpoint, _attempts):
+            session = self.session(endpoint)
+            jobs = {"sign-out": lambda at: session.remove_livekit_participants(self.account_job(cutoffAt=at))}
+            for mode in ("kick", "ban", "release"):
+                jobs[mode] = lambda at, mode=mode: session.remove_room_participants(
+                    self.job(mode=mode, cutoffAtMs=at * 1000 + 499))
+            for kind, run in jobs.items():
+                with self.subTest(job=kind):
+                    self.assertEqual(run(now + 300)["removed"], 0)
+                    with self.assertRaises(media_node.ControllerError) as refused:
+                        run(now + 301)
+                    text = str(refused.exception)
+                    self.assertIn("is in the future", text)
+                    for part in (str(now + 301), "user:", self.A):
+                        self.assertNotIn(part, text, "the refusal repeats the job")
+
+    def test_a_room_entry_may_carry_more_than_the_node_reads(self):
+        """A server may send its whole room object."""
+        people = {self.A: [{"identity": "user:42:device:a", "joinedAt": 990}]}
+        for kind in ("sign-out", "kick", "ban"):
+            with self.subTest(job=kind), \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                result = self.run_job(self.session(endpoint), kind,
+                                      rooms=[dict(self.room(), provider="livekit", nodeId="node-a")])
+                self.assertEqual(result["removed"], 1)
 
     def test_a_release_makes_no_livekit_request_at_all(self):
         with permission_server(rooms=[self.A], participants={}) as (endpoint, attempts):
