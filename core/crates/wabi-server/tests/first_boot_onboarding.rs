@@ -1997,6 +1997,105 @@ async fn new_names_refuse_every_invisible_format_character() {
     assert_eq!(account_names(&state).await, before, "an invisible-character name created an account");
 }
 
+/// Ordinary emoji are built with a style mark (U+FE0F) or a joiner (U+200D).
+/// They are visible, so a name may hold them, but the marks alone never make
+/// two names different.
+#[tokio::test]
+async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
+    use wabidb::engine::wabi_store::WabiStore;
+    let (tmp, state, _) = identity_server().await;
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    allow_guests(tmp.path());
+    let mut octet = 0u8;
+    let mut post = |path: &str, name: &str| {
+        octet += 1;
+        request_from(path, serde_json::json!({"username":name,"password":"password123"}), None, octet)
+    };
+    let mut token = String::new();
+    for (path, name) in [
+        ("/auth/register", "Rosa \u{2764}\u{FE0F}"),
+        ("/auth/register", "dev \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}"),
+        ("/auth/register", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308} pride"),
+        ("/auth/guest", "tea \u{2615}\u{FE0F}"),
+        ("/auth/guest", "team 1\u{FE0F}\u{20E3}"),
+    ] {
+        let response = app.clone().oneshot(post(path, name)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path} refused {name:?}");
+        let body = json_response(response).await;
+        assert_eq!(body["user"]["username"], name);
+        if token.is_empty() {
+            token = body["accessToken"].as_str().unwrap().to_string();
+        }
+    }
+    let before = account_names(&state).await;
+    for name in [
+        // The same picture with or without its hidden mark or joiner.
+        "Rosa \u{2764}",
+        "rosa \u{2764}\u{FE0F}",
+        "dev \u{1F469}\u{1F3FD}\u{1F4BB}",
+        // Marks that belong to no emoji.
+        "mia\u{FE0F}",
+        "mia1\u{FE0F}",
+        "mia\u{200D}\u{2615}",
+        "\u{2615}\u{200D}mia",
+        "\u{2615}\u{FE0F}\u{FE0F}",
+        "\u{2615}\u{FE0E}",
+        "\u{2615}\u{200D}",
+        "m\u{200B}ia \u{2615}\u{FE0F}",
+    ] {
+        let response = app.clone().oneshot(post("/auth/register", name)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "accepted {name:?}");
+    }
+    assert_eq!(account_names(&state).await, before);
+
+    // Renames, over REST and over the socket.
+    let put = |body: serde_json::Value| {
+        let mut request = Request::put("/user/settings")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 42002))));
+        request
+    };
+    let renamed = "Rosa \u{2600}\u{FE0F}";
+    let response = app.clone().oneshot(put(serde_json::json!({"displayName":renamed}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut socket = SocketClient::connect(&app, &token).await;
+    let again = "Rosa \u{2B50}\u{FE0F}";
+    socket.emit("update-profile", serde_json::json!({"requestId":"emoji","username":again})).await;
+    let (event, payload) = socket.event_one_of(&["profile-update-failed", "profile-updated"]).await;
+    assert_eq!(event, "profile-updated", "{payload}");
+    assert!(account_names(&state).await.iter().any(|(name, _)| name == again));
+
+    // A name stored before these rules: sent back unchanged it never blocks
+    // saving another field, and it still cannot be chosen anew.
+    let id = state.wdb.get_user_by_username(again).await.unwrap().unwrap().user_id;
+    let old = "ro\u{200B}sa";
+    state
+        .wdb
+        .update_user(id, wabidb::domain::UserUpdate { username: Some(old.into()), ..Default::default() })
+        .await
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(put(serde_json::json!({"displayName":old,"statusMessage":"from rest"})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    socket.emit("update-profile", serde_json::json!({"requestId":"kept","username":old,"bio":"from socket"})).await;
+    let (event, payload) = socket.event_one_of(&["profile-update-failed", "profile-updated"]).await;
+    assert_eq!(event, "profile-updated", "{payload}");
+    let stored = state.wdb.get_user(id).await.unwrap().unwrap();
+    assert_eq!(stored.username, old);
+    assert_eq!(stored.bio.as_deref(), Some("from socket"));
+    assert_eq!(stored.status_message.as_deref(), Some("from rest"));
+    let response = app.clone().oneshot(put(serde_json::json!({"displayName":"ro\u{200B}sa2"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn login_accepts_the_same_padded_name_registration_trimmed() {
     let (_tmp, _state, app) = identity_server().await;

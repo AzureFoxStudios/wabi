@@ -152,9 +152,16 @@ pub enum Clash {
     LookAlike,
 }
 
+/// NFKC of the trimmed name without emoji style marks (U+FE00..U+FE0F) and
+/// joiners (U+200D). They draw nothing, so two names that differ only in them
+/// look the same and count as the same name.
 fn nfkc_trimmed(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    name.trim().nfkc().collect()
+    name.trim()
+        .chars()
+        .filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}'))
+        .nfkc()
+        .collect()
 }
 
 /// Exact identity of a name: NFKC of the trimmed name, lowercased. Stricter

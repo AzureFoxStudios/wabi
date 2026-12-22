@@ -387,13 +387,13 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     if data.get("status").is_some() && data.get("statusMessage").is_none() {
         let _ = socket.emit("presence-ignored", &json!({ "reason": "use set-presence for presence changes" }));
     }
-    let updates = match crate::api::user::profile_user_patch(&data) {
-        Ok(updates) => updates,
-        Err(reason) => { fail(&reason); return; }
-    };
     let current = match state.app.wdb.get_user(db_user_id as u64).await {
         Ok(Some(current)) => current,
         _ => { fail("could not read the current profile"); return; }
+    };
+    let updates = match crate::api::user::profile_user_patch(&data, Some(&current.username)) {
+        Ok(updates) => updates,
+        Err(reason) => { fail(&reason); return; }
     };
     let mut media_request = serde_json::Map::new();
     for (wire, stored) in [

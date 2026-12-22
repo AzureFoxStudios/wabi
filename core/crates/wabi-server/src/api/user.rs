@@ -45,6 +45,22 @@ pub(crate) fn profile_text(
     Ok(text.to_owned())
 }
 
+/// Emoji whose encoding needs a character that draws nothing by itself: a
+/// style mark after a picture, a joiner between two pictures, or a keycap.
+/// Only complete sequences match, so a stray mark is still found. Names that
+/// differ only in these marks clash (`wabidb::projections::users`).
+fn emoji_sequences() -> &'static regex::Regex {
+    static SEQUENCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SEQUENCES.get_or_init(|| {
+        const PICTURE: &str =
+            r"\p{Extended_Pictographic}(?:\x{FE0F}|[\x{1F3FB}-\x{1F3FF}])?";
+        regex::Regex::new(&format!(
+            r"[0-9#*]\x{{FE0F}}\x{{20E3}}|{PICTURE}(?:\x{{200D}}{PICTURE})*"
+        ))
+        .expect("constant emoji pattern")
+    })
+}
+
 /// A new or changed account name: 1-32 visible characters after trimming,
 /// and not the reserved service-bot name.
 /// Applies to new input only; stored names are not rewritten.
@@ -77,8 +93,12 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
         )
     };
     let count = name.chars().count();
-    if count == 0 || count > 32 || name.chars().any(|c| c.is_control() || invisible(c)) {
+    if count == 0 || count > 32 {
         return Err("Username must be 1-32 visible characters".into());
+    }
+    let outside_emoji = emoji_sequences().replace_all(name, " ");
+    if outside_emoji.chars().any(|c| c.is_control() || invisible(c)) {
+        return Err("Username contains a hidden character; type it again without it".into());
     }
     // Reserved for the service bot, which is created directly, not through here.
     if name.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
@@ -173,13 +193,18 @@ pub(crate) fn profile_font(value: &serde_json::Value) -> std::result::Result<Str
     serde_json::to_string(&font).map_err(|error| error.to_string())
 }
 
+/// `current_name` is the stored account name. Sent back unchanged it is left
+/// alone: a name from before today's rules must not block another field.
 pub(crate) fn profile_user_patch(
     data: &serde_json::Value,
+    current_name: Option<&str>,
 ) -> std::result::Result<wabidb::domain::UserUpdate, String> {
     let mut patch = wabidb::domain::UserUpdate::default();
     if let Some(value) = data.get("username") {
         let raw = value.as_str().ok_or("username must be text")?;
-        patch.username = Some(account_username(raw)?);
+        if current_name != Some(raw) {
+            patch.username = Some(account_username(raw)?);
+        }
     }
     if let Some(value) = data.get("profilePicture") {
         patch.profile_picture = Some(profile_image_url(value, "profilePicture")?);
@@ -446,8 +471,15 @@ async fn update_settings(
     if let Some(value) = req.status_message {
         data.insert("statusMessage".into(), value.into());
     }
-    let patch = profile_user_patch(&serde_json::Value::Object(data.clone()))
-        .map_err(AppError::BadRequest)?;
+    let current = match data.contains_key("username") {
+        true => state.wdb.get_user(auth.user_id as u64).await?,
+        false => None,
+    };
+    let patch = profile_user_patch(
+        &serde_json::Value::Object(data.clone()),
+        current.as_ref().map(|user| user.username.as_str()),
+    )
+    .map_err(AppError::BadRequest)?;
     let theme_patch = if let Some(theme) = req.theme {
         let theme =
             profile_text(&theme.into(), "theme", 128, false).map_err(AppError::BadRequest)?;
