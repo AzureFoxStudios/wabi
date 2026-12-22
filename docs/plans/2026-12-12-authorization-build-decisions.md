@@ -153,7 +153,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Default: guests cannot change Lore files, even when Lore is 'open'. A setting lets the owner or admins allow it.
   - Stands: Queued: 3 tasks; 3 queued (8e, 8f).
 - **Question 6.** May guests vote on forum posts?
-  - Decided (your decision): Guest votes on forum posts are blocked. As built on the server, a guest's vote is refused and nothing is written. Votes guests cast before the change stay in the score, because the score keeps only totals. Guests still see posts and their vote counts. The forum screen was not changed: a guest who tries to vote sees the server's refusal text.
+  - Decided (your decision): Guest votes on forum posts are blocked. As built on the server, a guest's vote is refused and nothing is written. Votes guests cast before the change stay in the score, because the score keeps only totals. Guests still see posts and their vote counts. Since 22 December the forum screen shows guests the score without vote buttons.
   - Stands: Partly built: 2 tasks; 1 built (8b1), 1 queued (8f). Server-only part built in round 8b1, 10 December. Not merged, not deployed.
 - **Question 7.** May guests have a profile picture or banner?
   - Decided (your decision): Guests may link a picture or banner. It is removed when the guest leaves. The owner can switch guest pictures off. The owner or admins can set the generic guest picture and banner.
