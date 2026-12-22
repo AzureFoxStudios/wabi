@@ -199,6 +199,13 @@ fn exact_key(name: &str) -> String {
     nfkc_trimmed(name).to_lowercase()
 }
 
+/// One key for every way of typing a name or `@handle` that can lead to the
+/// same account at sign-in. For counting tries only, never for identity.
+pub fn login_name_key(typed: &str) -> String {
+    let trimmed = typed.trim();
+    exact_key(&exact_key(trimmed.strip_prefix('@').unwrap_or(trimmed)))
+}
+
 /// Two TR39 skeleton keys of a name. Both are needed: the skeleton of the
 /// name as typed catches `Iris`/`lris`, the skeleton of its lowercase form
 /// catches `R\u{043e}NIN`/`ronin`.

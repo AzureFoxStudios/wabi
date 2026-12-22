@@ -39,7 +39,17 @@ pub struct RateLimitState {
     limiter: Arc<DefaultKeyedRateLimiter<(IpAddr, String)>>,
     last_cleanup: Arc<Mutex<Instant>>,
     trusted_proxies: TrustedProxyConfig,
+    /// The key this server signs device proofs with (device_proof.rs).
+    device_proof_key: Option<Arc<str>>,
 }
+
+/// Where strangers behind a shared address could use up everybody's requests
+/// just by guessing passwords.
+const SIGN_IN_ROUTE: &str = "/api/auth/login";
+/// Never limited here: the owner's way back in. A code is 122 random bits,
+/// checking one costs next to nothing, and wrong ones are slowed by
+/// `login_guard`.
+const RECOVERY_ROUTE: &str = "/api/auth/recover";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TrustedProxyConfig {
@@ -156,7 +166,15 @@ impl RateLimitState {
             limiter: Arc::new(RateLimiter::keyed(quota)),
             last_cleanup: Arc::new(Mutex::new(Instant::now())),
             trusted_proxies: TrustedProxyConfig::default(),
+            device_proof_key: None,
         }
+    }
+
+    /// A device that proves it has signed in before gets its account's own
+    /// share of sign-in requests, whatever others behind its address do.
+    pub fn with_device_proofs(mut self, key: &str) -> Self {
+        self.device_proof_key = Some(key.into());
+        self
     }
 
     pub fn with_trusted_proxies(mut self) -> Self {
@@ -180,8 +198,22 @@ impl RateLimitState {
         peer: SocketAddr,
         route: &str,
     ) -> Result<(), Response> {
-        let ip = self.trusted_proxies.client_ip(headers, peer);
-        let key = (ip, route.to_owned());
+        if route == RECOVERY_ROUTE {
+            return Ok(());
+        }
+        let known_device = self
+            .device_proof_key
+            .as_deref()
+            .filter(|_| route == SIGN_IN_ROUTE)
+            .and_then(|key| crate::device_proof::read(key, headers));
+        let key = match known_device {
+            // One share for each account, so more proofs buy nothing.
+            Some(proof) => (
+                IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                format!("{route}#{}", proof.user_id),
+            ),
+            None => (self.trusted_proxies.client_ip(headers, peer), route.to_owned()),
+        };
         self.cleanup_if_due();
 
         if self.limiter.check_key(&key).is_err() {
@@ -205,6 +237,22 @@ pub fn trusted_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
     TrustedProxyConfig::from_env()
         .client_ip(headers, peer)
         .to_string()
+}
+
+/// The visitor's address, with the same trust rules as the rate limiter.
+pub(crate) fn trusted_client_address(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+    TrustedProxyConfig::from_env().client_ip(headers, peer)
+}
+
+/// One IPv6 customer owns at least a whole /64, so that counts as one address.
+pub(crate) fn address_group(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
 }
 
 pub async fn rate_limit_middleware(
