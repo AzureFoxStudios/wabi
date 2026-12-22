@@ -227,7 +227,7 @@ pub async fn channel_expiry_micros(state: &crate::state::AppState, channel_id: &
 /// deleted; any policy, lookup or delete failure is then returned, never
 /// swallowed, so a caller that must not serve unchecked history can refuse.
 /// Returns the number of messages deleted.
-pub(crate) async fn sweep_expired_channel(
+pub async fn sweep_expired_channel(
     state: &crate::state::AppState,
     channel_id: &str,
     now_micros: i64,
@@ -260,13 +260,22 @@ where
     let mut resume: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
     loop {
         let policy_guard = state.retention_policy_lock.lock().await;
-        let ranges = match epochs(&state.config.data_dir, channel_id)? {
+        let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
             Some(epochs) => expired_ranges(&epochs, now_micros),
             None => match channel_expiry_micros(state, channel_id).await? {
                 Some(micros) => vec![(0, now_micros.saturating_sub(micros))],
                 None => Vec::new(),
             },
         };
+        // What everyone in a DM deleted for themselves is over too, whatever
+        // the policy says. Nobody can see it any more.
+        if let Some(unseen) = crate::conversation_erase::unseen(state, channel_id).await? {
+            let through = unseen.saturating_sub(1);
+            match ranges.iter_mut().find(|(from, _)| *from == 0) {
+                Some(first) => first.1 = first.1.max(through),
+                None => ranges.push((0, through)),
+            }
+        }
         let mut batch = Vec::new();
         for (from, through) in ranges {
             let end = resume.get(&from).map_or(through, |cursor| (*cursor).min(through));

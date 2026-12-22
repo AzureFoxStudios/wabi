@@ -49,7 +49,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return;
     }
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("edit-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return;
     }
@@ -213,8 +213,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     }
-    let _ = io.to(channel_id.clone()).emit(
-        "message-edited",
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "message-edited",
         &json!({ "channelId": channel_id, "messageId": message_id, "newText": new_text, "encrypted": e2ee }),
     ).await;
 }
@@ -238,7 +238,7 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return;
     }
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return;
     }
@@ -331,8 +331,8 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         return;
     };
 
-    let _ = io.to(channel_id.clone()).emit(
-        "message-pinned",
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "message-pinned",
         &json!({ "channelId": channel_id, "messageId": message_id, "isPinned": new_pinned }),
     ).await;
 }

@@ -70,17 +70,72 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
 }
 
 /// True when a DM or group's private content (such as its call) must be left
-/// out of what `user_id` is shown: they are not a member. Server rank gives no
+/// out of what `user_id` is shown: they are not a member, or they deleted the
+/// DM and did not open it again. Server rank gives no
 /// extra reach. An id shaped like a private chat with no live channel is
 /// hidden from everyone. Read errors propagate, never reveal.
 pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
     match state.wdb.get_channel(channel_id).await? {
         Some(channel) if is_conversation(channel.channel_kind) => {
-            Ok(!is_member(state, user_id, channel_id).await?)
+            Ok(!is_member(state, user_id, channel_id).await? || dm_deleted_by(state, user_id, &channel)?)
         }
         Some(_) => Ok(false),
         None => Ok(channel_id.starts_with("dm-") || channel_id.starts_with("group-")),
     }
+}
+
+/// True while `user_id` has this DM deleted (`conversation_hidden`). It reads
+/// memory only. When the marks cannot be read, no DM is open to anyone.
+pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    if channel.channel_kind != ChannelKind::Dm {
+        return Ok(false);
+    }
+    state.conversation_hidden.is_deleted(&channel.channel_id, user_id).map_err(marks_unreadable)
+}
+
+pub(crate) fn marks_unreadable(error: crate::sidecar_store::SidecarError) -> AppError {
+    AppError::Internal(format!("Deleted chats could not be checked: {error}"))
+}
+
+/// The moment before which the content of a DM is not there for `user_id`,
+/// who deleted it once and opened it again. `None` in every other room.
+pub fn dm_history_cutoff(state: &AppState, user_id: i64, channel: &Channel) -> Result<Option<i64>> {
+    if channel.channel_kind != ChannelKind::Dm {
+        return Ok(None);
+    }
+    Ok(state.conversation_hidden.mark(&channel.channel_id, user_id).map_err(marks_unreadable)?
+        .map(|mark| mark.hidden_before_micros))
+}
+
+/// True when something made at `created_at_micros` in this room is not there
+/// for `user_id`, because they deleted the DM since. For what is found by its
+/// own id: a note, a page, an album, a gallery work, an incident.
+pub async fn made_before_delete(state: &AppState, user_id: i64, channel_id: &str, created_at_micros: i64) -> Result<bool> {
+    Ok(crate::ai_spaces::is_hidden(dm_cutoff_of(state, user_id, channel_id).await?, created_at_micros))
+}
+
+/// `dm_history_cutoff` for a caller that only has the room's id.
+pub async fn dm_cutoff_of(state: &AppState, user_id: i64, channel_id: &str) -> Result<Option<i64>> {
+    match state.wdb.get_channel(channel_id).await? {
+        Some(channel) => dm_history_cutoff(state, user_id, &channel),
+        None => Ok(None),
+    }
+}
+
+/// The moment before which this room's content is hidden from the caller: from
+/// a person in a DM they deleted once, and from an AI account in a room that
+/// was a human space. Every read of messages, posts, notes, pages or albums
+/// asks it (`ai_spaces::is_hidden`), and refuses when it cannot be told.
+pub async fn history_cutoff(state: &AppState, auth: &AuthUser, channel: &Channel) -> Result<Option<i64>> {
+    let deleted = dm_history_cutoff(state, auth.user_id, channel)?;
+    Ok(deleted.max(crate::ai_spaces::history_cutoff(state, auth, channel).await))
+}
+
+/// `history_cutoff` for a route that only has the room's id.
+pub async fn history_cutoff_of(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>> {
+    let channel = state.wdb.get_channel(channel_id).await?
+        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    history_cutoff(state, auth, &channel).await
 }
 
 /// True for the id of a DM or group, also one that is gone. Read errors
@@ -236,9 +291,14 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
             "Channel requires a role you have not chosen or been assigned".into(),
         ));
     }
-    if is_member(state, user_id, channel_id).await?
-        || (!is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await)
-    {
+    if is_member(state, user_id, channel_id).await? {
+        // The same words as for someone else's DM.
+        if dm_deleted_by(state, user_id, &channel)? {
+            return Err(AppError::Forbidden("Channel access denied".into()));
+        }
+        return Ok(channel);
+    }
+    if !is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await {
         return Ok(channel);
     }
     Err(AppError::Forbidden("Channel access denied".into()))
@@ -266,7 +326,8 @@ pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channe
     Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
 }
 
-/// Joinable ordinary channels plus the caller's private conversations; an AI
+/// Joinable ordinary channels plus the caller's private conversations, without
+/// the DMs they deleted; an AI
 /// account is not shown human spaces. There is no persisted private/min_role flag on ordinary Channel records today.
 pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec<Channel>> {
     let blacklist = state
@@ -286,6 +347,8 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
         .await?
         .into_iter()
         .filter(|c| !is_conversation(c.channel_kind) || member_ids.contains(&c.channel_id))
+        // Marks that cannot be read leave out every DM, and the other rooms stay.
+        .filter(|c| !dm_deleted_by(state, user_id, c).unwrap_or(true))
         .collect();
     let mut visible = Vec::with_capacity(candidates.len());
     for channel in candidates {

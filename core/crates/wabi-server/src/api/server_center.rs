@@ -1571,13 +1571,16 @@ async fn create_report(
         Ok(channel) => channel,
         Err(error) => return error.into_response(),
     };
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let cutoff = match crate::channel_access::history_cutoff(&state, &auth, &channel).await {
+        Ok(cutoff) => cutoff,
+        Err(error) => return error.into_response(),
+    };
     let mut evidence = match report_evidence(&state, &input.channel_id, &input.message_id).await {
         Ok(evidence) => evidence,
         Err(response) => return response,
     };
-    // The answer quotes the message, so an AI account cannot report one it may
-    // not read. Same answer as for a message that is gone.
+    // The answer quotes the message, so nobody can report one they may not
+    // read. Same answer as for a message that is gone.
     if crate::ai_spaces::is_hidden(cutoff, evidence.created_at_micros) {
         return json_error(StatusCode::NOT_FOUND, "Message is no longer available to report");
     }

@@ -334,6 +334,10 @@ async fn change_group_admitted(
         if let Err(error) = crate::api::conversation_notes::remove_channel_notes(&state.app.config.data_dir, id) {
             tracing::warn!("[sio] group deletion: shared note cleanup failed for {}: {}", id, error);
         }
+        // Group ids are never used again, so what stays behind opens nothing.
+        if let Err(error) = state.app.conversation_bots.forget(id) {
+            tracing::warn!("[sio] group deletion: bot switch cleanup failed for {}: {}", id, error);
+        }
     }
     let channel = announce_group_membership(state, io, id, add, remove, revision, operation).await?;
     Ok(

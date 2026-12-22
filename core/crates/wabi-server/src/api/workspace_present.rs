@@ -236,6 +236,10 @@ pub(super) fn routes() -> Router<WorkspaceState> {
 async fn allowed(state: &WorkspaceState, session: &Session, user: i64) -> Result<()> {
     if let Some(channel) = &session.channel_id {
         channel_access::require_access(&state.app, user, channel).await?;
+        let (_, shown) = artifact(state, &session.artifact_id)?;
+        if session.owner_user_id != user as u64 && !super::workspace::reaches_through(state, &shown, user, channel).await {
+            return Err(missing());
+        }
         return Ok(());
     }
     if session.owner_user_id == user as u64 {

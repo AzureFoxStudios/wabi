@@ -178,6 +178,10 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
+    /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
+    pub conversation_hidden: crate::conversation_hidden::ConversationHidden,
+    /// DMs and groups that let bots change notes, whiteboards and albums.
+    pub conversation_bots: crate::conversation_bots::ConversationBots,
     /// Who may send a person direct file offers.
     pub file_offers: crate::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -563,6 +567,8 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
+        let conversation_hidden = crate::conversation_hidden::ConversationHidden::open(&config.data_dir);
+        let conversation_bots = crate::conversation_bots::ConversationBots::open(&config.data_dir);
         let file_offers = crate::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -832,6 +838,8 @@ impl AppState {
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
+            conversation_hidden,
+            conversation_bots,
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

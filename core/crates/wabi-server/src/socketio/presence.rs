@@ -918,6 +918,16 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         }
     }
 
+    // Read before the room is joined, so that a refusal leaves no open ear.
+    let cutoff = match dm_cutoff(&state, user_id, &channel_id).await {
+        Ok(cutoff) => cutoff,
+        Err(error) => {
+            warn!("[sio] join of {} refused: {}", channel_id, error);
+            let _ = socket.emit("join-error", &json!({ "channelId": &channel_id, "error": "Messages could not be loaded" }));
+            return;
+        }
+    };
+
     socket.join(channel_id.clone());
 
     let session = state.app.session_messages.read().await;
@@ -958,8 +968,10 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        let typed_msgs = match state.app.wdb.list_messages_typed(&channel_id, 50).await {
-            Ok(messages) => messages,
+        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, 50).await {
+            Ok(messages) => messages.into_iter()
+                .filter(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros))
+                .collect(),
             Err(error) => {
                 warn!("join history failed for {}: {}", channel_id, error);
                 let _ = socket.emit("join-error", &json!({"channelId": &channel_id, "error": "Messages could not be loaded"}));
@@ -996,6 +1008,19 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             .collect()
     };
 
+    let shown = if is_live {
+        crate::message_content::views_since(&state.app, cutoff, &channel_id, all).await
+    } else {
+        crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut all).await.map(|()| all)
+    };
+    let mut all = match shown {
+        Ok(all) => all,
+        Err(error) => {
+            warn!("join history failed for {}: {}", channel_id, error);
+            let _ = socket.emit("join-error", &json!({"channelId": &channel_id, "error": "Messages could not be loaded"}));
+            return;
+        }
+    };
     attach_reactions(&state, &socket, &mut all).await;
     let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": false });
     if let Err(e) = socket.emit("channel-messages", &payload) {
@@ -1023,9 +1048,15 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
             })
             .unwrap_or_default();
         drop(session);
+        let Ok(msgs) = crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await else { return; };
         let snap = json!({ "channelId": channel_id.clone(), "messages": msgs });
         let _ = socket.emit("live-buffer-snapshot", &snap);
     }
+}
+
+/// Since when this person sees a DM they deleted once.
+async fn dm_cutoff(state: &SioState, user_id: i64, channel_id: &str) -> crate::error::Result<Option<i64>> {
+    crate::channel_access::dm_cutoff_of(&state.app, user_id, channel_id).await
 }
 
 /// Stored reactions travel with the messages a room loads. Without them every

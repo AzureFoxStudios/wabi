@@ -85,6 +85,12 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
 
 /// Remove an account's sockets from one channel's realtime rooms.
 async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
+    close_channel_for_user(io, state, channel_id, user_id, true).await;
+}
+
+/// `evict_channel_user_rooms`; `revoked` tells the devices that somebody took
+/// the access away, which is not so when the person deleted a DM themself.
+async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, revoked: bool) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
@@ -100,7 +106,9 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
             evict_channel_games(channel_id);
-            let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+            if revoked {
+                let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+            }
         }
     }
     // A banned account leaves a group call in progress as group removal does:
@@ -238,6 +246,35 @@ pub async fn emit_voice_roster(
     payload: &Value,
 ) {
     emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true).await;
+}
+
+/// Tell a room about a change to one of its messages. In a DM that somebody
+/// deleted once, only the people who can see that message hear of it: an edit
+/// carries its text.
+async fn emit_about_message(
+    io: &SocketIo, state: &SioState, channel_id: &str, message_id: &str, event: &'static str, payload: &Value,
+) {
+    let marks = match state.app.conversation_hidden.marks(channel_id) {
+        Ok(marks) if marks.is_empty() => {
+            let _ = io.to(channel_id.to_string()).emit(event, payload).await;
+            return;
+        }
+        Ok(marks) => marks,
+        Err(error) => {
+            warn!("[sio] {event} in {channel_id} not sent: {error}");
+            return;
+        }
+    };
+    let written = match crate::message_content::message_time(&state.app, channel_id, message_id).await {
+        Ok(Some(written)) => written,
+        _ => 0,
+    };
+    let Ok(members) = state.app.wdb.list_channel_members(channel_id).await else { return; };
+    let rooms = members.iter()
+        .filter(|member| marks.get(&member.user_id).is_none_or(|mark| !mark.deleted && written >= mark.hidden_before_micros))
+        .map(|member| format!("user-{}", member.user_id))
+        .collect();
+    let _ = emit_to_rooms_nonempty(io, rooms, event, payload).await;
 }
 
 /// Emit `event` to the given rooms, and to nobody when the list is empty.
@@ -1377,7 +1414,14 @@ async fn require_socket_channel(socket: &SocketRef, state: &SioState, channel_id
 
 /// Channel IDs supplied alongside nested message IDs are not authority. Check
 /// the durable message's parent even for administrators and original authors.
-async fn message_in_channel(state: &SioState, channel_id: &str, message_id: &str) -> bool {
+/// A message that is hidden from this person (a DM they deleted once) is not
+/// in the channel for them.
+async fn message_in_channel(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> bool {
+    match (dm_cutoff(state, user_id, channel_id).await, crate::message_content::message_time(&state.app, channel_id, message_id).await) {
+        (Ok(None), _) => {}
+        (Ok(Some(cutoff)), Ok(Some(written))) if written >= cutoff => {}
+        _ => return false,
+    }
     match state.app.wdb.get_message_typed(message_id).await {
         Ok(Some(message)) => message.channel_id == channel_id && !message.is_deleted,
         Ok(None) => state.app.session_messages.read().await.get(channel_id)

@@ -204,16 +204,38 @@ pub(super) fn artifact(state: &WorkspaceState, id: &str) -> Result<(WorkspaceRec
     let artifact = deserialize(row.value.clone())?;
     Ok((row, artifact))
 }
+/// Whether the room a document is shared in opens it for `user`. A document
+/// made before they deleted that DM is not: when it was shared is not stored.
+pub(super) async fn reaches_through(state: &WorkspaceState, artifact: &Artifact, user: i64, channel: &str) -> bool {
+    let made = i64::try_from(artifact.created_at).unwrap_or(0).saturating_mul(1000);
+    channel_access::require_access(&state.app, user, channel).await.is_ok()
+        && matches!(channel_access::made_before_delete(&state.app, user, channel, made).await, Ok(false))
+}
+
+/// A DM was erased. What its people shared there stays with its owner, and is
+/// no longer shared with a new chat of the same two.
+pub(crate) async fn unlink_channel(app: &AppState, channel: &str) -> Result<()> {
+    for row in app.wdb.workspace_list("artifact:")? {
+        // A damaged document cannot be opened by anybody.
+        let Ok(mut artifact) = deserialize::<Artifact>(row.value.clone()) else { continue };
+        if artifact.channel_id.as_deref() != Some(channel) {
+            continue;
+        }
+        artifact.channel_id = None;
+        artifact.access_revision += 1;
+        app.wdb.workspace_put(artifact.owner_user_id, &row.key, row.revision, artifact.owner_user_id, serialize(&artifact)?).await?;
+    }
+    Ok(())
+}
 pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64) -> Option<Role> {
     if user as u64 == artifact.owner_user_id {
         return Some(Role::Owner);
     }
     let direct = artifact.grants.get(&(user as u64)).copied();
     let channel = if let Some(id) = &artifact.channel_id {
-        channel_access::require_access(&state.app, user, id)
+        reaches_through(state, artifact, user, id)
             .await
-            .ok()
-            .map(|_| artifact.channel_role)
+            .then_some(artifact.channel_role)
     } else {
         None
     };

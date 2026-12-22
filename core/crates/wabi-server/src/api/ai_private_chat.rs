@@ -8,7 +8,9 @@
 //!
 //! The server has to read this chat, so it is not end-to-end encrypted; the Allow
 //! page says so. An existing chat keeps the mode it has. Deleting the chat stops
-//! the AI: it does not make it again, only the member does.
+//! the AI: it does not make it again, only the member does. It also erases what
+//! was in it, at once: an AI is not a person with a copy to keep
+//! (`crate::conversation_erase`).
 
 use super::{ai_connect::{bot_works, Member}, bots, e2ee, messages};
 use crate::{
@@ -54,8 +56,13 @@ pub(crate) async fn is_own_ai(state: &AppState, member: i64, bot: i64) -> bool {
     false
 }
 
-async fn exists(state: &AppState, chat: &str) -> Result<bool> {
-    Ok(state.wdb.get_channel(chat).await?.is_some())
+/// Whether the chat is there. One that `member` deleted is not, also in the
+/// moment before it is erased.
+async fn exists(state: &AppState, member: i64, chat: &str) -> Result<bool> {
+    Ok(match state.wdb.get_channel(chat).await? {
+        Some(channel) => !crate::channel_access::dm_deleted_by(state, member, &channel)?,
+        None => false,
+    })
 }
 
 /// Make the chat if there never was one.
@@ -63,7 +70,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     // Two first messages at once make one chat.
     static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _making = MAKING.lock().await;
-    if exists(state, chat).await? {
+    if exists(state, member.id, chat).await? {
         return Ok(());
     }
     if e2ee::room_was_known(&state.config.data_dir, chat)? {
@@ -81,7 +88,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     let name = format!("DM with {}", bot.username);
     if let Err(error) = state.wdb.create_dm_channel(chat, &name, Some(&people), bot.user_id).await {
         // The member may have opened it in the app at the same moment.
-        if exists(state, chat).await? {
+        if exists(state, member.id, chat).await? {
             return Ok(());
         }
         // Otherwise the next try would take it for a chat the member deleted.
@@ -131,7 +138,7 @@ pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, t
 /// The latest hundred messages, newest first; `None` while there is no chat.
 pub(super) async fn read(state: Arc<AppState>, bot: AuthUser, member: Member) -> Result<Option<Vec<Value>>> {
     let chat = chat_id(member.id, bot.user_id);
-    if !exists(&state, &chat).await? {
+    if !exists(&state, member.id, &chat).await? {
         return Ok(None);
     }
     let Json(found) = messages::get_messages(State(state), bot, Path(chat)).await?;

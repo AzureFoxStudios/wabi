@@ -19,6 +19,8 @@ pub const NAMES: &[&str] = &[
     "bots.json",
     "channel_retention.json",
     "community_roster.json",
+    "conversation_bot_workspace.json",
+    "conversation_hidden.json",
     "conversation_notes.json",
     "e2ee_state.json",
     "file_offer_policy.json",

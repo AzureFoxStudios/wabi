@@ -309,7 +309,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return None;
     }
@@ -357,18 +357,16 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
 
     name_author_in_room(&state.app, &io, &channel_id, user_id_num).await;
     // Broadcast reaction to channel
-    let _ = io
-        .to(channel_id.clone())
-        .emit(
-            "emoji-reaction-added",
-            &json!({
-                "channelId": channel_id,
-                "messageId": message_id,
-                "userId": user_id_num,
-                "emojiId": emoji_id,
-            }),
-        )
-        .await;
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "emoji-reaction-added",
+        &json!({
+            "channelId": channel_id,
+            "messageId": message_id,
+            "userId": user_id_num,
+            "emojiId": emoji_id,
+        }),
+    )
+    .await;
     Some(StoredReaction { user_id: user_id_num, channel_id, message_id, emoji_id })
 }
 
@@ -388,7 +386,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return None;
     }
@@ -405,18 +403,16 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     }
 
     // Broadcast reaction removal to channel
-    let _ = io
-        .to(channel_id.clone())
-        .emit(
-            "emoji-reaction-removed",
-            &json!({
-                "channelId": channel_id,
-                "messageId": message_id,
-                "userId": user_id_num,
-                "emojiId": emoji_id,
-            }),
-        )
-        .await;
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "emoji-reaction-removed",
+        &json!({
+            "channelId": channel_id,
+            "messageId": message_id,
+            "userId": user_id_num,
+            "emojiId": emoji_id,
+        }),
+    )
+    .await;
     Some(StoredReaction { user_id: user_id_num, channel_id, message_id, emoji_id })
 }
 

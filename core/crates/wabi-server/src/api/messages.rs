@@ -117,8 +117,9 @@ pub(super) async fn get_messages(
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     let limit: u64 = 100;
     let mut wdb_messages = state.wdb.list_messages_typed(&channel_id, limit).await?;
-    // An AI account does not see chat from before the room last opened to it.
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    // An AI account does not see chat from before the room last opened to it,
+    // nor a person what was in a DM before they deleted it.
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
     wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
@@ -131,6 +132,10 @@ pub(super) async fn get_messages(
             name_by_id.insert(id, u.username);
         }
     }
+    let hidden_quotes = crate::message_content::hidden_quotes(
+        &state, crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)?, &channel_id, wdb_messages.iter().filter_map(|m| m.extras.reply_to.as_deref()),
+    ).await?;
+    let may_quote = |id: &str| !hidden_quotes.contains(id);
     let messages: Vec<MessageResponse> = wdb_messages
         .into_iter()
         .map(|m| {
@@ -138,7 +143,11 @@ pub(super) async fn get_messages(
                 .get(&m.author_user_id)
                 .cloned()
                 .unwrap_or_default();
-            message_to_response(m, username)
+            let mut view = message_to_response(m, username);
+            if view.reply_to.as_deref().is_some_and(|id| !may_quote(id)) {
+                view.reply_to = None;
+            }
+            view
         })
         .collect();
     let has_more = messages.len() as u64 >= limit;

@@ -1471,7 +1471,7 @@ async fn promotes_for_message(
             let message = state.wdb.get_message_typed(&message_id).await?;
             let channel = state.wdb.get_channel(&format!("ch_{:x}", promote.channel_id)).await?;
             let (Some(message), Some(channel)) = (message, channel) else { continue };
-            let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+            let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
             if !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)
                 && !closed_repo(&state, &auth, promote.repo_channel_id).await
             {

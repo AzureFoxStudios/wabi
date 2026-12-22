@@ -729,6 +729,14 @@ export class SocketManager {
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
 			_updatePinnedChannels();
+			// A DM deleted on another device while this one was away: it is not in the
+			// list any more, so nothing of it may stay on the screen either.
+			if (Array.isArray(payload?.channels)) {
+				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages))];
+				for (const id of new Set(open)) {
+					if (id?.startsWith('dm-') && !nextChannels.some((channel) => channel.id === id)) dropDm(id);
+				}
+			}
 			// WO-5: channel sessions register with the raw channel id as a
 			// placeholder name (channels load async). Now that the list is
 			// hydrated, resolve real names on any live call sessions so
@@ -967,9 +975,8 @@ export class SocketManager {
 			console.warn('[socket] dm-error', payload?.channelId, payload?.error);
 		});
 
-		on('dm-deleted', (payload: { channelId?: string }) => {
-			const channelId = payload?.channelId;
-			if (!channelId) return;
+		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
+		const dropDm = (channelId: string) => {
 			channels.update((list) => list.filter((channel) => channel.id !== channelId));
 			channelMessages.update((state) => {
 				if (!(channelId in state)) return state;
@@ -996,6 +1003,9 @@ export class SocketManager {
 					joinChannel(fallback.id);
 				}
 			}
+		};
+		on('dm-deleted', (payload: { channelId?: string }) => {
+			if (payload?.channelId) dropDm(payload.channelId);
 		});
 
 		on('channel-messages', (payload: { channelId?: string; messages?: Message[] }) => {

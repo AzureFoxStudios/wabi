@@ -652,7 +652,7 @@ async fn join_channel(
         return Err(AppError::Forbidden("Banned from this channel".into()));
     }
     if crate::channel_access::is_conversation(channel.channel_kind) {
-        return if already_member { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
+        return if already_member && !crate::channel_access::dm_deleted_by(&state, user_id, &channel)? { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
     // Bots never join by themselves: the owner grants each channel through
@@ -693,7 +693,7 @@ async fn list_channel_reactions(
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
     let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
     messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut all_reactions = Vec::new();
