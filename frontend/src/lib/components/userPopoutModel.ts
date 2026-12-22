@@ -79,6 +79,8 @@ export interface ProfileMenuInput {
 	profileExpanded: boolean;
 	inSidePanel: boolean;
 	/** Friend rows only once the friendship list is loaded and the person can be friended. */
+	/** False when the viewer may not ring anyone (a guest). */
+	canCall?: boolean;
 	friendsReady: boolean;
 	canFriend: boolean;
 	friendState: FriendState;
@@ -132,7 +134,7 @@ export function buildProfileMenu(input: ProfileMenuInput): MenuEntry[] {
 
 	if (input.isOwnProfile) return rows;
 
-	group('call', [
+	if (input.canCall !== false) group('call', [
 		{ id: 'video-call', label: 'Video call', icon: 'video', onSelect: input.onVideoCall },
 		{ id: 'screen-share', label: 'Share screen', icon: 'screen', onSelect: input.onScreenShare }
 	]);
