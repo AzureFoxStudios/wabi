@@ -2144,6 +2144,79 @@ async fn a_bot_cannot_delete_a_page_it_did_not_write() {
     assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
 }
 
+/// A deleted page keeps its stored record. Nobody reads its text any more
+/// though, not by its id and not in its earlier versions: it answers like a
+/// page that never existed.
+#[tokio::test]
+async fn the_text_of_a_deleted_wiki_page_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("gone-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let author = state.wdb.create_user("gone-author", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("gone-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let project = state.wdb.create_channel("Project", ChannelKind::Planning, owner, false).await.unwrap();
+    for user in [owner, author, bot] {
+        state.wdb.add_channel_member(&project, user, MemberRole::Member).await.unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let by_author = jwt(&state, author);
+    let mut pages = Vec::new();
+    for title in ["Taken back", "Kept"] {
+        let (status, page) = request(&app, Method::POST, &format!("/wiki/{project}/pages"), &by_author,
+            json!({"title":title, "body":"SECRET-FIRST"})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let id = page["pageId"].as_str().unwrap().to_string();
+        let (status, page) = request(&app, Method::PUT, &format!("/wiki/{project}/pages/{id}"), &by_author,
+            json!({"title":title, "body":"SECRET-SECOND", "expectedUpdatedAtMicros":page["updatedAtMicros"]})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        pages.push((id, page["updatedAtMicros"].as_i64().unwrap()));
+    }
+    let [(gone, stamp), (kept, _)] = &pages[..] else { unreachable!() };
+    let path = |page: &str| format!("/wiki/{project}/pages/{page}");
+    let (_, history) = request(&app, Method::GET, &format!("{}/revisions", path(gone)), &by_author, json!(null)).await;
+    let version = history["revisions"][0]["revisionId"].as_str().unwrap().to_string();
+    assert_eq!(history["revisions"][0]["body"], "SECRET-FIRST", "{history}");
+    assert_eq!(
+        request(&app, Method::DELETE, &format!("{}?expectedUpdatedAtMicros={stamp}", path(gone)), &by_author, json!(null)).await.0,
+        StatusCode::OK
+    );
+    let readers = [jwt(&state, owner), by_author, format!("Bot {token}")];
+    let read = |path: String, reader: String| { let app = app.clone(); async move { request(&app, Method::GET, &path, &reader, json!(null)).await } };
+
+    // The same answers before and after the deleted records are compacted away.
+    for compacted in [false, true] {
+        if compacted {
+            assert_eq!(wabidb::projections::wiki::WikiProjection::compact(&state.wdb.engine().projection_state()), 1);
+        } else {
+            assert!(state.wdb.get_wiki_page(&project, gone).await.unwrap().unwrap().is_deleted, "the record stays");
+        }
+        for reader in &readers {
+            for (suffix, status) in [
+                (String::new(), StatusCode::NOT_FOUND),
+                ("/revisions".into(), StatusCode::OK),
+                (format!("/revisions/{version}"), StatusCode::NOT_FOUND),
+            ] {
+                let deleted = read(format!("{}{suffix}", path(gone)), reader.clone()).await;
+                assert_eq!(deleted.0, status, "{suffix}: {}", deleted.1);
+                assert!(!deleted.1.to_string().contains("SECRET"), "{suffix}: {}", deleted.1);
+                assert_eq!(deleted, read(format!("{}{suffix}", path("page_never")), reader.clone()).await, "{suffix}");
+            }
+            let (_, listed) = read(format!("/wiki/{project}/pages"), reader.clone()).await;
+            let ids: Vec<_> = listed["pages"].as_array().unwrap().iter().map(|p| p["pageId"].as_str().unwrap()).collect();
+            assert_eq!(ids, [kept.as_str()], "{listed}");
+
+            // A page that is there keeps its text and its history.
+            assert_eq!(read(path(kept), reader.clone()).await.1["body"], "SECRET-SECOND");
+            let (_, history) = read(format!("{}/revisions", path(kept)), reader.clone()).await;
+            let version = history["revisions"][0]["revisionId"].as_str().unwrap();
+            assert_eq!(read(format!("{}/revisions/{version}", path(kept)), reader.clone()).await.1["body"], "SECRET-FIRST");
+        }
+    }
+}
+
 /// The refusal above must not read the bot registry a second time while the
 /// bot's own credential (a registry reader) is held: with a rotation of any
 /// bot queued behind that reader, a second read waits for ever, and every
