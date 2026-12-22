@@ -13,6 +13,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
 	import { captureScope, request } from '$lib/workspaces/bridge';
@@ -160,6 +161,9 @@
 						/>
 					</div>
 				</div>
+				{#if joinMode === 'invite'}
+					<InviteLinkRow role={$currentUser?.highestRole} />
+				{/if}
 				<div class="w-srow">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="admin-join-guest">{label('login.wizard.join_guest_label', 'Allow guest access')}</p>
