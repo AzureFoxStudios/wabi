@@ -175,7 +175,7 @@ The controller can also list the SFU's rooms and remove participants when a job
 asks (`remove_participants`, `remove_room_participants`). This is experimental
 and was not tried against a real LiveKit server. A Wabi server sends the first of
 them when a ban or a sign-out ends somebody's sign-in, and the second after a voice
-kick. A channel ban does not send one yet, so it removes nobody from a LiveKit room.
+kick, a channel ban on a voice room, and when such a ban is lifted.
 
 ### Clear a saved community
 

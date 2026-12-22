@@ -221,6 +221,7 @@ async fn send_message(
                     crate::api::server_center::SafetyAction::Ban => {
                         blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, None).await
                             .map_err(|error| AppError::Internal(format!("safety ban could not be saved: {error}")))?;
+                        crate::api::livekit_removal::channel_banned(&state, auth.user_id, &req.channel_id);
                         if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &req.channel_id, auth.user_id).await; }
                         return Err(AppError::Forbidden(format!("Banned from this channel: {reason}")));
                     }

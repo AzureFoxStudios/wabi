@@ -870,3 +870,157 @@ async fn joining_again_after_a_kick_gives_a_later_admission_time() {
     assert!(admitted_at.await.unwrap() > kicked_at);
     pending.abort();
 }
+
+/// Act on a report about `user` in `channel`, as `f.owner`.
+async fn act(f: &Fixture, action: &str, kind: &str) {
+    let staff = token(&f.state, f.owner, &new_sign_in());
+    let started = std::time::Instant::now();
+    let (status, body) =
+        request(&f.app, "POST", action, Some(&staff), json!({"kind": kind, "reason": "spam"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(started.elapsed() < Duration::from_secs(1), "{kind} waited for the Media Node");
+}
+
+/// Two breakouts under the first voice room, one inside the other, with open rooms.
+async fn breakouts(f: &Fixture) -> [String; 2] {
+    let child = f.voice_channel("breakout", Some(&f.channels[0])).await;
+    let grandchild = f.voice_channel("inner breakout", Some(&child)).await;
+    for channel in [&child, &grandchild] {
+        f.open_room(channel).await;
+    }
+    [child, grandchild]
+}
+
+async fn rooms_of(f: &Fixture, channels: &[&String]) -> std::collections::BTreeSet<String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for channel in channels {
+        ids.insert(f.state.media_registry.find_by_channel(channel).await.unwrap().room_id);
+    }
+    ids
+}
+
+async fn statuses(f: &Fixture) -> Vec<(String, wabi_server::jobs::JobStatus)> {
+    f.removals().await;
+    let jobs = f.state.job_queue.list_jobs(None).await;
+    jobs.into_iter()
+        .filter(|job| job.payload["operation"] == "remove_room_participants")
+        .map(|job| (job.payload["mode"].as_str().unwrap().to_owned(), job.status))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_channel_ban_covers_the_room_and_its_breakouts() {
+    let f = Fixture::new().await;
+    let [child, grandchild] = breakouts(&f).await;
+    let sign_in = new_sign_in();
+    let device = f.joined(f.member, &sign_in, &child, 5).await;
+    f.joined(f.member, &sign_in, &f.channels[1], 5).await; // another room
+    f.joined(f.owner, &new_sign_in(), &f.channels[0], 5).await; // somebody else
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    let before = chrono::Utc::now().timestamp_millis();
+    act(&f, &action, "channel_ban").await;
+    let mut job = f.only_removal().await;
+    assert_eq!(named_rooms(&job), rooms_of(&f, &[&f.channels[0], &child, &grandchild]).await);
+    let cutoff = job["cutoffAtMs"].as_i64().unwrap();
+    assert!((before..before + 2000).contains(&cutoff), "{cutoff} against {before}");
+    for checked in ["rooms", "cutoffAtMs"] {
+        job.as_object_mut().unwrap().remove(checked);
+    }
+    assert_eq!(
+        job,
+        json!({"operation": "remove_room_participants", "assignedNodeId": f.node_id, "mode": "ban",
+            "accountPrefix": format!("user:{}:", f.member), "identities": [device]})
+    );
+}
+
+#[tokio::test]
+async fn a_refused_ban_and_a_ban_outside_voice_queue_nothing() {
+    let f = Fixture::new().await;
+    let (moderator, _) = staff(&f, "moderator", "Moderator").await;
+    let (admin, _) = staff(&f, "admin", "Admin").await;
+    let moderator = token(&f.state, moderator, &new_sign_in());
+    let action = report_action(&f, &f.channels[0], admin).await;
+    for kind in ["channel_ban", "lift_channel_ban"] {
+        let (status, _) =
+            request(&f.app, "POST", &action, Some(&moderator), json!({"kind": kind, "reason": "x"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let text = f.state.wdb.create_channel("text", ChannelKind::Text, f.owner, false).await.unwrap();
+    f.state.wdb.add_channel_member(&text, f.member, MemberRole::Member).await.unwrap();
+    f.state.wdb.add_channel_member(&text, f.owner, MemberRole::Member).await.unwrap();
+    let action = report_action(&f, &text, f.member).await;
+    act(&f, &action, "channel_ban").await;
+    act(&f, &action, "lift_channel_ban").await;
+    assert!(f.removals().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_word_filter_ban_in_a_voice_room_queues_the_removal_too() {
+    let f = Fixture::new().await;
+    let staff = token(&f.state, f.owner, &new_sign_in());
+    let (status, body) = request(
+        &f.app, "PUT", "/server-center/safety", Some(&staff),
+        json!({"enabled": true, "rules": [{"id": "x", "enabled": true, "name": "ban", "pattern": "canary",
+            "match": "contains", "caseSensitive": false, "action": "ban"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Through the web address, then through the live connection in another room.
+    let member = token(&f.state, f.member, &new_sign_in());
+    let message = |channel: &str| json!({"channel_id": channel, "content": "canary", "text": "canary", "channelId": channel});
+    let (status, body) =
+        request(&f.app, "POST", "/messages", Some(&member), message(&f.channels[0])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let first = f.only_removal().await;
+    assert_eq!(first["mode"], "ban");
+    assert_eq!(named_rooms(&first), rooms_of(&f, &[&f.channels[0]]).await);
+
+    let mut client = SocketClient::connect(&f.app, &member).await;
+    client.emit("message", message(&f.channels[1])).await;
+    client.barrier().await;
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), 2, "{jobs:#?} {:?}", client.events);
+    assert_eq!(named_rooms(&jobs[1]), rooms_of(&f, &[&f.channels[1]]).await);
+}
+
+#[tokio::test]
+async fn lifting_a_ban_releases_the_rooms_and_calls_the_removal_back() {
+    use wabi_server::jobs::JobStatus::*;
+    let f = Fixture::new().await;
+    let [child, grandchild] = breakouts(&f).await;
+    f.joined(f.member, &new_sign_in(), &child, 5).await;
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    act(&f, &action, "channel_ban").await;
+    f.removals().await;
+    act(&f, &action, "lift_channel_ban").await;
+    assert_eq!(statuses(&f).await, [("ban".into(), Cancelled), ("release".into(), Pending)]);
+    let release = f.removals().await.remove(1);
+    assert_eq!(named_rooms(&release), rooms_of(&f, &[&f.channels[0], &child, &grandchild]).await);
+    // The node refuses a release that names a device.
+    assert_eq!(release["identities"], json!([]));
+    assert_eq!(release["accountPrefix"], format!("user:{}:", f.member));
+}
+
+#[tokio::test]
+async fn lifting_one_ban_leaves_rooms_alone_where_another_still_holds() {
+    use wabi_server::jobs::JobStatus::*;
+    let f = Fixture::new().await;
+    let [child, _] = breakouts(&f).await;
+    let above = report_action(&f, &f.channels[0], f.member).await;
+    let below = report_action(&f, &child, f.member).await;
+    act(&f, &above, "channel_ban").await;
+    act(&f, &below, "channel_ban").await;
+    f.removals().await;
+    // The ban above still covers the breakout.
+    act(&f, &below, "lift_channel_ban").await;
+    let two_bans = [("ban".to_string(), Pending), ("ban".to_string(), Pending)];
+    assert_eq!(statuses(&f).await, two_bans);
+    // Now the breakout has a ban of its own, and only the room above it is released.
+    act(&f, &below, "channel_ban").await;
+    act(&f, &above, "lift_channel_ban").await;
+    let after = statuses(&f).await;
+    assert_eq!(after.iter().filter(|(_, status)| *status == Cancelled).count(), 0, "{after:?}");
+    let release = f.removals().await.pop().unwrap();
+    assert_eq!(release["mode"], "release");
+    assert_eq!(named_rooms(&release), rooms_of(&f, &[&f.channels[0]]).await);
+}

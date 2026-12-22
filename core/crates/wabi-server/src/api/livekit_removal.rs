@@ -11,13 +11,17 @@
 //! moment of the sign-out loses the job.
 
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
 use serde_json::{json, Value};
-use wabidb::projections::auth_revocations::Operation;
+use wabidb::{
+    domain::{Channel, ChannelKind},
+    engine::wabi_store::WabiStore,
+    projections::auth_revocations::Operation,
+};
 
 use crate::{
     api::{
@@ -308,7 +312,95 @@ pub fn kicked(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
     });
 }
 
+/// Queue the removal of one account from a voice room and the rooms under it, after
+/// a channel ban was saved. Nothing is queued for any other kind of channel: only
+/// voice rooms get LiveKit tokens. Returns at once, like [`kicked`].
+pub fn channel_banned(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
+    let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    state.instance_operations.clone().spawn(async move {
+        let channels = match state.wdb.list_channels(None).await {
+            Ok(all) => voice_rooms_under(&all, &channel_id),
+            Err(error) => {
+                tracing::warn!(
+                    "the rooms under a banned voice room could not be read; no LiveKit removal was \
+                     queued for them, and {MAY_STILL_BE_IN_CALL}: {error}"
+                );
+                vec![channel_id]
+            }
+        };
+        state.livekit_removals().queue_for_channels("ban", user_id, &channels, cutoff_at_ms).await;
+    });
+}
+
+/// Tell the Media Node that a channel ban was lifted, for every room where no other
+/// ban still holds. Returns at once, like [`kicked`].
+pub fn channel_ban_lifted(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
+    let lifted_at_ms = chrono::Utc::now().timestamp_millis();
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    state.instance_operations.clone().spawn(async move {
+        let mut released = Vec::new();
+        // Whatever cannot be read counts as still banned.
+        match state.wdb.list_channels(None).await {
+            Ok(all) => {
+                for channel in voice_rooms_under(&all, &channel_id) {
+                    if !still_banned(&state, &all, user_id, &channel).await {
+                        released.push(channel);
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(
+                "a channel ban was lifted, but the rooms could not be read; the Media Node may keep \
+                 removing the person from LiveKit rooms for an hour or longer: {error}"
+            ),
+        }
+        if !released.is_empty() {
+            state.livekit_removals().queue_for_channels("release", user_id, &released, lifted_at_ms).await;
+        }
+    });
+}
+
+/// A voice room and every voice room under it, as a ban covers them
+/// (`channel_access::channel_role_allows`). Empty when it is no voice room.
+fn voice_rooms_under(all: &[Channel], channel_id: &str) -> Vec<String> {
+    let voice = |channel: &&Channel| channel.channel_kind == ChannelKind::Voice;
+    let mut found: Vec<String> = all
+        .iter()
+        .filter(voice)
+        .filter(|channel| channel.channel_id == channel_id)
+        .map(|channel| channel.channel_id.clone())
+        .collect();
+    let mut next = 0;
+    while let Some(parent) = found.get(next).cloned() {
+        for child in all.iter().filter(voice) {
+            if child.parent_id.as_deref() == Some(&parent) && !found.contains(&child.channel_id) {
+                found.push(child.channel_id.clone());
+            }
+        }
+        next += 1;
+    }
+    found
+}
+
+/// Whether a ban in this room, or in a voice room above it, still holds.
+async fn still_banned(state: &AppState, all: &[Channel], user_id: i64, channel_id: &str) -> bool {
+    let Some(blacklist) = state.get_blacklist().await else { return true };
+    let voice = |id: &str| {
+        all.iter().find(|channel| channel.channel_id == id && channel.channel_kind == ChannelKind::Voice)
+    };
+    let mut seen = HashSet::new();
+    let mut current = voice(channel_id);
+    while let Some(channel) = current.filter(|channel| seen.insert(channel.channel_id.clone())) {
+        if blacklist.is_channel_banned(&channel.channel_id, user_id).await.is_some() {
+            return true;
+        }
+        current = channel.parent_id.as_deref().and_then(voice);
+    }
+    false
+}
+
 impl LivekitRemovals {
+    /// The jobs of a kick, a channel ban or a lifted one (`mode`).
     async fn queue_for_channels(&self, mode: &str, user_id: i64, channels: &[String], cutoff_at_ms: i64) {
         let account = livekit_account_prefix(user_id);
         let mut devices = known_devices(&self.data_dir);
@@ -316,7 +408,14 @@ impl LivekitRemovals {
         let mut rooms = self.open_rooms().await;
         rooms.retain(|room| channels.contains(&room.channel_id));
         let (reachable, lost) = self.reachable(with_known_rooms(rooms, &devices.iter().collect::<Vec<_>>())).await;
-        warn_about(lost);
+        let release = mode == "release";
+        if release {
+            let released = reachable.values().flatten().map(|room| room.room_id.clone()).collect();
+            self.jobs.cancel_pending_room_bans(&account, &released, cutoff_at_ms).await;
+            devices.clear(); // a lifted ban is about the account, and names no device
+        } else {
+            warn_about(lost);
+        }
         let mut payloads = Vec::new();
         for (node_id, rooms) in reachable {
             for rooms in rooms.chunks(ROOMS_PER_JOB) {

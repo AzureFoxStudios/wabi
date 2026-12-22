@@ -1527,7 +1527,11 @@ async fn apply_report_action(
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {
+        crate::api::livekit_removal::channel_banned(&state, target_user_id, &report.channel_id);
         if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &report.channel_id, target_user_id).await; }
+    }
+    if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
+        crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);
     }
     // A timeout stops a member already speaking in the room's SFU call; a
     // lift is re-evaluated the same way rather than restored blindly.

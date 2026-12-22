@@ -55,6 +55,7 @@ async fn apply_safety_rules(
         crate::api::server_center::SafetyAction::Ban => {
             match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
                 Ok(()) => {
+                    crate::api::livekit_removal::channel_banned(&state.app, user_id_num, channel_id);
                     evict_channel_user(io, &state.app, channel_id, user_id_num).await;
                     Err(("safety_ban", format!("Banned from this channel: {reason}")))
                 }
