@@ -31,6 +31,7 @@ export type AdminPolicyKey =
 	| 'staff_peer_actions'
 	| 'ai_space_marking'
 	| 'bot_activity_log'
+	| 'safety_rules_for_admins'
 	| 'guest_profile_images'
 	| 'guest_default_media';
 
