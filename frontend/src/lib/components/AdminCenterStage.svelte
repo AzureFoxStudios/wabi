@@ -95,7 +95,8 @@
 	async function back(): Promise<void> {
 		layoutStore.setCenterPanelView('chat');
 		await tick();
-		document.querySelector<HTMLButtonElement>('.workspace-trigger')?.focus();
+		// The workspace control in the stage header: the bar's one tab stop, or the phone's button.
+		document.querySelector<HTMLButtonElement>('.stage-bar .w-folio [role="tab"][tabindex="0"], .stage-bar .w-folio-trigger')?.focus();
 	}
 
 	onMount(() => { document.querySelector<HTMLButtonElement>('.admin-back-btn')?.focus(); });
