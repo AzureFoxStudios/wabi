@@ -25,7 +25,11 @@ describe('dialogs on the kit frame', () => {
 	test('BaseModal gives the frame role=dialog, aria-modal and a labelled close button', () => {
 		const base = read('./BaseModal.svelte');
 		expect(base).toContain('aria-modal="true"');
-		expect(base).toContain('aria-label="Close dialog"');
+		// Every close button is named: "Close dialog" unless the caller names its own.
+		expect(base).toContain("export let closeLabel: string = 'Close dialog';");
+		const closers = base.match(/<button[^>]*on:click=\{onClose\}[^>]*>/g) ?? [];
+		expect(closers.length).toBe(2);
+		for (const button of closers) expect(button).toContain('aria-label={closeLabel}');
 		expect(base).toMatch(/\{role\}/);
 	});
 

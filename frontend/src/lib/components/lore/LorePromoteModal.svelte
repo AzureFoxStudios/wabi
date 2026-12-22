@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import BaseModal from '../BaseModal.svelte';
+	import Notice from '../ui/Notice.svelte';
+	import Segmented from '../ui/Segmented.svelte';
+	import Select from '../ui/Select.svelte';
+	import { channels } from '$lib/channelStore';
 	import { getAuthToken } from '$lib/authSession';
 	import {
 		getLoreBinding,
@@ -114,135 +118,45 @@
 		}
 	}
 
-	function renamePath(): void {
-		collision = null;
-		// Leave path focused for manual edit; user adjusts and retries.
-	}
+	/** Every repository belongs to a project channel, so it is chosen by name, never by number. */
+	const repositories = $derived($channels.filter((channel) => channel.type === 'lore').map((channel) => ({ value: String(parseLoreChannelId(channel.id) ?? ''), label: channel.name })).filter((option) => option.value));
+	const heading = $derived(result ? $_(result.pendingReview ? 'lpm.staged_title' : 'lpm.committed_title') : $_('lpm.title'));
 </script>
 
-<BaseModal isOpen={open} onClose={onClose} width="480px" showCloseButton={true}>
-	<div slot="header" class="modal-header">
-		<h3>{$_('lpm.title')}</h3>
-		{#if binding}
-			<p>{$_('lpm.binding', { values: { path: binding.path, branch: binding.branch, mode: binding.mode } })}</p>
-		{:else if bindingMissing}
-			<p>{$_('lpm.no_binding')}</p>
-		{/if}
-	</div>
-
-	<div class="modal-body">
+<BaseModal isOpen={open} {onClose} size="sm" padded title={heading}>
+	<div class="promote">
 		{#if result}
-			<div class="promote-result">
-				{#if result.pendingReview}
-					<p>📋 {$_('lpm.staged')} <code>{selectedName}</code> {$_('lpm.for_review_on')} <code>{result.reviewBranch}</code>.</p>
-				{:else}
-					<p>📦 {$_('lpm.committed')} <code>{selectedName}</code> → <code>{result.path}</code> ({$_('lpm.rev', { values: { hash: result.revision?.hash?.slice(0, 7) } })}).</p>
-				{/if}
-				<p class="field-hint">{$_('lpm.confirm_posted')}</p>
-			</div>
+			<p><code>{selectedName}</code> → <code>{result.pendingReview ? result.reviewBranch : result.path}</code>{#if !result.pendingReview && result.revision?.hash}{' · '}{$_('lpm.rev', { values: { hash: result.revision.hash.slice(0, 7) } })}{/if}</p>
+			<p>{$_('lpm.confirm_posted')}</p>
 		{:else}
-			{#if attachments.length > 1}
-				<label class="field">
-					<span class="field-label">{$_('chat.compose.attachment')}</span>
-					<select bind:value={selectedUrl}>
-						{#each attachments as a (a.fileUrl)}
-							<option value={a.fileUrl}>{a.fileName}</option>
-						{/each}
-					</select>
-				</label>
-			{/if}
-
-			<label class="field">
-				<span class="field-label">{$_('lpm.target_path')}</span>
-				<input type="text" bind:value={path} placeholder="/art/concepts/" />
-				<span class="field-hint">{targetPath}</span>
-			</label>
-
-			<label class="field">
-				<span class="field-label">{$_('lpm.branch')}</span>
-				<input type="text" bind:value={branch} />
-			</label>
-
-			<label class="field">
-				<span class="field-label">{$_('server_policy.mode')}</span>
-				<select bind:value={mode}>
-					<option value="binding">{$_('lpm.use_binding', { values: { mode: binding?.mode ?? $_('payment_intent.na') } })}</option>
-					<option value="direct">{$_('lpm.direct')}</option>
-					<option value="stage">{$_('lpm.stage')}</option>
-				</select>
-			</label>
-
-			{#if bindingMissing}
-				<label class="field">
-					<span class="field-label">{$_('lpm.repo_channel')}</span>
-					<input type="number" bind:value={repoChannelId} placeholder="{$_('lpm.eg_42')}" />
-				</label>
-			{/if}
-
-			{#if collision}
-				<div class="collision-warning">
-					<p>⚠️ {$_('lpm.exists')} <code>{collision.path}</code>.</p>
-					<p class="field-hint">{$_('lpm.overwrite_hint')}</p>
-				</div>
-			{/if}
-
-			{#if error}
-				<div class="promote-error">{error}</div>
-			{/if}
+			{#if binding}<p>{$_('lpm.binding', { values: { path: binding.path, branch: binding.branch, mode: binding.mode } })}</p>{:else if bindingMissing}<p>{$_('lpm.no_binding')}</p>{/if}
+			{#if attachments.length > 1}<label>{$_('chat.compose.attachment')}<Select ariaLabel={$_('chat.compose.attachment')} options={attachments.map((item) => ({ value: item.fileUrl, label: item.fileName }))} bind:value={selectedUrl} /></label>{/if}
+			{#if bindingMissing}<label>{$_('lpm.repo_channel')}<Select ariaLabel={$_('lpm.repo_channel')} placeholder={$_('lpm.choose_repo')} options={repositories} value={repoChannelId ? String(repoChannelId) : ''} onchange={(value) => (repoChannelId = Number(value) || null)} /></label>{/if}
+			<label>{$_('lpm.target_path')}<input class="w-field" type="text" bind:value={path} placeholder="/art/concepts/" /><small>{targetPath}</small></label>
+			<label>{$_('lpm.branch')}<input class="w-field" type="text" bind:value={branch} /></label>
+			<div class="how"><span>{$_('server_policy.mode')}</span><Segmented label={$_('server_policy.mode')} options={[{ value: 'binding', label: $_('lpm.use_binding', { values: { mode: binding?.mode ?? $_('payment_intent.na') } }) }, { value: 'direct', label: $_('lpm.direct') }, { value: 'stage', label: $_('lpm.stage') }]} bind:value={mode} vertical /></div>
+			{#if collision}<Notice tone="warn" title={`${$_('lpm.exists')} ${collision.path}`} text={$_('lpm.overwrite_hint')} />{/if}
+			{#if error}<Notice title={error} />{/if}
 		{/if}
 	</div>
-
-	<div slot="footer" class="modal-footer">
-		{#if result}
-			<button class="btn-primary" onclick={onClose}>{$_('login.wizard.step_done')}</button>
+	<footer class="w-dialog__foot" slot="footer">
+		{#if result}<button type="button" class="w-btn w-btn--primary" onclick={onClose}>{$_('login.wizard.step_done')}</button>
 		{:else if collision}
-			<button class="btn-secondary" onclick={renamePath}>{$_('lpm.choose_path')}</button>
-			<button class="btn-danger" disabled={submitting} onclick={() => submit('overwrite')}>
-				{$_('lpm.overwrite')}
-			</button>
+			<button type="button" class="w-btn w-btn--quiet" onclick={() => (collision = null)}>{$_('lpm.choose_path')}</button>
+			<button type="button" class="w-btn w-btn--danger" disabled={submitting} onclick={() => submit('overwrite')}>{$_('lpm.overwrite')}</button>
 		{:else}
-			<button class="btn-secondary" onclick={onClose}>{$_('common.cancel')}</button>
-			<button
-				class="btn-primary"
-				disabled={submitting || !selectedUrl || !path.startsWith('/')}
-				onclick={() => submit()}
-			>
-				{submitting ? $_('lpm.promoting') : mode === 'stage' ? $_('lpm.stage') : $_('lpm.promote')}
-			</button>
+			<button type="button" class="w-btn w-btn--quiet" onclick={onClose}>{$_('common.cancel')}</button>
+			<button type="button" class="w-btn w-btn--primary" disabled={submitting || !selectedUrl || !path.startsWith('/') || (bindingMissing && !repoChannelId)} onclick={() => submit()}>{submitting ? $_('lpm.promoting') : mode === 'stage' ? $_('lpm.stage') : $_('lpm.promote')}</button>
 		{/if}
-	</div>
+	</footer>
 </BaseModal>
 
 <style>
-	.modal-header p {
-		margin: 4px 0 0;
-		font-size: 0.85rem;
-		opacity: 0.75;
-	}
-	.promote-result code,
-	.collision-warning code {
-		background: rgba(255, 255, 255, 0.08);
-		padding: 1px 4px;
-		border-radius: 3px;
-	}
-	.collision-warning {
-		padding: 8px;
-		border-radius: 6px;
-		background: rgba(255, 180, 0, 0.12);
-	}
-	.promote-error {
-		padding: 8px;
-		border-radius: 6px;
-		background: rgba(240, 70, 70, 0.15);
-		color: #f28b82;
-		font-size: 0.85rem;
-	}
-	.btn-danger {
-		background: #d9534f;
-		color: white;
-		border: none;
-		border-radius: 6px;
-		padding: 8px 14px;
-		cursor: pointer;
-	}
+	.promote { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 20px; }
+	p { margin: 0; color: var(--w-mute); font: var(--w-t-ui); overflow-wrap: anywhere; }
+	code, small { color: var(--w-text); font: var(--w-t-mono); overflow-wrap: anywhere; }
+	small { color: var(--w-mute); }
+	label, .how { display: grid; gap: 6px; font: var(--w-t-label); }
+	label > :global(.w-select) { justify-content: space-between; height: 40px; }
+	.how > :global(.w-seg) { justify-self: start; }
 </style>

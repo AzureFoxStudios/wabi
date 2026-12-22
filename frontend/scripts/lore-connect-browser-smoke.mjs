@@ -103,7 +103,7 @@ try {
 		}
 		return send(route, 200, { tokens: [two, minted] });
 	};
-	await page.getByRole('combobox', { name: 'Token scope' }).selectOption('read');
+	await page.getByRole('radiogroup', { name: 'Token scope' }).getByRole('radio', { name: 'read-only' }).click();
 	await page.getByRole('button', { name: 'Mint', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('#lore-connect-token')?.value.startsWith('wblore_'));
 	handler = route => route.request().method() === 'DELETE' ? send(route, 200, { status: 'ok' }) : send(route, 200, { tokens: [two] });

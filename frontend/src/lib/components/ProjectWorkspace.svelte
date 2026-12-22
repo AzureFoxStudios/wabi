@@ -248,10 +248,4 @@
 		.project-mast { grid-template-rows: 44px; }
 		.project-tools :global(.project-switch) { max-width: 9rem; }
 	}
-
-	/* The project is already named in the row above: the repository toolbar is one thin line. */
-	.project-content :global(.lore-workbench .lw-toolbar) { padding: 2px 8px; }
-	.project-content :global(.lore-workbench .lw-tool) { flex-direction: row; gap: 6px; height: 30px; min-width: 0; }
-	.project-content :global(.lore-workbench .lw-tool-badge) { position: static; }
-	.project-content :global(.lore-workbench .lw-toolbar-title h1) { display: none; }
 </style>

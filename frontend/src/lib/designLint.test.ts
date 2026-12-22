@@ -31,7 +31,6 @@ type Rule = keyof typeof RULES;
 const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'lib/components/WhiteboardCanvas.css': { hex: 2 },
 	'lib/components/ZipPreviewPanel.css': { hex: 16, rgb: 9, legacy: 17 },
-	'lib/components/lore/loreWorkspace.css': { hex: 16, legacy: 4 },
 	'lib/components/plugins/LineDm.css': { hex: 8, rgb: 20, legacy: 1, frost: 2 },
 	'lib/components/plugins/YouTubeWatchEmbed.css': { hex: 16, rgb: 8, legacy: 9, named: 3 },
 	'lib/components/readerCode.css': { hex: 20, systemUi: 2 },
