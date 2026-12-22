@@ -237,27 +237,6 @@ async fn request(
     )
 }
 
-async fn owner_voice_channel(state: &AppState) -> (u64, String) {
-    let owner = state
-        .wdb
-        .create_user("owner", None, "registered-test-hash")
-        .await
-        .unwrap();
-    state.wdb.claim_owner(owner).await.unwrap();
-    *state.owner_user_id.write().await = Some(owner as i64);
-    let channel = state
-        .wdb
-        .create_channel("voice", ChannelKind::Voice, owner, false)
-        .await
-        .unwrap();
-    state
-        .wdb
-        .add_channel_member(&channel, owner, MemberRole::Member)
-        .await
-        .unwrap();
-    (owner, channel)
-}
-
 async fn advertised_livekit_node(state: &AppState, app: &Router) -> String {
     use wabi_server::nodes::{
         JoinNodeRequest, NodeCapability, NodeHeartbeatRequest, NodeReachability,
@@ -325,6 +304,39 @@ fn livekit_identity_names_account_sign_in_and_device() {
     assert!(!livekit_device_identity(42, Some(sign_in), "a").starts_with(&livekit_account_prefix(4)));
 }
 
+async fn unique_voice_channel(state: &Arc<AppState>, name: &str, owner: u64) -> String {
+    // Who is in a voice room is kept for the whole process, so two servers in one
+    // test program must not have the same channel id.
+    let channel_id = format!("voice-fixture-{}", uuid::Uuid::new_v4());
+    let mut channel = wabidb::domain::Channel::new(&channel_id, name, owner);
+    channel.channel_kind = ChannelKind::Voice;
+    let engine = state.wdb.engine();
+    engine.get_or_create_stream_key(&channel_id).await.unwrap();
+    engine
+        .run_command(wabidb::sequencer::types::CommandCommit {
+            caller_user_id: owner,
+            caller_device_id: "fixture".into(),
+            command_name: "unique_voice_channel_fixture".into(),
+            idempotency_key: None,
+            room_owner_precondition: None,
+            essential: true,
+            response_tx: tokio::sync::oneshot::channel().0,
+            events: vec![wabidb::sequencer::types::EventToWrite {
+                stream_id: channel_id.clone(),
+                event_type: "channel_created".into(),
+                stream_kind: 6,
+                record_kind: wabidb::format::record::RecordKind::Event,
+                plaintext: serde_json::to_vec(&channel).unwrap(),
+            }],
+        })
+        .await
+        .unwrap();
+    let persisted = state.wdb.get_channel(&channel_id).await.unwrap().unwrap();
+    assert_eq!(persisted.channel_id, channel_id);
+    assert_eq!(persisted.channel_kind, ChannelKind::Voice);
+    channel_id
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     state: Arc<AppState>,
@@ -340,15 +352,17 @@ impl Fixture {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let state = server(dir.path()).await;
-        let (owner, first) = owner_voice_channel(&state).await;
+        let owner = account(&state, "owner").await;
+        state.wdb.claim_owner(owner).await.unwrap();
+        *state.owner_user_id.write().await = Some(owner as i64);
         let member = account(&state, "member").await;
         let app = create_api_router(state.clone())
             .with_state(state.clone())
             .layer(wabi_server::socketio::create_socket_layer(state.clone()));
         let node_id = advertised_livekit_node(&state, &app).await;
         let mut this =
-            Self { _dir: dir, state, app, owner, member, node_id, channels: vec![first] };
-        for name in ["second", "third"] {
+            Self { _dir: dir, state, app, owner, member, node_id, channels: vec![] };
+        for name in ["first", "second", "third"] {
             let channel = this.voice_channel(name, None).await;
             this.channels.push(channel);
         }
@@ -360,7 +374,7 @@ impl Fixture {
 
     async fn voice_channel(&self, name: &str, parent: Option<&str>) -> String {
         let wdb = &self.state.wdb;
-        let channel = wdb.create_channel(name, ChannelKind::Voice, self.owner, false).await.unwrap();
+        let channel = unique_voice_channel(&self.state, name, self.owner).await;
         for user in [self.owner, self.member] {
             wdb.add_channel_member(&channel, user, MemberRole::Member).await.unwrap();
         }
@@ -733,4 +747,126 @@ async fn a_job_never_names_more_devices_than_the_node_accepts() {
     }
     f.state.revoke_all_tokens().await.unwrap();
     assert_eq!(f.only_removal().await["identities"].as_array().unwrap().len(), 256);
+}
+
+/// A signed-in socket that `run` drives, and its account's rank.
+async fn staff(f: &Fixture, name: &str, role: &str) -> (u64, SocketClient) {
+    let user = account(&f.state, name).await;
+    f.state.wdb.add_channel_member(&f.channels[0], user, MemberRole::Member).await.unwrap();
+    let role = json!({"userId": user, "workspaceId": "default-workspace", "role": role, "assignedBy": f.owner});
+    f.state.wdb.ingest_event("rbac", "assign_role", &role).await.unwrap();
+    let client = SocketClient::connect(&f.app, &token(&f.state, user, &new_sign_in())).await;
+    (user, client)
+}
+
+async fn kick(client: &SocketClient, channel: &str, user: u64) {
+    client
+        .emit("voice-channel-kick", json!({"channelId": channel, "targetUserId": format!("user-{user}")}))
+        .await;
+}
+
+#[tokio::test]
+async fn a_voice_kick_asks_for_that_one_room_only() {
+    let f = Fixture::new().await;
+    let (_, mut moderator) = staff(&f, "moderator", "Moderator").await;
+    let sign_in = new_sign_in();
+    let mut member = SocketClient::connect(&f.app, &token(&f.state, f.member, &sign_in)).await;
+    member.emit("voice-channel-join", json!({"channelId": f.channels[0]})).await;
+    member.event("voice-channel-admitted").await;
+    let device = f.joined(f.member, &sign_in, &f.channels[0], 60).await;
+    f.joined(f.member, &sign_in, &f.channels[1], 60).await;
+    f.joined(f.owner, &new_sign_in(), &f.channels[0], 60).await;
+    let before = chrono::Utc::now().timestamp_millis();
+    kick(&moderator, &f.channels[0], f.member).await;
+    let kicked = tokio::time::timeout(Duration::from_secs(1), member.event("voice-self-kicked"));
+    kicked.await.expect("a kick waited for the Media Node");
+    let job = f.only_removal().await;
+    let room = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    let cutoff = job["cutoffAtMs"].as_i64().unwrap();
+    assert!((before..before + 2000).contains(&cutoff), "{cutoff} against {before}");
+    // Exactly these fields: the node refuses a job with one it does not know.
+    assert_eq!(
+        job,
+        json!({
+            "operation": "remove_room_participants", "assignedNodeId": f.node_id, "mode": "kick",
+            "cutoffAtMs": cutoff, "accountPrefix": format!("user:{}:", f.member), "identities": [device],
+            "rooms": [{"roomId": room.room_id, "tenantNamespace": room.tenant_namespace,
+                "externalRoomName": room.external_room_name}],
+        })
+    );
+
+    // They are no longer on Wabi's list, but may still be in LiveKit's.
+    kick(&moderator, &f.channels[0], f.member).await;
+    moderator.barrier().await;
+    assert_eq!(f.removals().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_refused_kick_and_a_room_without_livekit_queue_nothing() {
+    let f = Fixture::new().await;
+    let (_, mut moderator) = staff(&f, "moderator", "Moderator").await;
+    let (first_admin, mut admin) = staff(&f, "admin", "Admin").await;
+    let (second_admin, _) = staff(&f, "admin-2", "Admin").await;
+    let mut member = SocketClient::connect(&f.app, &token(&f.state, f.member, &new_sign_in())).await;
+    kick(&moderator, &f.channels[0], first_admin).await;
+    kick(&admin, &f.channels[0], second_admin).await;
+    kick(&member, &f.channels[0], first_admin).await;
+    for client in [&mut moderator, &mut admin, &mut member] {
+        client.event("voice-channel-kick-error").await;
+    }
+    assert!(f.removals().await.is_empty(), "a refused kick took somebody out of a call");
+
+    // The owner lets admins act on admins.
+    std::fs::write(
+        Path::new(&f.state.config.data_dir).join("admin_policies.json"),
+        json!({"staff_peer_actions": {"adminsOnAdmins": true}}).to_string(),
+    )
+    .unwrap();
+    kick(&admin, &f.channels[0], second_admin).await;
+    assert_eq!(f.only_removal().await["accountPrefix"], format!("user:{second_admin}:"));
+
+    let room = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    f.state.media_registry.close_room(&room.room_id).await.unwrap();
+    kick(&moderator, &f.channels[0], f.member).await;
+    moderator.barrier().await;
+    f.state.media_registry.create_room(f.channels[0].clone(), 10).await.unwrap();
+    kick(&moderator, &f.channels[0], f.member).await;
+    moderator.barrier().await;
+    assert_eq!(f.removals().await.len(), 1);
+}
+
+/// The Media Node leaves a device alone that Wabi admitted after the kick.
+#[tokio::test]
+#[cfg(feature = "experimental-livekit-broker")]
+async fn joining_again_after_a_kick_gives_a_later_admission_time() {
+    let f = Fixture::new().await;
+    let (_, moderator) = staff(&f, "moderator", "Moderator").await;
+    let access = token(&f.state, f.member, &new_sign_in());
+    let mut member = SocketClient::connect(&f.app, &access).await;
+    let join = json!({"channelId": f.channels[0]});
+    member.emit("voice-channel-join", join.clone()).await;
+    member.event("voice-channel-admitted").await;
+    kick(&moderator, &f.channels[0], f.member).await;
+    member.event("voice-self-kicked").await;
+    let kicked_at = f.only_removal().await["cutoffAtMs"].as_i64().unwrap();
+    let body = json!({"channelId": f.channels[0], "socketId": member.socket_id});
+    // Not without joining again.
+    let (status, _) = request(&f.app, "POST", "/media/livekit/token", Some(&access), body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    member.emit("voice-channel-join", join).await;
+    member.event("voice-channel-admitted").await;
+    let app = f.app.clone();
+    let pending =
+        tokio::spawn(async move { request(&app, "POST", "/media/livekit/token", Some(&access), body).await });
+    let admitted_at = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let jobs = f.state.job_queue.list_jobs(None).await;
+            if let Some(job) = jobs.iter().find(|job| job.payload["operation"] == "mint_token") {
+                break job.payload["admittedAtMs"].as_i64().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(admitted_at.await.unwrap() > kicked_at);
+    pending.abort();
 }

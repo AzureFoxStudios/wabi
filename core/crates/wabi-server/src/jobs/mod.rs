@@ -124,6 +124,7 @@ pub enum JobQueueError {
 
 /// The media jobs that take people out of a LiveKit call.
 pub const REMOVE_PARTICIPANTS: &str = "remove_participants";
+pub const REMOVE_ROOM_PARTICIPANTS: &str = "remove_room_participants";
 
 /// The Media Node keeps up to 1024 removals waiting (MAX_QUEUED_REMOVALS there) and
 /// refuses more, and three refusals set a job aside. So it is handed no more than
@@ -477,9 +478,13 @@ fn removal_set_aside_warning(job: &Job) -> Option<String> {
         return None;
     }
     let node = job.payload.get("assignedNodeId").and_then(|value| value.as_str()).unwrap_or("unknown");
+    let call = match media_operation(job) {
+        REMOVE_ROOM_PARTICIPANTS => "that LiveKit room",
+        _ => "a LiveKit call",
+    };
     let error = job.error_message.as_deref().unwrap_or("the Media Node stopped answering");
     Some(format!(
-        "a LiveKit removal was not carried out; the person may still be in a LiveKit call. If the \
+        "a LiveKit removal was not carried out; the person may still be in {call}. If the \
          error says unsupported media operation, update the Media Node program \
          (scripts/wabi-media-node.py) to match this Wabi server. Job {}, node {node}, error: {error}",
         job.job_id
@@ -505,7 +510,7 @@ fn new_job(req: SubmitJobRequest) -> Job {
 
 /// Whether this job takes people out of a LiveKit call.
 fn is_removal(job: &Job) -> bool {
-    media_operation(job) == REMOVE_PARTICIPANTS
+    matches!(media_operation(job), REMOVE_PARTICIPANTS | REMOVE_ROOM_PARTICIPANTS)
 }
 
 /// The `operation` a media job carries, or "" for any other job.
@@ -863,6 +868,11 @@ mod tests {
             assert!(warning.contains(part), "no {part:?} in: {warning}");
         }
         assert!(!warning.contains("user:"), "{warning}");
+
+        last.payload = serde_json::json!({"operation": REMOVE_ROOM_PARTICIPANTS, "mode": "kick", "accountPrefix": "user:42:"});
+        let warning = removal_set_aside_warning(&last).unwrap();
+        assert!(warning.contains("may still be in that LiveKit room"), "{warning}");
+        assert!(warning.contains("update the Media Node") && !warning.contains("user:"), "{warning}");
 
         last.payload = serde_json::json!({"operation": "mint_token"});
         assert_eq!(removal_set_aside_warning(&last), None);

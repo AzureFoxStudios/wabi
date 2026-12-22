@@ -12,7 +12,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -25,7 +25,7 @@ use crate::{
         media_permissions::{livekit_account_prefix, livekit_sign_in_tag},
     },
     instance_operations::InstanceOperations,
-    jobs::JobQueue,
+    jobs::{JobQueue, REMOVE_PARTICIPANTS, REMOVE_ROOM_PARTICIPANTS},
     media::{tenant_room_name, MediaRoom, MediaRoomRegistry, MediaRoomStatus},
     nodes::{NodeRegistry, NodeStatus},
     state::{AppState, RevocationStore},
@@ -97,6 +97,8 @@ struct Room {
     tenant_namespace: String,
     room_id: String,
     external_room_name: String,
+    /// The voice channel it belongs to; the node is not told.
+    channel_id: String,
 }
 
 impl Room {
@@ -106,6 +108,7 @@ impl Room {
             tenant_namespace: room.tenant_namespace.clone(),
             room_id: room.room_id.clone(),
             external_room_name: room.external_room_name.clone(),
+            channel_id: room.channel_id.clone(),
         })
     }
 
@@ -291,7 +294,49 @@ impl AppState {
     }
 }
 
+/// Queue the removal of one account from one voice room, after a kick. Returns at
+/// once, like [`LivekitRemovals::signed_out`]. Call it while the channel's
+/// publication gate is held: a join token is admitted under the same gate.
+///
+/// A kick is not a ban. The person may join again through Wabi straight away, and
+/// the Media Node then leaves them alone.
+pub fn kicked(state: &Arc<AppState>, user_id: i64, channel_id: &str) {
+    let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
+    let (removals, channel_id) = (state.livekit_removals(), channel_id.to_owned());
+    state.instance_operations.spawn(async move {
+        removals.queue_for_channels("kick", user_id, &[channel_id], cutoff_at_ms).await;
+    });
+}
+
 impl LivekitRemovals {
+    async fn queue_for_channels(&self, mode: &str, user_id: i64, channels: &[String], cutoff_at_ms: i64) {
+        let account = livekit_account_prefix(user_id);
+        let mut devices = known_devices(&self.data_dir);
+        devices.retain(|device| device.account() == account && channels.contains(&device.room.channel_id));
+        let mut rooms = self.open_rooms().await;
+        rooms.retain(|room| channels.contains(&room.channel_id));
+        let (reachable, lost) = self.reachable(with_known_rooms(rooms, &devices.iter().collect::<Vec<_>>())).await;
+        warn_about(lost);
+        let mut payloads = Vec::new();
+        for (node_id, rooms) in reachable {
+            for rooms in rooms.chunks(ROOMS_PER_JOB) {
+                let mut identities = named_in(&devices.iter().collect::<Vec<_>>(), rooms);
+                identities.truncate(DEVICES_PER_JOB);
+                // As `validate_room_removal_payload` in scripts/wabi-media-node.py reads it.
+                payloads.push(json!({
+                    "operation": REMOVE_ROOM_PARTICIPANTS,
+                    "assignedNodeId": node_id,
+                    "mode": mode,
+                    "cutoffAtMs": cutoff_at_ms,
+                    "rooms": rooms.iter().map(Room::payload).collect::<Vec<_>>(),
+                    "accountPrefix": account,
+                    "identities": identities,
+                }));
+            }
+        }
+        self.submit(payloads).await;
+    }
+
     /// Queue what a stored sign-out asks for; most credential changes ask nothing.
     /// Call it while the credential write guard is held: a join token is admitted
     /// under the read guard, so its time is then clearly before or after this one.
@@ -329,15 +374,7 @@ impl LivekitRemovals {
         for people in &people {
             let theirs: Vec<&Device> =
                 devices.iter().filter(|device| people.include(&device.identity)).collect();
-            // A room that was closed or moved to another node since may still hold a
-            // call. Nobody can join it through Wabi, so only those known to be there.
-            let mut rooms = open.clone();
-            for device in &theirs {
-                if !rooms.iter().any(|room| room.is(&device.room)) {
-                    rooms.push(device.room.clone());
-                }
-            }
-            let (reachable, unreachable) = self.reachable(rooms).await;
+            let (reachable, unreachable) = self.reachable(with_known_rooms(open.clone(), &theirs)).await;
             lost = lost.max(unreachable);
             for (node_id, rooms) in reachable {
                 for rooms in rooms.chunks(ROOMS_PER_JOB) {
@@ -394,6 +431,17 @@ impl LivekitRemovals {
     }
 }
 
+/// A room that was closed, or moved to another node, may still hold a call. Nobody
+/// can join it through Wabi any more, so it is named only for those known to be there.
+fn with_known_rooms(mut rooms: Vec<Room>, devices: &[&Device]) -> Vec<Room> {
+    for device in devices {
+        if !rooms.iter().any(|room| room.is(&device.room)) {
+            rooms.push(device.room.clone());
+        }
+    }
+    rooms
+}
+
 fn warn_about(unreachable_rooms: usize) {
     if unreachable_rooms > 0 {
         tracing::warn!(
@@ -429,7 +477,7 @@ fn sign_out_payload(node_id: &str, rooms: &[Room], people: &People, devices: &[&
     identities.extend(devices.iter().map(|identity| identity.to_string()));
     identities.truncate(DEVICES_PER_JOB);
     json!({
-        "operation": "remove_participants",
+        "operation": REMOVE_PARTICIPANTS,
         "assignedNodeId": node_id,
         "cutoffAt": people.cutoff_at,
         "rooms": rooms.iter().map(Room::payload).collect::<Vec<_>>(),

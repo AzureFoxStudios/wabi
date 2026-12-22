@@ -663,6 +663,17 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
         }
     };
 
+    // Also when Wabi's own list did not hold them: an altered app can leave the list
+    // and stay in the LiveKit call. The admission goes first, or that app could ask
+    // for a new join token without joining again.
+    let data_dir = &state.app.config.data_dir;
+    if let Some(target) = target_user_id.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok()) {
+        for device in crate::api::voice_policy::account_admissions(data_dir, &channel_id, target) {
+            crate::api::voice_policy::remove_admission(data_dir, &channel_id, &device.socket_id);
+        }
+        crate::api::livekit_removal::kicked(&state.app, target, &channel_id);
+    }
+
     if removed.is_empty() {
         return;
     }
