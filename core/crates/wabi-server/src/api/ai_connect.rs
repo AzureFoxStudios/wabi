@@ -570,6 +570,9 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "Send one JSON-RPC message"));
     };
+    // Counted before a tool asks about the pause: a pause either refuses the
+    // tool or waits for this answer.
+    let _running = state.bot_requests.enter();
     // The tools act as the connection's bot, never as the member.
     let bot = AuthUser {
         user_id: connection.bot_user_id as i64,

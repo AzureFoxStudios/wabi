@@ -28,15 +28,16 @@ pub(crate) fn bots_paused_refusal() -> AppError {
     AppError::Forbidden(BOTS_PAUSED_MESSAGE.into())
 }
 
-/// Requests now running on a bot key, from sign-in to answer. A pause waits for
+/// Requests now running as a bot, from sign-in to answer: on a bot key, or from
+/// the app of an AI invite (`api/ai_connect.rs`). A pause waits for
 /// them, because not every write takes the credential guard.
 #[derive(Clone, Default)]
 pub(crate) struct BotRequests(Arc<std::sync::atomic::AtomicUsize>);
 
-struct BotRequestLease(BotRequests);
+pub(crate) struct BotRequestLease(BotRequests);
 
 impl BotRequests {
-    fn enter(&self) -> BotRequestLease {
+    pub(crate) fn enter(&self) -> BotRequestLease {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         BotRequestLease(self.clone())
     }

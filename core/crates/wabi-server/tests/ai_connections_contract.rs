@@ -429,6 +429,34 @@ async fn pausing_all_bots_stops_a_connected_ai_until_they_are_resumed() {
     assert_eq!((&now["title"], &now["revision"]), (&json!("Plant beans"), &card["revision"]));
 }
 
+/// "Nothing is still running" has to be true for AI invites as well: the
+/// owner's answer waits for one that got in just before the pause.
+#[tokio::test]
+async fn the_pause_answers_after_a_connected_ai_has_its_reply() {
+    use std::time::Duration;
+    let w = world().await;
+    let id = w.connection().await;
+    let (_, tokens) = w.sign_in(&id).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let owner = token(&w.state, w.owner, false, false);
+
+    // Every wiki read takes this lock, so the AI's request stops halfway.
+    let held = w.state.membership_gate.clone().write_owned().await;
+    let reading = w.rpc(&id, access, "tools/call", json!({"name": "list_wiki", "arguments": {}}));
+    tokio::pin!(reading);
+    assert!(tokio::time::timeout(Duration::from_millis(500), reading.as_mut()).await.is_err(), "the read was not held up");
+    let pausing = w.json(Method::POST, "/api/admin/policies/bots_paused", &owner, json!({"paused": true}));
+    tokio::pin!(pausing);
+    let early = tokio::time::timeout(Duration::from_millis(500), pausing.as_mut()).await;
+    assert!(early.is_err(), "answered while an AI was still reading: {early:?}");
+
+    drop(held);
+    let (_, reply) = tokio::time::timeout(Duration::from_secs(5), reading).await.unwrap();
+    assert!(reply.to_string().contains("Bots are paused"), "{reply}");
+    let (status, answer) = tokio::time::timeout(Duration::from_secs(5), pausing).await.unwrap();
+    assert_eq!((status, &answer["inFlightSettled"]), (StatusCode::OK, &json!(true)), "{answer}");
+}
+
 #[tokio::test]
 async fn a_human_space_keeps_a_connected_ai_out_and_takes_no_new_one() {
     let w = world().await;

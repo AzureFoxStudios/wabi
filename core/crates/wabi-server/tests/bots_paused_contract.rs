@@ -478,6 +478,9 @@ fn bot_keys_become_accounts_in_one_place() {
     }
     found.sort();
     assert_eq!(found, [
+        // AI invites: asks only whether the invite's bot still works. Their tools
+        // pass `admit_current`, and `ai_connections_contract.rs` pauses each one.
+        ("api/ai_connect.rs".to_string(), ".admit_fingerprint("),
         // Sign-out refuses every bot key; it asks `bot_auth_user` first.
         ("api/auth.rs".to_string(), r#"strip_prefix("Bot ")"#),
         ("auth_extractor.rs".to_string(), ".admit_fingerprint("),
