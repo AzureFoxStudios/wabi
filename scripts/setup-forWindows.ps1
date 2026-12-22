@@ -229,10 +229,11 @@ function ConvertFrom-EnvValue {
 # False when podman-compose may read another value than ConvertFrom-EnvValue
 # gives (checked with python-dotenv 1.2.4, which it uses): there any blank before
 # '#' starts a comment, a tab and one right after '=' too, ${NAME} is replaced
-# inside single quotes too, and a line with other text after its closing quote is
-# not read at all.
+# inside single quotes too, a CR ends the line, and a line with other text after
+# its closing quote is not read at all.
 function Test-WabiPodmanReadsSame {
   param([string]$Value)
+  if ($Value.Contains("`r")) { return $false }
   $text = $Value.TrimStart()
   if ($text.Length -ge 2 -and ($text[0] -eq [char]'"' -or $text[0] -eq [char]"'")) {
     $close = $text.IndexOf($text[0], 1)
@@ -242,6 +243,37 @@ function Test-WabiPodmanReadsSame {
     }
   }
   return Test-WabiSameText (ConvertFrom-EnvValue $Value) ([regex]::Replace($Value, '\s+#.*$', '').Trim())
+}
+
+# A file is held as "byte text": one character for each byte (code page 28591),
+# so a line this script does not change goes back byte for byte, whatever
+# encoding it was saved in. A value is judged as UTF-8, as Compose and the server
+# read it. All signs that have a meaning in .env are the same in both.
+function ConvertTo-WabiByteText {
+  param([string]$Text)
+  return [System.Text.Encoding]::GetEncoding(28591).GetString([System.Text.Encoding]::UTF8.GetBytes($Text))
+}
+
+function ConvertFrom-WabiByteText {
+  param([string]$ByteText)
+  return [System.Text.Encoding]::UTF8.GetString([System.Text.Encoding]::GetEncoding(28591).GetBytes($ByteText))
+}
+
+# The byte text of a file, without a byte-order mark. A file saved as UTF-16 (as
+# the > of Windows PowerShell does) becomes UTF-8 here; Compose cannot read UTF-16.
+function Read-WabiByteText {
+  param([string]$Path)
+  $bytes = [System.IO.File]::ReadAllBytes($Path)
+  if (Test-WabiUtf16 $bytes) { return ConvertTo-WabiByteText ([System.IO.File]::ReadAllText($Path)) }
+  $skip = 0
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $skip = 3 }
+  return [System.Text.Encoding]::GetEncoding(28591).GetString($bytes, $skip, $bytes.Length - $skip)
+}
+
+# True when a file starts with the byte-order mark of UTF-16.
+function Test-WabiUtf16 {
+  param([byte[]]$Bytes)
+  return $Bytes.Length -ge 2 -and (($Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) -or ($Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF))
 }
 
 # How many lines the entry that starts on this line takes. Compose lets a quoted
@@ -262,11 +294,13 @@ function Get-WabiEnvEntryLength {
   }
 }
 
-# Every line of a .env file as an object with Raw (the line exactly as
-# written), Name and Value (the text after the first '=', before
-# ConvertFrom-EnvValue). A line is named the way Compose names it: optional
-# leading blanks, an optional "export ", the name, optional blanks, then '='.
-# Comment lines and blank lines get no Name. OtherName is the key of a line
+# Every line of a .env file as an object with Raw (the line as byte text), End
+# (its own line end, or "" at the end of the file), Name and Value (the text after
+# the first '=', before ConvertFrom-EnvValue). As for Compose, a line ends at an
+# LF; a CR before it belongs to the line end, and any other CR to the line. A
+# line is named the way Compose names it: optional leading blanks, an optional
+# "export ", the name, optional blanks, then '='. Comment lines and blank lines
+# get no Name. OtherName is the key of a line
 # written without '=': Compose also reads 'NAME: value', and takes the value of
 # a bare NAME from the environment it runs in, while podman-compose reads
 # neither. Such a line has no Name and no Value: it is noticed, never read.
@@ -275,30 +309,32 @@ function Get-WabiEnvEntryLength {
 # OtherName, whatever they look like. Such an entry is never edited.
 # PodmanDiffers is true for a value podman-compose may read differently; it is
 # looked at only when Podman runs the stack ($Podman).
-# ReadAllLines handles a byte-order mark under Windows PowerShell 5.1 and
-# PowerShell 7; it needs a full path.
+# The path must be a full one.
 function Read-WabiEnvLines {
   param([string]$Path, [bool]$Podman = $false)
-  $lines = [System.IO.File]::ReadAllLines($Path)
+  $pieces = @([regex]::Matches((Read-WabiByteText $Path), '([^\n]*?)(\r?\n|\z)') | Where-Object { $_.Length -gt 0 })
+  $lines = @($pieces | ForEach-Object { ConvertFrom-WabiByteText $_.Groups[1].Value })
   $inside = 0
   for ($index = 0; $index -lt $lines.Count; $index++) {
-    $raw = $lines[$index]
+    $line = $lines[$index]
+    $raw = $pieces[$index].Groups[1].Value
+    $end = $pieces[$index].Groups[2].Value
     if ($inside -gt 0) {
       $inside -= 1
-      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $null; PodmanDiffers = $false; LineCount = 1 }
+      [pscustomobject]@{ Raw = $raw; End = $end; Name = $null; Value = $null; OtherName = $null; PodmanDiffers = $false; LineCount = 1 }
       continue
     }
     $length = Get-WabiEnvEntryLength $lines $index
     $inside = $length - 1
-    $match = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
+    $match = [regex]::Match($line, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
     if ($match.Success) {
       $value = $match.Groups[2].Value
       $differs = $Podman -and -not (Test-WabiPodmanReadsSame $value)
-      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $value; OtherName = $null; PodmanDiffers = $differs; LineCount = $length }
+      [pscustomobject]@{ Raw = $raw; End = $end; Name = $match.Groups[1].Value; Value = $value; OtherName = $null; PodmanDiffers = $differs; LineCount = $length }
     } else {
-      $other = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::.*)?$')
+      $other = [regex]::Match($line, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::.*)?$')
       $otherName = if ($other.Success) { $other.Groups[1].Value } else { $null }
-      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName; PodmanDiffers = $false; LineCount = $length }
+      [pscustomobject]@{ Raw = $raw; End = $end; Name = $null; Value = $null; OtherName = $otherName; PodmanDiffers = $false; LineCount = $length }
     }
   }
 }
@@ -328,7 +364,8 @@ function New-WabiOrdinalMap {
   return ,$map
 }
 
-# Works out the new text of one .env-style file; writes nothing.
+# Works out the new text of one .env-style file (Text, as byte text); writes
+# nothing.
 #  Answers:  values that follow this run. An existing line gets the new value in
 #            place (everything before its '=' stays); a missing key is appended.
 #            A key on more than one line: none of its lines changes (Repeated).
@@ -341,8 +378,11 @@ function New-WabiOrdinalMap {
 # out for it (OtherForm). An added line would win over the operator's own.
 # A quoted value that runs over several lines is never changed or left out either
 # (ManyLines): with only its first line gone, Compose refuses the whole file.
-# Every other line stays exactly as written, in place. Layout (template lines in
-# their order) gives the whole text of a missing file and the order of appended keys.
+# Every other line stays as it was, byte for byte, line end included, in place. An
+# added line ends the way the file's lines do. FromUtf16 says that the file was
+# saved as UTF-16: Text is UTF-8, and the file is written again for that alone.
+# Layout (template lines in their order) gives the whole text of a missing file
+# and the order of appended keys.
 function Get-WabiEnvKeysPlan {
   param(
     [string]$Path,
@@ -369,7 +409,7 @@ function Get-WabiEnvKeysPlan {
     if (-not $order.Contains($name)) { $order.Add($name) }
   }
 
-  $newLines = [System.Collections.Generic.List[string]]::new()
+  $newText = New-Object System.Text.StringBuilder
   $changes = [System.Collections.Generic.List[object]]::new()
   $repeated = [System.Collections.Generic.List[object]]::new()
   $otherForm = [System.Collections.Generic.List[string]]::new()
@@ -377,6 +417,7 @@ function Get-WabiEnvKeysPlan {
   $exists = Test-Path -LiteralPath $Path -PathType Leaf
 
   if (-not $exists) {
+    $newLines = [System.Collections.Generic.List[string]]::new()
     foreach ($entry in @($Layout)) {
       if ($null -eq $entry.Name) { $newLines.Add($entry.Text); continue }
       if ($answerMap.ContainsKey($entry.Name)) { $value = $answerMap[$entry.Name] }
@@ -391,14 +432,15 @@ function Get-WabiEnvKeysPlan {
       }
     }
     return [pscustomobject]@{
-      Path = $Path; Label = $Label; Exists = $false; Differs = $true
-      Lines = $newLines.ToArray(); NewLine = [Environment]::NewLine; EndsWithNewLine = $true
+      Path = $Path; Label = $Label; Exists = $false; Differs = $true; FromUtf16 = $false
+      Text = ConvertTo-WabiByteText (($newLines.ToArray() -join [Environment]::NewLine) + [Environment]::NewLine)
       Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); ManyLines = $manyLines.ToArray(); Copy = $null
     }
   }
 
-  $oldText = [System.IO.File]::ReadAllText($Path)
-  $oldLines = [System.IO.File]::ReadAllLines($Path)
+  $oldText = Read-WabiByteText $Path
+  $newLine = if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $endsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal)
   $entries = @(Read-WabiEnvLines $Path)
   $count = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([System.StringComparer]::Ordinal)
   $otherLast = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
@@ -412,11 +454,11 @@ function Get-WabiEnvKeysPlan {
   $removedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
   foreach ($entry in $entries) {
     $name = $entry.Name
-    if ($null -eq $name) { $newLines.Add($entry.Raw); continue }
-    if ($otherLast.Contains($name) -and -not $retiredSet.Contains($name)) { $newLines.Add($entry.Raw); continue }
+    if ($null -eq $name) { [void]$newText.Append($entry.Raw + $entry.End); continue }
+    if ($otherLast.Contains($name) -and -not $retiredSet.Contains($name)) { [void]$newText.Append($entry.Raw + $entry.End); continue }
     if ($entry.LineCount -gt 1 -and ($retiredSet.Contains($name) -or $dropSet.Contains($name) -or $answerMap.ContainsKey($name))) {
       if (-not $manyLines.Contains($name)) { $manyLines.Add($name) }
-      $newLines.Add($entry.Raw)
+      [void]$newText.Append($entry.Raw + $entry.End)
       continue
     }
     if ($retiredSet.Contains($name) -or ($dropSet.Contains($name) -and $count[$name] -eq 1)) {
@@ -430,38 +472,41 @@ function Get-WabiEnvKeysPlan {
         if (-not (@($repeated) | Where-Object { $_.Name -ceq $name })) {
           $repeated.Add([pscustomobject]@{ Name = $name; Count = $count[$name] })
         }
-        $newLines.Add($entry.Raw)
+        [void]$newText.Append($entry.Raw + $entry.End)
         continue
       }
       $oldValue = ConvertFrom-EnvValue $entry.Value
       $newValue = $answerMap[$name]
       if (Test-WabiSameText $oldValue $newValue) {
-        $newLines.Add($entry.Raw)
+        [void]$newText.Append($entry.Raw + $entry.End)
       } else {
         # Keep what comes before the value: leading blanks, "export ", the name and '='.
-        $prefix = $entry.Raw.Substring(0, $entry.Raw.Length - $entry.Value.Length)
-        $newLines.Add("$prefix$newValue")
+        $prefix = $entry.Raw.Substring(0, $entry.Raw.IndexOf('=', [System.StringComparison]::Ordinal) + 1)
+        [void]$newText.Append($prefix + (ConvertTo-WabiByteText $newValue) + $entry.End)
         $changes.Add([pscustomobject]@{ Name = $name; Old = $oldValue; New = $newValue })
       }
       continue
     }
-    $newLines.Add($entry.Raw)
+    [void]$newText.Append($entry.Raw + $entry.End)
   }
   foreach ($name in $order) {
     if ($count.ContainsKey($name) -or $otherLast.Contains($name)) { continue }
     if ($answerMap.ContainsKey($name)) { $value = $answerMap[$name] }
     elseif ($defaultMap.ContainsKey($name)) { $value = $defaultMap[$name] }
     else { continue }
-    $newLines.Add("$name=$value")
+    if ($newText.Length -gt 0 -and -not $newText.ToString().EndsWith("`n", [System.StringComparison]::Ordinal)) { [void]$newText.Append($newLine) }
+    [void]$newText.Append((ConvertTo-WabiByteText "$name=$value") + $newLine)
     $changes.Add([pscustomobject]@{ Name = $name; Old = $null; New = $value })
   }
 
+  # A file without a line end after its last line still has none.
+  $text = $newText.ToString()
+  if (-not $endsWithNewLine) { $text = [regex]::Replace($text, '\r?\n\z', '') }
+  $fromUtf16 = Test-WabiUtf16 ([System.IO.File]::ReadAllBytes($Path))
   return [pscustomobject]@{
-    Path = $Path; Label = $Label; Exists = $true
-    Differs = -not (Test-WabiSameLines $oldLines $newLines.ToArray())
-    Lines = $newLines.ToArray()
-    NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
-    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
+    Path = $Path; Label = $Label; Exists = $true; FromUtf16 = $fromUtf16
+    Differs = $fromUtf16 -or -not (Test-WabiSameText $oldText $text)
+    Text = $text
     Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); ManyLines = $manyLines.ToArray(); Copy = $null
   }
 }
@@ -470,20 +515,15 @@ function Get-WabiEnvKeysPlan {
 function Get-WabiWholeFilePlan {
   param([string]$Path, [string]$Label, [string]$Text)
   $newLines = @($Text -split "`r?`n")
-  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-    return [pscustomobject]@{
-      Path = $Path; Label = $Label; Exists = $false; Differs = $true
-      Lines = $newLines; NewLine = [Environment]::NewLine; EndsWithNewLine = $true
-      Changes = @(); Repeated = @(); OtherForm = @(); ManyLines = @(); Copy = $null
-    }
-  }
-  $oldText = [System.IO.File]::ReadAllText($Path)
+  $exists = Test-Path -LiteralPath $Path -PathType Leaf
+  $oldText = if ($exists) { [System.IO.File]::ReadAllText($Path) } else { "" }
+  $newLine = if (-not $exists) { [Environment]::NewLine } elseif ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $newText = $newLines -join $newLine
+  if ($oldText.Length -eq 0 -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal)) { $newText += $newLine }
   return [pscustomobject]@{
-    Path = $Path; Label = $Label; Exists = $true
-    Differs = -not (Test-WabiSameLines ([System.IO.File]::ReadAllLines($Path)) $newLines)
-    Lines = $newLines
-    NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
-    EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
+    Path = $Path; Label = $Label; Exists = $exists; FromUtf16 = $false
+    Differs = -not ($exists -and (Test-WabiSameLines ([System.IO.File]::ReadAllLines($Path)) $newLines))
+    Text = ConvertTo-WabiByteText $newText
     Changes = @(); Repeated = @(); OtherForm = @(); ManyLines = @(); Copy = $null
   }
 }
@@ -522,7 +562,6 @@ function Write-WabiOpenFile {
 function Save-WabiPlannedFiles {
   param([object[]]$Plans, [scriptblock]$BeforeWrite)
   $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
-  $utf8 = New-Object System.Text.UTF8Encoding $false
   $changing = @(@($Plans) | Where-Object { $_.Differs })
   $openFiles = [System.Collections.Generic.List[object]]::new()
   $notRestored = [System.Collections.Generic.List[object]]::new()
@@ -560,10 +599,8 @@ function Save-WabiPlannedFiles {
     }
     foreach ($file in $openFiles) {
       $doing = "write $($file.Plan.Label)"
-      $text = (@($file.Plan.Lines) -join $file.Plan.NewLine)
-      if ($file.Plan.EndsWithNewLine -and @($file.Plan.Lines).Count -gt 0) { $text += $file.Plan.NewLine }
       $file.Touched = $true
-      Write-WabiOpenFile $file.Stream $utf8.GetBytes($text)
+      Write-WabiOpenFile $file.Stream ([System.Text.Encoding]::GetEncoding(28591).GetBytes($file.Plan.Text))
     }
     $finished = $true
   } catch {
@@ -612,6 +649,9 @@ function Write-WabiPlanReport {
       Write-Host "  Saved a copy of the old $($Plan.Label) as $copyName (it holds your secrets; delete it when you no longer need it)."
     } else {
       Write-Host "  Saved a copy of the old $($Plan.Label) as $copyName."
+    }
+    if ($Plan.FromUtf16) {
+      Write-Host "  $($Plan.Label) was saved as UTF-16; this script saved it as UTF-8, which Compose reads."
     }
     if (@($Plan.Changes).Count -gt 0) {
       Write-Host "  Changed in $($Plan.Label):"
@@ -694,7 +734,7 @@ function Get-WabiEnvKeyLines {
   $why = ""
   if ($otherForm) { $why = "it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment)" }
   elseif ($manyLines) { $why = "it runs over several lines" }
-  elseif ($differs) { $why = "Podman and Docker read it differently (a tab before '#', a '#' right after the blank behind '=', a `${NAME} inside single quotes, or text after a closing quote)" }
+  elseif ($differs) { $why = "Podman and Docker read it differently (a tab before '#', a '#' right after the blank behind '=', a `${NAME} inside single quotes, a line end of the wrong kind, or text after a closing quote)" }
   elseif (-not $plain) { $why = "it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape)" }
   return [pscustomobject]@{
     Name = $Name

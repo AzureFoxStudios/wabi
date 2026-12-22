@@ -1199,7 +1199,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
     def run_all(self, cases: dict[str, dict], culture: str = '', script: pathlib.Path | None = None) -> dict[str, dict]:
         """Run the script once for each named case, each in a folder of its own.
 
-        A case holds env (the old .env text) and, when they differ from a run
+        A case holds env (the old .env, text or bytes) and, when they differ from a run
         at a public address with the relay chosen: files, public_ip,
         enable_turn, podman (Podman runs the stack), and runs (how often it runs;
         the last run is returned).
@@ -1222,7 +1222,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
             for name, out in outs.items():
                 root = roots[name]
                 out['env'] = (root / '.env').read_bytes() if (root / '.env').is_file() else None
-                out['old'] = (cases[name].get('env') or '').encode('utf-8')
+                old = cases[name].get('env') or ''
+                out['old'] = old if isinstance(old, bytes) else old.encode('utf-8')
                 out['copies'] = [p.name for p in root.glob('.env.bak-*')]
                 out['text'] = '\n'.join([*out['said'], *(step['Text'] for step in out['next_steps'])])
             return outs
@@ -1792,6 +1793,60 @@ class WindowsEnvReadingTest(unittest.TestCase):
         out = self.ok(self.run_all({'one': {'env': env}})['one'])
         self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
         self.assertEqual(env_lines(out['env'])['PUBLIC_URL'], env_lines(out['env'])['FRONTEND_URL'])
+
+    # Bytes and line ends of the lines this script does not change
+
+    def test_text_that_is_not_utf8_stays_as_it_was(self):
+        # Saved in the system code page. Compose reads such a file, so it is no
+        # reason to stop.
+        kept = b'# caf\xe9 note\r\nSMTP_PASSWORD=p\xe4ss \xa4\x85\x81\r\n\xe9=1\r\n'
+        out = self.ok(self.run_all({'one': {
+            'env': kept + b'TURN_REALM=caf\xe9.example\r\n' + self.KEYS.replace('\n', '\r\n').encode()}})['one'])
+        self.assertTrue(out['env'].startswith(kept), 'a line that should be kept changed')
+        self.assertIn(b'\r\nTURN_REALM=203.0.113.5\r\n', out['env'])
+
+    def test_a_short_key_with_accents_is_not_counted_byte_by_byte(self):
+        # 8 letters, 16 bytes; read as one character per byte and counted again
+        # as UTF-8 it would be 32, and the server refuses it.
+        for letters, kept in ((8, False), (16, True)):
+            with self.subTest(letters=letters):
+                line = f'JWT_SECRET={chr(0xe9) * letters}'
+                out = self.ok(self.run_all({'one': {'env': f'{line}\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n',
+                                                    'files': SEGMENT}})['one'])
+                self.assertEqual(line.encode() in out['env'], kept)
+                self.assertEqual('everyone signs in again' in out['text'], not kept)
+
+    def test_every_kept_line_keeps_its_own_line_end(self):
+        # Compose keeps a CR that has no LF, and the line ends inside quotes.
+        kept = b'FOO=a\rb\r\nA=1\nNOTE="first\nsecond\r\nlast"\r\n# note\rPUBLIC_URL=not a setting\n'
+        for final in (b'B=2\r\n', b'B=2\n', b'B=2'):
+            with self.subTest(final=final):
+                out = self.ok(self.run_all({'one': {'env': self.KEYS.encode() + kept + final}})['one'])
+                old = self.KEYS.encode() + kept + b'B=2'
+                self.assertTrue(out['env'].startswith(old + (final[3:] or b'\r\n')), 'a kept line changed')
+                added = out['env'][len(old):].lstrip()
+                self.assertIn(b'\r\nPUBLIC_URL=http', b'\r\n' + added)
+                self.assertFalse(b'\n' in added.replace(b'\r\n', b''), 'a bare LF was added')
+                self.assertEqual(out['env'].endswith(b'\n'), final != b'B=2')
+
+    def test_a_utf16_file_is_read_and_saved_as_utf8(self):
+        # As Windows PowerShell's > writes it. Compose refuses such a file.
+        for encoding in ('utf-16', 'utf-8-sig'):
+            with self.subTest(encoding=encoding):
+                text = f'{self.KEYS}# caf\u00e9\nWABI_TURN_ENABLED=false\n'
+                case = {'env': text.replace('\n', '\r\n').encode(encoding)}
+                once, twice = self.run_all({'one': case, 'two': {**case, 'runs': 2}}).values()
+                self.ok(once)
+                self.assertTrue(once['env'].startswith(text.replace('\n', '\r\n').encode('utf-8')))
+                self.assertEqual(once['result']['RelayReason'], 'hand-off')
+                self.assertEqual('.env was saved as UTF-16; this script saved it as UTF-8, which Compose reads.'
+                                 in once['text'], encoding == 'utf-16')
+                self.assertTrue(twice['env'] == once['env'], 'the second run changed .env')
+        # Also when nothing else changes.
+        done = once['env'].decode('utf-8')
+        out = self.ok(self.run_all({'one': {'env': done.encode('utf-16')}})['one'])
+        self.assertTrue(out['env'] == done.encode('utf-8'), '.env is not the same text in UTF-8')
+        self.assertEqual(len(out['copies']), 1)
 
     # The relay key of an operator's own relay
 
