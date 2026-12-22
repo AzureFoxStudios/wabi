@@ -193,3 +193,11 @@ Do not stop or replace the deployed Node gateway as part of source integration.
 Live cutover needs separate authorization, a reviewed reverse-proxy/service
 change and fresh OAuth linking because gateway sessions do not survive restart.
 Preserve the existing protected connection files and public registration file.
+
+## Local Project registration
+
+Open Connect AI in the Project as the server owner. Pick Codex or Hermes, grant access and download the private JSON. With this version of the helper installed, copy the generated setup command into Bash on the machine running the assistant. It assumes the download is in $HOME/Downloads. Set the full file path if it is elsewhere.
+
+The sync command checks the SHA-256 of the selected download, reads Project cards and wiki with project_brief, saves the connection under ~/.wabi/connections and invokes the selected client's MCP add command. The hash verifies file selection, not publisher identity. A saved file remains if registration fails, so retry with the same download after correcting the client configuration. Remove the downloaded copy after success. Revoking server access does not delete local files or client settings.
+
+Other stdio clients can use the JSON configuration from the connection panel. Keep that connection file in a private, stable location. No service key belongs in a chat prompt. Client registration is separate from the local prototype inbox. It grants Project card and wiki tools only.

@@ -4397,7 +4397,7 @@
     "takeover": "Take over myself",
     "cancel_run": "Cancel run",
     "send_to_worker": "Send to a running worker",
-    "worker_note": "This queues a request for a separate worker. It does not send a message to the Codex chat connected above or start a subagent. A bot name alone does not prove a worker is online.",
+    "worker_note": "This queues a request for a separate worker. It does not send a message to the chat connected above or start a subagent. A bot name alone does not prove a worker is online.",
     "no_bot": "No bot has Project access yet. The server owner can grant an installed worker access through the bot setup API.",
     "worker_service": "Worker service",
     "what_it_can": "What it can do",
@@ -6660,7 +6660,10 @@
     "err_setup": "Could not create the invite.",
     "err_copy": "Could not copy. Select the text and copy it yourself.",
     "err_remove": "Could not remove it. Try again.",
-    "err_tunnel": "You are using the desktop app’s private tunnel. Open Wabi at its web address to create an invite."
+    "err_tunnel": "You are using the desktop app’s private tunnel. Open Wabi at its web address to create an invite.",
+    "toggle": "Connect AI",
+    "other": "Other",
+    "invite_other": "Connect your AI app to “{project}” in Wabi. In its MCP settings, add a server with this address:"
   },
   "pw": {
     "channel_bar": "Channel title and views",

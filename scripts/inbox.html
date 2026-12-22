@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Wabi · Agent inbox</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1040px;
+      background: #121415;
+      color: #f0efe7;
+      font: 15px/1.5 system-ui;
+      padding: 4vw;
+    }
+    header,
+    section,
+    article {
+      border-bottom: 1px solid #363a39;
+      padding: 20px 0;
+    }
+    header,
+    section,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    h1,
+    h2 {
+      font: normal 36px Georgia;
+      margin: 0;
+    }
+    h2 {
+      font-size: 24px;
+    }
+    small,
+    summary {
+      color: #a7d8c4;
+    }
+    p {
+      margin: 6px 0;
+      color: #b8bfbc;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
+      gap: 5%;
+      margin-top: 32px;
+    }
+    input,
+    textarea,
+    select,
+    button {
+      background: #1b1e20;
+      border: 1px solid #464b4b;
+      color: inherit;
+      padding: 10px;
+      border-radius: 7px;
+      font: inherit;
+      width: 100%;
+      margin: 5px 0 14px;
+    }
+    button,
+    summary {
+      cursor: pointer;
+    }
+    button {
+      background: #e9e7db;
+      color: #141616;
+      font-weight: 600;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    header b {
+      font: 24px Georgia;
+    }
+    article button {
+      width: auto;
+      background: none;
+      color: #dedfd8;
+      font-size: 13px;
+      margin: 0;
+    }
+    article b {
+      overflow-wrap: anywhere;
+    }
+    details {
+      margin-top: 24px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+    }
+    input[type="checkbox"] {
+      appearance: none;
+      width: 52px;
+      border-radius: 30px;
+      padding: 4px;
+      margin: 0;
+      cursor: pointer;
+    }
+    input[type="checkbox"]:before {
+      content: "";
+      display: block;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+    input:checked:before {
+      margin-left: auto;
+      background: #17251f;
+    }
+    input:checked {
+      background: #a7d8c4;
+    }
+    #msg {
+      color: #ffb79b;
+    }
+    article div:last-child {
+      border-left: 2px solid #a7d8c4;
+      padding-left: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 680px) {
+      main {
+        display: block;
+      }
+      h1 {
+        font-size: 28px;
+      }
+      details {
+        margin-bottom: 30px;
+      }
+    }
+  </style>
+  <header>
+    <b>◯ Wabi</b><small>LOCAL PROTOTYPE &nbsp; / &nbsp; OWNER</small>
+  </header>
+  <section>
+    <div>
+      <h1>Agent inbox</h1>
+      <p id="status">Connecting…</p>
+    </div>
+    <label class="row"
+      >AI&nbsp;use<input id="power" type="checkbox" disabled
+    /></label>
+  </section>
+  <p role="alert" id="msg"></p>
+  <main>
+    <div>
+      <form>
+        <h2>Guide an agent</h2>
+        <p>Share a note and a reference. No channel history is sent.</p>
+        <label>Channel type<select name="kind"></select></label
+        ><label
+          >Channel ID<input
+            name="channel"
+            maxlength="96"
+            required
+            placeholder="ch_art"
+        /></label>
+        <label>Reference<input name="target" maxlength="160" required /></label>
+        <label
+          >Route to<input
+            name="recipient"
+            maxlength="390"
+            placeholder="Any worker"
+          /><small
+            >Separate names with commas for independent reviews (up to
+            8).</small
+          ></label
+        >
+        <label
+          >Action · meta comment<textarea
+            name="note"
+            required
+            maxlength="600"
+            rows="4"
+            placeholder="Compare the silhouette at pin 3. Suggest one change."
+          ></textarea>
+        </label>
+        <label
+          >Limits<input
+            name="limits"
+            maxlength="240"
+            required
+            placeholder="Only pin 3. No edits."
+        /></label>
+        <label
+          >Done when<input
+            name="acceptance"
+            maxlength="240"
+            required
+            placeholder="One change and a visible detail supporting it."
+        /></label>
+        <button disabled>Send to inbox</button>
+      </form>
+      <details>
+        <summary>Connect an agent</summary>
+        <p>
+          Add this to a local MCP client. Give each worker a unique name in
+          place of studio-1. Ask it to take one note and reply. Workers share
+          this inbox.
+        </p>
+        <pre></pre>
+      </details>
+    </div>
+    <div>
+      <h2>Assignments</h2>
+      <div id="paused"></div>
+      <div id="items"></div>
+    </div>
+  </main>
+  <script>
+    const el = (s) => document.querySelector(s),
+      f = el("form"),
+      power = el("#power"),
+      items = el("#items");
+    const key = location.hash.slice(1);
+    const hint = () =>
+      (f.elements.target.placeholder =
+        f.elements.kind.selectedOptions[0].dataset.hint);
+    f.elements.kind.onchange = hint;
+    function node(tag, text) {
+      const n = document.createElement(tag);
+      n.textContent = text;
+      return n;
+    }
+    let seq = 0;
+    async function api(request = { op: "list" }) {
+      const ticket = ++seq;
+      try {
+        const r = await fetch("/api", {
+          method: "POST",
+          headers: { "X-Owner": key },
+          body: JSON.stringify(request),
+        });
+        if (!r.ok)
+          throw Error(
+            r.status === 403
+              ? "Open the private link printed by the local server."
+              : "Check the fields. Reopen resolved discussions or close active assignments first.",
+          );
+        const data = await r.json();
+        if (request.op === "add") f.elements.note.value = "";
+        if (request.op !== "list") el("#msg").textContent = "";
+        if (ticket !== seq) return;
+        power.disabled = false;
+        power.checked = data.enabled;
+        el("form button").disabled = !data.enabled;
+        el("#status").textContent = data.enabled
+          ? "On · Connected workers can claim notes. Turning off closes unfinished work."
+          : "Off · Workers cannot claim notes, read sources or reply.";
+        if (!f.elements.kind.length) {
+          for (const [k, v] of Object.entries(data.kinds)) {
+            const o = new Option(k, k);
+            o.dataset.hint = v;
+            f.elements.kind.add(o);
+          }
+          hint();
+        }
+        el("pre").textContent = JSON.stringify(data.config, null, 2);
+        const paused = el("#paused");
+        if (paused.dataset.list !== JSON.stringify(data.pauses)) {
+          paused.dataset.list = JSON.stringify(data.pauses);
+          paused.replaceChildren();
+          for (const p of data.pauses) {
+            const box = node("article", ""),
+              button = node("button", "Reopen");
+            button.onclick = () => api({ op: "reopen", id: p.decision });
+            box.append(
+              node(
+                "b",
+                "Resolved · " + p.kind + " / " + p.channel + " / " + p.target,
+              ),
+              node("p", p.actor + " · " + p.reason),
+              button,
+            );
+            paused.append(box);
+          }
+        }
+        if (items.dataset.rows === JSON.stringify(data.rows)) return;
+        items.dataset.rows = JSON.stringify(data.rows);
+        items.replaceChildren();
+        if (!data.rows.length)
+          items.append(
+            node("p", "No assignments yet. Add a note to get started."),
+          );
+        for (const a of data.rows) {
+          const box = node("article", ""),
+            row = node("div", "");
+          row.className = "row";
+          row.append(
+            node(
+              "small",
+              "#" +
+                a.id +
+                " · " +
+                a.state +
+                (a.worker
+                  ? " · " + a.worker
+                  : a.recipient
+                    ? " → " + a.recipient
+                    : ""),
+            ),
+          );
+          if (a.state !== "closed") {
+            const b = node("button", "Close");
+            b.onclick = () => api({ op: "close", id: a.id });
+            b.textContent = "Close task";
+            const settle = node("button", "Resolve discussion");
+            settle.onclick = () => {
+              const reason = prompt(
+                "Why is this resolved? All agents on this reference will stop receiving work.",
+              );
+              if (reason?.trim()) api({ op: "resolve", id: a.id, reason });
+            };
+            row.append(b, settle);
+          }
+          box.append(
+            row,
+            node("b", a.kind + " / " + a.channel + " / " + a.target),
+            node("p", a.note),
+          );
+          if (a.limits)
+            box.append(
+              node("p", "Limits · " + a.limits),
+              node("p", "Done when · " + a.acceptance),
+            );
+          if (a.answer) box.append(node("div", a.answer));
+          if (a.evidence) box.append(node("p", "Evidence · " + a.evidence));
+          items.append(box);
+        }
+      } catch (e) {
+        el("#msg").textContent = e.message;
+      }
+    }
+    power.onchange = () => api({ op: "toggle", enabled: power.checked });
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      api({ op: "add", ...Object.fromEntries(new FormData(f)) });
+    };
+    api();
+    setInterval(() => api(), 3500);
+  </script>
+</html>

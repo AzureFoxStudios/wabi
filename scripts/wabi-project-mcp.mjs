@@ -134,7 +134,8 @@ export function createConnector(raw, fetcher = fetch) {
   };
 }
 
-export function serve(call, input = process.stdin, output = process.stdout) {
+export function serve(call, input = process.stdin, output = process.stdout, profile = {}) {
+  const { tools: catalog = tools, instructions: guide = instructions, name: serverName = "wabi-project" } = profile;
   let buffer = '', initialized = false;
   const pending = new Map();
   const send = value => output.write(`${JSON.stringify(value)}\n`);
@@ -151,10 +152,10 @@ export function serve(call, input = process.stdin, output = process.stdout) {
         if (initialized) throw new Error('Already initialized.');
         initialized = true;
         const supported = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-        result = { protocolVersion: supported.includes(params.protocolVersion) ? params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: 'wabi-project', version: '1.0.0' }, instructions };
+        result = { protocolVersion: supported.includes(params.protocolVersion) ? params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: serverName, version: "1.0.0" }, instructions: guide };
       } else if (!initialized) throw new Error('Initialize the connection first.');
       else if (method === 'ping') result = {};
-      else if (method === 'tools/list') result = { tools };
+      else if (method === 'tools/list') result = { tools: catalog };
       else if (method === 'tools/call') {
         try { const value = await call(params.name, params.arguments ?? {}, controller.signal);
           result = { content: [{ type: 'text', text: JSON.stringify(value) }] };

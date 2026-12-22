@@ -1,3 +1,4 @@
+mod sync;
 mod connector;
 mod gateway;
 mod worker;
@@ -80,9 +81,10 @@ async fn main() {
 }
 async fn dispatch(args: &[String]) -> Result<()> {
     let Some((cmd, args)) = args.split_first() else {
-        return Err("Commands: mcp, gateway, worker, agent, package, health, control".into());
+        return Err("Commands: sync, mcp, gateway, worker, agent, package, health, control".into());
     };
     match cmd.as_str(){
+ "sync" => sync::run(args).await,
  "mcp"=>{let raw=if args.is_empty(){env_connection()}else if args.len()==2&&args[0]=="--connection"{let b=fs::read(&args[1]).map_err(|_|"Cannot open Wabi Project connection.")?;if b.len()>8192{return Err("Cannot open Wabi Project connection.".into())}serde_json::from_slice(&b).map_err(|_|"Cannot open Wabi Project connection.")?}else{return Err("Use mcp --connection FILE or the three WABI Project environment variables.".into())};stdio(Connector::new(raw)?).await},
  "worker"=>{if args.iter().any(|s|s!="--once"){return Err("Use worker [--once]".into())}let cancel=CancellationToken::new();signals(cancel.clone());worker::Worker::env()?.run(args.iter().any(|s|s=="--once"),&cancel).await.map(|_|()).map_err(|_|"Project worker stopped. Check configuration and the durable run checkpoint.".into())},
  // Only the two fixed loopback hints are ever shown, on a line of their own before the generic sentence; no other reason and no typed text is.

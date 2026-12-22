@@ -2,7 +2,7 @@
  * Connecting an AI app to one Project. The server names the connection, makes its bot and keeps
  * the bot's key; all that leaves this screen is an invitation with an address and no secret.
  */
-export type AiApp = 'codex' | 'claude' | 'chatgpt';
+export type AiApp = 'codex' | 'claude' | 'chatgpt' | 'other';
 export const AI_APPS: { id: AiApp; name: string }[] = [
 	{ id: 'codex', name: 'Codex' },
 	{ id: 'claude', name: 'Claude' },
@@ -12,7 +12,7 @@ export const aiAppName = (app: string): string => AI_APPS.find((entry) => entry.
 
 export type AiConnection = {
 	id: string;
-	app: AiApp | 'other';
+	app: AiApp;
 	url: string;
 	people?: { name: string; app: string; since: number }[];
 };

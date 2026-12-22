@@ -4397,7 +4397,7 @@
     "takeover": "Tomar el control yo mismo",
     "cancel_run": "Cancelar ejecución",
     "send_to_worker": "Enviar a un worker en ejecución",
-    "worker_note": "Esto pone en cola una solicitud para un worker separado. No envía un mensaje al chat de Codex conectado arriba ni inicia un subagente. Un nombre de bot por sí solo no demuestra que un worker esté en línea.",
+    "worker_note": "Esto pone en cola una solicitud para un worker separado. No envía un mensaje al chat conectado arriba ni inicia un subagente. Un nombre de bot por sí solo no demuestra que un worker esté en línea.",
     "no_bot": "Ningún bot tiene acceso al proyecto todavía. El propietario del servidor puede conceder acceso a un worker instalado mediante la API de configuración de bots.",
     "worker_service": "Servicio de worker",
     "what_it_can": "Qué puede hacer",
@@ -6660,7 +6660,10 @@
     "err_setup": "No se pudo crear la invitación.",
     "err_copy": "No se pudo copiar. Selecciona el texto y cópialo.",
     "err_remove": "No se pudo quitar. Inténtalo de nuevo.",
-    "err_tunnel": "Estás usando el túnel privado de la aplicación de escritorio. Abre Wabi en su dirección web para crear una invitación."
+    "err_tunnel": "Estás usando el túnel privado de la aplicación de escritorio. Abre Wabi en su dirección web para crear una invitación.",
+    "toggle": "Conectar IA",
+    "other": "Otra",
+    "invite_other": "Conecta tu aplicación de IA a «{project}» en Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:"
   },
   "pw": {
     "channel_bar": "Título del canal y vistas",

@@ -33,7 +33,7 @@ await api(`/api/channels/${channel}/join`, member.accessToken, {});
 
 // A new account lands on Welcome, which can open just after the channel list does.
 async function openAssistant(page) {
-	const assistant = page.locator('.project-tabs').getByRole('button', { name: 'Assistant' });
+	const assistant = page.locator('.project-tabs').getByRole('button', { name: 'Connect AI' });
 	for (let tries = 0; tries < 5 && !(await assistant.isVisible()); tries++) {
 		await page.getByText('Garden club', { exact: true }).first().click();
 		await assistant.waitFor({ timeout: 3000 }).catch(() => {});

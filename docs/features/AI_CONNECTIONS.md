@@ -5,11 +5,12 @@ serves the connection itself. Nothing else has to be installed or hosted.
 
 ## How it goes
 
-1. The server owner opens the Project, then **Assistant**, picks the AI app and
+1. The server owner opens the Project, then **Connect AI**, picks the AI app and
    types their Wabi password. Wabi makes and names everything else.
 2. **Copy invite** gives a message to use or send. It holds an address, no secret.
 3. The person who gets it follows it: one command for Codex, or an address to
-   paste in Claude's or ChatGPT's connector settings.
+   paste in Claude's or ChatGPT's connector settings. **Other** gives the address for
+   any app that can add an MCP server, such as Hermes or Claude Code.
 4. Their browser opens Wabi. They sign in as themselves if needed and press **Allow**.
 
 Any member of the Project can press Allow. Guests cannot. **Remove** in the same

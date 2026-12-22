@@ -75,9 +75,11 @@
 	<h3 id="ai-connection-title">{$_('pai.title')}</h3>
 	<div class="apps" role="group" aria-label={$_('pai.which')}>
 		{#each AI_APPS as entry (entry.id)}<button type="button" aria-pressed={app === entry.id} disabled={busy} onclick={() => choose(entry.id)}>{entry.name}</button>{/each}
+		<!-- Hermes, Claude Code and anything else that can add an MCP server by its address. -->
+		<button type="button" aria-pressed={app === 'other'} disabled={busy} onclick={() => choose('other')}>{$_('pai.other')}</button>
 	</div>
 	{#if connection}
-		{#if app !== 'codex' && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: name } })}</p>{/if}
+		{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: name } })}</p>{/if}
 		<pre>{invite}</pre>
 		<div class="row"><button type="button" class="primary" onclick={copy}>{copied ? $_('pai.copied') : $_('pai.copy')}</button><span>{$_('pai.safe')}</span></div>
 		{#if connection.people?.length}
