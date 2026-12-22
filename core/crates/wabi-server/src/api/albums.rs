@@ -196,7 +196,7 @@ async fn create_album(
     admission
         .run(&operation_state, async move {
             require_scope(&state, &auth, &payload.scope_type, &payload.scope_id).await?;
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &payload.scope_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &payload.scope_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let album_id = state
@@ -303,7 +303,7 @@ async fn add_item(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id).await?;
+            let channel = crate::channel_access::require_contribution(&state, auth.user_id, auth.is_bot, &album.scope_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let item_id = state

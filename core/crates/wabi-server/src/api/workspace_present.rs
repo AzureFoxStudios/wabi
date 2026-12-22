@@ -346,9 +346,9 @@ async fn start(
     admit(&state,&auth).await?;valid_id(&input.id)?;let _lock=state.runtime.gate.lock().await;require_cap(&state,"present")?;
     if state.app.wdb.workspace_get(&format!("session:{}",input.id))?.is_some(){let(_,session)=load_current(&state,&input.id,auth.user_id).await?;if session.owner_user_id!=auth.user_id as u64{return Err(missing());}return Ok(Json(response(&state,&session,auth.user_id,None).await));}
     let(_,artifact)=artifact(&state,&input.artifact_id)?;if artifact.kind!="present"||role(&state,&artifact,auth.user_id).await.is_none_or(|role|role<Role::Editor){return Err(missing());}
-    require_edit_participation(&state,&artifact,auth.user_id).await?;
+    require_edit_participation(&state,&artifact,&auth).await?;
     if artifact.sequence!=input.source_sequence{return Err(AppError::Conflict("Deck changed; preview the current revision before presenting".into()));}
-    if let Some(channel)=&input.channel_id{channel_access::require_participation(&state.app,auth.user_id,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext presentation sharing is unavailable in encrypted/private conversations"));}}
+    if let Some(channel)=&input.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext presentation sharing is unavailable in encrypted/private conversations"));}}
     if state.app.wdb.workspace_list("session:")?.iter().filter(|row|row.owner_user_id==auth.user_id as u64).count()>=1000{return Err(bad("Presentation record limit reached"));}
     let copy=artifact.clone();let(slides,aspect)=tokio::task::spawn_blocking(move||{let data=crdt::data(&crdt::load(&copy)?)?;Ok::<_,AppError>((rendition(&data)?,data["aspect"].as_f64().unwrap_or(16.0/9.0)))}).await.map_err(|_|bad("Invalid deck"))??;
     let session=Session{id:input.id,artifact_id:artifact.id,owner_user_id:auth.user_id as u64,channel_id:input.channel_id,controller:auth.user_id as u64,controller_generation:1,sequence:1,slide_id:slides[0].id.clone(),edition:uuid::Uuid::new_v4().to_string(),slides,source_sequence:artifact.sequence,blank:false,paused:false,ended:false,instance:state.runtime.instance.clone(),aspect,controller_lost:false,questions:vec![]};
@@ -408,6 +408,11 @@ async fn heartbeat(
                     "Only the current presenter may send a heartbeat".into(),
                 ));
             }
+            // The pointer is drawn on every viewer's screen.
+            if let Some(channel) = &session.channel_id {
+                let channel = channel_access::require_access(&state.app, auth.user_id, channel).await?;
+                channel_access::require_announcement_poster(&state.app, auth.user_id, channel.channel_kind).await?;
+            }
             if session.ended
                 || session.controller_lost
                 || input.generation != session.controller_generation
@@ -459,7 +464,13 @@ async fn control(
             require_cap(&state, "present")?;
             let (row, mut session) = load_current(&state, &id, auth.user_id).await?;
             if let Some(channel) = &session.channel_id {
-                channel_access::require_participation(&state.app, auth.user_id, channel).await?;
+                // Ending the presentation adds nothing, so somebody who may no
+                // longer post here can still take their own away.
+                if input.action == "end" {
+                    channel_access::require_participation(&state.app, auth.user_id, channel).await?;
+                } else {
+                    channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
+                }
             }
             let session_in_conversation = match &session.channel_id {
                 Some(channel) => channel_access::is_conversation(
@@ -633,7 +644,7 @@ async fn question(
             require_cap(&state, "present")?;
             let (row, mut session) = load_current(&state, &id, auth.user_id).await?;
             if let Some(channel) = &session.channel_id {
-                channel_access::require_participation(&state.app, auth.user_id, channel).await?;
+                channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
             }
             if session.ended {
                 return Err(bad("Presentation has ended"));

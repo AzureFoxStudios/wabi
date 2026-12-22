@@ -224,10 +224,10 @@ pub(super) async fn role(state: &WorkspaceState, artifact: &Artifact, user: i64)
 pub(super) async fn require_edit_participation(
     state: &WorkspaceState,
     artifact: &Artifact,
-    user: i64,
+    auth: &AuthUser,
 ) -> Result<()> {
     if let Some(channel) = &artifact.channel_id {
-        channel_access::require_participation(&state.app, user, channel).await?;
+        channel_access::require_contribution(&state.app, auth.user_id, auth.is_bot, channel).await?;
     }
     Ok(())
 }
@@ -356,7 +356,7 @@ async fn sync_artifact(
     admit(&state,&auth).await?;let _lock=state.runtime.gate.lock().await;
     let (mut row,mut artifact)=artifact(&state,&id)?;let rights=role(&state,&artifact,auth.user_id).await.ok_or_else(missing)?;
     if payload.update.is_some(){
-        require_edit_participation(&state,&artifact,auth.user_id).await?;
+        require_edit_participation(&state,&artifact,&auth).await?;
         require_cap(&state,&artifact.kind)?;if rights<Role::Editor{return Err(AppError::Forbidden("Editing is not permitted".into()));}
         if payload.generation!=Some(artifact.generation){return Err(AppError::Conflict("Editing mode changed; keep the pending work as a private copy".into()));}
         if artifact.mode=="snapshot"&&(rights!=Role::Owner||!payload.publish||payload.base_sequence!=Some(artifact.sequence)){return Err(AppError::Conflict("Publishing requires the current snapshot revision".into()));}
@@ -401,7 +401,7 @@ async fn set_access(
     if payload.expected_revision!=artifact.access_revision{return Err(AppError::Conflict("Sharing changed elsewhere. Reload the access list before saving".into()));}
     if payload.grants.len()>100||payload.grants.values().any(|role|*role==Role::Owner)||payload.channel_role==Role::Owner||!["live","snapshot"].contains(&payload.mode.as_str()){return Err(bad("Invalid sharing options"));}
     for user in payload.grants.keys(){let recipient=state.app.wdb.get_user(*user).await?.ok_or_else(||bad("Recipient not found"))?;if !recipient.is_active||recipient.password_hash.is_empty(){return Err(bad("Recipient must be a registered account"));}}
-    if let Some(channel)=&payload.channel_id{channel_access::require_participation(&state.app,auth.user_id,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
+    if let Some(channel)=&payload.channel_id{channel_access::require_contribution(&state.app,auth.user_id,auth.is_bot,channel).await?;let target=channel_access::require_access(&state.app,auth.user_id,channel).await?;if channel_access::is_conversation(target.channel_kind){return Err(bad("Plaintext artifacts cannot be attached to encrypted/private conversations; use explicit account sharing"));}}
     if artifact.mode!=payload.mode{artifact.generation+=1;}artifact.mode=payload.mode;artifact.access_revision+=1;artifact.grants=payload.grants;artifact.channel_id=payload.channel_id;artifact.channel_role=payload.channel_role;artifact.updated_at=now();
     let row=save(&state,&row,&artifact,auth.user_id as u64).await?;Ok(Json(json!({"meta":meta(&row,&artifact,Role::Owner)})))
 
@@ -430,7 +430,7 @@ async fn set_protection(
                 return Err(missing());
             }
             require_cap(&state, "sheets")?;
-            require_edit_participation(&state, &artifact, auth.user_id).await?;
+            require_edit_participation(&state, &artifact, &auth).await?;
             if artifact.kind != "sheets" {
                 return Err(bad("Only spreadsheets have protected cell ranges"));
             }
@@ -484,7 +484,7 @@ async fn review(
                 .await
                 .ok_or_else(missing)?;
             require_cap(&state, &artifact.kind)?;
-            require_edit_participation(&state, &artifact, auth.user_id).await?;
+            require_edit_participation(&state, &artifact, &auth).await?;
             if rights < Role::Commenter {
                 return Err(AppError::Forbidden("Comment permission required".into()));
             }

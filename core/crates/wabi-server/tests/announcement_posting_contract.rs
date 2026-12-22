@@ -467,3 +467,524 @@ async fn a_bot_cannot_post_in_an_announcement_channel() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+// ---- Every other way to add or change content (22 December 2026) ----
+
+/// `server`, with guest access saved as open so a guest account can act.
+async fn server_with_guests(path: &Path) -> Arc<AppState> {
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+    server(path).await
+}
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("guest-{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// A bot let into both rooms by the owner, as a person would do it.
+async fn placed_bot(app: &Router, state: &AppState, f: &Fixture) -> (u64, String) {
+    let bot = state.wdb.create_user("news-bot", None, "registered-test-hash").await.unwrap();
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    for channel in [&f.news, &f.general] {
+        let (status, body) = request(
+            app,
+            Method::POST,
+            "/bot/channel-access",
+            &format!("Bearer {}", token(state, f.owner)),
+            Some(&claims_token(state, f.owner, true)),
+            json!({"botUserId": bot, "channelId": channel, "allow": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    (bot, format!("Bot {bot_token}"))
+}
+
+async fn upload_board_file(app: &Router, credential: &str, channel: &str, route: &str, name: &str) -> (StatusCode, Value) {
+    let boundary = "wabi-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nupload-canary\r\n--{boundary}--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/whiteboard/boards/channel%3A{channel}/{route}"))
+                .header("authorization", credential)
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))))
+}
+
+/// The things `actor` already has in `channel`: what they made before the
+/// room was an Announcement channel, or before they lost a staff role.
+struct Own {
+    work: String,
+    album: String,
+    item: String,
+    incident: String,
+    page: String,
+    page_saved_at: i64,
+    thread: String,
+    reply: String,
+}
+
+async fn own_things(state: &AppState, channel: &str, actor: u64, other: u64) -> Own {
+    let w = &state.wdb;
+    let work = w.upload_gallery_work(channel, "old work", "", "/uploads/old.png", "image/png", "art", false, actor).await.unwrap();
+    let album = w.create_album("channel", channel, "old album", actor).await.unwrap();
+    let item = w.add_item(&album, "/uploads/old.png", "old.png", None, None, None, actor).await.unwrap();
+    let incident = w.create_incident(channel, "old incident", "", "low", actor).await.unwrap();
+    let page = w.create_wiki_page(channel, "old page", "old", actor, "", "", 0).await.unwrap();
+    let page_saved_at = w.get_wiki_page(channel, &page).await.unwrap().unwrap().updated_at_micros;
+    let thread = w.create_forum_thread(channel, "a question", actor, Some("question"), None, None).await.unwrap();
+    let reply = w.create_forum_post(channel, &thread, "an answer", other, None).await.unwrap();
+    Own { work, album, item, incident, page, page_saved_at, thread, reply }
+}
+
+/// Every REST way to add or change content in a room, other than messages and
+/// forum text. Each row is (name, status, body).
+async fn rest_writes(app: &Router, credential: &str, channel: &str, own: &Own) -> Vec<(&'static str, StatusCode, Value)> {
+    let mut out = vec![];
+    let board = format!("channel%3A{channel}");
+    // A save carries on from the version the board has now.
+    let saved = request(app, Method::GET, &format!("/whiteboard/boards/{board}/document"), credential, None, json!({})).await.1;
+    let version = saved["version"].as_u64().unwrap_or(0);
+    let calls: Vec<(&'static str, Method, String, Value)> = vec![
+        ("upload", Method::POST, "/upload/resumable/init".into(),
+            json!({"fileName": "a.png", "fileSize": 4, "mimeType": "image/png", "channelId": channel})),
+        ("gallery work", Method::POST, format!("/gallery/{channel}/works"),
+            json!({"title": "w", "caption": "", "attachmentUrl": "/uploads/a.png", "mimeType": "image/png", "category": "art", "isWip": false})),
+        ("gallery edit", Method::PUT, format!("/gallery/{channel}/works/{}", own.work),
+            json!({"title": "changed", "caption": "changed", "category": "art", "isWip": false})),
+        ("gallery feedback", Method::POST, format!("/gallery/{channel}/works/{}/feedback", own.work),
+            json!({"comment": "c", "xPercent": 1.0, "yPercent": 1.0})),
+        ("album", Method::POST, "/albums".into(),
+            json!({"scopeType": "channel", "scopeId": channel, "name": "a"})),
+        ("album item", Method::POST, format!("/albums/{}/items", own.album),
+            json!({"attachmentUrl": "/uploads/a.png", "attachmentName": "a.png"})),
+        ("incident", Method::POST, format!("/incidents/{channel}"),
+            json!({"title": "i", "description": "", "severity": "low"})),
+        ("incident edit", Method::PUT, format!("/incidents/{channel}/{}", own.incident),
+            json!({"title": "changed"})),
+        ("incident resolve", Method::POST, format!("/incidents/{channel}/{}/resolve", own.incident), json!({})),
+        ("wiki page", Method::POST, format!("/wiki/{channel}/pages"), json!({"title": "p", "body": "b"})),
+        ("wiki edit", Method::PUT, format!("/wiki/{channel}/pages/{}", own.page), json!({"title": "p2", "body": "b2", "expectedUpdatedAtMicros": own.page_saved_at})),
+        ("forum vote", Method::POST, format!("/forum/{channel}/threads/{}/posts/{}/vote", own.thread, own.reply),
+            json!({"direction": "up"})),
+        ("forum solution", Method::POST, format!("/forum/{channel}/threads/{}/posts/{}/solution", own.thread, own.reply), json!({})),
+        ("whiteboard", Method::PUT, format!("/whiteboard/boards/{board}/document"), json!({"version": version, "elements": []})),
+    ];
+    for (name, method, path, body) in calls {
+        let (status, body) = request(app, method, &path, credential, None, body).await;
+        out.push((name, status, body));
+    }
+    let (status, body) = upload_board_file(app, credential, channel, "images", "a.png").await;
+    out.push(("whiteboard image", status, body));
+    let (status, body) = upload_board_file(app, credential, channel, "fonts", "a.woff2").await;
+    out.push(("whiteboard font", status, body));
+    out
+}
+
+const STAFF_ONLY: &str = "Only moderators and above";
+
+#[tokio::test]
+async fn only_staff_add_or_change_content_in_an_announcement_channel_by_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server_with_guests(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let guest = state.wdb.create_user("visitor", None, "").await.unwrap();
+    for channel in [&f.news, &f.general] {
+        state.wdb.add_channel_member(channel, guest, MemberRole::Member).await.unwrap();
+    }
+    let (bot, bot_credential) = placed_bot(&app, &state, &f).await;
+    let bearer = |uid| format!("Bearer {}", token(&state, uid));
+
+    let mut open = vec![];
+    for (who, uid, credential) in [
+        ("member", f.member, bearer(f.member)),
+        ("guest", guest, format!("Bearer {}", guest_token(&state, guest))),
+        ("bot", bot, bot_credential.clone()),
+    ] {
+        let own = own_things(&state, &f.news, uid, f.moderator).await;
+        let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+        for (name, status, body) in rest_writes(&app, &credential, &f.news, &own).await {
+            if status.is_success() {
+                open.push(format!("{who}: {name}"));
+            } else {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {name}: {body}");
+                assert!(who != "member" || body.to_string().contains(STAFF_ONLY), "{who}: {name}: {body}");
+            }
+        }
+        if open.is_empty() {
+            assert_eq!(
+                state.wdb.engine().projection_state().applied_commit_seq(), watermark,
+                "{who}: a refused write reached the store"
+            );
+        }
+    }
+    assert!(open.is_empty(), "written into an announcement channel: {open:?}");
+
+    // Twins: staff do all of it there, and the member does it in a Text room.
+    for (who, uid, channel) in [
+        ("moderator", f.moderator, &f.news),
+        ("admin", f.admin, &f.news),
+        ("owner", f.owner, &f.news),
+        ("member", f.member, &f.general),
+    ] {
+        let other = if uid == f.owner { f.member } else { f.owner };
+        let own = own_things(&state, channel, uid, other).await;
+        for (name, status, body) in rest_writes(&app, &bearer(uid), channel, &own).await {
+            assert!(status.is_success(), "{who}: {name}: {status} {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_member_reads_reacts_and_removes_their_own_things_in_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let own = own_things(&state, &f.news, f.member, f.moderator).await;
+    let feedback = state.wdb.add_gallery_feedback(&f.news, &own.work, "mine", 1.0, 1.0, f.member).await.unwrap();
+    let credential = format!("Bearer {}", token(&state, f.member));
+    let c = &f.news;
+
+    for path in [
+        format!("/wiki/{c}/pages"),
+        format!("/gallery/{c}/works"),
+        format!("/incidents/{c}"),
+        format!("/forum/{c}/threads"),
+        format!("/albums/{}", own.album),
+        format!("/whiteboard/boards/channel%3A{c}/document"),
+    ] {
+        let (status, body) = request(&app, Method::GET, &path, &credential, None, json!({})).await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+
+    let post = state.wdb.send_message(c, f.moderator, "staff news", false, &[]).await.unwrap();
+    let mut member = Client::connect(&app, &token(&state, f.member)).await;
+    member.join_channel(c).await;
+    member.emit("add-emoji-reaction", json!({"channelId": c, "messageId": post, "emojiId": "1F44D"})).await;
+    let (outcome, body) = member.event_one_of(&["reaction-error", "emoji-reaction-added"]).await;
+    assert_eq!(outcome, "emoji-reaction-added", "{body}");
+    member.emit("delete-message", json!({"channelId": c, "messageId": f.seeded})).await;
+    let (outcome, body) = member.event_one_of(&["delete-error", "message-deleted"]).await;
+    assert_eq!(outcome, "message-deleted", "{body}");
+
+    for path in [
+        format!("/wiki/{c}/pages/{}?expectedUpdatedAtMicros={}", own.page, own.page_saved_at),
+        format!("/gallery/{c}/works/{}/feedback/{feedback}", own.work),
+        format!("/gallery/{c}/works/{}", own.work),
+        format!("/albums/{}/items/{}", own.album, own.item),
+        format!("/albums/{}", own.album),
+        format!("/forum/{c}/threads/{}/posts/{}", own.thread, own.thread),
+    ] {
+        let (status, body) = request(&app, Method::DELETE, &path, &credential, None, json!({})).await;
+        assert!(status.is_success(), "{path}: {status} {body}");
+    }
+}
+
+/// No route changes a channel's kind today; this stores the row as if one did.
+async fn turn_into_announcement(state: &AppState, channel: &str) {
+    let mut row = state.wdb.get_channel(channel).await.unwrap().unwrap();
+    row.channel_kind = ChannelKind::Announcement;
+    wabidb::projections::channels::insert_raw_for_tests(
+        &state.wdb.engine().projection_state(),
+        channel,
+        &serde_json::to_vec(&row).unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn drawing_and_an_upload_stop_when_the_room_becomes_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let board = format!("channel:{}", f.general);
+    state
+        .wdb
+        .put_whiteboard_doc(&board, r#"{"version":0,"elements":[{"id":"e","type":"rect","x":0}]}"#)
+        .await
+        .unwrap();
+    let mut member = Client::connect(&app, &token(&state, f.member)).await;
+    member.join_channel(&f.general).await;
+    let mut moderator = Client::connect(&app, &token(&state, f.moderator)).await;
+    moderator.join_channel(&f.general).await;
+    for client in [&member, &moderator] {
+        client.emit("whiteboard:join", json!({"boardId": board})).await;
+    }
+    let patch = |id: &str| json!({"boardId": board, "patch": {"op": "update", "id": "e", "changes": {"x": 5}, "patchId": id}});
+    member.emit("whiteboard:patch", patch("before")).await;
+    let (outcome, body) = member.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+    assert_eq!(outcome, "whiteboard:ack", "{body}");
+    let credential = format!("Bearer {}", token(&state, f.member));
+    let (status, upload) = request(
+        &app, Method::POST, "/upload/resumable/init", &credential, None,
+        json!({"fileName": "a.txt", "fileSize": 0, "mimeType": "text/plain", "channelId": f.general}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upload}");
+
+    turn_into_announcement(&state, &f.general).await;
+
+    member.emit("whiteboard:patch", patch("after")).await;
+    let (outcome, body) = member.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+    assert_eq!(outcome, "whiteboard:error", "a member went on drawing: {body}");
+    assert_eq!(body["code"], "ANNOUNCEMENT_STAFF_ONLY", "{body}");
+    assert_eq!(body["message"], "Only moderators and above can draw in announcement channels", "{body}");
+    member
+        .emit("whiteboard:snapshot", json!({"boardId": board, "document": {"version": 0, "elements": []}}))
+        .await;
+    let body = member.event("whiteboard:error").await;
+    assert_eq!(body["code"], "ANNOUNCEMENT_STAFF_ONLY", "{body}");
+    let (status, body) = request(
+        &app, Method::POST, "/upload/resumable/complete", &credential, None,
+        json!({"uploadId": upload["uploadId"], "uploadToken": upload["uploadToken"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains(STAFF_ONLY), "{body}");
+
+    // A moderator goes on drawing, and got nothing of what was refused.
+    moderator.emit("whiteboard:patch", patch("staff")).await;
+    let (outcome, body) = moderator.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+    assert_eq!(outcome, "whiteboard:ack", "{body}");
+    assert!(!json!(moderator.events).to_string().contains("\"after\""), "{:?}", moderator.events);
+}
+
+#[tokio::test]
+async fn a_member_starts_no_game_in_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    let app = router(&state);
+    let mut member = Client::connect(&app, &token(&state, f.member)).await;
+    member.emit("game:create", json!({"channelId": f.news, "size": 9})).await;
+    let (outcome, body) = member.event_one_of(&["game:error", "game:state"]).await;
+    assert_eq!(outcome, "game:error", "a member started a game: {body}");
+    assert!(body["error"].as_str().unwrap().contains(STAFF_ONLY), "{body}");
+    let mut moderator = Client::connect(&app, &token(&state, f.moderator)).await;
+    moderator.emit("game:create", json!({"channelId": f.news, "size": 9})).await;
+    let (outcome, body) = moderator.event_one_of(&["game:error", "game:state"]).await;
+    assert_eq!(outcome, "game:state", "{body}");
+    member.emit("game:claim", json!({"channelId": f.news})).await;
+    let body = member.event("game:error").await;
+    assert!(body["error"].as_str().unwrap().contains(STAFF_ONLY), "{body}");
+    member.emit("game:create", json!({"channelId": f.general, "size": 9})).await;
+    let (outcome, body) = member.event_one_of(&["game:error", "game:state"]).await;
+    assert_eq!(outcome, "game:state", "{body}");
+}
+
+fn deck() -> (String, String) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use yrs::{Doc, Map, OffsetKind, Options, ReadTxn, StateVector, Text, Transact};
+    let mut options = Options::default();
+    options.offset_kind = OffsetKind::Utf16;
+    let doc = Doc::with_options(options);
+    let title = doc.get_or_insert_text("title");
+    doc.get_or_insert_text("body");
+    let data = doc.get_or_insert_map("data");
+    let slide = uuid::Uuid::new_v4().to_string();
+    {
+        let mut tx = doc.transact_mut();
+        title.insert(&mut tx, 0, "Town hall");
+        data.insert(&mut tx, "schema", yrs::Any::from_json("1").unwrap());
+        let slides = json!({slide.clone(): {"title": "Agenda", "body": "Visible", "position": 0}});
+        data.insert(&mut tx, "slides", yrs::Any::from_json(&slides.to_string()).unwrap());
+    }
+    let update = STANDARD.encode(doc.transact().encode_state_as_update_v1(&StateVector::default()));
+    (slide, update)
+}
+
+#[tokio::test]
+async fn a_member_shares_edits_comments_and_presents_nothing_in_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let bearer = |uid| format!("Bearer {}", token(&state, uid));
+    let (owner, moderator, member) = (bearer(f.owner), bearer(f.moderator), bearer(f.member));
+    let (status, body) = request(
+        &app, Method::PUT, "/workspace/capabilities", &owner, None, json!({"sheets": true, "present": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let post = |path: String, credential: String, body: Value| {
+        let app = app.clone();
+        async move { request(&app, Method::POST, &path, &credential, None, body).await }
+    };
+    let refused = |what: &str, (status, body): (StatusCode, Value)| {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {body}");
+        assert!(body.to_string().contains(STAFF_ONLY), "{what}: {body}");
+    };
+    // One deck of the moderator and one of the member, each with the slide id.
+    let mut decks = vec![];
+    for credential in [&moderator, &member] {
+        let (slide, update) = deck();
+        let id = uuid::Uuid::new_v4().to_string();
+        let (status, made) = post(
+            "/workspace/artifacts".into(), credential.clone(),
+            json!({"id": id, "kind": "present", "format": "native", "mode": "live", "update": update}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        decks.push((id, slide, update));
+    }
+    let share = |revision: u64, channel: Option<&str>| {
+        json!({"expectedRevision": revision, "grants": {}, "channelId": channel, "channelRole": "editor", "mode": "live"})
+    };
+    let access = |id: &str| format!("/workspace/artifacts/{id}/access");
+    refused("publish", post(access(&decks[1].0), member.clone(), share(1, Some(&f.news))).await);
+    let (status, body) = post(access(&decks[0].0), moderator.clone(), share(1, Some(&f.news))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let review = || json!({"action": "add", "id": uuid::Uuid::new_v4().to_string(), "kind": "comment", "body": "hello"});
+    let reviews = |id: &str| format!("/workspace/artifacts/{id}/reviews");
+    let sync = |deck: &(String, String, String)| json!({"vector": "", "update": deck.2, "generation": 1});
+    refused("comment", post(reviews(&decks[0].0), member.clone(), review()).await);
+    refused("edit", post(format!("/workspace/artifacts/{}/sync", decks[0].0), member.clone(), sync(&decks[0])).await);
+    let (status, body) =
+        post(format!("/workspace/artifacts/{}/sync", decks[0].0), member.clone(), json!({"vector": ""})).await;
+    assert_eq!(status, StatusCode::OK, "reading stays open: {body}");
+    let start = |id: &str, deck: &str, channel: &str| json!({"id": id, "artifactId": deck, "channelId": channel, "sourceSequence": 1});
+    let session = uuid::Uuid::new_v4().to_string();
+    refused("present", post("/workspace/presentations".into(), member.clone(), start(&session, &decks[1].0, &f.news)).await);
+    let (status, body) =
+        post("/workspace/presentations".into(), moderator.clone(), start(&session, &decks[0].0, &f.news)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let question = |slide: &str| json!({"action": "add", "id": uuid::Uuid::new_v4().to_string(), "slideId": slide, "body": "why?"});
+    let questions = format!("/workspace/presentations/{session}/questions");
+    refused("question", post(questions.clone(), member.clone(), question(&decks[0].1)).await);
+    let (status, body) =
+        request(&app, Method::GET, &format!("/workspace/presentations/{session}"), &member, None, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "watching stays open: {body}");
+    let (status, body) = post(questions, moderator.clone(), question(&decks[0].1)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The same member shares, comments, presents and asks in a Text room.
+    let (status, body) = post(access(&decks[1].0), member.clone(), share(1, Some(&f.general))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(reviews(&decks[1].0), member.clone(), review()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session = uuid::Uuid::new_v4().to_string();
+    let (status, body) =
+        post("/workspace/presentations".into(), member.clone(), start(&session, &decks[1].0, &f.general)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let control = |action: &str, state: &AppState| {
+        let row = state.wdb.workspace_get(&format!("session:{session}")).unwrap().unwrap().value;
+        json!({"action": action, "generation": row["controllerGeneration"], "sequence": row["sequence"]})
+    };
+    let path = format!("/workspace/presentations/{session}");
+    let (status, body) = post(path.clone(), member.clone(), control("blank", &state)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The room becomes an Announcement channel under the running show. The
+    // member no longer steers it or points in it, but ends it and takes their
+    // deck out of the room.
+    turn_into_announcement(&state, &f.general).await;
+    refused("control", post(path.clone(), member.clone(), control("blank", &state)).await);
+    let beat = json!({"generation": 1, "pointer": {"slideId": decks[1].1, "x": 0.5, "y": 0.5}});
+    refused("pointer", post(format!("{path}/heartbeat"), member.clone(), beat).await);
+    let (status, body) = post(path, member.clone(), control("end", &state)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(access(&decks[1].0), member.clone(), share(2, None)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A CAD review is a board of its own, drawn over the socket only.
+#[tokio::test]
+async fn a_member_marks_up_no_cad_review_in_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let mut member = Client::connect(&app, &token(&state, f.member)).await;
+    let mut moderator = Client::connect(&app, &token(&state, f.moderator)).await;
+    for (channel, open) in [(&f.news, false), (&f.general, true)] {
+        let board = format!("cad-review:{channel}:asset-1");
+        let snapshot = |version: u64| json!({"boardId": board, "document": {"version": version, "elements": []}});
+        for client in [&member, &moderator] {
+            client.emit("whiteboard:join", json!({"boardId": board})).await;
+        }
+        member.emit("whiteboard:snapshot", snapshot(0)).await;
+        let (outcome, body) = member.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+        if open {
+            assert_eq!(outcome, "whiteboard:ack", "{body}");
+        } else {
+            assert_eq!(body["code"], "ANNOUNCEMENT_STAFF_ONLY", "{body}");
+            assert!(state.wdb.get_whiteboard_doc(&board).await.unwrap().is_none());
+            moderator.emit("whiteboard:snapshot", snapshot(0)).await;
+            let (outcome, body) = moderator.event_one_of(&["whiteboard:ack", "whiteboard:error"]).await;
+            assert_eq!(outcome, "whiteboard:ack", "{body}");
+        }
+    }
+}
+
+/// Rooms keep their other rules: a timeout and an AI-closed room answer first,
+/// and the admins-on-admins switch changes nothing here.
+#[tokio::test]
+async fn a_timeout_still_stops_staff_in_an_announcement_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let f = seed(&state).await;
+    let app = router(&state);
+    let page = json!({"title": "p", "body": "b"});
+    let path = format!("/wiki/{}/pages", f.news);
+    let bearer = |uid| format!("Bearer {}", token(&state, uid));
+    std::fs::write(dir.path().join("admin_policies.json"), r#"{"staff_peer_actions":{"enabled":true}}"#).unwrap();
+    let (status, body) = request(&app, Method::POST, &path, &bearer(f.member), None, page.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = request(&app, Method::POST, &path, &bearer(f.moderator), None, page.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&f.news, f.moderator as i64, "test", Some(4_102_444_800))
+        .await
+        .unwrap();
+    let (status, body) = request(&app, Method::POST, &path, &bearer(f.moderator), None, page).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("timed out"), "{body}");
+}
+
+/// The announcement step never reads the bot list while a bot's own request
+/// holds it (564a1ad and 2edcfc5 built this; this keeps it).
+#[test]
+fn a_held_bot_credential_answers_the_announcement_step_without_a_rank_read() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/channel_access.rs")).unwrap();
+    let body = source.split("async fn announcement_poster(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let shortcut = body.find("if holds_bot_credential").expect("the shortcut is gone");
+    assert!(shortcut < body.find("staff_rank(").unwrap());
+    let body = source.split("pub async fn require_contribution(").nth(1).expect("require_contribution");
+    assert!(body.split("\n}\n").next().unwrap().contains("caller_is_bot, channel.channel_kind"));
+}
