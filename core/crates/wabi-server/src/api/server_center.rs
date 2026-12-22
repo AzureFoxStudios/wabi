@@ -705,6 +705,8 @@ fn bots_json(bots: &[(u64, String)]) -> Vec<Value> {
 /// GET /ai-spaces/{channel_id}: what holds for one room, for anyone who can
 /// open it. `effective` is null for a room that never carries a mark. While
 /// the marks cannot be read, `unreadable` is true and `effective` is "human".
+/// `follows` is what the room would be without its own mark, `followsRoom`
+/// whether that comes from the voice room it sits in.
 async fn get_ai_space(
     State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, crate::error::AppError> {
@@ -717,8 +719,10 @@ async fn get_ai_space(
         .map_err(|error| crate::error::AppError::Internal(format!("room members: {error}")))?;
     let read = crate::ai_spaces::load(&state.config.data_dir);
     let effective = crate::ai_spaces::room_state(&state, &channel).await;
-    Ok(Json(match (read, effective) {
-        (Ok(spaces), Ok(Some(effective))) => json!({
+    let parents = crate::ai_spaces::voice_parents(&state, &channel).await;
+    Ok(Json(match (read, effective, parents) {
+        (Ok(spaces), Ok(Some(effective)), Ok(parents)) => json!({
+            "follows": spaces.followed(&parents).0, "followsRoom": spaces.followed(&parents).1,
             "channelId": channel_id, "mode": spaces.own_mode(&channel_id), "effective": effective.mode,
             "default": spaces.default, "unreadable": false, "adminsMayMark": admins_may_mark, "bots": bots_json(&bots),
         }),
@@ -740,8 +744,19 @@ async fn list_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap) 
         Ok(channels) => channels,
         Err(error) => { tracing::error!(%error, "AI space room list failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Rooms could not be read"); }
     };
+    // A room follows the server-wide choice when the other choice changes it.
+    let mut flipped = (*spaces).clone();
+    flipped.default = match spaces.default {
+        crate::ai_spaces::SpaceMode::Ai => crate::ai_spaces::SpaceMode::Human,
+        crate::ai_spaces::SpaceMode::Human => crate::ai_spaces::SpaceMode::Ai,
+    };
+    let flipped = crate::ai_spaces::effective_rooms(&flipped, &channels);
     let rooms: serde_json::Map<String, Value> = crate::ai_spaces::effective_rooms(&spaces, &channels).into_iter()
-        .map(|(id, effective)| { let mode = spaces.own_mode(&id); (id, json!({ "mode": mode, "effective": effective.mode })) })
+        .map(|(id, effective)| {
+            let follows_server = flipped.get(&id).is_some_and(|other| other.mode != effective.mode);
+            let row = json!({ "mode": spaces.own_mode(&id), "effective": effective.mode, "followsServer": follows_server });
+            (id, row)
+        })
         .collect();
     Json(json!({ "unreadable": false, "default": spaces.default, "adminsMayMark": admins_may_mark, "rooms": rooms })).into_response()
 }
@@ -1063,6 +1078,8 @@ async fn get_reception(
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
         if let Ok(Some(channel)) = state.wdb.get_channel(&channel_id).await {
+            // An AI account is not shown rooms it may not open.
+            if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
             rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
                 "roleId": role_id, "position": channel.position }));
         }
@@ -1348,6 +1365,7 @@ async fn list_role_holders(
     // Role reactions in a room the caller cannot open are not theirs to see.
     let mut reaction_roles = HashMap::new();
     for (message_id, entry) in reactions {
+        if auth.is_bot && crate::ai_spaces::is_human_space_id(&state, &entry.channel_id).await { continue; }
         if matches!(crate::channel_access::channel_role_allows(&state, auth.user_id, &entry.channel_id).await, Ok(true)) {
             reaction_roles.insert(message_id, entry);
         }
@@ -1433,6 +1451,7 @@ struct CreateReportInput {
 }
 
 struct ReportEvidence {
+    created_at_micros: i64,
     snapshot: String,
     deleted: bool,
     author_user_id: u64,
@@ -1446,6 +1465,7 @@ async fn report_evidence(state: &Arc<AppState>, channel_id: &str, message_id: &s
                 .map(|u| u.username).unwrap_or_else(|| format!("User {}", message.author_user_id));
             return Ok(ReportEvidence {
                 snapshot: message.content,
+                created_at_micros: message.created_at_micros,
                 deleted: message.is_deleted,
                 author_user_id: message.author_user_id,
                 author_username,
@@ -1470,20 +1490,28 @@ async fn report_evidence(state: &Arc<AppState>, channel_id: &str, message_id: &s
     let author_user_id = message.get("userId").and_then(|v| v.as_str())
         .and_then(|id| id.strip_prefix("user-").unwrap_or(id).parse::<u64>().ok())
         .unwrap_or(0);
-    Ok(ReportEvidence { snapshot, deleted: false, author_user_id, author_username })
+    let created_at_micros = message.get("bornAt").and_then(|v| v.as_i64()).unwrap_or(0).saturating_mul(1000);
+    Ok(ReportEvidence { created_at_micros, snapshot, deleted: false, author_user_id, author_username })
 }
 
 async fn create_report(
     State(state): State<Arc<AppState>>, auth: AuthUser,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(input): Json<CreateReportInput>,
 ) -> Response {
-    if let Err(error) = crate::channel_access::require_access(&state, auth.user_id, &input.channel_id).await {
-        return error.into_response();
-    }
+    let channel = match crate::channel_access::require_access(&state, auth.user_id, &input.channel_id).await {
+        Ok(channel) => channel,
+        Err(error) => return error.into_response(),
+    };
+    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
     let mut evidence = match report_evidence(&state, &input.channel_id, &input.message_id).await {
         Ok(evidence) => evidence,
         Err(response) => return response,
     };
+    // The answer quotes the message, so an AI account cannot report one it may
+    // not read. Same answer as for a message that is gone.
+    if crate::ai_spaces::is_hidden(cutoff, evidence.created_at_micros) {
+        return json_error(StatusCode::NOT_FOUND, "Message is no longer available to report");
+    }
     let reason: String = input.reason.trim().chars().take(80).collect();
     if reason.is_empty() { return json_error(StatusCode::BAD_REQUEST, "Choose a report reason"); }
     let comment = input.comment.map(|s| s.trim().chars().take(1000).collect::<String>()).filter(|s| !s.is_empty());
@@ -1587,10 +1615,17 @@ fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) ->
 
 const OWN_REPORT_REFUSAL: &str = "A report about your own message is handled by someone else";
 
-async fn list_my_reports(auth: AuthUser, Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>) -> Response {
+async fn list_my_reports(State(state): State<Arc<AppState>>, auth: AuthUser, Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>) -> Response {
     let mut reports: Vec<_> = store.read().await.data.reports.iter()
         .filter(|report| report.reporter_user_id == auth.user_id).cloned().collect();
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    if auth.is_bot {
+        let mut open = Vec::with_capacity(reports.len());
+        for report in reports {
+            if !crate::ai_spaces::is_human_space_id(&state, &report.channel_id).await { open.push(report); }
+        }
+        reports = open;
+    }
     let public: Vec<_> = reports.into_iter().map(|report| json!({
         "id": report.id, "channelId": report.channel_id, "messageId": report.message_id,
         "authorUsername": report.author_username, "reason": report.reason, "comment": report.comment,

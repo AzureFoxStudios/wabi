@@ -905,7 +905,13 @@ async fn get_binding(
 ) -> Result<Json<serde_json::Value>> {
     let _admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     ensure_channel_member(&state, channel_id, auth.user_id).await?;
-    let binding = state.wdb.lore_get_binding(channel_id).await?;
+    let mut binding = state.wdb.lore_get_binding(channel_id).await?;
+    // The repository may belong to another room, one AI accounts may not open.
+    if let Some(repo) = binding.as_ref().map(|binding| binding.repo_channel_id) {
+        if closed_repo(&state, &auth, repo).await {
+            binding = None;
+        }
+    }
     Ok(Json(serde_json::json!({ "binding": binding })))
 }
 
@@ -1412,6 +1418,11 @@ async fn promote_from_message(
     }).await
 }
 
+/// Whether the caller is an AI account and the repository's room is a human space.
+async fn closed_repo(state: &AppState, auth: &AuthUser, repo_channel_id: i64) -> bool {
+    auth.is_bot && crate::ai_spaces::is_human_space_id(state, &format!("ch_{repo_channel_id:x}")).await
+}
+
 /// GET /promotes/{message_id} — promote state for a message's attachments
 /// (drives the committed/staged badge).
 async fn promotes_for_message(
@@ -1423,9 +1434,26 @@ async fn promotes_for_message(
         return Err(AppError::Unauthorized("Authentication required".into()));
     };
     let _admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let promotes = state.wdb.lore_promotes_for_message(&message_id).await?;
+    let mut promotes = state.wdb.lore_promotes_for_message(&message_id).await?;
     if let Some(first) = promotes.first() {
         ensure_channel_member(&state, first.channel_id, auth.user_id).await?;
+    }
+    if auth.is_bot {
+        // Nothing of a message hidden from an AI account, and nothing of a
+        // repository in a room it may not open.
+        let mut open = Vec::with_capacity(promotes.len());
+        for promote in promotes {
+            let message = state.wdb.get_message_typed(&message_id).await?;
+            let channel = state.wdb.get_channel(&format!("ch_{:x}", promote.channel_id)).await?;
+            let (Some(message), Some(channel)) = (message, channel) else { continue };
+            let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+            if !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)
+                && !closed_repo(&state, &auth, promote.repo_channel_id).await
+            {
+                open.push(promote);
+            }
+        }
+        promotes = open;
     }
     Ok(Json(serde_json::json!({ "promotes": promotes })))
 }

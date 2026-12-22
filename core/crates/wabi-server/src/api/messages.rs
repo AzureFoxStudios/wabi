@@ -102,9 +102,12 @@ async fn get_messages(
 ) -> Result<Json<MessageListResponse>> {
     let _membership = state.membership_gate.read().await;
     let _authorization = auth.admit_current(&state).await?;
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
     let limit: u64 = 100;
-    let wdb_messages = state.wdb.list_messages_typed(&channel_id, limit).await?;
+    let mut wdb_messages = state.wdb.list_messages_typed(&channel_id, limit).await?;
+    // An AI account does not see chat from before the room last opened to it.
+    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
         let seen: std::collections::HashSet<u64> =
@@ -270,12 +273,12 @@ async fn send_message(
         // E2EE means no server-side content fan-out. Webhooks, Steam detection,
         // previews and classifiers cannot receive plaintext that the server never had.
         if !e2ee {
-            crate::bot_delivery::spawn_message_created_delivery(
-                state.wdb.clone(), req.channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
+            crate::bot_delivery::deliver_unless_human_space(
+                &state, req.channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
                     channel_id: req.channel_id.clone(), message_id: message_id.clone(), content: req.content.clone(),
                     author: sender_username.clone(), timestamp: created_at_micros / 1000,
                 },
-            );
+            ).await;
             emit_steam_join_events(&state, &req.channel_id, &message_id, &sender_username, sender_id, &req.content).await;
         }
 

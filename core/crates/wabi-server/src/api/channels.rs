@@ -110,6 +110,10 @@ async fn get_channel(
         if blacklist.is_channel_banned(&id, auth.user_id).await.is_some() {
             return Err(AppError::Forbidden("Banned from this channel".into()));
         }
+        // A room's name and description already say what it is about.
+        if crate::channel_access::closed_to_ai_account(&state, auth.user_id, &channel).await {
+            return Err(crate::channel_access::human_space_refusal());
+        }
     }
     Ok(Json(channel_to_response(channel)))
 }
@@ -494,6 +498,13 @@ async fn delete_channel(
                 ));
             }
             if query.preserve_children {
+                // A room kept from inside a human voice room stays a human space.
+                let moves: Vec<(&str, Option<&str>)> = all_channels.iter()
+                    .filter(|c| c.is_active && c.parent_id.as_deref() == Some(id.as_str()))
+                    .map(|c| (c.channel_id.as_str(), None))
+                    .collect();
+                crate::ai_spaces::keep_across_moves(&state.config.data_dir, &all_channels, &moves, auth.user_id)
+                    .map_err(|error| AppError::Internal(format!("room AI settings: {error}")))?;
                 let mut root_position = all_channels
                     .iter()
                     .filter(|channel| channel.is_active && channel.parent_id.is_none())
@@ -596,6 +607,10 @@ async fn join_channel(
         return if already_member { Ok(Json(serde_json::json!({ "joined": true, "channelId": id }))) }
             else { Err(AppError::Forbidden("Conversation membership required".into())) };
     }
+    // Before the answers below, which tell a Project from another room.
+    if crate::channel_access::closed_to_ai_account(&state, user_id, &channel).await {
+        return Err(crate::channel_access::human_space_refusal());
+    }
     // Bots never join by themselves: the owner grants each channel through
     // /api/bot/channel-access (or /api/bot/project-access for Projects). A bot
     // token reaches only channels someone chose for it, so text a bot reads in
@@ -632,8 +647,10 @@ async fn list_channel_reactions(
     auth: AuthUser,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>> {
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
+    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let mut messages = state.wdb.list_messages_typed(&channel_id, 100).await?;
+    messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut all_reactions = Vec::new();
     for msg in &messages {
         for r in state.wdb.list_reactions(&msg.message_id).await? { all_reactions.push(serde_json::json!(r)); }

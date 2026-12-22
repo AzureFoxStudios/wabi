@@ -790,6 +790,16 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
             return;
         }
     }
+    if let Some(parent) = settings.get("parentId").filter(|parent| parent.is_string() || parent.is_null()) {
+        if let Err(error) = crate::ai_spaces::before_moves(&state.app, &[(channel_id.as_str(), parent.as_str())], caller_id).await {
+            warn!("[sio] update-channel-settings: AI space marks could not be kept: {error}");
+            let _ = socket.emit("channel-settings-error", &json!({
+                "channelId": channel_id,
+                "error": "The room's human space setting could not be saved, so nothing was changed",
+            }));
+            return;
+        }
+    }
 
     let mut row = serde_json::Map::new();
     row.insert("channel_id".to_string(), json!(channel_id.clone()));

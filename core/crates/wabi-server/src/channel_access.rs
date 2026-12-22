@@ -201,9 +201,30 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
     if is_member(state, user_id, channel_id).await?
         || (!is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await)
     {
+        // Asked last, so an AI account learns only about a room it was placed
+        // in, and only this one fixed sentence.
+        if closed_to_ai_account(state, user_id, &channel).await {
+            return Err(human_space_refusal());
+        }
         return Ok(channel);
     }
     Err(AppError::Forbidden("Channel access denied".into()))
+}
+
+/// True when `user_id` is an AI account (a registered bot, enabled or not) and
+/// the room is a human space, or cannot be told to be an AI space. Never true
+/// for a person. The room is asked first: in an AI space the bot registry is
+/// not read.
+pub async fn closed_to_ai_account(state: &AppState, user_id: i64, channel: &Channel) -> bool {
+    user_id > 0
+        && crate::ai_spaces::is_human_space(state, channel).await
+        && state.bot_registry.is_bot(user_id as u64).await
+}
+
+/// The one answer an AI account gets in a human space. It says nothing about
+/// what the room is.
+pub fn human_space_refusal() -> AppError {
+    AppError::Forbidden("This is a human space; AI accounts cannot open it".into())
 }
 
 /// True when `user_id` reaches this channel only through the admin access
@@ -212,8 +233,8 @@ pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channe
     Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
 }
 
-/// Joinable ordinary channels plus the caller's private conversations. There is
-/// no persisted private/min_role flag on ordinary Channel records today.
+/// Joinable ordinary channels plus the caller's private conversations; an AI
+/// account is not shown human spaces. There is no persisted private/min_role flag on ordinary Channel records today.
 pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec<Channel>> {
     let blacklist = state
         .get_blacklist()
@@ -241,6 +262,7 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
             .is_none()
             && (is_conversation(channel.channel_kind)
                 || channel_role_allows(state, user_id, &channel.channel_id).await?)
+            && !closed_to_ai_account(state, user_id, &channel).await
         {
             visible.push(channel);
         }

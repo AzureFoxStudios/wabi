@@ -136,6 +136,15 @@ impl AiSpaces {
         Effective { mode: self.default, hidden_before: hidden_before.max(self.default_since) }
     }
 
+    /// What would hold for a room without its own mark, and whether that comes
+    /// from a voice room it sits in rather than the server-wide choice.
+    pub fn followed(&self, voice_parents: &[String]) -> (SpaceMode, bool) {
+        match voice_parents.iter().find_map(|parent| self.own_mode(parent)) {
+            Some(mode) => (mode, true),
+            None => (self.default, false),
+        }
+    }
+
     fn log(&mut self, target: &str, mode: Option<SpaceMode>, actor: i64, now: i64) {
         self.changes.push(MarkChange { target: target.to_owned(), mode, actor, at: now });
         let extra = self.changes.len().saturating_sub(MAX_CHANGES);
@@ -507,6 +516,29 @@ pub async fn hidden_before(state: &AppState, channel: &Channel) -> Option<i64> {
     strict_state(state, channel).await.and_then(|effective| effective.hidden_before)
 }
 
+/// The moment before which chat in this room is hidden from this caller. Only
+/// AI accounts have one. With an unreadable file it hides everything.
+pub async fn history_cutoff(state: &AppState, auth: &crate::auth_extractor::AuthUser, channel: &Channel) -> Option<i64> {
+    if auth.is_bot { hidden_before(state, channel).await } else { None }
+}
+
+/// Whether something written at `created_at_micros` falls before `cutoff`.
+pub fn is_hidden(cutoff: Option<i64>, created_at_micros: i64) -> bool {
+    cutoff.is_some_and(|cutoff| created_at_micros < cutoff)
+}
+
+/// `is_human_space` for a room known only by id, such as a file's room tag. A
+/// room that was deleted keeps what its mark, or the server-wide choice, says.
+pub async fn is_human_space_id(state: &AppState, channel_id: &str) -> bool {
+    match state.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) => is_human_space(state, &channel).await,
+        Ok(None) if channel_id.starts_with("dm-") || channel_id.starts_with("group-") => false,
+        Ok(None) => load(&state.config.data_dir)
+            .map_or(true, |spaces| spaces.effective(channel_id, &[]).mode == SpaceMode::Human),
+        Err(_) => true,
+    }
+}
+
 /// Call before giving rooms other parents. Moving a room never opens it to AI
 /// accounts and never brings back chat hidden from them, for the moved rooms
 /// and everything inside them. With an unreadable file there is nothing to
@@ -562,6 +594,14 @@ pub fn keep_across_moves(
         Ok(_) | Err(SaveError::Unreadable(_)) => Ok(()),
         Err(SaveError::Failed(error)) => Err(error),
     }
+}
+
+/// `keep_across_moves` over the server's current rooms. Call it before the
+/// first parent is written, so the room is never open in between. An error
+/// means the move must not go ahead.
+pub async fn before_moves(state: &AppState, moves: &[(&str, Option<&str>)], actor: i64) -> Result<(), String> {
+    let channels = state.wdb.list_channels(None).await.map_err(|error| error.to_string())?;
+    keep_across_moves(&state.config.data_dir, &channels, moves, actor)
 }
 
 pub fn now_micros() -> i64 {

@@ -258,6 +258,14 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
+    if let Err(error) = crate::ai_spaces::before_moves(&state.app, &changes, caller_id).await {
+        warn!("[sio] reorder-channels: AI space marks could not be kept: {error}");
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "The rooms' human space settings could not be saved, so nothing was moved"}),
+        );
+        return;
+    }
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),

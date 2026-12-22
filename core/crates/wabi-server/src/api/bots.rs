@@ -321,6 +321,11 @@ async fn set_bot_channel_access(
     if projects_only && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
         return Err(AppError::BadRequest("Bot project access requires a Planning or Project channel".into()));
     }
+    // Placing an AI account in a human space would promise access it does not
+    // get. Taking one out always works.
+    if req.allow && crate::ai_spaces::is_human_space(&state, &channel).await {
+        return Err(AppError::BadRequest("This is a human space; make it an AI space before letting a bot in".into()));
+    }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
         state.wdb.add_channel_member(&req.channel_id, req.bot_user_id, wabidb::domain::MemberRole::Member).await?;
@@ -529,8 +534,8 @@ async fn handle_send_message(
     }
 
     // H1b: fire webhook delivery for this message.
-    crate::bot_delivery::spawn_message_created_delivery(
-        state.wdb.clone(),
+    crate::bot_delivery::deliver_unless_human_space(
+        &state,
         req.channel_id.clone(),
         crate::bot_delivery::MessageCreatedPayload {
             channel_id: req.channel_id.clone(),
@@ -539,7 +544,8 @@ async fn handle_send_message(
             author: sender_username.clone(),
             timestamp: created_at_micros / 1000,
         },
-    );
+    )
+    .await;
 
     Ok(Json(BotSendMessageResponse {
         message_id,
@@ -625,6 +631,8 @@ async fn authorize_bot_post<'a>(
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel. Reads the bot registry: keep before admit_current.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
+    // Read before the retention lock: it may read a file.
+    let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
     let retention_guard = state.retention_policy_lock.lock().await;
     let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
@@ -646,6 +654,7 @@ async fn authorize_bot_post<'a>(
         &req.channel_id,
         channel.channel_kind,
         req.reply_to.as_deref(),
+        hidden_before,
     )
     .await?;
     Ok((credential, retention_guard))
@@ -664,6 +673,7 @@ async fn require_trigger(
     channel_id: &str,
     kind: wabidb::domain::ChannelKind,
     reply_to: Option<&str>,
+    hidden_before: Option<i64>,
 ) -> Result<()> {
     if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
         return Ok(());
@@ -673,12 +683,14 @@ async fn require_trigger(
         return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
-    // probe which message IDs exist elsewhere.
+    // probe which message IDs exist elsewhere. So does one written while the
+    // room was a human space, which the bot may not read either.
     let Some(trigger) = state
         .wdb
         .get_message_typed(reply_to)
         .await?
-        .filter(|message| !message.is_deleted && message.channel_id == channel_id)
+        .filter(|message| !message.is_deleted && message.channel_id == channel_id
+            && !crate::ai_spaces::is_hidden(hidden_before, message.created_at_micros))
     else {
         return refuse("The trigger message is not in this channel");
     };

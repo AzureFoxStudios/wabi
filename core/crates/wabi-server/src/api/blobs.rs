@@ -22,7 +22,9 @@
 //! whether a hash exists. There is no per-room check: a signed-in account can
 //! fetch any blob whose hash it knows. The owner can turn these two routes off
 //! for bots (`bot_blob_downloads`, on while nothing is saved); people, guests
-//! and helper nodes are not affected.
+//! and helper nodes are not affected. A bot is also refused a file first
+//! uploaded with the tag of a human-space room (`crate::ai_spaces`); an
+//! untagged file, or one first tagged with another room, stays open to it.
 //!
 //! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
 
@@ -107,6 +109,15 @@ async fn upload_blob(
         }
     }
     let uploaded_by = Some(auth.user_id.to_string());
+    let own_labels = crate::blobs::BlobMeta {
+        original_name: q.original_name.clone(),
+        mime_type: q.mime_type.clone(),
+        uploaded_by: uploaded_by.clone(),
+        channel_id: q.channel_id.clone(),
+        message_id: q.message_id.clone(),
+        uploaded_at: chrono::Utc::now(),
+        ..Default::default()
+    };
     let meta = state
         .blob_registry
         .store_blob(
@@ -120,6 +131,13 @@ async fn upload_blob(
         )
         .await
         .map_err(BlobApiError::from)?;
+    // The same bytes may already be stored with a human-space room's tag. An
+    // AI account then gets its own labels back, not that room's.
+    let meta = if auth.is_bot && belongs_to_human_space(&state, &meta).await {
+        crate::blobs::BlobMeta { hash: meta.hash, size: meta.size, storage_locations: meta.storage_locations, ..own_labels }
+    } else {
+        meta
+    };
 
     Ok(Json(UploadBlobResponse {
         hash: meta.hash.clone(),
@@ -161,6 +179,24 @@ async fn admit_blob_reader(
     }
 }
 
+/// Whether the file was first uploaded with the tag of a room AI accounts may
+/// not open. Untagged files belong to no room.
+async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta) -> bool {
+    match meta.channel_id.as_deref() {
+        Some(channel_id) => crate::ai_spaces::is_human_space_id(state, channel_id).await,
+        None => false,
+    }
+}
+
+/// The details of a file this caller may read.
+async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) -> Result<crate::blobs::BlobMeta, BlobApiError> {
+    let meta = state.blob_registry.get_meta(hash).await.ok_or(BlobApiError::NotFound)?;
+    if auth.0.as_ref().is_some_and(|user| user.is_bot) && belongs_to_human_space(state, &meta).await {
+        return Err(BlobApiError::HumanSpace);
+    }
+    Ok(meta)
+}
+
 /// GET /api/blobs/{hash}
 async fn download_blob(
     auth: OptionalAuthUser,
@@ -169,11 +205,7 @@ async fn download_blob(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, BlobApiError> {
     admit_blob_reader(&state, &auth, &headers).await?;
-    let meta = state
-        .blob_registry
-        .get_meta(&hash)
-        .await
-        .ok_or(BlobApiError::NotFound)?;
+    let meta = readable_meta(&state, &auth, &hash).await?;
 
     let path = state.blob_registry.blob_path(&hash);
     let bytes = tokio::fs::read(&path)
@@ -270,11 +302,7 @@ async fn blob_meta(
     headers: HeaderMap,
 ) -> Result<Json<crate::blobs::BlobMeta>, BlobApiError> {
     admit_blob_reader(&state, &auth, &headers).await?;
-    let meta = state
-        .blob_registry
-        .get_meta(&hash)
-        .await
-        .ok_or(BlobApiError::NotFound)?;
+    let meta = readable_meta(&state, &auth, &hash).await?;
     Ok(Json(meta))
 }
 
@@ -330,6 +358,8 @@ pub enum BlobApiError {
     TagUnavailable,
     /// The owner turned downloads by fingerprint off for bots.
     BotRefused,
+    /// The file was first uploaded with a human-space room's tag.
+    HumanSpace,
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -362,6 +392,9 @@ impl IntoResponse for BlobApiError {
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
             BlobApiError::BotRefused => (StatusCode::FORBIDDEN, "bot downloads are off on this server"),
+            BlobApiError::HumanSpace => {
+                (StatusCode::FORBIDDEN, "This file belongs to a human space; AI accounts cannot open it")
+            }
             BlobApiError::TagUnavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }

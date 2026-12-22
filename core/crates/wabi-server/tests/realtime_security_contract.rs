@@ -1127,6 +1127,56 @@ async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_
     assert_eq!(parent_of(child.clone()).await, None);
 }
 
+/// Only the owner and allowed admins mark rooms. A moderator, who may move
+/// text rooms, must not open one to AI accounts by moving it out of a human
+/// voice room.
+#[tokio::test]
+async fn moving_a_room_out_of_a_human_voice_room_keeps_it_a_human_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let moderator = state.wdb.create_user("moderator", None, "registered-test-hash").await.unwrap();
+    let role = json!({"userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner});
+    state.wdb.ingest_event("rbac", "assign_role", &role).await.unwrap();
+    let mut rooms = Vec::new();
+    for (name, kind) in [("voice", ChannelKind::Voice), ("notes", ChannelKind::Text), ("topics", ChannelKind::Text)] {
+        rooms.push(state.wdb.create_channel(name, kind, owner, false).await.unwrap());
+    }
+    let [voice, notes, topics] = &rooms[..] else { unreachable!() };
+    for room in [notes, topics] {
+        state.wdb.update_channel(room, &json!({"parent_id": voice}), owner).await.unwrap();
+    }
+    let app = app(&state);
+    let marked = app.clone().oneshot(
+        Request::put(format!("/server-center/ai-spaces/{voice}"))
+            .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"mode": "human"}).to_string())).unwrap(),
+    ).await.unwrap();
+    assert_eq!(marked.status(), StatusCode::OK);
+    let closed = |id: String| {
+        let state = state.clone();
+        async move {
+            let channel = state.wdb.get_channel(&id).await.unwrap().unwrap();
+            assert_eq!(channel.parent_id, None, "the room was moved");
+            wabi_server::ai_spaces::is_human_space(&state, &channel).await
+        }
+    };
+
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    client.emit("reorder-channels", json!({"channels": [{"id": notes, "position": 0, "parentId": null}]})).await;
+    reordered(&mut client, notes, Value::Null).await;
+    assert!(closed(notes.clone()).await);
+
+    // The room settings path keeps it too.
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    admin.emit("update-channel-settings", json!({"channelId": topics, "settings": {"parentId": null}})).await;
+    admin.event("channel-settings-updated").await;
+    assert!(closed(topics.clone()).await);
+    let last = wabi_server::ai_spaces::load(dir.path().to_str().unwrap()).unwrap().changes.clone();
+    assert_eq!(last.iter().map(|change| change.actor).collect::<Vec<_>>(), [owner as i64, moderator as i64, owner as i64]);
+}
+
 #[tokio::test]
 async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization() {
     let dir = tempfile::tempdir().unwrap();

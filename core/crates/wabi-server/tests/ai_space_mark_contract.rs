@@ -63,6 +63,8 @@ async fn an_admin_marks_a_room_and_marks_it_back_until_the_owner_says_no() {
         assert_eq!((status, &body["effective"]), (StatusCode::OK, &json!(mode)), "{body}");
         let (_, seen) = s.get(&path(&room), &s.bearer(s.member)).await;
         assert_eq!((&seen["effective"], &seen["mode"]), (&json!(mode), &json!(mode)));
+        assert_eq!((&seen["follows"], &seen["followsRoom"]), (&json!("ai"), &json!(false)));
+        assert_eq!(seen["bots"], json!([{"userId": s.bot, "username": "helper-bot"}]));
     }
     s.call("POST", SWITCH, &s.bearer(s.owner), json!({"adminsMayMark": false})).await;
     let (status, _) = s.call("PUT", &path(&room), &admin, json!({"mode": "human"})).await;
@@ -161,8 +163,8 @@ async fn the_server_wide_choice_moves_only_rooms_without_their_own_mark() {
     assert_eq!(body["changedBots"], json!([{"userId": s.bot, "username": "helper-bot"}]));
     let (_, list) = s.get("/server-center/ai-spaces", &s.bearer(s.admin)).await;
     assert_eq!(list["default"], "human");
-    assert_eq!(list["rooms"][&plain], json!({"mode": null, "effective": "human"}));
-    assert_eq!(list["rooms"][&kept], json!({"mode": "ai", "effective": "ai"}));
+    assert_eq!(list["rooms"][&plain], json!({"mode": null, "effective": "human", "followsServer": true}));
+    assert_eq!(list["rooms"][&kept], json!({"mode": "ai", "effective": "ai", "followsServer": false}));
 }
 
 #[tokio::test]
