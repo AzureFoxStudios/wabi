@@ -9045,5 +9045,16 @@
     "next_closed": "This server is not taking new accounts right now.",
     "register": "Create an account",
     "dismiss": "Got it"
+  },
+  "file_offers": {
+    "title": "Direct file offers",
+    "label": "Who may offer you a file directly",
+    "hint": "A direct file goes from their device to yours. Friends means people whose friend request was accepted. This server keeps your choice with your account, so it holds on every device. Files between your own devices always work.",
+    "anybody": "Anybody",
+    "friends": "Friends",
+    "nobody": "Nobody",
+    "load_error": "Your choice could not be loaded, so it cannot be changed right now.",
+    "save_error": "The change was not saved. Your earlier choice still holds.",
+    "retry": "Try again"
   }
 }

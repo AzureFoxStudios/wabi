@@ -996,10 +996,14 @@ async fn on_webrtc_ice_candidate(socket: SocketRef, data: Value, state: SioState
         .await;
 }
 
+/// The one answer to an offer that is not passed on. It is the same for a
+/// person who does not accept it, one who does not exist and one who is switched
+/// off, so it says nothing about them.
+const OFFER_REFUSED: &str = "Direct file offers to this account are not possible right now.";
+
 #[allow(dead_code)]
 async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let username = {
         let connected = state.connected_users.read().await;
         connected
@@ -1007,29 +1011,23 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
             .map(|u| u.username.clone())
             .unwrap_or_default()
     };
-
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
+    let text = |field: &str| data.get(field).and_then(Value::as_str).map(String::from);
+    let (Some(transfer_id), Some(target_id), Some(offer)) = (text("transferId"), text("targetId"), data.get("offer").cloned()) else { return; };
+    let refuse = |code: &str, error: &str| {
+        let _ = socket.emit("p2p-error", &json!({ "transferId": transfer_id, "code": code, "error": error }));
     };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let offer = match data.get("offer") {
-        Some(o) => o.clone(),
-        None => return,
-    };
-    let file_name = data
-        .get("fileName")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown")
-        .to_string();
-    let file_size = data
-        .get("fileSize")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
+    let target = p2p_account_id(&target_id);
+    match crate::file_offers::may_offer(&state.app, identity.user_id, target.unwrap_or(0)).await {
+        Ok(true) if p2p_account_target(&state, target).await => {}
+        Ok(_) => { refuse("recipient_not_accepting", OFFER_REFUSED); return; }
+        Err(error) => {
+            warn!("[sio] file offer could not be checked: {error}");
+            refuse("authorization_unavailable", "File offers cannot be checked right now. Nothing was sent.");
+            return;
+        }
+    }
+    let file_name = text("fileName").unwrap_or_else(|| "unknown".into());
+    let file_size = data.get("fileSize").and_then(|v| v.as_u64()).unwrap_or(0);
 
     let _ = io
         .to(target_id)
@@ -1038,7 +1036,7 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
             &json!({
                 "transferId": transfer_id,
                 "offer": offer,
-                "senderId": sender_id,
+                "senderId": format!("user-{}", identity.user_id),
                 "senderUsername": username,
                 "fileName": file_name,
                 "fileSize": file_size,
@@ -1047,73 +1045,45 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
         .await;
 }
 
+/// Pass on an answer or a network candidate of a transfer. It passes when one
+/// of the two may send the other an offer, and is dropped without a word
+/// otherwise: neither shows anything on a screen.
+async fn relay_p2p(socket: SocketRef, data: Value, state: SioState, io: SocketIo, event: &'static str, field: &str) {
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    let text = |field: &str| data.get(field).and_then(Value::as_str).map(String::from);
+    let (Some(transfer_id), Some(target_id), Some(content)) = (text("transferId"), text("targetId"), data.get(field).cloned()) else { return; };
+    let Some(target) = p2p_account_id(&target_id) else { return; };
+    let sender = identity.user_id;
+    if !matches!(crate::file_offers::may_offer(&state.app, sender, target).await, Ok(true))
+        && !matches!(crate::file_offers::may_offer(&state.app, target, sender).await, Ok(true))
+    {
+        return;
+    }
+    if !p2p_account_target(&state, Some(target)).await { return; }
+    let mut payload = json!({ "transferId": transfer_id, "senderId": format!("user-{sender}") });
+    payload[field] = content;
+    let _ = io.to(target_id).emit(event, &payload).await;
+}
+
 #[allow(dead_code)]
 async fn on_p2p_answer(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let answer = match data.get("answer") {
-        Some(a) => a.clone(),
-        None => return,
-    };
-
-    let _ = io
-        .to(target_id)
-        .emit(
-            "p2p-answer",
-            &json!({
-                "transferId": transfer_id,
-                "answer": answer,
-                "senderId": sender_id,
-            }),
-        )
-        .await;
+    relay_p2p(socket, data, state, io, "p2p-answer", "answer").await;
 }
 
 #[allow(dead_code)]
 async fn on_p2p_ice_candidate(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let candidate = match data.get("candidate") {
-        Some(c) => c.clone(),
-        None => return,
-    };
-
-    let _ = io
-        .to(target_id)
-        .emit(
-            "p2p-ice-candidate",
-            &json!({
-                "transferId": transfer_id,
-                "candidate": candidate,
-                "senderId": sender_id,
-            }),
-        )
-        .await;
+    relay_p2p(socket, data, state, io, "p2p-ice-candidate", "candidate").await;
 }
 
 /// Transfer signaling addresses an actual recipient account. A client-supplied
 /// Socket.IO room (channel, media session, arbitrary socket id) is not a peer.
-async fn p2p_account_target(state: &SioState, target: &str) -> bool {
-    let Some(uid) = target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
-        .filter(|uid| *uid > 0 && target == format!("user-{uid}")) else { return false; };
+fn p2p_account_id(target: &str) -> Option<i64> {
+    target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
+        .filter(|uid| *uid > 0 && target == format!("user-{uid}"))
+}
+
+async fn p2p_account_target(state: &SioState, target: Option<i64>) -> bool {
+    let Some(uid) = target else { return false; };
     crate::auth_extractor::ensure_active_principal(&state.app, uid).await.is_ok()
 }
 

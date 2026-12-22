@@ -9045,5 +9045,16 @@
     "next_closed": "Este servidor no acepta cuentas nuevas por ahora.",
     "register": "Crear una cuenta",
     "dismiss": "Entendido"
+  },
+  "file_offers": {
+    "title": "Ofertas directas de archivos",
+    "label": "Quién puede ofrecerte un archivo directamente",
+    "hint": "Un archivo directo va de su dispositivo al tuyo. Amistades son las personas cuya solicitud de amistad fue aceptada. Este servidor guarda tu elección con tu cuenta, así que vale en todos tus dispositivos. Los archivos entre tus propios dispositivos siempre funcionan.",
+    "anybody": "Cualquiera",
+    "friends": "Amistades",
+    "nobody": "Nadie",
+    "load_error": "No se pudo cargar tu elección, así que ahora no se puede cambiar.",
+    "save_error": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
+    "retry": "Reintentar"
   }
 }

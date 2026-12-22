@@ -54,6 +54,8 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/conversation-notes",
             conversation_notes::routes(state.clone()),
         )
+        // Who may send this person direct file offers
+        .nest("/file-offers", crate::file_offers::routes(state.clone()))
         // Message routes
         .nest("/messages", messages::routes(state.clone()))
         // Upload routes

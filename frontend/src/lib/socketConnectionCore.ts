@@ -1790,6 +1790,13 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
 		});
 
+		on('p2p-error', (payload: { transferId?: string; error?: string }) => {
+			if (!payload?.transferId) return;
+			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
+				handleP2PRefused({ transferId: payload.transferId!, error: payload.error || 'The file offer was not sent.' })
+			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
+		});
+
 		on('p2p-answer', (payload: { transferId?: string; senderId?: string; answer?: RTCSessionDescriptionInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.answer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PAnswer }) =>

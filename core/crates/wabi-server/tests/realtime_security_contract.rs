@@ -1542,6 +1542,14 @@ async fn concurrent_opposing_parent_changes_cannot_store_a_parent_loop() {
     }
 }
 
+/// Owner's answer 25: with nothing saved only accepted friends may send a
+/// person direct file offers.
+async fn accepted_friends(state: &AppState, one: u64, other: u64) {
+    use wabidb::projections::friends::{FriendRelationship, FriendState};
+    let row = FriendRelationship::new(one, other, one, FriendState::Friends, chrono::Utc::now().timestamp_micros());
+    state.wdb.save_friend_relationship(one, &row).await.unwrap();
+}
+
 #[tokio::test]
 async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender() {
     let dir = tempfile::tempdir().unwrap();
@@ -1557,6 +1565,7 @@ async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender(
         .add_channel_member(&room, member, MemberRole::Member)
         .await
         .unwrap();
+    accepted_friends(&state, member, owner).await;
     let app = app(&state);
     let sender = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
     let mut receiver = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
@@ -1706,6 +1715,7 @@ async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
     let admin = staff_account(&state, "admin", "Admin", owner).await;
     assert!(state.is_admin(admin as i64).await && !state.is_owner(admin as i64).await);
     assert!(state.is_owner(owner as i64).await);
+    accepted_friends(&state, sender_id, recipient_id).await;
     let app = app(&state);
 
     let mut sender = SocketClient::connect(&app, &jwt(&state, &claims(sender_id, false))).await;

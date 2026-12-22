@@ -178,6 +178,8 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
+    /// Who may send a person direct file offers.
+    pub file_offers: crate::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
     /// its write, so two opposing moves cannot each pass against the tree the
     /// other has not written yet. Taken after membership_gate.
@@ -561,6 +563,7 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
+        let file_offers = crate::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
@@ -829,6 +832,7 @@ impl AppState {
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
+            file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
             call_session_locks: Default::default(),
