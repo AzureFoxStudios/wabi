@@ -575,6 +575,8 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Ban could not be saved" }));
         return;
     }
+    // Before the sign-out below, which may fail while the ban stays.
+    crate::api::tailcat::refresh_private_access(&state.app.tailcat);
 
     let operation = wabidb::projections::auth_revocations::Operation::UserFloor {
         user_id: target_user_id,
@@ -669,6 +671,7 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Unban could not be saved" }));
         return;
     }
+    crate::api::tailcat::refresh_private_access(&state.app.tailcat);
 
     let _ = socket.emit("admin-unban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id }));
     let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
