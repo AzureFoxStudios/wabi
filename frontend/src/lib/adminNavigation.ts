@@ -6,6 +6,7 @@ export type AdminSection =
 	| 'users'
 	| 'roles'
 	| 'channels'
+	| 'ai'
 	| 'storage'
 	| 'infrastructure'
 	| 'uploads'
@@ -23,6 +24,7 @@ export const ADMIN_SECTIONS: Array<{ id: ActiveAdminSection; labelKey: string; d
 	{ id: 'users', labelKey: 'admin_nav.users', descriptionKey: 'admin_nav.users_desc', groupKey: 'admin_nav.group_people', staff: true },
 	{ id: 'roles', labelKey: 'admin_nav.roles', descriptionKey: 'admin_nav.roles_desc', groupKey: 'admin_nav.group_people' },
 	{ id: 'channels', labelKey: 'admin_nav.channels', descriptionKey: 'admin_nav.channels_desc', groupKey: 'admin_nav.group_server' },
+	{ id: 'ai', labelKey: 'admin_nav.ai', descriptionKey: 'admin_nav.ai_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'storage', labelKey: 'admin_nav.storage', descriptionKey: 'admin_nav.storage_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'infrastructure', labelKey: 'admin_nav.infrastructure', descriptionKey: 'admin_nav.infrastructure_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'runtime', labelKey: 'admin_nav.runtime', descriptionKey: 'admin_nav.runtime_desc', groupKey: 'admin_nav.group_server' },

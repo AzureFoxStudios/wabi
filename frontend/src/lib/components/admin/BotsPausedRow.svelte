@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › Channels: the owner's "Pause all bots" switch, above the other bot controls.
+	 * Server Center › AI: the owner's "Pause all bots" switch, above the other bot controls.
 	 * Pausing asks once and needs no password; resuming says what waits and needs the password. The
 	 * server decides both (`bots_paused` policy). Admins see the state and no control.
 	 */

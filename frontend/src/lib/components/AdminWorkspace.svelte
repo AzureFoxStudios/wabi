@@ -62,7 +62,7 @@
 	import TailcatPanel from './admin/TailcatPanel.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
-	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
+	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
 	let disposed = false;
@@ -919,14 +919,17 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
-		<BotsPausedRow />
-		<AiSpacesServerRow />
-		<ServerAiPanel />
-		<BotRoomsPanel />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}
 		/>
+	{/if}
+{:else if section === 'ai'}
+	{#if canManageRoles}
+		<ServerAiPanel />
+		<BotsPausedRow />
+		<AiSpacesServerRow />
+		<BotRoomsPanel />
 	{/if}
 {:else if section === 'gates'}
 	{#if canManageRoles}

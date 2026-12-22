@@ -235,4 +235,6 @@ export interface CreateChannelResponse {
 	position: number;
 	parent_id: string | null;
 	force_spoiler?: boolean;
+	/** Why the AIs asked for with `ai_access` were not let in; the channel was made. */
+	ai_refused?: string;
 }

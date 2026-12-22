@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { connectionLabel, createAiConnection, createServerAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
+import { connectionLabel, createAiConnection, aiCanUse, connectedServerAis, createServerAiConnection, reachableFromTheWeb, serverSetupLine, setupLine, type AiSetupDeps } from './aiConnections';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
@@ -100,6 +100,13 @@ describe('connecting an AI to the whole server', () => {
 		expect(sent).toEqual([]);
 		await expect(createServerAiConnection(ask(['ch_1']), server({ create: 403 }).deps, text)).rejects.toThrow('Nope');
 	});
+	test('a new channel offers the AIs of the whole server, and none when they cannot be read', async () => {
+		const answer = (body: unknown, status = 200) => (async () => Response.json(body, { status })) as unknown as typeof fetch;
+		expect(await connectedServerAis('https://w.example', 't', answer({ connections: [{ app: 'codex', botName: 'codex-2' }, { app: 'claude' }] }))).toEqual(['codex-2', 'Claude']);
+		expect(await connectedServerAis('https://w.example', 't', answer({ error: 'no' }, 403))).toEqual([]);
+		expect(await connectedServerAis('https://w.example', 't', answer({}))).toEqual([]);
+		expect(['text', 'forum', 'wiki', 'planning', 'category', 'voice'].map(aiCanUse)).toEqual([true, true, true, true, false, false]);
+	});
 	test('each server gets its own name in the AI app', () => {
 		expect(serverSetupLine('codex', 'https://wabi.example/mcp/a1')).toBe('codex mcp add wabi-wabi-example --url https://wabi.example/mcp/a1');
 		expect(serverSetupLine('codex', 'http://localhost:3001/mcp/a1')).toBe('codex mcp add wabi-localhost-3001 --url http://localhost:3001/mcp/a1');
@@ -107,7 +114,7 @@ describe('connecting an AI to the whole server', () => {
 	});
 	test('the texts say the limits, and use the same values in every language', () => {
 		const all = Object.values(en.server_ai).join(' ');
-		for (const part of ['never reaches private chats, groups or human spaces', 'only the rooms they can open themselves', 'never added by themselves']) expect(all).toContain(part);
+		for (const part of ['never reaches other private chats, groups or human spaces', 'only the rooms they can open themselves', 'privately message that person, and nobody else', 'you choose there whether AI can use it']) expect(all).toContain(part);
 		const values = (texts: Record<string, string>) => Object.fromEntries(Object.entries(texts).map(([key, value]) => [key, [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()]));
 		for (const locale of [es, th]) {
 			expect(values(locale.server_ai)).toEqual(values(en.server_ai));

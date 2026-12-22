@@ -493,7 +493,7 @@ async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pat
 // ── For the AI app ──────────────────────────────────────────────────────────
 
 /// The bot exists, is enabled and still has the key the connection began with.
-async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
+pub(super) async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
     Ok(state.bot_registry.admit_fingerprint(connection.bot_user_id, &connection.bot_key).await.is_some())
 }
 
@@ -512,11 +512,11 @@ pub(super) struct Member {
 }
 
 impl Member {
-    fn of(session: &Session) -> Self {
+    pub(super) fn of(session: &Session) -> Self {
         Self { id: session.user_id, approved_at: session.approved_at }
     }
 
-    async fn is_allowed(&self, state: &AppState) -> bool {
+    pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
         !state.is_token_revoked("ai-session", self.id, self.approved_at).await
             && ensure_human_principal(state, self.id).await.is_ok()
             && match state.get_blacklist().await {

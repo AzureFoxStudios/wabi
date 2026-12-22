@@ -86,7 +86,9 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { compactShellTier } from '$lib/layoutStoreStates';
 	import { currentSavedServer } from '$lib/savedServers';
-	import { resolveServerUrl } from '$lib/serverUrl';
+	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
+	import { getAuthToken } from '$lib/authSession';
+	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
 	import { openDetachedPanel } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelInDock } from '$lib/channelDockPanels';
@@ -114,6 +116,19 @@
 	let newChannelDescription = '';
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
+	let newChannelAi = false;
+	/** AIs connected to the whole server, asked anew each time the owner opens the dialog. */
+	let connectedAis: string[] = [];
+	$: ownerIsCreating = showCreateInput && $currentUser?.highestRole === 'owner';
+	$: void refreshConnectedAis(ownerIsCreating);
+	let aiAsk = 0;
+	async function refreshConnectedAis(wanted: boolean) {
+		const ask = ++aiAsk;
+		connectedAis = []; newChannelAi = false;
+		if (!wanted) return;
+		const names = await connectedServerAis(getServerUrl(), getAuthToken());
+		if (ask === aiAsk) connectedAis = names;
+	}
 	let createChannelError = '';
 	let creatingChannel = false;
 	let showCreateInput = false;
@@ -950,7 +965,8 @@
 				createdType,
 				newChannelForceSpoiler,
 				undefined,
-				parentId
+				parentId,
+				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined
 			);
 			newChannelName = '';
 			newChannelDescription = '';
@@ -1390,6 +1406,9 @@
 		newChannelDescription={newChannelDescription}
 		{newChannelType}
 		forceSpoiler={newChannelForceSpoiler}
+		aiNames={connectedAis}
+		aiAccess={newChannelAi}
+		onAiAccessChange={(v) => (newChannelAi = v)}
 		createError={createChannelError}
 		{creatingChannel}
 		{loreAvailable}

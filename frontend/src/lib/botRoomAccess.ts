@@ -1,5 +1,5 @@
 /**
- * Which rooms a bot may use (Server Center › Channels › Bot rooms, server owner only).
+ * Which rooms a bot may use (Server Center › AI › Bot rooms, server owner only).
  *
  * The rules this file keeps:
  * - What the server lists after a save is the truth. A request that answered "ok", failed or

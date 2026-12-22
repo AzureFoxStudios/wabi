@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › Channels: the server owner picks a bot, ticks the rooms it may use and saves.
+	 * Server Center › AI: the server owner picks a bot, ticks the rooms it may use and saves.
 	 * What to send, in which order, and what really got saved is decided in botRoomAccess.ts; the
 	 * list with its ticks is BotRoomList.svelte. Other admins see a sentence and no controls.
 	 */

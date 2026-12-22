@@ -92,7 +92,16 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
             let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
             return;
         }
-        if let Err(error) = crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &channel_id) {
+        // An AI has no device to encrypt with. The member agreed on the Allow page
+        // that the server reads the chat with their own AI; with any other bot
+        // they choose that here, as before.
+        let data_dir = &state.app.config.data_dir;
+        let prepared = if crate::api::ai_private_chat::is_own_ai(&state.app, my_user_id, parsed_target_user_id).await {
+            crate::api::e2ee::mark_new_room_readable(data_dir, &channel_id, my_user_id).map(|_| ())
+        } else {
+            crate::api::e2ee::mark_new_room_pending(data_dir, &channel_id)
+        };
+        if let Err(error) = prepared {
             warn!("[e2ee] failed to prepare new DM {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Could not prepare private conversation", "channelId": channel_id }));
             return;
@@ -106,9 +115,12 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         .create_dm_channel(&channel_id, &format!("DM with {}", target_username), Some(&sorted), my_user_id)
         .await
     {
-        warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
-        let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
-        return;
+        // The other side, or the member's AI, may have made it at this moment.
+        if !matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Dm) {
+            warn!("[sio] create-dm: failed to create channel {}: {}", channel_id, e);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to create DM", "channelId": channel_id }));
+            return;
+        }
     }}
 
     let dm_channel = json!({

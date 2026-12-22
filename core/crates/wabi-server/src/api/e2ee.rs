@@ -184,6 +184,41 @@ pub(crate) fn mark_new_room_pending(data_dir: &str, channel_id: &str) -> Result<
     })
 }
 
+/// A new private chat of a member with their own AI, which the server has to
+/// read. The member agreed to that on the Allow page, so theirs is the consent.
+/// A mode the chat already has is kept, also a pending one. True when this
+/// gave it its mode.
+pub(crate) fn mark_new_room_readable(data_dir: &str, channel_id: &str, member: i64) -> Result<bool> {
+    mutate_data(data_dir, |data| {
+        if data.rooms.contains_key(channel_id) || data.new_room_policies.contains_key(channel_id) {
+            return Ok(false);
+        }
+        data.new_room_policies.insert(channel_id.to_string(), NewRoomPolicy {
+            mode: NewRoomMode::ServerReadable,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            chosen_by_user_id: Some(member),
+            consenting_user_ids: BTreeSet::from([member]),
+        });
+        Ok(true)
+    })
+}
+
+/// True when a private chat with this id has been there. Its mode stays after
+/// it is deleted.
+pub(super) fn room_was_known(data_dir: &str, channel_id: &str) -> Result<bool> {
+    let data = read_data(data_dir)?;
+    Ok(data.rooms.contains_key(channel_id) || data.new_room_policies.contains_key(channel_id))
+}
+
+/// Undo a `mark_new_room_readable` that answered true, for a chat that could
+/// not be made.
+pub(super) fn forget_new_room(data_dir: &str, channel_id: &str) -> Result<()> {
+    mutate_data(data_dir, |data| {
+        data.new_room_policies.remove(channel_id);
+        Ok(())
+    })
+}
+
 fn write_unlocked(data_dir: &str, data: &E2eeData) -> anyhow::Result<()> {
     use std::io::Write;
     let path = store_path(data_dir);
@@ -1005,6 +1040,20 @@ mod registry_tests {
         mark_new_room_pending(dir, "dm-test").unwrap();
         assert!(validate_outbound_message(&state, "dm-test", 1, "private-canary").await.is_err());
         assert_eq!(read_data(dir).unwrap().new_room_policies["dm-test"].mode, NewRoomMode::PendingEncryption);
+    }
+
+    #[test]
+    fn the_chat_with_an_ai_never_changes_a_mode_that_is_there() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path().to_str().unwrap();
+        mark_new_room_pending(dir, "dm-pending").unwrap();
+        assert!(!mark_new_room_readable(dir, "dm-pending", 2).unwrap());
+        assert_eq!(read_data(dir).unwrap().new_room_policies["dm-pending"].mode, NewRoomMode::PendingEncryption);
+        assert!(mark_new_room_readable(dir, "dm-new", 2).unwrap());
+        let policy = read_data(dir).unwrap().new_room_policies["dm-new"].clone();
+        assert_eq!((policy.mode, policy.consenting_user_ids), (NewRoomMode::ServerReadable, BTreeSet::from([2])));
+        assert!(!mark_new_room_readable(dir, "dm-new", 3).unwrap());
+        assert_eq!(read_data(dir).unwrap().new_room_policies["dm-new"].consenting_user_ids, BTreeSet::from([2]));
     }
 
     #[test]

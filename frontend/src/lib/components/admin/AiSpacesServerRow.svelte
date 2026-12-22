@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Admin › Channels: what rooms without their own setting are (AI space or human space), whether
+	 * Admin › AI: what rooms without their own setting are (AI space or human space), whether
 	 * admins may mark rooms, and the way out when the settings cannot be read. Only the owner
 	 * changes them; admins read them. A single room is marked in that room's own settings.
 	 */

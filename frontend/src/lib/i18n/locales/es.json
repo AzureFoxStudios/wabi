@@ -3755,6 +3755,7 @@
     "ringtone_volume": "Volumen del tono de llamada"
   },
   "cch": {
+    "ai": "La IA puede usar este canal ({names})",
     "kind_text": "Texto",
     "kind_files": "Archivos del proyecto",
     "kind_welcome": "Bienvenida",
@@ -8704,7 +8705,9 @@
     "payments_desc": "Quién puede crear solicitudes de pago",
     "group_server": "Servidor",
     "group_people": "Personas",
-    "group_safety": "Seguridad"
+    "group_safety": "Seguridad",
+    "ai": "IA",
+    "ai_desc": "Conecta una IA al servidor, pausa los bots y elige dónde pueden entrar"
   },
   "channel_type": {
     "dm": "DM",
@@ -8917,7 +8920,7 @@
     "kind_projects": "Proyectos",
     "unprompted": "Puede publicar aquí sin que lo llamen",
     "not_saved": "Sin guardar",
-    "private_chats": "Chats privados en los que está este bot: {count}. Eso lo deciden las personas de esos chats.",
+    "private_chats": "Chats privados en los que está este bot: {count}. Eso lo deciden las personas de esos chats; una IA conectada al servidor abre uno con cada persona que la conectó.",
     "to_add": "Se añadirán: {rooms}",
     "to_remove": "Se quitarán: {rooms}",
     "password": "Tu contraseña",
@@ -8968,7 +8971,7 @@
     "server_can": "{app} podrá leer y escribir en todas las salas que el propietario del servidor eligió para ella y que tú también puedes abrir. Si el propietario elige otras salas más adelante, eso vale sin volver a preguntarte.",
     "server_rooms": "Ahora mismo son:",
     "server_no_rooms": "Ahora mismo no es ninguna sala. El propietario del servidor aún tiene que elegir salas que tú puedas abrir.",
-    "server_never": "Nunca llega a chats privados, grupos ni espacios humanos.",
+    "server_never": "Nunca llega a tus otros chats privados, grupos ni espacios humanos. Tú y ella tenéis un chat privado: ahí puede escribirte primero. El servidor, su propietario y la aplicación de IA pueden leer ese chat. Elimínalo para que deje de escribirte.",
     "server_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí va a la aplicación de IA."
   },
   "bots_paused": {
@@ -9009,25 +9012,31 @@
     "unsure": "El servidor no respondió, así que puede que se haya guardado o no. Mira el estado de arriba antes de volver a intentarlo."
   },
   "server_ai": {
-    "title": "Conectar una IA a todo el servidor",
+    "title": "Conectar una IA a este servidor",
     "owner_only": "Solo el propietario del servidor puede conectar una IA a todo el servidor.",
     "loading": "Cargando…",
     "load_failed": "No se pudo cargar.",
-    "what": "Una sola invitación para todas las salas que marques aquí. {app} puede pasar de una sala a otra, leer todo lo que hay en ellas y escribir tarjetas, páginas de wiki e hilos del foro. En el chat solo responde cuando alguien la llama.",
-    "limits": "Cada persona que la conecta le da solo las salas que ella misma puede abrir. Nunca llega a chats privados, grupos ni espacios humanos. Las salas nuevas nunca se añaden solas.",
+    "what": "{app} entra en el servidor con una sola invitación. Puede leer las salas que le des y escribir allí tarjetas, páginas de wiki e hilos del foro. En el chat solo responde cuando alguien la llama.",
+    "limits": "Cada persona que la conecta le da solo las salas que ella misma puede abrir. Puede escribir en privado a esa persona y a nadie más. Nunca llega a otros chats privados, grupos ni espacios humanos. Al crear un canal nuevo eliges ahí si la IA puede usarlo.",
     "rooms_label": "Salas que {app} puede usar",
-    "none_ticked": "No hay ninguna sala marcada. Puedes crear la invitación ahora y elegir salas después; hasta entonces la IA no puede hacer nada.",
+    "none_ticked": "No hay ninguna sala marcada. Puedes crear la invitación ahora y elegir salas después; hasta entonces la IA solo puede escribir a la persona que la conecte.",
     "invite_codex": "Conecta Codex a nuestro servidor de Wabi. Ejecuta esto en una terminal:",
     "invite_claude": "Conecta Claude a nuestro servidor de Wabi. En los ajustes de Claude, añade un conector personalizado con esta dirección:",
     "invite_chatgpt": "Conecta ChatGPT a nuestro servidor de Wabi. En los ajustes de ChatGPT, añade un conector personalizado con esta dirección:",
     "invite_other": "Conecta tu aplicación de IA a nuestro servidor de Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:",
     "called": "En el chat, la gente la llama con @{name}. Todas las personas que la conectan hablan con ese mismo nombre, y la IA de cualquiera de ellas puede responder a una llamada.",
     "rooms_now": "Salas que marcaste: {rooms}",
-    "no_rooms": "Todavía no puede usar ninguna sala, así que no puede hacer nada.",
+    "no_rooms": "Todavía no puede usar ninguna sala. Solo puede escribir a la persona que la conectó.",
     "rooms_unread": "No se pudieron cargar sus salas.",
     "change_rooms": "Elegir sus salas",
     "not_added": "La invitación está lista, pero estas salas no se añadieron:",
-    "rooms_not_sent": "La invitación está lista, pero sus salas no se guardaron. Elígelas abajo."
+    "rooms_not_sent": "La invitación está lista, pero sus salas no se guardaron. Elígelas abajo.",
+    "human_left_out": "Los espacios humanos quedaron fuera. Ninguna IA puede entrar en ellos.",
+    "all_rooms": "Las {count} salas, también las del personal, salvo los espacios humanos",
+    "some_rooms": "{count} de {all} salas",
+    "change": "Cambiar",
+    "tick_all": "Todas las salas",
+    "tick_none": "Ninguna"
   },
   "guest_closing": {
     "title": "Este servidor deja de admitir invitados. Tu sesión se cerrará a las {time}.",

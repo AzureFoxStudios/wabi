@@ -384,7 +384,7 @@ You decide this on the Wabi server, not in the connector. The server owner lets 
 bot into each room, one by one.
 
 On the branch `claude/bold-pasteur-gfch5s` (not in `main` yet) the app has a screen for
-this: Server Center > Channels > "Rooms a bot may use". It has three limits:
+this: Server Center > AI > "Rooms a bot may use". It has three limits:
 
 - A bot made a moment ago shows only after the page is loaded again.
 - A disabled bot looks the same as an active one.
