@@ -42,6 +42,11 @@ DEFAULT_TIMEOUT_SECONDS = 20.0
 DEFAULT_MEDIA_TOKEN_TTL_SECONDS = 600
 MAX_MEDIA_TOKEN_TTL_SECONDS = 3600
 MAX_PERMISSION_RESPONSE_BYTES = 1024 * 1024
+# LiveKit's list of the people in one room, with every track they publish. About 218
+# people with a microphone, a camera and a screen fill one MiB. No limit is enough
+# for somebody who wants it to be too large: LiveKit v1.13.6 takes a track name of
+# any length inside a two-MiB message (pkg/rtc/participant.go, pkg/config/config.go).
+MAX_LIST_RESPONSE_BYTES = 8 * 1024 * 1024
 LIVEKIT_TIMEOUT_SECONDS = 10.0
 MAX_REMOVAL_ROOMS = 64
 MAX_REMOVAL_TAGS = 8
@@ -99,6 +104,10 @@ class NoCredentialRedirects(HTTPRedirectHandler):
 
 class ControllerError(RuntimeError):
     pass
+
+
+class AnswerTooLargeError(ControllerError):
+    """LiveKit answered, but with more than the node reads."""
 
 
 class RoomOwnershipError(ControllerError):
@@ -441,10 +450,11 @@ class MediaProfile:
         request = Request(url, data=json.dumps(body, separators=(",", ":")).encode(),
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             method="POST")
+        limit = MAX_LIST_RESPONSE_BYTES if method == "ListParticipants" else MAX_PERMISSION_RESPONSE_BYTES
         opener = build_opener(ProxyHandler({}), NoCredentialRedirects())
         try:
             with opener.open(request, timeout=LIVEKIT_TIMEOUT_SECONDS) as response:
-                raw = response.read(MAX_PERMISSION_RESPONSE_BYTES + 1)
+                raw = response.read(limit + 1)
         except HTTPError as exc:
             with exc:
                 gone = exc.code == 404 and _says_not_found(exc)
@@ -454,8 +464,8 @@ class MediaProfile:
         except (URLError, OSError, HTTPException) as exc:
             # HTTPException: a broken status line or a cut-off body.
             raise ControllerError(f"LiveKit {method} failed") from exc
-        if len(raw) > MAX_PERMISSION_RESPONSE_BYTES:
-            raise ControllerError(f"LiveKit {method} response too large")
+        if len(raw) > limit:
+            raise AnswerTooLargeError(f"LiveKit {method} response too large")
         if not raw.strip():
             # An empty 200 is a successful empty message (RemoveParticipant).
             return {}
@@ -1165,7 +1175,17 @@ class AuthoritySession:
         for name in rooms:
             if live is None or name in live:
                 counts["roomsChecked"] += 1
-                for person in self._participants(name):
+                try:
+                    people = self._participants(name)
+                except AnswerTooLargeError as exc:
+                    # One person in the room can cause this. It must not save the
+                    # devices the job names, but nobody else can be found.
+                    for key in targets:
+                        if isinstance(key, str):
+                            self._remove_if_due(name, {"identity": key}, counts, (kind, targets), listed=False)
+                    raise ControllerError(f"{exc}; only devices named in the job could be removed "
+                                          "from that room") from exc
+                for person in people:
                     self._remove_if_due(name, person, counts, (kind, targets))
         # How many people the pass could not place; never who.
         for key, why in (("skippedNoJoinTime", "with no readable join time"),
@@ -1174,12 +1194,16 @@ class AuthoritySession:
                 log(f"{self.label}: removal pass skipped {counts[key]} participants {why}")
 
     def _remove_if_due(self, room: str, person: Any, counts: Counter[str],
-                       job: tuple[str, dict[WatchKey, Target]] | None = None) -> None:
-        """Remove one listed participant if this job, or else a watch, says so."""
+                       job: tuple[str, dict[WatchKey, Target]] | None = None,
+                       listed: bool = True) -> None:
+        """Remove one participant if this job, or else a watch, says so.
+
+        listed is False for a name tried without knowing whether it is there.
+        """
         identity = person.get("identity") if isinstance(person, dict) else None
         if not isinstance(identity, str) or not identity:
             return
-        kind, target, skipped = self._verdict(room, identity, _joined_at_ms(person), job)
+        kind, target, skipped = self._verdict(room, identity, _joined_at_ms(person), job, listed)
         if target is None:
             if skipped:
                 counts[skipped] += 1
@@ -1188,10 +1212,14 @@ class AuthoritySession:
         # need a join time it does not need now. Before the call, so that this
         # also holds when the call fails.
         self._watch_targets(kind, [room], {identity: target})
-        counts["notPresent" if self._remove_one(room, identity) is None else "removed"] += 1
+        gone = self._remove_one(room, identity) is None
+        counts["notPresent" if gone else "removed"] += 1
+        if not listed and not gone:
+            # Only now it is known that the device was there: keep its watch going.
+            self._verdict(room, identity, None, None)
 
     def _verdict(self, room: str, identity: str, joined_ms: int | None,
-                 job: tuple[str, dict[WatchKey, Target]] | None,
+                 job: tuple[str, dict[WatchKey, Target]] | None, listed: bool = True,
                  ) -> tuple[str, Target | None, str]:
         """Whether to remove somebody: (kind, target, "") or ("", None, why not).
 
@@ -1212,7 +1240,9 @@ class AuthoritySession:
 
         A device the watch pass finds back without Wabi keeps a sign-out or a ban
         going for RETURN_WATCH_SECONDS more. One that Wabi let in does not, or a ban
-        that was lifted while its release got lost would never end.
+        that was lifted while its release got lost would never end. Neither does a
+        name that is only tried (listed is False), or a ban of somebody who never
+        comes would not end while the room cannot be listed.
         """
         skipped, tag = "", _sign_in_tag(identity)
         with self._room_lock:
@@ -1246,7 +1276,7 @@ class AuthoritySession:
                                 continue
                             if joined_ms > target.cutoff_ms:
                                 continue
-                    if job is None and kind != "kick" and admitted <= target.cutoff_ms:
+                    if job is None and listed and kind != "kick" and admitted <= target.cutoff_ms:
                         target = target._replace(until=max(target.until, now + RETURN_WATCH_SECONDS))
                         targets[key] = target
                     return kind, target, ""
@@ -1603,16 +1633,26 @@ class AuthoritySession:
         for room in rooms:
             if live is not None and room not in live:
                 continue
+            listed = True
             try:
                 participants = self._participants(room)
+            except AnswerTooLargeError as exc:
+                log(f"{self.label}: watch could not list a room ({exc}); trying the names it holds")
+                listed = False
+                with self._room_lock:
+                    participants = [{"identity": name} for name in dict.fromkeys(
+                        key for watch in self._watches.values() for key in watch.get(room, {})
+                        if isinstance(key, str))]
             except ControllerError as exc:
                 log(f"{self.label}: watch could not list a room ({exc})")
                 continue
             for person in participants:
                 try:
-                    self._remove_if_due(room, person, Counter())
+                    self._remove_if_due(room, person, Counter(), listed=listed)
                 except ControllerError:
                     log(f"{self.label}: watch could not remove a participant; will retry")
+                    if not listed:
+                        break  # a room can hold 1024 names a kind, at ten seconds each
 
     def _watch_forever(self) -> None:
         while not self.stop.wait(WATCH_PERIOD_SECONDS):

@@ -2890,18 +2890,122 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             profile.livekit_room_service("ListRooms", {}, None)
         self.assertEqual(opener.open.call_args.kwargs, {"timeout": 10.0})
 
-    def test_an_answer_over_one_mebibyte_is_refused(self):
-        body = b'{"participants":[]'
-        for size, accepted in ((1024 * 1024, True), (1024 * 1024 + 1, False)):
-            answer = (200, body + b" " * (size - len(body) - 1) + b"}")
-            for kind in ("sign-out", "kick", "ban"):
-                with self.subTest(job=kind, size=size), permission_server(
-                        rooms=[self.A], answers={"ListParticipants": answer}) as (endpoint, _attempts):
-                    if accepted:
-                        self.assertEqual(self.run_job(self.session(endpoint), kind)["roomsChecked"], 1)
-                    else:
-                        with self.assertRaisesRegex(media_node.ControllerError, "too large"):
-                            self.run_job(self.session(endpoint), kind)
+    def test_an_answer_over_the_limit_is_refused(self):
+        """Eight MiB for the list of people, which every published track makes
+        longer, and one MiB for every other answer."""
+        mebibyte = 1024 * 1024
+        for method, limit in (("ListParticipants", 8 * mebibyte), ("RemoveParticipant", mebibyte)):
+            body = b'{"participants":[]'
+            people = {self.A: self.joined(self.DEVICE, at=990)}
+            for size, accepted in ((limit, True), (limit + 1, False)):
+                answer = (200, body + b" " * (size - len(body) - 1) + b"}")
+                for kind in ("sign-out", "kick", "ban"):
+                    with self.subTest(job=kind, method=method, size=size), permission_server(
+                            rooms=[self.A], participants=people, answers={method: answer}) as (endpoint, _attempts):
+                        if accepted:
+                            self.assertEqual(self.run_job(self.session(endpoint), kind)["roomsChecked"], 1)
+                        else:
+                            with self.assertRaisesRegex(media_node.ControllerError, "too large"):
+                                self.run_job(self.session(endpoint), kind)
+
+    def loud(self, characters):
+        """Somebody else in room A who published a track with a very long name.
+        LiveKit sends each of these characters as six."""
+        return dict(self.joined("user:7:device:q", at=990)[0], tracks=[{"sid": "TR_x", "name": "\x01" * characters}])
+
+    def test_a_long_track_name_of_somebody_else_saves_nobody(self):
+        cutoff = 1_000_600
+        for kind in ("sign-out", "kick", "ban"):
+            for named in ([], [self.DEVICE]):
+                people = {self.A: [self.loud(180_000), *self.joined(self.DEVICE, at=cutoff - 100)]}
+                with self.subTest(job=kind, named=named), self.clock(1_000_000) as now, \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = cutoff + 1
+                    self.assertEqual(self.run_job(session, kind, identities=named,
+                                                  **self.cut(kind, cutoff))["removed"], 1)
+                    now.at = cutoff + 31
+                    session.watch_pass()
+                    self.assertEqual(self.removed(attempts), [self.DEVICE] * 2)
+
+    def test_a_list_that_is_too_large_does_not_save_a_device_the_job_names(self):
+        """No limit is large enough for somebody who wants to break it. Nobody else
+        can be found then, so the job fails and the watch goes on with the names.
+        A name Wabi let back in, or whose ban it lifted, is left alone."""
+        cutoff = 1_000_600
+        too_long, other = [True], "user:42:device:b"
+        for kind in ("sign-out", "kick", "ban"):
+            people = {self.A: self.joined(self.DEVICE, "user:42:device:unnamed", at=cutoff - 100)}
+            answers = {"ListParticipants": lambda _body: (200, b" " * 70_000) if too_long else None}
+            with self.subTest(job=kind), mock.patch.object(
+                    media_node, "MAX_LIST_RESPONSE_BYTES", 65536, create=True), \
+                    mock.patch.object(media_node, "MAX_PERMISSION_RESPONSE_BYTES", 65536), \
+                    self.clock(1_000_000) as now, permission_server(
+                        rooms=[self.A], participants=people, answers=answers) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                with self.assertRaisesRegex(media_node.ControllerError, "too large") as refused:
+                    self.run_job(session, kind, identities=[self.DEVICE, other], **self.cut(kind, cutoff))
+                self.assertEqual(self.removed(attempts), [self.DEVICE, other])
+                self.assertIn("only devices named in the job", str(refused.exception))
+                now.at = cutoff + 5
+                if kind == "ban":
+                    session.remove_room_participants(self.job(mode="release", cutoffAtMs=now.at * 1000))
+                else:
+                    session.mint_token(self.token(self.DEVICE, now.at * 1000))
+                left = [] if kind == "ban" else [other]
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31), left)
+                too_long.clear()
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 61, self.DEVICE, other), left)
+                too_long.append(True)
+
+    def test_a_name_that_is_only_tried_does_not_keep_the_watch_going(self):
+        """While the room cannot be listed the node tries each name it holds. Only
+        a device that really was there is a return."""
+        cutoff = 1_000_600
+        absent = self.NOT_FOUND
+        for kind in ("sign-out", "ban", "kick"):
+            there = [False]
+            answers = {"ListParticipants": (200, b" " * 70_000),
+                       "RemoveParticipant": lambda _body: None if there[0] else absent}
+            with self.subTest(job=kind), mock.patch.object(
+                    media_node, "MAX_LIST_RESPONSE_BYTES", 65536, create=True), \
+                    self.clock(1_000_000) as now, permission_server(
+                        rooms=[self.A], answers=answers) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                with suppress(media_node.ControllerError):
+                    self.run_job(session, kind, identities=[self.DEVICE], **self.cut(kind, cutoff))
+                for later, back in ((600, False), (3300, True), (3900, False), (4000, True), (4700, False), (4730, False)):
+                    there[0] = back
+                    del attempts[:]
+                    now.at = cutoff + later
+                    session.watch_pass()
+                    # The hour ends at 3601; a return at 3300 or 4000 adds twelve minutes.
+                    watched = later < (3601 if kind == "kick" else 4720)
+                    self.assertEqual(self.removed(attempts), [self.DEVICE] if watched else [], later)
+
+    def test_names_are_not_tried_one_by_one_when_livekit_is_silent(self):
+        """Each call waits up to ten seconds and a room can hold 1024 names a kind."""
+        cutoff = 1_000_600
+        names = [f"user:42:device:{number}" for number in range(20)]
+        silent = (None, b"nonsense")
+        for kind in ("sign-out", "kick", "ban"):
+            for name, answers, calls in (
+                    ("no list", {"ListParticipants": silent}, 0),
+                    ("no removal", {"ListParticipants": (200, b" " * 70_000), "RemoveParticipant": silent}, 1)):
+                with self.subTest(job=kind, silent=name), mock.patch.object(
+                        media_node, "MAX_LIST_RESPONSE_BYTES", 65536, create=True), \
+                        self.clock(1_000_000) as now, permission_server(
+                            rooms=[self.A], answers=answers) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = cutoff + 1
+                    with self.assertRaises(media_node.ControllerError):
+                        self.run_job(session, kind, identities=names, **self.cut(kind, cutoff))
+                    self.assertEqual(len(self.removed(attempts)), calls)
+                    del attempts[:]
+                    session.watch_pass()
+                    self.assertEqual(len(self.removed(attempts)), calls)
 
     def test_a_token_that_was_not_signed_lets_nobody_back_in(self):
         """The admission is recorded only after the token was signed."""
