@@ -158,57 +158,92 @@ new `launch.sh` once with coturn (no `--no-turn-profile`, and `CALLS` not `off`
 or `external_turn`) adds `TURN_HMAC_KEY`; after that you can delete the old
 `TURN_SHARED_SECRET` line.
 
-What `setup-forWindows.ps1` does on later runs: it keeps every line of `.env`
-it does not own, exactly as written and in place (comments, your own keys,
-`WABIDB_ROOT_KEY`, `WABI_JWT_KEY`). It changes only the values that follow
-this run's answers (`FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
-`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`
-and its own relay lines), adds any other default key that is missing, and never
-resets one you changed. It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It
-makes a new one, and says so, only when the key is missing, a public example
-value or placeholder, or one the server or the bundled relay refuses; a new
-`JWT_SECRET` means everyone signs in again, and none is written when
-`WABI_JWT_KEY` is set or the server has its own key in
-`data/wabi-server/jwt_secret`. While you have the relay on with a switch or
-address you set yourself, it only warns about a `TURN_HMAC_KEY` that the bundled
-relay refuses or that looks like a placeholder, because a relay on another
-machine may use it. A key name on more than one line is never changed. Nor is
-one written without `=` (`NAME: value`, or only the name): the script names it
-and adds no line over it. A sign-in key line it cannot be sure Compose reads the
-same way (a `$`, a backslash inside quotes, an unclosed quote, or no `=`) is
-neither checked nor changed, and the script says so. It stops before writing
-anything when `WABI_JWT_KEY`, or a `JWT_SECRET` on more than one line, is one
-the server refuses, or when the server has data and no sign-in key in `.env` or
-in `data/wabi-server/jwt_secret`, and says how to put a key back. A value that
-follows the answers replaces one you edited by hand, such as a longer
-`ALLOWED_ORIGINS`. Before it changes `.env`, `frontend/.env` or `Caddyfile` it
-saves the old file as `<file>.bak-<UTC time>` and prints which keys changed; the
-copies hold your secrets, so delete them when you no longer need them. It keeps
-any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
-yourself, exactly as written, and lists the kept lines at the end. This has been
-run under PowerShell 7 on Linux only, never on Windows or under Windows
-PowerShell 5.1. It records the values it wrote itself in
-`SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
-with `-DisableTurn` or without a public address turns off only the switch the
-script turned on. Like `launch.sh`, it stops before writing anything when a kept
-relay line would stop the server, and it leaves the relay off when a
-`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It does not switch the
-relay on when `TURN_HMAC_KEY` is on several lines and the last one is empty, a
-public example, a placeholder or one the bundled relay refuses. When it cannot
-be sure how Compose reads `WABI_TURN_ENABLED`, `WABI_TURN_URI`,
-`WABI_TURN_SECRET` or `TURN_HMAC_KEY` (for the reasons named above for a sign-in
-key), or when `TURN_EXTERNAL_IP` has no `=`, it does not stop and changes no
-relay line: a relay that is on stays on, one that is off stays off, and it names
-the line so that you can rewrite it. `-DisableTurn` still switches off the relay
-the script switched on, as long as it can read `WABI_TURN_ENABLED`. With Podman,
-a line that Podman and Docker read differently counts as such a line too, for
-example one with a tab before a `#` comment. Put a key that has a `$` of its own
-in single quotes; otherwise Compose replaces the `$` and what follows, usually
-with nothing. It also keeps the relay off when `-PublicIp` is not written as a
-plain IP address (for example `8.8.8`, a single number, or an IPv6 address with
-a `%` zone). Unlike `launch.sh`, it does not check the shape of a
-`WABI_TURN_URI` you wrote by hand; a malformed one kept with the relay on stops
-the server.
+What `setup-forWindows.ps1` does on later runs. This has been run under
+PowerShell 7 on Linux only, never on Windows or under Windows PowerShell 5.1.
+
+- **Your lines.** It keeps every line of `.env` it does not own, exactly as
+  written and in place: comments, your own keys, `WABIDB_ROOT_KEY`,
+  `WABI_JWT_KEY`, line ends, and text that is not UTF-8. It adds a default key
+  only when it is missing, and never resets one you changed. A `.env` saved as
+  UTF-16, which Compose cannot read, is saved as UTF-8, and the script says so.
+- **Your answers.** `FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
+  `TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE` and `VITE_TURN_SERVER`
+  follow this run's answers. They replace a value you edited by hand, such as a
+  longer `ALLOWED_ORIGINS`; a note behind the value stays. The `Caddyfile`
+  follows them too, and is replaced as a whole.
+- **No answer.** Enter at the question about a domain or the public address, or
+  `-NonInteractive` without `-Domain` or `-PublicIp`, keeps what `.env` has: the
+  site address, the public address, a relay that is on, and your `Caddyfile`. The
+  script says what it kept. To go back to an address without a domain, use
+  `-Domain no`. Without `-PublicIp` it first looks the public address up on the
+  internet. With `-NonInteractive` the address it finds counts as an answer;
+  otherwise it asks whether to use it, and Enter means yes. Enter at the TURN
+  question means yes too.
+- **Where the server answers.** Without a domain the address is
+  `http://localhost:` and the port that `docker-compose.yml` publishes:
+  `WABI_PORT_OUT` in `.env`, or 3001. The `Caddyfile` sends everything to that
+  port, apart from the media gateway's own host name.
+- **Keys.** It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It makes a new
+  one, and says so, only when the key is missing, a public example value or
+  placeholder, or one the server or the bundled relay refuses. A new `JWT_SECRET`
+  means everyone signs in again, and none is written when `WABI_JWT_KEY` is set
+  or the server has its own key in `data/wabi-server/jwt_secret`. While you have
+  the relay on with a switch or address you set yourself, it only warns about a
+  `TURN_HMAC_KEY` that the bundled relay refuses or that looks like a
+  placeholder, because a relay on another machine may use it. It stops before
+  writing anything when `WABI_JWT_KEY`, or a `JWT_SECRET` on more than one line,
+  is one the server refuses, or when the server has data and no sign-in key in
+  `.env` or in `data/wabi-server/jwt_secret`, and says how to put a key back.
+- **Copies.** Before it changes `.env`, `frontend/.env` or `Caddyfile` it saves
+  the old file as `<file>.bak-<UTC time>` and prints which keys changed. The
+  copies hold your secrets, so delete them when you no longer need them. When it
+  cannot write one of the files (read-only, open in another program, or no room
+  on the disk), it puts all of them back as they were and stops. If a file cannot
+  be put back either, it names the copy to use.
+- **The call relay.** It keeps any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
+  `WABI_TURN_SECRET` line you set yourself, exactly as written, and lists the
+  kept lines at the end. It records the values it wrote itself in
+  `SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
+  with `-DisableTurn`, or with an address other devices cannot reach, turns off
+  only the switch the script turned on. It does not switch the relay on when a
+  `WABI_TURN_SECRET` you set is empty or differs from `TURN_HMAC_KEY`, or when
+  `TURN_HMAC_KEY` is on several lines and the last one is empty, a public
+  example, a placeholder or one the bundled relay refuses. It stops before
+  writing anything when a `WABI_TURN_ENABLED` you set is neither `true` nor
+  `false`, or is `true` beside an empty address or an empty key.
+
+What it leaves to you:
+
+- It never changes a key name that is on more than one line, a value that runs
+  over several lines, or a line without `=` (`NAME: value`, or only the name). It
+  names the key and adds no line over it. Write such a value as `NAME=value` on
+  one line if the script should keep it up to date.
+- It cannot be sure how Compose reads a value with a `$`, a backslash inside
+  quotes or a quote that is never closed. A sign-in key like that is neither
+  checked nor changed, and the script says so. When it cannot be sure of
+  `WABI_TURN_ENABLED`, `WABI_TURN_URI`, `WABI_TURN_SECRET` or `TURN_HMAC_KEY`,
+  for these reasons or the ones in the item above, it changes no relay line. The
+  same goes for a `TURN_EXTERNAL_IP` that has no `=` or runs over several lines,
+  and for any one it cannot read in a run without an answer. A relay that is on
+  stays on, one that is off stays off, and it names the line so that you can
+  rewrite it; the server decides when it starts. `-DisableTurn` still switches
+  off the relay the script switched on, as long as it can read
+  `WABI_TURN_ENABLED`. With Podman, a line that Podman and Docker read
+  differently counts as such a line too, for example one with a tab before a `#`
+  comment.
+- Put a key that has a `$` of its own in single quotes. Otherwise Compose
+  replaces the `$` and what follows, usually with nothing.
+- Unlike `launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote
+  by hand; a malformed one kept with the relay on stops the server. It keeps the
+  relay off when `-PublicIp` is not written as a plain IP address (for example
+  `8.8.8`, a single number, or an IPv6 address with a `%` zone).
+- When the script switched the relay on, and you then pointed `WABI_TURN_URI` at
+  a relay on another machine with a `WABI_TURN_SECRET` of its own, a later run
+  switches that relay off and says that the secret differs. To prevent it, delete
+  the `SETUP_WINDOWS_CALL_RELAY_SWITCH` line: the switch then counts as yours.
+- A `WABI_TURN_ENABLED=false` that the script wrote itself is switched on by a
+  later run that keeps the TURN profile at a public address. Deleting the
+  `SETUP_WINDOWS_CALL_RELAY_SWITCH` line prevents that too.
 
 UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
 outside. A Cloudflare tunnel does not carry them.

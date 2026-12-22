@@ -1809,6 +1809,22 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertIn('keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`', doc)
         self.assertIn('stops before writing anything when `WABI_JWT_KEY`', doc)
 
+    def test_windows_rerun_words_match_what_the_script_does(self):
+        # Words only; test_setup_windows_behaviour.py runs the rules.
+        doc = ' '.join(self.doc().split())
+        start = doc.index('What `setup-forWindows.ps1` does on later runs')
+        text = doc[start:doc.index('UDP and TCP port 3478 and UDP ports 49160-49200 must reach', start)]
+        # A run that is given no address no longer switches the relay off.
+        self.assertNotIn('or without a public address turns off', text)
+        for words in ('keeps what `.env` has: the site address, the public address, a relay that is on, and your '
+                      '`Caddyfile`',
+                      '`WABI_PORT_OUT` in `.env`, or 3001',
+                      'a note behind the value stays',
+                      'it puts all of them back as they were and stops',
+                      'a value that runs over several lines',
+                      'does not check the shape of a `WABI_TURN_URI` you wrote by hand'):
+            self.assertIn(words, text)
+
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())
         cgnat = [p for p in paragraphs if p.startswith('An HTTP tunnel can expose Wabi behind CGNAT')]
