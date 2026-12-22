@@ -8954,7 +8954,7 @@
     "counting": "Counting the waiting requests…",
     "waiting_now": "Requests waiting: {queued}. Projects: {projects}.",
     "waiting_unknown": "The waiting requests could not be counted.",
-    "resume_waiting": "Requests waiting: {queued}. Projects: {projects}. They can start once a worker program for their bot is running and connected: one at a time in each Project, oldest first.",
+    "resume_waiting": "Requests waiting: {queued}. Projects: {projects}. They can start once a worker program for their bot is running and connected: one at a time in each Project, oldest first. Each AI call is paid with the provider key set up in that worker program.",
     "resume_nothing_waiting": "No requests are waiting.",
     "resume_blocked": "Held back by a request that still shows as running: {blockedQueued}. Projects: {blockedProjects}. A project member has to resume, cancel or take over that request first.",
     "resume_running": "Requests that still show as running: {running}. A project member has to resume, cancel or take over each one.",

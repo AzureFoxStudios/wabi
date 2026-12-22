@@ -8954,7 +8954,7 @@
     "counting": "Contando las peticiones en espera…",
     "waiting_now": "Peticiones en espera: {queued}. Proyectos: {projects}.",
     "waiting_unknown": "No se pudieron contar las peticiones en espera.",
-    "resume_waiting": "Peticiones en espera: {queued}; proyectos: {projects}. Podrán empezar cuando un programa de trabajo de su bot esté en marcha y conectado: de una en una en cada proyecto, empezando por la más antigua.",
+    "resume_waiting": "Peticiones en espera: {queued}; proyectos: {projects}. Podrán empezar cuando un programa de trabajo de su bot esté en marcha y conectado: de una en una en cada proyecto, empezando por la más antigua. Cada llamada a la IA se paga con la clave del proveedor configurada en ese programa de trabajo.",
     "resume_nothing_waiting": "No hay peticiones en espera.",
     "resume_blocked": "Retenidas por una petición que sigue apareciendo como en curso: {blockedQueued}; proyectos: {blockedProjects}. Antes, un miembro del proyecto tiene que reanudar, cancelar o hacerse cargo de esa petición.",
     "resume_running": "Peticiones que siguen apareciendo como en curso: {running}. Un miembro del proyecto tiene que reanudar, cancelar o hacerse cargo de cada una.",
