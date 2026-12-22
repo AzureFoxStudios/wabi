@@ -109,7 +109,7 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(source).toContain("getAdminPolicy<AuthPolicy>(token, 'auth_policy')");
 		expect(source).toContain("saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next)");
 		expect(source).toContain('policyForJoinMode(policy, value as JoinMode)');
-		expect(source).toContain('checked={guestsAllowed(policy)}');
+		expect(source).toContain('checked={guestsAllowed(pendingClose ?? policy)}');
 		expect(source).toContain("joinMode === 'unsupported'");
 		expect(source).toContain('login.wizard.join_title');
 		expect(source).not.toMatch(/\balert\(|window\.confirm/);

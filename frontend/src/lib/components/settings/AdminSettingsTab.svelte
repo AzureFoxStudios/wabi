@@ -14,6 +14,8 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import GuestProfileImages from './GuestProfileImages.svelte';
+	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
+	import { DEFAULT_DEPARTURE, departureQuery, type GuestDeparture } from './guestDeparture';
 	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
@@ -33,6 +35,9 @@
 	let policyState = $state<'loading' | 'ready' | 'error'>('loading');
 	let policySaving = $state(false);
 	let policyNote = $state<{ text: string; error: boolean } | null>(null);
+	/** A change that would close the server to guests waits here until the admin says what happens to them. */
+	let pendingClose = $state<AuthPolicy | null>(null);
+	let departure = $state<GuestDeparture>(DEFAULT_DEPARTURE);
 
 	const label = (key: string, fallback: string) => {
 		const value = $t(key);
@@ -61,7 +66,14 @@
 		}
 	}
 
-	async function savePolicy(next: AuthPolicy): Promise<void> {
+	function changePolicy(next: AuthPolicy): void {
+		pendingClose = null;
+		departure = DEFAULT_DEPARTURE;
+		if (closesGuestAccess(policy, next)) pendingClose = next;
+		else void savePolicy(next);
+	}
+
+	async function savePolicy(next: AuthPolicy, leaving?: GuestDeparture): Promise<void> {
 		const token = getAuthToken();
 		if (!policy || !token || policySaving) return;
 		const previous = policy;
@@ -69,9 +81,12 @@
 		policySaving = true;
 		policyNote = null;
 		try {
-			const saved = await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
+			const saved = leaving
+				? await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next, undefined, departureQuery(leaving))
+				: await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
 			policy = { ...next, ...(saved ?? {}) };
-			policyNote = { text: $t(closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
+			pendingClose = null;
+			policyNote = { text: $t(leaving?.mode === 'notice' ? 'ast.policy_saved_guests_notice' : closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;
@@ -156,9 +171,9 @@
 								{ value: 'invite', label: $t('ast.invite_only') },
 								{ value: 'closed', label: label('login.wizard.join_closed_label', 'Closed') }
 							]}
-							value={joinMode}
+							value={joinModeOf(pendingClose ?? policy)}
 							disabled={policyState !== 'ready' || policySaving}
-							onchange={(value) => policy && void savePolicy(policyForJoinMode(policy, value as JoinMode))}
+							onchange={(value) => policy && changePolicy(policyForJoinMode(policy, value as JoinMode))}
 						/>
 					</div>
 				</div>
@@ -182,12 +197,21 @@
 						<Switch
 							labelledby="admin-join-guest"
 							describedby="admin-join-guest-hint"
-							checked={guestsAllowed(policy)}
+							checked={guestsAllowed(pendingClose ?? policy)}
 							disabled={!canSwitchGuests}
-							onchange={(on) => policy && void savePolicy({ ...policy, allowGuest: on })}
+							onchange={(on) => policy && changePolicy({ ...policy, allowGuest: on })}
 						/>
 					</div>
 				</div>
+				{#if pendingClose}
+					<div class="admin-join__departure">
+						<GuestDepartureChoice id="admin-join-departure" bind:value={departure} disabled={policySaving} />
+						<div class="admin-join__buttons">
+							<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={policySaving} onclick={() => pendingClose && void savePolicy(pendingClose, departure)}>{$t('ast.departure_confirm')}</button>
+							<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={policySaving} onclick={() => (pendingClose = null)}>{$t('common.cancel')}</button>
+						</div>
+					</div>
+				{/if}
 				<GuestProfileImages role={$currentUser?.highestRole} />
 			</div>
 		{:else if policyState === 'loading'}
@@ -273,6 +297,20 @@
 {/if}
 
 <style>
+	.admin-join__departure {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		justify-content: space-between;
+		gap: 12px 24px;
+		padding: 12px 0 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.admin-join__buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
 	.admin-join__notice {
 		margin-top: 12px;
 	}

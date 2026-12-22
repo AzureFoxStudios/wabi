@@ -2671,7 +2671,9 @@
     "delete_role": "Delete role…",
     "saving": "Saving…",
     "create_role": "Create role",
-    "save_changes": "Save changes"
+    "save_changes": "Save changes",
+    "guest_files": "Guests may add, change and delete files",
+    "guest_files_hint": "Off by default. Guests are temporary visitors without an account. When this is on, the default access above decides what they can do."
   },
   "lore_history": {
     "no_history": "No recorded file history was returned for this path.",
@@ -7201,8 +7203,8 @@
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
     "policy_saved_guests_out": "Saved. Guests who were inside have been signed out, and no new guests can join.",
-    "guest_off_hint": "Turning this off signs out guests who are inside.",
-    "raid_desc": "During a raid, new accounts need an invitation and guests cannot join. Guests who are inside are signed out. Members stay signed in. This ends by itself and does not keep extra message content.",
+    "guest_off_hint": "Turning this off signs out guests who are inside, at once or after a notice you choose.",
+    "raid_desc": "During a raid, new accounts need an invitation and guests cannot join. Guests who are inside are signed out, at once or after the notice you choose. Members stay signed in. This ends by itself and does not keep extra message content.",
     "policy_not_saved": "That change wasn't saved. Joining works as it did before.",
     "office_saved": "Saved. It applies to new shares on this server.",
     "office_not_saved": "That change wasn't saved. Sharing works as it did before.",
@@ -7261,7 +7263,14 @@
     "guest_media_not_saved": "That change wasn't saved. Guests look as they did before.",
     "guest_media_invalid": "Use an address that starts with https://, or a path that starts with /uploads/.",
     "guest_media_loading": "Checking guest pictures…",
-    "guest_media_failed": "The guest picture settings didn't load."
+    "guest_media_failed": "The guest picture settings didn't load.",
+    "departure_label": "Guests who are here now",
+    "departure_now": "Sign them out now",
+    "departure_notice": "Give notice first",
+    "departure_minutes": "{minutes} minutes",
+    "departure_minutes_label": "How long before they are signed out",
+    "departure_confirm": "Close to guests",
+    "policy_saved_guests_notice": "Saved. No new guests can join. Guests who are inside have been told when they will be signed out."
   },
   "us": {
     "saved": "✓ Settings saved successfully",
@@ -8937,5 +8946,13 @@
     "stopped": "This can’t continue",
     "failed": "Something went wrong. Start again in your AI app.",
     "framed": "Open this page in its own tab."
+  },
+  "guest_closing": {
+    "title": "This server is closing to guests. You will be signed out at {time}.",
+    "next_open": "Create an account to keep using it. Your guest visit and its name do not carry over.",
+    "next_invite": "New accounts need an invitation from this server.",
+    "next_closed": "This server is not taking new accounts right now.",
+    "register": "Create an account",
+    "dismiss": "Got it"
   }
 }

@@ -172,11 +172,12 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 	}
 }
 
-export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string): Promise<T> {
+/** `query` carries what belongs to this one save and is not stored with the setting (guestDeparture.ts). */
+export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string, query = ''): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 8000);
 	try {
-		const res = await fetch(`${getApiBase()}/api/admin/policies/${encodeURIComponent(key)}`, {
+		const res = await fetch(`${getApiBase()}/api/admin/policies/${encodeURIComponent(key)}${query}`, {
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
