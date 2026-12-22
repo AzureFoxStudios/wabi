@@ -695,3 +695,43 @@ async fn promote_refuses_a_revoked_upload() {
     let (status, body) = promote(&app, &token, payload("/uploads/art.png")).await;
     assert_eq!(status, StatusCode::OK, "a normal attachment still promotes: {body}");
 }
+
+/// The refusal for a chat that cannot hold Lore files names the chat, and a
+/// DM's id holds both account numbers. Someone outside it, the owner too, hears
+/// what they would hear for a message that does not exist.
+#[tokio::test]
+async fn promote_does_not_name_a_private_chat_to_an_outsider() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(server_config(dir.path())).await.unwrap());
+    let mut people = Vec::new();
+    for name in ["owner", "xeno", "yara", "zed"] {
+        people.push(state.wdb.create_user(name, None, "test-registered-hash").await.unwrap());
+    }
+    let [owner, x, y, z] = people[..] else { unreachable!() };
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let body = |id: &str| json!({ "message_id": id, "file_url": "/uploads/art.png" });
+    let dm = format!("dm-user-{x}-user-{y}");
+    state.wdb.create_dm_channel(&dm, "pair", Some(&[format!("user-{x}"), format!("user-{y}")]), x as i64).await.unwrap();
+    let group = state.wdb.create_channel("circle", ChannelKind::GroupDm, x, false).await.unwrap();
+    for uid in [x, y] {
+        state.wdb.add_channel_member(&group, uid, MemberRole::Member).await.unwrap();
+    }
+    for (name, chat) in [("the DM", dm), ("the group", group)] {
+        let message = state.wdb.send_message(&chat, x, "between us", false, &[]).await.unwrap();
+        for (uid, who) in [(z, "zed"), (owner, "owner")] {
+            let token = jwt(&state, uid, who);
+            let (status, found) = promote(&app, &token, body(&message)).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{who} in {name}: {found}");
+            assert!(!found.to_string().contains(&chat) && !found.to_string().contains("dm-"), "{found}");
+            let (missing_status, missing) = promote(&app, &token, body("msg_missing")).await;
+            assert_eq!(missing_status, status);
+            assert_eq!(found.to_string().replace(&message, "msg_missing"), missing.to_string());
+        }
+        let (status, own) = promote(&app, &jwt(&state, x, "xeno"), body(&message)).await;
+        // A member already knows the chat and hears what is wrong, as before.
+        let reason = if name == "the DM" { "not Lore-bindable" } else { "has no attachment" };
+        assert!(own["error"].as_str().unwrap().contains(reason), "{status} {own}");
+    }
+}
