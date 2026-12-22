@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn a_token_raised_to_a_sign_out_the_data_does_not_know_is_from_before_the_restore() {
         let mut store = RevocationStore { epoch: 1_000, ..Default::default() };
-        let refused = |store: &RevocationStore, iat, made| store.from_before_a_restore(7, iat, made + 900, 900);
+        let refused = |store: &RevocationStore, iat: i64, made: i64| store.from_before_a_restore(7, iat, made + 900, 900);
         // An ordinary token, and one raised to the sign-out the store knows.
         assert!(!refused(&store, 1_001, 1_001));
         assert!(!refused(&store, 1_000, 500));
