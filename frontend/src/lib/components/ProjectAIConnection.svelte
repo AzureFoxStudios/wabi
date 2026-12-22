@@ -8,18 +8,17 @@
  import { projectBotHeaders } from '$lib/projectAIConnectionHeaders';
  import { createProjectAIConnection } from '$lib/projectAIConnectionSetup';
  import { ensureFreshAccessToken } from '$lib/api/authRefresh';
- import { openBotRooms, rememberBotMade } from '$lib/botRoomsNavigation';
  let { channelId, onConnected = () => {} }: { channelId: string; onConnected?: () => void } = $props();
  type Connection = { version: number; serverUrl: string; channelId: string; botUserId: number; botToken: string; runtime: { harness: 'codex'; mode: 'existing_harness'; name: string; computer: string; workspace: string } };
  let expanded = $state(false), busy = $state(false), consent = $state(false), name = $state('codex-project');
- let connection: Connection | null = $state(null), error = $state(''), checked = $state(false), downloaded = $state(false);
+ let connection: Connection | null = $state(null), error = $state(''), checked = $state(false);
  let computer = $state(''), workspace = $state('');
  // The owner's password, spent on one step-up just before create (question 11) and never kept.
  let password = $state('');
  let epoch = 0;
  let setupProject = '', setupToken: string | null = null;
  const setupCommand = 'codex mcp add wabi-project -- wabi-project-helper mcp --connection /path/to/wabi-project-connection.json';
- function retire() { epoch++; connection = null; setupToken = null; consent = false; password = ''; checked = false; downloaded = false; busy = false; error = ''; }
+ function retire() { epoch++; connection = null; setupToken = null; consent = false; password = ''; checked = false; busy = false; error = ''; }
  $effect(() => { if (channelId !== setupProject) { setupProject = channelId; retire(); } });
  onMount(() => onAuthSessionCleared(retire));
  function currentConnection() {
@@ -45,7 +44,7 @@
    connection = { version: 1, serverUrl: origin, channelId: project, botUserId: created.botUserId, botToken: created.botToken,
     runtime: { harness: 'codex', mode: 'existing_harness', name: username, computer: computer.trim(), workspace: workspace.trim() } };
    setupToken = created.token;
-   checked = false; downloaded = false; rememberBotMade(origin, { id: created.botUserId, name: username }); onConnected();
+   checked = false; onConnected();
   } catch (cause) {
    if (ticket === epoch && origin === getServerUrl() && project === channelId) error = cause instanceof Error ? cause.message : $_('pai.err_setup');
   } finally { if (ticket === epoch) busy = false; }
@@ -53,7 +52,7 @@
  function download() {
   const captured = currentConnection(); if (!captured) return;
   const url = URL.createObjectURL(new Blob([JSON.stringify(captured, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = 'wabi-project-connection.json'; link.click(); downloaded = true;
+  const link = document.createElement('a'); link.href = url; link.download = 'wabi-project-connection.json'; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
  }
  async function testAccess() {
@@ -101,7 +100,6 @@
    </ol>
    <div class="connection-actions"><button type="button" disabled={busy} onclick={() => void testAccess()}>{$_('pai.check_access')}</button><button type="button" disabled={busy} onclick={() => void disconnect()}>{$_('pai.revoke')}</button></div>
    <p class="connection-note">{$_('pai.access_note')}</p>
-   <p>{$_('pai.more_rooms')} <button type="button" disabled={busy || !downloaded} onclick={() => { const captured = currentConnection(); if (captured) void openBotRooms(captured.botUserId); }}>{$_('pai.choose_rooms')}</button></p>
   {:else if $currentUser?.highestRole === 'owner'}
    <label>{$_('pai.conn_name')}<input bind:value={name} maxlength="80" placeholder="codex-my-project" /></label>
    <details><summary>{$_('pai.computer_opt')}</summary><label>{$_('project_assistant.computer')}<input bind:value={computer} maxlength="120" placeholder="My laptop" /></label><label>{$_('pai.local_ws')}<input bind:value={workspace} maxlength="500" placeholder="/home/operator/wabi" /></label></details>

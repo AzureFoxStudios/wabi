@@ -1,10 +1,9 @@
 /**
- * Headers for the owner's /api/bot/* calls (the Project AI connection and Bot rooms). Creating
- * a bot and letting it into a room need the owner's password step-up (question 11), so only
- * those carry X-Stepup-Token; disable (revoke and clean-up) never does, and a removal from a
- * room passes none.
+ * Headers for the Project AI connection's /api/bot/* calls. Creating the bot and granting it
+ * the Project need the owner's password step-up (question 11), so only those two carry
+ * X-Stepup-Token; disable (revoke and clean-up) never does.
  */
-const STEPPED_UP_PATHS = new Set(['create', 'project-access', 'channel-access']);
+const STEPPED_UP_PATHS = new Set(['create', 'project-access']);
 
 export function projectBotHeaders(path: string, accountToken: string | null, stepupToken?: string): Record<string, string> {
 	const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${accountToken}` };

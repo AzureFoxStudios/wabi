@@ -10,12 +10,13 @@
  * - Nothing is sent once the server, the account or the bot chosen in the panel has changed.
  * - DMs and groups never appear: the people in them decide who joins.
  */
-import { getChannelTypeLabelKey } from './channelTypes';
-import { looksLikePrivateConversationId } from './dm/dmE2eeState';
-import { projectBotHeaders } from './projectAIConnectionHeaders';
-import { OwnerProofError, proveOwner, type ProjectAISetupDeps } from './projectAIConnectionSetup';
 
-export type BotRoomDeps = ProjectAISetupDeps & {
+export type BotRoomDeps = {
+	/** Renews the sign-in token when it is about to expire; false when it could not. */
+	refresh: (origin: string) => Promise<boolean>;
+	token: (origin: string) => string | null;
+	stepup: (origin: string, accessToken: string, password: string) => Promise<string>;
+	fetch: (url: string, init: RequestInit) => Promise<Response>;
 	wait: (ms: number) => Promise<void>;
 	now: () => number;
 };
@@ -97,7 +98,8 @@ async function request(scope: Scope, deps: BotRoomDeps, change: { channelId: str
 		const token = deps.token(origin);
 		if (!isCurrent()) return { status: 'stopped' };
 		if (!token) return { status: 'failed', reason: 'signIn' };
-		const headers = projectBotHeaders('channel-access', token, change?.allow ? stepupToken : undefined);
+		const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+		if (change?.allow && stepupToken) headers['X-Stepup-Token'] = stepupToken;
 		let response: Response;
 		try {
 			response = change
@@ -137,12 +139,17 @@ export async function saveBotRooms(
 	let stepupToken: string | undefined;
 	if (input.add.length) {
 		// The password comes before everything, removals too: a wrong one must change nothing.
+		// Renew the sign-in token first: only a 401 to a fresh one can mean the password.
+		const refreshed = await deps.refresh(origin).catch(() => false);
+		const token = deps.token(origin);
+		if (!isCurrent()) return { kind: 'stopped' };
+		if (!token) return { kind: 'notSent', reason: 'signIn' };
 		try {
-			stepupToken = (await proveOwner({ origin, password: input.password, isCurrent }, deps)).stepupToken;
+			stepupToken = await deps.stepup(origin, token, input.password);
 		} catch (cause) {
-			if (!isCurrent() || (cause instanceof OwnerProofError && cause.reason === 'changed')) return { kind: 'stopped' };
-			if (cause instanceof OwnerProofError) return { kind: 'notSent', reason: cause.reason === 'password' ? 'password' : 'signIn' };
+			if (!isCurrent()) return { kind: 'stopped' };
 			const status = (cause as { status?: unknown })?.status;
+			if (status === 401) return { kind: 'notSent', reason: refreshed ? 'password' : 'signIn' };
 			return { kind: 'notSent', reason: status === 429 ? 'busy' : typeof status === 'number' ? 'refused' : 'network' };
 		}
 	} else if (isCurrent() && !deps.token(origin)) {
@@ -181,80 +188,12 @@ export async function saveBotRooms(
 	return { kind: 'done', access: saved.access, failed };
 }
 
-export type BotRoom = SavedBotRoom & { granted: boolean };
-type ChannelSource = { id: string; name: string; type?: string | null };
-
-const PRIVATE_KINDS = new Set(['dm', 'group']);
-// Folders hold no content and a reception desk is the welcome board; the other channel panels
-// leave both out too. One the bot already has is still listed, so it can be taken away.
-const NOT_OFFERED = new Set(['category', 'reception']);
-
-function isPrivate(id: string, type: string): boolean {
-	return PRIVATE_KINDS.has(type) || looksLikePrivateConversationId(id);
-}
-
-/** The rooms to show: every ordinary room the app has loaded, and every room the bot has. */
-export function botRoomList(channels: readonly ChannelSource[], access: BotRoomAccess): BotRoom[] {
-	const rooms = new Map<string, BotRoom>();
-	for (const channel of channels) {
-		const type = channel.type || 'text';
-		const saved = access.rooms.get(channel.id);
-		if (isPrivate(channel.id, type) || (!saved && NOT_OFFERED.has(type))) continue;
-		rooms.set(channel.id, { id: channel.id, name: channel.name, type, granted: Boolean(saved), unprompted: saved?.unprompted ?? false });
-	}
-	for (const saved of access.rooms.values()) {
-		if (!rooms.has(saved.id) && !isPrivate(saved.id, saved.type)) rooms.set(saved.id, { ...saved, granted: true });
-	}
-	return [...rooms.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-}
-
-export type BotRoomGroup = { labelKey: string; rooms: BotRoom[] };
-
-const PROJECTS = 'bot_rooms.kind_projects';
-/** Planning and Lore channels are both Projects: cards and a wiki. */
-const kindKey = (room: SavedBotRoom) => (room.type === 'planning' || room.type === 'lore' ? PROJECTS : getChannelTypeLabelKey(room.type));
-
-/** A room's name outside its group; a text and a voice room may share one, and then the kind is added. */
-export function botRoomLabel(room: SavedBotRoom, rooms: readonly SavedBotRoom[], say: (key: string) => string): string {
-	const shared = rooms.some((other) => other.id !== room.id && other.name === room.name);
-	return shared ? `#${room.name} (${say(kindKey(room))})` : `#${room.name}`;
-}
-const GROUP_ORDER = [PROJECTS, 'channel_type.text', 'channel_type.forum', 'channel_type.wiki', 'channel_type.gallery', 'channel_type.voice', 'channel_type.stage'];
-
-export function botRoomGroups(rooms: readonly BotRoom[], search: string): BotRoomGroup[] {
-	const wanted = search.trim().replace(/^#/, '').toLowerCase();
-	const groups = new Map<string, BotRoom[]>();
-	for (const room of rooms) {
-		if (wanted && !room.name.toLowerCase().includes(wanted)) continue;
-		const labelKey = kindKey(room);
-		groups.set(labelKey, [...(groups.get(labelKey) ?? []), room]);
-	}
-	const place = (key: string) => { const at = GROUP_ORDER.indexOf(key); return at < 0 ? GROUP_ORDER.length : at; };
-	return [...groups].map(([labelKey, list]) => ({ labelKey, rooms: list })).sort((a, b) => place(a.labelKey) - place(b.labelKey));
-}
-
-/** Unsaved choices by room id; a room that is as saved has no entry. */
-export type BotRoomChoices = Record<string, boolean>;
-
-export function chooseRoom(choices: BotRoomChoices, room: BotRoom, allow: boolean): BotRoomChoices {
-	const { [room.id]: _previous, ...rest } = choices;
-	return allow === room.granted ? rest : { ...rest, [room.id]: allow };
-}
-
-export function plannedChanges(rooms: readonly BotRoom[], choices: BotRoomChoices): { add: BotRoom[]; remove: BotRoom[] } {
-	return {
-		add: rooms.filter((room) => !room.granted && choices[room.id] === true),
-		remove: rooms.filter((room) => room.granted && choices[room.id] === false)
-	};
-}
-
 export type BotAccount = { id: number; name: string };
 type RosterEntry = { username: string; dbUserId?: number | null; isBot?: boolean };
 
-/** Bot accounts from the member lists, plus bots made since those lists were loaded. */
-export function botAccounts(rosters: readonly (readonly RosterEntry[])[], made: readonly BotAccount[]): BotAccount[] {
+/** Bot accounts from the member lists. */
+export function botAccounts(rosters: readonly (readonly RosterEntry[])[]): BotAccount[] {
 	const bots = new Map<number, BotAccount>();
 	for (const user of rosters.flat()) if (user.isBot === true && user.dbUserId) bots.set(user.dbUserId, { id: user.dbUserId, name: user.username });
-	for (const bot of made) if (!bots.has(bot.id)) bots.set(bot.id, { id: bot.id, name: bot.name });
 	return [...bots.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }
