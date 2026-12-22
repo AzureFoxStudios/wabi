@@ -1343,6 +1343,10 @@ async fn save_policy(
         Ok(Json(input)) => input,
         Err(rejection) => return rejection.into_response(),
     };
+    // Again after the body: the ownership may have moved while it arrived.
+    if owner_only && !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting");
+    }
     if key == "staff_peer_actions" {
         let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {
             Ok(input) => input.admins_on_admins,
@@ -1608,6 +1612,21 @@ async fn bot_can_work_in(state: &AppState, bot: u64, channel: &str) -> bool {
         && crate::channel_access::require_access(state, bot as i64, channel).await.is_ok()
 }
 
+/// What `claim` asks besides the bot: the member who asked still takes part,
+/// and a computer chosen for the request is still registered and in use.
+async fn request_can_be_claimed(state: &AppState, run: &wabidb::projections::project_runs::ProjectRun, computers_on: bool) -> bool {
+    if crate::channel_access::require_participation(state, run.created_by_user_id as i64, &run.channel_id).await.is_err() {
+        return false;
+    }
+    match &run.target_worker_id {
+        None => true,
+        Some(id) => computers_on && matches!(
+            state.wdb.project_worker(&run.channel_id, id),
+            Ok(Some(worker)) if worker.enabled && worker.bot_user_id == run.bot_user_id
+        ),
+    }
+}
+
 /// GET /api/admin/bots-paused/waiting: how much Project Assistant work waits
 /// for the bots. Owner only, and totals only: never a prompt, a person, a bot
 /// or a Project. Runs of deleted Projects are left out.
@@ -1653,6 +1672,7 @@ async fn bots_paused_waiting(
     let busy: std::collections::HashSet<&str> = open.iter()
         .filter(|run| run.status == "running").map(|run| run.channel_id.as_str()).collect();
     let (mut queued, mut blocked, mut cannot_start, mut oldest) = (0u64, 0u64, 0u64, None::<i64>);
+    let computers_on = state.addon_enabled("project-workers", Some("WABI_PROJECT_WORKERS_ENABLED"), false).await;
     let mut waiting_projects = std::collections::HashSet::new();
     let mut blocked_projects = std::collections::HashSet::new();
     for run in open.iter().filter(|run| run.status == "queued") {
@@ -1665,7 +1685,7 @@ async fn bots_paused_waiting(
                 known
             }
         };
-        if !can_work {
+        if !can_work || !request_can_be_claimed(&state, run, computers_on).await {
             cannot_start += 1;
             continue;
         }

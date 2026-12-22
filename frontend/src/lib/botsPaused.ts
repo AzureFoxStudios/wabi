@@ -58,7 +58,11 @@ async function ask(request: BotsPausedRequest, path: string, init: RequestInit =
 		headers: { Authorization: `Bearer ${request.token}`, ...init.headers },
 		signal: AbortSignal.timeout(20_000)
 	});
-	if (!response.ok) throw Object.assign(new Error(`Request failed (${response.status})`), { status: response.status });
+	if (!response.ok) {
+		// A proxy in front of a server that is down also says 503; only Wabi's own answer has this shape.
+		const body = fields(await response.json().catch(() => null));
+		throw Object.assign(new Error(`Request failed (${response.status})`), { status: response.status, own: body.success === false && typeof body.error === 'string' });
+	}
 	return response.json();
 }
 
@@ -67,7 +71,8 @@ export async function loadBotsPaused(request: BotsPausedRequest): Promise<BotsPa
 	try {
 		return readBotsPaused(fields(await ask(request, POLICY)).config);
 	} catch (error) {
-		if ((error as { status?: unknown }).status === 503) return null;
+		const failure = error as { status?: unknown; own?: unknown };
+		if (failure.status === 503 && failure.own === true) return null;
 		throw error;
 	}
 }

@@ -8944,7 +8944,7 @@
     "resume_nothing_waiting": "No requests are waiting.",
     "resume_blocked": "Held back by a request that still shows as running: {blockedQueued}. Projects: {blockedProjects}. A project member has to resume, cancel or take over that request first.",
     "resume_running": "Requests that still show as running: {running}. A project member has to resume, cancel or take over each one.",
-    "resume_cannot_start": "Waiting for a bot that can no longer do them: {cannotStart}. That bot is switched off, banned or no longer let into the Project.",
+    "resume_cannot_start": "Requests that can no longer start: {cannotStart}. Their bot or chosen computer is switched off or no longer let into the Project, or the member who asked has left it.",
     "changed": "Last changed by {name}, {date}.",
     "loading": "Loading…",
     "load_failed": "Could not check whether the bots are paused.",

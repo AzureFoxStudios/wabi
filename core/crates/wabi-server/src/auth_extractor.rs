@@ -55,18 +55,48 @@ impl Drop for BotRequestLease {
 /// Where the extractors leave a bot request's lease, so that it lasts until
 /// the handler has answered. Put there by `bot_request_middleware`.
 #[derive(Clone, Default)]
-struct BotRequestSlot(Arc<std::sync::OnceLock<BotRequestLease>>);
+struct BotRequestSlot {
+    lease: Arc<std::sync::OnceLock<BotRequestLease>>,
+    /// The body ended while bots were paused, so the handler never got it.
+    refused: Arc<std::sync::atomic::AtomicBool>,
+}
 
-/// Keeps a bot's request counted (`BotRequests`) until its handler answers.
-/// It decides nothing.
+/// Every request that carries a bot key passes here. It is counted
+/// (`BotRequests`) until its handler answers, and its body ends well only if
+/// bots are not paused by then: the key is checked before the body arrives, and
+/// a slow body would otherwise carry a write past the pause on every route that
+/// does not recheck. A request without a bot key goes through untouched.
 pub(crate) async fn bot_request_middleware(
-    mut request: axum::extract::Request,
+    State(state): State<Arc<AppState>>,
+    request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
+    let carries_bot_key = request
+        .headers()
+        .get(AUTHORIZATION)
+        .is_some_and(|value| value.as_bytes().starts_with(b"Bot "));
+    if !carries_bot_key {
+        return next.run(request).await;
+    }
     let slot = BotRequestSlot::default();
-    request.extensions_mut().insert(slot.clone());
-    let response = next.run(request).await;
-    drop(slot);
+    let (mut parts, body) = request.into_parts();
+    parts.extensions.insert(slot.clone());
+    let end = {
+        let slot = slot.clone();
+        futures::stream::once(async move {
+            // No lease: this was not a good bot key, and nobody is told more.
+            if slot.lease.get().is_none() || !state.bots_paused().await {
+                return Ok(axum::body::Bytes::new());
+            }
+            slot.refused.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(axum::Error::new(std::io::Error::other("bots are paused")))
+        })
+    };
+    let body = axum::body::Body::from_stream(futures::StreamExt::chain(body.into_data_stream(), end));
+    let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
+    if slot.refused.load(std::sync::atomic::Ordering::SeqCst) {
+        return bots_paused_refusal().into_response();
+    }
     response
 }
 
@@ -80,7 +110,7 @@ async fn bot_request_user(
     let lease = state.bot_requests.enter();
     let user = bot_auth_user(state, token).await?;
     if let (Some(_), Some(slot)) = (&user, parts.extensions.get::<BotRequestSlot>()) {
-        let _ = slot.0.set(lease);
+        let _ = slot.lease.set(lease);
     }
     Ok(user)
 }

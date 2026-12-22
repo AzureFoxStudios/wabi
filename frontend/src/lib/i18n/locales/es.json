@@ -8944,7 +8944,7 @@
     "resume_nothing_waiting": "No hay peticiones en espera.",
     "resume_blocked": "Retenidas por una petición que sigue apareciendo como en curso: {blockedQueued}; proyectos: {blockedProjects}. Antes, un miembro del proyecto tiene que reanudar, cancelar o hacerse cargo de esa petición.",
     "resume_running": "Peticiones que siguen apareciendo como en curso: {running}. Un miembro del proyecto tiene que reanudar, cancelar o hacerse cargo de cada una.",
-    "resume_cannot_start": "En espera de un bot que ya no puede hacerlas: {cannotStart}. Ese bot está desactivado, expulsado o ya no tiene acceso al proyecto.",
+    "resume_cannot_start": "Peticiones que ya no pueden empezar: {cannotStart}. Su bot o el ordenador elegido está desactivado o ya no tiene acceso al proyecto, o el miembro que la envió ya no está en él.",
     "changed": "Último cambio: {name}, {date}.",
     "loading": "Cargando…",
     "load_failed": "No se pudo comprobar si los bots están en pausa.",

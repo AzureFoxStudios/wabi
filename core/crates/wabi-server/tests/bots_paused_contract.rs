@@ -362,6 +362,58 @@ async fn a_bot_request_caught_by_the_pause_is_waited_for_and_writes_nothing() {
     assert_eq!(stored, 0, "nothing was published");
 }
 
+/// The key is checked before the body arrives. Whatever the route, a body that
+/// ends after the pause writes nothing, and a person's slow body is untouched.
+#[tokio::test]
+async fn a_slow_body_cannot_carry_a_bot_write_past_the_pause() {
+    let s = Fixture::new().await;
+    let slow = |method: Method, path: &'static str, credential: String, body: Value| {
+        let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+        let stream = Body::from_stream(futures::stream::unfold(receiver, |mut receiver| async move {
+            receiver.recv().await.map(|item| (item, receiver))
+        }));
+        let request = Request::builder().method(method).uri(path).header("authorization", credential)
+            .header("content-type", "application/json").body(stream).unwrap();
+        let app = s.app.clone();
+        let answer = tokio::spawn(async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        });
+        (sender, body.to_string().into_bytes(), answer)
+    };
+    let settings = json!({ "statusMessage": "still here" });
+    let mut open = vec![slow(Method::PUT, "/user/settings", s.bearer(s.member), settings.clone())];
+    for (method, path, body) in [
+        (Method::PUT, "/user/settings", settings.clone()),
+        (Method::PUT, "/user/layout", json!({ "layout": {} })),
+        (Method::POST, "/calls/sessions", json!({ "channelId": s.text })),
+        (Method::POST, "/upload/resumable/init", json!({ "fileName": "a.txt", "fileSize": 4, "mimeType": "text/plain", "channelId": s.text })),
+        (Method::POST, "/server-center/reports", json!({ "x": 1 })),
+        (Method::POST, "/blobs/upload", json!({ "bytes": "raw" })),
+    ] {
+        open.push(slow(method, path, s.bot_key.clone(), body));
+    }
+    for (sender, body, _) in &open {
+        sender.send(Ok(body[..body.len() - 1].to_vec())).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pause = { let (app, bearer) = (s.app.clone(), s.bearer(s.owner)); tokio::spawn(async move {
+        send(&app, Method::POST, PAUSE, &[("authorization", &bearer)], br#"{"paused":true}"#.to_vec()).await
+    }) };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !s.state.bots_paused().await { tokio::time::sleep(Duration::from_millis(5)).await }
+    }).await.unwrap();
+    for (at, (sender, body, answer)) in open.into_iter().enumerate() {
+        let _ = sender.send(Ok(body[body.len() - 1..].to_vec())).await;
+        drop(sender);
+        let answer = answer.await.unwrap();
+        if at == 0 { assert_eq!(answer.0, StatusCode::OK, "a person: {}", answer.1) } else { assert_paused(&format!("slow body {at}"), answer) }
+    }
+    assert_eq!(pause.await.unwrap().1["inFlightSettled"], json!(true));
+}
+
 /// An outside program that is sent every new message hears nothing while bots
 /// are paused, and is not sent the missed messages afterwards.
 #[tokio::test]

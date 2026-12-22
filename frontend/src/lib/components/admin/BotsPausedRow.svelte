@@ -177,7 +177,7 @@
 		{:else if view === 'error'}
 			<p class="is-error" role="alert">{$_('bots_paused.load_failed')} <button type="button" class="w-btn w-btn--quiet" onclick={() => void refresh()}>{$_('bots_paused.retry')}</button></p>
 		{:else if view === 'unreadable'}
-			<p class="state" role="alert">{$_('bots_paused.unreadable')}</p>
+			<p class="state" role="alert">{$_('bots_paused.unreadable')} <button type="button" class="w-btn w-btn--quiet" onclick={() => void refresh()}>{$_('bots_paused.retry')}</button></p>
 		{:else}
 			<p class="state"><span class="dot" aria-hidden="true"></span><strong>{$_(paused ? 'bots_paused.state_paused' : 'bots_paused.state_running')}</strong>
 				{#if changedAt}<span class="when">{$_('bots_paused.changed', { values: { name: changedBy || '?', date: changedAt } })}</span>{/if}
