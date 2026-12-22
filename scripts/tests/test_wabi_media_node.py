@@ -1304,6 +1304,16 @@ class MediaNodeRemovalTests(unittest.TestCase):
             report.assert_called_once_with("job-1", True, result_payload={
                 "removed": 1, "notPresent": 1, "roomsChecked": 1})
 
+    def test_a_room_that_is_empty_by_now_is_reported_not_failed(self):
+        """LiveKit answers a room it no longer has with an empty list."""
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants={}) as (endpoint, _attempts):
+            session = self.removal_session(endpoint)
+            with mock.patch.object(session, "report_job") as report:
+                session.handle_job({"jobId": "job-1", "kind": "media_relay",
+                                    "payload": self.removal_payload(everyone=True)})
+            report.assert_called_once_with("job-1", True, result_payload={
+                "removed": 0, "notPresent": 0, "roomsChecked": 1})
+
     def test_a_failing_removal_fails_the_job(self):
         people = {"wabi-tenant-a-room-1": [{"identity": "user:1:device:a", "joinedAt": 990}]}
         with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people,
@@ -2276,7 +2286,7 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             self.assertEqual(self.removed(attempts), [c, c], "the ban watch outlived an hour")
 
     def test_a_release_lifts_only_its_own_ban_watch(self):
-        """(e) a release keeps an s1 account watch and a kick watch."""
+        """(e) a release of one account's ban leaves a sign-out of everyone alone."""
         c = "user:1:signin:0123456789abcdef:device:z"
         people = {self.A: [{"identity": c, "joinedAt": 990}]}
         with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
@@ -2695,6 +2705,194 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             session.watch_pass()
             self.assertEqual(attempts, [], "nothing is watched any more")
 
+    def test_a_kick_that_names_a_device_still_covers_the_account(self):
+        cutoff = 1_000_600
+        other = "user:42:device:b"
+        for mode in ("kick", "ban"):
+            people = {self.A: self.joined(self.DEVICE, other, *self.OTHERS, at=cutoff - 100)}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                self.run_job(session, mode, identities=[self.DEVICE], **self.cut(mode, cutoff))
+                self.assertEqual(self.removed(attempts), [self.DEVICE, other])
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, "user:42:device:c"),
+                                 ["user:42:device:c"])
+
+    def test_a_token_without_an_admission_time_ends_no_kick(self):
+        """Today's server sends no admittedAtMs. A device that was removed, or that
+        the job names, is then still removed by its name."""
+        cutoff = 1_000_600
+        named = "user:42:device:b"
+        for kind in ("kick", "sign-out"):
+            people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                self.run_job(session, kind, identities=[named], **self.cut(kind, cutoff))
+                for device in (self.DEVICE, named):
+                    session.mint_token(self.token(device))
+                self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE, named),
+                                 [self.DEVICE, named])
+
+    def test_a_release_leaves_the_sign_out_of_the_same_account_alone(self):
+        cutoff = 1_000_600
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            for kind in ("sign-out", "ban"):
+                self.run_job(session, kind, **self.cut(kind, cutoff))
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 + 5_000))
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE), [self.DEVICE])
+
+    def test_the_limits_of_a_job_at_both_edges(self):
+        rooms = [self.room(f"wabi-tenant-a-room-{number}") for number in range(65)]
+        names = [f"user:42:device:{number}" for number in range(257)]
+        tags = [f"{number:016x}" for number in range(9)]
+        prefixes = [f"user:{number}:" for number in range(1, 10)]
+        fields = {"sign-out": {"rooms": rooms, "identities": names, "signInTags": tags,
+                               "keepSignInTags": tags, "accountPrefixes": prefixes}}
+        fields["kick"] = fields["ban"] = {"rooms": rooms, "identities": names}
+        with permission_server(rooms=[], participants={}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            for kind, limited in fields.items():
+                for field, values in limited.items():
+                    with self.subTest(job=kind, field=field):
+                        self.assertEqual(self.run_job(session, kind, **{field: values[:-1]})["removed"], 0)
+                        del attempts[:]
+                        with self.assertRaises(media_node.ControllerError):
+                            self.run_job(session, kind, **{field: values})
+                        self.assertEqual(attempts, [], "a refused job reached LiveKit")
+
+    def test_a_tag_must_be_hex(self):
+        with permission_server(rooms=[], participants={}) as (endpoint, attempts):
+            for field in ("signInTags", "keepSignInTags"):
+                for tag in ("0123456789abcdeg", "0123456789abcde", "0123456789abcdef0", "\u0660" * 16):
+                    with self.subTest(field=field, tag=tag), self.assertRaises(media_node.ControllerError):
+                        self.run_job(self.session(endpoint), "sign-out", **{field: [tag]})
+            self.assertEqual(attempts, [])
+            # Upper case is the same tag.
+            self.run_job(self.session(endpoint), "sign-out", signInTags=[self.TAG.upper()])
+
+    def test_a_removal_for_another_node_is_refused_before_any_request(self):
+        with permission_server(rooms=[self.A], participants=self.PEOPLE) as (endpoint, attempts):
+            session = self.session(endpoint)
+            for kind in ("sign-out", "kick", "ban", "release"):
+                with self.subTest(job=kind), self.assertRaisesRegex(
+                        media_node.ControllerError, "targeted at a different node"):
+                    self.run_job(session, kind, assignedNodeId="node-b")
+            session.watch_pass()
+        self.assertEqual(attempts, [], "a job for another node was carried out or is watched")
+
+    def test_many_names_never_push_a_rule_out_of_the_sign_out_watch(self):
+        cutoff = 1_000_600
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            self.run_job(session, "sign-out", cutoffAt=cutoff, signInTags=[self.TAG])
+            for number in range(5):
+                now.at = cutoff + 2 + number
+                self.run_job(session, "sign-out", cutoffAt=cutoff, accountPrefixes=[],
+                             identities=[f"user:7:device:{number}-{one}" for one in range(256)])
+            self.assertEqual(len(session._sign_out_watch[self.A]), media_node.WATCH_MAX_PER_ROOM)
+            ended = self.signed_in(self.TAG, account=9)
+            self.assertEqual(self.returns(session, now, people, attempts, cutoff + 31, self.DEVICE, ended),
+                             [self.DEVICE, ended])
+
+    def test_a_livekit_call_ignores_the_environments_proxy(self):
+        """The call carries an admin token; nothing listens at the proxy's address."""
+        proxy = dict.fromkeys(("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"), "http://127.0.0.1:9")
+        with permission_server(rooms=[self.A]) as (endpoint, attempts), \
+                mock.patch.dict(os.environ, {**proxy, "no_proxy": "", "NO_PROXY": ""}):
+            answer = self.session(endpoint).profile.livekit_room_service("ListRooms", {}, None)
+        self.assertEqual([room["name"] for room in answer["rooms"]], [self.A])
+        self.assertEqual(len(attempts), 1)
+
+    def test_a_livekit_call_waits_at_most_ten_seconds_for_an_answer(self):
+        opener = mock.Mock()
+        opener.open.side_effect = TimeoutError("timed out")
+        profile = self.session("http://127.0.0.1:9").profile
+        with mock.patch.object(media_node, "build_opener", return_value=opener), \
+                self.assertRaisesRegex(media_node.ControllerError, "^LiveKit ListRooms failed$"):
+            profile.livekit_room_service("ListRooms", {}, None)
+        self.assertEqual(opener.open.call_args.kwargs, {"timeout": 10.0})
+
+    def test_an_answer_over_one_mebibyte_is_refused(self):
+        body = b'{"participants":[]'
+        for size, accepted in ((1024 * 1024, True), (1024 * 1024 + 1, False)):
+            answer = (200, body + b" " * (size - len(body) - 1) + b"}")
+            for kind in ("sign-out", "kick", "ban"):
+                with self.subTest(job=kind, size=size), permission_server(
+                        rooms=[self.A], answers={"ListParticipants": answer}) as (endpoint, _attempts):
+                    if accepted:
+                        self.assertEqual(self.run_job(self.session(endpoint), kind)["roomsChecked"], 1)
+                    else:
+                        with self.assertRaisesRegex(media_node.ControllerError, "too large"):
+                            self.run_job(self.session(endpoint), kind)
+
+    def test_a_token_that_was_not_signed_lets_nobody_back_in(self):
+        """The admission is recorded only after the token was signed."""
+        cutoff = 1_000_600
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        refused = dict(self.token(self.DEVICE, cutoff * 1000 + 4_000), grants=["canPublish"])
+        for kind in ("sign-out", "kick"):
+            with self.subTest(job=kind), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 5
+                with self.assertRaises(media_node.ControllerError):
+                    session.mint_token(refused)
+                self.run_job(session, kind, **self.cut(kind, cutoff))
+                self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_no_log_line_and_no_error_of_a_removal_names_a_person_or_a_room(self):
+        """An error is sent to the Wabi server and shown to its staff."""
+        cutoff = 1_000_600
+        fault = (500, json.dumps({"code": "internal", "msg": f"{self.A} {self.DEVICE}"}).encode())
+        cases = {"carried out": {}, "already gone": {"RemoveParticipant": self.NOT_FOUND},
+                 "a removal fails": {"RemoveParticipant": fault}, "a list fails": {"ListParticipants": fault},
+                 "no room list": {"ListRooms": fault}, "not HTTP": {"ListParticipants": (None, b"nonsense")}}
+        lines, errors = self.log_lines(), []
+        for name, answers in cases.items():
+            people = {self.A: self.joined(self.DEVICE, "user:42", at=cutoff - 100)
+                      + [{"identity": "user:42:device:unknown"}]}
+            for kind in ("sign-out", "kick", "ban", "release"):
+                with self.subTest(job=kind, case=name), self.clock(1_000_000) as now, permission_server(
+                        rooms=[self.A], participants=people, answers=answers) as (endpoint, _attempts):
+                    session = self.session(endpoint)
+                    session.report_job = lambda _job, _ok, result_payload=None, error_message=None: errors.append(
+                        f"{result_payload} {error_message}")
+                    for at in (cutoff + 1, cutoff + 9000):  # known by itself, and by the join time
+                        now.at = at
+                        session._run_removal("job-1", self.account_job(cutoffAt=cutoff) if kind == "sign-out"
+                                             else self.job(mode=kind, cutoffAtMs=cutoff * 1000))
+                        session.watch_pass()
+        self.assertEqual(len(errors), 2 * 4 * len(cases))
+        self.assertTrue([line for line in lines if "removal job failed" in line])
+        self.assertTrue([line for line in lines if "watch could not" in line])
+        for text in lines + errors:
+            for part in ("user:", self.A, "room-1"):
+                self.assertNotIn(part, text)
+
+    def test_the_watch_looks_every_30_seconds_and_survives_a_fault(self):
+        lines, waits, passes = self.log_lines(), [], []
+        session = self.session("http://127.0.0.1:9")
+        session.stop = SimpleNamespace(wait=lambda seconds: waits.append(seconds) or len(waits) > 3)
+
+        def fail():
+            passes.append(len(waits))
+            raise RuntimeError(f"{self.A} {self.DEVICE}")
+
+        session.watch_pass = fail
+        session._watch_forever()
+        self.assertEqual(waits, [30] * 4)
+        self.assertEqual(passes, [1, 2, 3])
+        self.assertEqual(lines, [f"{session.label}: watch pass failed: RuntimeError"] * 3)
 
 
 class WabiJobQueue:
@@ -2857,10 +3055,11 @@ class MediaNodeRemovalWorkerTests(unittest.TestCase):
         session = self.session(server, remove=remove)
         thread = self.start(session)
         self.wait_for(started.is_set)
-        # The first removal is still under way: 1 runs, 2 wait, 9 have no room.
+        # The first removal is still under way: 1 runs, at most 2 wait, the rest has no room.
         self.wait_for(lambda: server.jobs[-1]["status"] == "Completed", seconds=1.0)
         self.assertEqual(server.statuses(), {"Running": 12, "Completed": 1})
         self.assertEqual(server.results, [("job-12", True)], "a refusal was sent before there was room")
+        self.assertLessEqual(session._removal_jobs.qsize(), 2, "more jobs wait than the limit allows")
         go_on.set()
         self.assertEqual(self.outcome(session, server, thread), {"Completed": 13})
 
