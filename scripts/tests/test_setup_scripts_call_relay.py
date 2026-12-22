@@ -1916,7 +1916,8 @@ class CallRelayDocsTest(unittest.TestCase):
                       'a note behind the value stays',
                       'it puts all of them back as they were and stops',
                       'a value that runs over several lines',
-                      'does not check the shape of a `WABI_TURN_URI` you wrote by hand'):
+                      'does not check the shape of a `WABI_TURN_URI` you wrote by hand',
+                      'may have a secret of its own: it stays on, with a warning when the secret differs'):
             self.assertIn(words, text)
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):

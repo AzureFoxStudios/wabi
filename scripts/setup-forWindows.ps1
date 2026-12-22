@@ -1168,6 +1168,7 @@ function Write-WabiEnvFiles {
   $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
   $uriByHand = (-not $uriLines.Sure) -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
     -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
+  $uriHandText = $uriByHand -and -not [string]::IsNullOrWhiteSpace($uriText)
   # True when .env has the relay on, or perhaps on, and the operator set its
   # switch or its address: the relay may then run elsewhere, with this key.
   $relayMayBeOwn = (-not $enabledLines.Sure) -or (($enabledText -in @('true', '1')) -and ($enabledByHand -or $uriByHand))
@@ -1316,10 +1317,13 @@ function Write-WabiEnvFiles {
   } else {
     # This script owns the switch.
     $relayOn = $serverRelayOn
+    # An address the operator put in place of this script's own: the relay may run
+    # on another machine, with a secret of its own.
+    $uriTakenOver = $uriHandText -and $hasEnabled -and $markSwitch -eq 'true'
     if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
       $relayOn = $false
       $relayReason = "secret-empty"
-    } elseif ($relayOn -and $hasSecret -and -not (Test-WabiSameText $secretText $turnSecret)) {
+    } elseif ($relayOn -and $hasSecret -and (-not $uriTakenOver) -and -not (Test-WabiSameText $secretText $turnSecret)) {
       # Compared exactly, letter case included, with the TURN_HMAC_KEY in force.
       $relayOn = $false
       $relayReason = "secret-differs"
@@ -1337,6 +1341,8 @@ function Write-WabiEnvFiles {
     } elseif ($relayOn -and $uriByHand -and (($markSwitch -ne 'true') -or [string]::IsNullOrWhiteSpace($uriText))) {
       $relayOn = $false
       $relayReason = "uri-by-hand"
+    } elseif ($relayOn -and $uriByHand) {
+      $relayReason = "own-switch-hand-uri"
     }
     $relayEnabledValue = if ($relayOn) { "true" } else { "false" }
     $relayAnswers['WABI_TURN_ENABLED'] = $relayEnabledValue
@@ -1561,6 +1567,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayReason = $relayReason
     RelayKept = $relayKept
     RelaySecretDiffers = $relaySecretDiffers
+    RelayUriByHand = $uriHandText
     RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
     RelayAddress = $relayHostText
@@ -1608,15 +1615,17 @@ function Get-WabiNextSteps {
     $at = if ($Result.RelayUri) { " at $($Result.RelayUri)" } else { "" }
     $other = if ($Result.RelayNewKey) { "other " } else { "" }
     $lines.Add([pscustomobject]@{ Text = "  Call relay: on$at. WABI_TURN_ENABLED in .env is on (set by you); this script left the ${other}relay lines as they were."; Color = 'White' })
-    if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
-      $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
-    }
+  } elseif ($Result.RelayReason -eq "own-switch-hand-uri") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). WABI_TURN_URI in .env is set by you; this script left it as it was. If that address is this PC, open UDP and TCP port 3478 and UDP ports 49160-49200 to it; a Cloudflare tunnel does not carry these ports."; Color = 'White' })
   } elseif ($Result.RelayReason -eq "hand-off") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was."; Color = 'White' })
   } elseif ($Result.RelayReason -eq "secret-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "secret-differs") {
-    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
+    # Beside an address the operator wrote, the secret may be that relay's own.
+    $advice = "Delete WABI_TURN_SECRET and run this script again."
+    if ($Result.RelayUriByHand) { $advice = "If WABI_TURN_URI in .env names another relay that uses WABI_TURN_SECRET, set WABI_TURN_ENABLED=true in .env yourself. If not, delete WABI_TURN_SECRET and run this script again." }
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. $advice"; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "key-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one is empty, so the server would have no relay key and would refuse to start with the relay on. Keep one TURN_HMAC_KEY line (this script fills an empty one) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "key-fault") {
@@ -1633,6 +1642,9 @@ function Get-WabiNextSteps {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>."; Color = 'Yellow' })
   } else {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect."; Color = 'White' })
+  }
+  if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
+    $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
   }
   if ($Result.RelayNewKey) {
     $lines.Add([pscustomobject]@{ Text = "  This script made a new TURN_HMAC_KEY. If your relay runs on another machine and uses that key, give it the new one."; Color = 'Yellow' })

@@ -222,8 +222,11 @@ PowerShell 7 on Linux only, never on Windows or under Windows PowerShell 5.1.
   kept lines at the end. It records the values it wrote itself in
   `SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
   with `-DisableTurn`, or with an address other devices cannot reach, turns off
-  only the switch the script turned on. It does not switch the relay on when a
-  `WABI_TURN_SECRET` you set is empty or differs from `TURN_HMAC_KEY`, or when
+  only the switch the script turned on. It keeps the relay off, or switches off
+  the one it switched on, when a `WABI_TURN_SECRET` you set is empty or differs
+  from `TURN_HMAC_KEY`. A relay it switched on, whose `WABI_TURN_URI` you then
+  changed to another address, may have a secret of its own: it stays on, with a
+  warning when the secret differs. It does not switch the relay on when
   `TURN_HMAC_KEY` is on several lines and the last one is empty, a public
   example, a placeholder or one the bundled relay refuses. It stops before
   writing anything when a `WABI_TURN_ENABLED` you set is neither `true` nor
@@ -255,9 +258,10 @@ What it leaves to you:
   relay off when `-PublicIp` is not written as a plain IP address (for example
   `8.8.8`, a single number, or an IPv6 address with a `%` zone).
 - When the script switched the relay on, and you then pointed `WABI_TURN_URI` at
-  a relay on another machine with a `WABI_TURN_SECRET` of its own, a later run
-  switches that relay off and says that the secret differs. To prevent it, delete
-  the `SETUP_WINDOWS_CALL_RELAY_SWITCH` line: the switch then counts as yours.
+  a relay on another machine, the switch still counts as the script's. A later
+  run with `-DisableTurn`, with no at the TURN question, or with a `-PublicIp`
+  other devices cannot reach switches that relay off. To prevent it, delete the
+  `SETUP_WINDOWS_CALL_RELAY_SWITCH` line: the switch then counts as yours.
 - A `WABI_TURN_ENABLED=false` that the script wrote itself is switched on by a
   later run that keeps the TURN profile at a public address. Deleting the
   `SETUP_WINDOWS_CALL_RELAY_SWITCH` line prevents that too.

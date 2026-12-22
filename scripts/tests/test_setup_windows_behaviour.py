@@ -2254,6 +2254,53 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertEqual('this script left the relay lines as they were.' in out['text'], name == 'a good key')
                 self.assertNotIn('this script changed no relay line in .env.', out['text'])
 
+    def test_a_relay_elsewhere_with_its_own_secret_stays_on(self):
+        # The script switched the relay on; the operator then changed the address.
+        secret = 'WABI_TURN_SECRET=q7-secret-of-another-relay\n'
+        lines = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
+        env = f'{self.KEYS}TURN_EXTERNAL_IP={self.PUBLIC}\n{secret}{lines}'
+        outs = self.run_all({
+            'same address': {'env': env}, 'no answer': {'env': env, 'public_ip': ''},
+            'new address': {'env': env, 'public_ip': '198.51.100.4'}, 'twice': {'env': env, 'runs': 2},
+        })
+        warning = ('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay '
+                   "would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another "
+                   'relay.')
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                new = env_lines(out['env'])
+                self.assertEqual(new['WABI_TURN_ENABLED'], ['true'])
+                self.assertEqual(new['WABI_TURN_URI'], [self.OUTSIDE])
+                self.assertEqual(new['SETUP_WINDOWS_CALL_RELAY_SWITCH'], ['true'])
+                self.assertTrue(secret.encode() in out['env'], 'the secret line changed')
+                self.assertTrue(out['result']['RelayOn'])
+                self.assertIn(f'Call relay: on at {self.OUTSIDE}. WABI_TURN_URI in .env is set by you', out['text'])
+                self.assertIn(warning, out['text'])
+                self.assertNotIn('to this PC', out['text'])
+                self.assert_not_shown(out, 'q7')
+
+    def test_only_a_relay_that_is_on_at_your_address_may_have_its_own_secret(self):
+        secret = 'WABI_TURN_SECRET=q7-secret-of-another-relay\n'
+        taken_over = self.OWN_RELAY.replace(f'WABI_TURN_URI={self.URI}', f'WABI_TURN_URI={self.OUTSIDE}')
+        outs = self.run_all({
+            'own address': {'env': self.KEYS + secret + self.OWN_RELAY},
+            'empty secret': {'env': f'{self.KEYS}WABI_TURN_SECRET=\n{taken_over}'},
+            'empty address': {'env': self.KEYS + secret + taken_over.replace(self.OUTSIDE, '')},
+            'off by this script': {'env': self.KEYS + secret + taken_over.replace('=true', '=false')},
+            'relay not chosen': {'env': self.KEYS + secret + taken_over, 'enable_turn': False},
+        })
+        delete = 'Delete WABI_TURN_SECRET and run this script again.'
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                self.assertFalse(out['result']['RelayOn'])
+                self.assertEqual(delete in out['text'], name in ('own address', 'empty address'))
+                self.assertEqual('set WABI_TURN_ENABLED=true in .env yourself. If not, delete WABI_TURN_SECRET'
+                                 in out['text'], name == 'off by this script')
+                self.assert_not_shown(out, 'q7')
+
 
 @unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
 class WindowsFailedWriteTest(unittest.TestCase):
