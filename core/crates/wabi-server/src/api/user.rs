@@ -45,6 +45,73 @@ pub(crate) fn profile_text(
     Ok(text.to_owned())
 }
 
+/// Emoji whose encoding needs a character that draws nothing by itself: a
+/// style mark after a picture, a joiner between two pictures, a keycap, or the
+/// tags of the England, Scotland and Wales flags. Only complete sequences
+/// match, so a stray mark is still found. Names that differ only in these
+/// marks clash (`wabidb::projections::users`).
+fn emoji_sequences() -> &'static regex::Regex {
+    static SEQUENCES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SEQUENCES.get_or_init(|| {
+        const PICTURE: &str =
+            r"\p{Extended_Pictographic}(?:\x{FE0F}|[\x{1F3FB}-\x{1F3FF}])?";
+        // A black flag, "gb", then "eng", "sct" or "wls", and the end tag.
+        const NATIONS: &str = r"\x{1F3F4}\x{E0067}\x{E0062}(?:\x{E0065}\x{E006E}\x{E0067}|\x{E0073}\x{E0063}\x{E0074}|\x{E0077}\x{E006C}\x{E0073})\x{E007F}";
+        regex::Regex::new(&format!(
+            r"[0-9#*]\x{{FE0F}}\x{{20E3}}|{NATIONS}|{PICTURE}(?:\x{{200D}}{PICTURE})*"
+        ))
+        .expect("constant emoji pattern")
+    })
+}
+
+/// A new or changed account name: 1-32 visible characters after trimming,
+/// and not the reserved service-bot name.
+/// Applies to new input only; stored names are not rewritten.
+pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String> {
+    let name = raw.trim();
+    let invisible = |c: char| {
+        matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D159}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
+        )
+    };
+    let count = name.chars().count();
+    if count == 0 || count > 32 {
+        return Err("Username must be 1-32 visible characters".into());
+    }
+    let outside_emoji = emoji_sequences().replace_all(name, " ");
+    if outside_emoji.chars().any(|c| c.is_control() || invisible(c)) {
+        return Err("Username contains a hidden character; type it again without it".into());
+    }
+    // Reserved for the service bot, which is created directly, not through here.
+    if name.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
+        return Err("Username already taken".into());
+    }
+    Ok(name.to_owned())
+}
+
 pub(crate) fn profile_image_url(
     value: &serde_json::Value,
     field: &str,
@@ -131,12 +198,18 @@ pub(crate) fn profile_font(value: &serde_json::Value) -> std::result::Result<Str
     serde_json::to_string(&font).map_err(|error| error.to_string())
 }
 
+/// `current_name` is the stored account name. Sent back unchanged it is left
+/// alone: a name from before today's rules must not block another field.
 pub(crate) fn profile_user_patch(
     data: &serde_json::Value,
+    current_name: Option<&str>,
 ) -> std::result::Result<wabidb::domain::UserUpdate, String> {
     let mut patch = wabidb::domain::UserUpdate::default();
     if let Some(value) = data.get("username") {
-        patch.username = Some(profile_text(value, "username", 32, false)?);
+        let raw = value.as_str().ok_or("username must be text")?;
+        if current_name != Some(raw) {
+            patch.username = Some(account_username(raw)?);
+        }
     }
     if let Some(value) = data.get("profilePicture") {
         patch.profile_picture = Some(profile_image_url(value, "profilePicture")?);
@@ -189,6 +262,24 @@ pub(crate) fn merge_user_container(
     };
     object.insert(key.into(), value);
     serde_json::Value::Object(object)
+}
+
+/// Drop stored banner/overlay URLs that `profile_image_url` refuses. Values
+/// written before that rule covered every writer (the old layout PUT) can
+/// still sit in `profile_media`; readers and partial writers pass the stored
+/// map through here so they neither broadcast nor carry those values forward.
+pub(crate) fn sanitize_stored_profile_media(
+    mut media: serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    for key in ["banner_url", "overlay_url"] {
+        if media
+            .get(key)
+            .is_some_and(|value| profile_image_url(value, key).is_err())
+        {
+            media.remove(key);
+        }
+    }
+    media
 }
 
 pub(crate) fn profile_media_patch(
@@ -368,6 +459,13 @@ async fn update_settings(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UpdateSettingsRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    // The trigger rule matches a bot's name, so the bot must not choose it;
+    // its owner names it.
+    if auth.is_bot && req.display_name.is_some() {
+        return Err(AppError::Forbidden(
+            "A bot cannot rename itself; the server owner names bots".into(),
+        ));
+    }
     let mut data = serde_json::Map::new();
     if let Some(value) = req.display_name {
         data.insert("username".into(), value.into());
@@ -378,8 +476,15 @@ async fn update_settings(
     if let Some(value) = req.status_message {
         data.insert("statusMessage".into(), value.into());
     }
-    let patch = profile_user_patch(&serde_json::Value::Object(data.clone()))
-        .map_err(AppError::BadRequest)?;
+    let current = match data.contains_key("username") {
+        true => state.wdb.get_user(auth.user_id as u64).await?,
+        false => None,
+    };
+    let patch = profile_user_patch(
+        &serde_json::Value::Object(data.clone()),
+        current.as_ref().map(|user| user.username.as_str()),
+    )
+    .map_err(AppError::BadRequest)?;
     let theme_patch = if let Some(theme) = req.theme {
         let theme =
             profile_text(&theme.into(), "theme", 128, false).map_err(AppError::BadRequest)?;
@@ -464,7 +569,7 @@ async fn save_layout(
     Json(body): Json<SaveLayoutRequest>,
 ) -> Result<Json<serde_json::Value>> {
     // Validate JSON before persisting
-    let parsed: serde_json::Value = serde_json::from_str(&body.layout_json)
+    let mut parsed: serde_json::Value = serde_json::from_str(&body.layout_json)
         .map_err(|e| AppError::BadRequest(format!("invalid layout JSON: {e}")))?;
 
     // Only allow known layout keys so users can't stash arbitrary data.
@@ -473,9 +578,37 @@ async fn save_layout(
     // (`profile_media` — written by save_profile_media/presence.rs).
     validate_layout_keys(&parsed)?;
 
+    // `profile_media` is server-owned: only save_profile_media and the socket
+    // update-profile path write it, through profile_image_url. Clients PUT the
+    // container back with that slot unchanged, so keep the stored value and
+    // ignore whatever the body carries there.
+    let layout_json = match parsed.as_object_mut() {
+        Some(object) => {
+            let stored_media = state
+                .wdb
+                .get_user_layout(auth.user_id as u64)
+                .await?
+                .and_then(|record| {
+                    serde_json::from_str::<serde_json::Value>(&record.layout_json).ok()
+                })
+                .and_then(|root| root.get("profile_media").cloned());
+            match stored_media {
+                Some(serde_json::Value::Object(media)) => object.insert(
+                    "profile_media".into(),
+                    serde_json::Value::Object(sanitize_stored_profile_media(media)),
+                ),
+                Some(media) => object.insert("profile_media".into(), media),
+                None => object.remove("profile_media"),
+            };
+            serde_json::to_string(&parsed)
+                .map_err(|error| AppError::BadRequest(error.to_string()))?
+        }
+        None => body.layout_json,
+    };
+
     let _ = state
         .wdb
-        .upsert_user_layout(auth.user_id as u64, &body.layout_json)
+        .upsert_user_layout(auth.user_id as u64, &layout_json)
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -677,6 +810,7 @@ async fn save_profile_media(
         .get("profile_media")
         .and_then(serde_json::Value::as_object)
         .cloned()
+        .map(sanitize_stored_profile_media)
         .unwrap_or_default();
     let saved_media =
         profile_media_patch(&serde_json::Value::Object(media.clone()), existing_media)

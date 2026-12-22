@@ -17,7 +17,7 @@ Crate: `core/crates/wabi-tui` · binary `wabi-tui` · config `~/.config/wabi/con
 
 **Chat:** j/k channels, i compose, PgUp/Dn history, Space cycle panes, `/` → filter command.
 
-**Users (admin/owner):** j/k select, p reset password (temp), c clear lockout, `:ufilter`.
+**Users (admin/owner):** j/k select, p reset password (permanent; needs own-password step-up), c clear lockout, `:ufilter`.
 
 **Server:** s switch URL, o logout.
 
@@ -31,7 +31,7 @@ Crate: `core/crates/wabi-tui` · binary `wabi-tui` · config `~/.config/wabi/con
 - `GET /api/channels`, `GET /api/messages/{id}?limit=`, `POST /api/messages`
 - `GET /api/users`
 - `GET /api/admin/stats`
-- `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary`
+- `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary: false`, header `X-Stepup-Token` from `POST /api/auth/stepup` (December 2026 branch; the server refuses `temporary: true`)
 - `POST /api/admin/users/clear-login-lockout` — `targetUserId`
 
 ## Architecture notes

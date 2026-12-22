@@ -15,9 +15,11 @@
 //! anything about review branches or about what a revision contains.
 #![cfg(all(feature = "wabi-lore", unix))]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{
     net::SocketAddr,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -224,7 +226,7 @@ async fn server() -> Server {
     // revision signature.
     let counter = dir.path().join("commit-counter");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -239,9 +241,7 @@ async fn server() -> Server {
             counter = counter.display(),
             fail_stage = dir.path().join("fail-lore-stage").display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -1499,6 +1499,68 @@ async fn health_probe_answers() {
     folder.client.ping().await.expect("health probe");
 }
 
+/// The stand-in `lore` program must run the moment it is installed, even while other test
+/// threads keep starting processes. Writing it in this process and running it at once used to
+/// fail now and then with "Text file busy" (`health_probe_answers`, build round 8c2): a sibling
+/// fork inherited the still-open write handle until its own exec.
+#[test]
+fn a_fake_program_runs_at_once_while_other_threads_start_processes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let forkers: Vec<_> = (0..8)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::process::Command::new("true").status().unwrap();
+                }
+            })
+        })
+        .collect();
+    let mut failures = Vec::new();
+    for i in 0..300 {
+        let program = dir.path().join(format!("program-{i}"));
+        fake_program::install_program(&program, "#!/bin/sh\nexit 0\n");
+        match std::process::Command::new(&program).status() {
+            Ok(status) if status.success() => {}
+            other => failures.push(format!("{i}: {other:?}")),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for forker in forkers {
+        forker.join().unwrap();
+    }
+    assert!(failures.is_empty(), "{} of 300 runs failed: {failures:?}", failures.len());
+}
+
+/// The race above can come back through any test that writes a script with `std::fs::write`
+/// and then runs it, and it shows only now and then. So no test file in this crate may write a
+/// shebang script that way; each must go through `fake_program::install_program`.
+#[test]
+fn no_test_writes_a_program_with_fs_write() {
+    let needle = concat!("fs::", "write(");
+    let shebang = concat!("#", "!/");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&tests).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (at, _) in source.match_indices(needle) {
+            let call = &source[at..];
+            let call = &call[..call.find(';').unwrap_or(call.len())];
+            if call.contains(shebang) {
+                let line = source[..at].lines().count();
+                offenders.push(format!("{}:{line}", path.display()));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "write these programs with fake_program::install_program: {offenders:?}");
+}
+
 // -- Files over the full-hash limit ------------------------------------------
 
 const BIG: &str = "big.bin";
@@ -2490,4 +2552,26 @@ async fn the_first_pull_is_saved_before_the_push() {
     let killed = tokio::time::timeout(std::time::Duration::from_secs(2), mine.sync()).await;
     assert!(killed.is_err(), "the round was meant to hang on the upload");
     assert_eq!(mine.state().baselines.get("a.txt"), Some(&Some(etag_for_bytes(b"same"))), "the pull's work was lost");
+}
+
+/// `wabi-sync login` and `wabi-sync status` probe the server with the client's
+/// own token (`WabiClient::ping`, GET /api/addons/lore/health). That route
+/// answers only a caller with a credential (owner answer 39), and the
+/// credential wabi-sync normally holds is a connect token, which the general
+/// account extractor refuses. The probe keeps answering a valid connect token
+/// and a sign-in token, and tells a token the server never issued so.
+#[tokio::test]
+async fn the_reachability_probe_accepts_the_clients_own_token_and_no_other() {
+    let server = server().await;
+    let connect = server.connect_token(&server.artist_login, "read").await;
+    WabiClient::new(&server.url, &connect).ping().await.expect("a valid connect token");
+    WabiClient::new(&server.url, &server.viewer_login).ping().await.expect("a sign-in token");
+
+    let unknown = format!("wblore_{}", "0".repeat(64));
+    let refused = WabiClient::new(&server.url, &unknown)
+        .ping()
+        .await
+        .expect_err("a connect token the server never issued was reported as reachable")
+        .to_string();
+    assert!(refused.starts_with("authentication failed (401)"), "{refused}");
 }

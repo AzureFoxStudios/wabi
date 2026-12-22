@@ -71,8 +71,42 @@ impl AppState {
         F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
     {
+        self.owner_bot_operation_inner(actor, None, operation).await
+    }
+
+    /// `owner_bot_operation` that also needs the owner's own password step-up
+    /// made in the last two minutes (question 11: minting a bot key, granting
+    /// a bot a channel or Project). The step-up is checked under the same
+    /// revocation reader as the owner, so a sign-out that revokes it either
+    /// lands first and refuses here, or waits for this one operation.
+    pub(crate) async fn owner_bot_operation_stepped_up<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: String,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.owner_bot_operation_inner(actor, Some(stepup_token), operation).await
+    }
+
+    async fn owner_bot_operation_inner<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
         let state = self.clone();
         let revocations = self.revocations.clone();
+        let secret = self.config.jwt_secret.clone();
         self.instance_operations
             .spawn(async move {
                 let guard = revocations.read_owned().await;
@@ -94,6 +128,20 @@ impl AppState {
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
                 if blacklist.is_user_banned(actor.user_id).await.is_some() {
                     return Err(denied());
+                }
+                if let Some(token) = stepup_token {
+                    let stepup = crate::auth_extractor::decode_token(&token, &secret).await?;
+                    crate::auth_extractor::validate_stepup_claims(&stepup, actor.user_id)?;
+                    if guard.is_revoked(&stepup.jti, actor.user_id, stepup.iat) {
+                        return Err(AppError::Unauthorized(
+                            "step-up token has been revoked; re-authenticate".into(),
+                        ));
+                    }
+                    if chrono::Utc::now().timestamp() - stepup.iat > 120 {
+                        return Err(AppError::Unauthorized(
+                            "Confirm your password again: the step-up is older than two minutes".into(),
+                        ));
+                    }
                 }
                 let result = operation(state.clone()).await;
                 drop(owner);
@@ -124,6 +172,8 @@ impl AppState {
         self.instance_operations
             .spawn(async move {
                 let _membership = state.membership_gate.read().await;
+                // Same order as code recovery: codes -> revocations -> owner.
+                let mut codes = state.recovery_codes.write().await;
                 let mut guard = revocations.write_owned().await;
                 let mut owner = state.owner_user_id.write().await;
                 if actor.is_guest
@@ -158,6 +208,32 @@ impl AppState {
                     return Err(AppError::BadRequest(
                         "Ownership requires an active registered human account".into(),
                     ));
+                }
+                // Every unspent recovery code ends with the transfer, including
+                // codes an earlier owner kept through an operator reset or an
+                // older transfer; the new owner issues their own. Spending them
+                // first fails closed: a transfer that then fails leaves the
+                // owner without codes, never a former owner holding live ones.
+                let outgoing: Vec<(String, i64)> = codes
+                    .iter()
+                    .map(|(digest, user_id)| (digest.clone(), *user_id))
+                    .collect();
+                for batch in outgoing.chunks(wabidb::projections::recovery_codes::MAX_OPERATIONS) {
+                    crate::recovery_codes::commit(
+                        state.wdb.engine(),
+                        false,
+                        batch
+                            .iter()
+                            .map(|(digest, user_id)| wabidb::projections::recovery_codes::Operation::Consume {
+                                digest: digest.clone(),
+                                user_id: *user_id,
+                            })
+                            .collect(),
+                    )
+                    .await?;
+                    for (digest, _) in batch {
+                        codes.remove(digest);
+                    }
                 }
                 let operation = Operation::UserFloor {
                     user_id: actor.user_id,
@@ -198,6 +274,7 @@ impl AppState {
                 state.wdb.invalidate_roster();
                 drop(owner);
                 drop(guard);
+                drop(codes);
                 drop(_membership);
                 if let Some(io) = io {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
@@ -230,9 +307,35 @@ impl AppState {
             .spawn(async move {
                 let mut guard = revocations.write_owned().await;
                 ensure_human_principal(&state, user_id).await?;
-                let reused = guard.is_revoked(&jti, user_id, iat);
+                // A refresh token of a sign-in that was signed out is refused
+                // and writes nothing; it is not reuse, so other devices stay.
+                if guard.sign_in_ended(&jti) {
+                    return Err(denied());
+                }
+                // Only a refresh token that was already exchanged is evidence of theft.
+                // One refused for any other reason (a password change, a global or
+                // account cut-off) is simply refused and changes nothing.
+                let reused = guard.jtis.contains_key(&jti);
+                if !reused && guard.is_revoked(&jti, user_id, iat) {
+                    return Err(denied());
+                }
                 let watermark = guard.account_watermark(user_id);
-                let operation = if reused {
+                // A reused token ends only the sign-in it belongs to (every tab
+                // sharing it); the person's other sign-ins stay. An older token
+                // minted before sign-in ids keeps the account-wide response.
+                let reused_sign_in = reused
+                    .then(|| RevocationStore::sign_in_of(&jti).map(str::to_owned))
+                    .flatten();
+                let operation = if let Some(sign_in) = &reused_sign_in {
+                    Operation::Token {
+                        jti: RevocationStore::sign_in_revocation_key(sign_in),
+                        expires_at: (chrono::Utc::now()
+                            + chrono::Duration::days(30)
+                            + chrono::Duration::minutes(15))
+                        .timestamp()
+                        .max(0) as u64,
+                    }
+                } else if reused {
                     Operation::UserFloor {
                         user_id,
                         floor: guard.next_user_floor(user_id, chrono::Utc::now().timestamp()),
@@ -275,7 +378,11 @@ impl AppState {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
                 }
-                if reused {
+                if reused_sign_in.is_some() {
+                    Err(AppError::Unauthorized(
+                        "token reuse detected; this sign-in was ended".into(),
+                    ))
+                } else if reused {
                     Err(AppError::Unauthorized(
                         "token reuse detected; all sessions revoked".into(),
                     ))
@@ -322,7 +429,7 @@ impl AppState {
         proof: PasswordProof,
         password_hash: String,
         admin_reset: bool,
-    ) -> Result<()> {
+    ) -> Result<(u64, u64)> {
         let state = self.clone();
         let revocations = self.revocations.clone();
         let io = self.socket_io();
@@ -367,10 +474,14 @@ impl AppState {
                     let admin = *owner == Some(actor.user_id)
                         || state.config.admin_user_ids.contains(&actor.user_id)
                         || matches!(actor_role.as_deref(), Some("Owner" | "Admin"));
+                    // Only the owner may reset another administrator.
+                    let target_admin = state.config.admin_user_ids.contains(&target)
+                        || target_role.as_deref() == Some("Admin");
                     if !admin
                         || actor.user_id == target
                         || *owner == Some(target)
                         || target_role.as_deref() == Some("Owner")
+                        || (target_admin && *owner != Some(actor.user_id))
                     {
                         return Err(AppError::Forbidden(
                             "Password reset is no longer authorized".into(),
@@ -424,6 +535,10 @@ impl AppState {
                 )
                 .await?;
                 publish_operation(&mut guard, operation);
+                // The cut this change made, read under the same write guard: a
+                // pair minted against it is refused if a later reset or
+                // sign-everyone-out lands before minting.
+                let watermark = guard.account_watermark(target);
                 drop(owner);
                 drop(guard);
                 drop(_membership);
@@ -431,7 +546,7 @@ impl AppState {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
                 }
-                Ok(())
+                Ok(watermark)
             })
             .await
             .map_err(|_| AppError::Internal("Credential publication task failed".into()))?
@@ -1023,6 +1138,90 @@ mod tests {
             cutoff
         );
         assert_eq!(state.bot_registry.authenticate(&token).await, Some(target));
+    }
+
+    #[tokio::test]
+    async fn non_owner_admin_reset_of_a_peer_admin_is_refused_under_the_lock() {
+        let (_directory, state, owner) = fixture().await;
+        let admin = state
+            .wdb
+            .create_user("peer-admin-a", None, "a-hash")
+            .await
+            .unwrap();
+        let target = state
+            .wdb
+            .create_user("peer-admin-b", None, "b-hash")
+            .await
+            .unwrap();
+        let member = state
+            .wdb
+            .create_user("plain-member-c", None, "c-hash")
+            .await
+            .unwrap();
+        for uid in [admin, target] {
+            state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
+                "userId":uid, "workspaceId":"default-workspace", "role":"Admin", "assignedBy":owner.user_id,
+            })).await.unwrap();
+        }
+        let mut actor = owner.clone();
+        actor.user_id = admin as i64;
+        actor.username = "peer-admin-a".into();
+        actor.jti = "peer-admin-a-session".into();
+        // The proof is taken after the promotion, so the watermark matches and
+        // only the peer-admin rule under the lock can refuse the commit. This
+        // stands in for a target promoted after the HTTP pre-check.
+        let proof = state.password_proof(&actor, target as i64).await.unwrap();
+        let cutoff = state
+            .revocations
+            .read()
+            .await
+            .account_watermark(target as i64);
+        assert!(matches!(
+            state
+                .replace_password(
+                    actor.clone(),
+                    target as i64,
+                    proof,
+                    "attacker-chosen-hash".into(),
+                    true
+                )
+                .await,
+            Err(AppError::Forbidden(_))
+        ));
+        assert_eq!(
+            state
+                .wdb
+                .get_user(target)
+                .await
+                .unwrap()
+                .unwrap()
+                .password_hash,
+            "b-hash"
+        );
+        assert_eq!(
+            state
+                .revocations
+                .read()
+                .await
+                .account_watermark(target as i64),
+            cutoff
+        );
+        // The same non-owner admin may still reset an ordinary member.
+        let proof = state.password_proof(&actor, member as i64).await.unwrap();
+        state
+            .replace_password(actor, member as i64, proof, "member-new-hash".into(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .wdb
+                .get_user(member)
+                .await
+                .unwrap()
+                .unwrap()
+                .password_hash,
+            "member-new-hash"
+        );
     }
 
     #[tokio::test]

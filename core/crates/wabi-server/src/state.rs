@@ -128,6 +128,8 @@ pub struct AppState {
     pub bot_registry: BotRegistry,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
+    /// AI apps the owner connected to a Project, and who allowed them.
+    pub ai_connections: crate::ai_connections::AiConnections,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
     /// Media room routing registry (voice/video assignment to helper nodes)
@@ -138,6 +140,16 @@ pub struct AppState {
     /// by `create_socket_layer` at startup; lets HTTP handlers (admin
     /// metrics) read online-socket counts without going through SioState.
     pub connected_users: crate::socketio::ConnectedUsers,
+    /// The Socket.IO layer's live group-call sessions, installed with the
+    /// layer. A channel ban runs from HTTP and automatic paths that hold only
+    /// AppState, and must still take the banned account out of a call in
+    /// progress. Type-erased because the socket module is compiled twice
+    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// The Socket.IO layer's live voice rosters, installed with the layer the
+    /// same way: a channel ban or a raised role gate must take the account's
+    /// roster slots, which carry signaling and recording consent, with it.
+    pub voice_channels: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// Blacklist manager for bans
     pub blacklist: RwLock<Option<Arc<BlacklistManager>>>,
     /// One serialized Server Center policy/case store shared by HTTP and live sends.
@@ -152,6 +164,10 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
+    /// Serializes every change of a channel's parent from its loop check to
+    /// its write, so two opposing moves cannot each pass against the tree the
+    /// other has not written yet. Taken after membership_gate.
+    pub channel_tree_lock: Mutex<()>,
     /// Bounded channel locks serialize receive admission, board policy/version
     /// writes, publication and completed eviction. See channel_access.
     pub channel_publication_gates: [Mutex<()>; 64],
@@ -168,6 +184,10 @@ pub struct AppState {
     pub steam_http: crate::api::steam::SharedHttpClient,
     /// Guest creation rate limiter (IP → count). WS-5b.
     pub guest_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
+    /// Whether guest access was last seen open or closed, and whether this
+    /// process already signed the guests out for the current closing. In
+    /// memory only; see guest_departure.rs.
+    pub guest_departure_clock: Arc<tokio::sync::Mutex<crate::guest_departure::DepartureClock>>,
     pub registration_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Web Push subscriptions, VAPID keys and per-account delivery preferences
     /// (`<data_dir>/web_push.json`). See api/push.rs.
@@ -190,6 +210,10 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// Port of the loopback-only operator door (owner's answer 44), set once
+    /// by startup when that listener is bound. Runtime-only: never a
+    /// ServerConfig field and never persisted.
+    pub operator_port: std::sync::OnceLock<u16>,
 }
 
 /// Channel manager for broadcast channels
@@ -274,6 +298,35 @@ impl RevocationStore {
             .max(floor.saturating_add(1))
     }
 
+    /// The sign-in a token id belongs to: the part before the `.` of an id
+    /// minted as `<sign-in>.<token>`. Only an id with exactly one `.`, both
+    /// parts non-empty and a first part of 1-64 characters of `[0-9a-f-]`
+    /// names a sign-in. Older ids (bare UUIDs), `lore-token:` ids and bot
+    /// fingerprints return `None` and are judged exactly as before.
+    pub(crate) fn sign_in_of(jti: &str) -> Option<&str> {
+        let (sign_in, rest) = jti.split_once('.')?;
+        if sign_in.is_empty()
+            || sign_in.len() > 64
+            || rest.is_empty()
+            || rest.contains('.')
+            || !sign_in.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+        {
+            return None;
+        }
+        Some(sign_in)
+    }
+
+    /// The revoked-token entry that ends every token of one sign-in.
+    pub(crate) fn sign_in_revocation_key(sign_in: &str) -> String {
+        format!("signin:{sign_in}")
+    }
+
+    /// Whether the sign-in this token id belongs to has been ended.
+    pub(crate) fn sign_in_ended(&self, jti: &str) -> bool {
+        Self::sign_in_of(jti)
+            .is_some_and(|sign_in| self.jtis.contains_key(&Self::sign_in_revocation_key(sign_in)))
+    }
+
     /// Pure revocation decision used by `AppState::is_token_revoked`.
     /// `sub` is the user id, `iat` the token's issued-at timestamp.
     pub fn is_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -283,6 +336,11 @@ impl RevocationStore {
         }
         // Whole-user revocation (admin/operator/recovery) wins over any jti.
         if self.users.contains(&sub) {
+            return true;
+        }
+        // An ended sign-in refuses every token it issued; the password-change
+        // exemption below does not keep such a token alive.
+        if self.sign_in_ended(jti) {
             return true;
         }
         // Per-user watermark from a password change: pre-watermark tokens are
@@ -306,6 +364,47 @@ impl RevocationStore {
         false
     }
 
+    /// Whether a push registration made by session (`jti`, `iat`) of
+    /// `user_id` has been signed out, so the device must stop getting push.
+    /// Applies the global epoch, whole-user and per-user floor (with the
+    /// exempted session) arms of `is_revoked`. The explicit-jti arm is left
+    /// out because its entries are pruned after expiry; the owner revoking
+    /// one access token by id removes only the devices that exact token
+    /// registered (it does not end the sign-in). An ended
+    /// sign-in (owner's fifth reply, answer 8) does count: its devices are
+    /// also deleted at sign-out, so the pruning of that entry later does
+    /// not bring them back.
+    /// A legacy record (empty `jti`) carries no session: it is cut off when
+    /// it was registered before the latest global or account cutoff.
+    pub fn push_session_cut_off(&self, user_id: i64, jti: &str, iat: i64, updated_at_ms: i64) -> bool {
+        if self.users.contains(&user_id) || self.sign_in_ended(jti) {
+            return true;
+        }
+        if jti.is_empty() {
+            let (epoch, floor) = self.account_watermark(user_id);
+            let registered = (updated_at_ms.max(0) / 1000) as u64;
+            return registered < epoch.max(floor);
+        }
+        if iat < 0 {
+            return true;
+        }
+        let iat = iat as u64;
+        if self.epoch != 0 && iat < self.epoch {
+            return true;
+        }
+        if let Some(watermark) = self.user_iat_revoked.get(&user_id) {
+            if iat < *watermark
+                && !self
+                    .user_jti_exemptions
+                    .get(&user_id)
+                    .is_some_and(|set| set.contains(jti))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Drop individual-jti revocations after exp+1h to bound on-disk growth.
     /// REST/new handshakes reject expired JWTs independently. Established
     /// sockets can outlive that window: use account/global floors when their
@@ -317,6 +416,21 @@ impl RevocationStore {
         let cutoff = now_unix.saturating_sub(3600);
         self.jtis.retain(|_, exp| *exp > cutoff);
     }
+}
+
+/// What an admin may do to a different admin while the owner's
+/// `staff_peer_actions` switch is on (see `AppState::outranks_or_peer`).
+/// Each variant is one line of the help text the owner reads next to the
+/// switch; a variant is added only together with an owner-approved change to
+/// that help text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerAction {
+    /// Take away another admin's admin role (Moderator or Member only).
+    DemoteAdmin,
+    /// Mute, deafen, kick or move another admin in community voice.
+    VoiceModeration,
+    /// Delete or pin another admin's community content.
+    CommunityContent,
 }
 
 impl AppState {
@@ -393,6 +507,8 @@ impl AppState {
         }
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
         blacklist.load_from_file().await?;
+        // One manager, shared with the private-access check below.
+        let blacklist = Arc::new(blacklist);
         crate::api::server_center::validate_sidecar(&config.data_dir)?;
         let server_center = Arc::new(RwLock::new(crate::api::server_center::ServerCenterStore::load(
             PathBuf::from(&config.data_dir).join("server_center.json"),
@@ -428,6 +544,9 @@ impl AppState {
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
+        let ai_connections = crate::ai_connections::AiConnections::load(
+            std::path::Path::new(&config.data_dir), instance_operations.clone(),
+        )?;
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
@@ -526,7 +645,10 @@ impl AppState {
 
         // Load persisted token-revocation state.
         let revocation_file = Self::revocation_file_path(&config.data_dir);
-        let revocations = Arc::new(RwLock::new(crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?));
+        let mut revocation_store = crate::auth_revocations::open(&config.data_dir, wdb.engine()).await?;
+        // Owner's answer 42: sign everyone out after a restore, before serving.
+        crate::auth_revocations::apply_restore_sign_out(&config.data_dir, wdb.engine(), &mut revocation_store).await?;
+        let revocations = Arc::new(RwLock::new(revocation_store));
 
         // Load persisted recovery codes.
         let recovery_file = Self::recovery_file_path(&config.data_dir);
@@ -536,6 +658,49 @@ impl AppState {
             config.port,
             std::path::Path::new(config.data_dir.as_str()),
         );
+        // Owner's answer 13: only registered members' device keys reach the
+        // private-access listener, including keys registered before the rule.
+        // Owner's answer P1 (a): a member banned from the server or switched
+        // off is left off too, except the owner. Only server bans count, not
+        // channel bans, timeouts or IP lines. The check takes no AppState
+        // lock: only the WabiDB adapter, the bot registry, the blacklist's own
+        // lock and the owner id.
+        {
+            let wdb = wdb.clone();
+            let bots = bot_registry.clone();
+            let owner = owner_user_id.clone();
+            let bans = blacklist.clone();
+            tailcat.set_key_owner_check(Arc::new(move |user_id| {
+                let wdb = wdb.clone();
+                let bots = bots.clone();
+                let owner = owner.clone();
+                let bans = bans.clone();
+                Box::pin(async move {
+                    use crate::api::tailcat::PrivateAccessStanding as Standing;
+                    let standing =
+                        crate::api::tailcat::private_access_standing(&wdb, &bots, user_id).await;
+                    let is_owner = *owner.read().await == Some(user_id);
+                    match standing {
+                        Standing::Member | Standing::Inactive if is_owner => {
+                            wabi_tailcat::KeyOwnerVerdict::Accepted
+                        }
+                        Standing::Member => match bans.is_user_banned(user_id).await {
+                            Some(_) => wabi_tailcat::KeyOwnerVerdict::Refused("banned"),
+                            None => wabi_tailcat::KeyOwnerVerdict::Accepted,
+                        },
+                        Standing::Inactive => wabi_tailcat::KeyOwnerVerdict::Refused("inactive"),
+                        Standing::Guest => wabi_tailcat::KeyOwnerVerdict::Refused("guest"),
+                        Standing::Bot => wabi_tailcat::KeyOwnerVerdict::Refused("bot"),
+                        Standing::NoAccount => {
+                            wabi_tailcat::KeyOwnerVerdict::Refused("no_account")
+                        }
+                        Standing::Unknown => wabi_tailcat::KeyOwnerVerdict::Unknown(format!(
+                            "account {user_id} could not be read"
+                        )),
+                    }
+                })
+            }));
+        }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
         // missing and publish the process-global handle read by the sync
         // `server_role_catalog()`.
@@ -630,16 +795,20 @@ impl AppState {
             blob_registry,
             bot_registry,
             bot_policy,
+            ai_connections,
             upload_registry,
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),
-            blacklist: RwLock::new(Some(Arc::new(blacklist))),
+            group_call_sessions: std::sync::RwLock::new(None),
+            voice_channels: std::sync::RwLock::new(None),
+            blacklist: RwLock::new(Some(blacklist)),
             server_center,
             addon_switches,
             #[cfg(feature = "wabi-lore")]
             lore_service: RwLock::new(None),
             membership_gate: Default::default(),
+            channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
             call_session_locks: Default::default(),
             call_session_push: {
@@ -649,16 +818,22 @@ impl AppState {
             steam_cache: Arc::new(Mutex::new(Default::default())),
             steam_http: crate::api::steam::shared_http_client(),
             guest_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
+            guest_departure_clock: Arc::new(tokio::sync::Mutex::new(
+                crate::guest_departure::DepartureClock::Unknown,
+            )),
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            operator_port: std::sync::OnceLock::new(),
         })
     }
 
-    /// Set the blacklist manager (called during startup)
+    /// Set the blacklist manager (called during startup). The private-access
+    /// key owner check installed in `new` keeps the first manager, so a
+    /// manager set here is not seen by it.
     pub async fn set_blacklist(&self, blacklist: BlacklistManager) {
         let mut guard = self.blacklist.write().await;
         *guard = Some(Arc::new(blacklist));
@@ -748,12 +923,15 @@ impl AppState {
         if self.is_owner(user_id).await {
             return "Owner".to_string();
         }
+        let is_bot = user_id > 0 && self.bot_registry.is_bot(user_id as u64).await;
         match self
             .wdb
             .get_user_role("default-workspace", user_id as u64)
             .await
         {
             Ok(role) => match role.as_deref() {
+                // A bot is never staff, whatever role is stored for it.
+                Some("Owner" | "Admin" | "Moderator") if is_bot => "Member".to_string(),
                 Some("Owner") => "Owner".to_string(),
                 Some("Admin") => "Admin".to_string(),
                 Some("Moderator") => "Moderator".to_string(),
@@ -782,7 +960,12 @@ impl AppState {
 
     /// Returns true if the user holds `role` (or a higher role) in the
     /// default workspace, per the live `rbac_roles` projection.
+    ///
+    /// Bot accounts hold no staff role, whatever is stored (as `is_admin`).
     pub async fn has_role(&self, user_id: i64, role: &str) -> bool {
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await {
+            return false;
+        }
         let current = match self
             .wdb
             .get_user_role("default-workspace", user_id as u64)
@@ -821,6 +1004,131 @@ impl AppState {
             return true;
         }
         self.has_role(user_id, "Admin").await
+    }
+
+    /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
+    /// admins included) > moderator 1 > everyone else 0. Bots, system authors
+    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role read
+    /// fails or the stored role record does not decode, so callers can fail
+    /// closed.
+    ///
+    /// Takes the owner from the caller and never reads `owner_user_id`, so a
+    /// caller already holding that guard (payments admission) can use it.
+    pub async fn staff_rank_with_owner(&self, owner: Option<i64>, user_id: i64) -> Option<u8> {
+        if user_id <= 0 || self.bot_registry.is_bot(user_id as u64).await {
+            return Some(0);
+        }
+        if owner == Some(user_id) {
+            return Some(3);
+        }
+        if self.config.admin_user_ids.contains(&user_id) {
+            return Some(2);
+        }
+        match self
+            .wdb
+            .get_user_role_checked("default-workspace", user_id as u64)
+        {
+            Ok(Some(role)) => match role.as_str() {
+                "Owner" | "Admin" => Some(2),
+                "Moderator" => Some(1),
+                _ => Some(0),
+            },
+            Ok(None) => Some(0),
+            Err(_) => None,
+        }
+    }
+
+    /// Staff rank of one account (see `staff_rank_with_owner`), reading the
+    /// server owner once.
+    pub async fn staff_rank(&self, user_id: i64) -> Option<u8> {
+        let owner = *self.owner_user_id.read().await;
+        self.staff_rank_with_owner(owner, user_id).await
+    }
+
+    /// True when `actor` strictly outranks `target` on the staff ladder
+    /// (owner 3 > admin 2 > moderator 1 > everyone else and bots 0). Equal
+    /// rank is refused, nobody outranks the owner, and there is no self
+    /// exemption: callers that allow self-actions check `actor == target`
+    /// themselves. A failed role read fails closed (actor 0, target 3),
+    /// except that the owner outranks an unknown target that is not itself:
+    /// rank 3 comes only from `owner`, never from a role row, so the owner may
+    /// still act on, and repair, an account whose stored role is unreadable.
+    pub async fn outranks_with_owner(&self, owner: Option<i64>, actor: i64, target: i64) -> bool {
+        let actor_rank = self.staff_rank_with_owner(owner, actor).await.unwrap_or(0);
+        if actor_rank == 3 && owner != Some(target) {
+            return true;
+        }
+        actor_rank > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
+    }
+
+    /// `outranks_with_owner`, reading the server owner once.
+    pub async fn outranks(&self, actor: i64, target: i64) -> bool {
+        let owner = *self.owner_user_id.read().await;
+        self.outranks_with_owner(owner, actor, target).await
+    }
+
+    /// The peer-aware form of `outranks`, for the owner-approved actions in
+    /// `PeerAction` only. It first returns the strict answer; when that
+    /// refuses, it allows `actor` on `target` only if both rank exactly admin
+    /// (2), they are different accounts, neither is the owner, and the owner's
+    /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
+    ///
+    /// It reads `owner_user_id`, so it must never be called from a fn that
+    /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
+    /// `may_lift_block`), which holds the owner guard. Every caller must be
+    /// listed as Peer in `tests/staff_peer_classification_contract.rs`.
+    /// Every other rank decision uses the strict `outranks`.
+    pub async fn outranks_or_peer(&self, action: PeerAction, actor: i64, target: i64) -> bool {
+        let owner = *self.owner_user_id.read().await;
+        if self.outranks_with_owner(owner, actor, target).await {
+            return true;
+        }
+        if actor == target || owner == Some(target) || owner == Some(actor) {
+            return false;
+        }
+        let a = self.staff_rank_with_owner(owner, actor).await;
+        let t = self.staff_rank_with_owner(owner, target).await;
+        if a != Some(2) || t != Some(2) {
+            return false;
+        }
+        let granted = self.admin_peer_actions_granted().await;
+        if granted {
+            tracing::info!(?action, actor, target, "peer admin action allowed by staff_peer_actions");
+        }
+        granted
+    }
+
+    /// The owner's `staff_peer_actions` switch ("Admins can act on other
+    /// admins"), read from `admin_policies.json` on every call. True only when
+    /// the file holds `{"staff_peer_actions": {"adminsOnAdmins": true}}`; a
+    /// missing or unreadable file, bad JSON, a missing key or a non-bool value
+    /// reads as off. It takes no lock and does not cache, so it is safe to
+    /// call while a handler holds the membership or owner guards.
+    pub async fn admin_peer_actions_granted(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, "staff_peer_actions: policy file unreadable; switch reads as off");
+                return false;
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::warn!(%error, "staff_peer_actions: policy file is not valid JSON; switch reads as off");
+                return false;
+            }
+        };
+        matches!(
+            value
+                .as_object()
+                .and_then(|policies| policies.get("staff_peer_actions"))
+                .and_then(serde_json::Value::as_object)
+                .and_then(|switch| switch.get("adminsOnAdmins")),
+            Some(serde_json::Value::Bool(true))
+        )
     }
 
     // ─── Token revocation ────────────────────────────────────────────────────
@@ -904,6 +1212,26 @@ impl AppState {
         })).await
     }
 
+    /// End one sign-in (owner's fifth reply, answer 8): every token it issued
+    /// is refused, its Socket.IO sockets close before this returns, and its
+    /// call-state (`/ws`) connections close at their next once-a-second token
+    /// recheck. Writes nothing only when the sign-in is already ended; an
+    /// account floor or the global epoch is not enough, because a password
+    /// change re-mints tokens of the same sign-in above the floor. The entry
+    /// outlives the longest token of the sign-in (30-day refresh plus the
+    /// 15-minute access).
+    pub async fn end_sign_in(&self, sign_in: String) -> wabidb::error::Result<()> {
+        use wabidb::projections::auth_revocations::Operation;
+        let jti = RevocationStore::sign_in_revocation_key(&sign_in);
+        let expires_at = (chrono::Utc::now() + chrono::Duration::days(30) + chrono::Duration::minutes(15))
+            .timestamp()
+            .max(0) as u64;
+        self.update_revocations(move |guard| {
+            (!guard.jtis.contains_key(&jti)).then_some(Operation::Token { jti, expires_at })
+        })
+        .await
+    }
+
     /// Force existing sessions out; a future password login remains possible.
     pub async fn revoke_user(&self, user_id: i64) -> wabidb::error::Result<()> {
         use wabidb::projections::auth_revocations::Operation;
@@ -930,12 +1258,7 @@ impl AppState {
     }
 
     pub async fn revoke_all_tokens(&self) -> wabidb::error::Result<()> {
-        use wabidb::projections::auth_revocations::Operation;
-        self.update_revocations(|guard| Some(Operation::GlobalFloor {
-            epoch: (chrono::Utc::now().timestamp().max(0) as u64).saturating_add(1)
-                .max(guard.epoch.saturating_add(1))
-                .max(guard.user_iat_revoked.values().copied().max().unwrap_or(0).saturating_add(1)),
-        })).await
+        self.update_revocations(|guard| Some(crate::auth_revocations::global_floor(guard))).await
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
@@ -1008,6 +1331,28 @@ impl AppState {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_sign_in_entry_refuses_only_that_sign_in() {
+        let mut store = RevocationStore::default();
+        store.jtis.insert(RevocationStore::sign_in_revocation_key("aaa"), u64::MAX);
+        assert_eq!(RevocationStore::sign_in_revocation_key("aaa"), "signin:aaa");
+        store.user_iat_revoked.insert(7, 100);
+        store.user_jti_exemptions.insert(7, ["aaa.x1".to_string()].into_iter().collect());
+        assert!(store.sign_in_ended("aaa.x1"));
+        assert!(store.is_revoked("aaa.x1", 7, 50), "exemption does not bypass a sign-in entry");
+        assert!(store.is_revoked("aaa.x1", 7, 200));
+        assert!(store.is_revoked("aaa.x2", 7, 200));
+        assert!(!store.is_revoked("bbb.x1", 7, 200));
+        let plain = uuid::Uuid::new_v4().to_string();
+        assert!(!store.is_revoked(&plain, 7, 200));
+        assert!(!store.sign_in_ended(&plain));
+        assert_eq!(RevocationStore::sign_in_of("aaa.x1"), Some("aaa"));
+        for id in ["lore-token:abc", &"ab".repeat(32), "a.b.c", ".x", "x.", "", "AAA.x", "zz.x", &format!("{}.x", "a".repeat(65))] {
+            assert_eq!(RevocationStore::sign_in_of(id), None, "{id}");
+        }
+        assert_eq!(RevocationStore::sign_in_of(&format!("{}.x", "a".repeat(64))).map(str::len), Some(64));
+    }
 
     #[test]
     fn test_reap_live_channel_ttl_expired() {

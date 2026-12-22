@@ -45,10 +45,12 @@ fn item_json(item: &wabidb::domain::AlbumItem) -> Value {
 }
 
 /// The stored file name behind an item's address, when the item is one of this server's uploads.
+/// Only this server's own `/uploads/<name>` path counts: an address on another host, or one that
+/// merely contains `/uploads/` further along, names no upload here.
 fn upload_file_name(url: &str) -> Option<&str> {
     let path = url.split(['?', '#']).next().unwrap_or(url);
-    let (_, name) = path.rsplit_once("/uploads/")?;
-    (!name.is_empty() && !name.contains('/')).then_some(name)
+    let name = path.strip_prefix("/uploads/")?;
+    (!name.is_empty() && !name.contains('/') && !name.contains("..")).then_some(name)
 }
 
 /// An item with who submitted it. The album item itself does not record a person, so this is
@@ -234,14 +236,16 @@ async fn delete_album(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            if album.owner_user_id != auth.user_id as u64
-                && !state.is_admin(auth.user_id).await
-                && !state.has_role(auth.user_id, "Moderator").await
-            {
-                return Err(AppError::Forbidden(
-                    "Only the album owner or an administrator can delete it".into(),
-                ));
-            }
+            crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id)
+                .await?;
+            crate::api::gallery::require_author_or_moderator(
+                &state,
+                &auth,
+                &album.scope_id,
+                album.owner_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?;
             state
                 .wdb
                 .delete_album(
@@ -332,14 +336,34 @@ async fn delete_item(
             let album = authorized_album(&state, &auth, &album_id).await?;
             crate::channel_access::require_participation(&state, auth.user_id, &album.scope_id)
                 .await?;
-            if !state
+            let item = state
                 .wdb
                 .list_items(&album_id)
                 .await?
-                .iter()
-                .any(|i| i.item_id == item_id)
-            {
-                return Err(AppError::NotFound("Album item not found".into()));
+                .into_iter()
+                .find(|i| i.item_id == item_id)
+                .ok_or_else(|| AppError::NotFound("Album item not found".into()))?;
+            // The item records no submitter, so the uploader of its file stands in for one.
+            let uploader = match upload_file_name(&item.url) {
+                Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
+                None => None,
+            };
+            if uploader != Some(auth.user_id) && auth.user_id as u64 != album.owner_user_id {
+                // Staff act on whoever added the item. When that is unknown it may be anyone,
+                // the server owner included, so only the album's owner or the server owner may.
+                // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
+                // points at, so the adder chooses this attribution until items record their adder.
+                let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
+                crate::api::gallery::require_author_or_moderator(
+                    &state, &auth, &album.scope_id, target, None,
+                )
+                .await?;
+                if uploader.is_none() && !state.is_owner(auth.user_id).await {
+                    return Err(AppError::Forbidden(
+                        "Only the album's owner or the server owner can remove an item whose adder is unknown"
+                            .into(),
+                    ));
+                }
             }
             state
                 .wdb

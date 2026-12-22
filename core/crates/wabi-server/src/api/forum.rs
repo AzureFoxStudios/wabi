@@ -19,12 +19,18 @@ async fn can_moderate(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
+    author_user_id: u64,
+    peer: Option<crate::state::PeerAction>,
 ) -> Result<bool, AppError> {
     let channel = crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
     Ok(!auth.is_guest
         && auth.user_id > 0
         && !crate::channel_access::is_conversation(channel.channel_kind)
-        && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await))
+        && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await)
+        && match peer {
+            Some(action) => state.outranks_or_peer(action, auth.user_id, author_user_id as i64).await,
+            None => state.outranks(auth.user_id, author_user_id as i64).await,
+        })
 }
 
 async fn live_post(
@@ -97,7 +103,7 @@ async fn create_thread(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let post_id = state
@@ -148,7 +154,7 @@ async fn create_post(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let _thread = thread_locks()
@@ -201,7 +207,7 @@ async fn update_post(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
             let _thread = thread_locks()
@@ -209,7 +215,7 @@ async fn update_post(
                 .await;
             let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(&state, &auth, &channel_id).await?
+                && !can_moderate(&state, &auth, &channel_id, existing.author_user_id, None).await?
             {
                 // The existing category organizer updates other members' thread
                 // metadata. It must not also replace text under their identity.
@@ -218,10 +224,10 @@ async fn update_post(
                         .await?;
                 if crate::channel_access::is_conversation(channel.channel_kind)
                     || payload.body != existing.body
-                    || payload.title.as_deref().unwrap_or("") != existing.title
+                    || payload.title.as_deref().is_some_and(|title| title != existing.title)
                 {
                     return Err(AppError::Forbidden(
-                        "Only the author or a moderator can edit this post's text".into(),
+                        "Only the author, or staff who outrank the author, can edit this post's text".into(),
                     ));
                 }
             }
@@ -263,10 +269,17 @@ async fn delete_post(
                 .await;
             let existing = live_post(&state, &channel_id, &thread_id, &post_id).await?;
             if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(&state, &auth, &channel_id).await?
+                && !can_moderate(
+                    &state,
+                    &auth,
+                    &channel_id,
+                    existing.author_user_id,
+                    Some(crate::state::PeerAction::CommunityContent),
+                )
+                .await?
             {
                 return Err(AppError::Forbidden(
-                    "Only the author or a moderator can delete this post".into(),
+                    "Only the author, or staff who outrank the author, can delete this post".into(),
                 ));
             }
             state
@@ -290,6 +303,10 @@ async fn vote_post(
     Path((channel_id, thread_id, post_id)): Path<(String, String, String)>,
     Json(payload): Json<VotePayload>,
 ) -> Result<Json<Value>, AppError> {
+    // Owner decision (question 6, 2026-12-10): guests cannot vote on forum posts.
+    if auth.is_guest {
+        return Err(AppError::Forbidden("Guests cannot vote on forum posts".into()));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission
@@ -337,12 +354,19 @@ async fn mark_solution(
             let _thread = thread_locks()
                 .lock(&format!("{channel_id}:{thread_id}"))
                 .await;
-            live_post(&state, &channel_id, &thread_id, &post_id).await?;
-            live_post(&state, &channel_id, &thread_id, &thread_id)
-                .await?
-                .is_thread_starter
-                .then_some(())
+            let target = live_post(&state, &channel_id, &thread_id, &post_id).await?;
+            let starter = Some(live_post(&state, &channel_id, &thread_id, &thread_id).await?)
+                .filter(|starter| starter.is_thread_starter)
                 .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
+            let caller = auth.user_id as u64;
+            if target.author_user_id == caller
+                || (starter.author_user_id != caller
+                    && !can_moderate(&state, &auth, &channel_id, starter.author_user_id, None).await?)
+            {
+                return Err(AppError::Forbidden(
+                    "Only the thread's author, or staff who outrank them, can choose its solution, and not on their own reply".into(),
+                ));
+            }
             state
                 .wdb
                 .mark_forum_solution(&channel_id, &thread_id, &post_id, auth.user_id as u64)
@@ -355,4 +379,133 @@ async fn mark_solution(
             Ok(Json(json!(post)))
         })
         .await
+}
+
+#[cfg(test)]
+mod announcement_bot_tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Method, Request, StatusCode};
+    use std::time::Duration;
+    use tower::ServiceExt;
+    use wabidb::domain::{ChannelKind, MemberRole};
+
+    async fn state(path: &std::path::Path) -> Arc<AppState> {
+        use crate::config::{LoreAddonConfig, ServerConfig, ServerRole};
+        Arc::new(
+            AppState::new(ServerConfig {
+                host: "127.0.0.1".into(),
+                port: 0,
+                data_dir: path.to_string_lossy().into_owned(),
+                uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+                jwt_secret: "forum-announcement-bot-test".into(),
+                turn_enabled: false,
+                turn_uri: None,
+                turn_secret: None,
+                node_id: "forum-bot-test".into(),
+                is_primary: true,
+                server_role: ServerRole::Authority,
+                authority_url: None,
+                admin_user_ids: vec![],
+                blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+                max_body_size: None,
+                mesh_enabled: false,
+                mesh_peers: vec![],
+                lore: LoreAddonConfig::default(),
+            })
+            .await
+            .unwrap(),
+        )
+    }
+
+    /// A bot holds its registry credential for the whole forum write. The
+    /// answer-14 rank check must not read the registry again under it: a key
+    /// rotation queued on the held reader would make that second read wait
+    /// for ever (tokio's RwLock lets a queued writer go first), and with it
+    /// every later bot sign-in. Covers thread, reply and post edit.
+    #[tokio::test]
+    async fn a_bot_forum_write_in_an_announcement_channel_is_refused_while_a_rotation_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path()).await;
+        let owner = state.wdb.create_user("owner", None, "hash").await.unwrap();
+        let news = state
+            .wdb
+            .create_channel("news", ChannelKind::Announcement, owner, false)
+            .await
+            .unwrap();
+        let app = crate::api::routes::create_api_router(state.clone()).with_state(state.clone());
+        for (name, method, path) in [
+            ("thread", Method::POST, format!("/forum/{news}/threads")),
+            ("reply", Method::POST, format!("/forum/{news}/threads/t1/posts")),
+            ("edit", Method::PUT, format!("/forum/{news}/threads/t1/posts/t1")),
+        ] {
+            let bot = state.wdb.create_user(&format!("forum-bot-{name}"), None, "").await.unwrap();
+            let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+            state.wdb.add_channel_member(&news, bot, MemberRole::Member).await.unwrap();
+            let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+            // Park the request after admission. The channel layer reads the
+            // role gates before admission and channel access reads them again
+            // after it, so hold membership until the layer has run, then hold
+            // the gates and let the request admit.
+            let membership = state.membership_gate.write().await;
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bot {bot_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"title": "bot", "body": "bot body"}).to_string()))
+                .unwrap();
+            let pending = tokio::spawn(app.clone().oneshot(request));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(!pending.is_finished(), "the bot's forum {name} did not wait for admission");
+            let gates = state.server_center.write().await;
+            drop(membership);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while state.membership_gate.try_write().is_ok()
+                    || !state.bot_registry.credential_write_blocked()
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the bot's forum request was never admitted");
+            let writer_state = state.clone();
+            let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                    tokio::pin!(reader);
+                    if futures::poll!(reader.as_mut()).is_pending() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the rotation never queued behind the held credential");
+            drop(gates);
+
+            let response = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .unwrap_or_else(|_| panic!("the bot's forum {name} hung behind a queued rotation"))
+                .unwrap()
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, StatusCode::FORBIDDEN, "bot forum {name}: {body}");
+            assert!(
+                body.contains("Only moderators and above can post in announcement channels"),
+                "bot forum {name}: {body}"
+            );
+            tokio::time::timeout(Duration::from_secs(5), rotation)
+                .await
+                .expect("the rotation stayed blocked after the request ended")
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+        }
+    }
 }

@@ -5,6 +5,7 @@ dist
 *.log
 .env
 .env.local
+.env*
 
 # Tauri/Desktop assets are not required for web container builds.
 src-tauri

@@ -93,6 +93,7 @@ docker run --rm -p 3001:3000 \
 What exists today, plainly:
 
 - **The default is open registration.** With no admission policy saved (or **Open** chosen on the setup screen), anyone who can reach the server's address can create an account without an invitation. Send them the address; they choose **Create account**.
+- **Guests (joining without a password).** On the `claude/bold-pasteur-gfch5s` branch (not merged, not released) guests are refused until the owner or an admin switches them on in Settings › Admin › Who can join, including on a server that never saved that setting; a server that already saved "allow guests" keeps it. The first-run setup screen's "Allow guest access" box starts unticked. Closing guest access signs out guests already inside, so on that branch a server that never saved the setting signs out its guests at its first start after the update.
 - **Invitation links are created only in the desktop app's hosting screen** (`/host`, Tauri builds). The browser app served by this server has no button for creating an invitation.
 - **Invite-only admission** (`auth_policy` mode `invite`) is not offered on the browser setup screen. **Closed** refuses every registration, invitations included.
 - **An invitation link only opens over HTTPS**, or over plain HTTP on `localhost` or a private LAN address (`10.x`, `172.16–31.x`, `192.168.x`). A friend on the internet therefore needs the server behind HTTPS (see *Prod front* above and [NETWORKING.md](../NETWORKING.md)).
@@ -144,7 +145,7 @@ Wabi to the public internet, review these env vars first (all optional, see
 | Env var | Default | Public-instance guidance |
 |---|---|---|
 | `WABI_MAX_BODY_SIZE` | 50 GiB | File/transport ceiling in bytes. Ordinary API JSON, auth POST and whiteboard document PUT have a separate 2 MiB ceiling; a smaller operator limit still wins. Lower the file ceiling for public instances; 50 GiB suits trusted LAN media backups. |
-| `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout. Uploads/static are exempt. 30s is fine publicly; raise only if long API operations matter to you. |
+| `WABI_HTTP_TIMEOUT_SECS` | 30 | API request timeout. Uploads/static are exempt. 30s is fine publicly; raise only if long API operations matter to you. The operator door (`WABI_OPERATOR_PORT`) ignores this setting: its status, reset-owner and revoke-all commands always get 30 seconds. |
 | `WABI_RATE_LIMIT_RPS` / `WABI_RATE_LIMIT_BURST` | see `.env.example` | Keep enabled behind a trusted proxy; set `WABI_TRUSTED_PROXIES` so rate limiting sees real client IPs. |
 | `WABI_METRICS_PUBLIC` | false (admin-gated) | Leave false on public instances. When false, `/metrics` answers only a server admin's bearer token or `WABI_METRICS_TOKEN`; anyone else gets 401/403. `1`/`true`/`yes` serves it to anyone without auth and logs a warning at startup. |
 | `WABI_METRICS_TOKEN` | unset | Scrape secret for Prometheus: send it as `Authorization: Bearer <token>` (in Prometheus, `authorization: { credentials: <token> }` on the scrape job). It opens `/metrics` only, no other route. Use a long random value, e.g. `openssl rand -hex 32`. |
@@ -173,7 +174,7 @@ Also standard: run behind HTTPS (Caddy/cloudflared profile), keep
 
 4. **Investigate repeated login/session-expired redirects.** Stale credentials are one possible cause; verify server readiness and the sign-in response before assuming the cause. Use the app's sign-out/re-authentication path when available. Avoid clearing all site data as a first step: browser-local notes and other local documents may have no server backup. Preserve/export local work before any browser-storage reset.
 
-5. **`TURN_HMAC_KEY` is required when the turn profile runs.** The coturn entrypoint refuses to start without it (compose no longer fails interpolation for everyone else). Generate one: `openssl rand -base64 32`.
+5. **`TURN_HMAC_KEY` is required when the turn profile runs.** The coturn entrypoint refuses to start without it (compose no longer fails interpolation for everyone else). Generate one: `openssl rand -base64 32`. `scripts/launch.sh` and `scripts/setup-forWindows.ps1` write it for you (older versions wrote `TURN_SHARED_SECRET`, which nothing reads). The bundled coturn refuses to relay to private, internal, loopback, link-local and multicast addresses; you can reopen chosen private addresses (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, or fc00::/7) with `TURN_ALLOWED_PEER_IPS`, and any other value stops coturn; see [TURN_SETUP.md](TURN_SETUP.md#where-the-relay-may-send-traffic).
 
 6. **Cloudflare tunnel strips WebSocket upgrade.** If your app disconnects immediately behind CF, set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
 

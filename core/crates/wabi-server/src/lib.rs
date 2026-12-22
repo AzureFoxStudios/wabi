@@ -14,6 +14,7 @@ pub mod blacklist;
 pub mod blobs;
 pub mod bootstrap_guard;
 pub mod bot_delivery;
+pub mod ai_connections;
 pub mod bot_policy;
 pub mod bot_registry;
 pub mod call_access;
@@ -22,6 +23,7 @@ pub mod domain_modules;
 pub mod config;
 pub mod community_roster;
 pub mod error;
+pub mod guest_departure;
 pub mod helper_api;
 pub mod instance_sidecars;
 pub mod instance_operations;
@@ -43,6 +45,7 @@ pub mod media;
 pub mod metrics;
 pub mod nodes;
 pub(crate) mod personal_planner;
+pub mod private_file_removal;
 pub mod push_store;
 pub mod rate_limit;
 pub mod replication_transport;
@@ -61,6 +64,17 @@ pub mod websocket;
 #[cfg(test)]
 #[path = "../../wabi-consensus/src/fork_gate.rs"]
 mod fork_gate;
+// Test binaries only: the Engine.IO polling reader the integration tests use,
+// included so the unit-test socket fixture reads the connect answer with the
+// same code and the same deadline instead of a copy.
+#[cfg(test)]
+#[path = "../tests/fixtures/socket_connect.rs"]
+mod socket_connect;
+// Test binaries only: installs the stand-in `lore` program the API unit tests
+// run, without this process ever holding it open for writing (see that file).
+#[cfg(all(test, unix, feature = "wabi-lore"))]
+#[path = "../tests/fixtures/fake_program.rs"]
+mod fake_program;
 
 #[cfg(feature = "wabi-lore")]
 pub mod lore;

@@ -13,7 +13,11 @@ export interface TailcatMemberKey {
 	publicKey: string;
 	label: string | null;
 	createdAt: string;
+	/** Whether the key's holder may use private access; only "member" keys reach the listener. */
+	ownerAccess: TailcatKeyOwnerAccess;
 }
+
+export type TailcatKeyOwnerAccess = 'member' | 'guest' | 'bot' | 'no_account' | 'unknown';
 
 export interface TailcatStatus {
 	enabled: boolean;

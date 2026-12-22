@@ -31,6 +31,8 @@
 		closeBreakoutRooms,
 		moveUserToVoiceChannel,
 		kickVoiceMember,
+		users,
+		serverMembers,
 		pinChannel,
 		unpinChannel,
 		reorderChannels
@@ -38,6 +40,8 @@
 	import { createChannel, deleteChannel as deleteChannelWithOptions } from '$lib/channelStore';
 	import { sharedChannelsOnly } from '$lib/channelReorder';
 	import { showToast } from '$lib/toast';
+	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import {
 		activeVoiceChannel as callActiveVoiceChannel,
@@ -468,8 +472,11 @@
 		showBreakoutModal = false;
 	}
 	function handleCloseBreakoutRooms(ch: Channel) { closeBreakoutRooms(ch.id); }
-	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || canModerateVoiceMembers); }
-	function canKickVoiceMember(uid: string) { return !!$currentUser && canModerateVoiceMembers && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`); }
+	// Moving or kicking someone else needs a higher rank than theirs, as the server checks.
+	// With the owner's "Admins can act on other admins" switch on, an admin also reaches another admin.
+	function outranksVoiceMember(uid: string) { return canModerateVoiceMembers && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(uid, $users, $serverMembers), $staffPeerActions.adminsOnAdmins); }
+	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || outranksVoiceMember(uid)); }
+	function canKickVoiceMember(uid: string) { return !!$currentUser && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) && outranksVoiceMember(uid); }
 	function handleKickVoiceMember(chId: string, uid: string) { if (!canKickVoiceMember(uid)) return; kickVoiceMember(chId, uid); }
 	function handleVoiceMemberDragStart(e: DragEvent, chId: string, uid: string) { if (!canDragVoiceMember(uid)) { e.preventDefault(); return; } draggedVoiceMember = { userId: uid, channelId: chId }; voiceDropTargetChannelId = null; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', JSON.stringify(draggedVoiceMember)); } }
 	function handleVoiceMemberDragEnd() { draggedVoiceMember = null; voiceDropTargetChannelId = null; }
@@ -791,10 +798,12 @@
 	}
 
 	function emitRootOrders(nextRoot: Channel[], extra: { id: string; position: number; parentId: string | null }[] = []) {
+		// Root rows are unfoldered; a row still holding a non-folder parent (a
+		// breakout under its voice channel) keeps that link.
 		const orders = nextRoot.map((channel, index) => ({
 			id: channel.id,
 			position: index,
-			parentId: null
+			parentId: channel.parentId ?? channel.parentChannelId ?? null
 		}));
 		for (const item of extra) {
 			if (!orders.some((order) => order.id === item.id)) orders.push(item);

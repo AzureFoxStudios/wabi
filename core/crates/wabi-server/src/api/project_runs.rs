@@ -370,6 +370,12 @@ async fn create(
                 "Only a human can request assistant work".into(),
             ));
         }
+        // Owner decision (question 4, 2026-12-10): registered members only.
+        if auth.is_guest || auth.user_id <= 0 {
+            return Err(AppError::Forbidden(
+                "Guests cannot request assistant work; register an account first".into(),
+            ));
+        }
         if !p.provider_consent {
             return Err(AppError::BadRequest("Confirm that this request and selected Project content may be sent to the worker's model provider".into()));
         }
@@ -608,8 +614,28 @@ async fn control(
                 "Worker controls belong to humans".into(),
             ));
         }
+        // Owner decision (question 4, 2026-12-10): registered members only.
+        if auth.is_guest || auth.user_id <= 0 {
+            return Err(AppError::Forbidden(
+                "Guests cannot control assistant work; register an account first".into(),
+            ));
+        }
         let _write = state.wdb.project_run_write.lock().await;
         let mut run = get(&state, &channel, &id)?;
+        let project = state
+            .wdb
+            .get_channel(&channel)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Project channel not found".into()))?;
+        let creator = run.created_by_user_id as i64;
+        if crate::channel_access::reached_only_by_staff_bypass(&state, auth.user_id, &project).await?
+            && creator != auth.user_id
+            && !state.outranks(auth.user_id, creator).await
+        {
+            return Err(AppError::Forbidden(
+                "Join this project to control runs started by members of your rank or above".into(),
+            ));
+        }
         if run.revision != p.expected_revision {
             return Err(conflict());
         }
@@ -773,6 +799,21 @@ async fn step(
                     | "update_page"
             ) {
                 return Err(AppError::BadRequest("This tool is not allowed".into()));
+            }
+            if p.tool == "update_page" {
+                // The bot edits on the creator's behalf, so the creator's rank governs.
+                let project = state
+                    .wdb
+                    .get_channel(&channel)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("Project channel not found".into()))?;
+                crate::api::wiki::require_bypass_rank(
+                    &state,
+                    run.created_by_user_id as i64,
+                    &project,
+                    string(&p.arguments, "pageId")?,
+                )
+                .await?;
             }
             // Persist intent before any tool side effect. A crash here leaves an uncertain
             // pending checkpoint: no automatic retry, even on the same host.

@@ -40,6 +40,8 @@
 	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { requestLiveRoleChange, selectAssignableRoles } from './userListHelpers';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
+	import { staffPeerActions, peerAdminsAllowed } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { resolveDmEntry } from '$lib/dmEntry';
@@ -496,12 +498,22 @@
 		if (isOwnProfile) return false;
 		if ((self.highestRole !== 'owner' && self.highestRole !== 'admin')) return false;
 		if (user.highestRole === 'owner') return false;
+		// Staff powers need a strictly higher rank: only the owner acts on an admin. With the
+		// owner's "Admins can act on other admins" switch on, another admin may change an admin's
+		// role (never to admin; the options below leave Admin out), but not ban them.
+		if (self.highestRole !== 'owner' && (user.highestRole === 'admin' || (user.roles || []).includes('admin'))) {
+			return peerAdminsAllowed(self.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
+		}
 		return true;
 	})();
+	// Banning an admin and lifting an admin's ban stay the owner's, switch or not.
+	$: canBanTarget = canManageRoles && ($currentUser?.highestRole === 'owner' || !(user?.highestRole === 'admin' || (user?.roles || []).includes('admin')));
 
 	// Live role list for the moderation buttons: lore roles from the catalog
 	// plus mod. Kept compact — the member list shows the full set.
-	$: popoutAssignableRoles = canManageRoles ? selectAssignableRoles($roleDefinitions) : [];
+	$: popoutAssignableRoles = canManageRoles
+		? selectAssignableRoles($roleDefinitions).filter((role) => $currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+		: [];
 	$: popoutRoles = popoutAssignableRoles.slice(0, 6);
 	$: hiddenRoleCount = Math.max(0, popoutAssignableRoles.length - popoutRoles.length);
 
@@ -515,19 +527,23 @@
 	}
 	async function setUserRole(role: string) {
 		if (!user?.dbUserId || !canManageRoles) return;
+		const targetUserId = user.dbUserId;
 		roleActionStatus = $_('payment_access_panel.saving');
 		try {
-			await requestLiveRoleChange($socket, user.dbUserId, role);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(role, user.handle || user.username);
+			if (!stepup) { roleActionStatus = ''; return; }
+			await requestLiveRoleChange($socket, targetUserId, role, { stepupToken: stepup.stepupToken });
 			roleActionStatus = $_('upop.role_saved');
 			setTimeout(() => (roleActionStatus = ''), 2200);
 		} catch (error) {
 			console.warn('[profile] role change failed', error);
-			roleActionStatus = $_('upop.role_failed');
+			roleActionStatus = role === 'admin' ? roleChangeErrorText(error, $_('upop.role_failed')) : $_('upop.role_failed');
 		}
 	}
 
 	async function handleBanUser() {
-		if (!user?.dbUserId || !canManageRoles || !browser) return;
+		if (!user?.dbUserId || !canBanTarget || !browser) return;
 		const handle = user.handle || user.username;
 		const confirmed = await confirmAction({
 			title: $_('upop.ban_title', { values: { handle } }),
@@ -549,7 +565,7 @@
 	}
 
 	async function handleUnbanUser() {
-		if (!user?.dbUserId || !canManageRoles) return;
+		if (!user?.dbUserId || !canBanTarget) return;
 		banActionStatus = $_('upop.unbanning');
 		try {
 			const { unbanUser } = await import('$lib/presenceStore');
@@ -695,6 +711,7 @@
 				{localNickname}
 				localNicknamesEnabled={$displayEnhancementSettingsStore.localNicknamesEnabled}
 				canManageRoles={canManageRoles}
+				canBanUser={canBanTarget}
 				targetRole={user?.highestRole || 'member'}
 				roles={popoutRoles}
 				hiddenRoleCount={hiddenRoleCount}

@@ -10,6 +10,102 @@ pub async fn channel_is_live(app: &AppState, channel_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Apply the server safety rules to plaintext a member is about to publish,
+/// as a new message or as an edit. Timeout and Ban take effect here. `Err`
+/// carries the refusal code and text; `Ok(Some(rule))` is a Flag match the
+/// caller records once the write has landed.
+async fn apply_safety_rules(
+    state: &SioState, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
+    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool,
+) -> Result<Option<crate::api::server_center::SafetyRule>, (&'static str, String)> {
+    let safety_rule = match crate::api::server_center::evaluate_safety_rules(
+        &state.app.config.data_dir, text, is_private_conversation,
+    ) {
+        Ok(rule) => rule,
+        Err(error) => {
+            warn!("[safety] policy unreadable; refused message: {error}");
+            return Err(("safety_unavailable", "Server safety policy could not be checked.".into()));
+        }
+    };
+    let Some(rule) = safety_rule else { return Ok(None); };
+    let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
+    match &rule.action {
+        crate::api::server_center::SafetyAction::Flag => Ok(Some(rule)),
+        crate::api::server_center::SafetyAction::Delete => {
+            Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
+        }
+        crate::api::server_center::SafetyAction::Warn => Err(("safety_warning", reason)),
+        crate::api::server_center::SafetyAction::Timeout => {
+            let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
+            let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
+            match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
+                Ok(()) => {
+                    // A timeout also stops a member already speaking in the room's SFU call.
+                    if crate::api::media_permissions::refresh_participant_permissions(&state.app, channel_id, user_id_num).await.is_err() {
+                        warn!("[safety] timeout rule '{}' saved, but media permission refresh failed for user {}", rule.name, user_id_num);
+                    }
+                    Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}")))
+                }
+                Err(error) => {
+                    warn!("[safety] timeout rule '{}' failed to mute user {}: {}", rule.name, user_id_num, error);
+                    Err(("safety_rule_failed", "A server safety rule matched, but its action could not be completed.".into()))
+                }
+            }
+        }
+        crate::api::server_center::SafetyAction::Ban => {
+            match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
+                Ok(()) => {
+                    evict_channel_user(io, &state.app, channel_id, user_id_num).await;
+                    Err(("safety_ban", format!("Banned from this channel: {reason}")))
+                }
+                Err(error) => {
+                    warn!("[safety] ban rule '{}' failed to ban user {}: {}", rule.name, user_id_num, error);
+                    Err(("safety_rule_failed", "A server safety rule matched, but its action could not be completed.".into()))
+                }
+            }
+        }
+    }
+}
+
+/// Members to wake for a new channel message: everyone but the sender who
+/// switched this channel on, has a device, was not woken for it a moment ago,
+/// and is a member who can still open the channel. A channel ban (or a role
+/// gate) keeps the member row, so the row alone does not entitle an account to
+/// push. Fails closed per recipient when access cannot be checked. The access
+/// check runs per account, so it comes last: a large channel costs only the
+/// accounts that asked for push, not every member.
+pub async fn push_recipients(state: &AppState, channel_id: &str, sender: i64) -> Vec<i64> {
+    use crate::api::push::{woken_recently, PushKind};
+    let mut recipients = Vec::new();
+    for recipient in state.push_store.accounts_with_push_channel(channel_id).await {
+        if recipient == sender || woken_recently(recipient, PushKind::ChannelMessage, channel_id) {
+            continue;
+        }
+        // `require_access` also admits admins who never joined; push is for
+        // members only.
+        if matches!(crate::channel_access::is_member(state, recipient, channel_id).await, Ok(true))
+            && crate::channel_access::require_access(state, recipient, channel_id).await.is_ok()
+        {
+            recipients.push(recipient);
+        }
+    }
+    recipients
+}
+
+/// Wake the devices of a channel's members without delaying the message
+/// itself: choosing the recipients runs on its own task.
+fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, from: String) {
+    tokio::spawn(async move {
+        for recipient in push_recipients(&state, &channel_id, sender).await {
+            crate::api::push::spawn_notify(
+                state.clone(), recipient,
+                crate::api::push::PushKind::ChannelMessage,
+                from.clone(), channel_id.clone(),
+            );
+        }
+    });
+}
+
 #[allow(dead_code)]
 async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
@@ -49,6 +145,17 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     }
 
     let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
+    // Access before the rules gate: a missing DM id and someone else's DM
+    // must give an outsider the same refusal.
+    let allowed = match channel_kind.as_deref() {
+        Some("dm") => can_access_dm(&state, user_id_num, &channel_id).await,
+        _ => can_access_channel(&state, user_id_num, &channel_id).await,
+    };
+    if !allowed {
+        warn!("[sio] user {} denied message to channel {}", user_id_num, channel_id);
+        fail("access_denied", "rejected", "You do not have access to this channel.");
+        return;
+    }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
         match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
@@ -59,15 +166,6 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                 return;
             }
         }
-    }
-    let allowed = match channel_kind.as_deref() {
-        Some("dm") => can_access_dm(&state, user_id_num, &channel_id).await,
-        _ => can_access_channel(&state, user_id_num, &channel_id).await,
-    };
-    if !allowed {
-        warn!("[sio] user {} denied message to channel {}", user_id_num, channel_id);
-        fail("access_denied", "rejected", "You do not have access to this channel.");
-        return;
     }
 
     let Some(blacklist) = state.app.get_blacklist().await else {
@@ -83,6 +181,25 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         Ok(false) => {}
         Err(error) => {
             warn!("[sio] could not check message mute: {error}");
+            fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
+            return;
+        }
+    }
+    // Answer 14: only moderators and above post in Announcement channels. Read
+    // the stored kind, not get_channel_kind, which hides a read error as None.
+    let poster_check = match state.app.wdb.get_channel(&channel_id).await {
+        Ok(Some(channel)) => {
+            crate::channel_access::require_announcement_poster(&state.app, user_id_num, channel.channel_kind).await
+        }
+        Ok(None) | Err(_) => Err(crate::error::AppError::Internal("Channel posting rule could not be checked".into())),
+    };
+    match poster_check {
+        Ok(()) => {}
+        Err(crate::error::AppError::Forbidden(_)) => {
+            fail("announcement_staff_only", "rejected", "Only moderators and above can post in announcement channels.");
+            return;
+        }
+        Err(_) => {
             fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
             return;
         }
@@ -113,50 +230,9 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let mut safety_flag = None;
     if !e2ee && !state.app.is_owner(user_id_num).await {
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
-        let safety_rule = match crate::api::server_center::evaluate_safety_rules(
-            &state.app.config.data_dir, &text, is_private_conversation,
-        ) {
-            Ok(rule) => rule,
-            Err(error) => {
-                warn!("[safety] policy unreadable; refused message: {error}");
-                fail("safety_unavailable", "rejected", "Server safety policy could not be checked.");
-                return;
-            }
-        };
-        if let Some(rule) = safety_rule {
-            let reason = rule.reason.clone().unwrap_or_else(|| format!("Safety rule: {}", rule.name));
-            match &rule.action {
-                crate::api::server_center::SafetyAction::Flag => {
-                    safety_flag = Some(rule.clone());
-                }
-                crate::api::server_center::SafetyAction::Delete => {
-                    fail("safety_rule", "rejected", &format!("Message blocked by server safety rule: {}", rule.name));
-                    return;
-                }
-                crate::api::server_center::SafetyAction::Warn => { fail("safety_warning", "rejected", &reason); return; }
-                crate::api::server_center::SafetyAction::Timeout => {
-                    let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-                    let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
-                    match blacklist.restrict_channel(&channel_id, user_id_num, &reason, Some(expires_at)).await {
-                        Ok(()) => fail("safety_timeout", "rejected", &format!("Timed out for {minutes} minute(s): {reason}")),
-                        Err(error) => {
-                            warn!("[safety] timeout rule '{}' failed to mute user {}: {}", rule.name, user_id_num, error);
-                            fail("safety_rule_failed", "rejected", "A server safety rule matched, but its action could not be completed.");
-                        }
-                    }
-                    return;
-                }
-                crate::api::server_center::SafetyAction::Ban => {
-                    match blacklist.restrict_channel(&channel_id, user_id_num, &reason, None).await {
-                        Ok(()) => { evict_channel_user(&io, &state.app, &channel_id, user_id_num).await; fail("safety_ban", "rejected", &format!("Banned from this channel: {reason}")); },
-                        Err(error) => {
-                            warn!("[safety] ban rule '{}' failed to ban user {}: {}", rule.name, user_id_num, error);
-                            fail("safety_rule_failed", "rejected", "A server safety rule matched, but its action could not be completed.");
-                        }
-                    }
-                    return;
-                }
-            }
+        match apply_safety_rules(&state, &io, &blacklist, &channel_id, user_id_num, &text, is_private_conversation).await {
+            Ok(rule) => safety_flag = rule,
+            Err((code, error)) => { fail(code, "rejected", &error); return; }
         }
     }
 
@@ -289,7 +365,15 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         // and newly connected devices receive a DM even before opening it.
         // Do not also emit to the channel room: that duplicates each message.
         match state.app.wdb.list_channel_members(&channel_id).await {
-            Ok(members) => {
+            Ok(all_members) => {
+                // A channel ban keeps the member row; the banned account must
+                // not keep receiving new messages on its account room.
+                let mut members = Vec::with_capacity(all_members.len());
+                for member in all_members {
+                    if blacklist.is_channel_banned(&channel_id, member.user_id as i64).await.is_none() {
+                        members.push(member);
+                    }
+                }
                 // Wake the other members' devices (browser push / UnifiedPush).
                 // Payload carries only the sender and conversation, never the
                 // text, and honours each account's push preferences.
@@ -306,7 +390,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                     }
                 }
                 let rooms: Vec<_> = members.into_iter().map(|member| format!("user-{}", member.user_id)).collect();
-                if let Err(error) = io.to(rooms).emit("message", &payload).await {
+                if let Err(error) = emit_to_rooms_nonempty(&io, rooms, "message", &payload).await {
                     warn!("Failed to broadcast DM {}: {}", channel_id, error);
                 }
             }
@@ -314,26 +398,15 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         }
     } else {
         // Everything that is not a DM wakes devices: the per-channel list in
-        // settings is the switch, read per recipient inside notify_user, so
-        // members who did not switch this channel on never dispatch and the
-        // payload still carries no message text. Mentions / followed-channel
+        // settings is the switch, read before any access check and again per
+        // recipient inside notify_user, so members who did not switch this
+        // channel on never dispatch and the payload still carries no message
+        // text. Mentions / followed-channel
         // push remain separate, unwired work.
         if !e2ee || user_id_num > 0 {
-            match state.app.wdb.list_channel_members(&channel_id).await {
-                Ok(members) => {
-                    for member in &members {
-                        let recipient = member.user_id as i64;
-                        if recipient != user_id_num {
-                            crate::api::push::spawn_notify(
-                                state.app.clone(), recipient,
-                                crate::api::push::PushKind::ChannelMessage,
-                                username.clone(), channel_id.clone(),
-                            );
-                        }
-                    }
-                }
-                Err(error) => warn!("Failed to load channel push recipients for {}: {}", channel_id, error),
-            }
+            spawn_channel_push(
+                state.app.clone(), channel_id.clone(), user_id_num, username.clone(),
+            );
         }
         if let Err(error) = io.to(channel_id).emit("message", &payload).await {
             warn!("Failed to broadcast message: {}", error);
@@ -451,7 +524,6 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         return;
     }
     let user_id = identity.user_id;
-    let username = identity.username;
     let is_private_conversation = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
     let can_moderate_messages = if user_id > 0 && !is_private_conversation {
         state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await
@@ -462,10 +534,11 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             let session = state.app.session_messages.read().await;
             if let Some(msgs) = session.get(&channel_id) {
                 if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
-                    let author = m.get("user").and_then(|v| v.as_str()).unwrap_or("");
+                    // Authorship is the account id only: socket sends cache
+                    // `user-<id>`, REST live sends the bare id. Display names
+                    // are reusable and never prove authorship.
                     let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
-                    if (!username.is_empty() && author == username) || author_uid == socket.id.to_string()
-                        || (user_id > 0 && author_uid == format!("user-{}", user_id)) { allowed = true; }
+                    if user_id > 0 && (author_uid == format!("user-{}", user_id) || author_uid == user_id.to_string()) { allowed = true; }
                 }
             }
         }
@@ -477,6 +550,32 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             }
         }
         if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return; }
+    } else {
+        // Staff delete another account's message only when they strictly
+        // outrank its author. An author that cannot be resolved is left to
+        // the owner. With the owner's staff_peer_actions switch on, an admin
+        // also deletes a different admin's message, only in a channel whose
+        // kind is known to be a community channel (a failed lookup is not).
+        let mut author: Option<i64> = None;
+        {
+            let session = state.app.session_messages.read().await;
+            if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
+                let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+            }
+        }
+        if author.is_none() {
+            if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
+        }
+        let known_community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
+        let allowed = match author {
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await || (known_community && state.app.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, author).await),
+            None => state.app.is_owner(user_id).await,
+        };
+        if !allowed {
+            let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only delete messages of members of lower rank"}));
+            return;
+        }
     }
     // Live messages are session-only and use the reserved live_ ID prefix.
     // Durable messages must commit their tombstone before any visible removal
@@ -513,8 +612,10 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
     }
     let user_id = identity.user_id;
     if user_id <= 0 { let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "You must be signed in to clear messages" })); return; }
-    if !(state.app.is_owner(user_id).await || state.app.is_admin(user_id).await) {
-        let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner or an admin can clear messages" }));
+    // Clearing reaches every author at once, the owner included, so it is the
+    // owner's alone.
+    if !state.app.is_owner(user_id).await {
+        let _ = socket.emit("clear-channel-error", &json!({ "channelId": channel_id, "error": "Only the server owner can clear a channel's history" }));
         return;
     }
     // Sends use this same boundary. Only clear the live cache and notify

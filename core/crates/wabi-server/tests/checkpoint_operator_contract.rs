@@ -16,7 +16,7 @@ use std::{
 use tower::ServiceExt;
 use wabi_server::{
     adapter::WdbAdapter,
-    app_router::build_app_router,
+    app_router::build_operator_router,
     checkpoint_jobs::{CheckpointJobs, CheckpointPhase, CheckpointPolicy},
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     instance_archive::{restore_inactive, LiveExportLimits},
@@ -135,7 +135,7 @@ async fn finished(state: &AppState) -> wabi_server::checkpoint_jobs::CheckpointJ
 async fn full_router_requires_loopback_and_secret_and_keeps_control_reachable_during_pause() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     for method in ["GET", "POST"] {
         assert_eq!(
             call(&app, method, "127.0.0.1:33001", None).await.0,
@@ -162,6 +162,105 @@ async fn full_router_requires_loopback_and_secret_and_keeps_control_reachable_du
     assert_eq!(body["enabled"], false);
     assert_eq!(body["fullInstanceReady"], false);
     drop(pause);
+}
+
+#[tokio::test]
+async fn proxied_loopback_request_with_the_secret_is_not_an_operator() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let app = build_operator_router(state.clone());
+    let owner_before = *state.owner_user_id.read().await;
+    let send = |method: &str, uri: &str, forwarded: Option<(&str, &str)>, body: &str| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("x-operator-secret", SECRET);
+        if let Some((name, value)) = forwarded {
+            request = request.header(name, value);
+        }
+        let mut request = request.body(Body::from(body.to_owned())).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+        app.clone().oneshot(request)
+    };
+    for header in [
+        ("x-forwarded-for", "203.0.113.9"),
+        ("forwarded", "for=203.0.113.9"),
+        ("x-real-ip", "203.0.113.9"),
+        ("cf-connecting-ip", "203.0.113.9"),
+        ("x-forwarded-host", "chat.example"),
+    ] {
+        for (method, uri, body) in [
+            ("GET", "/api/operator/status", ""),
+            ("GET", "/api/operator/checkpoints/", ""),
+            ("POST", "/api/operator/reset-owner", "{\"userId\":424242}"),
+        ] {
+            let status = send(method, uri, Some(header), body).await.unwrap().status();
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "{method} {uri} with {} must refuse a proxied caller",
+                header.0
+            );
+        }
+    }
+    assert_eq!(*state.owner_user_id.read().await, owner_before);
+    // The console caller on the loopback socket with the secret still works.
+    for uri in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        let status = send("GET", uri, None, "").await.unwrap().status();
+        assert_eq!(status, StatusCode::OK, "{uri} must admit a direct console caller");
+    }
+}
+
+#[tokio::test]
+async fn tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
+    let app = build_operator_router(state.clone());
+    let owner_before = *state.owner_user_id.read().await;
+    let token = state.tailcat.pipe_auth_token_for_tests().to_owned();
+    let send = |method: &str, uri: &str, pipe: &[(&str, &str)], body: &str| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("x-operator-secret", SECRET);
+        for (name, value) in pipe {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::from(body.to_owned())).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:33001".parse::<SocketAddr>().unwrap()));
+        app.clone().oneshot(request)
+    };
+    // What the in-process Tailcat forwarder adds, and each tag on its own.
+    let both = [
+        ("x-wabi-pipe-auth", token.as_str()),
+        ("x-wabi-pipe-client", "127.0.0.1:41000"),
+    ];
+    for pipe in [&both[..], &both[..1], &both[1..]] {
+        for (method, uri, body) in [
+            ("GET", "/api/operator/status", ""),
+            ("GET", "/api/operator/checkpoints/", ""),
+            ("POST", "/api/operator/reset-owner", "{\"userId\":424242}"),
+        ] {
+            let status = send(method, uri, pipe, body).await.unwrap().status();
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "{method} {uri} via the Tailcat pipe ({pipe:?}) must be refused"
+            );
+        }
+    }
+    assert_eq!(*state.owner_user_id.read().await, owner_before);
+    // The console caller on the loopback socket with the secret still works.
+    for uri in ["/api/operator/status", "/api/operator/checkpoints/"] {
+        let status = send("GET", uri, &[], "").await.unwrap().status();
+        assert_eq!(status, StatusCode::OK, "{uri} must admit a direct console caller");
+    }
 }
 
 #[tokio::test]
@@ -199,7 +298,7 @@ async fn accepted_owned_job_drains_without_deadlock_restores_state_and_retains_s
         .send_message(&channel, user, "before snapshot", false, &[])
         .await
         .unwrap();
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let held = state.instance_operations.quiesce().await.unwrap();
     let (status, accepted) = call(&app, "POST", "127.0.0.1:33002", Some(SECRET)).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -647,7 +746,7 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
     assert_eq!(lock_before.dev(), lock_after.dev());
     assert_eq!(lock_before.ino(), lock_after.ino());
     let state = Arc::new(restarted);
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let (restart_status, restart_body) = context_call(
         &app,
         &job.id,
@@ -750,7 +849,7 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
 async fn source_route_refuses_forwarded_peer_account_token_unknown_jobs_and_default_off() {
     let temp = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(temp.path())).await.unwrap());
-    let app = build_app_router(state.clone());
+    let app = build_operator_router(state.clone());
     let id = uuid::Uuid::new_v4().to_string();
     let claims = wabi_server::auth_extractor::JwtClaims {
         sub: "1".into(),

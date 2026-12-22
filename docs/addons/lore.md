@@ -452,7 +452,9 @@ is what makes the web Code view and remote wabi-sync instances refresh live.
 | `DELETE` | `/repos/{channel_id}/connect-tokens/{token_hash}` | Revoke by exact hash. Legacy 12-hex prefixes work only when unambiguous within the caller's authority and requested channel; collisions return 409. |
 
 Tokens authenticate as `Authorization: Bearer wblore_…` on explicitly opted-in
-repository-data routes only. They are **not account logins** and cannot be used
+repository-data routes, and on the status probe `GET /api/addons/lore/health`
+(§8.5), which `wabi-sync login` and `wabi-sync status` call. They are **not
+account logins** and cannot be used
 for core account APIs, token creation/listing/revocation, repository lifecycle
 or configuration, branch administration,
 binding/promote/recording operations, or signed-download URL minting (401).
@@ -478,7 +480,10 @@ Within the exact channel for which the token was minted:
 Mint/list/revoke require an account credential, not a connect token. Minting
 requires an active registered non-bot account, explicit membership and at least
 the `lore.stage` capability. Users can list/revoke their own tokens after losing
-it; holders of `lore.admin` can manage others' tokens in channels they can access.
+it; holders of `lore.admin` can manage others' tokens in channels they can access,
+but revoking the token of an account with a staff rank (moderator, admin, owner)
+also needs a strictly higher rank: equal rank is refused and nobody revokes the
+owner's tokens.
 Minting returns `tokenHash` as well as the legacy prefix and one-time plaintext.
 The list contains persisted unrevoked records, which may already be unusable
 because of role changes or account-wide revocation.
@@ -496,7 +501,14 @@ for contract tests and verification limits. (The legacy membership snapshot repa
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." |
+| `GET` | `/api/addons/lore/health` | Returns `{ "status": "ok" }` when the Lore CLI is reachable. **The frontend calls this to decide whether Lore features should light up.** A 404 here means "Lore not built into this server." Needs a credential this server issued: an account sign-in (a guest login counts), a bot key, or a connect token. A caller with none, or with a made-up or expired one, gets 401 and no status. |
+
+A connect token has no repository in this path, so it is checked as a read of
+the repository it was minted for: an unknown or revoked token gets 401, and a
+token whose holder is no longer a member of that repository's channel gets 403
+(tests: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::lore_health_needs_an_account_credential`,
+`::lore_health_still_answers_guests_bots_and_connect_tokens`;
+`core/crates/wabi-server/tests/wabi_sync_contract.rs::the_reachability_probe_accepts_the_clients_own_token_and_no_other`).
 
 **Dependencies absent at request time.** If `lore` or `git` cannot be started after startup (for example the binary was removed), the request answers **503** `Lore addon dependency missing: <program>` rather than 500; the host path stays in the server log (test: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::missing_lore_binary_at_request_time_is_503`; the `git` start failure is covered at the addon level only, test: `core/addons/lore/backend/src/lib.rs::tests::a_git_that_cannot_start_is_a_missing_dependency`). The typed error is `wabi_lore::LoreError` (`DependencyMissing`, `InvalidImportUrl`, `PathIgnored`), mapped in `core/crates/wabi-server/src/error.rs`. Only errors that reach the API still typed are mapped; a few diff/status paths re-wrap errors as text and stay 500 (no test).
 
@@ -723,14 +735,16 @@ truth" design — so it was chosen over the lazy approach.
 
 Account routes use the normal account access-token extractor. File/history
 routes explicitly accept repository-bound `wblore_` connect tokens with exact
-read or read/write scopes. Connect tokens do not authenticate general account,
+read or read/write scopes; the status probe (§8.5) accepts one that is still
+good for a read of its own repository. Connect tokens do not authenticate general account,
 admin, bot-management or host-operation routes. Both account and repository
 denials are checked again after request-body and membership waits. A supplied
 invalid credential cannot fall back to an anonymous signed download.
 
-Signed download links bind the channel, user, file and expiry, have at most a
-one-hour remaining lifetime, and require current membership. Their signatures
-use constant-time verification. They are shareable bearer links for that file;
+Signed download links bind the channel, user, file, revision (or the head,
+when signed without one) and expiry, have at most a one-hour remaining
+lifetime, and require current membership. Their signatures use constant-time
+verification. They are shareable bearer links for that file;
 account logout does not individually revoke an already issued link.
 
 ### 11.2 Authorization
@@ -739,26 +753,29 @@ Authorization is **channel-scoped**. Tests:
 
 - A member's role limits what they can write, and a member who loses the role or the channel loses write access (test: `core/crates/wabi-server/tests/lore_credential_contract.rs::role_loss_limits_writes_and_missing_membership_prevents_minting_dead_tokens`).
 - Promoting a message into a repo requires membership of the target repo's channel (test: `core/crates/wabi-server/tests/lore_promote_membership_contract.rs::promote_requires_membership_of_the_target_repo_channel`).
+- Promoting a message from an Announcement channel needs a moderator, admin or owner, whatever Lore role the caller holds (owner's answer 14; on branch `claude/bold-pasteur-gfch5s`, not merged; test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::a_member_cannot_promote_from_an_announcement_channel`).
 - A read-only member, or a token for another repo, cannot write (test: `core/crates/wabi-server/tests/lore_credential_contract.rs::read_only_and_cross_repo_writes_fail_before_file_side_effects`).
 - Repo delete and repo PATCH require `lore.admin`; lock/unlock require `lore.lock`; review approve/reject require `lore.approve`; a direct promote requires `lore.commit` (tests: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs`, one test per rule: `repo_delete_and_patch_require_lore_admin`, `lock_and_unlock_require_lore_lock`, `review_approve_and_reject_require_lore_approve`, `stage_only_user_cannot_force_a_direct_commit`).
 - Merging a branch requires `lore.approve` as well as the branch gate, so the merge route is not a way around review (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::merging_a_branch_requires_lore_approve`).
-- `POST /repos` on a channel that already has a repo requires `lore.admin`, because it renames the repo, changes its owner and can turn review on (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::recreating_an_existing_repo_requires_lore_admin`).
+- `POST /repos` on a channel that already has a repo requires `lore.admin`, because it renames the repo, changes its owner and can turn review on (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::recreating_an_existing_repo_requires_lore_admin`). `POST /repos`, `POST /repos/{channel_id}/link` and `POST /repos/{channel_id}/external` also need `lore.admin` on a channel whose detached repo's files are still on disk, because each picks those files up (fixed on branch `claude/bold-pasteur-gfch5s`, not merged; test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin`). `POST /repos/import` over a channel's existing (empty) repo also needs `lore.admin`, because it adopts that repo and makes the caller its creator, the same as re-creating it; the refusal comes before any clone (fixed on branch `claude/bold-pasteur-gfch5s`, not merged; test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::importing_over_an_existing_repo_needs_lore_admin`). The handler checks early, and the service checks again against the registration it finds while holding its I/O gate, so a repo created while the import waited is not adopted by a caller who may not take it over (test: `core/addons/lore/backend/src/lib.rs::tests::git_import_does_not_adopt_a_registration_the_caller_may_not_take_over`). `POST /repos/{channel_id}/link` over a channel's existing repo also needs `lore.admin`, because it replaces that repo and makes the caller its creator; this holds for the repo's own creator too, and the refusal comes before any clone (fixed on branch `claude/bold-pasteur-gfch5s`, not merged; test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::linking_over_an_existing_repo_needs_lore_admin`).
+- Deleting or detaching a repo, re-creating it with `POST /repos`, linking over it with `POST /repos/{channel_id}/link`, or importing over its empty registration with `POST /repos/import` also needs a strictly higher staff rank than the account that created it when that account is a moderator, admin or owner; `lore.admin` alone is not enough, and nobody acts on the owner's repo. Bringing back a detached repo carries no rank check, because the creator is not recorded once a repo is detached; whoever brings it back becomes its creator. Revoking another account's connect token follows the same rule (tests: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::deleting_or_taking_over_a_repo_needs_to_outrank_its_creator`, `core/crates/wabi-server/tests/lore_credential_contract.rs::connect_token_revocation_protects_equal_and_higher_staff`).
+- Linking takes a single plain repo name (letters, digits, `.`, `_` or `-`, one segment), compared without case. Linking a name that no channel holds needs `lore.admin`. A name bound to another channel needs membership of that channel. A name left behind by a deleted channel can be re-linked only by the owner or an admin. A bound name cannot be linked onto a detached channel's kept files without `lore.admin` (fixed on branch `claude/bold-pasteur-gfch5s`, not merged; tests: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::linking_a_detached_repo_of_another_channel_is_refused`, `::owner_can_relink_the_repo_of_a_deleted_channel`, `::linking_another_channels_repo_by_an_equivalent_spelling_is_refused`, `::recreating_a_detached_repo_needs_lore_admin`).
 - The `open` default policy does not grant `lore.admin` (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::open_policy_does_not_hand_out_lore_admin`).
 - Holders of `lore.approve` and `lore.admin`, and the server owner, pass those gates (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::holders_of_the_new_capabilities_are_allowed`).
-- Registering an external mirror requires channel membership plus the `lore.commit` or `lore.manage-binding` capability. This is read from `core/crates/wabi-server/src/api/lore.rs` (`register_external_mirror`, `can_edit_lore`); no test covers the capability rule. Repo delete and detach go through `delete_repo` and need `lore.admin`, as above. Earlier text said "limited to channel admins", which the code does not say.
+- Registering an external mirror requires channel membership plus the `lore.commit` or `lore.manage-binding` capability. This is read from `core/crates/wabi-server/src/api/lore.rs` (`register_external_mirror`, `can_edit_lore`); no test covers the capability rule. On a channel whose detached repo's files are still on disk it also needs `lore.admin` (test: `core/crates/wabi-server/tests/lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin`). Repo delete and detach go through `delete_repo` and need `lore.admin`, as above. Earlier text said "limited to channel admins", which the code does not say.
 
 Roles are named bundles of capabilities (`lore_roles.json`), assigned through the role editor. The capabilities, and exactly what each one gates:
 
 | Capability | Enforced on |
 |---|---|
 | `lore.stage` | file upload and delete, recording upload, minting connect tokens, and promoting to a review branch. **This is not review-only:** an upload commits straight to the mainline when the repo's review setting (`auto_branch_on_upload`) is off, which is the default, and a file delete always commits to the mainline. Routing those through review for members without `lore.commit` is *planned* |
-| `lore.commit` | promoting with a direct commit; with `lore.manage-binding`, the repo create/link/import/snapshot/mirror and branch create routes (either capability is enough), and the first half of the branch merge gate |
+| `lore.commit` | promoting with a direct commit; with `lore.manage-binding` (either capability is enough): repo create, link and external mirror registration on a channel with no repo and no kept files; git import into a channel with no repo; snapshot, mirror refresh and branch create on an existing repo; and the first half of the branch merge gate |
 | `lore.manage-binding` | setting and deleting channel bindings (see the line above for the routes it shares with `lore.commit`) |
 | `lore.lock` | lock and unlock |
 | `lore.approve` | review branch approve and reject, and branch merge (together with `lore.commit` or `lore.manage-binding`) |
-| `lore.admin` | repo delete (and detach) and PATCH, `POST /repos` over an existing repo, and listing or revoking other users' connect tokens |
+| `lore.admin` | repo delete (and detach) and PATCH, `POST /repos` over an existing repo, `POST /repos/import` over an existing repo, `POST /repos/{channel_id}/link` over an existing repo, linking (`POST /repos/{channel_id}/link`) a repo name that no channel currently holds, re-creating, linking onto or mirroring over a detached repo whose files were kept, and listing or revoking other users' connect tokens |
 
-Read access is **not** a capability. The repo read routes require channel membership, so a `lore.view` entry on an older stored role is ignored and dropped the next time the role is saved. (`GET /health` requires nothing, and `GET /promotes/{message_id}` checks membership only when a promote record exists.) Server owners and admins hold every capability.
+Read access is **not** a capability. The repo read routes require channel membership, so a `lore.view` entry on an older stored role is ignored and dropped the next time the role is saved. (`GET /health` needs any credential this server issued, but no channel membership; and `GET /promotes/{message_id}` checks membership only when a promote record exists.) Server owners and admins hold every capability.
 
 A member with no Lore role, or with a role id the store does not know, gets the default policy: `view` grants no capability, and `open` grants every capability except `lore.admin`. `lore.admin` always needs a server owner or admin, or a role that lists it.
 
@@ -796,6 +813,8 @@ curl -H "Authorization: Bearer $TOKEN" https://your-server/api/addons/lore/healt
 # -> { "status": "ok" }   (Lore built + CLI reachable)
 # -> 404                   (Lore not compiled into this server)
 # -> { "status": "error" } (CLI missing / unreachable)
+# -> { "status": "disabled" } (Lore compiled in, switched off at runtime)
+# -> 401                   (no credential, or one this server does not accept; Lore is compiled in)
 ```
 
 The **frontend relies on this endpoint** to decide whether to show/attempt Lore
@@ -924,7 +943,7 @@ or alongside `import_from_git` (below) to get working history.
 `POST /repos/import` (`{ channelId, name, upstreamUrl }`) imports an existing
 git repository into a native Lore repo:
 
-1. An empty, auto-created repo for the channel is adopted; a non-empty one is refused and kept, and a repo that already exists returns **409** (tests: `core/addons/lore/backend/src/lib.rs::tests::real_git_import_adopts_empty_auto_created_native_repo`, `core/addons/lore/backend/src/lib.rs::tests::import_refuses_and_keeps_a_detached_non_empty_tree`, `core/addons/lore/backend/src/lib.rs::tests::import_refuses_when_the_existing_path_cannot_be_listed`). The HTTP status itself is not asserted by a test.
+1. An empty, auto-created repo for the channel is adopted by a holder of `lore.admin`; a non-empty one is refused and kept, and a repo that already exists returns **409** (tests: `core/addons/lore/backend/src/lib.rs::tests::real_git_import_adopts_empty_auto_created_native_repo`, `core/addons/lore/backend/src/lib.rs::tests::import_refuses_and_keeps_a_detached_non_empty_tree`, `core/addons/lore/backend/src/lib.rs::tests::import_refuses_when_the_existing_path_cannot_be_listed`). The HTTP status itself is not asserted by a test.
 2. The upstream is cloned into a temp dir. A clone failure returning **502** with the git stderr: no test covers it. A local-path source is refused without replacing the repo (test: `core/crates/wabi-server/src/api/lore.rs::tests::git_import_refuses_local_source_without_replacing_auto_created_repo`).
 3. `.git` is stripped, everything is staged, and one initial commit is made (test: `core/addons/lore/backend/src/lib.rs::tests::real_git_import_adopts_empty_auto_created_native_repo`). Unsafe repository furniture in the source is refused before the Lore CLI runs (test: `core/addons/lore/backend/src/lib.rs::tests::git_import_rejects_unsafe_furniture_before_lore_cli_or_sidecar_write`). Earlier text also said a `.gitignore` is seeded; no test shows that, so it is not claimed.
 

@@ -160,6 +160,9 @@ async fn user(state: &AppState, name: &str) -> u64 {
 // Socket.IO polling client (same protocol fixture as message_delivery_contract)
 // ---------------------------------------------------------------------------
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client {
     app: Router,
     sid: String,
@@ -189,6 +192,25 @@ impl Client {
     fn path(&self) -> String {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open =
             Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new())
@@ -201,7 +223,7 @@ impl Client {
         };
         Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token":token})))
             .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         client.emit("join", json!("encryption contract")).await;
         client.event("init").await;
@@ -2017,32 +2039,255 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
         .await;
     let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
     state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
-    // This test is about encryption consent, not triggers: let the bot post
-    // without one, so only the consent rule decides each answer below.
-    state.bot_policy.set_unprompted(bot, &group, true).await.unwrap();
-    let post = |text: &str| {
+    // This test is about encryption consent, not triggers. A DM or group never
+    // takes an unprompted exception, so the bot answers a person's call the
+    // ordinary way (replyTo), and each refusal below is checked by its text so
+    // a trigger refusal cannot pass for the consent rule.
+    let post = |text: &str, reply_to: Option<String>| {
         let (app, credential, ch, text) = (app.clone(), format!("Bot {bot_token}"), group.clone(), text.to_string());
-        async move { request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":text})).await }
+        async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":text,"replyTo":reply_to}))
+                .await
+        }
     };
     let consent = |uid: u64| {
         let (app, auth, ch) = (app.clone(), bearer(&state, uid), group.clone());
         async move { request(&app, Method::POST, &format!("/e2ee/channels/{ch}/allow-server-readable"), &auth, Value::Null).await.0 }
     };
 
-    let (status, body) = post("bot while pending").await;
+    // Nobody can post readable text yet, so there is no call to answer; the
+    // pending refusal comes before the trigger rule and is checked by its text.
+    let (status, body) = post("bot while pending", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "pending: {body}");
     // The pending refusal itself, not only the every-member rule that would
     // also refuse here (nobody has chosen server-readable yet).
     assert!(body.to_string().contains("pending or enabled"), "pending: {body}");
     assert_eq!(consent(a).await, StatusCode::OK);
-    let (status, body) = post("bot after one member chose").await;
+    // a, having chosen server-readable, calls the bot in the room.
+    let call_text = "@botrule-bot please answer";
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":call_text})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+    let (status, body) = post("bot after one member chose", Some(call.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "b has not chosen server-readable: {body}");
     assert_policy_reason("bot before every member chose", &body);
+    assert!(body.to_string().contains("only after every member"), "not the every-member rule: {body}");
     assert_eq!(consent(b).await, StatusCode::OK);
-    let (status, body) = post("bot after everyone chose").await;
+    let (status, body) = post("bot after everyone chose", Some(call)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let contents = stored(&state, &group).await;
-    assert_eq!(contents, vec!["bot after everyone chose".to_string()]);
+    let mut contents_sorted = contents.clone();
+    contents_sorted.sort();
+    assert_eq!(contents_sorted, vec![call_text.to_string(), "bot after everyone chose".to_string()], "{contents:?}");
+}
+
+/// A bot post holds its rechecked credential until the message is stored, so
+/// a rotation queues behind it. The checks that run under that credential
+/// (here the trigger author) must not read the bot registry again: a second
+/// reader would wait behind the queued rotation for ever while the post holds
+/// the first. The post takes retention before its credential, so the test
+/// pauses it later, on the Live-room label read, with both already held.
+#[tokio::test]
+async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "botlock-a").await;
+    let b = user(&state, "botlock-b").await;
+    let bot = user(&state, "botlock-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"botlock","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    for uid in [a, b] {
+        let (status, body) =
+            request(&app, Method::POST, &format!("/e2ee/channels/{group}/allow-server-readable"), &bearer(&state, uid), Value::Null)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let call_text = "@botlock-bot please answer";
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":call_text})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+
+    let labels = state.channel_auto_delete_label.write().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
+    let post = {
+        let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":"bot answer","replyTo":call}))
+                .await
+        })
+    };
+    // Past the extractor and holding admission, then holding its credential
+    // reader (a writer cannot start), before the rotation is queued.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline || !state.bot_registry.credential_write_blocked() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never took its credential");
+    assert!(!post.is_finished(), "the bot post must wait for the Live-room label read");
+    let rotate = {
+        let registry = state.bot_registry.clone();
+        tokio::spawn(async move { registry.rotate(bot).await })
+    };
+    // The registry lock is write-preferring: once the rotation's writer is
+    // queued behind the post's credential, a new reader blocks too.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tokio::time::timeout(Duration::from_millis(20), state.bot_registry.authenticate("wbt_queue_probe")).await.is_ok() {}
+    })
+    .await
+    .expect("the rotation never queued behind the admitted bot post");
+    assert!(!rotate.is_finished(), "a rotation must wait for the admitted bot post");
+    drop(labels);
+
+    let (post, rotate) = tokio::time::timeout(Duration::from_secs(5), async { (post.await.unwrap(), rotate.await.unwrap()) })
+        .await
+        .expect("the bot post and the queued rotation deadlocked");
+    assert_eq!(post.0, StatusCode::OK, "{}", post.1);
+    assert!(rotate.unwrap().is_some());
+    let mut contents = stored(&state, &group).await;
+    contents.sort();
+    assert_eq!(contents, vec![call_text.to_string(), "bot answer".to_string()], "{contents:?}");
+}
+
+/// Holders of the retention lock ask whether an account is a bot (`is_admin`
+/// in a socket edit, `require_access` in a person's send). Those reads must
+/// answer while a rotation waits, and a bot post must not wait on retention
+/// while it holds its credential: the rotation would then wait on it too.
+#[tokio::test]
+async fn a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bot_post_and_a_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "tri-a").await;
+    let b = user(&state, "tri-b").await;
+    let bot = user(&state, "tri-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"tri","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    for uid in [a, b] {
+        let (status, body) =
+            request(&app, Method::POST, &format!("/e2ee/channels/{group}/allow-server-readable"), &bearer(&state, uid), Value::Null)
+                .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, call) =
+        request(&app, Method::POST, "/messages", &bearer(&state, a), json!({"channel_id":group,"content":"@tri-bot please answer"})).await;
+    assert_eq!(status, StatusCode::OK, "{call}");
+    let call = call["id"].as_str().unwrap().to_string();
+
+    // Party 1 holds retention, as a socket edit or a person's send does.
+    let retention = state.retention_policy_lock.lock().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
+    // Party 2: the bot post, past its extractor and holding admission, then
+    // given time to reach the retention lock.
+    let post = {
+        let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential, json!({"channel_id":ch,"content":"bot answer","replyTo":call}))
+                .await
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never took admission");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!post.is_finished(), "the bot post must wait for the retention lock");
+    // Party 3: the owner rotates the bot's token.
+    let rotate = {
+        let registry = state.bot_registry.clone();
+        tokio::spawn(async move { registry.rotate(bot).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Party 1 now reads the registry while it still holds retention.
+    let admin = tokio::time::timeout(Duration::from_secs(5), state.is_admin(a as i64)).await;
+    assert!(admin.is_ok(), "is_admin under retention deadlocked behind a queued rotation and a held bot credential");
+    // The rotation needs nothing the retention holder has.
+    let rotated = tokio::time::timeout(Duration::from_secs(5), rotate)
+        .await
+        .expect("a rotation waited on a bot post that waits on retention")
+        .unwrap();
+    assert!(rotated.unwrap().is_some());
+    drop(retention);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(5), post).await.expect("the bot post never finished").unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a rotation that returned must refuse the old token: {body}");
+    assert_eq!(stored(&state, &group).await, vec!["@tri-bot please answer".to_string()]);
+}
+
+#[tokio::test]
+async fn a_bot_member_cannot_choose_server_readable_for_a_new_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let a = user(&state, "botchoice-a").await;
+    let b = user(&state, "botchoice-b").await;
+    let bot = user(&state, "botchoice-bot").await;
+    let (bot_token, _) = state.bot_registry.create(bot).await.unwrap();
+    let mut sio_a = Client::connect(&app, &token(&state, a)).await;
+    sio_a
+        .emit("create-group", json!({"requestId":uuid::Uuid::new_v4().to_string(),"groupName":"botchoice","userIds":[format!("user-{b}")]}))
+        .await;
+    let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
+    state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
+    let policy = || {
+        let data: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
+        data["newRoomPolicies"][group.as_str()].clone()
+    };
+    let before = policy();
+    assert_eq!(before["mode"], "pending_encryption", "{before}");
+
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/e2ee/channels/{group}/allow-server-readable"),
+        &format!("Bot {bot_token}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a bot chose server-readable: {body}");
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("server-readable"),
+        "the refusal must name the server-readable choice, not private-room mode: {body}"
+    );
+    assert!(!message.contains("private-room"), "{body}");
+    assert_eq!(policy(), before, "the refused choice changed the room's policy");
+    let (_, room) = room_status(&app, &state, a, &group).await;
+    assert_eq!(room["pendingDefault"], true, "{room}");
+    assert_eq!(room["serverReadableSelected"], false, "{room}");
+
+    // A human member still makes the choice for themselves, and the bot is
+    // not counted among those who consented.
+    let (status, body) = request(
+        &app,
+        Method::POST,
+        &format!("/e2ee/channels/{group}/allow-server-readable"),
+        &bearer(&state, a),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = policy();
+    assert_eq!(after["mode"], "server_readable", "{after}");
+    assert_eq!(after["chosenByUserId"], json!(a), "{after}");
+    assert_eq!(after["consentingUserIds"], json!([a]), "{after}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2163,6 +2408,93 @@ async fn device_identities_cannot_be_silently_replaced_or_restored() {
     assert_eq!(status, StatusCode::CONFLICT, "revoked device restored with its own keys");
     let after: Value = serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
     assert!(!after["devices"][0]["revokedAt"].is_null());
+}
+
+#[tokio::test]
+async fn another_account_cannot_revoke_or_list_my_e2ee_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let b = user(&state, "owned-devices-b").await;
+    let c = user(&state, "owned-devices-outsider").await;
+    let (b_device, c_device) = (device_id(b, 1), device_id(c, 1));
+    register_device(&app, &state, b, &b_device).await;
+    register_device(&app, &state, c, &c_device).await;
+    let list = |uid: u64| {
+        let (app, auth) = (app.clone(), bearer(&state, uid));
+        async move {
+            let (status, body) = request(&app, Method::GET, "/e2ee/devices", &auth, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["devices"].as_array().unwrap().clone()
+        }
+    };
+
+    // Another account's device id is not found for the caller, and stays active.
+    let (status, body) =
+        request(&app, Method::DELETE, &format!("/e2ee/devices/{b_device}"), &bearer(&state, c), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.to_string().contains("E2EE device not found"), "{body}");
+    let b_devices = list(b).await;
+    let entry = b_devices.iter().find(|d| d["deviceId"] == b_device.as_str()).expect("b's device listed");
+    assert!(entry["revokedAt"].is_null(), "another account revoked b's device: {entry}");
+
+    // The device list is scoped to the caller.
+    let c_devices = list(c).await;
+    assert_eq!(c_devices.len(), 1, "{c_devices:?}");
+    assert_eq!(c_devices[0]["deviceId"], c_device.as_str());
+    assert!(c_devices.iter().all(|d| d["userId"].as_u64() == Some(c)), "{c_devices:?}");
+    assert!(!c_devices.iter().any(|d| d["userId"].as_u64() == Some(b)), "{c_devices:?}");
+
+    // Control: the owner revokes its own device.
+    let (status, body) =
+        request(&app, Method::DELETE, &format!("/e2ee/devices/{b_device}"), &bearer(&state, b), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rekeyRequired"], true);
+    let b_devices = list(b).await;
+    assert!(!b_devices.iter().find(|d| d["deviceId"] == b_device.as_str()).unwrap()["revokedAt"].is_null());
+}
+
+#[tokio::test]
+async fn non_participant_cannot_enable_or_rekey_a_conversation() {
+    // Both refusals come from private_room_members, which set_room calls first.
+    // It refuses an outsider twice: channel_access::require_access, then the
+    // conversation membership check. These cases fail only if that call, or
+    // both of its refusals, are removed; neither line alone is the guard.
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let c = user(&state, "setroom-outsider").await;
+    let c_device = device_id(c, 1);
+    register_device(&app, &state, c, &c_device).await;
+
+    // Rekey of an encrypted room at epoch 1.
+    let room = encrypted_group(&app, &state, "outsider-rekey", &["a", "b"]).await;
+    let all = room.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, (c, &c_device), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "outsider rekey: {body}");
+    let (_, status) = room_status(&app, &state, room.users[1], &room.ch).await;
+    assert_eq!(status["epoch"], 1, "{status}");
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::OK, "member rekey control: {body}");
+    let (_, status) = room_status(&app, &state, room.users[1], &room.ch).await;
+    assert_eq!(status["epoch"], 2, "{status}");
+
+    // Enable of a group that is not encrypted yet.
+    let a = user(&state, "outsider-enable-a").await;
+    let b = user(&state, "outsider-enable-b").await;
+    let ch = "group-outsider-enable";
+    state.wdb.create_group(ch, "outsider-enable", a, &[a, b]).await.unwrap();
+    let pending = Room { ch: ch.into(), users: vec![a, b], devices: vec![device_id(a, 1), device_id(b, 1)] };
+    register_device(&app, &state, a, &pending.devices[0]).await;
+    register_device(&app, &state, b, &pending.devices[1]).await;
+    let members = pending.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, (c, &c_device), ch, 1, &members, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "outsider enable: {body}");
+    let (_, status) = room_status(&app, &state, a, ch).await;
+    assert_eq!(status["enabled"], false, "{status}");
+    assert_eq!(status["epoch"], 0, "{status}");
+    let (status, body) = set_room(&app, &state, pending.device(0), ch, 1, &members, false).await;
+    assert_eq!(status, StatusCode::OK, "member enable control: {body}");
 }
 
 #[tokio::test]

@@ -7,19 +7,24 @@
 A server has one role list, shown under Admin, Roles:
 
 1. **Staff ranks, fixed:** Owner, Admin, Moderator. A person has at most one. They are given in People and can never be self-picked. They live with the account (`highestRole`, the RBAC projection).
-2. **Listed roles, the server's own:** for example "Strawberry Crew" or "Banana Jammers". Admins create, rename and remove them.
+2. **Listed roles, the server's own:** for example "Strawberry Crew" or "Banana Jammers". Admins create, rename and remove them; removing a role takes it from everyone who holds it, so only the owner can remove a role that the owner or an account the admin does not strictly outrank holds.
 
 Rules:
 
 - A person can hold **several** listed roles, alongside a staff rank.
 - Each listed role says whether **members may pick it themselves** in Welcome. Roles that do not are given only by staff.
-- Staff give or take any listed role in People.
+- Staff give or take any listed role in People: on themselves, or on an account they strictly outrank (an admin cannot change the owner's or another admin's roles).
 - A room can **need a role**. Only holders see and use it. Moderators, admins and the owner can always open it. A room that moderators must not see uses the admin minimum rank instead (the owner can open everything).
+- In an **Announcement channel** only moderators, admins and the owner post messages, edit messages, start or reply to forum threads and promote attachments to Lore; members, guests and bots cannot (owner's answer 14: members read and react). It is a rank threshold, so listed roles and the admins-on-admins switch do not change it.
 - Signed-in members can see who holds which role (the profile card lists them). Guests cannot.
+
+## Admins can act on other admins
+
+Staff ranks follow a strict ladder: an account uses a staff power only on an account it strictly outranks, so by default an admin cannot act on another admin. The owner has one switch under Admin, Roles, "Admins can act on other admins", built on this branch and not yet merged or deployed. It is off by default, only the owner can change it, and turning it on asks for the owner's password. While it is on, an admin can do these things to a different admin who is not the owner: give them the Moderator or Member role (which takes their admin role away); mute, deafen, kick or move them in voice channels and close breakout rooms they are in (not while the owner is in one or created one); lift a voice mute or deafen whose record names someone other than the current owner as the one who placed it; delete or pin their messages and delete their forum posts, gallery works, feedback on gallery works and albums in community channels (deleting their album or gallery work also removes what others, the owner included, added to it); and end their presentation in a community channel (not one the owner created or is presenting). Nobody but the owner makes anyone an admin, and an admin listed in the server configuration cannot be moved off Admin in the app. The switch gives no power inside DMs or groups, and nothing over the owner. Listed roles are not affected: the statements above about who gives or takes them stay as they are, switch or not. The full list of what stays the owner's is in the [authorization adjudication plan](../plans/2026-12-08-authorization-adjudication.md#the-admins-on-admins-switch-as-built-branch-2026-12-09).
 
 ## Role reactions
 
-Staff can link emoji on a message to listed roles (message menu, "Role reactions…"). The linked emoji are shown under the message with the role's name.
+Staff can link emoji on a message to listed roles (message menu, "Role reactions…"). The linked emoji are shown under the message with the role's name. They do so only on their own messages or on messages by an account they strictly outrank; that holds for clearing the links too.
 
 - Reacting with a linked emoji gives the role; removing the reaction gives it up. The member is told either way.
 - Only roles members may pick themselves can be linked. This is checked when the reaction arrives, not only when the link is saved. A link is dropped when its role leaves the list or becomes staff-given.
@@ -32,9 +37,9 @@ Staff can link emoji on a message to listed roles (message menu, "Role reactions
 Listed roles were introduced as "community roles", and storage keeps that name so existing servers and older apps keep working. Only the wording changed.
 
 - `server_center.json`: `communityRoles` (`id`, `name`, `description`, `selfAssignable`), `memberCommunityRoles` (user id to role ids), `channelCommunityRoles` (room id to the role it needs). A role stored without `selfAssignable` is self-pickable, as every role was before the field existed.
-- `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value.
+- `GET/PUT /api/server-center/community-roles` (admins): the list and the rooms. A PUT that omits `selfAssignable` for an existing role keeps the stored value. A PUT that leaves out a role held by the owner, or by an account the caller does not strictly outrank (other than the caller), is refused with 403 unless the caller is the owner. So is a PUT that would drop role reactions (by removing a linked role or making it staff-given) from a message the caller could not set them on.
 - `PUT /api/server-center/reception/roles` (a member, for themselves): only self-pickable roles; roles staff gave are kept whatever the request says.
-- `PUT /api/server-center/members/{userId}/roles` (admins): set a member's listed roles.
+- `PUT /api/server-center/members/{userId}/roles` (admins): set the listed roles of the caller or of an account the caller strictly outranks.
 - `GET /api/server-center/role-holders` (signed-in members): the list and who holds what.
 
 Room access is decided in `channel_access.rs` (`own_channel_role_allows`).

@@ -44,6 +44,10 @@ export interface ConfirmDialogProps {
 	overlayZIndex: string;
 	onConfirm: () => void;
 	onCancel: () => void;
+	/** Only for promptPassword: the label of a password field shown in the dialog. */
+	passwordLabel?: string;
+	/** Only for promptPassword: receives the typed password just before onConfirm. */
+	onPassword?: (password: string) => void;
 }
 
 export interface MountedConfirm {
@@ -106,7 +110,7 @@ function settle(entry: Pending, value: boolean) {
 	}
 }
 
-export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+function show(options: ConfirmOptions, password?: { label: string; take: (value: string) => void }): Promise<boolean> {
 	if (current) settle(current, false);
 
 	return new Promise<boolean>((resolve) => {
@@ -122,7 +126,8 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
 			variant: options.danger ? 'danger' : 'info',
 			overlayZIndex: CONFIRM_Z,
 			onConfirm: () => settle(entry, true),
-			onCancel: () => settle(entry, false)
+			onCancel: () => settle(entry, false),
+			...(password ? { passwordLabel: password.label, onPassword: password.take } : {})
 		};
 
 		let mounted: MountedConfirm | Promise<MountedConfirm>;
@@ -145,4 +150,21 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
 			}
 		);
 	});
+}
+
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+	return show(options);
+}
+
+/**
+ * Asks for the signed-in account's own password (for a step-up), in the same single confirm
+ * slot. Resolves the typed password, or null on Cancel, Esc, the scrim, an empty field or a
+ * dialog that could not be shown. The caller spends it at once and never keeps it.
+ */
+export async function promptPassword(options: ConfirmOptions & { label: string }): Promise<string | null> {
+	let typed = '';
+	const confirmed = await show(options, { label: options.label, take: (value) => { typed = value; } });
+	const password = confirmed ? typed : '';
+	typed = '';
+	return password || null;
 }

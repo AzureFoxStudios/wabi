@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { socket as socketState } from '$lib/socketConnectionState';
 	import { createAdminBadgeMutation, type AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 	import { createAdminRoleCatalog, type AdminRoleDefinition } from '$lib/adminRoleCatalog';
@@ -18,6 +19,7 @@
 	import { selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { layoutStore } from '$lib/layoutStore';
 	import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
+	import { staffPeerActions, peerAdminsAllowed } from '$lib/staffPeerActions';
 	import { refreshSavedServer, currentSavedServer } from '$lib/savedServers';
 	import { getServerUrl, resolveServerUrl, activeServerUrl } from '$lib/serverUrl';
 	import {
@@ -194,7 +196,9 @@
 	const canModerate = $derived(canManageRoles || $currentUser?.highestRole === 'mod');
 	const manageableUserRoleOptions = $derived.by((): ManagedUserRole[] => {
 		const roles = roleDefinitions.filter((role) => ['member', 'mod', 'admin'].includes(role.roleName)).map((role) => role.roleName as ManagedUserRole);
-		return roles.length > 0 ? roles : ['member', 'mod', 'admin'];
+		const offered: ManagedUserRole[] = roles.length > 0 ? roles : ['member', 'mod', 'admin'];
+		// Only the owner makes an administrator; the server refuses anyone else.
+		return $currentUser?.highestRole === 'owner' ? offered : offered.filter((role) => role !== 'admin');
 	});
 	const customChannels = $derived(adminChannelDirectory($channels));
 	const openAdminChannel = createAdminChannelOpener({
@@ -269,11 +273,32 @@
 		if (!user.dbUserId || user.isRegistered === false) return false;
 		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
 		if (latest.highestRole === 'owner' || latest.isRegistered === false) return false;
+		// Staff powers need a strictly higher rank: only the owner acts on an admin.
+		if ($currentUser.highestRole !== 'owner' && userHasRole(latest, 'admin')) return false;
 		return true;
 	}
 
+	// Changing a role is the one roster control the owner's "Admins can act on other admins"
+	// switch reaches: another admin may then move an admin down (never to admin). Everything else
+	// on an admin (badges, password, payments, the actions block) keeps canManageTargetUser.
+	function canChangeTargetRole(user: User): boolean {
+		if (canManageTargetUser(user)) return true;
+		if (!canManageRoles || !$currentUser || isCurrentUserEntry(user)) return false;
+		if (!user.dbUserId || user.isRegistered === false) return false;
+		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		if (latest.highestRole === 'owner' || latest.isRegistered === false || !userHasRole(latest, 'admin')) return false;
+		return peerAdminsAllowed($currentUser.highestRole, 'admin', $staffPeerActions.adminsOnAdmins);
+	}
+
+	// The server refuses a non-owner resetting another administrator's password.
+	function canResetTargetPassword(user: User): boolean {
+		if (!canManageTargetUser(user)) return false;
+		const latest = rosterUsers.find((entry) => entry.dbUserId === user.dbUserId) ?? user;
+		return $currentUser?.highestRole === 'owner' || !userHasRole(latest, 'admin');
+	}
+
 	function openPasswordReset(user: User) {
-		if (canManageTargetUser(user)) passwordResetTarget = user;
+		if (canResetTargetPassword(user)) passwordResetTarget = user;
 	}
 
 	function isCurrentUserEntry(user: User): boolean {
@@ -294,7 +319,9 @@
 	async function setUserRoleLevel(user: User, nextRole: ManagedUserRole) {
 		const isCurrent = captureAdminWork();
 		if (!isCurrent()) return;
-		if (!canManageTargetUser(user) || !user.dbUserId || roleBusyUserIds.includes(user.dbUserId)) return;
+		if (!canChangeTargetRole(user) || !user.dbUserId || roleBusyUserIds.includes(user.dbUserId)) return;
+		// Only the owner makes an administrator; the server refuses anyone else.
+		if ($currentUser?.highestRole !== 'owner' && nextRole === 'admin') return;
 		const currentRole = getManagedUserRole(user);
 		if (currentRole === nextRole) return;
 		// The server uses one authoritative role, so replacing it is one command.
@@ -303,12 +330,15 @@
 		roleBusyUserIds = [...roleBusyUserIds, userId];
 		roleActionError = ''; roleActionStatus = '';
 		try {
-			await assignRole(userId, nextRole);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(nextRole, user.username);
+			if (!stepup || !isCurrent()) return;
+			await assignRole(userId, nextRole, stepup.stepupToken);
 			if (!isCurrent()) return;
 			roleActionStatus = `${user.username} is now ${getRoleLabel(nextRole)}.`;
 		} catch (error) {
 			if (!isCurrent()) return;
-			roleActionError = error instanceof Error ? error.message : 'Could not change this member’s role.';
+			roleActionError = roleChangeErrorText(error, 'Could not change this member’s role.');
 		} finally {
 			if (!isCurrent()) return;
 			roleBusyUserIds = roleBusyUserIds.filter((id) => id !== userId);
@@ -809,6 +839,8 @@
 			{searchQuery}
 			{canManageRoles}
 			{canManageTargetUser}
+			{canChangeTargetRole}
+			{canResetTargetPassword}
 			{getRoleLabel}
 			{getManagedUserRole}
 			{manageableUserRoleOptions}
@@ -852,6 +884,8 @@
 		{searchQuery}
 		{canManageRoles}
 		{canManageTargetUser}
+		{canChangeTargetRole}
+		{canResetTargetPassword}
 		{getRoleLabel}
 		{getManagedUserRole}
 		{manageableUserRoleOptions}
@@ -959,6 +993,6 @@
 
 {/if}
 
-{#if passwordResetTarget && canManageTargetUser(passwordResetTarget)}
-	<AdminPasswordReset user={passwordResetTarget} {canManageTargetUser} onClose={() => passwordResetTarget = null} />
+{#if passwordResetTarget && canResetTargetPassword(passwordResetTarget)}
+	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => passwordResetTarget = null} />
 {/if}

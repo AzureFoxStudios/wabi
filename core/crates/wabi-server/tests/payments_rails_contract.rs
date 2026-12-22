@@ -174,9 +174,11 @@ async fn promptpay_wallet_and_normalized_mobile_qrs_use_the_correct_proxy_namesp
 async fn addons_endpoint_lists_payments_rails() {
     let (_tmp, app) = fresh_server().await;
     let _ = &_tmp; // keep the temp data dir alive for the engine
+    // Owner answer 39: the add-on list needs an account credential.
+    let reader = register(&app, "addon-reader").await;
     let addons: Value = body_json(
         app.clone()
-            .oneshot(authed("GET", "/addons", "", None))
+            .oneshot(authed("GET", "/addons", &reader, None))
             .await
             .unwrap(),
     )

@@ -110,6 +110,13 @@ pub async fn handle_assign_badge(socket: SocketRef, data: Value, state: &SioStat
         fail("Not authorized");
         return;
     }
+    // A badge on another account is a staff power on that account: only a
+    // strictly higher rank may give or take it (nobody acts on the owner).
+    if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {
+        warn!("[sio] assign-badge: user {} does not outrank user {}", caller_id, target_user_id);
+        fail("Not authorized");
+        return;
+    }
 
     if let Err(e) = state.app.wdb.ingest_event("badges", "assign_badge", &json!({
         "userId": target_user_id,
@@ -165,6 +172,13 @@ pub async fn handle_remove_badge(socket: SocketRef, data: Value, state: &SioStat
     let caller_id = identity.user_id;
     if identity.is_guest || !state.app.is_admin(caller_id).await {
         warn!("[sio] remove-badge: user {} not authorized", caller_id);
+        fail("Not authorized");
+        return;
+    }
+    // A badge on another account is a staff power on that account: only a
+    // strictly higher rank may give or take it (nobody acts on the owner).
+    if target_user_id != caller_id && !state.app.outranks(caller_id, target_user_id).await {
+        warn!("[sio] remove-badge: user {} does not outrank user {}", caller_id, target_user_id);
         fail("Not authorized");
         return;
     }

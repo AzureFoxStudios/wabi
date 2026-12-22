@@ -211,6 +211,10 @@ pub struct ProjectionState {
     /// The domain modules (id and version) whose indexes in this state are
     /// complete; written into every snapshot. See `crate::domain_modules`.
     domain_versions: RwLock<std::collections::BTreeMap<String, u32>>,
+    /// Whether the users preflight refuses a new name that only looks like
+    /// another account's name (question 9). In memory only, never written
+    /// to a snapshot; true (strict) until something sets it.
+    lookalike_names_refused: AtomicBool,
 }
 
 /// Index names the messages projection used while it lived in the skip maps.
@@ -257,7 +261,20 @@ impl ProjectionState {
             incomplete_log_below: AtomicU64::new(0),
             read_model: OnceLock::new(),
             domain_versions: RwLock::new(std::collections::BTreeMap::new()),
+            lookalike_names_refused: AtomicBool::new(true),
         }
+    }
+
+    /// Whether new account names that only look like another account's
+    /// username or handle are refused. True unless set otherwise.
+    pub fn lookalike_names_refused(&self) -> bool {
+        self.lookalike_names_refused.load(Ordering::Acquire)
+    }
+
+    /// Choose whether look-alike account names are refused. Exact copies are
+    /// refused either way.
+    pub fn set_lookalike_names_refused(&self, refuse: bool) {
+        self.lookalike_names_refused.store(refuse, Ordering::Release);
     }
 
     /// Declare which domain modules' indexes this state holds completely.

@@ -64,6 +64,8 @@ Caddy is the repository's boring reverse-proxy/TLS option, not a mandatory compo
 
 When using a reverse proxy, preserve the HTTP and realtime upgrade behavior Wabi requires and keep the origin private where practical.
 
+A proxy on the same host as Wabi should set `X-Forwarded-For` (or `X-Real-IP`) so rate limiting and address bans see the real client. Caddy does by default; nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. The break-glass `/api/operator` routes do not depend on it: the main port answers 403 to every `/api/operator` request whatever the proxy sends, and those routes are served only on the separate operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091). Never forward that port (`docs/SECURITY-MODEL.md` §7).
+
 ## 4. Calls and media
 
 Wabi's calling implementation has evolved across WebRTC and Wabi relay/media-lane paths. Optional coturn and LiveKit profiles exist for deployments that need TURN/SFU behavior.
@@ -120,6 +122,8 @@ Do not put “regional HA” or “automatic failover” in front of this behavi
 ### Trusted helper pairing
 
 An Authority grants helper capabilities when it creates a pairing token. A helper heartbeat can report current load and reachability, but cannot grant itself another capability such as `Standby` or `Backup`. The Authority keeps node IDs, one-time tokens, node secrets, revocations and granted capabilities in `node_registry.json`. On Unix, saves use a private `0600` file and an atomic replacement; a damaged or unreadable registry now stops Authority startup instead of silently replacing the trusted-node list with an empty one. Restore this file from a verified instance backup rather than deleting it to make startup succeed. This registry is for scoped helpers; it is not a voting membership list, a writer lease or proof of a recoverable standby.
+
+On branch `claude/bold-pasteur-gfch5s` (not merged, not deployed), two things change for helpers. A helper with the blob-cache capability now sends its node ID and node secret (`x-wabi-node-id`, `x-wabi-node-secret`) when a mirror job fetches a file's bytes and details from `/api/blobs/{hash}`, because those two routes now answer `401` to a caller with neither an account credential nor a paired blob-cache helper's credential. A helper built before that change fails its mirror jobs with `download failed: 401` until it is updated; its pairing stays valid, so update the Authority and its blob-cache helpers together. The helper list and LAN route tokens (`/api/lan/discover`, `/api/lan/route`) are for registered members only: a guest or a bot gets `403`. A LAN route for a media room names only a helper paired with the media relay (call) capability; if none is online the route answers `204`, so a worker-only helper is no longer offered for calls. Routes for blob downloads, uploads and cache reads still go to any online helper that reported a local address. Nobody has checked a real Authority and helper pair after this change.
 
 ### WabiDB peer replication — experimental
 

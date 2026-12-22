@@ -20,27 +20,30 @@ pub async fn get_payment_access(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let auth = super::authenticate_account(&headers, &state).await.ok();
-    if let Some(auth) = auth {
-        let admission = match super::access::admit_payment(&state, &auth).await {
-            Ok(admission) => admission,
-            Err(response) => return response,
-        };
-        let is_owner = admission.is_owner;
-        let import_legacy = admission.is_admin;
-        let operation_state = state.clone();
-        return admission
-            .run(&operation_state, async move {
-                payment_access_response(state, Some(auth), is_owner, import_legacy).await
-            })
-            .await;
-    }
-    payment_access_response(state, None, false, false).await
+    // Owner answer 39: signed-in people only. A caller with no credential or
+    // a bad one gets the same 401 the other payment routes give, not the
+    // stored policy. A guest login is an account credential and still reads it.
+    let auth = match super::authenticate_account(&headers, &state).await {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    let admission = match super::access::admit_payment(&state, &auth).await {
+        Ok(admission) => admission,
+        Err(response) => return response,
+    };
+    let is_owner = admission.is_owner;
+    let import_legacy = admission.is_admin;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            payment_access_response(state, auth, is_owner, import_legacy).await
+        })
+        .await
 }
 
 async fn payment_access_response(
     state: Arc<AppState>,
-    auth: Option<crate::auth_extractor::AuthUser>,
+    auth: crate::auth_extractor::AuthUser,
     is_owner: bool,
     import_legacy: bool,
 ) -> Response {
@@ -53,28 +56,17 @@ async fn payment_access_response(
     };
     // WS-3: the actor is now computed server-side from the persisted policy
     // and user blocks, matching the frontend PaymentAccessActorStatus contract.
-    let actor = match auth {
-        Some(auth) => match super::evaluate_payment_access_with_owner(
-            &state,
-            &policy,
-            auth.user_id,
-            auth.is_guest,
-            is_owner,
-        )
-        .await
-        {
-            Ok(actor) => actor,
-            Err(error) => return super::access_unavailable(&error),
-        },
-        None => serde_json::json!({
-            "authenticated": false,
-            "userId": null,
-            "roles": [],
-            "blocked": false,
-            "canCreate": false,
-            "reasonCode": "unauthenticated",
-            "reason": "Sign in to create payments."
-        }),
+    let actor = match super::evaluate_payment_access_with_owner(
+        &state,
+        &policy,
+        auth.user_id,
+        auth.is_guest,
+        is_owner,
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err(error) => return super::access_unavailable(&error),
     };
     Json(json!({ "success": true, "policy": policy, "actor": actor })).into_response()
 }
@@ -226,7 +218,13 @@ pub async fn delete_account_link(
         .await
 }
 
-pub async fn get_donation_config(State(state): State<Arc<AppState>>) -> Response {
+pub async fn get_donation_config(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Err(response) = super::authenticate_account(&headers, &state).await {
+        return response;
+    }
     let config = match get_policy_row(&state, "policy:payments_donations").await {
         Ok(Some(value)) => match serde_json::from_value::<PaymentDonationConfig>(value) {
             Ok(config) => config,
@@ -305,14 +303,26 @@ pub async fn create_user_block(
         Err(response) => return response,
     };
     let admin_id = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
+            if !super::may_act_on(&state, owner, admin_id, input.user_id).await {
+                return json_error(
+                    StatusCode::FORBIDDEN,
+                    "Only the server owner can restrict another administrator",
+                );
+            }
             let _policy = state.payment_policy_lock.clone().lock_owned().await;
             let workspace_id = input
                 .workspace_id
                 .clone()
                 .unwrap_or_else(|| DEFAULT_WORKSPACE_ID.to_string());
+            if let Err(response) =
+                super::may_place_block(&state, owner, admin_id, &workspace_id, input.user_id).await
+            {
+                return response;
+            }
             let now = chrono::Utc::now().timestamp_millis();
             let block = PaymentUserBlock {
                 user_id: input.user_id,
@@ -344,10 +354,17 @@ pub async fn clear_user_block(
         Ok(admission) => admission,
         Err(response) => return response,
     };
+    let actor = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
             let _policy = state.payment_policy_lock.clone().lock_owned().await;
+            if let Err(response) =
+                super::may_lift_block(&state, owner, actor, blocked_user_id).await
+            {
+                return response;
+            }
             if let Err(e) = state
                 .wdb
                 .delete_payment_user_block(DEFAULT_WORKSPACE_ID, blocked_user_id)

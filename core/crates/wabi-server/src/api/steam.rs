@@ -83,6 +83,15 @@ impl SteamCache {
         if e.1>=max {return Err(AppError::TooManyRequests("Please wait before trying Steam again".into()));}
         e.1+=1; Ok(())
     }
+    /// Moves a waiting flow to Verified as the Steam callback would, so tests can
+    /// reach /link/complete without Steam's servers. Not reachable over HTTP.
+    #[doc(hidden)]
+    pub fn mark_verified_for_tests(&mut self, ticket: &str, steam_id: &str, receipt: &str) -> bool {
+        match self.flows.get_mut(ticket) {
+            Some(f) if matches!(f.stage,Stage::Waiting) => {f.stage=Stage::Verified {steam_id:steam_id.into(),receipt:digest(receipt)}; true}
+            _ => false,
+        }
+    }
 }
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -182,9 +191,13 @@ fn verified_body(bytes: &[u8]) -> bool {
     fields.get("ns")==Some(&NS) && fields.get("is_valid")==Some(&"true")
 }
 async fn callback(State(state): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> Result<Response> {
-    require_enabled(&state).await?;
+    // Anonymous by necessity (Steam's browser redirect lands here), so it must
+    // not tell a stranger whether Steam is on (answer 39): with Steam off it
+    // answers exactly as for a ticket that names no connection.
+    let enabled=enabled_for(&state).await;
     let fields=callback_fields(raw.as_deref().unwrap_or(""))?;
     let ticket=fields.get("ticket").filter(|s|valid_secret(s)).ok_or_else(||bad("Missing connection ticket"))?;
+    if !enabled {return Err(bad("Connection expired; start again in Wabi"));}
     let (steam_id, nonce)={
         let mut runtime=state.steam_cache.lock().await; runtime.prune();
         let flow=runtime.flows.get(ticket).ok_or_else(||bad("Connection expired; start again in Wabi"))?;

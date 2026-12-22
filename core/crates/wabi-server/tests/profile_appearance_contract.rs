@@ -71,6 +71,9 @@ fn router(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client {
     app: Router,
     sid: String,
@@ -104,6 +107,25 @@ impl Client {
     fn path(&self) -> String {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(
             app,
@@ -125,7 +147,7 @@ impl Client {
             format!("40{}", json!({"token":token})),
         )
         .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         // Namespace acceptance is not the application's initialized state.
         // Match the real client: finish join/init before issuing profile saves.
@@ -594,5 +616,330 @@ async fn profile_upload_sniffs_the_extension_and_preserves_the_original_bytes() 
         )
         .unwrap(),
         bytes
+    );
+}
+
+#[tokio::test]
+async fn guest_session_cannot_upload_profile_media_picture_or_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let uid = state
+        .wdb
+        .create_user("guest-artist", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let app = router(&state);
+    let now = chrono::Utc::now().timestamp();
+    let guest = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("user-{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    let member = token(&state, uid);
+    let bytes = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let upload = |path: &'static str, field: &'static str, auth: String| {
+        let app = app.clone();
+        async move {
+            let mut body = format!("--profile-fixture\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"pixel.gif\"\r\nContent-Type: image/gif\r\n\r\n").into_bytes();
+            body.extend_from_slice(bytes);
+            body.extend_from_slice(b"\r\n--profile-fixture--\r\n");
+            let response = app
+                .oneshot(
+                    Request::post(path)
+                        .header("authorization", format!("Bearer {auth}"))
+                        .header(
+                            "content-type",
+                            "multipart/form-data; boundary=profile-fixture",
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let value: Value = serde_json::from_slice(
+                &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+            )
+            .unwrap_or(Value::Null);
+            (status, value)
+        }
+    };
+    let listing = || {
+        let mut names: Vec<String> = std::fs::read_dir(&state.config.uploads_dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let routes = [
+        ("/upload-profile-media", "file", "fileUrl"),
+        ("/upload-profile-picture", "profilePicture", "profilePictureUrl"),
+        ("/upload-background-image", "backgroundImage", "backgroundImageUrl"),
+    ];
+
+    for (path, field, _) in routes {
+        let files_before = listing();
+        let records_before = state.upload_registry.list().await.len();
+        let (status, body) = upload(path, field, guest.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "guest upload to {path} was not refused as forbidden: {status} {body}"
+        );
+        assert_eq!(body["type"], "Forbidden", "guest upload to {path}: {body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .is_some_and(|e| e.starts_with("Guests cannot upload")),
+            "guest upload to {path} refused for the wrong reason: {body}"
+        );
+        assert_eq!(listing(), files_before, "guest upload to {path} wrote a file");
+        assert_eq!(
+            state.upload_registry.list().await.len(),
+            records_before,
+            "guest upload to {path} registered an upload"
+        );
+    }
+
+    // The same account's non-guest session uploads the same body to each route.
+    for (path, field, key) in routes {
+        let records_before = state.upload_registry.list().await.len();
+        let (status, body) = upload(path, field, member.clone()).await;
+        assert_eq!(status, StatusCode::OK, "member upload to {path}: {body}");
+        let url = body[key].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(
+                Path::new(&state.config.uploads_dir).join(url.strip_prefix("/uploads/").unwrap())
+            )
+            .unwrap(),
+            bytes
+        );
+        assert_eq!(state.upload_registry.list().await.len(), records_before + 1);
+    }
+}
+
+#[tokio::test]
+async fn layout_save_cannot_set_profile_media_urls() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let stored_root = |uid: u64| {
+        let state = state.clone();
+        async move {
+            state
+                .wdb
+                .get_user_layout(uid)
+                .await
+                .unwrap()
+                .map(|record| serde_json::from_str::<Value>(&record.layout_json).unwrap())
+        }
+    };
+    let hostile_media = json!({
+        "banner_url":"http://169.254.169.254/x.png",
+        "overlay_url":"data:image/svg+xml,x"
+    });
+
+    // An account with media saved through the profile media rule.
+    let uid = state
+        .wdb
+        .create_user("artist", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let auth = token(&state, uid);
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::POST,
+        "/user/profile-media",
+        json!({"banner_url":"/uploads/real.png"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let layout = json!({
+        "layout":{"panels":[]},
+        "theme":{"theme_id":"light"},
+        "railDensity":"cozy",
+        "railSide":"left",
+        "background_image":"/uploads/bg.png",
+        "profile_media":hostile_media,
+    });
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": layout.to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"ok":true}));
+    let (status, media) =
+        http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{media}");
+    assert_eq!(
+        media["banner_url"], "/uploads/real.png",
+        "layout save replaced the server-owned banner: {media}"
+    );
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "layout save set an overlay: {media}"
+    );
+    let root = stored_root(uid).await.unwrap();
+    assert_eq!(root["layout"], json!({"panels":[]}));
+    assert_eq!(root["theme"], json!({"theme_id":"light"}));
+    assert_eq!(root["railDensity"], "cozy");
+    assert_eq!(root["railSide"], "left");
+    assert_eq!(root["background_image"], "/uploads/bg.png");
+
+    // The normal web writer: GET the container and PUT it back unchanged.
+    let (_, current) = http(&app, &auth, Method::GET, "/user/layout", json!(null)).await;
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": current["layoutJson"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        stored_root(uid).await.unwrap()["profile_media"],
+        json!({"banner_url":"/uploads/real.png"})
+    );
+
+    // An account with no stored container cannot seed profile media either.
+    let fresh = state
+        .wdb
+        .create_user("newcomer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let fresh_auth = token(&state, fresh);
+    let (status, body) = http(
+        &app,
+        &fresh_auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"layout":{"panels":[]},"profile_media":hostile_media}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let root = stored_root(fresh).await.unwrap();
+    assert_eq!(root["layout"], json!({"panels":[]}));
+    assert!(
+        root.get("profile_media").is_none(),
+        "layout save seeded profile media: {root}"
+    );
+
+    // Unknown keys are still refused and write nothing.
+    let before = stored_root(fresh).await;
+    let (status, _) = http(
+        &app,
+        &fresh_auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"stash":1}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(stored_root(fresh).await, before);
+}
+
+#[tokio::test]
+async fn planted_profile_media_urls_are_dropped_on_read_and_next_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = router(&state);
+    let uid = state
+        .wdb
+        .create_user("planted", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let auth = token(&state, uid);
+    // A value written through the layout PUT before it stopped accepting
+    // profile_media: stored raw, never checked by profile_image_url.
+    let planted = json!({"layout":{"panels":[]},"profile_media":{
+        "banner_url":"http://169.254.169.254/x.png","overlay_url":"data:image/svg+xml,x"}});
+    state
+        .wdb
+        .upsert_user_layout(uid, &planted.to_string())
+        .await
+        .unwrap();
+
+    // Readers do not broadcast the planted URLs in the account's UserView.
+    let mut client = Client::connect(&app, &auth).await;
+    client.emit("join", json!("fresh connection")).await;
+    let init = client.event("init").await;
+    let roster_user = init["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["dbUserId"] == uid)
+        .cloned()
+        .expect("the account sees itself in its own init roster");
+    assert!(
+        roster_user["bannerUrl"].is_null(),
+        "init broadcast a planted banner: {roster_user}"
+    );
+    assert!(
+        roster_user["overlayUrl"].is_null(),
+        "init broadcast a planted overlay: {roster_user}"
+    );
+
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::PUT,
+        "/user/layout",
+        json!({"layoutJson": json!({"layout":{"panels":[]}}).to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, media) = http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert!(
+        media.get("banner_url").is_none_or(Value::is_null),
+        "layout save kept planted banner: {media}"
+    );
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "layout save kept planted overlay: {media}"
+    );
+
+    state
+        .wdb
+        .upsert_user_layout(uid, &planted.to_string())
+        .await
+        .unwrap();
+    let (status, body) = http(
+        &app,
+        &auth,
+        Method::POST,
+        "/user/profile-media",
+        json!({"banner_url":"/uploads/real.png"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.get("overlay_url").is_none_or(Value::is_null),
+        "partial patch kept planted overlay: {body}"
+    );
+    let (_, media) = http(&app, &auth, Method::GET, "/user/profile-media", json!(null)).await;
+    assert_eq!(media["banner_url"], "/uploads/real.png");
+    assert!(
+        media.get("overlay_url").is_none_or(Value::is_null),
+        "partial patch kept planted overlay: {media}"
     );
 }

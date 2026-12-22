@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT_DIR/scripts/lib/container-runtime.sh"
+if [[ ! -f "$ROOT_DIR/scripts/lib/call-relay.sh" ]]; then
+  echo "[launch] scripts/lib/call-relay.sh is missing. Update the whole scripts folder (for example git pull) and run again." >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source "$ROOT_DIR/scripts/lib/call-relay.sh"
 ENV_FILE="$ROOT_DIR/.env"
 FRONTEND_ENV_FILE="$ROOT_DIR/frontend/.env"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
@@ -96,7 +102,7 @@ Advanced environment overrides:
   WABI_MODE=authority|anchor           (default: authority)
   WABI_RUNTIME=rust                    (default: rust)
   WABI_DOMAIN=<domain|localhost|no>    (default: localhost)
-  TURN_EXTERNAL_IP=<ip>                (default: auto-detect or 127.0.0.1)
+  TURN_EXTERNAL_IP=<ip>                (default: auto-detect or 127.0.0.1; 127.0.0.1 or a private address keeps the call relay off)
   GIPHY_KEY=<key>                      (default: empty)
   WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED=true|false (default: false)
   VITE_VIDEO_COMPRESSION_CLIENT_METRICS=true|false         (default: false)
@@ -235,6 +241,434 @@ upsert_env_file_key() {
   fi
 
   printf '\n%s=%s\n' "$key" "$value" >> "$file"
+}
+
+# The call relay rules (the address check, the env-file reader and the
+# shape checks of TurnEndpoint::parse in config.rs) live in
+# scripts/lib/call-relay.sh, shared with scripts/deploy-clean.sh.
+# turn_relay_host_from_external_ip and the shape checks come from there.
+
+# Decides the server's call relay lines in .env (WABI_TURN_ENABLED,
+# WABI_TURN_URI) and the secret coturn and the server share (TURN_HMAC_KEY).
+# It switches the relay on only when this run starts coturn and it can write
+# every relay line itself, switches its own setting off on a run that does not
+# start coturn (LAUNCH_CALL_RELAY_SWITCH, read only by this script), never
+# changes a relay line the operator set, never deletes a line, never prints a
+# secret. Each relay line is read every way an env-file reader may read it
+# (call_relay_read); the script stops only when the server refuses the line under
+# every reading, and otherwise warns, writes nothing and lets the server decide.
+# It checks before it writes: _relay_decide plans every relay value that will
+# be in force and checks the planned values; a stop (exit 1) happens before
+# anything is written, and only then does _relay_commit write the plan.
+settle_call_relay_env() {
+  local enabled_present="" enabled_certain="" enabled="" enabled_verdicts="" enabled_any_on=false
+  local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
+  local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
+  local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" reading=""
+  local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
+  local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
+  local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
+
+  # Reads the line in force for KEY (the last one) the ways an env-file
+  # reader such as Docker Compose, docker-compose v1 or podman-compose may
+  # read it. Sets RELAY_PRESENT (yes, no, or maybe when every matching line
+  # uses export), RELAY_READINGS (the possible values, one per line, with no
+  # duplicates) and RELAY_OPAQUE (true when launch.sh cannot list every
+  # reading: '$', a backquote, a backslash, an unclosed quote, export, spaces
+  # around '=' or before the key, or a value or reading whose first or last
+  # character is not printable ASCII: the server's trim strips Unicode spaces
+  # such as U+00A0, which the C-locale trim here keeps). Never prints a value.
+
+  # Reads KEY with call_relay_read and maps each reading to what the server makes
+  # of it (config.rs TurnStartupConfig): WABI_TURN_ENABLED gives off, on or
+  # refused; WABI_TURN_URI gives ok or refused; a secret gives blank or set;
+  # any other key gives its trimmed, lowercased value. A missing line gives
+  # off, refused or missing. Sets RELAY_VERDICTS (one per line), RELAY_CERTAIN
+  # (true when the line is not opaque, not maybe, and every reading agrees)
+  # and RELAY_VERDICT (that verdict, or "mixed").
+
+  # Trims spaces, tabs and CR at both ends, as the server's trim does for
+  # ASCII (non-ASCII edges make a line opaque instead).
+
+  # The first reading: CR dropped, quotes and any comment stripped.
+
+  # Compares two reading lists: equal (one reading each, the same), differs
+  # (no pair is equal) or maybe.
+
+  # Names a line launch.sh cannot read for sure, once. Never prints a value.
+  _relay_unsure() {
+    if [[ "$unsure_said" != *" $1 "* ]]; then
+      unsure_said+=" $1 "
+      if [[ "$1" == "LAUNCH_CALL_RELAY_SWITCH" ]]; then
+        # Only this script reads that line; the server never checks it.
+        echo "[launch] Warning: launch.sh cannot be sure how it should read the $1 line in .env, so it left the relay lines as they are. Write that line as $1=value without a comment."
+      else
+        echo "[launch] Warning: launch.sh cannot be sure how Compose reads the $1 line in .env. The server checks it when it starts; if the server does not start, write that line as $1=value without a comment."
+      fi
+    fi
+  }
+  _relay_write() {
+    upsert_env_file_key "$ENV_FILE" "$1" "$2"
+    export "$1=$2"
+  }
+  # Writes the plan. Switching on: TURN_HMAC_KEY, WABI_TURN_URI,
+  # LAUNCH_CALL_RELAY_SWITCH, then WABI_TURN_ENABLED=true last. Switching off:
+  # WABI_TURN_ENABLED=false first. A run stopped between two writes leaves
+  # lines the server accepts.
+  _relay_commit() {
+    if [[ "$plan_enabled" == "false" ]]; then
+      _relay_write WABI_TURN_ENABLED false
+      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+      return 0
+    fi
+    if [[ "$hmac_generate" == "true" ]]; then
+      _relay_write TURN_HMAC_KEY "$hmac_key"
+      call_relay_read "$ENV_FILE" TURN_SHARED_SECRET
+      if [[ -n "$RELAY_READINGS" ]]; then
+        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
+      else
+        echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
+      fi
+    fi
+    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri"
+    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled"
+    return 0
+  }
+  # Sets secret_in_force to what the server will sign with once the plan is
+  # written: set, blank (WABI_TURN_SECRET certainly empty), hmac_maybe
+  # (TURN_HMAC_KEY has more than one reading, so coturn, which gets bash's
+  # reading, and the server, which reads env_file, may get different keys) or
+  # uncertain. Called only on runs that start coturn.
+  _relay_secret_in_force() {
+    if [[ "$secret_present" != "no" ]]; then
+      if [[ "$secret_present" != "yes" || "$secret_certain" != "true" ]]; then
+        secret_in_force=uncertain
+      elif [[ "$secret_verdict" == "blank" ]]; then
+        secret_in_force=blank
+      else
+        secret_in_force=set
+      fi
+    elif [[ "$hmac_generate" == "true" ]]; then
+      secret_in_force=set
+    else
+      call_relay_verdict_of TURN_HMAC_KEY
+      if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" && "$RELAY_READINGS" == *$'\n'* ]]; then
+        secret_in_force=hmac_maybe
+      elif [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
+        secret_in_force=set
+      else
+        secret_in_force=uncertain
+      fi
+    fi
+  }
+  # Prints why the relay stays off when the secret in force is not set.
+  _relay_secret_off_message() {
+    if [[ "$secret_in_force" == "blank" ]]; then
+      echo "[launch] Call relay: off. WABI_TURN_SECRET in .env is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run again."
+    elif [[ "$secret_in_force" == "hmac_maybe" ]]; then
+      echo "[launch] Call relay: off. coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line), so launch.sh left the relay off. Write that line as TURN_HMAC_KEY=value without a comment, and run again."
+    else
+      echo "[launch] Call relay: off. launch.sh cannot read the relay secret in .env for sure, so it left the relay off."
+    fi
+  }
+  # Prints the number of the line in .env that is in force (the last one).
+  _relay_line_number() {
+    grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
+  }
+  # Where the relay address $1 points, compared with TURN_EXTERNAL_IP's
+  # $host: sets uri_host and uri_where (here, elsewhere or unknown). Host
+  # names are not resolved, so they stay unknown.
+
+  # The report for a relay address that certainly names another machine.
+  _relay_elsewhere_line() {
+    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $CALL_RELAY_URI_HOST, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
+  }
+
+  # Plans and checks the relay lines. It writes nothing: it sets
+  # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
+  # Its only stops (exit 1) therefore come before any write.
+  _relay_decide() {
+  call_relay_verdict_of WABI_TURN_ENABLED
+  enabled_present="$RELAY_PRESENT"; enabled_certain="$RELAY_CERTAIN"
+  enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
+  if [[ "$enabled_certain" == "true" ]]; then
+    enabled_any_on=false
+    [[ "$enabled" != "on" ]] || enabled_any_on=true
+  elif [[ $'\n'"$enabled_verdicts"$'\n' == *$'\n'on$'\n'* ]]; then
+    enabled_any_on=true
+  fi
+  call_relay_verdict_of WABI_TURN_URI
+  uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"
+  call_relay_verdict_of WABI_TURN_SECRET
+  secret_present="$RELAY_PRESENT"; secret_certain="$RELAY_CERTAIN"
+  secret_verdict="$RELAY_VERDICT"; secret_readings="$RELAY_READINGS"
+  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH
+  mark_certain="$RELAY_CERTAIN"; mark="$RELAY_VERDICT"
+  if [[ "$enabled_certain" == "true" && "$uri_certain" == "true" && "$mark_certain" == "true" ]]; then
+    lines_certain=true
+  fi
+  if grep -q $'\r' "$ENV_FILE" 2>/dev/null; then
+    crlf=true
+  fi
+
+  # (a) Values the server refuses to start with under every reading. Nothing
+  # below rewrites them.
+  if [[ "$enabled_certain" == "true" && "$enabled" == "refused" ]]; then
+    echo "[launch] WABI_TURN_ENABLED in .env is not true or false (line $(_relay_line_number WABI_TURN_ENABLED)). The server refuses to start like that. Fix or delete that line and run again." >&2
+    exit 1
+  fi
+
+  if [[ "$USE_TURN_PROFILE" == "true" ]]; then
+    # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
+    # none: no line, or a plain line whose every reading is empty or a
+    # placeholder (upsert_env_file_key then replaces that line in place).
+    call_relay_verdict_of TURN_HMAC_KEY
+    hmac_readings="$RELAY_READINGS"
+    hmac_key="$(call_relay_first_reading)"
+    hmac_placeholder=false
+    if [[ "$RELAY_PRESENT" == "yes" && "$RELAY_OPAQUE" == "false" ]]; then
+      hmac_placeholder=true
+      while IFS= read -r reading; do
+        reading="$(call_relay_trim "$reading")"
+        if [[ -n "$reading" && "$reading" != REPLACE_ME* && "$reading" != replace_with* ]]; then
+          hmac_placeholder=false
+        fi
+      done <<< "$RELAY_READINGS"
+    fi
+    if [[ "$RELAY_PRESENT" == "no" || "$hmac_placeholder" == "true" ]]; then
+      # To be generated: written by _relay_commit, never before an exit 1.
+      hmac_key="$(generate_secret)"
+      hmac_readings="$hmac_key"
+      hmac_generate=true
+    fi
+  fi
+
+  # An uncertain switch that is on under no reading: the server decides.
+  if [[ "$enabled_certain" != "true" && "$enabled_any_on" != "true" ]]; then
+    _relay_unsure WABI_TURN_ENABLED
+    return 0
+  fi
+
+  if [[ "$USE_TURN_PROFILE" == "true" ]]; then
+    # (b) This run starts coturn.
+    host="$(turn_relay_host_from_external_ip "${TURN_EXTERNAL_IP:-}")"
+    reason="$(turn_relay_host_from_external_ip "${TURN_EXTERNAL_IP:-}" reason)"
+
+    if [[ "$enabled_certain" != "true" ]]; then
+      : # Reported after step (d).
+    elif [[ "$enabled" == "off" && "$enabled_present" != "no" ]]; then
+      if [[ "$mark" == "paused" && "$mark_certain" == "true" ]]; then
+        # Switch back on only when the URI in force is one the server accepts
+        # and the secret in force is set.
+        call_relay_verdict_of WABI_TURN_URI
+        paused_uri=""
+        if [[ "$RELAY_CERTAIN" != "true" ]]; then
+          paused_uri="a line launch.sh cannot read for sure"
+        elif [[ "$RELAY_PRESENT" == "no" || -z "$(call_relay_first_reading)" ]]; then
+          paused_uri="missing"
+        elif [[ "$RELAY_VERDICT" != "ok" ]]; then
+          paused_uri="not an address the server accepts"
+        fi
+        _relay_secret_in_force
+        if [[ -n "$paused_uri" ]]; then
+          echo "[launch] Call relay: off. launch.sh paused its own relay switch earlier, but WABI_TURN_URI in .env is $paused_uri, so it was left off. Fix that line, or delete the WABI_TURN_ENABLED, WABI_TURN_URI and LAUNCH_CALL_RELAY_SWITCH lines so launch.sh writes them again, and run again."
+        elif [[ "$secret_in_force" != "set" ]]; then
+          _relay_secret_off_message
+        else
+          plan_switch=on
+          plan_enabled=true
+          enabled="on"; enabled_any_on=true
+        fi
+      elif [[ "$mark_certain" != "true" ]]; then
+        _relay_unsure LAUNCH_CALL_RELAY_SWITCH
+        echo "[launch] Call relay: off. WABI_TURN_ENABLED=false in .env, and launch.sh did not switch it on because it cannot be sure how to read the lines named above."
+      else
+        echo "[launch] Call relay: off. coturn is running, but WABI_TURN_ENABLED=false in .env, so the server hands out no relay passwords."
+      fi
+    elif [[ "$enabled" == "off" ]]; then
+      if [[ "$secret_present" != "no" && "$secret_certain" != "true" ]]; then
+        _relay_unsure WABI_TURN_SECRET
+        echo "[launch] Call relay: off. launch.sh did not switch it on because it cannot be sure how Compose reads WABI_TURN_SECRET."
+      elif [[ "$secret_present" == "yes" && "$secret_verdict" == "blank" ]]; then
+        echo "[launch] Call relay: off. WABI_TURN_SECRET in .env is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run again."
+      elif [[ "$secret_present" == "yes" && "$(call_relay_compare "$secret_readings" "$hmac_readings")" == "differs" ]]; then
+        echo "[launch] Call relay: off. WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY, so coturn would refuse the server's relay passwords. Remove WABI_TURN_SECRET or make the two equal, and run again."
+      elif [[ "$secret_present" == "yes" && "$(call_relay_compare "$secret_readings" "$hmac_readings")" == "maybe" ]]; then
+        echo "[launch] Call relay: off. WABI_TURN_SECRET in .env may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines), so coturn could refuse the server's relay passwords. Remove WABI_TURN_SECRET or write both as KEY=value without a comment, and run again."
+      elif [[ "$uri_present" != "no" ]]; then
+        echo "[launch] Call relay: off. WABI_TURN_URI is set in .env but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true yourself."
+      elif [[ -z "$host" && "$reason" == "private" ]]; then
+        echo "[launch] Call relay: off. TURN_EXTERNAL_IP (${TURN_EXTERNAL_IP:-}) is a private address, so only devices on this network could reach the relay. Set TURN_EXTERNAL_IP to this machine's public IP in .env and run again."
+      elif [[ -z "$host" ]]; then
+        echo "[launch] Call relay: off. coturn was started, but TURN_EXTERNAL_IP (${TURN_EXTERNAL_IP:-}) is not an address other devices can reach. Set TURN_EXTERNAL_IP to this machine's public IP in .env and run again."
+      elif [[ "$lines_certain" != "true" ]]; then
+        _relay_unsure LAUNCH_CALL_RELAY_SWITCH
+        echo "[launch] Call relay: off. launch.sh did not switch it on because it cannot be sure how to read LAUNCH_CALL_RELAY_SWITCH."
+      elif ! call_relay_uri_ok "turn:$host:3478"; then
+        echo "[launch] Call relay: off. launch.sh could not build a relay address from TURN_EXTERNAL_IP that the server accepts. Set TURN_EXTERNAL_IP to this machine's public IP in .env and run again."
+      else
+        _relay_secret_in_force
+        if [[ "$secret_in_force" != "set" ]]; then
+          _relay_secret_off_message
+        else
+          plan_uri="turn:$host:3478"
+          plan_switch=on
+          plan_enabled=true
+          enabled="on"; enabled_any_on=true
+        fi
+      fi
+    fi
+  else
+    # (c) This run does not start coturn.
+    if [[ "$enabled_certain" == "true" && "$enabled" == "on" && ( "$mark" == "on" || "$mark_certain" != "true" ) ]]; then
+      [[ "$mark_certain" == "true" ]] || _relay_unsure LAUNCH_CALL_RELAY_SWITCH
+      if [[ "$lines_certain" == "true" ]]; then
+        plan_enabled=false
+        plan_switch=paused
+        enabled="off"; enabled_any_on=false
+        echo "[launch] Call relay: off. This run did not start coturn, so the relay setting this script switched on earlier is now off. coturn from an earlier run may still be running; stop it with: ${COMPOSE_DISPLAY:-docker compose} -f ${COMPOSE_FILE:-docker-compose.yml} --profile turn stop coturn."
+      fi
+      # Otherwise an uncertain line keeps the switch as it is; (d) reports it.
+    elif [[ "$enabled_any_on" == "true" ]]; then
+      : # Reported after step (d), once the server would accept the lines.
+    else
+      echo "[launch] Call relay: off. This run did not start a relay. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect. See docs/deployment/TURN_SETUP.md."
+    fi
+  fi
+
+  # (d) What the server checks at start (config.rs TurnStartupConfig), under
+  # every reading of each line.
+  if [[ "$enabled_any_on" != "true" ]]; then
+    return 0
+  fi
+  call_relay_verdict_of WABI_TURN_URI
+  uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"; uri_verdict="$RELAY_VERDICT"
+  uri_value="$(call_relay_first_reading)"
+  if [[ -n "$plan_uri" ]]; then
+    # The planned value, checked above with call_relay_uri_ok.
+    uri_present=yes; uri_certain=true; uri_verdict=ok; uri_value="$plan_uri"
+  fi
+  if [[ "$secret_present" == "yes" ]]; then
+    secret_key=WABI_TURN_SECRET
+  elif [[ "$secret_present" == "maybe" ]]; then
+    secret_key=WABI_TURN_SECRET
+    secret_certain=false
+  else
+    secret_key=TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY
+    secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
+    if [[ "$hmac_generate" == "true" ]]; then
+      # The key this run will write.
+      secret_certain=true; secret_verdict=set
+    fi
+  fi
+  if [[ "$secret_present" == "maybe" ]]; then
+    secret_verdict=mixed
+  fi
+
+  if [[ "$enabled_certain" == "true" && "$uri_certain" == "true" && "$uri_verdict" == "refused" ]]; then
+    if [[ "$uri_present" == "no" || -z "$uri_value" ]]; then
+      echo "[launch] WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run again." >&2
+    else
+      echo "[launch] WABI_TURN_URI in .env is not an address the server accepts (line $(_relay_line_number WABI_TURN_URI): $(call_relay_uri_reason "$uri_value")). The server refuses to start like that. Fix that line or set WABI_TURN_ENABLED=false, and run again." >&2
+    fi
+    exit 1
+  fi
+  if [[ "$enabled_certain" == "true" && "$secret_certain" == "true" && ( "$secret_verdict" == "blank" || "$secret_verdict" == "missing" ) ]]; then
+    if [[ "$secret_key" == "WABI_TURN_SECRET" ]]; then
+      echo "[launch] WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run again." >&2
+    else
+      echo "[launch] WABI_TURN_ENABLED is true in .env but TURN_HMAC_KEY is empty, and the server refuses to start like that. Set TURN_HMAC_KEY (the secret coturn also reads) or set WABI_TURN_ENABLED=false, and run again." >&2
+    fi
+    exit 1
+  fi
+
+  uri_where=unknown
+  if [[ "$USE_TURN_PROFILE" == "true" && "$uri_certain" == "true" && "$uri_verdict" == "ok" && -n "$host" ]]; then
+    call_relay_where "$uri_value" "$host"
+    uri_where="$CALL_RELAY_WHERE"
+  fi
+  if [[ "$enabled_certain" != "true" || "$uri_certain" != "true" || "$secret_certain" != "true" ]]; then
+    [[ "$enabled_certain" == "true" ]] || _relay_unsure WABI_TURN_ENABLED
+    [[ "$uri_certain" == "true" ]] || _relay_unsure WABI_TURN_URI
+    [[ "$secret_certain" == "true" ]] || _relay_unsure "$secret_key"
+    if [[ ! ( "$uri_certain" == "true" && "$uri_verdict" == "refused" ) \
+      && ! ( "$secret_certain" == "true" && ( "$secret_verdict" == "blank" || "$secret_verdict" == "missing" ) ) ]]; then
+      if [[ "$enabled_certain" == "true" && "$uri_where" == "elsewhere" ]]; then
+        # The URI line is certain and names another address; say so even
+        # though another line is uncertain.
+        _relay_elsewhere_line
+      else
+        echo "[launch] Call relay: on, as far as launch.sh can tell from .env."
+      fi
+    fi
+    if [[ "$USE_TURN_PROFILE" == "true" && "$crlf" == "true" ]]; then
+      echo "$crlf_warning"
+    fi
+    return 0
+  fi
+
+  if [[ "$USE_TURN_PROFILE" != "true" ]]; then
+    echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you). This run did not start or update coturn; that relay must use the same secret as the server."
+    return 0
+  fi
+  secret_match=equal
+  if [[ "$secret_present" == "yes" ]]; then
+    secret_match="$(call_relay_compare "$secret_readings" "$hmac_readings")"
+  elif [[ "$hmac_readings" == *$'\n'* ]]; then
+    # coturn gets bash's reading of TURN_HMAC_KEY; the server reads env_file.
+    secret_match=hmac_maybe
+  fi
+  # Where the URI points, compared with TURN_EXTERNAL_IP.
+  call_relay_where "$uri_value" "$host"
+  uri_where="$CALL_RELAY_WHERE"
+  if [[ "$uri_where" == "elsewhere" ]]; then
+    _relay_elsewhere_line
+    [[ "$crlf" != "true" ]] || echo "$crlf_warning"
+    return 0
+  fi
+  if [[ "$uri_where" == "unknown" && "$secret_match" == "differs" ]]; then
+    echo "[launch] Warning: WABI_TURN_SECRET differs from TURN_HMAC_KEY. If WABI_TURN_URI names the coturn this run started, coturn would refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
+  elif [[ "$uri_where" == "unknown" && "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Warning: coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line). If WABI_TURN_URI names the coturn this run started, coturn could refuse the server's relay passwords; if it names another relay, that relay must use the same secret as the server. Write that line as TURN_HMAC_KEY=value without a comment."
+  elif [[ "$uri_where" == "unknown" && "$secret_match" == "maybe" ]]; then
+    echo "[launch] Warning: WABI_TURN_SECRET may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines). If WABI_TURN_URI names the coturn this run started, coturn could refuse the server's relay passwords; if it names another relay, that relay must use WABI_TURN_SECRET."
+  elif [[ "$secret_match" == "differs" ]]; then
+    # The server signs with WABI_TURN_SECRET; coturn checks TURN_HMAC_KEY.
+    echo "[launch] Warning: WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY, so coturn would refuse the server's relay passwords. Remove WABI_TURN_SECRET or make the two equal, and run again."
+  elif [[ "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Warning: coturn and the server may read TURN_HMAC_KEY in .env differently (launch.sh cannot be sure how Compose reads that line), so coturn could refuse the server's relay passwords. Write that line as TURN_HMAC_KEY=value without a comment, and run again."
+  elif [[ "$secret_match" == "maybe" ]]; then
+    echo "[launch] Warning: WABI_TURN_SECRET in .env may differ from TURN_HMAC_KEY (launch.sh cannot be sure how Compose reads those lines), so coturn could refuse the server's relay passwords. Remove WABI_TURN_SECRET or write both as KEY=value without a comment, and run again."
+  fi
+  shared_line="coturn and the server share TURN_HMAC_KEY. People outside your network need UDP and TCP port 3478 and UDP ports 49160-49200 open to this machine. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env and run again."
+  if [[ "$crlf" == "true" ]]; then
+    echo "$crlf_warning"
+  elif [[ "$uri_where" == "unknown" && "$secret_match" != "equal" ]]; then
+    : # The warning above is the whole report.
+  elif [[ "$secret_match" == "differs" ]]; then
+    echo "[launch] Call relay: set on at $uri_value, but calls cannot use it until those two secrets match."
+  elif [[ "$secret_match" == "maybe" ]]; then
+    echo "[launch] Call relay: set on at $uri_value, but calls cannot use it if those two secrets differ."
+  elif [[ "$secret_match" == "hmac_maybe" ]]; then
+    echo "[launch] Call relay: set on at $uri_value, but calls cannot use it if coturn and the server read TURN_HMAC_KEY differently."
+  elif [[ "$uri_where" == "unknown" ]]; then
+    echo "[launch] Call relay: on at $uri_value. If $uri_value points at this machine, $shared_line"
+  else
+    echo "[launch] Call relay: on at $uri_value. $shared_line"
+  fi
+  return 0
+  }
+
+  if [[ ! -f "$ENV_FILE" ]]; then
+    return 0
+  fi
+
+  _relay_decide
+  _relay_commit
+  return 0
 }
 
 to_wabi_mode() {
@@ -684,8 +1118,7 @@ STATIC_DIR=/app/frontend/build
 
 TURN_EXTERNAL_IP=$public_ip
 TURN_REALM=$turn_realm
-TURN_SHARED_SECRET=$turn_secret
-TURN_CREDENTIAL_TTL_SECONDS=3600
+TURN_HMAC_KEY=$turn_secret
 
 MEDIA_LOCAL_ENHANCED_ENABLED=true
 MEDIA_SRT_GATEWAY_ENABLED=$srt_gateway_enabled
@@ -735,8 +1168,10 @@ validate_security_config() {
     errors+=("JWT_SECRET must be set to a strong non-placeholder value.")
   fi
 
-  if [[ -z "${TURN_SHARED_SECRET:-}" || "${TURN_SHARED_SECRET}" == "replace_with_long_random_shared_secret" ]]; then
-    errors+=("TURN_SHARED_SECRET must be set to a strong non-placeholder value.")
+  if [[ "$USE_TURN_PROFILE" == "true" ]]; then
+    if [[ -z "${TURN_HMAC_KEY:-}" || "${TURN_HMAC_KEY}" == REPLACE_ME* || "${TURN_HMAC_KEY}" == replace_with* ]]; then
+      errors+=("TURN_HMAC_KEY must be set to a strong non-placeholder value.")
+    fi
   fi
 
   if [[ "${SFU_PROVIDER:-none}" == "livekit" ]]; then
@@ -858,6 +1293,10 @@ if [[ "$WABI_RUNTIME" != "rust" ]]; then
   echo "[launch] Invalid WABI_RUNTIME: $WABI_RUNTIME (expected rust)" >&2
   exit 1
 fi
+
+# The relay step checks every relay value before anything writes .env; its
+# only stops (exit 1) come before any write.
+settle_call_relay_env
 
 if [[ "$WABI_CONFIG_HAS_VIDEO_COMPRESSION_METRICS" == "true" ]]; then
   WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED="$(normalize_bool "${WABI_CONFIG_VIDEO_COMPRESSION_METRICS_VALUE:-false}" "false")"

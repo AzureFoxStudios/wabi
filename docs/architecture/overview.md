@@ -42,7 +42,7 @@ Each group is a module with a `routes()` → `axum::Router`, declared in `api/mo
 ### Auth
 
 - REST: `AuthUser` / `OptionalAuthUser` extractors (`auth_extractor.rs`) from `Authorization: Bearer <token>`.
-- Admin: `admin_auth(&headers, &state)` (Bearer + role check) or `admin_auth_stepup` (also requires `X-Stepup-Token` from `POST /api/auth/stepup`). Destructive ops (revoke, transfer-ownership) require stepup; `reset_user_password` deliberately uses plain `admin_auth` (no frontend stepup flow exists).
+- Admin: `admin_auth(&headers, &state)` (Bearer + role check) or `admin_auth_stepup` (also requires `X-Stepup-Token` from `POST /api/auth/stepup`). Revoke-user, revoke-all, transfer-ownership, recovery codes and admin password reset require step-up; revoke-token is owner-only without step-up. The web admin reset dialog asks for the acting admin's own password and steps up before sending the reset (`frontend/src/lib/api/stepup.ts`; fixed on branch `claude/bold-pasteur-gfch5s`, not merged).
 - Login JWT per-user `iat` floor (`user_epochs`); revoke = bump the floor, not a global blocklist entry.
 - Server role assignment is one canonical existing RBAC event, followed by projection completion, effective-role live update and a correlated receipt. Owner/configured-administrator protections apply before writes; Authority role names remain a protected built-in catalog; separate service-role memberships are described below. Init/roster and dashboard role presentation use the effective role. Administrative role changes are online-only and legacy queued grants cannot replay.
 - Public-channel minimum-role gating and reaction-role automation are not implemented enforcement features in this version. Admin UI must say so, not offer a selector that appears to make public channels private. Durable DM/group admission remains a separate implemented boundary. Dashboard `extra.unavailableMetrics` distinguishes unsupported counters/feeds from measured zeroes.
@@ -117,6 +117,8 @@ fix the separate attachment/rich-metadata reconstruction gaps; see the
 | 10 | Category | `category` (Discord-style grouping; channels have `position` + `parent_id` for drag-reorder) |
 | 11 | Lore | `lore` (external Epic Games Lore CLI; out of scope) |
 | 12 | Planning | `planning` (Planner business/workspace surface) |
+
+**Announcement channels** (owner's answer 14): only a moderator, an admin or the owner posts, edits a message, or starts or replies to a forum thread there; members read and react. `channel_access::require_announcement_poster` holds the rule on REST and socket sends, socket edits, the bot send route (bots hold no staff rank, so they are always refused), forum threads and posts (REST through `require_admitted_chat_participation`, which ranks a bot 0 from the credential it holds instead of rereading the bot registry; socket through `require_chat_participation`) and Lore promote. Other writes in such a channel (gallery, wiki, boards, uploads and similar) are not covered yet. No web screen creates an Announcement channel; the first-run `#announcements` room is an ordinary Text channel.
 
 Content surfaces: wiki pages + revisions (page tree via `parent_page_id`, `slug` deep links `^w/slug`), forum threads/posts (solution marking, votes), gallery works + feedback, incidents (severity/resolve), albums (scope-typed), DMs + DM message recipients.
 

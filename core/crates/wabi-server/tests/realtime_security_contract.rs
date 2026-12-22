@@ -19,7 +19,21 @@ use wabidb::{
     engine::wabi_store::WabiStore,
 };
 
+/// These fixtures put guest accounts on the server. With no saved join
+/// setting guest access is closed (owner's answer 1), and a server whose guest
+/// access is closed signs its guests out (answer 2), so the fixture saves
+/// guest access open, as a server that has guests would.
+fn admit_guests(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+}
+
 async fn server(path: &Path) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(
         AppState::new(ServerConfig {
             host: "127.0.0.1".into(),
@@ -92,6 +106,9 @@ fn app(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct SocketClient {
     app: Router,
     sid: String,
@@ -99,22 +116,40 @@ struct SocketClient {
     events: Vec<Value>,
 }
 
+/// How long [`SocketClient::event`] waits for one named event, across every
+/// poll it makes. A GET poll is a long poll: the server holds it until it has
+/// a packet, so it lasts as long as the handler that sends the event. Under
+/// disk load a durable commit took up to 0.73 s here, and breakout creation
+/// makes about fourteen in a row before it answers, so its answer took up to
+/// 2.65 s and once more than the 3 s a single request may take. The deadline
+/// covers the whole wait, so an event that never comes still fails, here,
+/// well inside one 25 s ping interval.
+const EVENT_DEADLINE: Duration = Duration::from_secs(10);
+
 impl SocketClient {
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
-        let response = tokio::time::timeout(
+        tokio::time::timeout(
             Duration::from_secs(3),
-            app.clone().oneshot(
+            Self::exchange(app, method, path, body),
+        )
+        .await
+        .expect("socket transport timed out")
+    }
+
+    /// One request with no time limit of its own; callers bound it.
+    async fn exchange(app: &Router, method: Method, path: &str, body: String) -> String {
+        let response = app
+            .clone()
+            .oneshot(
                 Request::builder()
                     .method(method)
                     .uri(path)
                     .header("content-type", "text/plain;charset=UTF-8")
                     .body(Body::from(body))
                     .unwrap(),
-            ),
-        )
-        .await
-        .expect("socket transport timed out")
-        .unwrap();
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         String::from_utf8(
             to_bytes(response.into_body(), 1024 * 1024)
@@ -151,12 +186,31 @@ impl SocketClient {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let result = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-        if let Some(payload) = result.strip_prefix("40") {
-            let connected: Value = serde_json::from_str(payload).unwrap();
-            client.socket_id = connected["sid"].as_str().unwrap().into();
+        let result = client.namespace_answer().await;
+        if let Some(socket_id) = socket_connect::accepted_socket_id(&result) {
+            client.socket_id = socket_id;
         }
         (client, result)
+    }
+
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
@@ -180,26 +234,223 @@ impl SocketClient {
     }
 
     async fn event(&mut self, name: &str) -> Value {
-        for _ in 0..20 {
-            if let Some(index) = self.events.iter().position(|event| event[0] == name) {
-                return self.events.remove(index)[1].clone();
-            }
-            let result = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
-            for packet in result.split('\u{1e}') {
-                if let Some(event) = packet.strip_prefix("42") {
-                    self.events.push(serde_json::from_str(event).unwrap());
-                } else if packet == "2" {
-                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+        self.event_within(name, EVENT_DEADLINE).await
+    }
+
+    /// Wait for `name`, polling as often as needed (at most 20 polls), and
+    /// fail if it has not come within `deadline` in total.
+    async fn event_within(&mut self, name: &str, deadline: Duration) -> Value {
+        self.poll_until(20, deadline, &format!("no {name} event"), |events| {
+            let index = events.iter().position(|event| event[0] == name)?;
+            Some(events.remove(index)[1].clone())
+        })
+        .await
+    }
+
+    /// The one way this target waits on long polls: checks `found` against
+    /// the events received so far, then makes another GET long poll (at most
+    /// `polls` of them), answering pings, until `found` returns a value. The
+    /// GET has no per-request limit (a handler behind a gate may hold it past
+    /// 3 s); `deadline` bounds the whole wait instead. Panics with `missing`
+    /// when the polls run out, and with `missing` and the deadline when the
+    /// time does.
+    async fn poll_until<T>(
+        &mut self,
+        polls: usize,
+        deadline: Duration,
+        missing: &str,
+        mut found: impl FnMut(&mut Vec<Value>) -> Option<T>,
+    ) -> T {
+        let wait = async {
+            for _ in 0..polls {
+                if let Some(value) = found(&mut self.events) {
+                    return value;
+                }
+                let result =
+                    Self::exchange(&self.app, Method::GET, &self.path(), String::new()).await;
+                for packet in result.split('\u{1e}') {
+                    if let Some(event) = packet.strip_prefix("42") {
+                        self.events.push(serde_json::from_str(event).unwrap());
+                    } else if packet == "2" {
+                        Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                    }
                 }
             }
-        }
-        panic!("no {name} event");
+            panic!("{missing}");
+        };
+        tokio::time::timeout(deadline, wait)
+            .await
+            .unwrap_or_else(|_| panic!("{missing} within {deadline:?}"))
     }
 
     async fn barrier(&mut self) {
         self.emit("get-role-definitions", json!(null)).await;
         self.event("role-definitions-updated").await;
     }
+}
+
+/// Poll bodies captured after the connect POST (and the other orders). The
+/// engine's first heartbeat ping races the namespace answer, so the helper
+/// must find `40…`/`44…` among the packets rather than read the body whole.
+const CAPTURED_CONNECT_POLLS: [(&str, Option<&str>, usize); 7] = [
+    ("2", None, 1),
+    ("2\u{1e}40{\"sid\":\"Hk2necSSZ2y14WMe\"}", Some("40{\"sid\":\"Hk2necSSZ2y14WMe\"}"), 1),
+    ("40{\"sid\":\"MwHwHJK2fRLb2C0K\"}\u{1e}2", Some("40{\"sid\":\"MwHwHJK2fRLb2C0K\"}"), 1),
+    ("40{\"sid\":\"nTCfpnGtuV7R0FFK\"}", Some("40{\"sid\":\"nTCfpnGtuV7R0FFK\"}"), 0),
+    ("2\u{1e}44{\"message\":\"auth-failed: missing token\"}", Some("44{\"message\":\"auth-failed: missing token\"}"), 1),
+    ("44{\"message\":\"auth-failed: missing token\"}\u{1e}2", Some("44{\"message\":\"auth-failed: missing token\"}"), 1),
+    (
+        "2\u{1e}42[\"emojis-list\",[]]\u{1e}40{\"sid\":\"elvMSjfzV1yeh3A9\"}\u{1e}42[\"user-joined\",{\"id\":1}]",
+        Some("40{\"sid\":\"elvMSjfzV1yeh3A9\"}"),
+        1,
+    ),
+];
+
+#[test]
+fn connect_poll_is_read_packet_by_packet_in_any_order() {
+    for (batch, answer, pings) in CAPTURED_CONNECT_POLLS {
+        let mut events = vec![];
+        let read = socket_connect::read_connect_batch(batch, &mut events);
+        assert_eq!(read.answer.as_deref(), answer, "{batch:?}");
+        assert_eq!(read.pings, pings, "{batch:?}");
+        let expected_events = batch.split('\u{1e}').filter(|p| p.starts_with("42")).count();
+        assert_eq!(events.len(), expected_events, "events lost from {batch:?}");
+    }
+    let mut events = vec![];
+    let read = socket_connect::read_connect_batch(CAPTURED_CONNECT_POLLS[6].0, &mut events);
+    assert_eq!(events, vec![json!(["emojis-list", []]), json!(["user-joined", {"id": 1}])]);
+    assert_eq!(
+        socket_connect::accepted_socket_id(&read.answer.unwrap()).as_deref(),
+        Some("elvMSjfzV1yeh3A9")
+    );
+    assert_eq!(socket_connect::accepted_socket_id("44{\"message\":\"x\"}"), None);
+    // A packet that is neither a ping, an event nor the answer is a server fault.
+    // An empty body and the Engine.IO close packet `1` are faults too.
+    for bad in ["41", "40{\"sid\":\"a\"}\u{1e}44{\"message\":\"x\"}", "6", "1", ""] {
+        assert!(
+            std::panic::catch_unwind(|| socket_connect::read_connect_batch(bad, &mut vec![])).is_err(),
+            "{bad:?} was accepted"
+        );
+    }
+    // An accepted answer whose payload is not JSON is a fault, not a refusal.
+    assert!(
+        std::panic::catch_unwind(|| socket_connect::accepted_socket_id("40{bad")).is_err(),
+        "a malformed 40 answer was accepted"
+    );
+}
+
+/// A handler that answers slowly (here: held behind the membership gate, as
+/// breakout creation's serial durable commits held it under disk load) is
+/// still waited for: one long poll may take longer than a single request's
+/// limit, as long as the event arrives within the event deadline.
+#[tokio::test]
+async fn an_event_that_arrives_after_a_slow_handler_is_still_received() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let parent = unique_relay_channel(&state, "slow breakout parent", owner).await;
+    state.wdb.add_channel_member(&parent, owner, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    let held = state.membership_gate.clone().write_owned().await;
+    let stall = Duration::from_secs(4);
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(stall).await;
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    client
+        .emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2}))
+        .await;
+    let rooms = client.event("breakout-rooms-created").await;
+    assert!(started.elapsed() >= stall, "the handler was not held: {:?}", started.elapsed());
+    assert_eq!(rooms["parentChannelId"], parent);
+    release.await.unwrap();
+}
+
+/// The hand-written outcome waits (`reorder_outcome`,
+/// `own_parent_change_accepted`) poll under the same event deadline: a
+/// reorder answer held behind the membership gate for longer than one
+/// request's limit is still received.
+#[tokio::test]
+async fn a_reorder_answer_after_a_slow_handler_is_still_received() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let stall = Duration::from_secs(4);
+    for wait in ["reorder_outcome", "own_parent_change_accepted"] {
+        let held = state.membership_gate.clone().write_owned().await;
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(stall).await;
+            drop(held);
+        });
+        let started = std::time::Instant::now();
+        client
+            .emit(
+                "reorder-channels",
+                json!({"channels": [{"id": "no-such-channel", "position": 0, "parentId": null}]}),
+            )
+            .await;
+        match wait {
+            "reorder_outcome" => {
+                reorder_outcome(&mut client).await;
+            }
+            _ => {
+                own_parent_change_accepted(&mut client, "no-such-channel").await;
+            }
+        }
+        assert!(started.elapsed() >= stall, "{wait}: the handler was not held");
+        release.await.unwrap();
+    }
+}
+
+/// The longer wait does not hide a missing event: a long poll for an event the
+/// server never sends fails at the deadline, before any heartbeat (25 s).
+#[tokio::test]
+async fn an_event_that_never_comes_fails_at_the_deadline() {
+    assert!(EVENT_DEADLINE < Duration::from_secs(25));
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    client.barrier().await;
+    let started = std::time::Instant::now();
+    let deadline = Duration::from_millis(500);
+    let waited = tokio::spawn(async move { client.event_within("never-sent", deadline).await }).await;
+    let panic = waited.expect_err("an event the server never sent was received").into_panic();
+    let message = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_else(|| panic.downcast_ref::<&str>().unwrap().to_string());
+    assert_eq!(message, "no never-sent event within 500ms");
+    assert!(started.elapsed() >= deadline);
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+/// The wait for the namespace answer is bounded by time as a whole, not only
+/// per request and by poll count: a connect that stalls must fail at the
+/// deadline, well inside one ping interval (25 s).
+#[tokio::test]
+async fn a_stalled_connect_answer_fails_at_the_deadline() {
+    assert!(socket_connect::CONNECT_ANSWER_DEADLINE < Duration::from_secs(25));
+    assert_eq!(socket_connect::within_connect_deadline(async { 7 }).await, 7);
+    let started = std::time::Instant::now();
+    let stalled = tokio::spawn(socket_connect::within_connect_deadline(
+        std::future::pending::<()>(),
+    ))
+    .await
+    .expect_err("a connect answer that never came was accepted");
+    assert!(stalled.is_panic());
+    let message = stalled.into_panic();
+    let message = message
+        .downcast_ref::<String>()
+        .expect("panic message");
+    assert!(message.contains("connect answer took longer than"), "{message}");
+    assert!(started.elapsed() < socket_connect::CONNECT_ANSWER_DEADLINE * 2);
 }
 
 #[tokio::test]
@@ -679,6 +930,203 @@ async fn existing_breakout_applies_later_parent_gate_changes_and_fails_closed_on
     );
 }
 
+/// Returns the name of the first reorder outcome (`channels-reordered` or
+/// `reorder-channels-error`) delivered to `client`.
+async fn reorder_outcome(client: &mut SocketClient) -> String {
+    client
+        .poll_until(20, EVENT_DEADLINE, "no reorder outcome", |events| {
+            let index = events.iter().position(|event| {
+                event[0] == "channels-reordered" || event[0] == "reorder-channels-error"
+            })?;
+            Some(events.remove(index)[0].as_str().unwrap().to_string())
+        })
+        .await
+}
+
+/// Waits for the `channels-reordered` whose first entry is `id` with `parent`,
+/// skipping broadcast copies of earlier batches.
+async fn reordered(client: &mut SocketClient, id: &str, parent: Value) {
+    loop {
+        let event = client.event("channels-reordered").await;
+        if event["channels"][0]["id"] == id && event["channels"][0]["parentId"] == parent {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let moderator_id = state
+        .wdb
+        .create_user("moderator", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": moderator_id, "workspaceId": "default-workspace",
+                "role": "Moderator", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    assert!(!state.is_admin(moderator_id as i64).await);
+    let parent = state
+        .wdb
+        .create_channel("parent", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let loose = state
+        .wdb
+        .create_channel("loose voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let folder = state
+        .wdb
+        .create_channel("folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let other_folder = state
+        .wdb
+        .create_channel("other folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let text = state
+        .wdb
+        .create_channel("text", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .update_channel(&text, &json!({"parent_id": folder}), owner)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&parent, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let mut admin = SocketClient::connect(&app, &owner_token).await;
+    admin
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": parent, "roomCount": 1}),
+        )
+        .await;
+    let rooms = admin.event("breakout-rooms-created").await;
+    let child = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    state
+        .wdb
+        .add_channel_member(&child, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/server-center/channel-gates/{parent}"))
+                .header("authorization", format!("Bearer {owner_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"minRole": "admin"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+    let parent_of = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+    };
+
+    let mut moderator =
+        SocketClient::connect(&app, &jwt(&state, &claims(moderator_id, false))).await;
+    // Detaching a breakout (explicit null and a missing parentId) is refused.
+    for entry in [
+        json!({"id": child, "position": 0, "parentId": null}),
+        json!({"id": child, "position": 0}),
+    ] {
+        moderator
+            .emit(
+                "reorder-channels",
+                json!({"channels": [{"id": text, "position": 5, "parentId": folder}, entry]}),
+            )
+            .await;
+        assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    }
+    // Attaching a voice channel under a voice parent is refused.
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": loose, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    moderator.barrier().await;
+    assert!(moderator
+        .events
+        .iter()
+        .all(|event| event[0] != "channels-reordered"));
+    assert_eq!(parent_of(child.clone()).await.as_deref(), Some(parent.as_str()));
+    assert_eq!(parent_of(loose.clone()).await, None);
+    assert_ne!(
+        state.wdb.get_channel(&text).await.unwrap().unwrap().position,
+        5,
+        "a refused batch must write nothing"
+    );
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+
+    // Reordering that echoes the current parents, and moving ordinary channels
+    // between categories, still works for moderators.
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": child, "position": 3, "parentId": parent},
+                {"id": text, "position": 2, "parentId": folder},
+            ]}),
+        )
+        .await;
+    reordered(&mut moderator, &child, json!(parent)).await;
+    assert_eq!(state.wdb.get_channel(&text).await.unwrap().unwrap().position, 2);
+    assert_eq!(parent_of(child.clone()).await.as_deref(), Some(parent.as_str()));
+    moderator
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": text, "position": 0, "parentId": other_folder},
+                {"id": loose, "position": 1, "parentId": folder},
+            ]}),
+        )
+        .await;
+    reordered(&mut moderator, &text, json!(other_folder)).await;
+    assert_eq!(parent_of(text.clone()).await.as_deref(), Some(other_folder.as_str()));
+    assert_eq!(parent_of(loose.clone()).await.as_deref(), Some(folder.as_str()));
+
+    // An administrator may still change a voice link.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": child, "position": 0, "parentId": null}]}),
+        )
+        .await;
+    reordered(&mut admin, &child, Value::Null).await;
+    assert_eq!(parent_of(child.clone()).await, None);
+}
+
 #[tokio::test]
 async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization() {
     let dir = tempfile::tempdir().unwrap();
@@ -734,6 +1182,280 @@ async fn voice_parent_policy_rejects_cycles_and_preserves_category_organization(
 }
 
 #[tokio::test]
+async fn channel_parent_cycles_are_refused_before_any_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let first = state
+        .wdb
+        .create_channel("first", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let second = state
+        .wdb
+        .create_channel("second", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let x = state
+        .wdb
+        .create_channel("x", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let folder = state
+        .wdb
+        .create_channel("folder", ChannelKind::Category, owner, false)
+        .await
+        .unwrap();
+    let parent_of = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().unwrap().parent_id }
+    };
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // Two rooms placed under each other in one batch.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": first, "position": 0, "parentId": second},
+                {"id": second, "position": 1, "parentId": first},
+            ]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    // A channel placed inside itself.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": x, "position": 7, "parentId": x}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    admin.barrier().await;
+    assert!(
+        admin.events.iter().all(|event| event[0] != "channels-reordered"),
+        "a refused batch must not be broadcast"
+    );
+    assert_eq!(parent_of(first.clone()).await, None);
+    assert_eq!(parent_of(second.clone()).await, None);
+    assert_eq!(parent_of(x.clone()).await, None);
+    assert_ne!(
+        state.wdb.get_channel(&x).await.unwrap().unwrap().position,
+        7,
+        "a refused batch must write nothing"
+    );
+
+    // One link is allowed; the reverse link through stored state is a loop.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": first, "position": 0, "parentId": second}]}),
+        )
+        .await;
+    reordered(&mut admin, &first, json!(second)).await;
+    assert_eq!(parent_of(first.clone()).await.as_deref(), Some(second.as_str()));
+    // Drop the broadcast copy of the accepted batch.
+    admin.barrier().await;
+    admin.events.retain(|event| event[0] != "channels-reordered");
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": second, "position": 1, "parentId": first}]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    assert_eq!(parent_of(second.clone()).await, None);
+    admin.barrier().await;
+    assert!(admin.events.iter().all(|event| event[0] != "channels-reordered"));
+
+    // The settings path refuses the same loop before writing anything.
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": second, "settings": {"parentId": first, "name": "renamed"}}),
+        )
+        .await;
+    let refused = admin.event("channel-settings-error").await;
+    assert_eq!(refused["channelId"], json!(second));
+    admin.barrier().await;
+    assert!(admin
+        .events
+        .iter()
+        .all(|event| event[0] != "channel-settings-updated" && event[0] != "channel-updated"));
+    let stored = state.wdb.get_channel(&second).await.unwrap().unwrap();
+    assert_eq!(stored.parent_id, None);
+    assert_eq!(stored.name, "second");
+    assert!(state
+        .wdb
+        .list_channels(None)
+        .await
+        .unwrap()
+        .iter()
+        .all(|c| c.parent_id.as_deref() != Some(c.channel_id.as_str())));
+
+    // Moving an ordinary channel into a category and clearing a parent still work.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": x, "position": 0, "parentId": folder}]}),
+        )
+        .await;
+    reordered(&mut admin, &x, json!(folder)).await;
+    assert_eq!(parent_of(x.clone()).await.as_deref(), Some(folder.as_str()));
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": first, "settings": {"parentId": null}}),
+        )
+        .await;
+    admin.event("channel-settings-updated").await;
+    assert_eq!(parent_of(first.clone()).await, None);
+}
+
+#[tokio::test]
+async fn a_stored_parent_loop_does_not_block_unrelated_reorders() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let a = state
+        .wdb
+        .create_channel("a", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let b = state
+        .wdb
+        .create_channel("b", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    let c = state
+        .wdb
+        .create_channel("c", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    // Seed the loop the old code could store, bypassing the handler.
+    state.wdb.update_channel(&a, &json!({"parent_id": b}), owner).await.unwrap();
+    state.wdb.update_channel(&b, &json!({"parent_id": a}), owner).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // The sidebar echoes the stored parents of the root rows it only reorders.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": c, "position": 2, "parentId": null},
+                {"id": a, "position": 0, "parentId": b},
+                {"id": b, "position": 1, "parentId": a},
+            ]}),
+        )
+        .await;
+    reordered(&mut admin, &c, json!(null)).await;
+    assert_eq!(state.wdb.get_channel(&c).await.unwrap().unwrap().position, 2);
+
+    // A new link that closes a loop is still refused, even beside echoed rows.
+    admin.barrier().await;
+    admin.events.retain(|event| event[0] != "channels-reordered");
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [
+                {"id": c, "position": 5, "parentId": c},
+                {"id": a, "position": 0, "parentId": b},
+            ]}),
+        )
+        .await;
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    let stored = state.wdb.get_channel(&c).await.unwrap().unwrap();
+    assert_eq!(stored.parent_id, None);
+    assert_eq!(stored.position, 2);
+}
+
+/// Whether the parent change of `id` that `client` sent was accepted: waits
+/// for its own answer, skipping broadcast copies of other clients' batches.
+async fn own_parent_change_accepted(client: &mut SocketClient, id: &str) -> bool {
+    let missing = format!("no answer to the parent change of {id}");
+    client
+        .poll_until(40, EVENT_DEADLINE, &missing, |events| {
+            let (index, accepted) =
+                events.iter().enumerate().find_map(|(index, event)| {
+                    let outcome = match event[0].as_str() {
+                        Some("reorder-channels-error" | "channel-settings-error") => Some(false),
+                        Some("channels-reordered") if event[1]["channels"][0]["id"] == id => {
+                            Some(true)
+                        }
+                        Some("channel-settings-updated") if event[1]["channelId"] == id => {
+                            Some(true)
+                        }
+                        _ => None,
+                    };
+                    outcome.map(|accepted| (index, accepted))
+                })?;
+            events.remove(index);
+            Some(accepted)
+        })
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_opposing_parent_changes_cannot_store_a_parent_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let token = jwt(&state, &claims(owner, false));
+    let mut one = SocketClient::connect(&app, &token).await;
+    let mut two = SocketClient::connect(&app, &token).await;
+    for round in 0..20 {
+        let a = state
+            .wdb
+            .create_channel(&format!("a{round}"), ChannelKind::Text, owner, false)
+            .await
+            .unwrap();
+        let b = state
+            .wdb
+            .create_channel(&format!("b{round}"), ChannelKind::Text, owner, false)
+            .await
+            .unwrap();
+        // Odd rounds race a settings change against a reorder.
+        let second = if round % 2 == 0 {
+            ("reorder-channels", json!({"channels": [{"id": b, "position": 0, "parentId": a}]}))
+        } else {
+            ("update-channel-settings", json!({"channelId": b, "settings": {"parentId": a}}))
+        };
+        tokio::join!(
+            one.emit(
+                "reorder-channels",
+                json!({"channels": [{"id": a, "position": 0, "parentId": b}]}),
+            ),
+            two.emit(second.0, second.1.clone()),
+        );
+        let accepted = [
+            own_parent_change_accepted(&mut one, &a).await,
+            own_parent_change_accepted(&mut two, &b).await,
+        ];
+        let pa = state.wdb.get_channel(&a).await.unwrap().unwrap().parent_id;
+        let pb = state.wdb.get_channel(&b).await.unwrap().unwrap().parent_id;
+        assert!(
+            !(pa.as_deref() == Some(b.as_str()) && pb.as_deref() == Some(a.as_str())),
+            "round {round} stored the loop {a} -> {b} -> {a} ({}, accepted {accepted:?})",
+            second.0
+        );
+        // The second change sees the first and is refused.
+        assert_eq!(
+            accepted.iter().filter(|accepted| **accepted).count(),
+            1,
+            "round {round} ({}): {accepted:?}",
+            second.0
+        );
+        one.barrier().await;
+        two.barrier().await;
+        one.events.clear();
+        two.events.clear();
+    }
+}
+
+#[tokio::test]
 async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
@@ -780,6 +1502,226 @@ async fn transfer_signaling_cannot_address_channel_rooms_and_attests_the_sender(
         .events
         .iter()
         .any(|event| event[1]["transferId"] == "forged"));
+}
+
+/// Every regular file under `root` whose bytes contain `needle`.
+fn files_containing(root: &Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    if bytes.windows(needle.len()).any(|window| window == needle) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Every committed event in the WabiDB log, decoded through the engine's own
+/// key registry: `(stream id, event type, payload)`. Segments hold only
+/// AES-GCM ciphertext, so a byte scan of them cannot see what an event says;
+/// this reads what the server actually stored. A record that does not
+/// decrypt fails the test rather than being skipped.
+async fn decoded_events(state: &AppState) -> Vec<(String, String, Vec<u8>)> {
+    use wabidb::{
+        crypto::aes_gcm_record::decrypt_record, sequencer::types::ReplayEnvelope,
+        stream_log::segment_reader::SegmentReader,
+    };
+    let engine = state.wdb.engine();
+    let streams = engine.data_dir().join("streams");
+    let mut decoded = Vec::new();
+    let mut segments = 0;
+    for kind in std::fs::read_dir(&streams).unwrap().flatten() {
+        let Ok(stream_dirs) = std::fs::read_dir(kind.path()) else { continue };
+        for stream_dir in stream_dirs.flatten() {
+            let dir_name = stream_dir.file_name().to_string_lossy().into_owned();
+            let candidates = wabidb::sequencer::stream_id_candidates(&dir_name);
+            let Ok(files) = std::fs::read_dir(stream_dir.path().join("events")) else { continue };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension() != Some(std::ffi::OsStr::new("wseg")) {
+                    continue;
+                }
+                segments += 1;
+                let records = SegmentReader::open(&path)
+                    .await
+                    .unwrap()
+                    .read_records()
+                    .await
+                    .unwrap();
+                for record in records {
+                    let stream = candidates
+                        .iter()
+                        .find(|id| {
+                            wabidb::stream_identity::stream_id_hash(id)
+                                == record.header.stream_id_hash
+                        })
+                        .unwrap_or_else(|| panic!("no stream id for a record in {path:?}"));
+                    let key = engine
+                        .key_registry()
+                        .lock()
+                        .await
+                        .get_active_key(stream, record.header.commit_seq)
+                        .unwrap()
+                        .key_material;
+                    let plaintext = decrypt_record(
+                        &key,
+                        record.header.commit_seq,
+                        &record.header.encode(),
+                        &record.payload,
+                    )
+                    .unwrap_or_else(|error| panic!("record in {path:?} did not decode: {error}"));
+                    let envelope: ReplayEnvelope = serde_json::from_slice(&plaintext).unwrap();
+                    decoded.push((envelope.stream_id, envelope.event_type, envelope.payload));
+                }
+            }
+        }
+    }
+    assert!(segments > 0, "no event segments found under {streams:?}");
+    decoded
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+/// A direct person-to-person transfer (question 27): the offer, answer and
+/// connection candidates pass through the server only to the recipient's
+/// account room. Staff cannot join another account's room and receive none of
+/// the signaling. The server stores neither the file name nor the transfer
+/// id: no decoded WabiDB event (the encrypted event log, read through the
+/// engine's keys) holds them, and no file under the data or uploads tree
+/// holds them in plain bytes (the SQLite read model, uploads and any other
+/// plaintext file). A control message shows the decoded check sees what a
+/// byte scan of the encrypted segments cannot. This covers stored data only,
+/// not log output: tests install no file logger, so what a trace-level log
+/// would hold is not checked here.
+#[tokio::test]
+async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, owner, _) = accounts(&state).await;
+    let recipient_id = state
+        .wdb
+        .create_user("recipient", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    assert!(state.is_admin(admin as i64).await && !state.is_owner(admin as i64).await);
+    assert!(state.is_owner(owner as i64).await);
+    let app = app(&state);
+
+    let mut sender = SocketClient::connect(&app, &jwt(&state, &claims(sender_id, false))).await;
+    let mut recipient =
+        SocketClient::connect(&app, &jwt(&state, &claims(recipient_id, false))).await;
+    let mut owner_socket = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut admin_socket = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let recipient_room = format!("user-{recipient_id}");
+
+    // Staff cannot subscribe to another account's personal room.
+    for staff in [&mut owner_socket, &mut admin_socket] {
+        staff.emit("join-channel", json!(recipient_room)).await;
+        let denied = staff.event("join-error").await;
+        assert_eq!(denied["channelId"], recipient_room);
+        staff.barrier().await;
+    }
+
+    for (event, payload) in [
+        (
+            "p2p-offer",
+            json!({"transferId": "t-27", "targetId": recipient_room, "offer": {"type": "offer", "sdp": "v=0"},
+                   "fileName": "secret-plans.pdf", "fileSize": 1234}),
+        ),
+        (
+            "p2p-answer",
+            json!({"transferId": "t-27", "targetId": recipient_room, "answer": {"type": "answer"}}),
+        ),
+        (
+            "p2p-ice-candidate",
+            json!({"transferId": "t-27", "targetId": recipient_room, "candidate": {"candidate": "c"}}),
+        ),
+    ] {
+        sender.emit(event, payload).await;
+    }
+    let offer = recipient.event("p2p-offer").await;
+    assert_eq!(offer["transferId"], "t-27");
+    assert_eq!(offer["fileName"], "secret-plans.pdf");
+    assert_eq!(offer["fileSize"], 1234);
+    assert_eq!(offer["senderId"], format!("user-{sender_id}"));
+    assert_eq!(recipient.event("p2p-answer").await["transferId"], "t-27");
+    assert_eq!(recipient.event("p2p-ice-candidate").await["transferId"], "t-27");
+
+    for staff in [&mut owner_socket, &mut admin_socket] {
+        staff.barrier().await;
+        staff.barrier().await;
+        let leaked: Vec<&Value> = staff
+            .events
+            .iter()
+            .filter(|event| event[0].as_str().is_some_and(|name| name.starts_with("p2p-")))
+            .collect();
+        assert!(leaked.is_empty(), "transfer signaling reached staff: {leaked:?}");
+    }
+
+    // Control: an ordinary message the server does store. The decoded
+    // check finds its text; a byte scan of the encrypted segments does not.
+    let marker = "control-marker-q27-stored-message";
+    let room = state
+        .wdb
+        .create_channel("transfer control", ChannelKind::Text, sender_id, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&room, sender_id, MemberRole::Member)
+        .await
+        .unwrap();
+    sender
+        .emit(
+            "message",
+            json!({"channelId": room, "text": marker, "clientMessageId": "q27-control"}),
+        )
+        .await;
+    sender.event("message-accepted").await;
+    assert!(
+        decoded_events(&state)
+            .await
+            .iter()
+            .any(|(_, _, payload)| contains(payload, marker.as_bytes())),
+        "the decoded-event check cannot see a stored message"
+    );
+    let segments_dir = state.wdb.engine().data_dir().join("streams");
+    assert!(
+        files_containing(&segments_dir, marker.as_bytes()).is_empty(),
+        "segments hold plain bytes; the byte scan alone would cover them"
+    );
+
+    // The encrypted event log, decoded.
+    for (stream, event_type, payload) in decoded_events(&state).await {
+        for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
+            assert!(
+                !contains(event_type.as_bytes(), needle) && !contains(&payload, needle),
+                "transfer stored as WabiDB event {event_type} on {stream}"
+            );
+        }
+    }
+    // Plaintext stores: the read model, uploads and every other plain file.
+    let uploads = Path::new(&state.config.uploads_dir).to_path_buf();
+    for root in [dir.path().to_path_buf(), uploads] {
+        for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
+            let stored = files_containing(&root, needle);
+            assert!(stored.is_empty(), "transfer stored on the server: {stored:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1864,4 +2806,3321 @@ async fn voice_capacity_devices_and_permission_jobs_are_authority_scoped() {
     assert_eq!(first_jobs.len(), 1, "only the legacy identity remains after this Authority's eviction");
     assert_eq!(second_jobs.len(), 2, "the other Authority retains its admitted device");
     assert_eq!(device_identity(&second_jobs), surviving_device);
+}
+
+#[tokio::test]
+async fn a_reused_username_cannot_edit_or_delete_the_earlier_authors_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let room = state
+        .wdb
+        .create_channel("names", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, guest] {
+        state
+            .wdb
+            .add_channel_member(&room, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let named = |uid: u64, name: &str, is_guest: bool| {
+        let mut credential = claims(uid, is_guest);
+        credential.username = name.into();
+        jwt(&state, &credential)
+    };
+    let rename = |name: &str| wabidb::domain::UserUpdate {
+        username: Some(name.into()),
+        ..Default::default()
+    };
+
+    // The author posts as "member", then changes name; a guest takes the freed name.
+    let mut author = SocketClient::connect(&app, &named(member, "member", false)).await;
+    let mut messages = Vec::new();
+    for (client_id, text) in [("c1", "original"), ("c2", "second")] {
+        author
+            .emit(
+                "message",
+                json!({"channelId": room, "text": text, "clientMessageId": client_id}),
+            )
+            .await;
+        messages.push(
+            author.event("message-accepted").await["messageId"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    let message = messages[0].clone();
+    state
+        .wdb
+        .update_user(member, rename("member-renamed"))
+        .await
+        .unwrap();
+    state.wdb.update_user(guest, rename("member")).await.unwrap();
+
+    // What /auth/guest or /auth/refresh would now mint for the namesake.
+    let mut thief = SocketClient::connect(&app, &named(guest, "member", true)).await;
+    thief.emit("join-channel", json!(room)).await;
+    assert_eq!(thief.event("channel-messages").await["channelId"], room);
+    // The thief is in the room, so an accepted change would reach it as the
+    // broadcast instead of the error.
+    async fn outcome(client: &mut SocketClient, refused: &str, accepted: &str) -> Value {
+        let missing = format!("neither {refused} nor {accepted}");
+        client
+            .poll_until(20, EVENT_DEADLINE, &missing, |events| {
+                events
+                    .iter()
+                    .find(|event| event[0] == refused || event[0] == accepted)
+                    .cloned()
+            })
+            .await
+    }
+    thief
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "forged"}),
+        )
+        .await;
+    assert_eq!(
+        outcome(&mut thief, "edit-error", "message-edited").await,
+        json!(["edit-error", {"messageId": message, "error": "Cannot edit others' messages"}])
+    );
+    thief.events.clear();
+    thief
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": message}),
+        )
+        .await;
+    assert_eq!(
+        outcome(&mut thief, "delete-error", "message-deleted").await,
+        json!(["delete-error", {"messageId": message, "error": "Cannot delete others' messages"}])
+    );
+    let stored = state.wdb.get_message_typed(&message).await.unwrap().unwrap();
+    assert_eq!((stored.content.as_str(), stored.is_deleted), ("original", false));
+    if let Some(cached) = state.session_messages.read().await.get(&room) {
+        let cached = cached
+            .iter()
+            .find(|m| m["id"] == message.as_str())
+            .expect("the cached copy is kept");
+        assert_eq!(cached["text"], "original");
+    }
+
+    // The author, under a renamed claim, still edits and deletes by account id.
+    let mut renamed = SocketClient::connect(&app, &named(member, "member-renamed", false)).await;
+    renamed.emit("join-channel", json!(room)).await;
+    assert_eq!(renamed.event("channel-messages").await["channelId"], room);
+    renamed
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "edited"}),
+        )
+        .await;
+    renamed.event("message-edited").await;
+    let stored = state.wdb.get_message_typed(&message).await.unwrap().unwrap();
+    assert_eq!(stored.content, "edited");
+    renamed
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": message}),
+        )
+        .await;
+    renamed.event("message-deleted").await;
+    assert!(state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted);
+
+    // Staff moderation of someone else's message is unchanged.
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    staff
+        .emit(
+            "delete-message",
+            json!({"channelId": room, "messageId": messages[1]}),
+        )
+        .await;
+    staff.event("message-deleted").await;
+    assert!(state.wdb.get_message_typed(&messages[1]).await.unwrap().unwrap().is_deleted);
+}
+
+#[tokio::test]
+async fn staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let room = "group-staff-edit";
+    state
+        .wdb
+        .create_group(room, "staff-edit", member, &[member, owner])
+        .await
+        .unwrap();
+    assert!(state.is_admin(owner as i64).await, "fixture: the owner is staff");
+    let app = app(&state);
+
+    let mut author = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    author.emit("join-channel", json!(room)).await;
+    assert_eq!(author.event("channel-messages").await["channelId"], room);
+    author
+        .emit(
+            "message",
+            json!({"channelId": room, "text": "original", "clientMessageId": "c1"}),
+        )
+        .await;
+    let message = author.event("message-accepted").await["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    // A participant with staff rank has no edit power over another
+    // participant's message in a DM or group, as with delete.
+    let mut staff = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    staff.emit("join-channel", json!(room)).await;
+    assert_eq!(staff.event("channel-messages").await["channelId"], room);
+    staff
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "I agree"}),
+        )
+        .await;
+    // Staff is in the room, so an accepted edit arrives as the broadcast.
+    let mut outcome = None;
+    for _ in 0..20 {
+        outcome = staff
+            .events
+            .iter()
+            .find(|event| event[0] == "edit-error" || event[0] == "message-edited")
+            .cloned();
+        if outcome.is_some() {
+            break;
+        }
+        staff.barrier().await;
+    }
+    assert_eq!(
+        state.wdb.get_message_typed(&message).await.unwrap().unwrap().content,
+        "original"
+    );
+    assert_eq!(
+        outcome.expect("an edit outcome"),
+        json!(["edit-error", {"messageId": message, "error": "Cannot edit others' messages"}])
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+
+    // Nor does the REST channel settings route rename the conversation.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::patch(format!("/channels/{room}"))
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"name": "renamed", "force_spoiler": true}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let stored = state.wdb.get_channel(room).await.unwrap().unwrap();
+    assert_eq!((stored.name.as_str(), stored.force_spoiler), ("staff-edit", false));
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+
+    // The author still edits their own message.
+    author
+        .emit(
+            "edit-message",
+            json!({"channelId": room, "messageId": message, "newText": "mine"}),
+        )
+        .await;
+    author.event("message-edited").await;
+    assert_eq!(
+        state.wdb.get_message_typed(&message).await.unwrap().unwrap().content,
+        "mine"
+    );
+}
+
+#[tokio::test]
+async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let member_token = jwt(&state, &claims(member, false));
+    let mut recorder = SocketClient::connect(&app, &member_token).await;
+    let mut other_device = SocketClient::connect(&app, &member_token).await;
+    let mut peer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut bystander = SocketClient::connect(&app, &jwt(&state, &claims(stranger, false))).await;
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+
+    // A real direct call relationship with `peer`.
+    recorder.emit("call-initiate", json!({"targetUserId": format!("user-{owner}"), "requestId": "rec-call"})).await;
+    recorder.event("call-ringing").await;
+    peer.event("call-incoming").await;
+    // Ringing alone is not a call: only the peer's answer links the two.
+    peer.emit("call-answer", json!({"callerId": format!("user-{member}")})).await;
+    recorder.event("call-accepted").await;
+
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    assert_eq!(recorder.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(other_device.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], true);
+
+    // One device drops while the account stays connected elsewhere.
+    SocketClient::transport(&recorder.app, Method::POST, &recorder.path(), "41".into()).await;
+    let stopped = other_device.event("call-recording-presence-changed").await;
+    assert_eq!(stopped["active"], false);
+    assert_eq!(stopped["recorder"]["userId"], format!("user-{member}"));
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], false);
+    for client in [&mut bystander, &mut visitor] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+            "a socket with no call relationship received the recorder's direct-call recording state"
+        );
+    }
+
+    // The last device drops: the DM peer is still told, nobody else is.
+    other_device.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    assert_eq!(other_device.event("call-recording-presence-changed").await["active"], true);
+    assert_eq!(peer.event("call-recording-presence-changed").await["active"], true);
+    SocketClient::transport(&other_device.app, Method::POST, &other_device.path(), "41".into()).await;
+    let cleared = peer.event("call-recording-presence-changed").await;
+    assert_eq!(cleared["active"], false);
+    assert_eq!(cleared["recorder"]["userId"], format!("user-{member}"));
+    for client in [&mut bystander, &mut visitor] {
+        // Control: the deliberate namespace-wide departure event arrives.
+        assert_eq!(client.event("user-left").await["dbUserId"], member);
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+            "a socket with no call relationship received the recorder's direct-call recording state"
+        );
+    }
+}
+
+#[tokio::test]
+async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let listener = state.wdb.create_user("listener", None, "registered-test-hash").await.unwrap();
+    let outsider = state.wdb.create_user("outsider", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded voice room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, listener] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut audience = SocketClient::connect(&app, &jwt(&state, &claims(listener, false))).await;
+    let mut bystander = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+    for client in [&mut recorder, &mut audience] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+    let recorder_stable = format!("user-{member}");
+
+    // (1) The room is told the recording started.
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    let started = audience.event("call-recording-presence-changed").await;
+    assert_eq!((started["active"].clone(), started["scope"].clone()), (json!(true), json!("channel")), "{started}");
+    assert_eq!(started["recorder"]["userId"], recorder_stable.as_str());
+
+    // (2) An explicit stop reaches the same audience.
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let stopped = audience.event("call-recording-presence-changed").await;
+    assert_eq!((stopped["active"].clone(), stopped["scope"].clone()), (json!(false), json!("channel")), "{stopped}");
+    assert_eq!(stopped["recorder"]["userId"], recorder_stable.as_str());
+    assert_eq!(stopped["channelIds"], json!([room]));
+
+    // (3) A scope change withdraws the channel badge from the same audience.
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(audience.event("call-recording-presence-changed").await["active"], true);
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "direct"})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let withdrawn = audience.event("call-recording-presence-changed").await;
+    assert_eq!((withdrawn["active"].clone(), withdrawn["scope"].clone()), (json!(false), json!("channel")), "{withdrawn}");
+    assert_eq!(withdrawn["channelIds"], json!([room]));
+
+    // (4) A socket with no call relationship heard none of it.
+    bystander.barrier().await;
+    assert!(
+        !bystander.events.iter().any(|event| event[0] == "call-recording-presence-changed"),
+        "a socket with no call relationship received recording state: {:?}", bystander.events
+    );
+}
+
+#[tokio::test]
+async fn recording_reannouncement_keeps_the_audience_told_earlier() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let listener = state.wdb.create_user("listener", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded voice room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, listener] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut audience = SocketClient::connect(&app, &jwt(&state, &claims(listener, false))).await;
+    for client in [&mut recorder, &mut audience] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    assert_eq!(audience.event("call-recording-presence-changed").await["active"], true);
+
+    // The listener leaves the call relationship, then the recorder re-announces
+    // the same recording: the new audience scan no longer finds the listener,
+    // so only the remembered audience can carry the stop to them.
+    audience.emit("voice-channel-leave", json!({"channelId": room})).await;
+    audience.barrier().await;
+    recorder.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    audience.events.retain(|event| event[0] != "call-recording-presence-changed");
+
+    recorder.emit("call-recording-set-active", json!({"active": false})).await;
+    recorder.barrier().await;
+    audience.barrier().await;
+    let stopped = audience.event("call-recording-presence-changed").await;
+    assert_eq!((stopped["active"].clone(), stopped["scope"].clone()), (json!(false), json!("channel")), "{stopped}");
+    assert_eq!(stopped["channelIds"], json!([room]));
+}
+
+#[tokio::test]
+async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("reported", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let mut staff = SocketClient::connect(&app, &owner_token).await;
+    let mut author = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+    let assert_public = |event: &Value, target: u64| {
+        assert_eq!(event["targetUserId"], target);
+        assert!(event.get("reason").is_none(), "user-banned carries the staff reason: {event}");
+        assert!(event.get("bannedByUserId").is_none(), "user-banned names the acting staff member: {event}");
+    };
+
+    // Socket ban: the requester still gets the reason in its own ack.
+    staff.emit("admin-ban-user", json!({
+        "requestId": "public-ban", "targetUserId": stranger, "reason": "socket reason canary"
+    })).await;
+    assert_eq!(staff.event("admin-ban-success").await["reason"], "socket reason canary");
+    assert_public(&visitor.event("user-banned").await, stranger);
+    assert_public(&author.event("user-banned").await, stranger);
+    assert_public(&staff.event("user-banned").await, stranger);
+
+    // Report case action ban.
+    author.emit("message", json!({"channelId": room, "text": "reported", "clientMessageId": "r1"})).await;
+    let message = author.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    let request = |path: String, body: Value| Request::post(path)
+        .header("authorization", format!("Bearer {owner_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap();
+    let response = app.clone().oneshot(request("/server-center/reports".into(),
+        json!({"channelId": room, "messageId": message, "reason": "spam"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+    let report_id = report["report"]["id"].as_str().unwrap();
+    let response = app.clone().oneshot(request(format!("/server-center/reports/{report_id}/action"),
+        json!({"kind": "server_ban", "reason": "case reason canary"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_some());
+    assert_public(&visitor.event("user-banned").await, member);
+    assert_public(&staff.event("user-banned").await, member);
+
+    let assert_unban_public = |event: &Value, target: u64| {
+        assert_eq!(event["targetUserId"], target);
+        assert!(event.get("unbannedByUserId").is_none(), "user-unbanned names the acting staff member: {event}");
+    };
+
+    // Socket unban: the requester has its own ack, so the broadcast names no actor.
+    staff.emit("admin-unban-user", json!({"requestId": "public-unban", "targetUserId": stranger})).await;
+    staff.event("admin-unban-success").await;
+    assert_unban_public(&visitor.event("user-unbanned").await, stranger);
+    assert_unban_public(&staff.event("user-unbanned").await, stranger);
+
+    // Report case action: lift the server ban applied above.
+    let response = app.clone().oneshot(request(format!("/server-center/reports/{report_id}/action"),
+        json!({"kind": "lift_server_ban", "reason": "lift canary"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+    assert_unban_public(&visitor.event("user-unbanned").await, member);
+    assert_unban_public(&staff.event("user-unbanned").await, member);
+}
+
+async fn call(app: &Router, method: Method, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}"));
+    let body = if body.is_null() { Body::empty() } else {
+        builder = builder.header("content-type", "application/json");
+        Body::from(body.to_string())
+    };
+    let response = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// The owner reports the member's message in a text room; returns the room and the report id.
+async fn reported_member_message(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, String) {
+    let room = state.wdb.create_channel("reported", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let message = state.wdb.send_message(&room, member, "reported words", false, &[]).await.unwrap();
+    let (status, body) = call(app, Method::POST, "/server-center/reports", &jwt(state, &claims(owner, false)),
+        json!({"channelId": room, "messageId": message, "reason": "spam"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (room, body["report"]["id"].as_str().unwrap().to_string())
+}
+
+async fn report_by_id(state: &AppState, app: &Router, owner: u64, id: &str) -> Value {
+    let (status, body) = call(app, Method::GET, "/server-center/reports", &jwt(state, &claims(owner, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["reports"].as_array().unwrap().iter().find(|report| report["id"] == id).cloned()
+        .unwrap_or_else(|| panic!("report {id} is missing: {body}"))
+}
+
+/// The report queue is staff-only: a member, a guest and a guest session
+/// carrying a moderator's or the owner's id are refused, a moderator reads it.
+#[tokio::test]
+async fn report_queue_is_staff_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let (_, report_id) = reported_member_message(&state, &app, owner, member).await;
+
+    // A guest session carrying a staff id passes the role check, so only
+    // staff_auth's is_guest refusal stops it.
+    for token in [
+        jwt(&state, &claims(member, false)),
+        jwt(&state, &claims(guest, true)),
+        jwt(&state, &claims(moderator, true)),
+        jwt(&state, &claims(owner, true)),
+    ] {
+        let (status, body) = call(&app, Method::GET, "/server-center/reports", &token, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], "Staff access required");
+        assert!(body.get("reports").is_none(), "a refused caller read the queue: {body}");
+    }
+
+    let (status, body) = call(&app, Method::GET, "/server-center/reports", &jwt(&state, &claims(moderator, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["reports"].as_array().unwrap().iter().any(|report| report["id"] == report_id.as_str()), "{body}");
+}
+
+/// Safety rules are admin-only: a member's save is refused and the policy
+/// is unchanged; the owner's same save succeeds.
+#[tokio::test]
+async fn safety_rules_are_admin_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let forged = json!({"enabled": true, "rules": [{
+        "id": "x", "enabled": true, "name": "forged", "pattern": "canary", "match": "contains",
+        "caseSensitive": false, "action": "flag", "timeoutMinutes": null, "reason": null
+    }]});
+    let (status, before) = call(&app, Method::GET, "/server-center/safety", &owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+
+    let (status, body) = call(&app, Method::PUT, "/server-center/safety", &jwt(&state, &claims(member, false)), forged.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Admin access required");
+    let (status, after) = call(&app, Method::GET, "/server-center/safety", &owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after, before, "a refused save changed the safety policy");
+
+    let (status, body) = call(&app, Method::PUT, "/server-center/safety", &owner_token, forged).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["policy"]["rules"][0]["pattern"], "canary", "{body}");
+}
+
+/// A moderator may act on a report about a member, but a server ban is for
+/// administrators: the refusal bans nobody, records no action and announces
+/// nothing.
+#[tokio::test]
+async fn moderator_cannot_server_ban_from_a_report_but_can_time_out_a_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let moderator_token = jwt(&state, &claims(moderator, false));
+    let (room, report_id) = reported_member_message(&state, &app, owner, member).await;
+    let mut observer = connect_guest(&app, &state, guest).await;
+    observer.barrier().await;
+    observer.events.clear();
+    let action = format!("/server-center/reports/{report_id}/action");
+
+    let (status, body) = call(&app, Method::POST, &action, &moderator_token,
+        json!({"kind": "server_ban", "reason": "mod canary"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "Only administrators can ban an account from the server");
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+    assert_eq!(report_by_id(&state, &app, owner, &report_id).await["actions"], json!([]));
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-banned"), "a refused server ban was broadcast");
+
+    let (status, body) = call(&app, Method::POST, &action, &moderator_token,
+        json!({"kind": "channel_timeout", "minutes": 5, "reason": "mod ok"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.get_blacklist().await.unwrap().is_channel_timed_out(&room, member as i64).await.is_some());
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
+}
+
+/// Removing a preserved report snapshot is for the owner alone: a moderator
+/// and a non-owner administrator are refused and the evidence stays.
+#[tokio::test]
+async fn only_the_owner_removes_preserved_report_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let app = app(&state);
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let (_, report_id) = reported_member_message(&state, &app, owner, member).await;
+    let evidence = format!("/server-center/reports/{report_id}/evidence");
+    let intact = |report: &Value| {
+        assert!(report["messageSnapshot"].as_str().is_some_and(|snapshot| !snapshot.is_empty()), "{report}");
+        assert!(report["evidenceDeletedAt"].is_null(), "{report}");
+    };
+    intact(&report_by_id(&state, &app, owner, &report_id).await);
+
+    for (actor, error) in [
+        (moderator, "Admin access required"),
+        (admin, "Only the server owner can remove preserved report snapshots"),
+    ] {
+        let (status, body) = call(&app, Method::DELETE, &evidence, &jwt(&state, &claims(actor, false)), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], error);
+        intact(&report_by_id(&state, &app, owner, &report_id).await);
+    }
+
+    let (status, body) = call(&app, Method::DELETE, &evidence, &jwt(&state, &claims(owner, false)), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"success": true}));
+    let report = report_by_id(&state, &app, owner, &report_id).await;
+    assert_eq!(report["messageSnapshot"], "", "{report}");
+    assert!(report["evidenceDeletedAt"].is_string(), "{report}");
+}
+
+async fn put_voice_policy(state: &Arc<AppState>, app: &Router, owner: u64, channel: &str, settings: Value) {
+    let response = app.clone().oneshot(Request::put(format!("/voice-policy/{channel}"))
+        .header("authorization", format!("Bearer {}", jwt(state, &claims(owner, false))))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"voiceSettings": settings}).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn self_move_cannot_bypass_destination_listen_only_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let stage = unique_relay_channel(&state, "listen-only stage", owner).await;
+    for channel in [&open, &stage] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    put_voice_policy(&state, &app, owner, &stage, json!({"entryMode": "listen_only"})).await;
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let session = format!("channel:{stage}");
+    listener.emit("voice-channel-join", json!({"channelId": stage})).await;
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], true);
+    listener.emit("join-wabidb-call", json!({"channelId": stage, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    assert_eq!(mover.event("voice-channel-admitted").await["listeningOnly"], false);
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": stage})).await;
+    // The self-move itself still succeeds; it only lands as a listener.
+    mover.event("breakout-user-moved").await;
+    mover.emit("join-wabidb-call", json!({"channelId": stage, "sessionId": session, "requestId": "m"})).await;
+    mover.event("wabidb-call-joined").await;
+    for (seq, kind) in ["audio", "video"].into_iter().enumerate() {
+        mover.emit("wabidb-media", json!({"sessionId": session, "kind": kind, "seq": seq, "data": "stage-bypass"})).await;
+    }
+    listener.barrier().await;
+    assert!(
+        !listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "stage-bypass"),
+        "a self-move published into a listen-only room: {:?}",
+        listener.events
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn self_move_respects_destination_capacity_but_moderators_may_still_move_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let full = unique_relay_channel(&state, "one-seat room", owner).await;
+    for channel in [&open, &full] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    put_voice_policy(&state, &app, owner, &full, json!({"userLimit": 1})).await;
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut moderator = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    moderator.emit("voice-channel-join", json!({"channelId": full})).await;
+    moderator.event("voice-channel-admitted").await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    mover.event("voice-channel-admitted").await;
+
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": full})).await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|event| event[0] == "breakout-user-moved" || event[0] == "voice-self-moved"),
+        "a self-move overfilled a full room: {:?}",
+        mover.events
+    );
+    assert_eq!(mover.event("move-user-to-voice-channel-error").await["code"], "voice_full");
+    let rosters = |client: &SocketClient, channel: &str| client.events.iter()
+        .filter(|event| event[0] == "voice-channel-state" && event[1]["channelId"] == channel)
+        .map(|event| event[1]["members"].as_array().unwrap().len()).last();
+    assert_ne!(rosters(&mover, &full), Some(2), "{:?}", mover.events);
+
+    // A moderator's relocation is a staff decision and is not capacity-gated.
+    moderator.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": full})).await;
+    moderator.event("breakout-user-moved").await;
+    assert_eq!(mover.event("voice-self-moved").await["toChannelId"], full);
+}
+
+#[tokio::test]
+async fn channel_ban_in_voice_parent_evicts_existing_breakout_child_receivers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let retained = state
+        .wdb
+        .create_user("retained breakout member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let parent = state
+        .wdb
+        .create_channel("banned parent", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, retained] {
+        state
+            .wdb
+            .add_channel_member(&parent, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut moderator = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut allowed = SocketClient::connect(&app, &jwt(&state, &claims(retained, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    moderator
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": parent, "roomCount": 1}),
+        )
+        .await;
+    let rooms = moderator.event("breakout-rooms-created").await;
+    let child = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    for client in [&mut moderator, &mut allowed, &mut banned] {
+        client.emit("join-channel", json!(child)).await;
+        assert_eq!(client.event("channel-messages").await["channelId"], child.as_str());
+    }
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&parent, member as i64, "parent channel ban", None)
+        .await
+        .unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &parent, member as i64).await;
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &child)
+            .await
+            .is_err()
+    );
+    let receiver = io
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == banned.socket_id)
+        .unwrap();
+    assert!(
+        !receiver.rooms().iter().any(|room| room.as_ref() == child.as_str()),
+        "a socket banned in the Voice parent must leave its existing breakout child room"
+    );
+    banned.barrier().await;
+    banned.events.clear();
+    moderator
+        .emit(
+            "message",
+            json!({"channelId": child, "text": "after parent ban",
+        "clientMessageId": "after-parent-ban"}),
+        )
+        .await;
+    moderator.event("message-accepted").await;
+    assert_eq!(
+        allowed.event("message").await["message"]["text"],
+        "after parent ban"
+    );
+    banned.barrier().await;
+    assert!(
+        !banned
+            .events
+            .iter()
+            .any(|event| event[0] == "message" && event[1]["channelId"] == child.as_str()),
+        "banned-in-parent receiver still got breakout messages: {:?}",
+        banned.events
+    );
+    // The retained member still holds the child room after the eviction.
+    let kept = io
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == allowed.socket_id)
+        .unwrap();
+    assert!(kept.rooms().iter().any(|room| room.as_ref() == child.as_str()));
+}
+
+#[tokio::test]
+async fn channel_eviction_removes_the_evicted_socket_from_the_channel_game_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    let channel = state
+        .wdb
+        .create_channel("game channel", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state
+            .wdb
+            .add_channel_member(&channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut player = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    for client in [&mut player, &mut banned] {
+        client.emit("game:join", json!({"channelId": channel})).await;
+        assert_eq!(client.event("game:state").await["channelId"], channel.as_str());
+    }
+    let game_room = format!("game:{channel}");
+    let io = state.socket_io().unwrap();
+    let socket_of = |id: &str| {
+        io.sockets()
+            .into_iter()
+            .find(|socket| socket.id.to_string() == id)
+            .unwrap()
+    };
+    assert!(socket_of(&banned.socket_id)
+        .rooms()
+        .iter()
+        .any(|room| room.as_ref() == game_room));
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, member as i64, "game channel ban", None)
+        .await
+        .unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &channel, member as i64).await;
+    assert!(
+        !socket_of(&banned.socket_id)
+            .rooms()
+            .iter()
+            .any(|room| room.as_ref() == game_room),
+        "an evicted socket must leave the channel's game room"
+    );
+    assert!(socket_of(&player.socket_id)
+        .rooms()
+        .iter()
+        .any(|room| room.as_ref() == game_room));
+
+    // A later broadcast to the room reaches the remaining player only.
+    banned.events.clear();
+    player
+        .emit("game:create", json!({"channelId": channel, "size": 9}))
+        .await;
+    let created = player.event("game:state").await;
+    assert_eq!(created["status"], "waiting", "{created}");
+    banned.barrier().await;
+    assert!(
+        banned.events.iter().all(|event| event[0] != "game:state"),
+        "an evicted socket must not receive later game:state broadcasts: {:?}",
+        banned.events
+    );
+}
+
+#[tokio::test]
+async fn group_kick_removes_the_removed_socket_from_the_group_game_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let bob = state
+        .wdb
+        .create_user("bob", None, "registered-test-hash")
+        .await
+        .unwrap();
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    let group = format!("group-{}", uuid::Uuid::new_v4());
+    let revision = state
+        .wdb
+        .create_group(&group, "go night", owner, &[owner, bob, member])
+        .await
+        .unwrap();
+    let app = app(&state);
+    let mut alice = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut bobby = SocketClient::connect(&app, &jwt(&state, &claims(bob, false))).await;
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    for client in [&mut alice, &mut bobby, &mut mallory] {
+        client.emit("game:join", json!({"channelId": group})).await;
+        assert_eq!(client.event("game:state").await["channelId"], group.as_str());
+    }
+    alice
+        .emit("game:create", json!({"channelId": group, "size": 9}))
+        .await;
+    // Before the kick every member of the room receives the new game.
+    for client in [&mut alice, &mut bobby, &mut mallory] {
+        let created = client.event("game:state").await;
+        assert_eq!(created["status"], "waiting", "{created}");
+    }
+    let game_room = format!("game:{group}");
+    let io = state.socket_io().unwrap();
+    let socket_of = |id: &str| {
+        io.sockets()
+            .into_iter()
+            .find(|socket| socket.id.to_string() == id)
+            .unwrap()
+    };
+    let in_game_room = |id: &str| {
+        socket_of(id)
+            .rooms()
+            .iter()
+            .any(|room| room.as_ref() == game_room)
+    };
+    assert!(in_game_room(&mallory.socket_id));
+
+    let request_id = uuid::Uuid::new_v4().to_string();
+    alice
+        .emit(
+            "kick-group-member",
+            json!({"channelId": group, "requestId": request_id,
+                "expectedRevision": revision.to_string(),
+                "targetUserId": format!("user-{member}")}),
+        )
+        .await;
+    let result = alice.event("group-operation-result").await;
+    assert_eq!(result["ok"], true, "{result}");
+    mallory.event("group-removed").await;
+    // What mallory received before the kick was legitimate.
+    mallory.events.clear();
+
+    assert!(
+        !in_game_room(&mallory.socket_id),
+        "a removed group member must leave the group's game room"
+    );
+    // Only the room is left: the remaining members keep their room and the
+    // game they were playing.
+    assert!(in_game_room(&alice.socket_id));
+    assert!(in_game_room(&bobby.socket_id));
+    bobby.emit("game:join", json!({"channelId": group})).await;
+    let session = bobby.event("game:state").await;
+    assert_eq!(session["status"], "waiting", "{session}");
+    assert_eq!(session["seats"], json!([owner, null]));
+    bobby.emit("game:claim", json!({"channelId": group})).await;
+    // Delivered to both remaining players by broadcast, not by rejoining.
+    let claimed = alice.event("game:state").await;
+    assert_eq!(claimed["status"], "active", "{claimed}");
+    assert_eq!(bobby.event("game:state").await["seats"], json!([owner, bob]));
+    bobby.barrier().await;
+    assert!(bobby.events.iter().all(|event| event[0] != "game:error"), "{:?}", bobby.events);
+    alice.emit("game:join", json!({"channelId": group})).await;
+    let session = alice.event("game:state").await;
+    assert_eq!(session["status"], "active", "{session}");
+    assert_eq!(session["seats"], json!([owner, bob]));
+    alice
+        .emit("game:move", json!({"channelId": group, "x": 2, "y": 2}))
+        .await;
+    let moved = bobby.event("game:state").await;
+    assert_eq!(
+        moved["revision"],
+        claimed["revision"].as_u64().unwrap() + 1,
+        "{moved}"
+    );
+    assert_eq!(alice.event("game:state").await["revision"], moved["revision"]);
+
+    // The removed socket cannot rejoin and has received no game state.
+    mallory.emit("game:join", json!({"channelId": group})).await;
+    assert_eq!(mallory.event("game:error").await["error"], "Channel access denied");
+    assert!(!in_game_room(&mallory.socket_id));
+    mallory.barrier().await;
+    assert!(
+        mallory.events.iter().all(|event| event[0] != "game:state"),
+        "a removed group member must not receive the group's game state: {:?}",
+        mallory.events
+    );
+}
+
+/// A channel with game-sync on, owner and member as members, both sockets in the game room.
+async fn game_channel(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, SocketClient, SocketClient) {
+    state.set_addon_enabled("game-sync", true).await.unwrap();
+    // Game rooms are process-wide, so each fixture needs its own channel ID
+    // rather than the ordinary sequence-derived one.
+    let channel = format!("game-fixture-{}", uuid::Uuid::new_v4());
+    let mut record = wabidb::domain::Channel::new(&channel, "game participation", owner);
+    record.channel_kind = ChannelKind::Text;
+    let engine = state.wdb.engine();
+    engine.get_or_create_stream_key(&channel).await.unwrap();
+    engine
+        .run_command(wabidb::sequencer::types::CommandCommit {
+            caller_user_id: owner,
+            caller_device_id: "fixture".into(),
+            command_name: "game_channel_fixture".into(),
+            idempotency_key: None,
+            room_owner_precondition: None,
+            essential: true,
+            response_tx: tokio::sync::oneshot::channel().0,
+            events: vec![wabidb::sequencer::types::EventToWrite {
+                stream_id: channel.clone(),
+                event_type: "channel_created".into(),
+                stream_kind: 6,
+                record_kind: wabidb::format::record::RecordKind::Event,
+                plaintext: serde_json::to_vec(&record).unwrap(),
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(state.wdb.get_channel(&channel).await.unwrap().unwrap().channel_kind, ChannelKind::Text);
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let mut watcher = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut player = SocketClient::connect(app, &jwt(state, &claims(member, false))).await;
+    for client in [&mut watcher, &mut player] {
+        client.emit("game:join", json!({"channelId": channel})).await;
+        assert_eq!(client.event("game:state").await["status"], "none");
+    }
+    (channel, watcher, player)
+}
+
+fn game_states(events: &[Value]) -> Vec<Value> {
+    events.iter().filter(|event| event[0] == "game:state").map(|event| event[1].clone()).collect()
+}
+
+#[tokio::test]
+async fn timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (channel, mut watcher, mut player) = game_channel(&state, &app, owner, member).await;
+
+    // Seated before the timeout: the member claims and the owner opens.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "waiting");
+    player.event("game:state").await;
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    assert_eq!(watcher.event("game:state").await["seats"], json!([owner, member]));
+    player.event("game:state").await;
+    watcher.emit("game:move", json!({"channelId": channel, "x": 2, "y": 2})).await;
+    let opened = watcher.event("game:state").await;
+    assert_eq!(opened["toPlay"], 1, "{opened}");
+    player.event("game:state").await;
+
+    time_out_in_channel(&state, &channel, member).await;
+    watcher.barrier().await;
+    watcher.events.clear();
+
+    // A timed-out player can neither move nor pass on their turn.
+    player.emit("game:move", json!({"channelId": channel, "x": 3, "y": 3})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    player.emit("game:pass", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "a timed-out player's move or pass was broadcast: {:?}",
+        watcher.events
+    );
+
+    // The owner may still end the game; the timed-out member may not start a new one.
+    watcher.emit("game:resign", json!({"channelId": channel})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "finished");
+    watcher.barrier().await;
+    watcher.events.clear();
+    player.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "a timed-out member's game:create was broadcast: {:?}",
+        watcher.events
+    );
+
+    // An account that is not timed out still creates; the timed-out member cannot claim the seat.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let created = watcher.event("game:state").await;
+    assert_eq!(created["status"], "waiting", "{created}");
+    assert_eq!(created["seats"], json!([owner, null]));
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("timed out"), "{refused}");
+    watcher.barrier().await;
+    for game in game_states(&watcher.events) {
+        assert!(game["seats"][1].is_null(), "a timed-out member took a seat: {game}");
+        assert_eq!(game["status"], "waiting", "{game}");
+    }
+
+    // A timed-out member may still watch the game.
+    player.barrier().await;
+    player.events.clear();
+    player.emit("game:join", json!({"channelId": channel})).await;
+    assert_eq!(player.event("game:state").await["seats"], json!([owner, null]));
+}
+
+#[tokio::test]
+async fn unacknowledged_rules_block_game_create_and_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (channel, mut watcher, mut player) = game_channel(&state, &app, owner, member).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    watcher.barrier().await;
+    watcher.events.clear();
+
+    player.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("acknowledge"), "{refused}");
+    watcher.barrier().await;
+    assert!(
+        game_states(&watcher.events).is_empty(),
+        "an unacknowledged member's game:create was broadcast: {:?}",
+        watcher.events
+    );
+
+    // The owner is exempt from the rules gate and still creates.
+    watcher.emit("game:create", json!({"channelId": channel, "size": 9})).await;
+    assert_eq!(watcher.event("game:state").await["status"], "waiting");
+    player.emit("game:claim", json!({"channelId": channel})).await;
+    let refused = player.event("game:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("acknowledge"), "{refused}");
+    watcher.barrier().await;
+    for game in game_states(&watcher.events) {
+        assert!(game["seats"][1].is_null(), "an unacknowledged member took a seat: {game}");
+    }
+}
+
+#[tokio::test]
+async fn signed_guest_reaction_is_refused_and_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let room = state
+        .wdb
+        .create_channel("lobby", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [member, guest] {
+        state
+            .wdb
+            .add_channel_member(&room, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let message = state
+        .wdb
+        .send_message(&room, member, "react to me", false, &[])
+        .await
+        .unwrap();
+    let app = app(&state);
+
+    let mut visitor = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;
+    visitor.emit("join-channel", json!(room)).await;
+    visitor.event("channel-messages").await;
+    visitor
+        .emit(
+            "add-emoji-reaction",
+            json!({"channelId": room, "messageId": message, "emojiId": "1F44D"}),
+        )
+        .await;
+    // The guest is in the room, so an accepted reaction would reach it as the
+    // broadcast instead of the error.
+    let outcome = visitor
+        .poll_until(
+            20,
+            EVENT_DEADLINE,
+            "neither reaction-error nor emoji-reaction-added",
+            |events| {
+                events
+                    .iter()
+                    .find(|event| event[0] == "reaction-error" || event[0] == "emoji-reaction-added")
+                    .cloned()
+            },
+        )
+        .await;
+    assert_eq!(outcome, json!(["reaction-error", {"messageId": message, "error": "Guests cannot react"}]));
+    assert!(state.wdb.list_reactions(&message).await.unwrap().is_empty());
+
+    // A registered member in the same room still reacts.
+    let mut regular = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    regular.emit("join-channel", json!(room)).await;
+    regular.event("channel-messages").await;
+    regular
+        .emit(
+            "add-emoji-reaction",
+            json!({"channelId": room, "messageId": message, "emojiId": "1F44D"}),
+        )
+        .await;
+    assert_eq!(
+        regular.event("emoji-reaction-added").await["userId"],
+        member
+    );
+    let stored = state.wdb.list_reactions(&message).await.unwrap();
+    assert_eq!(stored.len(), 1);
+}
+
+async fn time_out_in_channel(state: &Arc<AppState>, channel: &str, uid: u64) {
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(channel, uid as i64, "voice timeout canary", Some(until))
+        .await
+        .unwrap();
+}
+
+/// Every roster entry of `uid` in the latest `voice-channel-state` for `channel`.
+fn roster_entries(events: &[Value], channel: &str, uid: u64) -> Vec<Value> {
+    let stable = format!("user-{uid}");
+    events
+        .iter()
+        .rev()
+        .find(|event| event[0] == "voice-channel-state" && event[1]["channelId"] == channel)
+        .map(|event| {
+            event[1]["members"].as_array().unwrap().iter()
+                .filter(|p| p["userId"] == stable.as_str()).cloned().collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn timed_out_member_is_admitted_to_voice_only_as_a_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    for uid in [member, owner] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    time_out_in_channel(&state, &room, member).await;
+    let session = format!("channel:{room}");
+
+    // An account that is not timed out still joins as a speaker.
+    let mut speaker = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    speaker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(speaker.event("voice-channel-admitted").await["listeningOnly"], false);
+    speaker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "s"})).await;
+    speaker.event("wabidb-call-joined").await;
+
+    let mut joined = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut subscribed = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    joined.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(joined.event("voice-channel-admitted").await["listeningOnly"], true);
+    subscribed.emit("voice-channel-subscribe", json!({"channelId": room})).await;
+    assert_eq!(subscribed.event("voice-channel-admitted").await["listeningOnly"], true);
+    for (device, mode) in [(&mut joined, "primary"), (&mut subscribed, "all-listening")] {
+        device.barrier().await;
+        device.events.clear();
+        device.emit("set-voice-transmit-mode", json!({"mode": mode})).await;
+        device.event("voice-transmit-mode-updated").await;
+        device.event("voice-channel-state").await;
+        device.barrier().await;
+    }
+    speaker.barrier().await;
+    let entries = roster_entries(&speaker.events, &room, member);
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for entry in &entries {
+        assert_eq!(entry["isListeningOnly"], true, "{entry}");
+        assert_eq!(entry["transmitMode"], "listening", "{entry}");
+    }
+
+    for device in [&mut joined, &mut subscribed] {
+        device.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+        device.event("wabidb-call-joined").await;
+        device.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "timed-out-speech"})).await;
+    }
+    speaker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "allowed-speech"})).await;
+    speaker.barrier().await;
+    assert!(
+        !speaker.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "timed-out-speech"),
+        "a timed-out member's voice was relayed: {:?}",
+        speaker.events
+    );
+    // The timed-out member still hears the room.
+    assert_eq!(joined.event("wabidb-media").await["data"], "allowed-speech");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open room", owner).await;
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    for channel in [&open, &room] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let session = format!("channel:{room}");
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    listener.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(listener.event("voice-channel-admitted").await["listeningOnly"], false);
+    listener.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    // Speaking before the timeout reaches the room.
+    let mut talker = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], false);
+    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+    talker.event("wabidb-call-joined").await;
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "before-timeout"})).await;
+    assert_eq!(listener.event("wabidb-media").await["data"], "before-timeout");
+
+    time_out_in_channel(&state, &room, member).await;
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 1, "data": "after-timeout"})).await;
+    talker.barrier().await;
+    listener.barrier().await;
+    assert!(
+        !listener.events.iter().any(|event| event[0] == "wabidb-media" && event[1]["data"] == "after-timeout"),
+        "speech after a timeout was relayed: {:?}",
+        listener.events
+    );
+
+    // A second device of the timed-out member self-moves in from another room.
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-leave", json!({"channelId": room})).await;
+    talker.barrier().await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    assert_eq!(mover.event("voice-channel-admitted").await["listeningOnly"], false);
+    listener.events.clear();
+    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": room})).await;
+    mover.event("breakout-user-moved").await;
+    mover.barrier().await;
+    listener.barrier().await;
+    let entries = roster_entries(&listener.events, &room, member);
+    assert_eq!(entries.len(), 1, "{:?}", listener.events);
+    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
+    assert_eq!(entries[0]["transmitMode"], "listening", "{}", entries[0]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_who_joined_while_timed_out_speaks_again_once_the_timeout_is_lifted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = unique_relay_channel(&state, "lifted room", owner).await;
+    for uid in [member, owner] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let session = format!("channel:{room}");
+    let mut listener = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    listener.emit("voice-channel-join", json!({"channelId": room})).await;
+    listener.event("voice-channel-admitted").await;
+    listener.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "l"})).await;
+    listener.event("wabidb-call-joined").await;
+
+    time_out_in_channel(&state, &room, member).await;
+    let mut talker = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    talker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], true);
+    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+    talker.event("wabidb-call-joined").await;
+
+    state.get_blacklist().await.unwrap().remove_channel_restriction(&room, member as i64, true).await.unwrap();
+    talker.barrier().await;
+    talker.events.clear();
+    talker.emit("set-voice-transmit-mode", json!({"mode": "primary"})).await;
+    talker.event("voice-transmit-mode-updated").await;
+    talker.event("voice-channel-state").await;
+    listener.barrier().await;
+    let entries = roster_entries(&listener.events, &room, member);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["transmitMode"], "primary", "{entries:?}");
+    assert_eq!(entries[0]["isListeningOnly"], false, "{entries:?}");
+    talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "after-lift"})).await;
+    assert_eq!(listener.event("wabidb-media").await["data"], "after-lift");
+
+    // The presence is still the member's primary one: a leave removes it.
+    talker.emit("voice-channel-leave", json!({"channelId": room})).await;
+    assert_eq!(listener.event("voice-channel-left").await["userId"], format!("user-{member}"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn moderator_move_of_a_timed_out_listener_moves_them_and_a_move_of_nobody_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let absent = state.wdb.create_user("absent", None, "registered-test-hash").await.unwrap();
+    let room = unique_relay_channel(&state, "timeout room", owner).await;
+    let other = unique_relay_channel(&state, "other room", owner).await;
+    for channel in [&room, &other] {
+        for uid in [member, owner, moderator, absent] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    time_out_in_channel(&state, &room, member).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut mod_c = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
+    member_c.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(member_c.event("voice-channel-admitted").await["listeningOnly"], true);
+
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": other})).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], other);
+    mod_c.event("breakout-user-moved").await;
+    mod_c.barrier().await;
+    let entries = roster_entries(&mod_c.events, &other, member);
+    assert_eq!(entries.len(), 1, "{:?}", mod_c.events);
+    // The relocation does not turn the held listener into a speaker.
+    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
+
+    // A move of an account with no voice presence is refused, not reported.
+    mod_c.events.clear();
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{absent}"), "toChannelId": other})).await;
+    let error = mod_c.event("move-user-to-voice-channel-error").await;
+    assert!(error["error"].as_str().unwrap().contains("no voice presence"), "{error}");
+    assert!(
+        !mod_c.events.iter().any(|event| event[0] == "breakout-user-moved"),
+        "a move that moved nobody was reported: {:?}",
+        mod_c.events
+    );
+}
+
+#[tokio::test]
+async fn restricted_voice_rosters_reach_only_accounts_that_can_access_the_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let barred = state.wdb.create_user("channel-banned", None, "registered-test-hash").await.unwrap();
+    let staff_room = state.wdb.create_channel("staff voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let banned_room = state.wdb.create_channel("banned voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let lobby = state.wdb.create_channel("lobby voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    let gate = Request::put(format!("/server-center/channel-gates/{staff_room}"))
+        .header("authorization", format!("Bearer {owner_token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&banned_room, barred as i64, "roster audience test", None).await.unwrap();
+
+    let mut speaker = SocketClient::connect(&app, &owner_token).await;
+    let mut staff_device = SocketClient::connect(&app, &owner_token).await;
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut banned = SocketClient::connect(&app, &jwt(&state, &claims(barred, false))).await;
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-join", json!({"channelId": channel})).await;
+        assert_eq!(speaker.event("voice-channel-admitted").await["channelId"], *channel);
+    }
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-leave", json!({"channelId": channel})).await;
+    }
+    for channel in [&staff_room, &banned_room, &lobby] {
+        speaker.emit("voice-channel-join", json!({"channelId": channel})).await;
+        assert_eq!(speaker.event("voice-channel-admitted").await["channelId"], *channel);
+    }
+    drop(state.membership_gate.write().await); // join/leave callbacks and their fanout have finished
+    let carries = |client: &SocketClient, event: &str, channel: &str| client.events.iter()
+        .any(|e| e[0] == event && e[1]["channelId"] == channel);
+    for client in [&mut staff_device, &mut outsider, &mut banned] {
+        client.barrier().await;
+        // Control: an ordinary voice room's roster still reaches every signed-in socket.
+        for event in ["voice-channel-joined", "voice-channel-user-joined", "voice-channel-left", "voice-channel-user-left"] {
+            assert!(carries(client, event, &lobby), "ordinary room lost its {event}");
+        }
+    }
+    // The right principal still sees each restricted room's roster.
+    for channel in [&staff_room, &banned_room] {
+        assert!(carries(&staff_device, "voice-channel-joined", channel));
+        assert!(carries(&staff_device, "voice-channel-left", channel));
+    }
+    assert!(carries(&outsider, "voice-channel-joined", &banned_room));
+    assert!(!outsider.events.iter().any(|e| e[1]["channelId"] == staff_room),
+        "roster event for a role-gated room reached a member without the role");
+    assert!(!banned.events.iter().any(|e| e[1]["channelId"] == banned_room),
+        "roster event for a room reached an account banned from it");
+
+    // init.voiceState: a member without the role sees the banned room's roster
+    // but not the gated one; the banned account sees neither restricted room.
+    for (token, hidden, shown) in [
+        (jwt(&state, &claims(member, false)), vec![&staff_room], vec![&banned_room, &lobby]),
+        (jwt(&state, &claims(barred, false)), vec![&staff_room, &banned_room], vec![&lobby]),
+    ] {
+        let (mut late, _) = SocketClient::namespace(&app, &token).await;
+        late.emit("join", json!("late")).await;
+        let init = late.event("init").await;
+        for channel in shown {
+            assert!(init["voiceState"][channel.as_str()].is_array(), "init.voiceState lost {channel}");
+        }
+        for channel in hidden {
+            assert!(init["voiceState"][channel.as_str()].is_null(), "init.voiceState lists a room the account cannot access");
+        }
+    }
+    let (mut staff_late, _) = SocketClient::namespace(&app, &owner_token).await;
+    staff_late.emit("join", json!("late")).await;
+    let init = staff_late.event("init").await;
+    for channel in [&staff_room, &banned_room, &lobby] {
+        assert!(init["voiceState"][channel.as_str()].is_array(), "staff lost the roster of {channel}");
+    }
+}
+
+#[tokio::test]
+async fn role_gated_channel_metadata_reaches_only_accounts_that_can_access_the_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let staff_room = state.wdb.create_channel("staff text", ChannelKind::Text, owner, false).await.unwrap();
+    let lobby = state.wdb.create_channel("lobby text", ChannelKind::Text, owner, false).await.unwrap();
+    let staff_voice = state.wdb.create_channel("staff voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let lobby_voice = state.wdb.create_channel("lobby voice", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let owner_token = jwt(&state, &claims(owner, false));
+    for gated in [&staff_room, &staff_voice] {
+        let gate = Request::put(format!("/server-center/channel-gates/{gated}"))
+            .header("authorization", format!("Bearer {owner_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+        assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    }
+
+    let mut admin = SocketClient::connect(&app, &owner_token).await;
+    let mut staff_device = SocketClient::connect(&app, &owner_token).await;
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut guest = connect_guest(&app, &state, member).await;
+    for channel in [&staff_room, &lobby] {
+        admin.emit("update-channel-settings", json!({"channelId": channel,
+            "settings": {"name": "secret-name", "description": "secret-desc"}})).await;
+        assert_eq!(admin.event("channel-settings-updated").await["channelId"], *channel);
+        let response = app.clone().oneshot(Request::put(format!("/channels/{channel}/retention"))
+            .header("authorization", format!("Bearer {owner_token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"retention": "forever"}).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    for channel in [&staff_voice, &lobby_voice] {
+        put_voice_policy(&state, &app, owner, channel, json!({"userLimit": 7})).await;
+    }
+
+    let updates = |client: &SocketClient, channel: &str, key: &str| client.events.iter()
+        .any(|e| e[0] == "channel-updated" && e[1]["channelId"] == channel && !e[1][key].is_null());
+    for client in [&mut staff_device, &mut outsider, &mut guest] {
+        client.barrier().await;
+        // Control: an ordinary room's metadata still reaches every signed-in socket.
+        assert!(updates(client, &lobby, "name"), "ordinary room lost its settings channel-updated");
+        assert!(updates(client, &lobby, "autoDeleteAfter"), "ordinary room lost its retention channel-updated");
+        assert!(updates(client, &lobby_voice, "voiceSettings"), "ordinary voice room lost its policy channel-updated");
+    }
+    // The right principal still sees the gated rooms' metadata.
+    assert!(updates(&staff_device, &staff_room, "name"));
+    assert!(updates(&staff_device, &staff_room, "autoDeleteAfter"));
+    assert!(updates(&staff_device, &staff_voice, "voiceSettings"));
+    for client in [&outsider, &guest] {
+        assert!(!client.events.iter().any(|e| e[0] == "channel-updated"
+                && (e[1]["channelId"] == staff_room || e[1]["channelId"] == staff_voice)),
+            "metadata of a role-gated room reached an account without the role");
+    }
+}
+
+async fn staff_account(state: &Arc<AppState>, name: &str, role: &str, owner: u64) -> u64 {
+    let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    uid
+}
+
+async fn connect_guest(app: &Router, state: &AppState, uid: u64) -> SocketClient {
+    SocketClient::connect(app, &jwt(state, &claims(uid, true))).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_mute_deafen_and_kick_refuse_targets_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "peer admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    assert!(state.is_admin(peer_admin as i64).await && !state.is_admin(moderator as i64).await);
+    let room = unique_relay_channel(&state, "rank room", owner).await;
+    for uid in [member, owner, admin, peer_admin, moderator, peer_moderator] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+
+    // Kick: a moderator cannot eject the owner, an admin or a peer moderator.
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_mod_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+    let mut mod_c = connect(moderator).await;
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c, &mut member_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    for target in [owner, admin, peer_moderator] {
+        mod_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{target}")})).await;
+        mod_c.barrier().await;
+        for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+            client.barrier().await;
+            assert!(
+                !client.events.iter().any(|e| e[0] == "voice-self-kicked"),
+                "a moderator kicked user-{target}, who holds equal or higher rank"
+            );
+        }
+        assert!(mod_c.events.iter().any(|e| e[0] == "voice-channel-kick-error"));
+        mod_c.events.retain(|e| e[0] != "voice-channel-kick-error");
+    }
+    // The right principals still kick: a moderator a member, an admin a moderator.
+    mod_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{member}")})).await;
+    assert_eq!(member_c.event("voice-self-kicked").await["channelId"], room);
+    admin_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{peer_moderator}")})).await;
+    assert_eq!(peer_mod_c.event("voice-self-kicked").await["channelId"], room);
+    // A guest session is refused by its signed guest flag, whatever its account's role.
+    member_c.emit("voice-channel-join", json!({"channelId": room})).await;
+    member_c.event("voice-channel-admitted").await;
+    let mut guest_c = connect_guest(&app, &state, moderator).await;
+    guest_c.emit("voice-channel-kick", json!({"channelId": room, "targetUserId": format!("user-{member}")})).await;
+    guest_c.barrier().await;
+    member_c.barrier().await;
+    assert!(!member_c.events.iter().any(|e| e[0] == "voice-self-kicked"), "a guest session kicked a voice member");
+    assert!(guest_c.events.iter().any(|e| e[0] == "voice-channel-kick-error"));
+
+    // Mute/deafen: an admin cannot restrict the owner or a peer admin.
+    for target in [owner, peer_admin] {
+        for (command, error) in [("voice-mute", "voice-mute-error"), ("voice-deafen", "voice-deafen-error")] {
+            let seq = state.wdb.engine().projection_state().applied_commit_seq();
+            admin_c.emit(command, json!({"channelId": room, "targetUserId": target})).await;
+            admin_c.barrier().await;
+            assert!(!state.wdb.is_user_muted(&room, target).await.unwrap(), "an admin muted user {target}");
+            assert!(!state.wdb.is_user_deafened(&room, target).await.unwrap(), "an admin deafened user {target}");
+            assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+            assert!(admin_c.event(error).await["error"].as_str().unwrap().contains("rank"));
+        }
+    }
+    // The right principals still restrict: an admin a moderator, the owner an admin.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], moderator);
+    assert!(state.wdb.is_user_muted(&room, moderator).await.unwrap());
+    owner_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-deafened").await["dbUserId"], peer_admin);
+    assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    // Lifting is rank-limited too: an admin cannot lift a peer admin's deafen, the owner can.
+    admin_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert!(admin_c.event("voice-undeafen-error").await["error"].as_str().unwrap().contains("rank"));
+    assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    owner_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-undeafened").await["dbUserId"], peer_admin);
+    assert!(!state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    // Acting on yourself is unchanged.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], admin);
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "peer admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let room = unique_relay_channel(&state, "lift room", owner).await;
+    for uid in [owner, admin, peer_admin, moderator] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_c = connect(peer_admin).await;
+    let mut mod_c = connect(moderator).await;
+    for client in [&mut owner_c, &mut admin_c, &mut peer_c, &mut mod_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // The owner restricts a peer admin; another admin cannot lift either.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], peer_admin);
+    owner_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": peer_admin})).await;
+    assert_eq!(owner_c.event("voice-user-deafened").await["dbUserId"], peer_admin);
+    for (command, error, lifted) in [
+        ("voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+        ("voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+    ] {
+        let seq = state.wdb.engine().projection_state().applied_commit_seq();
+        admin_c.emit(command, json!({"channelId": room, "targetUserId": peer_admin})).await;
+        admin_c.barrier().await;
+        assert!(state.wdb.is_user_muted(&room, peer_admin).await.unwrap(), "an admin lifted a peer admin's mute");
+        assert!(state.wdb.is_user_deafened(&room, peer_admin).await.unwrap(), "an admin lifted a peer admin's deafen");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+        let refusal = admin_c.event(error).await;
+        assert!(refusal["error"].as_str().unwrap().contains("rank"), "{command} of a peer admin: {refusal}");
+        for client in [&mut owner_c, &mut peer_c] {
+            client.barrier().await;
+            assert!(!client.events.iter().any(|e| e[0] == lifted), "a refused {command} was broadcast");
+        }
+    }
+
+    // A mute the owner placed on an admin is not lifted by that admin.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], admin);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    admin_c.barrier().await;
+    assert!(state.wdb.is_user_muted(&room, admin).await.unwrap(), "an admin lifted the owner's mute on themself");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    let refusal = admin_c.event("voice-unmute-error").await;
+    assert!(refusal["error"].as_str().unwrap().contains("rank"), "{refusal}");
+    owner_c.barrier().await;
+    assert!(!owner_c.events.iter().any(|e| e[0] == "voice-user-unmuted"), "a refused self unmute was broadcast");
+
+    // Allowed: the owner lifts anyone's restriction.
+    for (command, lifted) in [("voice-unmute", "voice-user-unmuted"), ("voice-undeafen", "voice-user-undeafened")] {
+        owner_c.emit(command, json!({"channelId": room, "targetUserId": peer_admin})).await;
+        assert_eq!(owner_c.event(lifted).await["dbUserId"], peer_admin);
+    }
+    assert!(!state.wdb.is_user_muted(&room, peer_admin).await.unwrap());
+    assert!(!state.wdb.is_user_deafened(&room, peer_admin).await.unwrap());
+    owner_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(owner_c.event("voice-user-unmuted").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_muted(&room, admin).await.unwrap());
+    // Allowed: an admin lifts a mute the owner placed on a moderator.
+    owner_c.emit("voice-mute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(owner_c.event("voice-user-muted").await["dbUserId"], moderator);
+    // Drop the broadcasts of the owner's actions so each answer below is the admin's own.
+    admin_c.barrier().await;
+    admin_c.events.clear();
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": moderator})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], moderator);
+    assert!(!state.wdb.is_user_muted(&room, moderator).await.unwrap());
+    // Allowed: an admin lifts a mute and a deafen they placed on themself.
+    admin_c.emit("voice-mute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-muted").await["dbUserId"], admin);
+    admin_c.emit("voice-unmute", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-unmuted").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_muted(&room, admin).await.unwrap());
+    admin_c.emit("voice-deafen", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-deafened").await["dbUserId"], admin);
+    admin_c.emit("voice-undeafen", json!({"channelId": room, "targetUserId": admin})).await;
+    assert_eq!(admin_c.event("voice-user-undeafened").await["dbUserId"], admin);
+    assert!(!state.wdb.is_user_deafened(&room, admin).await.unwrap());
+}
+
+#[tokio::test]
+async fn owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_does_not() {
+    use wabidb::projections::voice_restrictions::{encode_key, DEAFENS, MUTES};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let room = unique_relay_channel(&state, "legacy lift room", owner).await;
+    // Records as replayed from payloads written before actor metadata existed.
+    let ps = state.wdb.engine().projection_state();
+    for uid in [owner, admin] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+        let seq = ps.applied_commit_seq();
+        ps.insert(MUTES, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
+            "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap(), seq);
+        ps.insert(DEAFENS, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
+            "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
+        assert!(state.wdb.is_user_muted(&room, uid).await.unwrap());
+        assert!(state.wdb.is_user_deafened(&room, uid).await.unwrap());
+    }
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut admin_c = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    for client in [&mut owner_c, &mut admin_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // An admin does not lift an unattributed restriction on itself: the owner may have placed it.
+    for (command, error, lifted) in [
+        ("voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
+        ("voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
+    ] {
+        let seq = ps.applied_commit_seq();
+        admin_c.emit(command, json!({"channelId": room, "targetUserId": admin})).await;
+        let refusal = admin_c.event(error).await;
+        assert!(refusal["error"].as_str().unwrap().contains("rank"), "{command}: {refusal}");
+        assert_eq!(ps.applied_commit_seq(), seq);
+        owner_c.barrier().await;
+        assert!(!owner_c.events.iter().any(|e| e[0] == lifted), "a refused {command} was broadcast");
+    }
+    assert!(state.wdb.is_user_muted(&room, admin).await.unwrap());
+    assert!(state.wdb.is_user_deafened(&room, admin).await.unwrap());
+
+    // Nobody outranks the owner, so the owner lifts it on itself.
+    for (command, lifted) in [("voice-unmute", "voice-user-unmuted"), ("voice-undeafen", "voice-user-undeafened")] {
+        owner_c.emit(command, json!({"channelId": room, "targetUserId": owner})).await;
+        assert_eq!(owner_c.event(lifted).await["dbUserId"], owner, "owner could not lift {command} on itself");
+    }
+    assert!(!state.wdb.is_user_muted(&room, owner).await.unwrap());
+    assert!(!state.wdb.is_user_deafened(&room, owner).await.unwrap());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn voice_relocation_refuses_targets_of_equal_or_higher_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "admin", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    let room = unique_relay_channel(&state, "rank room", owner).await;
+    let other = unique_relay_channel(&state, "other room", owner).await;
+    for channel in [&room, &other] {
+        for uid in [member, owner, admin, moderator, peer_moderator] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_c = connect(admin).await;
+    let mut peer_mod_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+    let mut mod_c = connect(moderator).await;
+    // The member joins last, so auto-assignment reaches it only after the
+    // higher-ranked participants it has to pass over.
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c, &mut member_c] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+
+    // A moderator cannot relocate the owner, an admin or a peer moderator.
+    for target in [owner, admin, peer_moderator] {
+        mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{target}"), "toChannelId": other})).await;
+        mod_c.barrier().await;
+        for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+            client.barrier().await;
+            assert!(
+                !client.events.iter().any(|e| e[0] == "voice-self-moved"),
+                "a moderator relocated user-{target}, who holds equal or higher rank"
+            );
+        }
+        let error = mod_c.event("move-user-to-voice-channel-error").await;
+        assert!(error["error"].as_str().unwrap().contains("rank"), "{error}");
+    }
+
+    // Auto-assignment passes over them and still places the member.
+    mod_c.emit("create-breakout-rooms", json!({"parentChannelId": room, "roomCount": 2, "autoAssign": true})).await;
+    let rooms = mod_c.event("breakout-rooms-created").await;
+    let breakout = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(member_c.event("voice-self-moved").await["fromChannelId"], room);
+    for client in [&mut owner_c, &mut admin_c, &mut peer_mod_c] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|e| e[0] == "voice-self-moved"),
+            "breakout auto-assignment relocated a participant of equal or higher rank"
+        );
+    }
+
+    // Nor can the moderator move the owner into a breakout by hand.
+    mod_c.events.retain(|e| e[0] != "breakout-rooms-error");
+    mod_c.emit("move-user-to-breakout", json!({"parentChannelId": room, "targetUserId": format!("user-{owner}"), "toChannelId": breakout})).await;
+    mod_c.barrier().await;
+    owner_c.barrier().await;
+    assert!(!owner_c.events.iter().any(|e| e[0] == "voice-self-moved"), "a moderator moved the owner into a breakout");
+    assert!(mod_c.event("breakout-rooms-error").await["error"].as_str().unwrap().contains("rank"));
+
+    // The right principals still relocate: a moderator a member, an admin a peer moderator.
+    mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": other})).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], other);
+    admin_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{peer_moderator}"), "toChannelId": other})).await;
+    assert_eq!(peer_mod_c.event("voice-self-moved").await["toChannelId"], other);
+}
+
+fn in_room(state: &AppState, client: &SocketClient, room: &str) -> bool {
+    state
+        .socket_io()
+        .unwrap()
+        .sockets()
+        .into_iter()
+        .find(|socket| socket.id.to_string() == client.socket_id)
+        .unwrap()
+        .rooms()
+        .iter()
+        .any(|joined| joined.as_ref() == room)
+}
+
+#[tokio::test]
+async fn attaching_a_voice_room_under_a_voice_parent_evicts_receivers_who_lose_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let retained = state
+        .wdb
+        .create_user("parent member", None, "registered-test-hash")
+        .await
+        .unwrap();
+    // P: Voice parent only `retained` belongs to. V and S: ordinary Voice
+    // rooms both accounts can use; W: an existing breakout of V.
+    let parent = state
+        .wdb
+        .create_channel("staff voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&parent, retained, MemberRole::Member)
+        .await
+        .unwrap();
+    let room = state
+        .wdb
+        .create_channel("open voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    let settings_room = state
+        .wdb
+        .create_channel("settings voice", ChannelKind::Voice, owner, false)
+        .await
+        .unwrap();
+    for id in [&room, &settings_room] {
+        for uid in [member, retained] {
+            state
+                .wdb
+                .add_channel_member(id, uid, MemberRole::Member)
+                .await
+                .unwrap();
+        }
+    }
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut allowed = SocketClient::connect(&app, &jwt(&state, &claims(retained, false))).await;
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    admin
+        .emit(
+            "create-breakout-rooms",
+            json!({"parentChannelId": room, "roomCount": 1}),
+        )
+        .await;
+    let rooms = admin.event("breakout-rooms-created").await;
+    let breakout = rooms["rooms"][0]["id"].as_str().unwrap().to_string();
+    for uid in [member, retained] {
+        state
+            .wdb
+            .add_channel_member(&breakout, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    for client in [&mut admin, &mut allowed, &mut mallory] {
+        for id in [&room, &breakout, &settings_room] {
+            client.emit("join-channel", json!(id)).await;
+            assert_eq!(client.event("channel-messages").await["channelId"], id.as_str());
+        }
+    }
+
+    // A plain reorder that keeps every parent evicts nobody.
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 4, "parentId": null}]}),
+        )
+        .await;
+    reordered(&mut admin, &room, Value::Null).await;
+    assert!(in_room(&state, &mallory, &room));
+    assert!(in_room(&state, &mallory, &breakout));
+
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    reordered(&mut admin, &room, json!(parent)).await;
+    for id in [&room, &breakout] {
+        assert!(
+            wabi_server::channel_access::require_access(&state, member as i64, id)
+                .await
+                .is_err()
+        );
+        assert!(
+            !in_room(&state, &mallory, id),
+            "a socket that lost access through reparenting must leave {id}"
+        );
+        assert!(in_room(&state, &allowed, id), "a parent member keeps {id}");
+    }
+
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": settings_room, "settings": {"parentId": parent}}),
+        )
+        .await;
+    admin.event("channel-settings-updated").await;
+    assert!(
+        wabi_server::channel_access::require_access(&state, member as i64, &settings_room)
+            .await
+            .is_err()
+    );
+    assert!(
+        !in_room(&state, &mallory, &settings_room),
+        "a socket that lost access through a parentId setting must leave the room"
+    );
+
+    mallory.barrier().await;
+    mallory.events.clear();
+    for (n, id) in [&room, &breakout, &settings_room].into_iter().enumerate() {
+        admin
+            .emit(
+                "message",
+                json!({"channelId": id, "text": "staff-only note",
+                    "clientMessageId": format!("reparent-{n}")}),
+            )
+            .await;
+        admin.event("message-accepted").await;
+    }
+    assert_eq!(allowed.event("message").await["message"]["text"], "staff-only note");
+    mallory.barrier().await;
+    assert!(
+        !mallory.events.iter().any(|event| event[0] == "message"),
+        "reparented-out receiver still got messages: {:?}",
+        mallory.events
+    );
+}
+
+#[tokio::test]
+async fn non_admin_voice_parent_setting_never_queues_the_membership_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("open voice", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let mut mallory = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+
+    // Hold a shared reader the way an in-flight admission would.
+    let held = state.membership_gate.clone().read_owned().await;
+    mallory
+        .emit("update-channel-settings", json!({"channelId": room, "settings": {"parentId": null}}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Tokio's RwLock is fair: a queued writer would make this reader wait.
+    assert!(
+        state.membership_gate.try_read().is_ok(),
+        "a non-admin settings request must not queue the server-wide membership writer"
+    );
+    drop(held);
+
+    mallory.barrier().await;
+    assert!(state.wdb.get_channel(&room).await.unwrap().unwrap().parent_id.is_none());
+    assert!(state.membership_gate.try_write().is_ok());
+}
+
+#[tokio::test]
+async fn admin_voice_relink_reorder_never_holds_a_credential_reader_while_waiting_for_the_membership_writer(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let parent = state.wdb.create_channel("parent", ChannelKind::Voice, owner, false).await.unwrap();
+    let loose = state.wdb.create_channel("loose", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    // A password reset or ownership transfer: the membership reader first...
+    let held = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": loose, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    // Let the reorder reach its membership writer (parked behind `held`).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // ...then the revocations writer. A reorder that already holds its event's
+    // revocations reader while it waits for the membership writer never lets
+    // this complete.
+    let writer = tokio::time::timeout(Duration::from_secs(5), state.revocations.write()).await;
+    assert!(
+        writer.is_ok(),
+        "reorder held a credential reader while waiting for the membership writer"
+    );
+    drop(writer);
+    drop(held);
+    assert_eq!(reorder_outcome(&mut admin).await, "channels-reordered");
+    assert_eq!(
+        state.wdb.get_channel(&loose).await.unwrap().unwrap().parent_id.as_deref(),
+        Some(parent.as_str())
+    );
+}
+
+#[tokio::test]
+async fn admin_voice_parent_setting_never_holds_a_credential_reader_while_waiting_for_the_membership_writer(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let parent = state.wdb.create_channel("parent", ChannelKind::Voice, owner, false).await.unwrap();
+    let loose = state.wdb.create_channel("loose", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+
+    let held = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "update-channel-settings",
+            json!({"channelId": loose, "settings": {"parentId": parent}}),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let writer = tokio::time::timeout(Duration::from_secs(5), state.revocations.write()).await;
+    assert!(
+        writer.is_ok(),
+        "a voice parent setting held a credential reader while waiting for the membership writer"
+    );
+    drop(writer);
+    drop(held);
+    admin.event("channel-settings-updated").await;
+    assert_eq!(
+        state.wdb.get_channel(&loose).await.unwrap().unwrap().parent_id.as_deref(),
+        Some(parent.as_str())
+    );
+}
+
+#[tokio::test]
+async fn channel_eviction_terminates_on_cyclic_voice_parents() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let first = state.wdb.create_channel("first", ChannelKind::Voice, owner, false).await.unwrap();
+    let second = state.wdb.create_channel("second", ChannelKind::Voice, owner, false).await.unwrap();
+    let looped = state.wdb.create_channel("looped", ChannelKind::Voice, owner, false).await.unwrap();
+    for id in [&first, &second, &looped] {
+        state.wdb.add_channel_member(id, member, MemberRole::Member).await.unwrap();
+    }
+    // Connect first: channel discovery refuses a stored cycle (fail closed).
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    state.wdb.update_channel(&first, &json!({"parent_id": second}), owner).await.unwrap();
+    state.wdb.update_channel(&second, &json!({"parent_id": first}), owner).await.unwrap();
+    state.wdb.update_channel(&looped, &json!({"parent_id": looped}), owner).await.unwrap();
+    let io = state.socket_io().unwrap();
+    for id in [&first, &looped] {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            wabi_server::socketio::evict_channel_user(&io, &state, id, member as i64),
+        )
+        .await
+        .expect("eviction must terminate on a cyclic voice parent chain");
+    }
+    // Every room of the cycle was revoked.
+    client.barrier().await;
+    for id in [&first, &second, &looped] {
+        let revoked = client
+            .events
+            .iter()
+            .filter(|event| event[0] == "channel-access-revoked" && event[1]["channelId"] == id.as_str())
+            .count();
+        assert!(revoked >= 1, "{id} was not revoked: {:?}", client.events);
+    }
+    let writer = tokio::time::timeout(Duration::from_secs(1), state.membership_gate.write())
+        .await
+        .expect("membership writer must be acquirable after eviction");
+    drop(writer);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reorder_relink_rechecks_admin_once_it_holds_the_membership_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, owner, _) = accounts(&state).await;
+    let admin_uid = staff_account(&state, "late admin", "Admin", owner).await;
+    let parent = state.wdb.create_channel("p", ChannelKind::Voice, owner, false).await.unwrap();
+    let room = state.wdb.create_channel("v", ChannelKind::Voice, owner, false).await.unwrap();
+    let app = app(&state);
+    let mut admin = SocketClient::connect(&app, &jwt(&state, &claims(admin_uid, false))).await;
+    // Hold a reader so the relink queues for the membership writer.
+    let hold = state.membership_gate.clone().read_owned().await;
+    admin
+        .emit(
+            "reorder-channels",
+            json!({"channels": [{"id": room, "position": 0, "parentId": parent}]}),
+        )
+        .await;
+    // A queued writer makes try_read fail (tokio grants the lock in arrival order).
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while state.membership_gate.try_read().is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the relink never queued for the membership writer");
+    // Demote before the handler can take the writer.
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "remove_role",
+            &json!({"userId": admin_uid, "workspaceId": "default-workspace", "role": "Admin"}),
+        )
+        .await
+        .unwrap();
+    drop(hold);
+    assert_eq!(reorder_outcome(&mut admin).await, "reorder-channels-error");
+    let v = state.wdb.get_channel(&room).await.unwrap().unwrap();
+    assert_eq!(v.parent_id, None, "a demoted admin must not relink a voice room");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let open = unique_relay_channel(&state, "open source", owner).await;
+    let dest = unique_relay_channel(&state, "ban destination", owner).await;
+    for channel in [&open, &dest] {
+        for uid in [member, owner] {
+            state.wdb.add_channel_member(channel, uid, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = app(&state);
+    let io = state.socket_io().unwrap();
+    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    mover.emit("voice-channel-join", json!({"channelId": open})).await;
+    mover.event("voice-channel-admitted").await;
+    mover.barrier().await;
+    mover.events.clear();
+
+    let gate = publication_gate(&state, &dest).lock().await;
+    mover
+        .emit(
+            "move-user-to-voice-channel",
+            json!({"targetUserId": format!("user-{member}"), "toChannelId": dest}),
+        )
+        .await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|e| e[0] == "breakout-user-moved"),
+        "self-move escaped the held publication gate"
+    );
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&dest, member as i64, "queued self-move ban", None)
+        .await
+        .unwrap();
+    let mut eviction = Box::pin(wabi_server::socketio::evict_channel_user(
+        &io,
+        &state,
+        &dest,
+        member as i64,
+    ));
+    assert!(futures::poll!(eviction.as_mut()).is_pending());
+    drop(gate);
+    tokio::time::timeout(Duration::from_secs(3), eviction).await.unwrap();
+    // The queued move rechecks access under the gate and is refused, so it
+    // records no destination admission for the eviction to have missed.
+    mover.event("move-user-to-voice-channel-error").await;
+    mover.barrier().await;
+    assert!(
+        !mover.events.iter().any(|e| e[0] == "breakout-user-moved" || e[0] == "voice-self-moved"),
+        "a self-move queued behind a channel ban still entered the destination: {:?}",
+        mover.events
+    );
+}
+
+/// The first of `names` this client receives, removed from its queue.
+async fn reply_of(client: &mut SocketClient, names: &[&str]) -> (String, Value) {
+    let missing = format!("no {names:?} event");
+    client
+        .poll_until(20, EVENT_DEADLINE, &missing, |events| {
+            let index = events
+                .iter()
+                .position(|event| names.iter().any(|name| event[0] == *name))?;
+            let event = events.remove(index);
+            Some((event[0].as_str().unwrap().to_string(), event[1].clone()))
+        })
+        .await
+}
+
+/// Lifting a server ban is a staff power on the banned account: a non-owner
+/// admin cannot unban a peer admin the owner banned, but still unbans a member.
+#[tokio::test]
+async fn unbanning_an_administrator_is_for_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let banned_admin = staff_account(&state, "banned admin", "Admin", owner).await;
+    let admin = staff_account(&state, "acting admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+
+    for target in [banned_admin, member] {
+        owner_client.emit("admin-ban-user", json!({"requestId": format!("ban-{target}"), "targetUserId": target})).await;
+        owner_client.event("admin-ban-success").await;
+        assert!(blacklist.is_user_banned(target as i64).await.is_some());
+    }
+    actor.barrier().await;
+    actor.events.clear();
+
+    actor.emit("admin-unban-user", json!({"requestId": "peer", "targetUserId": banned_admin})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-error", "a non-owner admin must not lift a ban on an administrator: {reply}");
+    assert_eq!(reply["targetUserId"], banned_admin);
+    assert!(blacklist.is_user_banned(banned_admin as i64).await.is_some(), "the ban still holds");
+    actor.barrier().await;
+    assert!(!actor.events.iter().any(|event| event[0] == "user-unbanned"), "a refused unban broadcasts nothing");
+
+    // A lower-ranked account's ban is still the admin's to lift, and the owner
+    // lifts the admin's.
+    actor.emit("admin-unban-user", json!({"requestId": "member", "targetUserId": member})).await;
+    let (kind, _) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-success");
+    assert!(blacklist.is_user_banned(member as i64).await.is_none());
+    owner_client.emit("admin-unban-user", json!({"requestId": "owner", "targetUserId": banned_admin})).await;
+    owner_client.event("admin-unban-success").await;
+    assert!(blacklist.is_user_banned(banned_admin as i64).await.is_none());
+}
+
+/// Emoji are content their uploader owns: an admin deletes only its own and
+/// those uploaded by a lower rank; the owner deletes anyone's.
+#[tokio::test]
+async fn emoji_deletion_reaches_only_uploads_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "emoji admin", "Admin", owner).await;
+    let peer_admin = staff_account(&state, "emoji peer admin", "Admin", owner).await;
+    for (name, uploader) in [("by_owner", owner), ("by_peer", peer_admin), ("by_member", member), ("by_self", admin)] {
+        state
+            .wdb
+            .upsert_emote(name, "/uploads/canary", name, "", "custom", "emoji", uploader)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let exists = |name: &'static str| {
+        let state = state.clone();
+        async move { state.wdb.get_emotes().await.unwrap().iter().any(|emote| emote.name == name) }
+    };
+
+    for name in ["by_owner", "by_peer"] {
+        actor.emit("delete-emoji", json!({"name": name})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-error", "a non-owner admin must not delete {name}: {reply}");
+        assert!(exists(name).await, "{name} must survive a refused delete");
+    }
+    actor.barrier().await;
+    assert!(!actor.events.iter().any(|event| event[0] == "emojis-list"), "a refused delete broadcasts nothing");
+
+    for name in ["by_member", "by_self"] {
+        actor.emit("delete-emoji", json!({"name": name})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-success", "{name}: {reply}");
+        assert!(!exists(name).await);
+    }
+    owner_client.emit("delete-emoji", json!({"name": "by_peer"})).await;
+    owner_client.event("delete-emoji-success").await;
+    assert!(!exists("by_peer").await);
+    assert!(exists("by_owner").await);
+}
+
+/// Emoji deletion is a staff power: a member or a guest socket is refused
+/// before any rank comparison, and nothing is deleted or broadcast.
+#[tokio::test]
+async fn non_admin_cannot_delete_a_custom_emoji() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    state
+        .wdb
+        .upsert_emote("party", "/uploads/party.png", "Party", "", "custom", "image", owner)
+        .await
+        .unwrap();
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let guest_client = connect_guest(&app, &state, guest).await;
+    let exists = || {
+        let state = state.clone();
+        async move { state.wdb.get_emotes().await.unwrap().iter().any(|emote| emote.name == "party") }
+    };
+    observer.barrier().await;
+    observer.events.clear();
+
+    for mut actor in [member_client, guest_client] {
+        actor.emit("delete-emoji", json!({"name": "party"})).await;
+        let (kind, reply) = reply_of(&mut actor, &["delete-emoji-success", "delete-emoji-error"]).await;
+        assert_eq!(kind, "delete-emoji-error", "{reply}");
+        assert_eq!(reply["error"], "Only admins can delete emojis");
+        assert!(exists().await, "the emote must survive a refused delete");
+    }
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "emojis-list"), "a refused delete broadcasts nothing");
+
+    observer.emit("delete-emoji", json!({"name": "party"})).await;
+    observer.event("delete-emoji-success").await;
+    assert!(!exists().await);
+}
+
+/// Banning is a staff power: a member or a guest socket is refused, and the
+/// refusal neither blacklists, commits, evicts nor announces anything.
+#[tokio::test]
+async fn non_staff_cannot_ban_and_nothing_is_revoked_or_broadcast() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let target = state.wdb.create_user("ban target", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut target_client = SocketClient::connect(&app, &jwt(&state, &claims(target, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let guest_client = connect_guest(&app, &state, guest).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    for client in [&mut owner_client, &mut target_client] {
+        client.barrier().await;
+        client.events.clear();
+    }
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for mut actor in [member_client, guest_client] {
+        actor.emit("admin-ban-user", json!({"requestId": "x", "targetUserId": target})).await;
+        let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+        assert_eq!(kind, "admin-ban-error", "{reply}");
+        assert_eq!(reply["error"], "Only admins can ban users");
+        assert!(blacklist.is_user_banned(target as i64).await.is_none());
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    }
+    target_client.barrier().await;
+    assert!(!target_client.events.iter().any(|event| event[0] == "auth-revoked" || event[0] == "user-banned"),
+        "the target was evicted or told of a ban by a refused request");
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "user-banned"), "a refused ban broadcasts nothing");
+
+    owner_client.emit("admin-ban-user", json!({"requestId": "x", "targetUserId": target})).await;
+    owner_client.event("admin-ban-success").await;
+    assert!(blacklist.is_user_banned(target as i64).await.is_some());
+}
+
+/// Lifting a server ban is a staff power: a member socket is refused and the
+/// ban holds.
+#[tokio::test]
+async fn non_staff_cannot_lift_a_server_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    owner_client.emit("admin-ban-user", json!({"requestId": "b", "targetUserId": stranger})).await;
+    owner_client.event("admin-ban-success").await;
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_some());
+    owner_client.barrier().await;
+    owner_client.events.clear();
+
+    actor.emit("admin-unban-user", json!({"requestId": "u", "targetUserId": stranger})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-unban-success", "admin-unban-error"]).await;
+    assert_eq!(kind, "admin-unban-error", "{reply}");
+    assert_eq!(reply["error"], "Only admins can unban users");
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_some(), "the ban still holds");
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "user-unbanned"), "a refused unban broadcasts nothing");
+
+    owner_client.emit("admin-unban-user", json!({"requestId": "u", "targetUserId": stranger})).await;
+    owner_client.event("admin-unban-success").await;
+    assert!(blacklist.is_user_banned(stranger as i64).await.is_none());
+}
+
+/// Reception is the owner's alone: a non-owner admin and a member are refused
+/// and no namespace-wide toggle is announced.
+#[tokio::test]
+async fn only_the_owner_toggles_reception() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "reception admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let admin_client = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let member_client = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    observer.barrier().await;
+    observer.events.clear();
+
+    for mut actor in [admin_client, member_client] {
+        actor.emit("toggle-reception", json!({"enabled": true})).await;
+        let (kind, reply) = reply_of(&mut actor, &["toggle-reception-success", "toggle-reception-error"]).await;
+        assert_eq!(kind, "toggle-reception-error", "{reply}");
+        assert_eq!(reply["error"], "Only the server owner can manage Reception");
+    }
+    observer.barrier().await;
+    assert!(!observer.events.iter().any(|event| event[0] == "toggle-reception-success"), "a refused toggle broadcasts nothing");
+
+    owner_client.emit("toggle-reception", json!({"enabled": true})).await;
+    assert_eq!(observer.event("toggle-reception-success").await["enabled"], true);
+}
+
+/// Nobody bans the server owner, and the refusal says so rather than falling
+/// through to the rank check.
+#[tokio::test]
+async fn nobody_can_ban_the_server_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin = staff_account(&state, "owner ban admin", "Admin", owner).await;
+    let app = app(&state);
+    let mut owner_client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut actor = SocketClient::connect(&app, &jwt(&state, &claims(admin, false))).await;
+    let blacklist = state.get_blacklist().await.unwrap();
+    owner_client.barrier().await;
+    owner_client.events.clear();
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    actor.emit("admin-ban-user", json!({"requestId": "o", "targetUserId": owner})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+    assert_eq!(kind, "admin-ban-error", "{reply}");
+    assert_eq!(reply["error"], "The server owner cannot be banned");
+    assert!(blacklist.is_user_banned(owner as i64).await.is_none());
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    owner_client.barrier().await;
+    assert!(!owner_client.events.iter().any(|event| event[0] == "auth-revoked" || event[0] == "user-banned"),
+        "the owner was evicted or told of a ban by a refused request");
+
+    // The same admin still bans a member, so the refusal is about the target.
+    actor.emit("admin-ban-user", json!({"requestId": "m", "targetUserId": member})).await;
+    let (kind, reply) = reply_of(&mut actor, &["admin-ban-success", "admin-ban-error"]).await;
+    assert_eq!(kind, "admin-ban-success", "{reply}");
+    assert!(blacklist.is_user_banned(member as i64).await.is_some());
+}
+
+/// A server whose config names `admins` as configured admins.
+async fn server_with_admins(path: &Path, admins: Vec<i64>) -> Arc<AppState> {
+    admit_guests(path);
+    Arc::new(
+        AppState::new(ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            data_dir: path.to_string_lossy().into_owned(),
+            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+            jwt_secret: "realtime-security-test-only".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test".into(),
+            is_primary: true,
+            server_role: ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: admins,
+            blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: LoreAddonConfig::default(),
+        })
+        .await
+        .unwrap(),
+    )
+}
+
+/// A staff edit of another account's message in a community channel reaches
+/// only authors the editor strictly outranks: not the owner, not a peer admin,
+/// and a configured admin is a peer of a role admin.
+#[tokio::test]
+async fn staff_edit_reaches_only_authors_of_lower_rank() {
+    let dir = tempfile::tempdir().unwrap();
+    // Accounts are numbered in creation order from 3; the fourth (6) is
+    // the configured admin.
+    let state = server_with_admins(dir.path(), vec![6]).await;
+    let mut ids = Vec::new();
+    for name in ["owner", "admin-a", "admin-b", "admin-c", "member-u"] {
+        ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
+    }
+    let [owner, admin_a, admin_b, admin_c, member_u] = [ids[0], ids[1], ids[2], ids[3], ids[4]];
+    assert_eq!(admin_c, 6, "fixture: the configured admin id");
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for id in [admin_a, admin_b] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": id,
+            "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner})).await.unwrap();
+    }
+    assert!(state.is_admin(admin_a as i64).await && !state.is_owner(admin_a as i64).await);
+    assert!(state.is_admin(admin_c as i64).await && !state.has_role(admin_c as i64, "Admin").await);
+    let room = state.wdb.create_channel("ranked edits", ChannelKind::Text, owner, false).await.unwrap();
+    for id in &ids[1..] {
+        state.wdb.add_channel_member(&room, *id, MemberRole::Member).await.unwrap();
+    }
+    let post = |author: u64, text: &'static str| {
+        let state = state.clone();
+        let room = room.clone();
+        async move { state.wdb.send_message(&room, author, text, false, &[]).await.unwrap() }
+    };
+    let by_owner = post(owner, "owner").await;
+    let by_a = post(admin_a, "admin a").await;
+    let by_b = post(admin_b, "admin b").await;
+    let by_u = post(member_u, "member u").await;
+    let by_u_own = post(member_u, "member u own").await;
+
+    let app = app(&state);
+    let mut observer = SocketClient::connect(&app, &jwt(&state, &claims(member_u, false))).await;
+    observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
+    let mut clients = std::collections::HashMap::new();
+    for actor in [owner, admin_a, admin_c] {
+        let mut client = SocketClient::connect(&app, &jwt(&state, &claims(actor, false))).await;
+        client.emit("join-channel", json!(room)).await;
+        client.event("channel-messages").await;
+        clients.insert(actor, client);
+    }
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    for (actor, message, text) in [(admin_a, &by_owner, "owner"), (admin_a, &by_b, "admin b"), (admin_c, &by_b, "admin b")] {
+        let client = clients.get_mut(&actor).unwrap();
+        client.emit("edit-message", json!({"channelId": room, "messageId": message, "newText": "rewritten"})).await;
+        let (name, error) = reply_of(client, &["edit-error", "message-edited"]).await;
+        assert_eq!(name, "edit-error", "{actor} rewrote {message}: {error}");
+        assert_eq!(error["messageId"], json!(message));
+        assert_eq!(error["code"], "rank", "{actor} editing {message}: {error}");
+        assert_eq!(content(message.clone()).await, text, "{actor} must not rewrite {message}");
+    }
+
+    async fn edited(client: &mut SocketClient, room: &str, message: &str) {
+        client.emit("edit-message", json!({"channelId": room, "messageId": message, "newText": "edited"})).await;
+        loop {
+            let (name, event) = reply_of(client, &["edit-error", "message-edited"]).await;
+            assert_eq!(name, "message-edited", "edit of {message} refused: {event}");
+            if event["messageId"] == json!(message) {
+                return;
+            }
+        }
+    }
+    edited(clients.get_mut(&admin_a).unwrap(), &room, &by_u).await;
+    edited(clients.get_mut(&owner).unwrap(), &room, &by_a).await;
+    for message in [&by_u, &by_a] {
+        assert_eq!(content(message.clone()).await, "edited");
+    }
+    // The author's own edit is the last broadcast on the room; no refused
+    // edit came through before it.
+    observer.emit("edit-message", json!({"channelId": room, "messageId": by_u_own, "newText": "edited"})).await;
+    let mut broadcast = Vec::new();
+    loop {
+        let (name, event) = reply_of(&mut observer, &["edit-error", "message-edited"]).await;
+        assert_eq!(name, "message-edited", "the author's own edit was refused: {event}");
+        broadcast.push(event["messageId"].clone());
+        if event["messageId"] == json!(by_u_own) {
+            break;
+        }
+    }
+    for message in [&by_owner, &by_b] {
+        assert!(!broadcast.contains(&json!(message)), "refused edit of {message} was broadcast");
+    }
+}
+
+/// A text channel with owner and member, both sockets joined to its board.
+async fn board_channel(state: &Arc<AppState>, app: &Router, owner: u64, member: u64) -> (String, SocketClient, SocketClient) {
+    let channel = state
+        .wdb
+        .create_channel("cursor board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let mut drawer = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut viewer = SocketClient::connect(app, &jwt(state, &claims(member, false))).await;
+    for client in [&mut drawer, &mut viewer] {
+        client.emit("whiteboard:join", json!({"boardId": board})).await;
+        assert_eq!(client.event("whiteboard:joined").await["boardId"], board.as_str());
+    }
+    (board, drawer, viewer)
+}
+
+/// The member's cursor is refused, the owner's still reaches the member.
+async fn assert_member_cursor_not_relayed(board: &str, owner: u64, member: u64, owner_socket: &mut SocketClient, member_socket: &mut SocketClient) {
+    owner_socket.barrier().await;
+    owner_socket.events.clear();
+    member_socket.emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 1, "y": 2}})).await;
+    member_socket.barrier().await;
+    owner_socket.emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 3, "y": 4}})).await;
+    let allowed = member_socket.event("whiteboard:cursor").await;
+    assert_eq!(allowed["userId"], format!("user-{owner}"), "{allowed}");
+    assert_eq!(allowed["cursor"]["x"], 3);
+    owner_socket.barrier().await;
+    assert!(
+        !owner_socket
+            .events
+            .iter()
+            .any(|event| event[0] == "whiteboard:cursor" && event[1]["userId"] == format!("user-{member}")),
+        "a refused member's cursor was relayed: {:?}",
+        owner_socket.events
+    );
+}
+
+#[tokio::test]
+async fn timed_out_member_cursor_is_not_relayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (board, mut owner_socket, mut member_socket) = board_channel(&state, &app, owner, member).await;
+    time_out_in_channel(&state, board.strip_prefix("channel:").unwrap(), member).await;
+    assert_member_cursor_not_relayed(&board, owner, member, &mut owner_socket, &mut member_socket).await;
+}
+
+#[tokio::test]
+async fn unacknowledged_rules_member_cursor_is_not_relayed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (board, mut owner_socket, mut member_socket) = board_channel(&state, &app, owner, member).await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_member_cursor_not_relayed(&board, owner, member, &mut owner_socket, &mut member_socket).await;
+}
+
+#[tokio::test]
+async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let outsider = state
+        .wdb
+        .create_user("outsider", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let channel = state
+        .wdb
+        .create_channel("gated board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let app = app(&state);
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+    let mut insider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+
+    let gate = publication_gate(&state, &channel).lock().await;
+    stranger.emit("whiteboard:join", json!({"boardId": board})).await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:join waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+    drop(gate);
+
+    stranger.barrier().await;
+    assert!(
+        !stranger.events.iter().any(|event| event[0] == "whiteboard:joined"),
+        "a non-member joined the board: {:?}",
+        stranger.events
+    );
+    insider.emit("whiteboard:join", json!({"boardId": board})).await;
+    assert_eq!(insider.event("whiteboard:joined").await["boardId"], board.as_str());
+}
+
+#[tokio::test]
+async fn non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_channel_gate() {
+    use wabi_server::channel_access::publication_gate;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let outsider = state
+        .wdb
+        .create_user("outsider", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let channel = state
+        .wdb
+        .create_channel("gated board", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&channel, uid, MemberRole::Member).await.unwrap();
+    }
+    let board = format!("channel:{channel}");
+    let app = app(&state);
+    let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
+
+    let gate = publication_gate(&state, &channel).lock().await;
+    stranger
+        .emit("whiteboard:snapshot", json!({"boardId": board, "document": {"elements": []}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:snapshot waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+
+    stranger
+        .emit("whiteboard:patch", json!({"boardId": board, "patchId": "p1", "patch": {"ops": []}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:patch waited on the channel's publication gate");
+    assert_eq!(refused["code"], "UNAUTHORIZED", "{refused}");
+    assert_eq!(refused["boardId"], board.as_str(), "{refused}");
+
+    stranger
+        .emit("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": 1, "y": 1}}))
+        .await;
+    let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
+        .await
+        .expect("a non-member's whiteboard:cursor waited on the channel's publication gate");
+    assert_eq!(refused["channelId"], channel.as_str(), "{refused}");
+    drop(gate);
+}
+
+/// Bob (owner), Carol and Mallory sit in one Voice room's roster.
+async fn voice_trio(state: &Arc<AppState>, app: &Router, owner: u64, name: &str, carol_role: &str)
+    -> (String, u64, SocketClient, SocketClient, SocketClient) {
+    let carol = staff_account(state, &format!("{name} carol"), carol_role, owner).await;
+    let mallory = state.wdb.create_user(&format!("{name} mallory"), None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel(name, ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [carol, mallory] {
+        state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let mut bob = SocketClient::connect(app, &jwt(state, &claims(owner, false))).await;
+    let mut carol_client = SocketClient::connect(app, &jwt(state, &claims(carol, false))).await;
+    let mut mallory_client = SocketClient::connect(app, &jwt(state, &claims(mallory, false))).await;
+    for client in [&mut bob, &mut carol_client, &mut mallory_client] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room.as_str());
+    }
+    (room, mallory, bob, carol_client, mallory_client)
+}
+
+/// After Mallory lost access to `room`: Bob's screen share and offer do not
+/// reach her, her channel recording names nobody's room, and Bob and Carol
+/// still share the room's signaling.
+async fn assert_voice_slot_gone(
+    room: &str, owner: u64, mallory: u64,
+    bob: &mut SocketClient, carol: &mut SocketClient, mallory_client: &mut SocketClient,
+) {
+    let mallory_stable = format!("user-{mallory}");
+    mallory_client.barrier().await;
+    mallory_client.events.clear();
+
+    bob.emit("start-screen-share", json!({"channelId": room, "requestId": "after-revocation"})).await;
+    let targets = bob.event("screen-share-targets").await;
+    let ids: Vec<&str> = targets["targets"].as_array().unwrap().iter()
+        .filter_map(|target| target["userId"].as_str()).collect();
+    assert!(!ids.contains(&mallory_stable.as_str()), "revoked account still a screen-share target: {targets}");
+    assert!(ids.iter().any(|id| id.starts_with("user-") && *id != mallory_stable),
+        "the retained participant lost the screen share: {targets}");
+    assert_eq!(carol.event("screen-share-started").await["senderId"], format!("user-{owner}"));
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": mallory_client.socket_id,
+        "offer": {"type": "offer", "sdp": "revoked-canary"}})).await;
+
+    mallory_client.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    bob.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    let own = carol.event("call-recording-presence-changed").await;
+    assert_eq!(own["recorder"]["userId"], format!("user-{owner}"), "{own}");
+    assert_eq!(own["channelIds"], json!([room]), "{own}");
+
+    for client in [&mut *bob, &mut *mallory_client] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-started" || event[0] == "webrtc-offer"),
+        "revoked account still received the room's signaling: {:?}", mallory_client.events
+    );
+    assert!(
+        !bob.events.iter().chain(carol.events.iter()).any(|event| event[0] == "call-recording-presence-changed"
+            && event[1]["recorder"]["userId"] == mallory_stable.as_str()),
+        "revoked account announced a recording in the room: {:?}", bob.events
+    );
+    // The room's remaining participants are told the slot is gone.
+    assert!(
+        bob.events.iter().any(|event| event[0] == "voice-channel-user-left" && event[1]["channelId"] == room
+            && event[1]["userId"] == mallory_stable.as_str()
+            && event[1]["socketId"] == mallory_client.socket_id.as_str()),
+        "the room was not told the revoked account left: {:?}", bob.events
+    );
+}
+
+#[tokio::test]
+async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "banned voice room", "Member").await;
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &room, mallory as i64).await;
+    assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
+}
+
+#[tokio::test]
+async fn raised_gate_drops_voice_roster_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "gated voice room", "Admin").await;
+    let gate = Request::put(format!("/server-center/channel-gates/{room}"))
+        .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "admin"}).to_string())).unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    assert_voice_slot_gone(&room, owner, mallory, &mut bob, &mut carol, &mut mallory_client).await;
+}
+
+#[tokio::test]
+async fn channel_ban_withdraws_a_recording_announced_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mallory_client) =
+        voice_trio(&state, &app, owner, "recorded banned room", "Member").await;
+    let mallory_stable = format!("user-{mallory}");
+    mallory_client.emit("call-recording-set-active", json!({"active": true, "scope": "channel"})).await;
+    for client in [&mut bob, &mut carol] {
+        let started = client.event("call-recording-presence-changed").await;
+        assert_eq!(started["active"], true, "{started}");
+        assert_eq!(started["recorder"]["userId"], mallory_stable.as_str());
+        assert_eq!(started["channelIds"], json!([room]));
+    }
+
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &room, mallory as i64).await;
+
+    for client in [&mut bob, &mut carol] {
+        let stopped = client.event("call-recording-presence-changed").await;
+        assert_eq!(stopped["active"], false, "{stopped}");
+        assert_eq!(stopped["recorder"]["userId"], mallory_stable.as_str());
+        assert_eq!(stopped["channelIds"], json!([room]));
+    }
+}
+
+#[tokio::test]
+async fn voice_offer_refused_to_peer_that_kept_its_slot_but_lost_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "stale slot voice room", "Member").await;
+    // Ban without eviction: Mallory's roster slot stays, her access does not.
+    state.get_blacklist().await.unwrap()
+        .restrict_channel(&room, mallory as i64, "ban", None).await.unwrap();
+    mallory_client.barrier().await;
+    mallory_client.events.clear();
+
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": mallory_client.socket_id,
+        "offer": {"type": "offer", "sdp": "stale-slot-canary"}})).await;
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "retained-canary"}})).await;
+    // The retained peer still gets channel-scoped signaling.
+    assert_eq!(carol.event("webrtc-offer").await["offer"]["sdp"], "retained-canary");
+
+    for client in [&mut bob, &mut mallory_client] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "webrtc-offer"),
+        "a roster slot without access still received an offer: {:?}", mallory_client.events
+    );
+}
+
+/// Q20: a server-muted member sends nothing in a voice room, the
+/// browser-to-browser screen-share fallback included. She may still answer
+/// someone else's share, and sharing works again after the unmute.
+#[tokio::test]
+async fn server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let (room, mallory, mut bob, mut carol, mut mallory_client) =
+        voice_trio(&state, &app, owner, "muted share room", "Member").await;
+    let mallory_stable = format!("user-{mallory}");
+    let session = format!("channel:{room}");
+    const REFUSAL: &str = "You are muted in this voice room, so you cannot share your screen here";
+
+    // The real moderation path: the mute drops her slot, a rejoin restores it muted.
+    bob.emit("voice-mute", json!({"channelId": room, "targetUserId": mallory})).await;
+    assert_eq!(bob.event("voice-user-muted").await["dbUserId"], mallory);
+    mallory_client.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(mallory_client.event("voice-channel-admitted").await["serverMuted"], true);
+    for client in [&mut bob, &mut carol, &mut mallory_client] {
+        client.barrier().await;
+        client.events.clear();
+    }
+
+    mallory_client.emit("start-screen-share", json!({"channelId": room, "requestId": "muted-share"})).await;
+    mallory_client.barrier().await;
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-targets"),
+        "a server-muted member got screen-share targets: {:?}", mallory_client.events
+    );
+    let refused = mallory_client.event("screen-share-error").await;
+    assert_eq!(refused["requestId"], "muted-share", "{refused}");
+    assert_eq!(refused["channelId"], room.as_str(), "{refused}");
+    assert_eq!(refused["error"], REFUSAL, "{refused}");
+    mallory_client.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "muted-canary"}})).await;
+
+    // Twins: Bob still shares and offers; Mallory may still answer him.
+    bob.emit("start-screen-share", json!({"channelId": room, "requestId": "staff-share"})).await;
+    bob.event("screen-share-targets").await;
+    assert_eq!(carol.event("screen-share-started").await["senderId"], format!("user-{owner}"));
+    bob.emit("webrtc-offer", json!({"channelId": room, "targetId": carol.socket_id,
+        "offer": {"type": "offer", "sdp": "staff-canary"}})).await;
+    assert_eq!(carol.event("webrtc-offer").await["offer"]["sdp"], "staff-canary");
+    mallory_client.emit("webrtc-answer", json!({"channelId": room, "targetId": bob.socket_id,
+        "answer": {"type": "answer", "sdp": "muted-answer"}})).await;
+    assert_eq!(bob.event("webrtc-answer").await["answer"]["sdp"], "muted-answer");
+
+    // The relay already refuses every source from a muted sender.
+    for client in [&mut carol, &mut mallory_client] {
+        client.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "muted-relay"})).await;
+        client.event("wabidb-call-joined").await;
+    }
+    for (seq, (kind, source)) in [("video", "screen"), ("audio", "screen"), ("video", "camera")].into_iter().enumerate() {
+        mallory_client.emit("wabidb-media", json!({"sessionId": session, "kind": kind, "source": source,
+            "seq": seq + 2, "data": format!("muted-{kind}-{source}")})).await;
+    }
+
+    for client in [&mut mallory_client, &mut bob, &mut carol] {
+        client.barrier().await;
+    }
+    assert!(
+        !mallory_client.events.iter().any(|event| event[0] == "screen-share-targets"),
+        "a server-muted member got screen-share targets: {:?}", mallory_client.events
+    );
+    for client in [&bob, &carol] {
+        assert!(
+            !client.events.iter().any(|event| event[0] == "screen-share-started"
+                && event[1]["senderId"] == mallory_stable.as_str()),
+            "a server-muted member's share was announced: {:?}", client.events
+        );
+    }
+    assert!(
+        !carol.events.iter().any(|event| event[0] == "webrtc-offer" && event[1]["offer"]["sdp"] == "muted-canary"),
+        "a server-muted member's offer was forwarded: {:?}", carol.events
+    );
+    assert!(
+        !carol.events.iter().any(|event| event[0] == "wabidb-media"
+            && event[1]["data"].as_str().is_some_and(|data| data.starts_with("muted-"))),
+        "a server-muted member's relay media was forwarded: {:?}", carol.events
+    );
+
+    // After the unmute her share is accepted again.
+    bob.emit("voice-unmute", json!({"channelId": room, "targetUserId": mallory})).await;
+    assert_eq!(bob.event("voice-user-unmuted").await["dbUserId"], mallory);
+    mallory_client.emit("start-screen-share", json!({"channelId": room, "requestId": "unmuted-share"})).await;
+    assert_eq!(mallory_client.event("screen-share-targets").await["requestId"], "unmuted-share");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_breakouts_needs_to_outrank_every_occupant_and_creator() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let admin_a = staff_account(&state, "admin a", "Admin", owner).await;
+    let admin_b = staff_account(&state, "admin b", "Admin", owner).await;
+    let moderator = staff_account(&state, "moderator", "Moderator", owner).await;
+    let peer_moderator = staff_account(&state, "peer moderator", "Moderator", owner).await;
+    let mut parents = Vec::new();
+    for name in ["owner rooms", "moderator rooms", "admin rooms", "creator rooms"] {
+        let parent = unique_relay_channel(&state, name, owner).await;
+        for uid in [member, owner, admin_a, admin_b, moderator, peer_moderator] {
+            state.wdb.add_channel_member(&parent, uid, MemberRole::Member).await.unwrap();
+        }
+        parents.push(parent);
+    }
+    let app = app(&state);
+    let connect = |uid: u64| {
+        let app = app.clone();
+        let token = jwt(&state, &claims(uid, false));
+        async move { SocketClient::connect(&app, &token).await }
+    };
+    let mut owner_c = connect(owner).await;
+    let mut admin_a_c = connect(admin_a).await;
+    let mut admin_b_c = connect(admin_b).await;
+    let mut mod_c = connect(moderator).await;
+    let mut peer_c = connect(peer_moderator).await;
+    let mut member_c = connect(member).await;
+
+    async fn create(creator: &mut SocketClient, parent: &str) -> Vec<String> {
+        creator.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+        // Skip the broadcast of an earlier case's rooms.
+        let rooms = loop {
+            let rooms = creator.event("breakout-rooms-created").await;
+            if rooms["parentChannelId"] == parent { break rooms; }
+        };
+        rooms["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap().to_string()).collect()
+    }
+    async fn enter(client: &mut SocketClient, room: &str) {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        assert_eq!(client.event("voice-channel-admitted").await["channelId"], room);
+    }
+    async fn assert_refused(state: &Arc<AppState>, closer: &mut SocketClient, occupants: &mut [&mut SocketClient], parent: &str, rooms: &[String]) {
+        for occupant in occupants.iter_mut() {
+            occupant.events.clear();
+        }
+        closer.events.clear();
+        closer.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+        closer.barrier().await;
+        assert!(
+            !closer.events.iter().any(|e| e[0] == "breakout-rooms-closed" && e[1]["parentChannelId"] == parent),
+            "breakouts were closed by an account that does not outrank everyone in them"
+        );
+        let error = closer.event("breakout-rooms-error").await;
+        assert!(error["error"].as_str().unwrap().contains("outranks"), "{error}");
+        for occupant in occupants.iter_mut() {
+            occupant.barrier().await;
+            assert!(
+                !occupant.events.iter().any(|e| e[0] == "voice-self-moved" || e[0] == "voice-self-kicked"
+                    || (e[0] == "breakout-rooms-closed" && e[1]["parentChannelId"] == parent)),
+                "a refused close still moved or notified an occupant: {:?}", occupant.events
+            );
+        }
+        for room in rooms {
+            assert!(state.wdb.get_channel(room).await.unwrap().is_some(), "a refused close deleted breakout {room}");
+        }
+        // The session survives: a second create still finds it in place.
+        closer.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+        let error = closer.event("breakout-rooms-error").await;
+        assert!(error["error"].as_str().unwrap().contains("already exist"), "{error}");
+    }
+    async fn assert_closed(state: &Arc<AppState>, closer: &mut SocketClient, parent: &str, rooms: &[String]) {
+        closer.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+        while closer.event("breakout-rooms-closed").await["parentChannelId"] != parent {}
+        for room in rooms {
+            assert!(state.wdb.get_channel(room).await.unwrap().is_none());
+        }
+    }
+
+    // A moderator cannot pull the owner out of the owner's breakouts; the owner closes them.
+    let rooms = create(&mut owner_c, &parents[0]).await;
+    enter(&mut owner_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut owner_c], &parents[0], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[0], &rooms).await;
+    assert_eq!(owner_c.event("voice-self-moved").await["toChannelId"], parents[0]);
+
+    // A moderator cannot close its own breakouts over a peer moderator; the owner can.
+    let rooms = create(&mut mod_c, &parents[1]).await;
+    enter(&mut peer_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut peer_c], &parents[1], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[1], &rooms).await;
+    assert_eq!(peer_c.event("voice-self-moved").await["toChannelId"], parents[1]);
+
+    // An admin cannot close breakouts holding another admin.
+    let rooms = create(&mut admin_a_c, &parents[2]).await;
+    enter(&mut admin_b_c, &rooms[1]).await;
+    assert_refused(&state, &mut admin_a_c, &mut [&mut admin_b_c], &parents[2], &rooms).await;
+    assert_closed(&state, &mut owner_c, &parents[2], &rooms).await;
+    assert_eq!(admin_b_c.event("voice-self-moved").await["toChannelId"], parents[2]);
+
+    // A moderator cannot close an admin's breakouts, even with only a member
+    // inside; the admin who created them closes them, itself included.
+    let rooms = create(&mut admin_a_c, &parents[3]).await;
+    enter(&mut member_c, &rooms[0]).await;
+    assert_refused(&state, &mut mod_c, &mut [&mut member_c], &parents[3], &rooms).await;
+    enter(&mut admin_a_c, &rooms[1]).await;
+    assert_closed(&state, &mut admin_a_c, &parents[3], &rooms).await;
+    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], parents[3]);
+    assert_eq!(admin_a_c.event("voice-self-moved").await["toChannelId"], parents[3]);
+}
+
+/// The rules gate must not run before access: an unacknowledged outsider
+/// would otherwise learn which deterministic DM ids exist.
+#[tokio::test]
+async fn unacknowledged_outsider_cannot_tell_an_existing_dm_from_a_missing_one_by_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let app = app(&state);
+    let existing = format!("dm-user-{owner}-user-{guest}");
+    state
+        .wdb
+        .create_dm_channel(
+            &existing,
+            "secret DM",
+            Some(&[format!("user-{owner}"), format!("user-{guest}")]),
+            owner as i64,
+        )
+        .await
+        .unwrap();
+    let missing = format!("dm-user-{owner}-user-{}", member + 1000);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put("/server-center/rules")
+                .header("authorization", format!("Bearer {}", jwt(&state, &claims(owner, false))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut codes = Vec::new();
+    for id in [&existing, &missing] {
+        outsider
+            .emit("message", json!({"channelId": id, "text": "probe", "clientMessageId": id}))
+            .await;
+        let refused = outsider.event("message-error").await;
+        assert_eq!(refused["channelId"], json!(id), "{refused}");
+        codes.push(refused["code"].clone());
+    }
+    assert_eq!(codes[0], codes[1], "existing vs missing DM answered differently: {codes:?}");
+    assert_eq!(codes[0], "access_denied");
+}
+
+/// socketioxide sends an io-level emit with an empty room list to every
+/// socket (a plain `io.to(vec![])` failed this test). A DM whose recipient rooms were all filtered out (for example by a
+/// channel ban that lands while the sender is past its access check) must
+/// reach nobody, not the whole namespace.
+#[tokio::test]
+async fn an_empty_recipient_room_list_reaches_no_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let io = state.socket_io().unwrap();
+    let mut outsider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut addressed = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    outsider.barrier().await;
+    addressed.barrier().await;
+    outsider.events.clear();
+    addressed.events.clear();
+
+    let payload = json!({"channelId": "dm-probe", "message": {"text": "nobody"}});
+    wabi_server::socketio::emit_to_rooms_nonempty(&io, Vec::new(), "message", &payload)
+        .await
+        .unwrap();
+    for client in [&mut outsider, &mut addressed] {
+        client.barrier().await;
+        assert!(
+            !client.events.iter().any(|event| event[0] == "message"),
+            "an empty recipient list reached a socket: {:?}",
+            client.events
+        );
+    }
+
+    // Twin: a non-empty list still reaches exactly the addressed account.
+    let payload = json!({"channelId": "dm-probe", "message": {"text": "addressed"}});
+    wabi_server::socketio::emit_to_rooms_nonempty(&io, vec![format!("user-{owner}")], "message", &payload)
+        .await
+        .unwrap();
+    assert_eq!(addressed.event("message").await["message"]["text"], "addressed");
+    outsider.barrier().await;
+    assert!(
+        !outsider.events.iter().any(|event| event[0] == "message"),
+        "an addressed message reached another account: {:?}",
+        outsider.events
+    );
 }

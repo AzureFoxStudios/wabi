@@ -2,6 +2,9 @@
 //! Exercise the production API router and real WabiDB without an external Lore CLI.
 #![cfg(feature = "wabi-lore")]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{path::Path, sync::Arc};
 
 use axum::{
@@ -158,17 +161,14 @@ async fn request(
 
 #[tokio::test]
 async fn head_download_changes_immediately_and_missing_file_is_not_found() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, _) = owner_and_repos(&state).await;
     let binary = dir.path().join("fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -833,17 +833,14 @@ async fn single_token_revocation_accepts_legacy_and_exact_session_ids_after_rest
 #[cfg(unix)]
 #[tokio::test]
 async fn scoped_tool_can_sync_files_but_cannot_bypass_revocation_with_a_cached_download() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (uid, channel, other) = owner_and_repos(&state).await;
     let binary = dir.path().join("lore-cli-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,
@@ -1091,14 +1088,11 @@ async fn scoped_write_rechecks_revocation_after_a_stalled_request_body() {
         // File uploads authorize against the Lore repo before reading the
         // body, so the stalled body is only reached once a service exists.
         if suffix.starts_with("/files/") {
-            use std::os::unix::fs::PermissionsExt;
             let binary = dir.path().join("fixture");
-            std::fs::write(
+            fake_program::install_program(
                 &binary,
                 include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+            );
             let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
                 lore_binary_path: binary,
                 lore_data_dir: dir.path().join("lore"),
@@ -1155,17 +1149,14 @@ async fn scoped_write_rechecks_revocation_after_a_stalled_request_body() {
 
 #[tokio::test]
 async fn members_cannot_upload_ignore_files_that_hide_the_whole_repo() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (owner, channel, _) = owner_and_repos(&state).await;
     let binary = dir.path().join("fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         lore_binary_path: binary,
         lore_data_dir: dir.path().join("lore"),
@@ -1259,4 +1250,319 @@ async fn members_cannot_upload_ignore_files_that_hide_the_whole_repo() {
             "DELETE {path} changed the working tree"
         );
     }
+}
+
+#[tokio::test]
+async fn signed_download_url_dies_with_a_server_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (uid, channel, _other) = owner_and_repos(&state).await;
+    let member = state
+        .wdb
+        .create_user("member", None, "test-registered-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&format!("ch_{channel:x}"), member, MemberRole::Member)
+        .await
+        .unwrap();
+    let binary = dir.path().join("lore-cli-fixture");
+    fake_program::install_program(
+        &binary,
+        include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
+    );
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(channel, uid as i64, "fixture")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .lore_create_repo(channel, "fixture", "embedded://fixture", uid as i64)
+        .await
+        .unwrap();
+    state.set_lore_service(lore.clone()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (write, _) = connect_token(&state, uid, channel, "read,write").await;
+    let filename = format!("signed-ban-{}.json", uuid::Uuid::new_v4());
+    let base = format!("/addons/lore/repos/{channel}");
+    let file = format!("{base}/files/{filename}");
+    let (status, uploaded) = request(
+        &app,
+        Method::PUT,
+        &file,
+        &write,
+        json!({"editor":"test", "content":"hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+
+    let mut signed_paths = Vec::new();
+    for principal in [member, uid] {
+        let (status, signed) = request(
+            &app,
+            Method::GET,
+            &format!("{base}/signed-url?path={filename}"),
+            &jwt(&state, principal),
+            json!(null),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{signed}");
+        let signed_path = signed["url"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("/api")
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            request(&app, Method::GET, &signed_path, "", json!(null))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        signed_paths.push(signed_path);
+    }
+
+    // A server ban keeps the member's channel row and active account, so the
+    // signed branch must consult the ban list itself.
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .add_user(member as i64, "test", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        request(&app, Method::GET, &signed_paths[0], "", json!(null))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(&app, Method::GET, &signed_paths[1], "", json!(null))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let cache_name: String = format!("{channel}_{filename}")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cache = std::env::temp_dir()
+        .join("wabi-lore-cache")
+        .join(cache_name);
+    if cache.exists() {
+        std::fs::remove_file(cache).unwrap();
+    }
+}
+
+/// A signed link serves only the revision it was signed for, or only the head
+/// when it was signed without one: the holder cannot add, drop or swap it.
+#[tokio::test]
+async fn signed_download_url_binds_the_signed_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (uid, channel, _other) = owner_and_repos(&state).await;
+    let binary = dir.path().join("lore-cli-fixture");
+    fake_program::install_program(
+        &binary,
+        include_bytes!("fixtures/lore-cli-credential-fixture.sh"),
+    );
+    let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
+        enabled: true,
+        lore_binary_path: binary,
+        lore_data_dir: dir.path().join("lore"),
+        ..Default::default()
+    }));
+    lore.create_repo(channel, uid as i64, "fixture")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .lore_create_repo(channel, "fixture", "embedded://fixture", uid as i64)
+        .await
+        .unwrap();
+    state.set_lore_service(lore.clone()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (write, _) = connect_token(&state, uid, channel, "read,write").await;
+    let filename = format!("signed-revision-{}.json", uuid::Uuid::new_v4());
+    let base = format!("/addons/lore/repos/{channel}");
+    let (status, uploaded) = request(
+        &app,
+        Method::PUT,
+        &format!("{base}/files/{filename}"),
+        &write,
+        json!({"editor":"test", "content":"hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+    let revision = uploaded["revision"]["hash"]
+        .as_str()
+        .expect("upload returns its revision")
+        .to_owned();
+    assert!(!revision.is_empty());
+
+    let session = jwt(&state, uid);
+    let mint = |query: String| {
+        let (app, session, base) = (app.clone(), session.clone(), base.clone());
+        async move {
+            let (status, signed) = request(
+                &app,
+                Method::GET,
+                &format!("{base}/signed-url?{query}"),
+                &session,
+                json!(null),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{signed}");
+            signed["url"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("/api")
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let head = mint(format!("path={filename}")).await;
+    let pinned = mint(format!("path={filename}&revision={revision}")).await;
+    let revision_part = format!("&revision={revision}");
+    assert!(pinned.ends_with(&revision_part), "{pinned}");
+
+    // The links as minted still work.
+    for path in [&head, &pinned] {
+        let (status, body) = request(&app, Method::GET, path, "", json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    let unpinned = pinned.strip_suffix(&revision_part).unwrap().to_owned();
+    for tampered in [
+        // A head link given a revision.
+        format!("{head}{revision_part}"),
+        format!("{head}&revision=other"),
+        // A revision link with its revision dropped or swapped.
+        unpinned.clone(),
+        format!("{unpinned}&revision=other"),
+        format!("{unpinned}&revision="),
+    ] {
+        let (status, body) = request(&app, Method::GET, &tampered, "", json!(null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tampered} was served: {body}");
+        assert_eq!(body["error"], "invalid signed URL signature", "{tampered}");
+    }
+}
+
+/// Revoking another account's connect token is a staff power on that
+/// account: it needs a strictly higher staff rank. Equal rank is refused,
+/// nobody acts on the owner, and a lore.admin bundle gives no rank.
+#[tokio::test]
+async fn connect_token_revocation_protects_equal_and_higher_staff() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, channel, _) = owner_and_repos(&state).await;
+    let role_user = |name: &'static str, role: &'static str| {
+        let state = state.clone();
+        async move {
+            let uid = state
+                .wdb
+                .create_user(name, None, "test-registered-hash")
+                .await
+                .unwrap();
+            if !role.is_empty() {
+                state
+                    .wdb
+                    .ingest_event(
+                        "rbac",
+                        "assign_role",
+                        &json!({
+                            "userId": uid,
+                            "workspaceId": "default-workspace",
+                            "role": role,
+                            "assignedBy": owner,
+                        }),
+                    )
+                    .await
+                    .unwrap();
+            }
+            state
+                .wdb
+                .add_channel_member(&format!("ch_{channel:x}"), uid, MemberRole::Member)
+                .await
+                .unwrap();
+            uid
+        }
+    };
+    let admin = role_user("admin_a", "Admin").await;
+    let second_admin = role_user("admin_b", "Admin").await;
+    let developer = role_user("developer", "developer").await;
+    let member = role_user("member", "").await;
+    // A Developer bundle that also holds lore.admin.
+    state
+        .lore_roles
+        .upsert(wabi_server::lore_roles::LoreRoleDef {
+            id: "developer".into(),
+            name: "Developer".into(),
+            description: String::new(),
+            capabilities: vec!["lore.commit".into(), "lore.admin".into()],
+        })
+        .unwrap();
+
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = format!("/addons/lore/repos/{channel}/connect-tokens");
+    let revoke = |who: u64, hash: String| {
+        let app = app.clone();
+        let login = jwt(&state, who);
+        let uri = format!("{path}/{hash}");
+        async move { request(&app, Method::DELETE, &uri, &login, json!(null)).await }
+    };
+
+    // A non-owner admin cannot revoke the owner's token, which keeps working.
+    let (owner_token, owner_hash) = connect_token(&state, owner, channel, "read").await;
+    let (status, body) = revoke(admin, owner_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin revoked the owner's token: {body}");
+    assert!(state.wdb.lore_get_token(&owner_hash).await.unwrap().is_some());
+    let (status, _) = request(
+        &app,
+        Method::GET,
+        &format!("/addons/lore/repos/{channel}/changes"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the owner's refused-revocation token must still work");
+
+    // Equal rank: an admin cannot revoke another admin's token.
+    let (_, peer_hash) = connect_token(&state, second_admin, channel, "read").await;
+    let (status, body) = revoke(admin, peer_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an admin revoked an equal admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&peer_hash).await.unwrap().is_some());
+
+    // A lore.admin bundle is not a staff rank.
+    let (_, admin_hash) = connect_token(&state, admin, channel, "read").await;
+    let (status, body) = revoke(developer, admin_hash.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a Developer with lore.admin revoked an admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&admin_hash).await.unwrap().is_some());
+
+    // Allowed: higher rank on a member, the owner on an admin, self.
+    let (_, member_hash) = connect_token(&state, member, channel, "read").await;
+    let (status, body) = revoke(admin, member_hash.clone()).await;
+    assert_eq!(status, StatusCode::OK, "an admin revokes a member's token: {body}");
+    assert!(state.wdb.lore_get_token(&member_hash).await.unwrap().is_none());
+    let (status, body) = revoke(owner, admin_hash.clone()).await;
+    assert_eq!(status, StatusCode::OK, "the owner revokes an admin's token: {body}");
+    assert!(state.wdb.lore_get_token(&admin_hash).await.unwrap().is_none());
+    let (_, own_hash) = connect_token(&state, admin, channel, "read").await;
+    let (status, body) = revoke(admin, own_hash[..12].to_string()).await;
+    assert_eq!(status, StatusCode::OK, "an admin revokes its own token: {body}");
+    assert!(state.wdb.lore_get_token(&own_hash).await.unwrap().is_none());
 }

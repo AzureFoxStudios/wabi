@@ -36,6 +36,7 @@
 	export let onSetLocalNickname: () => void = () => {};
 	export let onClearLocalNickname: () => void = () => {};
 	export let canManageRoles = false;
+	export let canBanUser = true;
 	export let targetRole: string = 'member';
 	export let roles: Array<{ roleName: string; displayName: string }> = [];
 	export let hiddenRoleCount = 0;
@@ -112,6 +113,7 @@
 		localNicknamesEnabled,
 		localNickname,
 		canManageRoles: canManageRoles && Boolean(user),
+		canBan: canBanUser,
 		targetRole,
 		roles,
 		isBanned,

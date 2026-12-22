@@ -625,7 +625,7 @@ async fn actual_handler_caps_stalled_connections_and_shutdown_drains_owned_tasks
     // Observe an actual excess-connection close before shutting down instead
     // of depending on a guessed scheduling delay for the accept loop.
     assert_eq!(
-        tokio::time::timeout(Duration::from_secs(1), clients[2].read(&mut [0]))
+        tokio::time::timeout(Duration::from_secs(1), clients[2 * 2].read(&mut [0]))
             .await
             .unwrap()
             .unwrap(),
@@ -634,8 +634,142 @@ async fn actual_handler_caps_stalled_connections_and_shutdown_drains_owned_tasks
     let report = server.finish().await;
     assert_eq!(report.authenticated_rpcs, 0);
     assert!(report.budget_drops >= 1);
-    assert_eq!(report.aborted_connections, 2);
+    assert_eq!(report.aborted_connections + report.refused_connections, 4);
     drop(clients);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer() {
+    use openraft::Vote;
+    let server = HandlerFixture::start(Duration::from_secs(3), 2).await;
+    // As many idle unauthenticated sockets as there are RPC slots.
+    let mut idle = Vec::new();
+    for _ in 0..2 {
+        idle.push(
+            tokio::net::TcpStream::connect(server.address)
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // The enrolled peer is authenticated and served well before the idle
+    // sockets' 500 ms handshake deadline frees anything they hold.
+    let started = std::time::Instant::now();
+    let mut peer = server.connect(0).await;
+    let request = rpc::Request::Vote(openraft::raft::VoteRequest {
+        vote: Vote::new(7, 1),
+        last_log_id: None,
+    });
+    peer.send(&serde_json::to_vec(&request).unwrap())
+        .await
+        .unwrap();
+    let bytes = tokio::time::timeout(Duration::from_millis(350), peer.receive())
+        .await
+        .expect("enrolled peer RPC waited on idle unauthenticated sockets")
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_millis(350));
+    assert!(matches!(
+        serde_json::from_slice::<rpc::RemoteResponse>(&bytes).unwrap(),
+        rpc::RemoteResponse::Vote(_)
+    ));
+    assert!(tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .is_err());
+    drop(peer);
+    drop(idle);
+    let report = server.finish().await;
+    assert_eq!(report.budget_drops, 0);
+    assert_eq!(report.authenticated_rpcs, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn actual_handler_full_handshake_pool_of_idle_sockets_does_not_starve_enrolled_peer() {
+    use openraft::Vote;
+    let server = HandlerFixture::start(Duration::from_secs(3), 2).await;
+    let address = server.address;
+    // Keep more idle sockets open than the whole handshake pool (2 * inbound)
+    // and keep renewing them, as an attacker would.
+    let flood = tokio::spawn(async move {
+        let mut idle = std::collections::VecDeque::new();
+        loop {
+            while idle.len() < 2 * 2 + 4 {
+                if let Ok(stream) = tokio::net::TcpStream::connect(address).await {
+                    idle.push_back(stream);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            idle.drain(..2);
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    // The enrolled peer still completes its handshake and is served.
+    let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let mut peer = tokio::time::timeout(Duration::from_secs(2), server.clients[0].connect(stream, 2))
+        .await
+        .expect("enrolled peer handshake starved by unauthenticated sockets")
+        .expect("enrolled peer dropped at accept by unauthenticated sockets");
+    let request = rpc::Request::Vote(openraft::raft::VoteRequest {
+        vote: Vote::new(7, 1),
+        last_log_id: None,
+    });
+    peer.send(&serde_json::to_vec(&request).unwrap())
+        .await
+        .unwrap();
+    let bytes = tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        serde_json::from_slice::<rpc::RemoteResponse>(&bytes).unwrap(),
+        rpc::RemoteResponse::Vote(_)
+    ));
+    assert!(tokio::time::timeout(Duration::from_secs(1), peer.receive())
+        .await
+        .unwrap()
+        .is_err());
+    drop(peer);
+    flood.abort();
+    let _ = flood.await;
+    let report = server.finish().await;
+    assert!(report.budget_drops >= 1);
+    assert_eq!(report.authenticated_rpcs, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_handshakes_expire_at_the_handshake_deadline() {
+    use tokio::io::AsyncReadExt;
+    let server = HandlerFixture::start(Duration::from_secs(3), 2).await;
+    let mut client = tokio::net::TcpStream::connect(server.address)
+        .await
+        .unwrap();
+    // The server closes a silent socket well before the 3 s RPC deadline.
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), client.read(&mut [0]))
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    drop(client);
+    let report = server.finish().await;
+    assert_eq!(report.refused_connections, 1);
+    assert_eq!(report.authenticated_rpcs, 0);
+}
+
+#[test]
+fn transient_accept_errors_are_not_fatal() {
+    use std::io::{Error as IoError, ErrorKind};
+    assert!(server::accept_error_is_transient(&IoError::from(
+        ErrorKind::ConnectionAborted
+    )));
+    #[cfg(target_os = "linux")]
+    assert!(server::accept_error_is_transient(
+        &IoError::from_raw_os_error(24)
+    ));
+    assert!(!server::accept_error_is_transient(&IoError::from(
+        ErrorKind::PermissionDenied
+    )));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

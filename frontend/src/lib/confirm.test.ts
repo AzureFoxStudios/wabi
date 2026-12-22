@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compile } from 'svelte/compiler';
-import { confirmAction, isConfirmOpen, setConfirmMount, type ConfirmDialogProps } from './confirm';
+import { confirmAction, isConfirmOpen, promptPassword, setConfirmMount, type ConfirmDialogProps } from './confirm';
 import { modalFocus } from './actions/modalFocus';
 
 type Shown = { props: ConfirmDialogProps; destroyed: boolean };
@@ -271,5 +271,24 @@ describe('menu grammar (context-menu/ContextMenu.svelte)', () => {
 		]);
 		expect(groups[2]).toMatchObject({ rule: true, rows: [{ label: 'Delete channel', danger: true }] });
 		expect(groups.flatMap((group) => group.rows.map((row) => row.nav))).toEqual([0, 1, 2, 3, 4]);
+	});
+});
+
+describe('promptPassword', () => {
+	test('resolves the typed password on the action and null on Cancel; confirms carry no field', async () => {
+		const shown = recordMounts();
+		const answer = promptPassword({ title: 'Enter your password to make sam an administrator', label: 'Your password', confirm: 'Make administrator' });
+		expect(shown[0].props.passwordLabel).toBe('Your password');
+		shown[0].props.onPassword!('secret');
+		shown[0].props.onConfirm();
+		expect(await answer).toBe('secret');
+		expect(shown[0].destroyed).toBe(true);
+		const cancelled = promptPassword({ title: 'Again?', label: 'Your password' });
+		shown[1].props.onPassword!('typed but cancelled');
+		shown[1].props.onCancel();
+		expect(await cancelled).toBeNull();
+		void confirmAction({ title: 'Plain?' });
+		expect('passwordLabel' in shown[2].props).toBe(false);
+		shown[2].props.onCancel();
 	});
 });

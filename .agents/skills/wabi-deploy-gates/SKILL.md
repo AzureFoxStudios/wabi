@@ -42,7 +42,7 @@ artifact had strings=3, post-swap logs=0, addon fully live). A zero log count is
 NOT evidence of a failed addon build. Prove RUNTIME presence with the API:
 
 ```bash
-curl -fsS http://127.0.0.1:8088/api/addons
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8088/api/addons   # the list needs a credential; 401 without one
 # expect a lore entry: "cargoFeature":"wabi-lore", "enabled":true
 ```
 

@@ -36,7 +36,7 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .with_state(state)
 }
 
-async fn list_pages(
+pub(super) async fn list_pages(
     State(state): State<Arc<AppState>>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
@@ -44,13 +44,23 @@ async fn list_pages(
     Ok(Json(json!({ "pages": pages })))
 }
 
-async fn get_page(
+/// The page, unless it was deleted. A deleted page keeps its stored record,
+/// but its text and its earlier versions are not served: every read answers as
+/// if the page never existed.
+async fn readable_page(
+    state: &AppState,
+    channel_id: &str,
+    page_id: &str,
+) -> Result<Option<wabidb::domain::WikiPage>, AppError> {
+    let page = state.wdb.get_wiki_page(channel_id, page_id).await?;
+    Ok(page.filter(|page| !page.is_deleted))
+}
+
+pub(super) async fn get_page(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let page = state
-        .wdb
-        .get_wiki_page(&channel_id, &page_id)
+    let page = readable_page(&state, &channel_id, &page_id)
         .await?
         .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
     Ok(Json(json!(page)))
@@ -58,7 +68,7 @@ async fn get_page(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreatePagePayload {
+pub(super) struct CreatePagePayload {
     title: String,
     body: String,
     #[serde(default)]
@@ -69,7 +79,7 @@ struct CreatePagePayload {
     order_index: Option<i64>,
 }
 
-async fn create_page(
+pub(super) async fn create_page(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
@@ -108,7 +118,7 @@ async fn create_page(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UpdatePagePayload {
+pub(super) struct UpdatePagePayload {
     expected_updated_at_micros: i64,
     title: String,
     body: String,
@@ -120,7 +130,32 @@ struct UpdatePagePayload {
     order_index: Option<i64>,
 }
 
-async fn update_page(
+/// An admin that reaches the channel only through the staff bypass changes
+/// another account's page only when it strictly outranks that page's author.
+pub(crate) async fn require_bypass_rank(
+    state: &AppState,
+    user_id: i64,
+    channel: &wabidb::domain::Channel,
+    page_id: &str,
+) -> Result<(), AppError> {
+    if !crate::channel_access::reached_only_by_staff_bypass(state, user_id, channel).await? {
+        return Ok(());
+    }
+    let page = state
+        .wdb
+        .get_wiki_page(&channel.channel_id, page_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+    let author = page.author_user_id as i64;
+    if author != user_id && !state.outranks(user_id, author).await {
+        return Err(AppError::Forbidden(
+            "Join this channel to change pages written by members of your rank or above".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn update_page(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel_id, page_id)): Path<(String, String)>,
@@ -133,6 +168,7 @@ async fn update_page(
         .run(&operation_state, async move {
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
+            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
             state
                 .wdb
                 .update_wiki_page_checked(
@@ -181,10 +217,30 @@ async fn delete_page(
     Query(query): Query<DeletePageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
+            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
+            // Only the author, or server staff who strictly outrank the author
+            // outside a DM or group, delete a page; editing stays open. Wiki
+            // pages are a strict site, so the admins-on-admins switch does not
+            // reach this check. An edit never changes the author, so reading it
+            // before the wiki write lock is safe.
+            let page = state
+                .wdb
+                .get_wiki_page(&channel_id, &page_id)
+                .await?
+                .filter(|page| !page.is_deleted)
+                .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+            crate::api::gallery::require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                page.author_user_id,
+                None,
+            )
+            .await?;
             state
                 .wdb
                 .delete_wiki_page_checked(
@@ -214,7 +270,10 @@ async fn list_revisions(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let revisions = state.wdb.list_wiki_revisions(&channel_id, &page_id).await?;
+    let revisions = match readable_page(&state, &channel_id, &page_id).await? {
+        Some(_) => state.wdb.list_wiki_revisions(&channel_id, &page_id).await?,
+        None => Vec::new(),
+    };
     Ok(Json(json!({ "revisions": revisions })))
 }
 
@@ -222,10 +281,10 @@ async fn get_revision(
     State(state): State<Arc<AppState>>,
     Path((channel_id, page_id, revision_id)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    let revision = state
-        .wdb
-        .get_wiki_revision(&channel_id, &page_id, &revision_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("wiki revision not found".into()))?;
+    let revision = match readable_page(&state, &channel_id, &page_id).await? {
+        Some(_) => state.wdb.get_wiki_revision(&channel_id, &page_id, &revision_id).await?,
+        None => None,
+    }
+    .ok_or_else(|| AppError::NotFound("wiki revision not found".into()))?;
     Ok(Json(json!(revision)))
 }

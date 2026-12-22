@@ -94,6 +94,8 @@ Simplest for trusted/local groups. Use LAN, WireGuard, Tailscale/Headscale, or e
 
 Put Caddy/nginx/Traefik or another TLS reverse proxy in front of Wabi. A public origin should use HTTPS.
 
+A proxy on the same host as Wabi should set `X-Forwarded-For` (or `X-Real-IP`) on every request it relays, so rate limiting and address bans see the real client. Caddy does this by default; nginx does not, so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
+
 ### Cloudflare Tunnel
 
 Optional convenience profile; not required by Wabi.

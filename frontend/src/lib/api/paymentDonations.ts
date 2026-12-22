@@ -1,5 +1,6 @@
 import type { PaymentDonationConfig } from '../../../../shared/adminPolicyContracts';
 import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
+import { getAuthToken } from '../authSession';
 import type { PaymentIntent, PaymentEvent } from './paymentCheckout';
 
 export interface PaymentDonationTotal {
@@ -59,7 +60,12 @@ export interface OfflineDonationAuditResponse {
 }
 
 export async function getPaymentDonationSummary(): Promise<PaymentDonationSummaryResponse> {
-	const res = await fetchWithTimeout(`${getApiBase()}/api/payments/donations`, { method: 'GET' });
+	// The server answers only a signed-in account.
+	const token = getAuthToken(getApiBase());
+	const res = await fetchWithTimeout(`${getApiBase()}/api/payments/donations`, {
+		method: 'GET',
+		headers: token ? { Authorization: `Bearer ${token}` } : undefined
+	});
 	const data = (await safeJsonParse(res)) as Record<string, any>;
 	if (!res.ok) {
 		throw new Error(data.error || 'Failed to load donation summary');

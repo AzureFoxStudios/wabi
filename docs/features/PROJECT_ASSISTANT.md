@@ -8,6 +8,8 @@ Open a Project and choose **Assistant**. Choose an admitted bot and either **Rep
 
 Work mode lets a model choose relevant cards and wiki pages through bounded tools. Humans can inspect recorded arguments/results and pause, cancel, resume a safe checkpoint, or take over. The selected bot, configured provider hostname/model, attempt, and last checkpoint remain visible. A queued request says it is waiting for the assigned worker, rather than pretending it is connected.
 
+On branch `claude/bold-pasteur-gfch5s` (not merged, not deployed), requesting and controlling Assistant work is for registered members. A guest who is a member of the Project still sees the list of runs with their prompts, replies, checkpoints and steps, but the server answers `403` when a guest tries to start, pause, cancel, take over or resume a run, and the screen shows guests one line instead of the request form and the run controls. Nobody has looked at that screen change in a real browser.
+
 This implementation uses a Project conversation surface. It does not install an ordinary-channel mention listener or enroll a bot into encrypted DMs. Those integrations must retain the existing device/encryption and each-sender consent rules; no room is downgraded for AI convenience.
 
 ## Lore boundary
@@ -22,7 +24,7 @@ The September 28 Assistant acceptance used `field-embed` without the optional Lo
 
 ## Optional worker setup
 
-The Authority remains the only owner of Project state. The worker can run on Ronin or another machine that can reach the Authority. An Anchor/proxy is not another state Authority. Stopping this process does not remove the recorded run.
+The Authority remains the only owner of Project state. The worker can run on any machine that can reach the Authority. An Anchor/proxy is not another state Authority. Stopping this process does not remove the recorded run.
 
 Use an owner-created bot with an explicit grant for this Project, as described in [Project workspace](PROJECT_WORKSPACE.md). Keep its token and the provider key in a protected operator environment; do not place them in wiki pages, prompts, browser storage, or command-line arguments. No provider key is stored on Wabi by this worker.
 

@@ -103,6 +103,9 @@ async fn seed(state: &AppState) -> (u64, u64, String) {
     (sender, recipient, channel)
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client {
     app: Router,
     sid: String,
@@ -136,6 +139,25 @@ impl Client {
     fn path(&self) -> String {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(
             app,
@@ -157,7 +179,7 @@ impl Client {
             format!("40{}", json!({"token":token})),
         )
         .await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
         if !token.is_empty() {
             client.emit("join", json!("test client")).await;
@@ -529,12 +551,13 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
     )
     .await;
     let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
-    let anonymous_path = format!(
-        "/socket.io/?EIO=4&transport=polling&sid={}",
-        handshake["sid"].as_str().unwrap()
-    );
-    Client::transport(&app, Method::POST, &anonymous_path, "40{}".into()).await;
-    let denied = Client::transport(&app, Method::GET, &anonymous_path, String::new()).await;
+    let mut anonymous = Client {
+        app: app.clone(),
+        sid: handshake["sid"].as_str().unwrap().into(),
+        events: vec![],
+    };
+    Client::transport(&app, Method::POST, &anonymous.path(), "40{}".into()).await;
+    let denied = anonymous.namespace_answer().await;
     assert!(denied.starts_with("44"), "{denied}");
     assert!(denied.contains("auth-failed: missing token"), "{denied}");
     let mut member = Client::connect(&app, &token(&state, member_id)).await;
@@ -609,6 +632,250 @@ async fn prewrite_validation_auth_access_and_mute_denials_are_correlated_rejecti
         .await
         .values()
         .all(Vec::is_empty));
+}
+
+#[tokio::test]
+async fn http_send_refuses_a_channel_muted_member_without_writing() {
+    async fn post(app: &Router, token: &str, channel: &str, content: &str) -> StatusCode {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/messages")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"channel_id":channel,"content":content}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    assert!(state.wdb.is_user_muted(&channel, recipient_id).await.unwrap());
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    assert_eq!(
+        post(&app, &token(&state, recipient_id), &channel, "still talking").await,
+        StatusCode::FORBIDDEN,
+        "a channel mute must hold over HTTP as it does over Socket.IO"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        watermark
+    );
+    assert!(state
+        .wdb
+        .list_messages_typed(&channel, 100)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The live-session buffer is refused too, without a durable write.
+    state
+        .channel_auto_delete_label
+        .write()
+        .await
+        .insert(channel.clone(), "live".into());
+    assert_eq!(
+        post(&app, &token(&state, recipient_id), &channel, "live leak").await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(!state.session_messages.read().await.contains_key(&channel));
+
+    // An unmuted member of the same channel still posts, live and durable.
+    assert_eq!(
+        post(&app, &token(&state, sender_id), &channel, "live control").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        state.session_messages.read().await[&channel][0]["text"],
+        "live control"
+    );
+    state.channel_auto_delete_label.write().await.remove(&channel);
+    assert_eq!(
+        post(&app, &token(&state, sender_id), &channel, "durable control").await,
+        StatusCode::OK
+    );
+    let messages = state.wdb.list_messages_typed(&channel, 100).await.unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "durable control");
+    assert_eq!(messages[0].author_user_id, sender_id);
+}
+
+#[tokio::test]
+async fn edit_holds_to_the_send_paths_mute_and_safety_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = |id: &str, pattern: &str, action: &str| {
+        json!({"id":id,"enabled":true,"name":id,"pattern":pattern,"match":"contains",
+               "caseSensitive":false,"action":action,"timeoutMinutes":null,"reason":null})
+    };
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        serde_json::to_vec(&json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            rule("blocked", "forbiddenword", "delete"),
+            rule("flagged", "flagword", "flag"),
+            rule("timed", "timeoutword", "timeout"),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+    sender
+        .emit("message", json!({"channelId":channel,"clientMessageId":"s","text":"hello"}))
+        .await;
+    let sent = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    recipient
+        .emit("message", json!({"channelId":channel,"clientMessageId":"r","text":"mine"}))
+        .await;
+    let muted_message = recipient.event("message-accepted").await["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    // A Delete rule refuses the edit as it refuses the send.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a forbiddenword"}))
+        .await;
+    let (outcome, error) = sender.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_rule")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+
+    // A Flag rule lets the edit through and records the case.
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a flagword"}))
+        .await;
+    sender.event("message-edited").await;
+    recipient.event("message-edited").await;
+    assert_eq!(content(sent.clone()).await, "a flagword");
+    let center: Value = serde_json::from_slice(
+        &std::fs::read(dir.path().join("server_center.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        center["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|report| report["messageId"] == sent.as_str() && report["source"] == "safety_flag"),
+        "{center}"
+    );
+
+    // A Timeout rule refuses the edit and times the editor out.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    sender
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
+        .await;
+    let (outcome, error) = sender.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_timeout")), "{error}");
+    assert_eq!(content(sent.clone()).await, "a flagword");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    let blacklist = state.get_blacklist().await.unwrap();
+    assert!(blacklist
+        .is_channel_timed_out(&channel, sender_id as i64)
+        .await
+        .is_some());
+
+    // A muted member cannot edit an earlier message either.
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    recipient
+        .emit("edit-message", json!({"channelId":channel,"messageId":muted_message,"newText":"still talking"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("muted")), "{error}");
+    assert_eq!(error["messageId"], muted_message.as_str());
+    assert_eq!(content(muted_message.clone()).await, "mine");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+}
+
+#[tokio::test]
+async fn an_admin_edit_of_another_members_message_meets_the_safety_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = |id: &str, pattern: &str, action: &str| {
+        json!({"id":id,"enabled":true,"name":id,"pattern":pattern,"match":"contains",
+               "caseSensitive":false,"action":action,"timeoutMinutes":null,"reason":null})
+    };
+    std::fs::write(
+        dir.path().join("server_center.json"),
+        serde_json::to_vec(&json!({"safety": {"enabled": true, "defaultFlagChannelId": null, "rules": [
+            rule("blocked", "forbiddenword", "delete"),
+            rule("timed", "timeoutword", "timeout"),
+        ]}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (author_id, admin_id, channel) = seed(&state).await;
+    state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"workspaceId": "default-workspace", "userId": admin_id, "role": "Admin"}),
+        )
+        .await
+        .unwrap();
+    assert!(state.is_admin(admin_id as i64).await && !state.is_owner(admin_id as i64).await);
+    let app = router(&state);
+    let mut author = Client::connect(&app, &token(&state, author_id)).await;
+    let mut admin = Client::connect(&app, &token(&state, admin_id)).await;
+    author.join_channel(&channel).await;
+    admin.join_channel(&channel).await;
+    author
+        .emit("message", json!({"channelId":channel,"clientMessageId":"a","text":"hello"}))
+        .await;
+    let sent = author.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    let content = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_message_typed(&id).await.unwrap().unwrap().content }
+    };
+
+    // Staff cannot write rule-blocked text into another member's message.
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+    admin
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"a forbiddenword"}))
+        .await;
+    let (outcome, error) = admin.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_rule")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+
+    // A Timeout falls on the editing admin, never on the message's author.
+    admin
+        .emit("edit-message", json!({"channelId":channel,"messageId":sent,"newText":"timeoutword"}))
+        .await;
+    let (outcome, error) = admin.event_one_of(&["edit-error", "message-edited"]).await;
+    assert_eq!((outcome.as_str(), &error["code"]), ("edit-error", &json!("safety_timeout")), "{error}");
+    assert_eq!(content(sent.clone()).await, "hello");
+    let blacklist = state.get_blacklist().await.unwrap();
+    assert!(blacklist.is_channel_timed_out(&channel, admin_id as i64).await.is_some());
+    assert!(blacklist.is_channel_timed_out(&channel, author_id as i64).await.is_none());
 }
 
 #[tokio::test]
@@ -767,6 +1034,484 @@ async fn direct_message_reaches_unopened_recipient_and_history_uses_latest_durab
         joined["messages"].as_array().unwrap().last().unwrap()["text"],
         "newest durable DM"
     );
+}
+
+async fn drain_events(client: &mut Client) {
+    client.emit("get-role-definitions", json!(null)).await;
+    client.event("role-definitions-updated").await;
+}
+
+#[tokio::test]
+async fn a_channel_banned_dm_participant_receives_no_new_dm_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let sender_id = state
+        .wdb
+        .create_user("sender", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut banned = Client::connect(&app, &token(&state, banned_id)).await;
+    sender
+        .emit("create-dm", json!({"targetUserId": format!("user-{banned_id}")}))
+        .await;
+    let channel = sender.event("dm-created").await["channelId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for user in [sender_id, banned_id] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/e2ee/channels/{channel}/allow-server-readable"))
+                    .header("authorization", format!("Bearer {}", token(&state, user)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    // Before the ban the participant receives the DM on its account room.
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"before-ban","text":"before the ban"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "before-ban");
+    assert_eq!(banned.event("message").await["message"]["text"], "before the ban");
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+    wabi_server::socketio::evict_channel_user(
+        &state.socket_io().unwrap(),
+        &state,
+        &channel,
+        banned_id as i64,
+    )
+    .await;
+    drain_events(&mut sender).await;
+    sender.events.clear();
+    drain_events(&mut banned).await;
+    banned.events.clear();
+
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"after-ban","text":"private reply"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "after-ban");
+    // The unbanned participant still receives its own DM exactly once.
+    assert_eq!(sender.event("message").await["message"]["text"], "private reply");
+    drain_events(&mut sender).await;
+    assert!(
+        !sender.events.iter().any(|event| event[0] == "message"),
+        "{:?}",
+        sender.events
+    );
+    banned.assert_no_delivery().await;
+
+    // A reconnected socket rejoins its account room and still receives nothing.
+    let mut reconnected = Client::connect(&app, &token(&state, banned_id)).await;
+    reconnected.events.clear();
+    sender.emit("message", json!({"channelId":channel,"clientMessageId":"after-reconnect","text":"second reply"})).await;
+    assert_eq!(sender.event("message-accepted").await["clientMessageId"], "after-reconnect");
+    assert_eq!(sender.event("message").await["message"]["text"], "second reply");
+    reconnected.assert_no_delivery().await;
+}
+
+#[tokio::test]
+async fn a_channel_banned_group_member_is_not_rung_for_a_group_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let caller_id = state
+        .wdb
+        .create_user("caller", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let peer_id = state
+        .wdb
+        .create_user("peer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, caller_id, false)
+        .await
+        .unwrap();
+    for user in [caller_id, peer_id, banned_id] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+    let app = router(&state);
+    let mut caller = Client::connect(&app, &token(&state, caller_id)).await;
+    let mut peer = Client::connect(&app, &token(&state, peer_id)).await;
+    let mut banned = Client::connect(&app, &token(&state, banned_id)).await;
+    banned.events.clear();
+
+    caller
+        .emit("call-initiate", json!({"channelId":group,"requestId":"start"}))
+        .await;
+    assert_eq!(caller.event("group-call-started").await["requestId"], "start");
+    let ring = peer.event("call-incoming").await;
+    assert_eq!(ring["channelId"], group);
+    assert_eq!(ring["userId"], format!("user-{caller_id}"));
+    drain_events(&mut peer).await;
+    assert!(
+        !peer.events.iter().any(|event| event[0] == "call-incoming"),
+        "{:?}",
+        peer.events
+    );
+    drain_events(&mut banned).await;
+    assert!(
+        !banned.events.iter().any(|event| event[0] == "call-incoming"),
+        "{:?}",
+        banned.events
+    );
+}
+
+#[tokio::test]
+async fn a_member_channel_banned_during_a_group_call_is_removed_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut ids = Vec::new();
+    for name in ["alpha", "bravo", "charlie", "delta"] {
+        ids.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, a, false)
+        .await
+        .unwrap();
+    for user in [a, b, c, d] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = router(&state);
+    let mut ca = Client::connect(&app, &token(&state, a)).await;
+    let mut cb = Client::connect(&app, &token(&state, b)).await;
+    let mut cc = Client::connect(&app, &token(&state, c)).await;
+    let mut cd = Client::connect(&app, &token(&state, d)).await;
+
+    ca.emit("call-initiate", json!({"channelId":group,"requestId":"start"}))
+        .await;
+    assert_eq!(ca.event("group-call-started").await["requestId"], "start");
+    cb.event("call-incoming").await;
+    cc.event("call-incoming").await;
+    cb.emit("call-answer", json!({"channelId":group})).await;
+    cb.event("group-call-admitted").await;
+    cc.emit("call-answer", json!({"channelId":group})).await;
+    cc.event("group-call-admitted").await;
+    for client in [&mut ca, &mut cb, &mut cc, &mut cd] {
+        drain_events(client).await;
+        client.events.clear();
+    }
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, c as i64, "safety ban", None)
+        .await
+        .unwrap();
+    let io = state.socket_io().unwrap();
+    wabi_server::socketio::evict_channel_user(&io, &state, &group, c as i64).await;
+
+    // The remaining participants are told the banned account left the call.
+    for client in [&mut ca, &mut cb] {
+        let left = client.event("group-call-participant-left").await;
+        assert_eq!(left["channelId"], group);
+        assert_eq!(left["stableUserId"], format!("user-{c}"));
+    }
+
+    // A later joiner is announced to the remaining participants only.
+    cc.events.clear();
+    cd.emit("call-answer", json!({"channelId":group})).await;
+    cd.event("group-call-admitted").await;
+    let joined = ca.event("group-call-participant-joined").await;
+    assert_eq!(joined["stableUserId"], format!("user-{d}"));
+    assert_eq!(
+        cb.event("group-call-participant-joined").await["stableUserId"],
+        format!("user-{d}")
+    );
+    drain_events(&mut cc).await;
+    assert!(
+        !cc.events
+            .iter()
+            .any(|event| event[0] == "group-call-participant-joined"),
+        "a channel-banned account must not be told who joins the call: {:?}",
+        cc.events
+    );
+}
+
+/// Register one device for `user`.
+async fn register_push_device(state: &wabi_server::state::AppState, user: u64) {
+    state
+        .push_store
+        .upsert(
+            wabi_server::push_store::PushSubscriptionRecord {
+                user_id: user as i64,
+                device_id: format!("device-{user}"),
+                endpoint: format!("https://push.invalid/{user}"),
+                p256dh: "fixture".into(),
+                auth: "fixture".into(),
+                platform: "web".into(),
+                user_agent: None,
+                updated_at_ms: 1,
+                session_jti: "fixture".into(),
+                session_iat: 1,
+            },
+            4,
+        )
+        .await
+        .unwrap();
+}
+
+/// Register one device for `user` and switch message push on for `channel`.
+async fn wants_channel_push(state: &wabi_server::state::AppState, user: u64, channel: &str) {
+    register_push_device(state, user).await;
+    state
+        .push_store
+        .set_push_channels(user as i64, [channel.to_string()].into())
+        .await
+        .unwrap();
+}
+
+/// The access check runs per account, so it must run only for accounts a
+/// message can wake: in a large channel every send paid for all members.
+#[tokio::test]
+async fn channel_message_push_considers_only_members_who_switched_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut users = Vec::new();
+    for name in ["sender", "wants", "no_choice", "no_device", "other_channel", "outsider"] {
+        users.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let [sender, wants, no_choice, no_device, other_channel, outsider] = users[..] else {
+        unreachable!()
+    };
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, sender, false)
+        .await
+        .unwrap();
+    for user in [sender, wants, no_choice, no_device, other_channel] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    wants_channel_push(&state, sender, &group).await;
+    wants_channel_push(&state, wants, &group).await;
+    // Switched on, but not a member: the stored switch alone entitles nobody.
+    wants_channel_push(&state, outsider, &group).await;
+    register_push_device(&state, no_choice).await;
+    state
+        .push_store
+        .set_push_channels(no_device as i64, [group.clone()].into())
+        .await
+        .unwrap();
+    wants_channel_push(&state, other_channel, "another-channel").await;
+
+    let woken = wabi_server::socketio::push_recipients(&state, &group, sender as i64).await;
+    assert_eq!(woken, vec![wants as i64]);
+}
+
+/// A real message reaches the push dispatcher for a member who asked for it,
+/// and never for one the channel's role gate or a channel ban shuts out, nor
+/// for an admin who can open the channel but never joined it.
+#[tokio::test]
+async fn a_sent_message_wakes_only_opted_in_members_who_can_open_the_channel() {
+    use wabi_server::api::push::{woken_recently, PushKind};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let mut users = Vec::new();
+    for name in ["owner", "moderator", "plain", "banned", "admin_outside"] {
+        users.push(
+            state
+                .wdb
+                .create_user(name, None, "registered-test-hash")
+                .await
+                .unwrap(),
+        );
+    }
+    let [owner, moderator, plain, banned, admin_outside] = users[..] else {
+        unreachable!()
+    };
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for (user, role) in [
+        (moderator, "Moderator"),
+        (banned, "Moderator"),
+        (admin_outside, "Admin"),
+    ] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &json!({"userId": user, "workspaceId": "default-workspace", "role": role, "assignedBy": owner}),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(state.is_admin(admin_outside as i64).await);
+    let room = state
+        .wdb
+        .create_channel("Push gate room", ChannelKind::Text, owner, false)
+        .await
+        .unwrap();
+    for user in [owner, moderator, plain, banned] {
+        state
+            .wdb
+            .add_channel_member(&room, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    for user in [owner, moderator, plain, banned, admin_outside] {
+        wants_channel_push(&state, user, &room).await;
+    }
+    let recipients = |sender: u64| wabi_server::socketio::push_recipients(&state, &room, sender as i64);
+    // Control: before the gate and the ban, every opted-in member is chosen.
+    let mut open = recipients(owner).await;
+    open.sort_unstable();
+    assert_eq!(open, vec![moderator as i64, plain as i64, banned as i64]);
+
+    let app = router(&state);
+    let gate = Request::put(format!("/server-center/channel-gates/{room}"))
+        .header("authorization", format!("Bearer {}", token(&state, owner)))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "moderator"}).to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(gate).await.unwrap().status(), StatusCode::OK);
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&room, banned as i64, "safety ban", None)
+        .await
+        .unwrap();
+    assert_eq!(recipients(owner).await, vec![moderator as i64]);
+
+    let mut client = Client::connect(&app, &token(&state, owner)).await;
+    client
+        .emit(
+            "message",
+            json!({"channelId": room, "text": "wake up", "clientMessageId": "push-gate-1"}),
+        )
+        .await;
+    client.event("message-accepted").await;
+    let woken = |user: u64| woken_recently(user as i64, PushKind::ChannelMessage, &room);
+    for _ in 0..100 {
+        if woken(moderator) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(woken(moderator), "the message never reached the push dispatcher");
+    for user in [owner, plain, banned, admin_outside] {
+        assert!(!woken(user), "account {user} was woken");
+    }
+    // Within the minimum gap nobody is chosen again, so a burst of messages
+    // does not repeat the access checks.
+    assert!(recipients(owner).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_channel_banned_group_member_gets_no_channel_message_push() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let sender_id = state
+        .wdb
+        .create_user("sender", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let peer_id = state
+        .wdb
+        .create_user("peer", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let banned_id = state
+        .wdb
+        .create_user("banned", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = state
+        .wdb
+        .create_channel("Group", ChannelKind::GroupDm, sender_id, false)
+        .await
+        .unwrap();
+    for user in [sender_id, peer_id, banned_id] {
+        state
+            .wdb
+            .add_channel_member(&group, user, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+
+    for user in [sender_id, peer_id, banned_id] {
+        wants_channel_push(&state, user, &group).await;
+    }
+
+    let before = wabi_server::socketio::push_recipients(&state, &group, sender_id as i64).await;
+    assert!(before.contains(&(banned_id as i64)), "{before:?}");
+    assert!(before.contains(&(peer_id as i64)), "{before:?}");
+    assert!(!before.contains(&(sender_id as i64)), "{before:?}");
+
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&group, banned_id as i64, "safety ban", None)
+        .await
+        .unwrap();
+
+    // The banned member keeps its row but is no longer woken by new messages.
+    assert!(state
+        .wdb
+        .list_channel_members(&group)
+        .await
+        .unwrap()
+        .iter()
+        .any(|member| member.user_id == banned_id));
+    let after = wabi_server::socketio::push_recipients(&state, &group, sender_id as i64).await;
+    assert_eq!(after, vec![peer_id as i64]);
 }
 
 #[tokio::test]
@@ -1081,4 +1826,149 @@ async fn friend_requests_reach_both_signed_in_sockets_and_remain_visible_to_each
     let bob_list = friend_api(&app, Method::GET, "/friends", &bob_token, json!(null)).await;
     assert_eq!(alice_list["friends"][0]["user_id"], bob);
     assert_eq!(bob_list["friends"][0]["user_id"], alice);
+}
+
+#[tokio::test]
+async fn a_channel_muted_member_cannot_create_threads_or_react() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    sender.join_channel(&channel).await;
+    recipient.join_channel(&channel).await;
+    sender
+        .emit("message", json!({"channelId":channel,"clientMessageId":"s","text":"hello"}))
+        .await;
+    let message = sender.event("message-accepted").await["messageId"].as_str().unwrap().to_string();
+    recipient.event("message").await;
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    recipient
+        .emit("create-thread", json!({"parentChannelId":channel,"name":"still talking"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["create-thread-error", "thread-created"]).await;
+    assert_eq!(outcome, "create-thread-error", "{error}");
+    assert!(error["error"].as_str().unwrap().contains("muted"), "{error}");
+
+    recipient
+        .emit("add-emoji-reaction", json!({"channelId":channel,"messageId":message,"emojiId":"1F44D"}))
+        .await;
+    let (outcome, error) = recipient.event_one_of(&["reaction-error", "emoji-reaction-added"]).await;
+    assert_eq!(outcome, "reaction-error", "{error}");
+    assert_eq!(error["code"], "muted", "{error}");
+    assert_eq!(error["messageId"], message.as_str());
+
+    // Nothing was written and nothing reached the room.
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    assert!(state.wdb.list_forum_threads(&channel).await.unwrap().is_empty());
+    sender.emit("get-role-definitions", json!(null)).await;
+    sender.event("role-definitions-updated").await;
+    assert!(
+        !sender.events.iter().any(|event| matches!(
+            event[0].as_str(),
+            Some("thread-created" | "emoji-reaction-added")
+        )),
+        "{:?}",
+        sender.events
+    );
+
+    // The unmuted member of the same channel still creates threads and reacts.
+    sender
+        .emit("create-thread", json!({"parentChannelId":channel,"name":"allowed"}))
+        .await;
+    let (outcome, created) = sender.event_one_of(&["create-thread-error", "thread-created"]).await;
+    assert_eq!(outcome, "thread-created", "{created}");
+    sender
+        .emit("add-emoji-reaction", json!({"channelId":channel,"messageId":message,"emojiId":"1F44D"}))
+        .await;
+    let (outcome, added) = sender.event_one_of(&["reaction-error", "emoji-reaction-added"]).await;
+    assert_eq!(outcome, "emoji-reaction-added", "{added}");
+    assert_eq!(added["userId"], sender_id);
+    assert_eq!(state.wdb.list_forum_threads(&channel).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_muted_member_cannot_post_forum_threads_over_rest() {
+    async fn call(app: &Router, method: Method, token: &str, uri: String, body: Value) -> (StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let muted = token(&state, recipient_id);
+    let unmuted = token(&state, sender_id);
+
+    // Before the mute the member starts a thread of their own.
+    let (status, own) = call(&app, Method::POST, &muted, format!("/forum/{channel}/threads"), json!({"body":"before"})).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let own_thread = own["post_id"].as_str().unwrap().to_string();
+
+    state
+        .wdb
+        .mute_user(&channel, sender_id, recipient_id, i64::MAX)
+        .await
+        .unwrap();
+    let watermark = state.wdb.engine().projection_state().applied_commit_seq();
+
+    let (status, error) = call(&app, Method::POST, &muted, format!("/forum/{channel}/threads"), json!({"body":"x"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert!(error.to_string().contains("muted"), "{error}");
+    let (status, error) = call(
+        &app,
+        Method::POST,
+        &muted,
+        format!("/forum/{channel}/threads/{own_thread}/posts"),
+        json!({"body":"reply"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    let (status, error) = call(
+        &app,
+        Method::PUT,
+        &muted,
+        format!("/forum/{channel}/threads/{own_thread}/posts/{own_thread}"),
+        json!({"body":"edited while muted"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), watermark);
+    let threads = state.wdb.list_forum_threads(&channel).await.unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].body, "before");
+
+    // An unmuted member's identical requests still succeed.
+    let (status, created) = call(&app, Method::POST, &unmuted, format!("/forum/{channel}/threads"), json!({"body":"x"})).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, reply) = call(
+        &app,
+        Method::POST,
+        &unmuted,
+        format!("/forum/{channel}/threads/{own_thread}/posts"),
+        json!({"body":"reply"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
 }

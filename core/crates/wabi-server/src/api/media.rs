@@ -21,7 +21,7 @@ use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 use crate::api::auth::handle_turn_credentials;
 use crate::api::media_node_catalog;
-use crate::auth_extractor::AuthUser;
+use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::jobs::JobStatus;
 use crate::media::{MediaRoom, MediaRoomError, MediaRoomStatus};
 use crate::nodes::{NodeCapability, NodeStatus};
@@ -77,6 +77,8 @@ pub struct LivekitTokenRequest {
     pub channel_id: String,
     #[serde(default)]
     pub socket_id: String,
+    /// Ignored: the token's name is always the caller's own account name.
+    /// Kept so that older clients that still send it deserialize.
     #[serde(default)]
     pub display_name: Option<String>,
 }
@@ -105,6 +107,12 @@ struct MediaAdmission {
 }
 
 async fn admit_media(state: &AppState, auth: &AuthUser) -> Result<MediaAdmission, MediaApiError> {
+    // Owner answer 8: helper machines and their addresses are not shown to
+    // bots. Every room reply carries the assigned helper and its endpoint,
+    // and a bot gets no relay password or LiveKit token to use them with.
+    if auth.is_bot {
+        return Err(MediaApiError::Forbidden);
+    }
     let membership = state.membership_gate.clone().read_owned().await;
     let credential = auth
         .admit_current(state)
@@ -259,6 +267,23 @@ async fn submit_media_operation(
         .await)
 }
 
+/// A DM or group call is private: to anyone outside the chat, the owner
+/// included, its room answers like an unknown id. Server rank is not consulted.
+async fn refuse_private_room_outsider(
+    state: &AppState,
+    user_id: i64,
+    channel_id: &str,
+) -> Result<(), MediaApiError> {
+    match crate::channel_access::private_chat_hidden_from(state, user_id, channel_id).await {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(MediaApiError::NotFound),
+        Err(error) => {
+            tracing::error!("media room read check failed: {error}");
+            Err(MediaApiError::RoomCheckUnavailable)
+        }
+    }
+}
+
 async fn get_room(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -270,6 +295,7 @@ async fn get_room(
         .get_room(&room_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
+    refuse_private_room_outsider(&state, auth.user_id, &room.channel_id).await?;
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
@@ -306,9 +332,50 @@ async fn assign_room(
             if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
                 return Err(MediaApiError::Forbidden);
             }
+            // Placing a Pending room is hosting work; repointing a room that
+            // is already Assigned or Active moves a live call, which may hold
+            // accounts of equal or higher rank: owner only, like close.
+            let allow_reassign = state.is_owner(auth.user_id).await;
+            let current = state
+                .media_registry
+                .get_room(&room_id)
+                .await
+                .ok_or(MediaApiError::NotFound)?;
+            // A DM or group call is private: to anyone outside the chat, the
+            // owner included, its room answers like an unknown id.
+            match crate::channel_access::private_chat_hidden_from(
+                &state,
+                auth.user_id,
+                &current.channel_id,
+            )
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) => return Err(MediaApiError::NotFound),
+                Err(error) => {
+                    tracing::error!("media room assign check failed: {error}");
+                    return Err(MediaApiError::RoomCheckUnavailable);
+                }
+            }
+            if !allow_reassign
+                && matches!(
+                    current.status,
+                    MediaRoomStatus::Assigned | MediaRoomStatus::Active
+                )
+            {
+                return Err(MediaRoomError::AlreadyPlaced.into());
+            }
+            let nodes = state.node_registry.list_nodes().await;
+            if !nodes.iter().any(|node| {
+                node.node_id == req.node_id
+                    && node.status != NodeStatus::Revoked
+                    && node.capabilities.contains(&NodeCapability::MediaRelay)
+            }) {
+                return Err(MediaRoomError::InvalidNode.into());
+            }
             let room = state
                 .media_registry
-                .assign_room(&room_id, &req.node_id, req.sfu_endpoint)
+                .place_room(&room_id, &req.node_id, req.sfu_endpoint, allow_reassign)
                 .await
                 .map_err(MediaApiError::from)?;
             submit_media_operation(&state, &room, "activate_room", serde_json::json!({})).await?;
@@ -353,8 +420,58 @@ async fn close_room(
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
-            if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
-                return Err(MediaApiError::Forbidden);
+            let existing = state
+                .media_registry
+                .get_room(&room_id)
+                .await
+                .ok_or(MediaApiError::NotFound)?;
+            fn unavailable(error: impl std::fmt::Display) -> MediaApiError {
+                tracing::error!("media room close check failed: {error}");
+                MediaApiError::RoomCheckUnavailable
+            }
+            let channel_id = existing.channel_id.as_str();
+            let channel = state.wdb.get_channel(channel_id).await.map_err(unavailable)?;
+            let private = match &channel {
+                Some(channel) => crate::channel_access::is_conversation(channel.channel_kind),
+                None => channel_id.starts_with("dm-") || channel_id.starts_with("group-"),
+            };
+            if private {
+                // A DM or group call is closed from inside the chat only:
+                // either person in a DM, the group's owner in a group.
+                // Server rank is never consulted here.
+                let Some(channel) = channel else {
+                    return Err(MediaApiError::NotFound);
+                };
+                if !crate::channel_access::is_member(&state, auth.user_id, channel_id)
+                    .await
+                    .map_err(unavailable)?
+                {
+                    return Err(MediaApiError::NotFound);
+                }
+                if auth.is_guest || auth.is_bot {
+                    return Err(MediaApiError::Forbidden);
+                }
+                if channel.channel_kind == ChannelKind::GroupDm {
+                    let members = state
+                        .wdb
+                        .list_channel_members(channel_id)
+                        .await
+                        .map_err(unavailable)?;
+                    if crate::channel_access::group_owner(&channel, &members)
+                        != Some(auth.user_id as u64)
+                    {
+                        return Err(MediaApiError::Forbidden);
+                    }
+                }
+            } else {
+                if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
+                    return Err(MediaApiError::Forbidden);
+                }
+                // A media room carries no participant list, so a close by server
+                // rank may reach accounts of equal or higher rank: owner only.
+                if !state.is_owner(auth.user_id).await {
+                    return Err(MediaApiError::Forbidden);
+                }
             }
             let room = state
                 .media_registry
@@ -374,7 +491,22 @@ async fn list_rooms(
     if auth.is_guest || auth.is_bot || !state.is_admin(auth.user_id).await {
         return Err(MediaApiError::Forbidden);
     }
-    Ok(Json(state.media_registry.list_rooms().await))
+    // A DM or group call is private: only its members see its room, whatever
+    // their server rank. An unreadable check refuses the whole list.
+    let mut visible = Vec::new();
+    for room in state.media_registry.list_rooms().await {
+        match crate::channel_access::private_chat_hidden_from(&state, auth.user_id, &room.channel_id)
+            .await
+        {
+            Ok(false) => visible.push(room),
+            Ok(true) => {}
+            Err(error) => {
+                tracing::error!("media room list check failed: {error}");
+                return Err(MediaApiError::RoomCheckUnavailable);
+            }
+        }
+    }
+    Ok(Json(visible))
 }
 
 async fn get_endpoint(
@@ -388,6 +520,7 @@ async fn get_endpoint(
         .get_room(&room_id)
         .await
         .ok_or(MediaApiError::NotFound)?;
+    refuse_private_room_outsider(&state, auth.user_id, &room.channel_id).await?;
     crate::channel_access::require_access(&state, auth.user_id, &room.channel_id)
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
@@ -484,7 +617,15 @@ async fn create_livekit_token(
         .is_user_deafened(&req.channel_id, auth.user_id as u64)
         .await
         .map_err(|_| MediaApiError::Internal)?;
-    let can_publish = !server_muted && !voice_admission.listening_only;
+    // A channel timeout stops speaking, including for a device admitted before it.
+    let timed_out = state
+        .get_blacklist()
+        .await
+        .ok_or(MediaApiError::Internal)?
+        .is_channel_timed_out(&req.channel_id, auth.user_id)
+        .await
+        .is_some();
+    let can_publish = !server_muted && !timed_out && !voice_admission.listening_only;
     let can_publish_microphone = can_publish;
     let can_subscribe = !server_deafened;
     let publish_sources = if !can_publish {
@@ -492,15 +633,9 @@ async fn create_livekit_token(
     } else {
         serde_json::json!(["microphone", "camera", "screen_share", "screen_share_audio"])
     };
-    let display_name = req
-        .display_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(auth.username.as_str())
-        .chars()
-        .take(128)
-        .collect::<String>();
+    // Other callers see this name on the participant's tiles, so it is always
+    // the caller's own account name; `req.display_name` is ignored.
+    let display_name = auth.username.chars().take(128).collect::<String>();
     let identity = livekit_device_identity(auth.user_id, &req.socket_id);
     let stable_user_id = format!("user-{}", auth.user_id);
 
@@ -572,7 +707,14 @@ async fn create_livekit_token(
                 if current_admission != voice_admission {
                     return Err(MediaApiError::Forbidden);
                 }
-                if (can_publish && muted) || (can_subscribe && deafened) {
+                let timed_out = state
+                    .get_blacklist()
+                    .await
+                    .ok_or(MediaApiError::Internal)?
+                    .is_channel_timed_out(&req.channel_id, auth.user_id)
+                    .await
+                    .is_some();
+                if (can_publish && (muted || timed_out)) || (can_subscribe && deafened) {
                     return Err(MediaApiError::Forbidden);
                 }
                 let object = result.as_object_mut().ok_or(MediaApiError::Internal)?;
@@ -746,7 +888,18 @@ struct ServerMediaRuntimeNotesPayload {
 
 async fn media_runtime_snapshot(
     State(state): State<Arc<AppState>>,
+    OptionalAuthUser(caller): OptionalAuthUser,
 ) -> Json<ServerMediaRuntimePayload> {
+    // The capability snapshot is public, but two fields name machines: the
+    // LiveKit URL names a helper machine (owner answer 8) and the call relay's
+    // host and port name the relay (owner answer 14). Only a signed-in,
+    // currently admitted caller who is not a bot gets either; everyone else
+    // still learns whether each is set up. Guests keep both, since they need
+    // them to join a voice channel (choice 8).
+    let may_see_helper = match caller.as_ref() {
+        Some(auth) if !auth.is_bot => auth.admit_current(&state).await.is_ok(),
+        _ => false,
+    };
     let config = &state.config;
     let turn_endpoint = config.turn_endpoint().ok().flatten();
     let turn_configured = turn_endpoint.is_some();
@@ -788,8 +941,12 @@ async fn media_runtime_snapshot(
                 configured: turn_configured,
                 server: turn_endpoint
                     .as_ref()
+                    .filter(|_| may_see_helper)
                     .map(|endpoint| endpoint.server.clone()),
-                port: turn_endpoint.as_ref().map(|endpoint| endpoint.port),
+                port: turn_endpoint
+                    .as_ref()
+                    .filter(|_| may_see_helper)
+                    .map(|endpoint| endpoint.port),
                 use_turns: turn_endpoint
                     .as_ref()
                     .is_some_and(|endpoint| endpoint.use_turns),
@@ -803,7 +960,7 @@ async fn media_runtime_snapshot(
             }),
             livekit: Some(ServerMediaRuntimeLivekitPayload {
                 configured: livekit_configured,
-                url: configured_url,
+                url: configured_url.filter(|_| may_see_helper),
             }),
             sfu: Some(ServerMediaRuntimeSfuPayload {
                 provider: livekit_ready.then_some("livekit"),
@@ -836,6 +993,7 @@ pub enum MediaApiError {
     NotFound,
     Forbidden,
     Unavailable,
+    RoomCheckUnavailable,
     Internal,
 }
 
@@ -861,6 +1019,10 @@ impl IntoResponse for MediaApiError {
             MediaApiError::Registry(MediaRoomError::InvalidNode) => {
                 (StatusCode::BAD_REQUEST, "invalid node for room")
             }
+            MediaApiError::Registry(MediaRoomError::AlreadyPlaced) => (
+                StatusCode::FORBIDDEN,
+                "only the owner can repoint a placed media room",
+            ),
             MediaApiError::Registry(MediaRoomError::Io(msg)) => {
                 tracing::error!("media room io error: {}", msg);
                 (StatusCode::INTERNAL_SERVER_ERROR, "registry io error")
@@ -869,6 +1031,10 @@ impl IntoResponse for MediaApiError {
             MediaApiError::Unavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "media node unavailable")
             }
+            MediaApiError::RoomCheckUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "media rooms could not be checked",
+            ),
             MediaApiError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "invalid media-node response",

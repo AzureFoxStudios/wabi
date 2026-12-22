@@ -40,7 +40,9 @@ export function upsertBreakoutRooms(
 			type: 'voice',
 			createdAt: 0,
 			isBreakout: true,
-			...(parentChannelId ? { parentChannelId } : {}),
+			// The server stores the voice channel as the breakout's parent; a root
+			// reorder echoes parentId, so mirror it as a channel-list load would.
+			...(parentChannelId ? { parentChannelId, parentId: parentChannelId } : {}),
 			...(typeof room.breakoutIndex === 'number' ? { breakoutIndex: room.breakoutIndex } : {})
 		};
 		next = next.some((c) => c.id === view.id)

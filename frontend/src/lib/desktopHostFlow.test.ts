@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, shouldOpenHosting, type HostCommand, type HostStatus } from './desktopHostFlow';
+import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, restoreHostedSnapshot, shouldOpenHosting, type HostCommand, type HostStatus } from './desktopHostFlow';
 
 const fresh: HostStatus = {
 	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
@@ -73,5 +73,27 @@ describe('joining requires an existing community without starting a server', () 
 			await expect(checkCommunityForJoin('https://community.example', async () => response)).rejects.toThrow();
 		}
 		await expect(checkCommunityForJoin('https://community.example', async () => { throw new TypeError('Failed to fetch'); })).rejects.toThrow('ask the host to start it');
+	});
+});
+
+describe('desktop snapshot restore', () => {
+	test('a restore forgets the window\'s sign-in for the old and new address (owner answer 42)', async () => {
+		const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+		const restored = { ...ready, setupRequired: false, localUrl: 'http://127.0.0.1:3002' };
+		const command: HostCommand = async <T>(name: string, args?: Record<string, unknown>) => { calls.push([name, args]); return restored as T; };
+		const cleared: string[] = [];
+		const result = await restoreHostedSnapshot(command, '20261211-1', 'http://127.0.0.1:3001', url => cleared.push(url));
+		expect(calls).toEqual([['host_restore', { id: '20261211-1', confirm: true }]]);
+		expect(result).toBe(restored);
+		expect(cleared.sort()).toEqual(['http://127.0.0.1:3001', 'http://127.0.0.1:3002']);
+	});
+	test('a restore that returns an error still forgets the sign-in; a refused call keeps it', async () => {
+		const cleared: string[] = [];
+		const failed = { ...ready, error: 'Startup failed' };
+		await restoreHostedSnapshot(async <T>() => failed as T, '1', ready.localUrl, url => cleared.push(url));
+		expect(cleared).toEqual([ready.localUrl]);
+		cleared.length = 0;
+		await expect(restoreHostedSnapshot(async () => { throw new Error('Invalid snapshot identifier'); }, 'x', ready.localUrl, url => cleared.push(url))).rejects.toThrow('Invalid snapshot');
+		expect(cleared).toEqual([]);
 	});
 });

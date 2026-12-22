@@ -137,7 +137,7 @@ async fn completed(app: &Router, id: &str) -> Value {
 async fn peer_controls_require_loopback_and_secret_and_default_off() {
     let root = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(root.path())).await.unwrap());
-    let app = wabi_server::app_router::build_app_router(state);
+    let app = wabi_server::app_router::build_operator_router(state);
     let body = json!({"captureJobId":"unknown","peerNodeId":2,"manifestSha256":"00".repeat(32)});
     for method in ["GET", "POST"] {
         for (peer, secret) in [

@@ -153,7 +153,27 @@ scoped to a voice channel (`scoped_call_p2p_consent`, contract test
 `community_voice_never_relays_p2p_call_signaling`). Direct calls and group DMs
 keep P2P where their chain allows it; neither has moderator-enforced
 mute/deafen/listen-only. Screen-share signalling (`webrtc-*`) in voice channels
-is still relayed for webviews without WebCodecs; see the open item below.
+is still relayed for webviews without WebCodecs; see the open item below. A
+server-muted member cannot start sending in a voice room (owner decision Q20,
+2026-12-10; on branch `claude/bold-pasteur-gfch5s`, not merged): the relay
+drops every source from her, LiveKit grants her no source, and
+`start-screen-share` (`screen-share-error`) and `webrtc-offer` are refused for
+her in a voice room (contract test
+`server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room`). She
+may still answer someone else's share and stop her own. The server forwards
+that `webrtc-answer` without reading it, and the sharer's offer is built with
+plain `addTrack`, so a modified client could attach its own tracks to the
+answer. They would reach only the sharer's device, where the stock client
+attaches no sink to a `screen-share-outbound` connection, so nobody hears or
+sees them. A review judged this not a problem; send-only transceivers on the
+sharer's side would stop it and are not built.
+
+`community_voice_never_relays_p2p_call_signaling` failed on that branch
+after Q20 (full run at `8787575`), because its server-muted sender used a
+`webrtc-offer` as the marker that earlier emits were handled. Since `5735d8c`
+(test only) her marker is a `webrtc-answer` to another member's share, which
+Q20 still allows, and the test also checks that her own share offer is not
+relayed; it passes again.
 
 The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;
@@ -294,8 +314,10 @@ contract.
 
 Open item: P2P screen share in a voice channel (webviews without WebCodecs) can
 carry screen audio directly between browsers, where relay deafen and
-listen-only publish rules do not apply. It needs an owner decision (refuse it,
-or send screen audio over the relay only) before it can be closed.
+listen-only publish rules do not apply. A server-muted sender's
+`start-screen-share` and `webrtc-offer` are refused in voice rooms (Q20);
+deafen, timeout and listen-only on that path remain open, and a share
+connected before the mute is not yet ended by it.
 
 ## Group media ownership and signaling scope (2026-09-08)
 

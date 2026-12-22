@@ -41,6 +41,48 @@ wabi-project-helper gateway \
   --listen 127.0.0.1 --port 4319
 ```
 
+`--callback` takes one exact https address and may be repeated, sixteen times at
+most. Under an http loopback `--public-url` (local tests) it also takes http
+loopback addresses.
+
+### Sign-in for command-line clients (off unless you add it)
+
+A command-line client such as Codex finishes its sign-in on its own computer, at
+`http://127.0.0.1:PORT/callback`, with a new port at every sign-in. No exact
+`--callback` can list that. To allow it, add:
+
+```sh
+  --loopback-callback http://127.0.0.1/callback
+```
+
+Type the value exactly as `http://127.0.0.1/PATH`, without a port. PATH is one or
+more parts of letters, digits, `_` or `-`, joined by single slashes. The whole
+value has at most 128 characters, and the option may be given four times at most.
+It admits `http://127.0.0.1:PORT/PATH` with any PORT from 1024 to 65535 and
+nothing else: not `localhost`, not `[::1]`, not https, no query, no other path.
+`--callback` may be left out when this option is given; the gateway then serves
+command-line clients only.
+
+A successful start prints one line for each entry:
+`Native loopback sign-in is on: any port at http://127.0.0.1/callback`.
+Two mistakes print their own line before the general "Cannot start" sentence:
+
+- a `--loopback-callback` value that does not have the exact form, or more than
+  four of them: `--loopback-callback must be typed exactly as http://127.0.0.1/PATH, ...`
+- an http loopback address given to `--callback` under an https `--public-url`:
+  `--callback takes https addresses when --public-url is https. ...`
+
+Every other refused start prints the general sentence only. Neither line repeats
+what you typed.
+
+These sign-ins have their own 32 places, apart from the 128 registrations for web
+connectors. Every sign-in takes its own place, also a repeated one by the same
+person. A place is held for 15 minutes, and after that only while that sign-in
+holds a live refresh token. A `--registered-clients` file cannot hold a loopback
+address. Read [the setup steps](../../docs/features/PROJECT_PLUGIN.md#connect-a-native-client-codex-to-the-hosted-gateway)
+before you add the option to a running gateway: a gateway program from before this
+option exits when it is given the option, and every restart ends all existing sign-ins.
+
 The control socket parent must already exist with mode 0700. A stale or occupied
 socket is refused; it is never unlinked to admit a second owner. After its own
 normal shutdown, the helper removes only its own socket inode.
@@ -75,6 +117,16 @@ wabi-project-helper mcp --connection /protected/connection.json
 codex mcp add wabi-project -- wabi-project-helper mcp --connection /protected/connection.json
 wabi-project-helper package https://YOUR-MCP-HOST/mcp /new/plugin-directory
 ```
+
+There are two ways to connect Codex, and they are different things:
+
+- **Local stdio connector** (the `mcp` lines above). Codex starts the helper on
+  its own computer. There is no sign-in; the bot connection file must be on that
+  computer.
+- **Hosted gateway** (`codex mcp add NAME --url https://YOUR-MCP-HOST/mcp`). The
+  bot connection file stays with the gateway. Each person signs in through the
+  browser with a one-use code from the operator, and the gateway must run with
+  `--loopback-callback http://127.0.0.1/callback`.
 
 Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total).
 MCP protocol versions, tool descriptions, schemas, annotations, errors, scoped
@@ -118,6 +170,11 @@ cargo +1.93 build --offline --locked
 python3 tests/contracts.py
 ```
 
+`tests/loopback-vectors.json` lists the option values and return addresses that
+must be accepted and refused. The Rust tests, `contracts.py` and the Node gateway
+tests (`node --test scripts/tests/wabi-project-plugin.test.mjs`, from the
+repository root) read the same file.
+
 Python is a test dependency only. The executable fixture tests use fake local
 Authority/provider HTTP services and protected temporary control sockets, without
 production credentials or paid model calls. They need permission to listen on
@@ -136,3 +193,11 @@ Do not stop or replace the deployed Node gateway as part of source integration.
 Live cutover needs separate authorization, a reviewed reverse-proxy/service
 change and fresh OAuth linking because gateway sessions do not survive restart.
 Preserve the existing protected connection files and public registration file.
+
+## Local Project registration
+
+Open Connect AI in the Project as the server owner. Pick Codex or Hermes, grant access and download the private JSON. With this version of the helper installed, copy the generated setup command into Bash on the machine running the assistant. It assumes the download is in $HOME/Downloads. Set the full file path if it is elsewhere.
+
+The sync command checks the SHA-256 of the selected download, reads Project cards and wiki with project_brief, saves the connection under ~/.wabi/connections and invokes the selected client's MCP add command. The hash verifies file selection, not publisher identity. A saved file remains if registration fails, so retry with the same download after correcting the client configuration. Remove the downloaded copy after success. Revoking server access does not delete local files or client settings.
+
+Other stdio clients can use the JSON configuration from the connection panel. Keep that connection file in a private, stable location. No service key belongs in a chat prompt. Client registration is separate from the local prototype inbox. It grants Project card and wiki tools only.

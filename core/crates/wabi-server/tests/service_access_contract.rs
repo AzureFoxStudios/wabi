@@ -16,15 +16,38 @@ use wabi_server::{
 };
 use wabidb::engine::wabi_store::WabiStore;
 
+/// These fixtures put guest accounts on the server. With no saved join
+/// setting guest access is closed (owner's answer 1), and a server whose guest
+/// access is closed signs its guests out (answer 2), so the fixture saves
+/// guest access open, as a server that has guests would.
+fn admit_guests(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+}
+
 async fn server(path: &Path) -> Arc<AppState> {
     configured_server(path, vec![]).await
 }
 
 async fn configured_server(path: &Path, admin_user_ids: Vec<i64>) -> Arc<AppState> {
+    listening_server(path, admin_user_ids, "127.0.0.1", 0).await
+}
+
+async fn listening_server(
+    path: &Path,
+    admin_user_ids: Vec<i64>,
+    host: &str,
+    port: u16,
+) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(
         AppState::new(ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
+            host: host.into(),
+            port,
             data_dir: path.to_string_lossy().into_owned(),
             uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
             jwt_secret: "admin-role-contract-only".into(),
@@ -289,6 +312,127 @@ async fn ws_connect(
     tokio_tungstenite::connect_async(req)
         .await
         .map(|(socket, _)| socket)
+}
+#[tokio::test]
+async fn registry_refuses_the_operator_port() {
+    // Owner's answer 44: the operator door is its own loopback listener. A
+    // tunnel into it arrives as a loopback peer with no forwarding header, the
+    // console caller operator_auth admits, so the registry fails closed.
+    let dir = tempfile::tempdir().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", 39001).await;
+    let operator_port: u16 = 39091;
+    state.operator_port.set(operator_port).unwrap();
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    let admin = token(&state, owner);
+    let ordinary = token(&state, member);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut data = catalog(&app, &admin).await;
+    custom(&mut data, member);
+    assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
+    let (status, body) =
+        request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "another loopback port stays usable: {body}");
+    for target in [
+        format!("127.0.0.1:{operator_port}"),
+        format!("[::1]:{operator_port}"),
+        format!("[::ffff:127.0.0.1]:{operator_port}"),
+    ] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) =
+            request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} is the operator door: {body}"
+        );
+    }
+}
+#[tokio::test]
+async fn registry_refuses_the_authoritys_own_listener() {
+    // A tunnel into the Authority's own listener would arrive as a loopback
+    // peer with no forwarding header, which the operator guard reads as a
+    // console caller. Such an entry must make the registry unavailable.
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", address.port()).await;
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    let http = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let admin = token(&state, owner);
+    let ordinary = token(&state, member);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut data = catalog(&app, &admin).await;
+    custom(&mut data, member);
+    assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
+    let (status, _) =
+        request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    for target in [
+        address.to_string(),
+        format!("127.0.0.2:{}", address.port()),
+        format!("[::1]:{}", address.port()),
+        format!("[::ffff:127.0.0.1]:{}", address.port()),
+    ] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) =
+            request(&app, Method::GET, "/services", Some(&ordinary), Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} is the Authority's own listener: {body}"
+        );
+        let error = ws_connect(address, "printer", &ordinary).await.unwrap_err();
+        assert!(
+            matches!(error, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == StatusCode::SERVICE_UNAVAILABLE),
+            "{target}: {error:?}"
+        );
+    }
+    http.abort();
+    // A wildcard bind listens on every local address, and an exact bind on
+    // its own address, so the same port there is the Authority too.
+    for (host, target) in [
+        ("0.0.0.0", "192.0.2.10:39001"),
+        ("::", "192.0.2.10:39001"),
+        ("192.0.2.10", "192.0.2.10:39001"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = listening_server(dir.path(), vec![], host, 39001).await;
+        let (_, member, _) = seed(&state).await;
+        let app = router(&state);
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) = request(
+            &app,
+            Method::GET,
+            "/services",
+            Some(&token(&state, member)),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{target} under host {host}: {body}"
+        );
+    }
+    // Another port on loopback, or the same port on another host, stays usable.
+    let dir = tempfile::tempdir().unwrap();
+    let state = listening_server(dir.path(), vec![], "127.0.0.1", 39001).await;
+    let (_, member, _) = seed(&state).await;
+    let app = router(&state);
+    for target in ["127.0.0.1:39002", "192.0.2.10:39001"] {
+        register(dir.path(), target.parse().unwrap(), true);
+        let (status, body) = request(
+            &app,
+            Method::GET,
+            "/services",
+            Some(&token(&state, member)),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{target}: {body}");
+    }
 }
 #[tokio::test]
 async fn real_tcp_gateway_denies_ungranted_and_stops_after_revocation() {
@@ -564,4 +708,254 @@ async fn open_gateway_rechecks_account_revocation_and_exposure() {
     );
     assert!(ws_connect(address, "printer", &ordinary).await.is_err());
     http.abort();
+}
+
+#[tokio::test]
+async fn service_roles_of_the_owner_and_peer_admins_need_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut admins = vec![];
+    for name in ["admin-a", "admin-b"] {
+        let uid = state
+            .wdb
+            .create_user(name, None, "registered-test-hash")
+            .await
+            .unwrap();
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner})).await.unwrap();
+        assert!(state.is_admin(uid as i64).await);
+        admins.push(uid);
+    }
+    let (a, b) = (admins[0], admins[1]);
+    let owner_token = token(&state, owner);
+    let a_token = token(&state, a);
+    let reaches = |data: &Value, id: &str| {
+        data["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == id)
+    };
+    // The owner grants itself the printer and puts both admins in a role.
+    let mut data = catalog(&app, &owner_token).await;
+    data["access"]["roles"][0]["services"] = json!(["printer"]);
+    let role = custom(&mut data, b);
+    data["access"]["roles"][6]["members"] = json!([b, a]);
+    let (status, data) = save(&app, &owner_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["access"]["roles"][6]["id"], role);
+
+    // A refused save writes nothing: same revision, same reach.
+    let refused = |data: Value, why: &'static str| {
+        let app = app.clone();
+        let a_token = a_token.clone();
+        async move {
+            let (status, body) = save(&app, &a_token, &data).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{why}: {body}");
+            let after = catalog(&app, &a_token).await;
+            assert_eq!(
+                after["access"]["revision"], data["access"]["revision"],
+                "{why}: a refused save must not write"
+            );
+        }
+    };
+    let mut cut = data.clone();
+    cut["access"]["roles"][0]["services"] = json!([]);
+    refused(cut, "a non-owner admin cuts the owner off a service").await;
+    let (_, visible) = request(
+        &app,
+        Method::GET,
+        "/services",
+        Some(&owner_token),
+        Value::Null,
+    )
+    .await;
+    assert!(reaches(&visible, "printer"), "{visible}");
+    let mut peer = data.clone();
+    peer["access"]["roles"][1]["services"] = json!(["minecraft"]);
+    refused(peer, "a non-owner admin changes what admins reach").await;
+    let mut removed = data.clone();
+    removed["access"]["roles"][6]["members"] = json!([a]);
+    refused(removed, "a non-owner admin removes a peer admin").await;
+    let mut dropped = data.clone();
+    dropped["access"]["roles"].as_array_mut().unwrap().pop();
+    refused(
+        dropped,
+        "a non-owner admin deletes a role a peer admin holds",
+    )
+    .await;
+    let mut created = data.clone();
+    created["access"]["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Peers","members":[b],"services":["minecraft"]}));
+    refused(
+        created,
+        "a non-owner admin creates a role holding a peer admin",
+    )
+    .await;
+    let mut emptied = data.clone();
+    emptied["access"]["roles"][6]["services"] = json!([]);
+    refused(
+        emptied,
+        "a non-owner admin empties the services of a role a peer admin holds",
+    )
+    .await;
+    let mut swapped = data.clone();
+    swapped["access"]["roles"][6]["services"] = json!(["minecraft"]);
+    refused(
+        swapped,
+        "a non-owner admin changes what a peer admin's role reaches",
+    )
+    .await;
+    let (_, visible) = request(
+        &app,
+        Method::GET,
+        "/services",
+        Some(&token(&state, b)),
+        Value::Null,
+    )
+    .await;
+    assert!(reaches(&visible, "printer"), "{visible}");
+
+    // The owner may remove the peer admin.
+    let mut data = data;
+    data["access"]["roles"][6]["members"] = json!([a]);
+    let (status, data) = save(&app, &owner_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let mut added = data.clone();
+    added["access"]["roles"][6]["members"] = json!([a, b]);
+    refused(added, "a non-owner admin adds a peer admin").await;
+
+    // A lower rank, itself, and lower built-in roles stay in the admin's reach.
+    let mut data = data;
+    data["access"]["roles"][6]["members"] = json!([a, member]);
+    let (status, data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let mut widened = data.clone();
+    widened["access"]["roles"][6]["services"] = json!(["printer", "minecraft"]);
+    refused(
+        widened,
+        "a non-owner admin adds a service admins lack to a role it holds",
+    )
+    .await;
+    let mut data = data;
+    data["access"]["roles"][6]["members"] = json!([member]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][6]["services"] = json!(["printer", "minecraft"]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][6]["services"] = json!(["printer"]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][5]["services"] = json!(["minecraft"]);
+    let (status, data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let (_, visible) = request(
+        &app,
+        Method::GET,
+        "/services",
+        Some(&token(&state, member)),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        reaches(&visible, "printer") && reaches(&visible, "minecraft"),
+        "{visible}"
+    );
+    // The owner changes its own and the admins' built-in roles.
+    let mut data = data;
+    data["access"]["roles"][0]["services"] = json!([]);
+    data["access"]["roles"][1]["services"] = json!(["minecraft"]);
+    let (status, _) = save(&app, &owner_token, &data).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_non_owner_admin_cannot_widen_its_own_or_a_peers_service_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _member, _) = seed(&state).await;
+    let app = router(&state);
+    register(dir.path(), "127.0.0.1:9100".parse().unwrap(), true);
+    let mut ids = vec![];
+    for name in ["admin-a", "admin-b"] {
+        let uid = state
+            .wdb
+            .create_user(name, None, "registered-test-hash")
+            .await
+            .unwrap();
+        state.wdb.ingest_event("rbac", "assign_role", &json!({"userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner})).await.unwrap();
+        ids.push(uid);
+    }
+    let (a, b) = (ids[0], ids[1]);
+    let (owner_token, a_token) = (token(&state, owner), token(&state, a));
+    let reaches = |token: String, id: &'static str| {
+        let app = app.clone();
+        async move {
+            let (_, visible) = request(&app, Method::GET, "/services", Some(&token), Value::Null).await;
+            visible["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == id)
+        }
+    };
+    // The owner withholds the printer from admins, gives peer admin B a
+    // Minecraft role and gives A alone a Minecraft role.
+    let mut data = catalog(&app, &owner_token).await;
+    data["access"]["roles"][1]["services"] = json!([]);
+    custom(&mut data, b);
+    data["access"]["roles"][6]["services"] = json!(["minecraft"]);
+    data["access"]["roles"].as_array_mut().unwrap().push(
+        json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Solo","members":[a],"services":["minecraft"]}),
+    );
+    let (status, data) = save(&app, &owner_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let refused = |data: Value, why: &'static str| {
+        let app = app.clone();
+        let a_token = a_token.clone();
+        async move {
+            let (status, body) = save(&app, &a_token, &data).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{why}: {body}");
+            let after = catalog(&app, &a_token).await;
+            assert_eq!(
+                after["access"]["revision"], data["access"]["revision"],
+                "{why}: a refused save must not write"
+            );
+        }
+    };
+    // Case 1: A creates a role holding only itself with the withheld service.
+    let mut mine = data.clone();
+    mine["access"]["roles"].as_array_mut().unwrap().push(
+        json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Mine","members":[a],"services":["printer"]}),
+    );
+    refused(mine, "a non-owner admin grants itself a service withheld from admins").await;
+    // Nor joins a role that reaches it.
+    let mut joined = data.clone();
+    joined["access"]["roles"][6]["members"] = json!([b, a]);
+    refused(joined, "a non-owner admin joins a peer's role").await;
+    // Nor adds it to a role it already holds.
+    let mut widened = data.clone();
+    widened["access"]["roles"][7]["services"] = json!(["minecraft", "printer"]);
+    refused(widened, "a non-owner admin widens a role it holds").await;
+    assert!(!reaches(a_token.clone(), "printer").await);
+    // Case 2: A changes the services of a role peer admin B holds.
+    let mut peer = data.clone();
+    peer["access"]["roles"][6]["services"] = json!(["printer"]);
+    refused(peer, "a non-owner admin changes what a peer admin reaches").await;
+    assert!(reaches(token(&state, b), "minecraft").await);
+    assert!(!reaches(token(&state, b), "printer").await);
+    // A may still narrow its own role and leave it.
+    let mut data = data;
+    data["access"]["roles"][7]["services"] = json!([]);
+    let (status, mut data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    data["access"]["roles"][7]["members"] = json!([]);
+    let (status, data) = save(&app, &a_token, &data).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert!(!reaches(a_token.clone(), "minecraft").await);
 }

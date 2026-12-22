@@ -102,3 +102,35 @@ test('a dialog opened before a same-account session boundary cannot issue a rese
 	expect(await f.controller.submit('fixture-pass', 'fixture-pass')).toBe(false);
 	expect(f.calls).toHaveLength(0);
 });
+
+test('a refused own password is reported as such, not as a connection failure', async () => {
+	const f = fixture();
+	const result = f.controller.submit('fixture-pass', 'fixture-pass');
+	f.reject(Object.assign(new Error('invalid password'), { status: 401, stage: 'stepup' }));
+	expect(await result).toBe(false);
+	const last = f.states.at(-1)!;
+	expect(last.complete).toBe(false);
+	expect(last.error).toContain('own password');
+	expect(last.error).not.toContain('connection');
+});
+
+test('a 403 refusal says the reset is not allowed and does not echo server text', async () => {
+	const f = fixture();
+	const result = f.controller.submit('fixture-pass', 'fixture-pass');
+	f.reject(Object.assign(new Error("Only the server owner can reset another administrator's password"), { status: 403 }));
+	expect(await result).toBe(false);
+	const last = f.states.at(-1)!;
+	expect(last.error).toContain('not allowed');
+	expect(last.error).not.toContain('connection');
+	expect(last.error).not.toContain('Only the server owner');
+});
+
+test('an error without a status, or a 401 outside step-up, still shows the generic connection message', async () => {
+	for (const failure of [new Error('network down'), Object.assign(new Error('expired'), { status: 401 })]) {
+		const f = fixture();
+		const result = f.controller.submit('fixture-pass', 'fixture-pass');
+		f.reject(failure);
+		expect(await result).toBe(false);
+		expect(f.states.at(-1)?.error).toContain('could not be confirmed');
+	}
+});

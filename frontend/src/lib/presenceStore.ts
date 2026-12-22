@@ -121,7 +121,8 @@ function toNumericUserId(userId: string | number): number | null {
 	return match ? Number(match[1]) : null;
 }
 
-export async function assignRole(userId: string | number, roleId: string): Promise<void> {
+/** `stepupToken`: the owner's password step-up, needed only to make an administrator (question 11). */
+export async function assignRole(userId: string | number, roleId: string, stepupToken?: string): Promise<void> {
 	const sock = getSocket();
 	if (!sock?.connected) throw new Error('Reconnect before changing roles.');
 	const targetUserId = toNumericUserId(userId);
@@ -129,7 +130,8 @@ export async function assignRole(userId: string | number, roleId: string): Promi
 	const realm = groupMembership.realm();
 	await requestServerRoleChange(sock, targetUserId, roleId, {
 		isCurrent: () => !!realm && groupMembership.realm() === realm && getSocket() === sock,
-		onInvalidated: (cancel) => socketState.subscribe((current) => { if (current !== sock) cancel(); })
+		onInvalidated: (cancel) => socketState.subscribe((current) => { if (current !== sock) cancel(); }),
+		stepupToken
 	});
 }
 

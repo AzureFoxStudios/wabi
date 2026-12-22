@@ -4,6 +4,7 @@
     import { activeServerUrl } from '$lib/serverUrl';
     import { currentUser, connected } from '$lib/socket';
     import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
+    import { serviceRoleServicesLocked } from '$lib/adminRankAffordances';
     import { serviceAccessRequest, type ServiceRole, type ServiceAccessSnapshot } from '$lib/api/serviceAccess';
     let snapshot = $state<ServiceAccessSnapshot | null>(null);
     let busy = $state(false), error = $state(''), notice = $state(''), newName = $state('');
@@ -72,6 +73,7 @@
         <ul class="roles">
             {#each snapshot.access.roles as role (role.id)}
                 {@const builtin = role.id.startsWith('builtin:')}
+                {@const servicesLocked = serviceRoleServicesLocked(role.id, $currentUser?.highestRole)}
                 <li>
                     <div class="row">
                         {#if renameId === role.id}
@@ -85,10 +87,10 @@
                             <summary aria-label={$_('srp.services_for', { values: { name: role.name } })}>{$_('srp.services')} <span>{role.services.length}</span></summary>
                             <div class="choices">
                                 {#each snapshot.services as service (service.id)}
-                                    <label><input type="checkbox" checked={role.services.includes(service.id)} disabled={busy} onchange={(e) => pick(role, 'services', service.id, e.currentTarget)} /><span>{service.name}<small>{service.exposed ? service.kind : $_('srp.not_exposed')}</small></span></label>
+                                    <label><input type="checkbox" checked={role.services.includes(service.id)} disabled={busy || servicesLocked} onchange={(e) => pick(role, 'services', service.id, e.currentTarget)} /><span>{service.name}<small>{service.exposed ? service.kind : $_('srp.not_exposed')}</small></span></label>
                                 {/each}
                                 {#each role.services.filter(id => !snapshot!.services.some(s => s.id === id)) as id}
-                                    <label><input type="checkbox" checked disabled={busy} onchange={(e) => pick(role, 'services', id, e.currentTarget)} /><span>{id}<small>{$_('srp.no_longer')}</small></span></label>
+                                    <label><input type="checkbox" checked disabled={busy || servicesLocked} onchange={(e) => pick(role, 'services', id, e.currentTarget)} /><span>{id}<small>{$_('srp.no_longer')}</small></span></label>
                                 {/each}
                                 {#if !snapshot.services.length && !role.services.length}<p>{$_('srp.no_registered')}</p>{/if}
                             </div>

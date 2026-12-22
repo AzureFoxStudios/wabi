@@ -56,14 +56,20 @@ pub async fn refresh_participant_permissions(
 
     let server_muted = state.wdb.is_user_muted(channel_id, user_id as u64).await;
     let server_deafened = state.wdb.is_user_deafened(channel_id, user_id as u64).await;
+    // A channel timeout stops speaking in voice for as long as it lasts.
+    let timed_out = match state.get_blacklist().await {
+        Some(blacklist) => Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some()),
+        None => None,
+    };
 
     // A corrupt read must not reuse a formerly permissive cached grant.
     // Queue a deny-all update for the current account identity, then report
     // the failure so moderation cannot falsely confirm successful enforcement.
-    let unavailable = server_muted.is_err() || server_deafened.is_err();
+    let unavailable = server_muted.is_err() || server_deafened.is_err() || timed_out.is_none();
     let server_muted = server_muted.unwrap_or(true);
     let server_deafened = server_deafened.unwrap_or(true);
-    let can_publish = !unavailable && !server_muted;
+    let timed_out = timed_out.unwrap_or(true);
+    let can_publish = !unavailable && !server_muted && !timed_out;
     let sources = if can_publish {
         serde_json::json!(["microphone", "camera", "screen_share", "screen_share_audio"])
     } else {

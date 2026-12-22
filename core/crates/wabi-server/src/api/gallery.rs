@@ -9,26 +9,36 @@ use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
-async fn require_author_or_moderator(
+pub(crate) async fn require_author_or_moderator(
     state: &AppState,
     auth: &AuthUser,
     channel_id: &str,
     author_user_id: u64,
+    peer: Option<crate::state::PeerAction>,
 ) -> Result<(), AppError> {
     if author_user_id == auth.user_id as u64 {
         return Ok(());
+    }
+    let refused = || {
+        AppError::Forbidden("Only the author or a moderator of higher rank can change this content".into())
+    };
+    // A bot holds no staff rank (answer 14), so only authorship admits it.
+    if auth.is_bot {
+        return Err(refused());
     }
     let channel = crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
     if !auth.is_guest
         && auth.user_id > 0
         && !crate::channel_access::is_conversation(channel.channel_kind)
         && (state.is_admin(auth.user_id).await || state.has_role(auth.user_id, "Moderator").await)
+        && match peer {
+            Some(action) => state.outranks_or_peer(action, auth.user_id, author_user_id as i64).await,
+            None => state.outranks(auth.user_id, author_user_id as i64).await,
+        }
     {
         return Ok(());
     }
-    Err(AppError::Forbidden(
-        "Only the author or a moderator can change this content".into(),
-    ))
+    Err(refused())
 }
 
 pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
@@ -155,7 +165,7 @@ async fn edit_work(
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id)
+            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
             state
                 .wdb
@@ -195,8 +205,14 @@ async fn delete_work(
                 .await?
                 .filter(|work| !work.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id)
-                .await?;
+            require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                existing.author_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?;
             state
                 .wdb
                 .delete_gallery_work(&channel_id, &work_id, auth.user_id as u64)
@@ -281,8 +297,14 @@ async fn delete_feedback(
                 .into_iter()
                 .find(|item| item.feedback_id == feedback_id && !item.is_deleted)
                 .ok_or_else(|| AppError::NotFound("gallery feedback not found".into()))?;
-            require_author_or_moderator(&state, &auth, &channel_id, feedback.author_user_id)
-                .await?;
+            require_author_or_moderator(
+                &state,
+                &auth,
+                &channel_id,
+                feedback.author_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?;
             state
                 .wdb
                 .delete_gallery_feedback(&channel_id, &work_id, &feedback_id, auth.user_id as u64)

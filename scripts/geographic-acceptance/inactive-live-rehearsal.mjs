@@ -114,16 +114,24 @@ try {
   assert.ok(recipient);
   for (const root of [data, uploads, checkpointDirectory]) { await mkdir(root, { recursive: true }); await chmod(root, 0o700); }
   stage = 'source-start';
-  const listener = net.createServer();
-  await new Promise((done, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', done); });
-  const port = listener.address().port;
-  await new Promise(done => listener.close(done));
+  const freePort = async () => {
+    const listener = net.createServer();
+    await new Promise((done, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', done); });
+    const free = listener.address().port;
+    await new Promise(done => listener.close(done));
+    return free;
+  };
+  const port = await freePort();
+  let operatorPort = await freePort();
+  while (operatorPort === port) operatorPort = await freePort();
   const origin = `http://127.0.0.1:${port}`;
+  // The operator routes are served on their own loopback-only door.
+  const operatorOrigin = `http://127.0.0.1:${operatorPort}`;
   child = spawn(server, ['--host', '127.0.0.1', '--port', String(port), '--data-dir', data], {
     cwd: scratch, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env,
       WABI_UPLOADS_DIR: uploads, WABI_BLACKLIST_FILE: join(data, 'blacklist.txt'),
       WABI_LOG_DIR: join(scratch, 'logs'), WABI_LORE_ENABLED: 'false', WABI_MESH_ENABLED: 'false',
-      WABI_OPERATOR_SECRET: operatorSecret, WABI_CHECKPOINT_DIR: checkpointDirectory,
+      WABI_OPERATOR_SECRET: operatorSecret, WABI_OPERATOR_PORT: String(operatorPort), WABI_CHECKPOINT_DIR: checkpointDirectory,
       WABI_CHECKPOINT_RECIPIENT: recipient, WABI_CHECKPOINT_MAX_BYTES: String(32 * 1024 * 1024),
       WABI_CHECKPOINT_STORAGE_BYTES: String(128 * 1024 * 1024), WABI_CHECKPOINT_MIN_FREE_BYTES: String(64 * 1024 * 1024),
     } });
@@ -162,11 +170,11 @@ try {
   await request(origin, '/api/upload/resumable/complete', { method: 'POST', token: owner.accessToken,
     body: { uploadId: upload.uploadId, uploadToken: upload.uploadToken } });
   stage = 'live-operator-capture';
-  const job = await request(origin, '/api/operator/checkpoints/', { method: 'POST', operator: true, body: {}, status: 202 });
+  const job = await request(operatorOrigin, '/api/operator/checkpoints/', { method: 'POST', operator: true, body: {}, status: 202 });
   assert.match(job.id, /^[a-zA-Z0-9_-]+$/);
   let completed;
   for (let i = 0; i < 300; i++) {
-    const status = await request(origin, '/api/operator/checkpoints/', { operator: true });
+    const status = await request(operatorOrigin, '/api/operator/checkpoints/', { operator: true });
     const current = status.jobs.find(value => value.id === job.id);
     assert.notEqual(current?.phase, 'failed', 'checkpoint job failed');
     if (current?.phase === 'ready') { completed = current; break; }

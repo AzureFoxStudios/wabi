@@ -1,5 +1,6 @@
 declare const __WABI_WORKSPACE_PACKAGED__: { sheets: boolean; present: boolean };
 import { getAuthToken } from '$lib/authSession';
+import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { parseApiJson } from './api/utils';
 import { getServerUrl } from '$lib/serverUrl';
 import { isEndpointUnsupported, markEndpointUnsupported } from './optionalEndpoints';
@@ -135,11 +136,15 @@ export function capabilityToPluginRecord(cap: AddonCapabilityRecord): PluginApiR
  * Name kept as fetchPluginInventory for call-site stability (RightPanel, etc.).
  */
 export async function fetchPluginInventory(): Promise<PluginApiRecord[] | null> {
-	const token = getAuthToken();
-	const addonsUrl = `${getServerUrl()}/api/addons`;
+	const base = getServerUrl();
+	const addonsUrl = `${base}/api/addons`;
 	if (isEndpointUnsupported(addonsUrl)) return null;
 
 	try {
+		// Owner answer 39: the list needs an account credential. Renew a stale
+		// access token first, then read it.
+		await ensureFreshAccessToken(base);
+		const token = getAuthToken(base);
 		const response = await fetch(addonsUrl, {
 			headers: token ? { Authorization: `Bearer ${token}` } : undefined
 		});

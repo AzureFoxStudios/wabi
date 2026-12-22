@@ -95,6 +95,8 @@ curl -s -X POST https://wabi.chat/api/auth/guest -H 'Content-Type: application/j
 ```
 If that returns 200, the server auth works; the bounce is purely client stale state.
 
+On a server built from branch `claude/bold-pasteur-gfch5s` (not merged or deployed), guests are off unless the owner or an admin switched them on in Settings › Admin › Who can join, so this probe answers `403` "Guest access is disabled on this server" on a healthy server. A 403 with that text proves the auth route answers; it is not a broken server. Each attempt counts toward the 5-per-hour guest limit per address.
+
 **Unblock:** clear site data for wabi.chat (DevTools → Application → Storage → Clear site data; or `localStorage.clear()` in console). A hard refresh alone does NOT clear localStorage. After clearing, log in fresh.
 
 **Resilience fix (optional):** make the `session_expired` handler also strip the bad token keys from `localStorage` before bouncing, so it self-heals instead of looping (encodes in `+page.svelte` authStore subscriber).

@@ -1,10 +1,20 @@
 """Native executable contracts; fixtures never contact live Wabi or paid providers."""
-import base64, hashlib, http.client, http.server, json, os, pathlib, re, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
+import base64, hashlib, http.client, http.server, itertools, json, os, pathlib, pty, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=pathlib.Path(os.environ.get('WABI_HELPER_TEST_BINARY',ROOT/'target/debug/wabi-project-helper'))
 BOT='disposable-bot-secret'; KEY='disposable-provider-secret'
 def encoded(v): return json.dumps(v).encode()
 def now(): return time.time_ns()//1000
+PORTS=itertools.cycle(range(20000+os.getpid()%120*100,20100+os.getpid()%120*100))
+def spare_ports(count):
+ # Below the range from which the system hands out ports by itself, and a block of its own for each test run,
+ # so nobody else is likely to take a port before the gateway does.
+ held=[]
+ while len(held)<count:
+  s=socket.socket()
+  try:s.bind(('127.0.0.1',next(PORTS)));held.append(s)
+  except OSError:s.close()
+ ports=[s.getsockname()[1] for s in held];[s.close() for s in held];return ports
 class Mock:
  def __init__(self,fn):
   self.calls=[]; self.fn=fn
@@ -74,12 +84,15 @@ class ConnectorTests(unittest.TestCase):
  def test_11_camelcase_wiki(self):
   page={'pageId':'page_one','title':'old','body':'keep','parentPageId':'parent','slug':'s','orderIndex':2,'updatedAtMicros':123};m,mock=self.fixture(lambda *a:(200,page));self.assertEqual(m.call('read_wiki',{'pageId':'page_one'})['updatedAtMicros'],123);m.call('update_wiki',{'pageId':'page_one','expectedUpdatedAtMicros':123,'title':'new'});self.assertEqual(mock.calls[-1][2]['parentPageId'],'parent')
 class GatewayFixture:
- def __init__(self,fn=None,auth_path='',registered=None,listen='127.0.0.1'):
+ def __init__(self,fn=None,auth_path='',registered=None,listen='127.0.0.1',issuer=None,callbacks=None,loopback=()):
   self.mock=Mock(fn or (lambda *a:(200,{'tasks':[],'pages':[]})));self.temp=tempfile.TemporaryDirectory();self.dir=pathlib.Path(self.temp.name);self.dir.chmod(0o700)
   self.file=self.dir/'connection.json';self.file.write_text(json.dumps({'version':1,'serverUrl':self.mock.url,'channelId':'project_one','botToken':BOT}));self.file.chmod(0o600)
-  s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.issuer=f'http://127.0.0.1:{self.port}';self.resource=self.issuer+'/mcp';self.callback='http://127.0.0.1:8999/callback';self.auth_path=auth_path;self.connect_host=listen;self.sock=self.dir/'control.sock';self.verifier='v'*43
+  self.port,=spare_ports(1);self.issuer=issuer or f'http://127.0.0.1:{self.port}';self.resource=self.issuer+'/mcp';self.callbacks=['http://127.0.0.1:8999/callback'] if callbacks is None else list(callbacks);self.callback=self.callbacks[0] if self.callbacks else None;self.auth_path=auth_path;self.connect_host=listen;self.sock=self.dir/'control.sock';self.verifier='v'*43
   self.challenge=base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip('=')
-  args=[BIN,'gateway','--connection',self.file,'--public-url',self.issuer,'--name','Disposable Project','--callback',self.callback,'--port',str(self.port),'--control-socket',self.sock,'--listen',listen]
+  args=[BIN,'gateway','--connection',self.file,'--public-url',self.issuer,'--name','Disposable Project']
+  for value in self.callbacks:args+=['--callback',value]
+  args+=['--port',str(self.port),'--control-socket',self.sock,'--listen',listen]
+  for value in loopback:args+=['--loopback-callback',value]
   if auth_path:args+=['--auth-path',auth_path]
   if registered:
    f=self.dir/'clients.json';f.write_text(json.dumps(registered(self.issuer,self.callback)));f.chmod(0o600);args+=['--registered-clients',f]
@@ -110,6 +123,8 @@ class GatewayFixture:
   c=self.register();approved=self.approve(self.start(c));assert approved[0]==303,approved;query=urllib.parse.parse_qs(urllib.parse.urlsplit(approved[1]['location']).query);assert query['iss']==[self.issuer];r=self.exchange(c,query['code'][0]);assert r[0]==200,r;return c,json.loads(r[2])
  def rpc(self,token,method='tools/list',params=None,headers=None):
   h={'Authorization':'Bearer '+token,'Accept':'application/json, text/event-stream'};h.update(headers or {});return self.request('/mcp','POST',{'jsonrpc':'2.0','id':1,'method':method,'params':params or {}},headers=h)
+ def stop(self):
+  self.p.terminate();self.p.wait(timeout=3);return self.p.stderr.read()
  def close(self):
   if self.p.poll() is None:self.p.terminate()
   try:self.p.wait(timeout=3)
@@ -249,4 +264,196 @@ class ExtraTests(unittest.TestCase):
   r=subprocess.run([BIN,'health','http://8.8.8.8/health'],capture_output=True,text=True);self.assertNotEqual(r.returncode,0)
  def test_40_cross_project_and_redirect_refusal(self):
   mock=Mock(lambda *a:(302,{}, {'Location':'http://127.0.0.1:9/stolen'}));self.addCleanup(mock.close);m=Mcp(mock.url);self.addCleanup(m.close);self.assertIn('failed (302)',m.call('read_card',{'taskId':'one'}));self.assertIn('Unsupported',m.call('project_brief',{'channelId':'other'}));self.assertEqual(len(mock.calls),1)
+# Native loopback sign-in (--loopback-callback). The fixed texts below are the gateway's own, character for character.
+VECTORS=json.loads((pathlib.Path(__file__).resolve().parent/'loopback-vectors.json').read_text())
+GENERIC='Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.\n'
+OPTION_HINT='--loopback-callback must be typed exactly as http://127.0.0.1/PATH, for example http://127.0.0.1/callback, at most 4 times. Give no port: any port from 1024 to 65535 is then accepted for that path. PATH is one or more parts of letters, digits, _ or -, joined by single slashes. No localhost, no https, no query, no fragment, no dot, no percent sign, no trailing slash; 128 characters at most.\n'
+CALLBACK_HINT='--callback takes https addresses when --public-url is https. For a command-line client that returns to its own computer, such as Codex, use --loopback-callback http://127.0.0.1/callback instead.\n'
+NOTICE='<p>After you connect, this browser returns to a program on this computer at <strong>%s</strong>. Continue only if you started this sign-in on this computer just now.</p>'
+POLICY="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'%s; frame-ancestors 'none'; base-uri 'none'"
+REFUSED={'error':'Only operator-approved callbacks and public PKCE clients are supported.'}
+FULL={'error':'Too many pending connections.'}
+def codex(uri):
+ # The registration body Codex 0.179.0 sends, field for field.
+ return {'client_name':'Codex','redirect_uris':[uri],'grant_types':['authorization_code','refresh_token'],'token_endpoint_auth_method':'none','response_types':['code'],'scope':'project:read project:write','application_type':'native'}
+def refused_start(extra,issuer='https://plugin.example',callbacks=('https://chatgpt.com/connector_platform_oauth_redirect',),connection=None,registered=None):
+ # A gateway command line that must not start. A spare port keeps a wrong acceptance off the default one.
+ with tempfile.TemporaryDirectory() as d:
+  p=pathlib.Path(d)/'connection.json';p.write_text(connection or json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600)
+  port,=spare_ports(1)
+  args=[BIN,'gateway','--connection',p,'--public-url',issuer,'--name','T','--port',str(port)]
+  for value in callbacks:args+=['--callback',value]
+  if registered:
+   f=pathlib.Path(d)/'clients.json';f.write_text(json.dumps(registered));f.chmod(0o600);args+=['--registered-clients',f]
+  r=subprocess.run(args+extra,capture_output=True,text=True,timeout=10);return r.returncode,r.stderr
+class LoopbackTests(unittest.TestCase):
+ WEB='https://chatgpt.com/connector_platform_oauth_redirect';PUBLIC='https://plugin.example';LOOP='http://127.0.0.1/callback';BACK='http://127.0.0.1:36085/callback'
+ def fixture(self,**kw):f=GatewayFixture(**kw);self.addCleanup(f.close);return f
+ def hosted(self,**kw):return self.fixture(issuer=self.PUBLIC,callbacks=[self.WEB],**kw)
+ def post(self,f,body):r=f.request('/register','POST',body);return r[0],json.loads(r[2])
+ def policy(self,response):return response[1]['content-security-policy']
+ def sign_in(self,f,back):
+  status,d=self.post(f,codex(back));self.assertEqual(status,201);c=d['client_id'];s=f.start(c,redirect_uri=back);self.assertEqual(s[0],200);a=f.approve(s);self.assertEqual(a[0],303)
+  q=urllib.parse.parse_qs(urllib.parse.urlsplit(a[1]['location']).query);t=f.exchange(c,q['code'][0],redirect_uri=back);self.assertEqual(t[0],200);return c,s,a,json.loads(t[2])
+ def refresh(self,f,client,tokens):return f.request('/token','POST',{'grant_type':'refresh_token','client_id':client,'resource':f.resource,'refresh_token':tokens['refresh_token']},True)[0]
+ # Pins: these pass on the gateway as it was before the option existed, and after.
+ def test_43_pin_native_registration_refused_without_option(self):
+  for f in [self.hosted(),self.fixture()]:
+   self.assertEqual(self.post(f,codex(self.BACK)),(400,REFUSED));self.assertEqual(f.start(f.register(),redirect_uri=self.BACK)[0],400)
+ def test_44_pin_startup_refusals_and_callback_limit(self):
+  for value in ['http://127.0.0.1:36085/callback','http://localhost:36085/callback','http://[::1]:36085/callback']:
+   code,err=refused_start(['--callback',value]);self.assertEqual(code,1,value);self.assertTrue(err.endswith(GENERIC),value)
+  for extra in [['--port','nope'],['--callback','http://evil.example/cb'],['--callback','https://user@example.org/cb'],['--callback','not a url'],['--unknown','x'],['--callback'],['--name','']]:
+   self.assertEqual(refused_start(extra),(1,GENERIC),extra)
+  self.assertEqual(refused_start([],callbacks=()),(1,GENERIC));self.assertEqual(refused_start([],connection='{"botToken":"'+BOT+'"'),(1,GENERIC))
+  self.assertEqual(refused_start(['--callback','http://evil.example/cb'],issuer='http://127.0.0.1:4999',callbacks=()),(1,GENERIC))
+  many=[f'https://web{n}.example/cb' for n in range(17)];self.assertEqual(refused_start([],callbacks=many),(1,GENERIC))
+  f=self.fixture(issuer=self.PUBLIC,callbacks=many[:16]);allowed=self.policy(f.request('/health')).split('form-action ')[1].split(';')[0].split();self.assertEqual(sorted(allowed),sorted(["'self'"]+[u[:-3] for u in many[:16]]))
+  self.assertEqual(f.stop(),f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {self.PUBLIC}/mcp\n')
+ def test_45_pin_web_consent_page_and_policy(self):
+  f=self.hosted();s=f.start(f.register());self.assertEqual(s[0],200);self.assertEqual(self.policy(s),POLICY%' https://chatgpt.com')
+  self.assertIn('personal Planner access.</p><form method="post" action="/authorize">',s[2].decode());self.assertEqual(self.policy(f.request('/health')),POLICY%' https://chatgpt.com')
+ # New behaviour: each of these fails on the gateway as it was before the option existed.
+ def test_46_codex_registration_signs_in_to_a_loopback_return(self):
+  f=self.hosted(loopback=[self.LOOP]);status,d=self.post(f,codex(self.BACK));self.assertEqual(status,201);self.assertEqual(d['redirect_uris'],[self.BACK]);c=d['client_id']
+  s=f.start(c,redirect_uri=self.BACK);self.assertEqual(s[0],200);page=s[2].decode()
+  self.assertIn('personal Planner access.</p>'+NOTICE%self.BACK+'<form method="post" action="/authorize">',page);self.assertEqual(self.policy(s),POLICY%' http://127.0.0.1:36085');self.assertIn('; Secure',s[1]['set-cookie']);self.assertEqual(s[1]['referrer-policy'],'same-origin')
+  a=f.approve(s);self.assertEqual(a[0],303);location=a[1]['location'];self.assertTrue(location.startswith(self.BACK+'?code='));q=urllib.parse.parse_qs(urllib.parse.urlsplit(location).query);self.assertEqual((q['state'],q['iss'],len(q['code'][0])),(['state'],[self.PUBLIC],43))
+  for other in ['http://127.0.0.1:36086/callback',self.LOOP,'http://localhost:36085/callback',self.WEB]:self.assertEqual(f.exchange(c,q['code'][0],redirect_uri=other)[0],400,other)
+  t=f.exchange(c,q['code'][0],redirect_uri=self.BACK);self.assertEqual(t[0],200);tokens=json.loads(t[2]);self.assertEqual(len(json.loads(f.rpc(tokens['access_token'])[2])['result']['tools']),11);self.assertEqual(self.refresh(f,c,tokens),200)
+  self.assertEqual(f.start(c,redirect_uri='http://127.0.0.1:36086/callback')[0],400);self.assertEqual(f.start(c,redirect_uri=self.WEB)[0],400)
+  web=f.register();w=f.start(web);self.assertEqual(self.policy(w),POLICY%' https://chatgpt.com');self.assertIn('personal Planner access.</p><form method="post" action="/authorize">',w[2].decode());self.assertEqual(f.start(web,redirect_uri=self.BACK)[0],400)
+  for path in ['/health','/mcp','/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource','/nothing']:self.assertEqual(self.policy(f.request(path)),POLICY%' https://chatgpt.com',path)
+ def test_47_shared_vectors_at_register(self):
+  v=VECTORS['redirect'];f=self.hosted(loopback=v['entries']);self.assertGreaterEqual(len(v['refuse']),40)
+  for uri in v['accept']:self.assertEqual(self.post(f,codex(uri))[0],201,uri)
+  for uri in v['refuse']:self.assertEqual(self.post(f,codex(uri)),(400,REFUSED),uri)
+  for body in [{'redirect_uris':[v['accept'][0],v['refuse'][0]]},{'redirect_uris':[v['accept'][0],7]},{'redirect_uris':[]},{'redirect_uris':v['accept'][0]},{**codex(v['accept'][0]),'token_endpoint_auth_method':'client_secret_post'}]:self.assertEqual(self.post(f,body),(400,REFUSED),body)
+ def test_48_shared_vectors_at_authorize(self):
+  v=VECTORS['redirect'];f=self.hosted(loopback=v['entries']);clients=[]
+  for uri in v['accept']:
+   status,d=self.post(f,codex(uri));self.assertEqual(status,201,uri);clients.append(d['client_id']);s=f.start(d['client_id'],redirect_uri=uri);self.assertEqual(s[0],200,uri)
+   self.assertEqual(self.policy(s),POLICY%(' http://127.0.0.1:'+uri.split(':')[2].split('/')[0]),uri);self.assertIn(NOTICE%uri,s[2].decode())
+  for uri in v['refuse']:
+   r=f.start(clients[0],redirect_uri=uri);self.assertEqual((r[0],json.loads(r[2])),(400,{'error':'Unregistered client or callback.'}),uri);self.assertEqual(self.policy(r),POLICY%' https://chatgpt.com',uri)
+  self.assertEqual(f.start(clients[0],redirect_uri=v['accept'][1])[0],400)
+ def test_49_shared_vectors_for_the_option(self):
+  v=VECTORS['option'];line='Native loopback sign-in is on: any port at '
+  for value in v['accept']:self.assertEqual(self.hosted(loopback=[value]).stop().splitlines()[1:],[line+value],value)
+  for value in v['refuse']:self.assertEqual(refused_start(['--loopback-callback',value]),(1,OPTION_HINT+GENERIC),value)
+  entries=[f'http://127.0.0.1/cb{n}' for n in range(v['max']+1)];flags=lambda rows:sum((['--loopback-callback',e] for e in rows),[])
+  for rows in [entries,entries[:v['max']]+entries[:1]]:self.assertEqual(refused_start(flags(rows)),(1,OPTION_HINT+GENERIC),rows)
+  for rows,shown in [(entries[:v['max']],entries[:v['max']]),([entries[0],entries[1],entries[0]],entries[:2])]:
+   f=self.hosted(loopback=rows);self.assertEqual(f.stop().splitlines(),[f'Wabi Project plugin listening on 127.0.0.1:{f.port}. Connect {self.PUBLIC}/mcp']+[line+e for e in shown],rows)
+ def test_50_startup_hint_lines(self):
+  for value in ['http://127.0.0.1:36085/callback','http://localhost:36085/callback','http://[::1]:36085/callback','http://127.0.0.1/callback','http://localhost/TYPED-TEXT']:
+   self.assertEqual(refused_start(['--callback',value]),(1,CALLBACK_HINT+GENERIC),value);self.assertEqual(refused_start(['--callback',value,'--loopback-callback',self.LOOP]),(1,CALLBACK_HINT+GENERIC),value)
+  self.assertEqual(refused_start(['--loopback-callback','http://127.0.0.1/callback?TYPED-TEXT']),(1,OPTION_HINT+GENERIC))
+  self.assertEqual(refused_start(['--callback','http://127.0.0.1:36085/callback','--loopback-callback','http://127.0.0.1:36085/callback']),(1,OPTION_HINT+GENERIC))
+  for extra in [['--loopback-callback'],['--port','nope'],['--callback','http://evil.example/cb'],['--callback','http://127.0.0.1.evil.example/cb'],['--callback','http://127-0-0-1/cb'],['--callback','https://user@example.org/cb'],['--name','']]:
+   self.assertEqual(refused_start(['--loopback-callback',self.LOOP]+extra),(1,GENERIC),extra)
+  for value in [self.LOOP,'bad']:self.assertEqual(refused_start(['--loopback-callback',value],connection='{"botToken":"'+BOT+'"'),(1,GENERIC),value)
+ def test_51_gateway_for_native_clients_only(self):
+  f=self.fixture(issuer=self.PUBLIC,callbacks=[],loopback=[self.LOOP]);self.assertEqual(self.policy(f.request('/health')),POLICY%'');self.assertEqual(self.post(f,{'redirect_uris':[self.WEB]}),(400,REFUSED))
+  c,s,a,tokens=self.sign_in(f,self.BACK);self.assertEqual(self.policy(s),POLICY%' http://127.0.0.1:36085');self.assertEqual(len(json.loads(f.rpc(tokens['access_token'])[2])['result']['tools']),11)
+  self.assertEqual(refused_start([],callbacks=()),(1,GENERIC));self.assertEqual(refused_start(['--loopback-callback','http://localhost/callback'],callbacks=()),(1,OPTION_HINT+GENERIC))
+ def test_52_loopback_registrations_keep_their_own_places(self):
+  f=self.hosted(loopback=[self.LOOP]);c,s,a,tokens=self.sign_in(f,self.BACK);web={'redirect_uris':[self.WEB]}
+  for n in range(31):self.assertEqual(self.post(f,codex(f'http://127.0.0.1:{20000+n}/callback'))[0],201,n)
+  self.assertEqual(self.post(f,codex('http://127.0.0.1:20031/callback')),(429,FULL))
+  self.assertEqual(self.post(f,web)[0],201);self.assertEqual(self.post(f,{'redirect_uris':[self.WEB,self.BACK]})[0],201)
+  for n in range(126):self.assertEqual(self.post(f,web)[0],201,n)
+  for body in [web,{'redirect_uris':[self.BACK,self.WEB]},codex(self.BACK)]:self.assertEqual(self.post(f,body),(429,FULL),body)
+  self.assertEqual(self.refresh(f,c,tokens),200)
+ def test_53_stored_registrations_keep_the_exact_rule(self):
+  cid='A'*43;rows=lambda uri:{'version':1,'issuer':self.PUBLIC,'clients':[{'clientId':cid,'redirectUris':[uri],'expires':int(time.time()*1000)+60000}]}
+  f=self.hosted(loopback=[self.LOOP],registered=lambda issuer,callback:rows(callback));self.assertEqual(f.start(cid)[0],200)
+  self.assertEqual(refused_start(['--loopback-callback',self.LOOP],registered=rows(self.BACK)),(1,GENERIC))
+ def test_54_listed_local_address_that_matches_an_entry(self):
+  # Only under an http public URL can an address be an exact --callback and match an entry: it is then a loopback return.
+  f=self.fixture(loopback=[self.LOOP]);c,t=f.link();self.assertEqual(f.rpc(t['access_token'])[0],200);s=f.start(c);self.assertEqual(s[0],200)
+  self.assertEqual(self.policy(s),POLICY%' http://127.0.0.1:8999');self.assertIn(NOTICE%f.callback,s[2].decode());self.assertEqual(self.policy(f.request('/health')),POLICY%' http://127.0.0.1:8999')
+ def test_55_an_empty_value_does_not_hide_a_hint(self):
+  for name in ['--auth-path','--port','--listen','--control-socket','--registered-clients','--callback']:
+   self.assertEqual(refused_start(['--loopback-callback','bad',name,'']),(1,OPTION_HINT+GENERIC),name);self.assertEqual(refused_start([name,'','--loopback-callback','bad']),(1,OPTION_HINT+GENERIC),name)
+  self.assertEqual(refused_start(['--callback',self.BACK,'--auth-path','']),(1,CALLBACK_HINT+GENERIC))
+  for name in ['--connection','--public-url','--name']:self.assertEqual(refused_start(['--loopback-callback','bad',name,'']),(1,GENERIC),name)
+ def test_56_typed_text_that_is_not_utf8_is_never_repeated(self):
+  self.assertEqual(refused_start(['--loopback-callback',b'http://127.0.0.1/TYPED-TEXT\xff']),(1,OPTION_HINT+GENERIC))
+  for name,value in [('--callback',b'https://a.example/TYPED-TEXT\xff'),('--public-url',b'https://a.example/TYPED-TEXT\xff'),('--connection',b'/TYPED-TEXT\xff'),(b'--TYPED-TEXT\xff','x')]:self.assertEqual(refused_start([name,value]),(1,GENERIC),name)
+ def test_57_a_refused_loopback_page_keeps_the_fixed_policy(self):
+  f=self.hosted(loopback=[self.LOOP]);status,d=self.post(f,codex(self.BACK));self.assertEqual(status,201);c=d['client_id'];web=POLICY%' https://chatgpt.com'
+  for patch in [{'state':''},{'resource':'wrong'},{'scope':'project:read'},{'code_challenge_method':'plain'},{'client_id':'A'*43}]:
+   r=f.start(c,**{'redirect_uri':self.BACK,**patch});self.assertEqual(r[0],400,patch);self.assertEqual(self.policy(r),web,patch)
+  for n in range(128):self.assertEqual(f.start(c,redirect_uri=self.BACK)[0],200,n)
+  r=f.start(c,redirect_uri=self.BACK);self.assertEqual((r[0],json.loads(r[2])),(429,FULL));self.assertEqual(self.policy(r),web)
+ def test_58_a_full_web_table_leaves_room_for_loopback_registrations(self):
+  f=self.hosted(loopback=[self.LOOP]);web={'redirect_uris':[self.WEB]}
+  for n in range(128):self.assertEqual(self.post(f,web)[0],201,n)
+  self.assertEqual(self.post(f,web),(429,FULL));c,s,a,tokens=self.sign_in(f,self.BACK);self.assertEqual(self.refresh(f,c,tokens),200)
+class StopTests(unittest.TestCase):
+ def test_59_a_stop_always_removes_the_control_socket(self):
+  # A socket left behind makes the next start fail. Both ways it could happen were races, so many gateways are
+  # stopped at once: when they are ready, and as early as the moment their socket appears.
+  for early in [False]*8+[True]*4:
+   with tempfile.TemporaryDirectory() as d:
+    p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600)
+    ports=spare_ports(40)
+    running={pathlib.Path(d)/f'{n}.sock':subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(n),'--control-socket',f'{d}/{n}.sock'],stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) for n in ports}
+    try:
+     if not early:
+      for g in running.values():self.assertIn('listening on',g.stderr.readline())
+     waiting=dict(running);limit=time.monotonic()+20
+     while waiting:
+      self.assertLess(time.monotonic(),limit,'a control socket never appeared')
+      for path in [path for path in waiting if path.exists()]:waiting.pop(path).terminate()
+     self.assertEqual({g.wait(timeout=20) for g in running.values()},{0});self.assertEqual([path for path in running if path.exists()],[])
+    finally:
+     for g in running.values():
+      if g.poll() is None:g.kill();g.wait()
+      g.stderr.close()
+ def one(self,d,port,**kw):
+  p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600);sock=pathlib.Path(d)/'control.sock'
+  g=subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(port),'--control-socket',sock],**{'stdin':subprocess.DEVNULL,'stderr':subprocess.PIPE,'text':True,**kw})
+  self.addCleanup(lambda:(g.poll() is None and g.kill(),g.wait(),g.stderr.close()));return g,sock
+ def test_60_ctrl_c_stops_as_cleanly_as_a_service_stop(self):
+  with tempfile.TemporaryDirectory() as d:
+   g,sock=self.one(d,*spare_ports(1));self.assertIn('listening on',g.stderr.readline());self.assertTrue(sock.exists());g.send_signal(signal.SIGINT);self.assertEqual(g.wait(timeout=20),0);self.assertFalse(sock.exists())
+ def test_61_a_stop_leaves_a_socket_that_is_not_its_own(self):
+  with tempfile.TemporaryDirectory() as d:
+   g,sock=self.one(d,*spare_ports(1));self.assertIn('listening on',g.stderr.readline());other=socket.socket(socket.AF_UNIX);self.addCleanup(other.close);other.bind(f'{d}/other');os.rename(f'{d}/other',sock)
+   g.terminate();self.assertEqual(g.wait(timeout=20),0);self.assertTrue(sock.exists())
+ def test_62_a_busy_port_leaves_no_control_socket(self):
+  with tempfile.TemporaryDirectory() as d:
+   port,=spare_ports(1);busy=socket.socket();self.addCleanup(busy.close);busy.bind(('127.0.0.1',port));busy.listen()
+   g,sock=self.one(d,port);self.assertEqual((g.wait(timeout=20),g.stderr.read()),(1,GENERIC));self.assertFalse(sock.exists())
+   busy.close();g,sock=self.one(d,port);self.assertIn('listening on',g.stderr.readline())
+ def test_64_closing_the_terminal_is_a_stop_and_nohup_is_not(self):
+  with tempfile.TemporaryDirectory() as d:
+   window,inside=pty.openpty();g,sock=self.one(d,*spare_ports(1),stdin=inside);os.close(inside);self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP);self.assertEqual(g.wait(timeout=20),0);os.close(window);self.assertFalse(sock.exists())
+   g,sock=self.one(d,*spare_ports(1),preexec_fn=lambda:signal.signal(signal.SIGHUP,signal.SIG_IGN));self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP)
+   with self.assertRaises(subprocess.TimeoutExpired):g.wait(timeout=1)
+class AnyServerTests(unittest.TestCase):
+ def test_67_the_connector_names_no_particular_server(self):
+  # It serves any Wabi: the server, Project and bot come only from the operator's own files.
+  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/ProjectAIConnection.svelte',*root.glob('scripts/*wabi-project*.mjs')]
+  for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
+  self.assertGreater(len(files),20)
+  for p in files:
+   text=p.read_text().replace('no required wabi.chat account','')
+   for name in ('wabi.chat','ronin','ch_460'):self.assertNotIn(name,text.lower(),f'{p.relative_to(root)} names one particular server')
+class TypedTextTests(unittest.TestCase):
+ def test_65_a_gateway_never_runs_under_an_altered_name_or_path(self):
+  for name in ['--name','--control-socket','--auth-path']:self.assertEqual(refused_start([name,b'/tmp/TYPED-TEXT\xff']),(1,GENERIC),name)
+ def test_66_an_unreadable_folder_name_does_not_matter(self):
+  with tempfile.TemporaryDirectory() as d:
+   folder=os.path.join(d.encode(),b'm\xfcller');os.mkdir(folder);program=os.path.join(folder,b'helper');os.symlink(BIN,program)
+   r=subprocess.run([program,'package','https://mcp.example/mcp',f'{d}/plugin'],capture_output=True,text=True,timeout=20);self.assertEqual(r.returncode,0,r.stderr)
+ def test_63_no_command_sends_or_creates_altered_text(self):
+  writes=[];mock=Mock(lambda *a:(writes.append(a),(200,{'tasks':[],'pages':[]}))[1]);self.addCleanup(mock.close);odd=b'TYPED-TEXT\xff'
+  with tempfile.TemporaryDirectory() as d:
+   env={**os.environ,'WABI_PROJECT_URL':mock.url,'WABI_PROJECT_CHANNEL_ID':'project_one','WABI_BOT_TOKEN':BOT}
+   for args in [['agent','create-card',odd],['agent','create-page',odd,odd],['agent','ping',odd],['package','https://mcp.example/mcp',os.path.join(d.encode(),odd)],['mcp','--connection',os.path.join(d.encode(),odd)],['control',odd,'status'],['health',odd],['worker',odd],[odd]]:
+    r=subprocess.run([BIN,*args],env=env,capture_output=True,text=True,timeout=20);self.assertEqual((r.returncode,r.stdout,r.stderr),(1,'','Type the command again in plain text: part of it cannot be read as UTF-8. Nothing was done.\n'),args)
+   self.assertEqual(os.listdir(d),[]);self.assertEqual(writes,[])
 if __name__=='__main__':unittest.main(verbosity=2)

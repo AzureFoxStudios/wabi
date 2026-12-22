@@ -8,11 +8,18 @@
 //!
 //! Because they bypass normal auth, BOTH guards (loopback + operator secret)
 //! must pass or the request is rejected.
+//!
+//! The door has no rate limit (every caller is 127.0.0.1, so a limit could not
+//! tell the operator from a guesser). What protects it is a secret of at least
+//! 24 random characters. The server checks only length and known example
+//! values, not randomness: a weak secret still opens the door, but the server
+//! warns at start and in the status reply (`operator_secret_warning`), never
+//! printing the value.
 
 use std::net::SocketAddr;
 
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::{rejection::JsonRejection, ConnectInfo, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -41,6 +48,80 @@ struct OperatorStatus {
     enabled: bool,
     owner_user_id: Option<i64>,
     loopback_only: bool,
+    /// Present only when the configured secret is weak (owner's question
+    /// T2, warn default). Never carries the secret itself.
+    #[serde(rename = "secretWarning", skip_serializing_if = "Option::is_none")]
+    secret_warning: Option<String>,
+}
+
+/// Example values the docs show for `WABI_OPERATOR_SECRET`. Compared ignoring
+/// ASCII case.
+const DOCUMENTED_EXAMPLE_SECRETS: [&str; 2] = ["<your-local-operator-secret>", "<secret>"];
+
+/// Shortest operator secret that carries no warning, in characters.
+const MIN_OPERATOR_SECRET_CHARS: usize = 24;
+
+/// Why a configured operator secret is weak, or `None` when it is not. An
+/// empty value is not judged here: it means no door at all. The reason never
+/// contains the value.
+pub(crate) fn operator_secret_weakness(secret: &str) -> Option<&'static str> {
+    if secret_cannot_be_sent(secret) {
+        return Some(UNSENDABLE_SECRET_REASON);
+    }
+    if DOCUMENTED_EXAMPLE_SECRETS
+        .iter()
+        .any(|example| secret.eq_ignore_ascii_case(example))
+    {
+        return Some("it is an example value from the documentation");
+    }
+    if secret.starts_with('<') && secret.ends_with('>') {
+        return Some("it looks like a placeholder in angle brackets");
+    }
+    if secret
+        .get(..10)
+        .is_some_and(|start| start.eq_ignore_ascii_case("REPLACE_ME"))
+    {
+        return Some("it starts with REPLACE_ME, a placeholder");
+    }
+    if secret.chars().count() < MIN_OPERATOR_SECRET_CHARS {
+        return Some("it is shorter than 24 characters");
+    }
+    None
+}
+
+/// Reason given when the secret cannot travel in the header.
+const UNSENDABLE_SECRET_REASON: &str =
+    "it contains characters that cannot be sent in the x-operator-secret header, so the door can never be opened";
+
+/// True when no client can send this secret in the `x-operator-secret`
+/// header: `HeaderValue::to_str` (used by `operator_secret_ok`) rejects any
+/// byte outside visible ASCII, and the HTTP parser trims spaces and tabs at
+/// either end of a header value. The comparison itself is not loosened.
+fn secret_cannot_be_sent(secret: &str) -> bool {
+    secret.bytes().any(|b| !(0x20..=0x7e).contains(&b))
+        || secret.starts_with([' ', '\t'])
+        || secret.ends_with([' ', '\t'])
+}
+
+/// The warning for a weak operator secret, said once in the log at start and
+/// in every door status reply. Never contains the value.
+pub(crate) fn operator_secret_warning(secret: &str) -> Option<String> {
+    if secret_cannot_be_sent(secret) {
+        return Some(format!(
+            "WABI_OPERATOR_SECRET is unusable ({UNSENDABLE_SECRET_REASON}). Every emergency command will be \
+             refused with 403. Replace it with visible ASCII characters only and no space at either end, for \
+             example the output of `openssl rand -hex 32`. Bare metal: edit .env and restart the server. Docker: \
+             edit .env, then run `docker compose up -d` (a plain restart does not re-read .env)."
+        ));
+    }
+    operator_secret_weakness(secret).map(|reason| {
+        format!(
+            "WABI_OPERATOR_SECRET is weak ({reason}). Any program on this machine could guess it and use the \
+             emergency commands. Replace it with at least 24 random characters, for example the output of \
+             `openssl rand -hex 32`. Bare metal: edit .env and restart the server. Docker: edit .env, then run \
+             `docker compose up -d` (a plain restart does not re-read .env)."
+        )
+    })
 }
 
 /// True only when the request originated from the loopback interface.
@@ -62,15 +143,35 @@ fn operator_secret_ok(headers: &HeaderMap) -> bool {
     else {
         return false;
     };
-    // Constant-time-ish compare to avoid trivial timing leaks.
-    if expected.len() != provided.len() {
-        return false;
-    }
+    // Compare fixed-length digests so neither the content nor the length of
+    // the secret shows in the timing.
+    use sha2::{Digest, Sha256};
+    let expected = Sha256::digest(expected.as_bytes());
+    let provided = Sha256::digest(provided.as_bytes());
     let mut diff = 0u8;
-    for (a, b) in expected.bytes().zip(provided.bytes()) {
+    for (a, b) in expected.iter().zip(provided.iter()) {
         diff |= a ^ b;
     }
     diff == 0
+}
+
+/// Headers a reverse proxy, tunnel, Anchor or the in-process Tailcat pipe
+/// forwarder adds. A loopback socket peer that carries one is relaying someone
+/// else's request, not a console operator.
+const FORWARDING_HEADERS: [&str; 7] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+    "cf-connecting-ip",
+    wabi_tailcat::forwarder::PIPE_AUTH_HEADER,
+    wabi_tailcat::forwarder::PIPE_CLIENT_HEADER,
+];
+
+fn is_forwarded(headers: &HeaderMap) -> bool {
+    FORWARDING_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name))
 }
 
 /// Guard used by every operator endpoint.
@@ -78,16 +179,16 @@ pub(crate) fn operator_auth(
     headers: &HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
 ) -> Result<(), Response> {
-    if !is_loopback(connect_info) {
+    if !is_loopback(connect_info) || is_forwarded(headers) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
-            "Operator endpoints are only available from loopback",
+            "Operator commands must come straight from a program on this machine, not through a proxy, tunnel or forwarder.",
         ));
     }
     if !operator_secret_ok(headers) {
         return Err(json_error(
             StatusCode::FORBIDDEN,
-            "Operator secret required (set WABI_OPERATOR_SECRET)",
+            "Wrong or missing operator secret. Send the value of WABI_OPERATOR_SECRET from this server's settings in the x-operator-secret header.",
         ));
     }
     Ok(())
@@ -102,10 +203,15 @@ async fn operator_status(
         return resp;
     }
     let owner = *state.owner_user_id.read().await;
+    // operator_auth admitted the request, so the secret is set and not empty.
+    let secret_warning = std::env::var("WABI_OPERATOR_SECRET")
+        .ok()
+        .and_then(|secret| operator_secret_warning(&secret));
     Json(json!(OperatorStatus {
         enabled: true,
         owner_user_id: owner,
         loopback_only: true,
+        secret_warning,
     }))
     .into_response()
 }
@@ -116,11 +222,19 @@ async fn reset_owner(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     connect_info: ConnectInfo<SocketAddr>,
-    Json(input): Json<ResetOwnerInput>,
+    body: Result<Json<ResetOwnerInput>, JsonRejection>,
 ) -> Response {
+    // Who is asking is checked before the body is read, so a caller without
+    // the secret learns nothing about what the command expects.
     if let Err(resp) = operator_auth(&headers, connect_info) {
         return resp;
     }
+    let Ok(Json(input)) = body else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "reset-owner needs a JSON body such as {\"userId\": 2}",
+        );
+    };
     // Revoke the old owner's sessions so a compromised owner can't immediately
     // re-assert control.
     let old_owner = *state.owner_user_id.read().await;
@@ -162,4 +276,77 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/reset-owner", post(reset_owner))
         .route("/revoke-all", post(revoke_all))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{operator_secret_warning, operator_secret_weakness};
+
+    #[test]
+    fn operator_secret_weakness_flags_short_and_example_values() {
+        let weak = [
+            "secret",
+            "abcdefghijklmnopqrstuvw", // 23 characters
+            "<your-local-operator-secret>",
+            "<YOUR-LOCAL-OPERATOR-SECRET>",
+            "<secret>",
+            "REPLACE_ME_operator_secret_value_00",
+            "replace_me_operator_secret_value_00",
+        ];
+        for value in weak {
+            assert!(operator_secret_weakness(value).is_some(), "{value} is weak");
+            let warning = operator_secret_warning(value).unwrap();
+            assert!(!warning.contains(value), "the warning never prints the value");
+        }
+        assert_eq!("abcdefghijklmnopqrstuvw".chars().count(), 23);
+        let strong = [
+            "abcdefghijklmnopqrstuvwx", // 24 characters
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "0b5c3d2e8f1a4b6c9d7e2f3a1b4c5d6e",
+            // Copied from the integration tests, which a unit test cannot reach.
+            "isolated-operator-door-contract-secret",
+            "isolated-checkpoint-contract-operator-secret",
+            "disposable-peer-verification-fixture-secret",
+        ];
+        for value in strong {
+            assert_eq!(operator_secret_weakness(value), None, "{value} is not weak");
+            assert_eq!(operator_secret_warning(value), None);
+        }
+        // Length counts characters, not bytes.
+        assert!(operator_secret_weakness("ééééééééééééé").is_some());
+    }
+
+    /// A secret that no client can send in the `x-operator-secret` header
+    /// (a byte outside visible ASCII, or a space at either end, which the
+    /// HTTP parser trims) leaves a door nobody can open, so it warns even
+    /// when it is long.
+    #[test]
+    fn operator_secret_weakness_flags_secrets_that_cannot_be_sent() {
+        let unsendable = [
+            "abcdefghijklmnopqrstuvwxyzabcé", // 30 characters with an accented letter
+            "abcdefghijklmnopqrstuvwxyzabc ", // 30 characters, trailing space
+            " abcdefghijklmnopqrstuvwxyzabc", // 30 characters, leading space
+            "abcdefghijklmno\u{7}pqrstuvwxyzabc", // a control character
+            "abcdefghijklmnopqrstuvwxyzabc\t", // trailing tab
+            "abcdefghijklmnopqrstuvwxyzabc\u{1F600}", // an emoji
+        ];
+        for value in unsendable {
+            assert!(value.chars().count() >= 24);
+            let reason = operator_secret_weakness(value);
+            assert!(
+                reason.is_some_and(|r| r.contains("cannot be sent")),
+                "{value:?} cannot be sent, got {reason:?}"
+            );
+            let warning = operator_secret_warning(value).unwrap();
+            assert!(!warning.contains(value), "the warning never prints the value");
+            assert!(warning.contains("can never be opened"), "{warning}");
+            assert!(!warning.contains("could guess it"), "{warning}");
+        }
+        // A space inside the secret can be sent, and a hex secret is fine.
+        assert_eq!(operator_secret_weakness("abcdefghijkl mnopqrstuvwxyzabc"), None);
+        assert_eq!(
+            operator_secret_weakness("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"),
+            None
+        );
+    }
 }

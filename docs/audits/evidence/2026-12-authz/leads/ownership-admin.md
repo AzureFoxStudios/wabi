@@ -1,0 +1,7 @@
+LEAD GROUP ownership-admin
+
+=== L02: a former owner can retake ownership with an old recovery code ===
+`transfer_owner` (core/crates/wabi-server/src/auth_credentials.rs:~162-191) does not invalidate the former owner's unspent recovery codes. `POST /api/auth/recover` is unauthenticated and checks only the code-to-userId binding and that the row exists (core/crates/wabi-server/src/recovery_codes.rs:~261-263). tests/account_recovery_contract.rs:~232-283 asserts a displaced owner's code works — find out what scenario that test is protecting (hostile takeover recovery?) and whether a VOLUNTARY transfer is meant to leave the old owner able to take the server back. Also: does recover work for a server-banned or deactivated account, and what does it grant.
+
+=== L03: an admin can take over a peer admin; rank is never compared ===
+`/api/admin/users/reset-password` (core/crates/wabi-server/src/api/admin.rs:~1002-1041) uses plain admin_auth with no step-up and protects only the owner, so an Admin can reset another Admin's password and sign in as them. `/api/admin/revoke/user` protects only the owner; any admin's `/admin/revoke/all` signs the owner out. Socket `assign-role` lets any admin grant Admin (core/crates/wabi-server/src/socketio/wiring_handlers.rs:~331-367); remove-role protects owner and config admins only. Decide which of these are documented intent (docs/architecture/ROLES.md, docs/SECURITY-MODEL.md, a comment at admin.rs:~993-996) and which are gaps.

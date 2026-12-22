@@ -28,7 +28,8 @@
 	export let channelId = '';
 	export let draftSurface = 'center';
 	export let draftKey = 'new';
-	export let onSubmit: (body: string, title?: string, category?: string) => Promise<boolean>;
+	/** True when the post was accepted; a string is the server's reason for refusing it. */
+	export let onSubmit: (body: string, title?: string, category?: string) => Promise<true | string | false>;
 	export let onCancel: (() => void) | undefined = undefined;
 	/** The reply dock opened or folded: while it is open its "Post reply" is the view's primary. */
 	export let onExpandedChange: ((expanded: boolean) => void) | undefined = undefined;
@@ -255,7 +256,7 @@
 			const accepted = await onSubmit(finalBody,
 				showTitle ? titleValue.trim() || undefined : undefined,
 				showTitle ? categoryValue.trim() || undefined : undefined);
-			if (accepted) {
+			if (accepted === true) {
 				transaction.settle(() => ({ body: '', title: '', category: '', files: [], uploaded: [] }));
 				if (mounted && draftOwner.current()) {
 					resetComposer();
@@ -263,7 +264,7 @@
 					if (!showTitle) void collapse();
 				}
 			}
-			else uploadError = $_('forum_composer.not_confirmed');
+			else uploadError = typeof accepted === 'string' ? accepted : $_('forum_composer.not_confirmed');
 		} catch (err) {
 			// The cause goes to the console; the page says what happened and what is unchanged (§7.16).
 			console.error('[forum] posting failed', err);

@@ -20,7 +20,7 @@ async fn on_create_thread(socket: SocketRef, data: Value, state: SioState, io: S
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "create-thread-error").await else { return; };
     let user_id = identity.user_id;
-    let channel = match crate::channel_access::require_participation(&state.app, user_id, &channel_id).await {
+    let channel = match crate::channel_access::require_chat_participation(&state.app, user_id, &channel_id).await {
         Ok(channel) => channel,
         Err(error) => {
             let _ = socket.emit("create-thread-error", &json!({"error": error.to_string()}));
@@ -105,12 +105,110 @@ async fn on_unpin_channel(socket: SocketRef, data: Value, state: SioState, io: S
     let _ = io.to(format!("user-{user_id}")).emit("channel-unpinned", &json!({"channelId": channel_id})).await;
 }
 
+/// Classify a reorder batch: whether every id and parent is a shared channel,
+/// and which Voice rooms would gain or lose a Voice parent.
+#[allow(dead_code)]
+async fn reorder_batch_links(state: &SioState, channels: &[Value]) -> (bool, Vec<String>) {
+    // Shared sidebar ordering must never mutate or expose private group IDs,
+    // including through a client-supplied private parent. Validate the complete
+    // batch before applying any position changes.
+    let mut relinked: Vec<String> = Vec::new();
+    for entry in channels {
+        for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
+            if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
+                return (false, relinked);
+            }
+        }
+        // A Voice child's Voice parent carries access policy (channel_access
+        // treats it as the authority for its breakouts), so only admins may
+        // create or remove that link. Compare with the current parent: the
+        // sidebar echoes it for rows it only reorders. An old parent that can
+        // no longer be read counts as Voice (channel_access fails closed on it).
+        let Some(id) = entry.get("id").and_then(Value::as_str) else { continue; };
+        let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue; };
+        let new_parent = entry.get("parentId").and_then(Value::as_str);
+        if channel.channel_kind != wabidb::domain::ChannelKind::Voice
+            || new_parent == channel.parent_id.as_deref()
+        {
+            continue;
+        }
+        let mut voice_link = false;
+        for pid in [channel.parent_id.as_deref(), new_parent].into_iter().flatten() {
+            if !matches!(state.app.wdb.get_channel(pid).await,
+                Ok(Some(p)) if p.channel_kind != wabidb::domain::ChannelKind::Voice)
+            {
+                voice_link = true;
+            }
+        }
+        if voice_link {
+            relinked.push(id.to_string());
+        }
+    }
+    (true, relinked)
+}
+
+/// Whether giving each channel in `changes` its requested parent would put a
+/// channel inside itself or one of its own descendants, counting the stored
+/// parents of every other channel. A channel list that cannot be read counts
+/// as a loop: nothing is written over a tree that could not be checked.
+#[allow(dead_code)]
+async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<&str>)]) -> bool {
+    let Ok(stored) = state.app.wdb.list_channels(None).await else { return true; };
+    let mut parents: HashMap<String, Option<String>> =
+        stored.into_iter().map(|c| (c.channel_id, c.parent_id)).collect();
+    // Walk only from channels whose parent changes: a new loop must contain a
+    // changed link, and a loop already stored that the batch merely echoes
+    // must not refuse an unrelated reorder. An unknown id counts as changed.
+    let moved: Vec<&str> = changes
+        .iter()
+        .filter(|(id, parent)| parents.get(*id).map(|p| p.as_deref()) != Some(*parent))
+        .map(|(id, _)| *id)
+        .collect();
+    for (id, parent) in changes {
+        parents.insert((*id).to_string(), parent.map(str::to_string));
+    }
+    for id in moved {
+        let mut seen = HashSet::new();
+        let mut current = Some(id.to_string());
+        while let Some(cur) = current {
+            // The map is finite, so every walk either ends or repeats.
+            if !seen.insert(cur.clone()) {
+                return true;
+            }
+            current = parents.get(&cur).cloned().flatten();
+        }
+    }
+    false
+}
+
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
         Some(list) => list,
         None => return,
     };
+
+    // Only store reads before the lock: whether a voice link changes decides
+    // which membership lock to take, and that lock must come before this
+    // event's credential reader. The batch is classified again under the lock.
+    let (_, relinking) = reorder_batch_links(&state, channels).await;
+    // A changed voice link changes who may access the moved room and its
+    // breakouts. Hold the membership writer across the writes and evictions
+    // (as set_channel_gate does) so no admission races the new policy.
+    // Membership precedes credentials: take the writer (or the shared
+    // reader) before resolve_identity, never while this event holds its
+    // revocations reader. The handshake account only chooses the lock, so a
+    // non-admin never queues the writer; the checks below are authoritative.
+    let writer_wanted = !relinking.is_empty() && match socket.extensions.get::<SioIdentity>() {
+        Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
+        _ => false,
+    };
+    let (_shared_membership, membership) = if writer_wanted {
+        (None, Some(state.app.membership_gate.write().await))
+    } else {
+        (Some(state.app.membership_gate.clone().read_owned().await), None)
+    };
+    let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
 
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let caller_id = identity.user_id;
@@ -132,17 +230,33 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
-
-    // Shared sidebar ordering must never mutate or expose private group IDs,
-    // including through a client-supplied private parent. Validate the complete
-    // batch before applying any position changes.
-    for entry in channels {
-        for id in [entry.get("id"), entry.get("parentId")].into_iter().flatten().filter_map(Value::as_str) {
-            if !matches!(state.app.wdb.get_channel(id).await, Ok(Some(c)) if !crate::channel_access::is_conversation(c.channel_kind)) {
-                let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
-                return;
-            }
-        }
+    if !shared_only {
+        let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
+        return;
+    }
+    if !relinked.is_empty() && (membership.is_none() || !state.app.is_admin(caller_id).await) {
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "Only administrators can move voice channels into or out of a voice channel"}),
+        );
+        return;
+    }
+    // Held from the loop check through the last write: an opposing move from
+    // another socket must check against this batch's tree, not the one before.
+    let tree = state.app.channel_tree_lock.lock().await;
+    let changes: Vec<(&str, Option<&str>)> = channels
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str)?;
+            Some((id, entry.get("parentId").and_then(Value::as_str)))
+        })
+        .collect();
+    if parent_change_creates_cycle(&state, &changes).await {
+        let _ = socket.emit(
+            "reorder-channels-error",
+            &json!({"error": "A channel cannot be placed inside itself or one of its own subchannels"}),
+        );
+        return;
     }
     for entry in channels {
         let id = match entry.get("id").and_then(|v| v.as_str()) {
@@ -179,6 +293,14 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             warn!("[sio] reorder-channels: failed to update {}: {}", id, e);
         }
     }
+    drop(tree);
+    if membership.is_some() {
+        for id in &relinked {
+            crate::socketio::evict_channel_disallowed(&io, &state.app, id).await;
+        }
+        crate::api::server_center::evict_inherited_voice_policy(&io, &state.app, None).await;
+    }
+    drop(membership);
 
     let reordered: Vec<Value> = channels.iter().map(|entry| {
         // Always include parentId (null clears folder membership). Omitting it

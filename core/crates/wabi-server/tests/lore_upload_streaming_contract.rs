@@ -5,8 +5,10 @@
 //! that nothing was staged or committed.
 #![cfg(all(feature = "wabi-lore", unix))]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -202,7 +204,7 @@ async fn fixture_with_max_body(max_body_size: Option<usize>) -> Fixture {
     let cli_log = dir.path().join("lore-cli.log");
     let counter = dir.path().join("commit-counter");
     let binary = dir.path().join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -217,9 +219,7 @@ async fn fixture_with_max_body(max_body_size: Option<usize>) -> Fixture {
             log = cli_log.display(),
             counter = counter.display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,

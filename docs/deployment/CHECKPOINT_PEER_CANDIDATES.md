@@ -48,7 +48,9 @@ implement large-instance segmentation.
 `GET /api/operator/checkpoints/peer-verifications` reports enabled/admission
 state and the latest 16 jobs. `POST` accepts exactly `captureJobId`,
 `peerNodeId` and `manifestSha256` (64 lowercase hexadecimal characters).
-Both require existing loopback/operator-secret checks and return
+Both are served only on the operator port on `127.0.0.1`
+(`WABI_OPERATOR_PORT`, default 3091; the main port answers 403), require the
+existing loopback/operator-secret checks and return
 `Cache-Control: no-store, private`. Requests cannot select keys, paths, peer
 addresses, receipts or writer permissions. Persisted Ready job, source,
 archive and receipt are rechecked. The enrolled peer must already contain the

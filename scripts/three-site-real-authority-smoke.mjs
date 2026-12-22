@@ -11,7 +11,7 @@ import { runRoomLoad, validateOptions } from './geographic-acceptance/room-load.
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1137,6 +1137,17 @@ try {
       if (fieldSites) await transferBetweenSites(oldSite, sourceReceipt, replacementSite, receipt);
       await assertAuthorityRefusesOn(oldSite, authority.data,
         join(authority.data, 'uploads'), /fenc/i);
+      // A passive restore never writes the sign-in key; the operator copies
+      // it by hand from the stopped old Authority before activation.
+      const passiveKey = join(passiveRoot, 'data', 'jwt_secret');
+      await transferBetweenSites(oldSite, join(authority.data, 'jwt_secret'),
+        replacementSite, passiveKey);
+      if (replacementSite) {
+        await remoteCommand(replacementSite, ['chmod', '600', '--', passiveKey]
+          .map(shellQuote).join(' '));
+      } else {
+        await chmod(passiveKey, 0o600);
+      }
       await assert.rejects(snapshotOn(replacementSite, 'activate-passive',
         '--target-root', passiveRoot, '--receipt', receipt), /external|review/i);
       await snapshotOn(replacementSite, 'activate-passive',
@@ -1292,6 +1303,10 @@ try {
         stoppedDataManifestOn(oldSite, join(passiveRoot, 'data')),
       ]);
       assert.ok(Object.keys(newManifest).length > 0, 'the new Authority has durable files');
+      // A passive restore never writes the sign-in key (data/jwt_secret).
+      assert.ok(newManifest.jwt_secret, 'the new Authority holds its sign-in key');
+      assert.ok(!passiveManifest.jwt_secret, 'the retired passive copy holds no sign-in key');
+      delete newManifest.jwt_secret;
       assert.deepEqual(passiveManifest, newManifest,
         'retired passive copy must contain the new Authority state after its later write');
       await assertAuthorityRefusesOn(oldSite, authority.data,

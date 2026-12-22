@@ -52,6 +52,31 @@ pub async fn handle_delete_emoji(
         return;
     }
 
+    // An emote belongs to its uploader: an admin deletes its own and those
+    // uploaded by a lower rank. An unknown uploader is the owner's alone.
+    let emotes = match state.app.wdb.get_emotes().await {
+        Ok(emotes) => emotes,
+        Err(e) => {
+            warn!("[sio] delete-emoji: could not read emotes: {}", e);
+            let _ = socket.emit("delete-emoji-error", &json!({ "error": "Emoji could not be checked" }));
+            return;
+        }
+    };
+    if let Some(emote) = emotes.iter().find(|emote| emote.name == name) {
+        let creator = emote.created_by_user_id as i64;
+        let allowed = creator == caller_id
+            || if creator == 0 {
+                state.app.is_owner(caller_id).await
+            } else {
+                state.app.outranks(caller_id, creator).await
+            };
+        if !allowed {
+            warn!("[sio] delete-emoji: user {} may not delete emoji uploaded by {}", caller_id, creator);
+            let _ = socket.emit("delete-emoji-error", &json!({ "error": "You can only delete emoji uploaded by members of lower rank" }));
+            return;
+        }
+    }
+
     if let Err(e) = state.app.wdb.delete_emote(&name).await {
         warn!("[sio] delete-emoji failed: {}", e);
         let _ = socket.emit("delete-emoji-error", &json!({ "error": "Failed to delete emoji" }));
@@ -339,6 +364,12 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Roles can only be assigned to active registered members" }));
         return;
     }
+    // Bots are never staff (see `AppState::is_admin`); only Member and the
+    // Lore tiers, which ride on MemberRole::Member, may be stored for one.
+    if role != MemberRole::Member && state.app.is_bot_user(target_user_id as u64).await {
+        let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Bots cannot hold moderator or admin roles" }));
+        return;
+    }
 
     // The server owner is protected: cannot be demoted or reassigned by
     // anyone (including other admins). Only the owner may grant the Owner
@@ -364,6 +395,60 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
             "error": "This member is a configured administrator. Change the server configuration to remove administrator access." }));
         return;
+    }
+
+    // Changing another account's role is a staff power on that account: the
+    // caller must strictly outrank it, and may grant only roles below its own
+    // rank, so only the owner makes an administrator. While the owner's
+    // staff_peer_actions switch is on, an admin may also demote a different
+    // admin (to Moderator or Member only, by the grant ceiling below); the
+    // event records that admin as the one who did it.
+    if target_user_id != caller_id {
+        if !state.app.outranks_or_peer(crate::state::PeerAction::DemoteAdmin, caller_id, target_user_id).await {
+            warn!("[sio] assign-role: user {} does not outrank {}", caller_id, target_user_id);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Only the server owner can change another administrator's role" }));
+            return;
+        }
+        let role_rank = match role {
+            MemberRole::Owner => 3,
+            MemberRole::Admin => 2,
+            MemberRole::Moderator => 1,
+            _ => 0,
+        };
+        if role_rank >= state.app.staff_rank(caller_id).await.unwrap_or(0) {
+            warn!("[sio] assign-role: user {} may not grant {}", caller_id, role_name);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Only the server owner can make an administrator" }));
+            return;
+        }
+    }
+
+    // Making an administrator asks for the password again (question 11): the
+    // caller's own step-up token, minted in the last two minutes and not
+    // revoked. It is checked under the revocation reader this event's
+    // identity already holds until the handler returns, so a sign-out that
+    // revokes the step-up either lands first (and refuses here) or waits for
+    // this one grant to be written. A second reader is never taken: a queued
+    // writer would block it for good. Other roles are unchanged.
+    if role == MemberRole::Admin {
+        let proof = match data.get("stepupToken").and_then(|v| v.as_str()) {
+            Some(token) => crate::auth_extractor::decode_token(token, &state.app.config.jwt_secret).await.ok()
+                .filter(|claims| crate::auth_extractor::validate_stepup_claims(claims, caller_id).is_ok()),
+            None => None,
+        };
+        let now = chrono::Utc::now().timestamp();
+        let fresh = match (proof, identity.revocations()) {
+            (Some(claims), Some(revocations)) =>
+                !revocations.is_revoked(&claims.jti, caller_id, claims.iat) && now - claims.iat <= 120,
+            _ => false,
+        };
+        if !fresh {
+            warn!("[sio] assign-role: user {} made no recent step-up to grant Admin", caller_id);
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                "error": "Re-enter your password to make an administrator", "stepupRequired": true }));
+            return;
+        }
     }
 
     // One authoritative RBAC event. A second write to an empty channel's
@@ -438,11 +523,11 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         return;
     }
 
-    // `is_admin` covers the same authorities `handle_assign_role` checks
-    // separately (owner, `config.admin_user_ids`, live Admin role): a
-    // non-owner admin may not ban another admin, but the owner may ban
-    // anyone else including admins.
-    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+    // Strict rank, as `handle_assign_role`: a non-owner admin may not ban
+    // another admin, or an account whose stored role does not decode (an
+    // unknown rank fails closed); the owner may ban anyone else including
+    // admins.
+    if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {
         warn!("[sio] admin-ban-user: non-owner admin {} tried to ban admin {}", caller_id, target_user_id);
         drop(revocations);
         let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can ban another administrator" }));
@@ -494,12 +579,15 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     }
 
     let _ = socket.emit("admin-ban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id, "reason": reason }));
-    let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id, "bannedByUserId": caller_id, "reason": reason })).await;
+    // Every socket (guests included) keeps its ban mirror in sync; the staff
+    // reason and acting account stay in the requester's own ack above.
+    let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
 }
 
 /// Admin unban surface: removes the target from the durable blacklist.
-/// Same gate and target validation as the ban path; lifting a ban is never
-/// a privilege escalation so the self/owner/admin protections don't apply.
+/// Same gate and target validation as the ban path. Lifting a ban is a staff
+/// power on the banned account and needs strictly higher rank: an admin may
+/// lift a ban on a lower rank, and only the owner lifts one on an admin.
 #[allow(dead_code)]
 pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
     let request_id = data.get("requestId").cloned().unwrap_or(Value::Null);
@@ -524,6 +612,21 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
         return;
     }
 
+    // Lifting a server ban on an admin stays with the owner whatever the
+    // owner's staff_peer_actions switch says; the strict check below already
+    // refuses it, and this inline guard keeps it so if that check changes.
+    if !state.app.is_owner(caller_id).await && state.app.is_admin(target_user_id).await {
+        warn!("[sio] admin-unban-user: non-owner {} tried to unban admin {}", caller_id, target_user_id);
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can lift a ban on an administrator" }));
+        return;
+    }
+
+    if !state.app.outranks(caller_id, target_user_id).await {
+        warn!("[sio] admin-unban-user: user {} does not outrank {}", caller_id, target_user_id);
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Only the server owner can lift a ban on an administrator" }));
+        return;
+    }
+
     let Some(blacklist) = state.app.get_blacklist().await else {
         warn!("[sio] admin-unban-user: blacklist manager unavailable");
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Ban enforcement is currently unavailable" }));
@@ -536,7 +639,7 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
     }
 
     let _ = socket.emit("admin-unban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id }));
-    let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id, "unbannedByUserId": caller_id })).await;
+    let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
 }
 
 pub async fn handle_toggle_reception(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
@@ -582,6 +685,15 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
         return;
     }
 
+    // Same hierarchy as `handle_admin_ban_user`: a non-owner admin may not
+    // strip another administrator's role.
+    if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {
+        warn!("[sio] remove-role: non-owner admin {} tried to change admin {}", caller_id, target_user_id);
+        let _ = socket.emit("remove-role-error", &json!({ "targetUserId": target_user_id,
+            "error": "Only the server owner can change another administrator's role" }));
+        return;
+    }
+
     if !matches!(state.app.wdb.get_user(target_user_id as u64).await,
         Ok(Some(user)) if !user.password_hash.is_empty() && user.is_active) {
         let _ = socket.emit("remove-role-error", &json!({ "error": "Choose an active registered member" }));
@@ -614,6 +726,28 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         Some(id) => id.to_string(),
         None => return,
     };
+    // Frontend emits { channelId, settings: { name, description, autoDeleteAfter, ... } }
+    // Accept flat fields too for older clients.
+    let settings = data.get("settings").cloned().unwrap_or_else(|| data.clone());
+
+    // Moving a Voice room changes who may access it and its breakouts when
+    // either parent is Voice: hold the admission writer across the write and
+    // the evictions. Every other settings change keeps the shared reader.
+    // Membership precedes credentials, so the lock is chosen from store reads
+    // and the handshake account before require_socket_channel takes this
+    // event's revocations reader; a non-admin never queues the writer.
+    let relink = settings.get("parentId").is_some_and(|p| p.is_string() || p.is_null())
+        && matches!(state.app.wdb.get_channel(&channel_id).await,
+            Ok(Some(c)) if c.channel_kind == wabidb::domain::ChannelKind::Voice);
+    let writer_wanted = relink && match socket.extensions.get::<SioIdentity>() {
+        Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
+        _ => false,
+    };
+    let (_shared_membership, relink_membership) = if writer_wanted {
+        (None, Some(state.app.membership_gate.write().await))
+    } else {
+        (Some(state.app.membership_gate.clone().read_owned().await), None)
+    };
 
     let Some(identity) = require_socket_channel(&socket, state, &channel_id, "channel-settings-error").await else { return; };
     let caller_id = identity.user_id;
@@ -626,10 +760,6 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         return;
     }
 
-    // Frontend emits { channelId, settings: { name, description, autoDeleteAfter, ... } }
-    // Accept flat fields too for older clients.
-    let settings = data.get("settings").cloned().unwrap_or_else(|| data.clone());
-
     // Ordinary channels have no persisted/enforced minimum-role gate. Reject
     // the entire legacy request before retention or other settings can change.
     if data.get("minRole").is_some() || settings.get("minRole").is_some() {
@@ -639,6 +769,26 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
             "channelId": channel_id,
         }));
         return;
+    }
+
+    if relink && relink_membership.is_none() {
+        warn!("[sio] update-channel-settings: user {} not authorized to relink", caller_id);
+        return;
+    }
+    // Held from the loop check until the parent is written (see
+    // channel_tree_lock); only a request that carries parentId takes it.
+    let tree = match settings.get("parentId") {
+        Some(_) => Some(state.app.channel_tree_lock.lock().await),
+        None => None,
+    };
+    if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
+        if parent_change_creates_cycle(state, &[(channel_id.as_str(), Some(parent))]).await {
+            let _ = socket.emit("channel-settings-error", &json!({
+                "channelId": channel_id,
+                "error": "A channel cannot be placed inside itself or one of its own subchannels",
+            }));
+            return;
+        }
     }
 
     let mut row = serde_json::Map::new();
@@ -722,6 +872,12 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     if let Err(e) = state.app.wdb.ingest_event("channel", "update", &json!({ "row": patch })).await {
         warn!("[sio] update-channel settings projection merge failed: {}", e);
     }
+    drop(tree);
+    if relink_membership.is_some() {
+        crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id).await;
+        crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;
+    }
+    drop(relink_membership);
 
     let mut payload = json!({
         "channelId": channel_id,
@@ -732,7 +888,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     }
     if settings.get("autoDeleteAfter").is_some() { payload["autoDeleteAfter"] = json!(auto_delete_after); }
     let _ = socket.emit("channel-settings-updated", &payload);
-    let _ = io.broadcast().emit("channel-updated", &payload).await;
+    emit_to_channel_viewers(io, &state.app, &[channel_id.as_str()], None, "channel-updated", &payload).await;
 }
 
 #[allow(dead_code)]

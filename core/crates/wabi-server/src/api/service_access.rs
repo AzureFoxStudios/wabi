@@ -63,6 +63,27 @@ async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
         return Err(unavailable());
     }
     let rows: Vec<RegisteredService> = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    // A tunnel into the Authority's own listener arrives as a loopback peer
+    // with no forwarding header, which operator_auth reads as a console caller.
+    // Refuse the bound port on loopback, on the bound address, and on any
+    // address when the bind is a wildcard or not a literal IP.
+    let bound = state
+        .config
+        .host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .ok();
+    // The operator door (owner's answer 44) listens on loopback only, on its
+    // own port; a tunnel into it is refused the same way.
+    let operator_port = state.operator_port.get().copied();
+    let is_self = |address: &SocketAddr| {
+        let ip = address.ip().to_canonical();
+        (address.port() == state.config.port
+            && (ip.is_loopback()
+                || bound.is_none_or(|b| b.is_unspecified() || b.to_canonical() == ip)))
+            || (ip.is_loopback() && Some(address.port()) == operator_port)
+    };
     let mut ids = HashSet::new();
     if rows.len() > 128
         || rows.iter().any(|r| {
@@ -74,6 +95,7 @@ async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
                 || r.address.port() == 0
                 || r.address.ip().is_unspecified()
                 || r.address.ip().is_multicast()
+                || is_self(&r.address)
         })
     {
         return Err(unavailable());
@@ -200,6 +222,80 @@ async fn admin_save(
             StatusCode::CONFLICT,
             "Roles changed. Reload before trying again.",
         ));
+    }
+    if !state.is_owner(actor).await {
+        let services_of = |roles: &[ServiceRole], id: &str| {
+            roles
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.services.iter().cloned().collect::<HashSet<String>>())
+                .unwrap_or_default()
+        };
+        let members_of = |roles: &[ServiceRole], id: &str| {
+            roles
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.members.iter().copied().collect::<HashSet<u64>>())
+                .unwrap_or_default()
+        };
+        for id in ["builtin:owner", "builtin:admin"] {
+            if services_of(&previous.roles, id) != services_of(&input.roles, id) {
+                return Err(json_error(
+                    StatusCode::FORBIDDEN,
+                    "Only the server owner can change what owners and administrators reach",
+                ));
+            }
+        }
+        let custom_ids = previous
+            .roles
+            .iter()
+            .chain(&input.roles)
+            .map(|r| r.id.as_str())
+            .filter(|id| !id.starts_with("builtin:"))
+            .collect::<HashSet<_>>();
+        for id in custom_ids {
+            let before = members_of(&previous.roles, id);
+            let after = members_of(&input.roles, id);
+            for uid in before.symmetric_difference(&after) {
+                let uid = *uid as i64;
+                if uid != actor && !state.outranks(actor, uid).await {
+                    return Err(json_error(
+                        StatusCode::FORBIDDEN,
+                        "Only the server owner can add or remove an administrator from a service role",
+                    ));
+                }
+            }
+            if services_of(&previous.roles, id) != services_of(&input.roles, id) {
+                for uid in before.union(&after) {
+                    let uid = *uid as i64;
+                    if uid != actor && !state.outranks(actor, uid).await {
+                        return Err(json_error(
+                            StatusCode::FORBIDDEN,
+                            "Only the server owner can change what an administrator's service role reaches",
+                        ));
+                    }
+                }
+            }
+            // The caller may not grant itself, through a role it joins or
+            // holds, a service the owner has not given to administrators.
+            if after.contains(&(actor as u64)) {
+                let held = if before.contains(&(actor as u64)) {
+                    services_of(&previous.roles, id)
+                } else {
+                    HashSet::new()
+                };
+                let admin = services_of(&input.roles, "builtin:admin");
+                if services_of(&input.roles, id)
+                    .iter()
+                    .any(|s| !held.contains(s) && !admin.contains(s))
+                {
+                    return Err(json_error(
+                        StatusCode::FORBIDDEN,
+                        "Only the server owner can widen what an administrator reaches",
+                    ));
+                }
+            }
+        }
     }
     let services = registry(&state).await?;
     let users = state.wdb.list_users().await.map_err(|_| unavailable())?;

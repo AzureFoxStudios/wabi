@@ -110,91 +110,99 @@ pub async fn upload_emoji(
     let ext = image_extension(&file_data)
         .ok_or_else(|| AppError::BadRequest("Uploaded file is not a supported image".into()))?;
 
+    // The body wait can outlast a ban or a session revocation. Recheck the
+    // credential once the body has arrived, in the same order as other
+    // admitted mutations (membership, then credential), and hold both until
+    // the emote is published.
+    let membership = state.membership_gate.clone().read_owned().await;
+    let credential = auth.admit_current(&state).await?;
+
     // Keep the guarded publication owned by the server once it starts. If a
     // client disconnects after the durable command is queued, another upload
     // must still wait until that shortcode's committed state is visible.
-    let create = tokio::spawn(async move {
-        let _create_guard = EMOTE_UPLOAD_GATE.lock().await;
-        if state
-            .wdb
-            .get_emotes()
-            .await?
-            .iter()
-            .any(|emote| emote.name == name)
-        {
-            return Err(AppError::Conflict(format!(
-                "Emoji shortcode :{name}: already exists. Choose another shortcode."
-            )));
-        }
+    let operation_state = state.clone();
+    credential
+        .run(&operation_state, async move {
+            let _membership = membership;
+            let _create_guard = EMOTE_UPLOAD_GATE.lock().await;
+            if state
+                .wdb
+                .get_emotes()
+                .await?
+                .iter()
+                .any(|emote| emote.name == name)
+            {
+                return Err(AppError::Conflict(format!(
+                    "Emoji shortcode :{name}: already exists. Choose another shortcode."
+                )));
+            }
 
-        let uploads_dir = PathBuf::from(&state.config.uploads_dir);
-        tokio::fs::create_dir_all(&uploads_dir).await?;
+            let uploads_dir = PathBuf::from(&state.config.uploads_dir);
+            tokio::fs::create_dir_all(&uploads_dir).await?;
 
-        let final_name = format!("{}{}", Uuid::new_v4(), ext);
-        let final_path = uploads_dir.join(&final_name);
+            let final_name = format!("{}{}", Uuid::new_v4(), ext);
+            let final_path = uploads_dir.join(&final_name);
 
-        state
-            .upload_registry
-            .publish_bytes(
-                &uploads_dir,
-                state.wdb.engine(),
-                &final_name,
-                &filename,
-                None,
-                None,
-                Some(auth.user_id),
-                UploadKind::Other,
-                &file_data,
-            )
-            .await?;
+            state
+                .upload_registry
+                .publish_bytes(
+                    &uploads_dir,
+                    state.wdb.engine(),
+                    &final_name,
+                    &filename,
+                    None,
+                    None,
+                    Some(auth.user_id),
+                    UploadKind::Other,
+                    &file_data,
+                )
+                .await?;
 
-        let image_url = format!("/uploads/{}", final_name);
-        tracing::info!(
-            "Emoji uploaded by user {}: :{}: ({} bytes, kind={}) -> {:?}",
-            auth.user_id,
-            name,
-            file_data.len(),
-            kind,
-            final_path
-        );
+            let image_url = format!("/uploads/{}", final_name);
+            tracing::info!(
+                "Emoji uploaded by user {}: :{}: ({} bytes, kind={}) -> {:?}",
+                auth.user_id,
+                name,
+                file_data.len(),
+                kind,
+                final_path
+            );
 
-        state
-            .wdb
-            .upsert_emote(
-                &name,
-                &image_url,
-                &display_name,
-                &artist,
-                &category,
-                &kind,
-                auth.user_id as u64,
-            )
-            .await?;
+            state
+                .wdb
+                .upsert_emote(
+                    &name,
+                    &image_url,
+                    &display_name,
+                    &artist,
+                    &category,
+                    &kind,
+                    auth.user_id as u64,
+                )
+                .await?;
 
-        // Broadcast the refreshed emote list so every client (including the
-        // uploader) can merge custom emotes into their picker store.
-        let emotes = state.wdb.get_emotes().await.unwrap_or_default();
-        if let Some(io) = state.socket_io() {
-            let _ = io.broadcast().emit("emojis-list", &json!(emotes)).await;
-        }
+            // Broadcast the refreshed emote list so every client (including the
+            // uploader) can merge custom emotes into their picker store.
+            let emotes = state.wdb.get_emotes().await.unwrap_or_default();
+            if let Some(io) = state.socket_io() {
+                let _ = io.broadcast().emit("emojis-list", &json!(emotes)).await;
+            }
 
-        let emoji = json!({
-            "id": format!("emo_{}", name),
-            "name": name,
-            "displayName": display_name,
-            "artist": artist,
-            "url": image_url,
-            "category": if category.is_empty() { "custom".to_string() } else { category.clone() },
-            "isCustom": true,
-            "type": if kind.is_empty() { "emoji".to_string() } else { kind.clone() },
-            "source": "custom",
-        });
+            let emoji = json!({
+                "id": format!("emo_{}", name),
+                "name": name,
+                "displayName": display_name,
+                "artist": artist,
+                "url": image_url,
+                "category": if category.is_empty() { "custom".to_string() } else { category.clone() },
+                "isCustom": true,
+                "type": if kind.is_empty() { "emoji".to_string() } else { kind.clone() },
+                "source": "custom",
+            });
 
-        Ok(Json(json!({ "emoji": emoji })))
-    });
-    create
+            Ok(Json(json!({ "emoji": emoji })))
+        })
         .await
-        .map_err(|error| AppError::Internal(format!("Emoji publication task failed: {error}")))?
 }
 
 fn validate_metadata(

@@ -47,15 +47,54 @@ pub async fn connected_user_count() -> u64 {
 /// Remove an account from a channel's realtime room immediately after a
 /// persisted channel ban. Future joins still go through require_access.
 pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
+    evict_channel_user_rooms(io, state, channel_id, user_id).await;
+    // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
+    // so a parent ban must also revoke their receive rooms. Fail closed for
+    // this account when the children cannot be listed. Voice parents can form
+    // a cycle (channel_role_allows refuses it), so each room is evicted once.
+    let channels = match state.wdb.list_channels(None).await {
+        Ok(channels) => channels,
+        Err(_) => {
+            for device in io.sockets() {
+                if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
+                    let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
+                    let _ = device.disconnect();
+                }
+            }
+            return;
+        }
+    };
+    let mut evicted = HashSet::from([channel_id.to_string()]);
+    let mut pending = vec![channel_id.to_string()];
+    while let Some(parent) = pending.pop() {
+        for child in channels.iter().filter(|child|
+            child.channel_kind == wabidb::domain::ChannelKind::Voice
+                && child.parent_id.as_deref() == Some(parent.as_str())) {
+            if evicted.contains(&child.channel_id) {
+                continue;
+            }
+            if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
+                evicted.insert(child.channel_id.clone());
+                evict_channel_user_rooms(io, state, &child.channel_id, user_id).await;
+                pending.push(child.channel_id.clone());
+            }
+        }
+    }
+}
+
+/// Remove an account's sockets from one channel's realtime rooms.
+async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
-    let _channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
+    let channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
     let media_room = format!("wabidb-call-channel:{channel_id}");
+    let game_room = format!("game:{channel_id}");
     for device in io.sockets() {
         if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
             let _ = device.leave(channel_id.to_string());
             let _ = device.leave(media_room.clone());
+            let _ = device.leave(game_room.clone());
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
@@ -63,12 +102,40 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
         }
     }
+    // A banned account leaves a group call in progress as group removal does:
+    // the remaining participants drop it as a peer and later joiners are not
+    // announced to it.
+    let stable = format!("user-{user_id}");
+    let sessions = state.group_call_sessions.read().expect("group call handle lock poisoned").clone()
+        .and_then(|sessions| sessions.downcast_ref::<GroupCallSessions>().cloned());
+    let departure = match &sessions {
+        Some(sessions) => {
+            let mut groups = sessions.write().await;
+            groups.get(channel_id)
+                .is_some_and(|session| session.connected_participants.contains(&stable)
+                    || session.invited_participants.contains(&stable))
+                .then(|| remove_group_call_participant(&mut groups, channel_id, &stable))
+        }
+        None => None,
+    };
+    let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| p.stable_id == stable).await;
+    drop(channel);
+    announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
+    if let Some((remaining, cancelled)) = departure {
+        let socket_ids: Vec<String> = io.sockets().into_iter()
+            .filter(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id))
+            .map(|device| device.id.to_string())
+            .collect();
+        announce_group_call_departure(io, channel_id, &stable, &socket_ids, remaining, cancelled).await;
+    }
 }
 
 /// Remove only viewers who fail the newly saved role gate. Members whose role
 /// still permits access keep their voice session and media room intact.
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
     let media_room = format!("wabidb-call-channel:{channel_id}");
+    let game_room = format!("game:{channel_id}");
+    let mut denied: HashSet<String> = HashSet::new();
     for device in io.sockets() {
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
         if matches!(crate::channel_access::channel_role_allows(state, identity.user_id, channel_id).await, Ok(true)) {
@@ -76,11 +143,148 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
         }
         let _ = device.leave(channel_id.to_string());
         let _ = device.leave(media_room.clone());
+        let _ = device.leave(game_room.clone());
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
         evict_channel_whiteboards(&device, channel_id);
             evict_channel_games(channel_id);
+        denied.insert(device.id.to_string());
         let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+    }
+    if denied.is_empty() { return; }
+    let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| denied.contains(&p.socket_id)).await;
+    announce_voice_roster_evictions(io, state, channel_id, &voice_lefts).await;
+}
+
+/// Take matching participants out of a voice room's live roster, which is what
+/// screen-share, WebRTC and recording consent read. Cancels their pending voice
+/// admissions and drops their relay headers as voice-channel-kick does. Callers
+/// that hold the channel's publication gate take it before this roster lock.
+async fn evict_voice_roster_slots(
+    io: &SocketIo,
+    state: &AppState,
+    channel_id: &str,
+    evicted: impl Fn(&VoiceParticipant) -> bool,
+) -> Vec<VoiceParticipant> {
+    let Some(voice) = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned()) else { return Vec::new(); };
+    let mut voice = voice.write().await;
+    let Some(members) = voice.get_mut(channel_id) else { return Vec::new(); };
+    let removed: Vec<VoiceParticipant> = members.iter().filter(|p| evicted(p)).cloned().collect();
+    members.retain(|p| !evicted(p));
+    for target in io.sockets().into_iter().filter(|s| removed.iter().any(|p| p.socket_id == s.id.to_string())) {
+        advance_voice_intent(&target, channel_id, false);
+        advance_voice_intent(&target, channel_id, true);
+        wabidb_header_cache_forget_session_socket(&format!("channel:{channel_id}"), &target.id.to_string());
+    }
+    removed
+}
+
+/// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
+/// and withdraw a channel recording the slot announced in the room so its REC
+/// badge does not outlive the eviction.
+async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channel_id: &str, removed: &[VoiceParticipant]) {
+    for participant in removed {
+        emit_voice_roster(io, state, &[channel_id], None, "voice-channel-user-left", &json!({
+            "channelId": channel_id,
+            "userId":    participant.stable_id,
+            "socketId":  participant.socket_id,
+        })).await;
+        if let Some(entry) = recording_presence_drop_channel(&participant.socket_id, channel_id) {
+            // The room's remaining roster members, as disconnect cleanup
+            // addresses them; the recorder's own room is always added.
+            let mut rooms: Vec<String> = Vec::new();
+            let voice = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+                .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+            if let Some(voice) = voice {
+                if let Some(members) = voice.read().await.get(channel_id) {
+                    rooms.extend(members.iter().map(|member| member.stable_id.clone()));
+                }
+            }
+            broadcast_recording_presence(io, &entry, false, rooms).await;
+        }
+    }
+}
+
+/// Whether an account may see a voice room's live roster: the rule of
+/// `discoverable_channels`. Ordinary rooms stay visible to every signed-in
+/// account; a role-gated room, or one the account is channel-banned from, is not.
+async fn voice_roster_visible(
+    state: &AppState,
+    blacklist: &crate::blacklist::BlacklistManager,
+    user_id: i64,
+    channel_id: &str,
+) -> bool {
+    blacklist.is_channel_banned(channel_id, user_id).await.is_none()
+        && matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true))
+}
+
+/// Send a voice roster event to each device whose account can see the roster
+/// of at least one of `channel_ids`. Fails closed when channel restrictions
+/// cannot be read.
+pub async fn emit_voice_roster(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+) {
+    emit_to_channel_viewers(io, state, channel_ids, skip_socket, event, payload).await;
+}
+
+/// Emit `event` to the given rooms, and to nobody when the list is empty.
+/// socketioxide treats an io-level emit with no rooms as a broadcast to every
+/// socket, so a recipient list built from data (members left after ban
+/// filtering, for example) must never reach `io.to(..)` empty.
+pub async fn emit_to_rooms_nonempty<T: serde::Serialize + ?Sized>(
+    io: &SocketIo,
+    rooms: Vec<String>,
+    event: &'static str,
+    payload: &T,
+) -> Result<(), socketioxide::BroadcastError> {
+    if rooms.is_empty() {
+        return Ok(());
+    }
+    io.to(rooms).emit(event, payload).await
+}
+
+/// Send a channel event to each device whose account can access at least one
+/// of `channel_ids` (the rule of `discoverable_channels`): ordinary rooms reach
+/// every signed-in account; a role-gated room, or one the account is
+/// channel-banned from, does not. Fails closed when channel restrictions
+/// cannot be read.
+pub async fn emit_to_channel_viewers(
+    io: &SocketIo,
+    state: &AppState,
+    channel_ids: &[&str],
+    skip_socket: Option<&str>,
+    event: &'static str,
+    payload: &Value,
+) {
+    let Some(blacklist) = state.get_blacklist().await else { return; };
+    let mut audience: HashMap<i64, bool> = HashMap::new();
+    for device in io.sockets() {
+        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
+        let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
+        let user_id = identity.user_id;
+        let visible = match audience.get(&user_id) {
+            Some(visible) => *visible,
+            None => {
+                let mut visible = false;
+                for channel_id in channel_ids {
+                    if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
+                        visible = true;
+                        break;
+                    }
+                }
+                audience.insert(user_id, visible);
+                visible
+            }
+        };
+        if visible {
+            let _ = device.emit(event, payload);
+        }
     }
 }
 
@@ -124,14 +328,17 @@ pub async fn disconnect_revoked_sockets(
 #[allow(dead_code)]
 pub(crate) struct AuthToken(pub String);
 
-/// Keep denial publication serialized with namespace insertion. Otherwise a
-/// revocation between middleware authorization and insertion can miss an idle
-/// newly connected socket. Released after connection handlers are installed.
-#[derive(Clone)]
-struct SioAdmissionGuard {
-    _revocations: Arc<tokio::sync::OwnedRwLockReadGuard<crate::state::RevocationStore>>,
-}
+/// Presence the client asked to start with in its handshake auth. Used only
+/// when no other socket of the account is live, so a first Invisible socket
+/// is never announced. Kept in memory with the socket, never persisted.
+#[derive(Clone, Copy)]
+pub(crate) struct HandshakePresence(pub UserPresence);
 
+/// Outermost connect middleware: it runs before the middleware that installs
+/// every event handler, so a refused connection never has a handler. Handlers
+/// are installed after this authorisation and before the library inserts the
+/// socket; their bodies then wait for the connect gate (see
+/// `connect_gate_open`).
 async fn authorize_socket_connect(
     socket: SocketRef,
     Data(auth): Data<Value>,
@@ -160,7 +367,9 @@ async fn authorize_socket_identity(
     }
     socket.extensions.insert(identity);
     socket.extensions.insert(AuthToken(token));
-    socket.extensions.insert(SioAdmissionGuard { _revocations: Arc::new(revocations) });
+    if let Some(presence) = auth.get("presence").and_then(Value::as_str) {
+        socket.extensions.insert(HandshakePresence(UserPresence::parse(presence)));
+    }
     Ok(())
 }
 
@@ -329,6 +538,10 @@ pub struct VoiceParticipant {
     /// / TeamSpeak-style) without transmitting. A socket can be `primary` in one
     /// channel and `listening` in several others.
     pub is_listening_only: bool,
+    /// A joined (primary) presence held as a listener only by a channel
+    /// timeout. It is still the member's primary presence for leave and
+    /// moderator moves, and speaks again once the timeout has ended.
+    pub timeout_listener: bool,
     pub profile_picture: Option<String>,
 }
 
@@ -521,7 +734,7 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
     // Presence snapshots can lag socket admission/cleanup. The namespace is
     // the transport liveness authority, including idle signed guest sessions.
     if let Some(io) = state.app.socket_io() {
-        connected.extend(io.sockets().iter().filter_map(|socket|
+        connected.extend(io.sockets().iter().filter(|socket| socket.connected()).filter_map(|socket|
             socket.extensions.get::<SioIdentity>().map(|identity| identity.user_id)));
     }
 
@@ -585,7 +798,20 @@ impl SweepState {
 
 async fn run_boot_sweep(owner: &SweepState) -> bool {
     let Some(state) = owner.upgrade() else { return false; };
-    state.app.instance_operations.run(reap_disconnected_guests(&state)).await;
+    state.app.instance_operations.run(async {
+        crate::guest_departure::enforce_guest_admission(&state.app).await;
+        reap_disconnected_guests(&state).await;
+    }).await;
+    true
+}
+
+/// Sign guests out at once if guest access is closed when the server starts
+/// (question 2): a restart while closed must not let guests back in until
+/// the first sweep, 60 s later.
+async fn run_startup_guest_enforcement(owner: &SweepState) -> bool {
+    let Some(state) = owner.upgrade() else { return false; };
+    state.app.instance_operations.run(
+        crate::guest_departure::enforce_guest_admission(&state.app)).await;
     true
 }
 
@@ -596,6 +822,7 @@ async fn run_boot_sweep(owner: &SweepState) -> bool {
 pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
     let owner = SweepState::new(state);
     tokio::spawn(async move {
+        if !run_startup_guest_enforcement(&owner).await { return; }
         // Boot sweep: wait one interval so sockets reconnecting after a
         // restart land in connected_users first, then clear every guest
         // row left over from the previous process.
@@ -625,6 +852,9 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 if u > 0 || v > 0 || g > 0 {
                     tracing::info!("[sweep] removed {} stale connected users, {} empty voice channels, {} empty group call sessions", u, v, g);
                 }
+                // Guest access closed by a hand-edited file, raid mode
+                // running out the other way, or a damaged setting.
+                crate::guest_departure::enforce_guest_admission(&state.app).await;
                 // Guest reconciliation: catches disconnects on_disconnect
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
@@ -802,6 +1032,16 @@ pub struct SocketIdentity {
     credential: Option<SocketCredentialProof>,
 }
 
+impl SocketIdentity {
+    /// The revocation reader this event's identity was checked under. It is
+    /// held for the whole event, so a sign-out that revokes a credential
+    /// waits for the event to finish. Use it instead of taking a second
+    /// reader, which a queued writer would block for good.
+    pub(crate) fn revocations(&self) -> Option<&crate::state::RevocationStore> {
+        self.credential.as_ref().map(|proof| &**proof.reader)
+    }
+}
+
 #[derive(Clone)]
 struct SocketCredentialProof {
     store: Arc<RwLock<crate::state::RevocationStore>>,
@@ -818,17 +1058,109 @@ tokio::task_local! {
     static SOCKET_EVENT_CREDENTIAL: Arc<tokio::sync::OnceCell<SocketCredentialProof>>;
 }
 
+/// Whether a socket's connect step has finished. Handlers are installed in
+/// connect middleware, before the library inserts the socket and sends the
+/// connect packet; their bodies wait here until the connect handler has run,
+/// so an event sent right after "40" is held rather than dropped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateState {
+    Pending,
+    Open,
+    Closed,
+}
+
+#[derive(Clone)]
+struct ConnectGate(tokio::sync::watch::Receiver<GateState>);
+
+/// Kept in the socket's extensions for its whole life, so receivers never
+/// see the sender dropped.
+#[derive(Clone)]
+struct ConnectGateTx(Arc<tokio::sync::watch::Sender<GateState>>);
+
+fn install_connect_gate(socket: &SocketRef) {
+    let (tx, rx) = tokio::sync::watch::channel(GateState::Pending);
+    socket.extensions.insert(ConnectGateTx(Arc::new(tx)));
+    socket.extensions.insert(ConnectGate(rx));
+}
+
+fn settle_connect_gate(socket: &SocketRef, settled: GateState) {
+    if let Some(ConnectGateTx(tx)) = socket.extensions.get::<ConnectGateTx>() {
+        // Only Pending changes: a closed socket stays closed.
+        tx.send_if_modified(|state| {
+            if *state == GateState::Pending {
+                *state = settled;
+                true
+            } else {
+                false
+            }
+        });
+    }
+}
+
+/// Called last in the connect handler, after insertion, the connect packet
+/// and `set_connected`, so a released body can emit.
+fn open_connect_gate(socket: &SocketRef) {
+    settle_connect_gate(socket, GateState::Open);
+}
+
+/// Called on disconnect: held bodies of a socket that never finished its
+/// connect step are discarded.
+fn close_connect_gate(socket: &SocketRef) {
+    settle_connect_gate(socket, GateState::Closed);
+}
+
+/// How long an authorised socket may stay in its connect step before
+/// [`drop_unsettled_socket`] checks it.
+const CONNECT_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The library inserts an authorised socket before it sends "40". When that
+/// send fails (the engine closed mid-handshake) it returns without closing the
+/// socket, and the engine's own disconnect ran before insertion, so the socket
+/// would stay in the namespace for good. Spawned from the installer
+/// middleware, after the disconnect handler is registered: a socket whose gate
+/// is still pending after the timeout and that never became connected is
+/// closed here, which runs that handler and removes it from the namespace.
+/// No operation lease is held while waiting; the handler takes its own.
+async fn drop_unsettled_socket(socket: SocketRef) {
+    let Some(ConnectGate(mut rx)) = socket.extensions.get::<ConnectGate>() else {
+        return;
+    };
+    let settled = tokio::time::timeout(
+        CONNECT_SETTLE_TIMEOUT,
+        rx.wait_for(|state| *state != GateState::Pending),
+    )
+    .await;
+    if settled.is_err() && !socket.connected() {
+        let _ = socket.disconnect();
+    }
+}
+
+/// Wait until the socket's connect step has finished. True when it opened;
+/// false when the socket closed first. A socket without a gate (bare test
+/// fixtures only) counts as open.
+pub(crate) async fn connect_gate_open(socket: &SocketRef) -> bool {
+    let Some(ConnectGate(mut rx)) = socket.extensions.get::<ConnectGate>() else {
+        return true;
+    };
+    let settled = rx.wait_for(|state| *state != GateState::Pending).await.map(|state| *state);
+    matches!(settled, Ok(GateState::Open))
+}
+
 /// Retain a single credential reader through the existing owned callback.
 /// Identity resolution happens after membership admission inside the future;
 /// repeated checks reuse this reader even when a denial writer is queued.
+/// It first waits for the socket's connect gate, before taking any lease or
+/// credential reader, so a held body pins nothing a denial writer needs.
 async fn scoped_socket_event<F>(
     operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
     future: F,
-) -> F::Output
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
+) where
+    F: std::future::Future<Output = ()> + Send + 'static,
 {
+    if !connect_gate_open(&socket).await {
+        return;
+    }
     let context = SOCKET_EVENT_CREDENTIAL
         .try_with(Arc::clone)
         .unwrap_or_else(|_| Arc::new(tokio::sync::OnceCell::new()));
@@ -836,6 +1168,29 @@ where
         SOCKET_EVENT_CREDENTIAL.scope(context, future).await
     })
     .await
+}
+
+/// Test-only stall inside the connect step: (engine sid, entered, release).
+#[cfg(test)]
+pub(crate) static CONNECT_HANDLER_TEST_HOOK: std::sync::Mutex<
+    Option<(String, tokio::sync::oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn connect_handler_test_hook(socket: &SocketRef) {
+    let armed = {
+        let mut slot = CONNECT_HANDLER_TEST_HOOK.lock().unwrap();
+        match slot.as_ref() {
+            Some((sid, _, _)) if *sid == socket.id.to_string() => slot.take(),
+            _ => None,
+        }
+    };
+    if let Some((_, entered, release)) = armed {
+        let _ = entered.send(());
+        // block_in_place: a plain blocking recv could strand tasks queued in
+        // this worker's LIFO slot.
+        let _ = tokio::task::block_in_place(|| release.recv_timeout(Duration::from_secs(10)));
+    }
 }
 
 async fn socket_credential_reader(app: &AppState) -> Option<SocketCredentialProof> {
@@ -867,6 +1222,17 @@ pub async fn resolve_identity(socket: &SocketRef, state: &SioState) -> Option<So
     let mut identity = resolve_identity_under(socket, state, &proof.reader).await?;
     identity.credential = Some(proof);
     Some(identity)
+}
+
+/// Run once a connected socket is in the namespace. The handshake read guard
+/// is released when authorisation returns, because a connect that fails after
+/// it (engine closed mid-handshake) never reaches a handler that could release
+/// it. This read is taken after insertion, so a denial published before it is
+/// seen here, and a denial whose writer runs after it finds the socket in its
+/// own sweep (`disconnect_revoked_sockets` or the admin ban loop).
+pub(crate) async fn recheck_admitted_socket(socket: SocketRef, state: SioState) {
+    let revocations = state.app.revocations.read().await;
+    let _ = resolve_identity_under(&socket, &state, &revocations).await;
 }
 
 /// Account-denial callbacks supply their already-held writer here. They must
@@ -1225,8 +1591,37 @@ mod socket_event_admission_tests {
         http::{Method, Request, StatusCode},
         Router,
     };
+    // The same polling reader the integration tests use, not a copy.
+    use crate::socket_connect::{read_connect_batch, within_connect_deadline};
     use tower::ServiceExt;
     use wabidb::domain::{ChannelKind, MemberRole};
+
+    #[test]
+    fn connect_answer_is_read_from_any_packet_of_a_poll() {
+        let answer = r#"40{"sid":"abc"}"#;
+        let event = r#"42["hello",1]"#;
+        let cases = [
+            ("2".to_string(), None, 1, 0),
+            (format!("2\u{1e}{answer}"), Some(answer), 1, 0),
+            (format!("{answer}\u{1e}2"), Some(answer), 1, 0),
+            (answer.to_string(), Some(answer), 0, 0),
+            (format!("{event}\u{1e}2\u{1e}{answer}"), Some(answer), 1, 1),
+        ];
+        let mut wrong = Vec::new();
+        for (body, expected, pings, kept) in cases {
+            let mut events = Vec::new();
+            let read = read_connect_batch(&body, &mut events);
+            let (got, seen_pings) = (read.answer, read.pings);
+            if (got.as_deref(), seen_pings, events.len()) != (expected, pings, kept) {
+                wrong.push(format!(
+                    "{body:?}: answer {got:?} pings {seen_pings} events {}, \
+                     want answer {expected:?} pings {pings} events {kept}",
+                    events.len()
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "misread polls:\n{}", wrong.join("\n"));
+    }
 
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
         let response = tokio::time::timeout(
@@ -1253,11 +1648,11 @@ mod socket_event_admission_tests {
         .unwrap()
     }
 
-    async fn fixture() -> (
+    async fn fixture_app() -> (
         tempfile::TempDir,
-        SioState,
-        SocketRef,
-        SocketIo,
+        Arc<AppState>,
+        Router,
+        String,
         String,
         JwtClaims,
     ) {
@@ -1324,6 +1719,42 @@ mod socket_event_admission_tests {
         let app = create_api_router(app_state.clone())
             .with_state(app_state.clone())
             .layer(create_socket_layer(app_state.clone()));
+        (directory, app_state, app, token, channel, claims)
+    }
+
+    /// The hook has one slot shared by every test; wait until the previous
+    /// test's connect handler has taken it rather than overwrite it.
+    async fn arm_connect_handler_hook(
+        sid: String,
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) {
+        let mut armed = Some((sid, entered, release));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let mut slot = CONNECT_HANDLER_TEST_HOOK.lock().unwrap();
+                    if slot.is_none() {
+                        *slot = armed.take();
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("another test never released the connect handler hook");
+    }
+
+    async fn fixture() -> (
+        tempfile::TempDir,
+        SioState,
+        SocketRef,
+        SocketIo,
+        String,
+        JwtClaims,
+    ) {
+        let (directory, app_state, app, token, channel, claims) = fixture_app().await;
         let open = transport(
             &app,
             Method::GET,
@@ -1343,11 +1774,25 @@ mod socket_event_admission_tests {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let connected = transport(&app, Method::GET, &path, String::new()).await;
+        // The whole wait for the answer, pings included, fails at the
+        // fixture's one deadline.
+        let connected = within_connect_deadline(async {
+            let mut events = Vec::new();
+            loop {
+                let body = transport(&app, Method::GET, &path, String::new()).await;
+                let read = read_connect_batch(&body, &mut events);
+                for _ in 0..read.pings {
+                    transport(&app, Method::POST, &path, "3".to_string()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+        })
+        .await;
         assert!(connected.starts_with("40"), "{connected}");
         let io = app_state.socket_io().unwrap();
         let socket = io.sockets().into_iter().next().unwrap();
-        assert!(socket.extensions.get::<SioAdmissionGuard>().is_none());
         let state = SioState {
             app: app_state,
             connected_users: Arc::new(RwLock::new(HashMap::new())),
@@ -1357,6 +1802,294 @@ mod socket_event_admission_tests {
             roster_cache: Arc::new(TokioMutex::new(None)),
         };
         (directory, state, socket, io, channel, claims)
+    }
+
+    #[tokio::test]
+    async fn failed_connect_after_authorisation_does_not_hold_the_revocations_lock() {
+        let (_directory, app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        // Park the connect middleware at its revocations read, so the engine
+        // close in the same body is processed before authorisation finishes.
+        let held = app_state.revocations.clone().write_owned().await;
+        transport(
+            &app,
+            Method::POST,
+            &format!("/socket.io/?EIO=4&transport=polling&sid={sid}"),
+            format!("40{}\u{1e}1", json!({"token": token})),
+        )
+        .await;
+        drop(held);
+        let io = app_state.socket_io().unwrap();
+        // The library inserts the authorised socket, then fails to send the
+        // connect packet on the closed session; no connect handler runs.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            app_state.revocations.try_write().is_ok(),
+            "a failed connect kept the revocations read guard"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_connect_after_authorisation_does_not_leave_an_orphan_socket() {
+        let (_directory, app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let held = app_state.revocations.clone().write_owned().await;
+        transport(
+            &app,
+            Method::POST,
+            &format!("/socket.io/?EIO=4&transport=polling&sid={sid}"),
+            format!("40{}\u{1e}1", json!({"token": token})),
+        )
+        .await;
+        drop(held);
+        let io = app_state.socket_io().unwrap();
+        // The library inserts the authorised socket and then fails to send
+        // the connect packet on the closed session...
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // ...so the settle check must close it and take it out of the namespace.
+        tokio::time::timeout(CONNECT_SETTLE_TIMEOUT + Duration::from_secs(5), async {
+            while io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("an aborted authorised connect left its socket in the namespace");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn join_sent_right_after_connected_is_handled_while_the_connect_step_is_stalled() {
+        let (_directory, _app_state, app, token, _, _) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        arm_connect_handler_hook(sid, entered_tx, release_rx).await;
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            format!("40{}", json!({"token": token})),
+        )
+        .await;
+        // The library sends the connect packet before its connect handler.
+        // The engine's first ping can be queued ahead of it; answer and poll on.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let body = transport(&app, Method::GET, &path, String::new()).await;
+                if body.split('\u{1e}').any(|packet| packet.starts_with("40")) {
+                    return;
+                }
+                assert!(
+                    body.split('\u{1e}').all(|packet| packet == "2"),
+                    "unexpected packets before the connect packet: {body}"
+                );
+                transport(&app, Method::POST, &path, "3".to_string()).await;
+            }
+        })
+        .await
+        .expect("connect packet never arrived");
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("connect handler never reached")
+            .unwrap();
+        // The POST dispatches the event inline before it answers, so it has
+        // been handled or dropped by the time this returns.
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            r#"42["join","event-owner"]"#.to_string(),
+        )
+        .await;
+        release_tx.send(()).unwrap();
+        let init = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::GET)
+                            .uri(&path)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = String::from_utf8(
+                    to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec(),
+                )
+                .unwrap();
+                if body.contains(r#"42["init""#) {
+                    return;
+                }
+                if body.split('\u{1e}').any(|packet| packet == "2") {
+                    transport(&app, Method::POST, &path, "3".to_string()).await;
+                }
+            }
+        })
+        .await;
+        assert!(init.is_ok(), "join sent after the connect packet was dropped");
+    }
+
+    #[tokio::test]
+    async fn connect_gate_holds_bodies_until_open_and_drops_them_when_closed() {
+        let (_directory, state, socket, _, _, _) = fixture().await;
+        let operations = state.app.instance_operations.clone();
+
+        install_connect_gate(&socket);
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        let mut held = Box::pin(scoped_socket_event(operations.clone(), socket.clone(), async move {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(futures::poll!(held.as_mut()).is_pending());
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "body ran before the gate opened");
+        open_connect_gate(&socket);
+        tokio::time::timeout(Duration::from_secs(5), held).await.unwrap();
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst), "body never ran after the gate opened");
+
+        install_connect_gate(&socket);
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ran.clone();
+        let mut held = Box::pin(scoped_socket_event(operations, socket.clone(), async move {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(futures::poll!(held.as_mut()).is_pending());
+        close_connect_gate(&socket);
+        tokio::time::timeout(Duration::from_secs(5), held).await.unwrap();
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "body of a closed socket ran");
+
+        open_connect_gate(&socket);
+        assert!(!connect_gate_open(&socket).await, "a closed gate reopened");
+    }
+
+    #[test]
+    fn every_socket_event_body_waits_for_the_connect_gate() {
+        let wiring = include_str!("wiring.rs");
+        let chunks: Vec<&str> = wiring.split("socket.on(").collect();
+        assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
+        for chunk in &chunks[1..] {
+            assert!(
+                chunk.contains("scoped_socket_event(") || chunk.contains("connect_gate_open("),
+                "handler body does not wait for the connect gate: {}",
+                chunk.lines().next().unwrap_or_default()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn recheck_disconnects_an_admitted_socket_whose_token_was_revoked_before_insertion() {
+        let (_directory, state, socket, io, _, claims) = fixture().await;
+        assert!(io.sockets().iter().any(|admitted| admitted.id == socket.id));
+        {
+            // A denial whose own sweep ran before this socket was inserted.
+            let mut revocations = state.app.revocations.write().await;
+            crate::auth_credentials::publish_operation(
+                &mut revocations,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+        }
+        recheck_admitted_socket(socket.clone(), state.clone()).await;
+        assert!(
+            !io.sockets().iter().any(|admitted| admitted.id == socket.id),
+            "the re-check left a revoked socket in the namespace"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion() {
+        let (_directory, app_state, app, token, _, claims) = fixture_app().await;
+        let open = transport(
+            &app,
+            Method::GET,
+            "/socket.io/?EIO=4&transport=polling",
+            String::new(),
+        )
+        .await;
+        let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let sid = handshake["sid"].as_str().unwrap().to_string();
+        let path = format!("/socket.io/?EIO=4&transport=polling&sid={sid}");
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        arm_connect_handler_hook(sid.clone(), entered_tx, release_rx).await;
+        transport(
+            &app,
+            Method::POST,
+            &path,
+            format!("40{}", json!({"token": token})),
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .expect("connect handler never reached")
+            .unwrap();
+        let io = app_state.socket_io().unwrap();
+        assert!(
+            io.sockets().iter().any(|socket| socket.id.to_string() == sid),
+            "the connect handler ran before the socket was inserted"
+        );
+        {
+            // Authorisation has passed. This denial's own sweep is taken to
+            // have run before insertion and missed the socket, so none runs
+            // here: only the connect handler's re-check can remove it.
+            let mut revocations = app_state.revocations.write().await;
+            crate::auth_credentials::publish_operation(
+                &mut revocations,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+        }
+        release_tx.send(()).unwrap();
+        // No further client event: an idle revoked socket must still leave.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while io.sockets().iter().any(|socket| socket.id.to_string() == sid) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("connect handler did not re-check: revoked socket stayed in the namespace");
     }
 
     #[tokio::test]
@@ -1422,7 +2155,7 @@ mod socket_event_admission_tests {
         .unwrap();
         assert!(validate_token_sync(&token, &app.config.jwt_secret).is_err());
         socket.extensions.insert(AuthToken(token));
-        scoped_socket_event(app.instance_operations.clone(), async move {
+        scoped_socket_event(app.instance_operations.clone(), socket.clone(), async move {
             let _membership = state.app.membership_gate.clone().read_owned().await;
             assert!(resolve_identity(&socket, &state).await.is_some());
             // The temporary identity above has already dropped; the callback
@@ -1455,7 +2188,7 @@ mod socket_event_admission_tests {
         let (release, release_rx) = tokio::sync::oneshot::channel();
         let message_channel = channel.clone();
         let caller = tokio::spawn(async move {
-            scoped_socket_event(operations, async move {
+            scoped_socket_event(operations, socket.clone(), async move {
                 let _membership = state.app.membership_gate.clone().read_owned().await;
                 assert!(resolve_identity(&socket, &state).await.is_some());
                 started.send(()).unwrap();
@@ -1627,6 +2360,7 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         let media = stored
             .and_then(|root| root.get("profile_media").cloned())
             .and_then(|m| m.as_object().cloned())
+            .map(crate::api::user::sanitize_stored_profile_media)
             .unwrap_or_default();
         let num = |key: &str, default: f64| -> f64 {
             media.get(key).and_then(|v| v.as_f64()).unwrap_or(default)
@@ -1648,11 +2382,14 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         _ => false,
     };
 
+    // Same masking as set-presence: Invisible reads as offline, with no status.
+    let invisible = user.presence == UserPresence::Invisible;
+    let status_message = if invisible { None } else { status_message };
     json!({
         "id":          user.stable_id,
         "username":    user.username,
         "color":       user.color,
-        "status":      "active",
+        "status":      if invisible { "offline" } else { user.presence.as_str() },
         "handle":      null,
         "profilePicture": profile_picture,
         "bannerUrl":   banner_url,
@@ -1803,6 +2540,7 @@ mod tests {
                 is_deafened: false,
                 transmit_mode: "primary".to_string(),
                 is_listening_only: false,
+                timeout_listener: false,
                 profile_picture: None,
             }],
         );

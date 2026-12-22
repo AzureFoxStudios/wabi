@@ -388,6 +388,80 @@ pub fn restore_copy(snapshot: &Path, staging: &Path) -> Result<()> {
     copy_verified(snapshot, staging, &manifest)
 }
 
+/// Replace the restored tree's token signing key with a new random one, so
+/// every sign-in issued before the restore (including ones revoked since the
+/// snapshot) stops working. The community identity (wabidb/root_key) stays.
+fn replace_signing_key(tree: &Path) -> Result<()> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| format!("Cannot obtain secure randomness for the sign-in key: {e}"))?;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = tree.join("jwt_secret");
+    fs::remove_file(&path).map_err(|e| e.to_string())?;
+    write_private(&path, hex.as_bytes())?;
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The file `wabi-server` looks for at start (`RESTORE_SIGN_OUT_MARKER` in
+/// its `instance_archive`): it signs every account out through its revocation
+/// list before serving, then removes the file. The new key alone does not end
+/// Lore connect tokens (`wabi-sync` logins), which are not signed with it.
+const SIGN_OUT_MARKER: &str = "signed-out-on-restore";
+
+fn write_sign_out_marker(tree: &Path) -> Result<()> {
+    let path = tree.join(SIGN_OUT_MARKER);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
+        Ok(_) => return Err("The restored community holds an unexpected sign-out marker".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    write_private(&path, b"sign everyone out at the next start\n")?;
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Cut off push for every device registered before the restore (owner's
+/// answers 12 and 42): the snapshot's `web_push.json` keeps its server (VAPID)
+/// keys and members' settings, and loses its device list, so a device signed
+/// out or banned after the snapshot is not brought back. A file the server
+/// could not read is removed (it would set it aside and start fresh anyway;
+/// the snapshot keeps the original).
+fn drop_push_devices(tree: &Path) -> Result<()> {
+    let path = tree.join("web_push.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let rewritten = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(mut file)) => {
+            file.insert(
+                "subscriptions".into(),
+                serde_json::Value::Object(Default::default()),
+            );
+            Some(serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
+    fs::remove_file(&path).map_err(|e| e.to_string())?;
+    if let Some(bytes) = rewritten {
+        write_private(&path, &bytes)?;
+    }
+    #[cfg(unix)]
+    fs::File::open(tree)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Keep current and replacement advisory leases held through tree publication.
 /// A restore never renames a possibly live community or removes its original.
 pub fn install_restore(
@@ -406,6 +480,22 @@ pub fn install_restore(
         None
     };
     restore_copy(snapshot, staging)?;
+    // Owner's answer 42: a restore signs everyone out. The snapshot and the
+    // preserved before-restore copy keep their own keys.
+    if write_sign_out_marker(staging).is_err() || replace_signing_key(staging).is_err() {
+        let _ = fs::remove_dir_all(staging);
+        return Err(
+            "Could not write a new sign-in key for the restored community; nothing was replaced"
+                .into(),
+        );
+    }
+    if drop_push_devices(staging).is_err() {
+        let _ = fs::remove_dir_all(staging);
+        return Err(
+            "Could not turn off notifications for devices signed in before the restore; nothing was replaced"
+                .into(),
+        );
+    }
     // Hold the replacement's own inode before publishing it at the live path.
     let mut staged_lease = SnapshotLease::acquire(staging)?;
     if had_data {
@@ -815,6 +905,115 @@ mod tests {
         assert!(data.join("keep-original").is_file());
         assert!(failed.join("jwt_secret").is_file());
         assert!(data.join("wabidb/.lock").is_file());
+    }
+    #[test]
+    fn install_restore_writes_a_new_signing_key_and_keeps_the_snapshot() {
+        let t = Temporary::new();
+        let data = t.data();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        let key = fs::read(data.join("jwt_secret")).unwrap();
+        assert_ne!(key, b"jwt-identity");
+        assert_eq!(key.len(), 64);
+        assert!(key
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(data.join("jwt_secret"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The snapshot and the before-restore copy keep their own key.
+        assert_eq!(
+            fs::read(backup.join("data/jwt_secret")).unwrap(),
+            b"jwt-identity"
+        );
+        validate(&backup).unwrap();
+        assert_eq!(
+            fs::read(original.join("jwt_secret")).unwrap(),
+            b"jwt-identity"
+        );
+        // The community identity does not change.
+        assert_eq!(
+            fs::read(data.join("wabidb/root_key")).unwrap(),
+            fs::read(original.join("wabidb/root_key")).unwrap()
+        );
+        // The server also signs everyone out at its first start (Lore connect
+        // tokens are not signed with jwt_secret); the snapshot and the
+        // before-restore copy carry no such marker.
+        let marker = fs::symlink_metadata(data.join("signed-out-on-restore")).unwrap();
+        assert!(marker.is_file() && !marker.file_type().is_symlink());
+        assert!(!backup.join("data/signed-out-on-restore").exists());
+        assert!(!original.join("signed-out-on-restore").exists());
+        // A second restore of the same snapshot writes yet another key.
+        let second = t.0.join("second");
+        let (staging2, original2) = (t.0.join("staging2"), t.0.join("original2"));
+        assert!(!install_restore(&backup, &second, &staging2, &original2).unwrap());
+        let second_key = fs::read(second.join("jwt_secret")).unwrap();
+        assert_ne!(second_key, key);
+        assert_ne!(second_key, b"jwt-identity");
+        assert_eq!(second_key.len(), 64);
+    }
+    #[test]
+    fn install_restore_drops_push_devices_but_keeps_vapid_keys() {
+        let t = Temporary::new();
+        let data = t.data();
+        let push = serde_json::json!({
+            "preferences": {"7": {"directMessages": false, "calls": true}},
+            "pushChannels": {"7": ["general"]},
+            "vapidPrivatePem": "PEM-PRIVATE",
+            "vapidPublicB64": "PUBLIC-B64",
+            "vapidSubject": "mailto:owner@example.test",
+            "subscriptions": {
+                "https://push.example.test/device-1": {
+                    "userId": 7, "deviceId": "phone", "endpoint": "https://push.example.test/device-1",
+                    "p256dh": "k", "auth": "a", "platform": "web", "userAgent": null,
+                    "updatedAtMs": 1, "sessionJti": "jti-1", "sessionIat": 1
+                }
+            }
+        });
+        let push_bytes = serde_json::to_vec(&push).unwrap();
+        write_private(&data.join("web_push.json"), &push_bytes).unwrap();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        let restored: serde_json::Value =
+            serde_json::from_slice(&fs::read(data.join("web_push.json")).unwrap()).unwrap();
+        // Every device registered before the restore stops getting push.
+        assert_eq!(restored["subscriptions"], serde_json::json!({}));
+        // The server keys and members' settings stay, so devices can register again.
+        for field in ["vapidPrivatePem", "vapidPublicB64", "vapidSubject", "preferences", "pushChannels"] {
+            assert_eq!(restored[field], push[field], "{field}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(data.join("web_push.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The snapshot and the before-restore copy are unchanged.
+        assert_eq!(fs::read(backup.join("data/web_push.json")).unwrap(), push_bytes);
+        validate(&backup).unwrap();
+        assert_eq!(fs::read(original.join("web_push.json")).unwrap(), push_bytes);
+    }
+    #[test]
+    fn install_restore_removes_an_unreadable_push_file() {
+        let t = Temporary::new();
+        let data = t.data();
+        write_private(&data.join("web_push.json"), b"{not json").unwrap();
+        let backup = t.0.join("1");
+        snapshot(&data, &backup).unwrap();
+        let original = t.0.join("original");
+        assert!(install_restore(&backup, &data, &t.0.join("staging"), &original).unwrap());
+        assert!(!data.join("web_push.json").exists());
+        assert_eq!(fs::read(backup.join("data/web_push.json")).unwrap(), b"{not json");
     }
     #[test]
     fn restore_does_not_move_live_data_even_after_backup_validation() {

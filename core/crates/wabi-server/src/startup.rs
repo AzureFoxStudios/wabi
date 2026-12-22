@@ -8,6 +8,7 @@ use crate::{api, helper_client, listener, personal_planner, state};
 use crate::nodes::NodeCapability;
 use crate::state::AppState;
 use clap::Parser;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -389,6 +390,46 @@ pub async fn run_with_modules(
     let listener = TcpListener::from_std(listener::bind_configured(&args.host, args.port)?)?;
     let bound_addr = listener.local_addr()?;
 
+    // Owner's answer 44: the break-glass and checkpoint routes get their own
+    // door, bound to 127.0.0.1 only. When a secret is set and the door cannot
+    // open on its port, refuse to start: the emergency commands are never
+    // silently missing. Bound here, beside the main listener and before
+    // storage opens, so a refusal leaves the data untouched.
+    let operator_door = match operator_door_plan(
+        std::env::var("WABI_OPERATOR_SECRET").ok().as_deref(),
+        std::env::var_os("WABI_OPERATOR_PORT").as_deref(),
+        bound_addr.port(),
+    ) {
+        OperatorDoor::Closed => None,
+        OperatorDoor::Invalid(message) => anyhow::bail!(message),
+        OperatorDoor::DefaultedConflict => anyhow::bail!(
+            "Operator break-glass door cannot open on 127.0.0.1:{DEFAULT_OPERATOR_PORT}: it is the main port. \
+             Set WABI_OPERATOR_PORT to a free port other than the main port, or unset WABI_OPERATOR_SECRET."
+        ),
+        OperatorDoor::Explicit(port) | OperatorDoor::Defaulted(port) => {
+            let door = listener::bind_configured("127.0.0.1", port).map_err(|error| {
+                anyhow::anyhow!(
+                    "Operator break-glass door cannot open on 127.0.0.1:{port} ({error}). \
+                     Set WABI_OPERATOR_PORT to a free port, or unset WABI_OPERATOR_SECRET."
+                )
+            })?;
+            let door = TcpListener::from_std(door)?;
+            let port = door.local_addr()?.port();
+            // Owner's question T2, warn default: a weak secret still opens
+            // the door; say once what to change, never the value.
+            if let Some(warning) = std::env::var("WABI_OPERATOR_SECRET")
+                .ok()
+                .and_then(|secret| crate::api::operator::operator_secret_warning(&secret))
+            {
+                tracing::warn!("{warning}");
+                // Tracing writes only to the log file; stderr is what
+                // `docker logs` and a terminal show.
+                eprintln!("{warning}");
+            }
+            Some((door, port))
+        }
+    };
+
     // Compute uploads_dir and blacklist_file before data_dir is consumed.
     // Accept both the legacy UPLOADS_DIR name and the WABI_-prefixed alias so
     // container configs don't silently fall back to data_dir/uploads (which is
@@ -479,6 +520,9 @@ pub async fn run_with_modules(
     let state = Arc::new(
         AppState::new_for_host(config.clone(), desktop_bootstrap_token, modules).await?,
     );
+    if state.admin_peer_actions_granted().await {
+        info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
+    }
     // Create staging only after the missing-registry recovery guard inspects
     // uploads; an empty fresh instance must not look like lost upload history.
     std::fs::create_dir_all(format!("{}/.tmp", config.uploads_dir))?;
@@ -660,10 +704,20 @@ pub async fn run_with_modules(
                             }
                         };
                         last_full_sweep = Some(std::time::Instant::now());
-                        channels
+                        let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)
-                            .collect()
+                            .collect();
+                        // Deleted DMs and groups drop out of the channel list;
+                        // an exact retention entry still reaches them.
+                        let sidecar_keys: Vec<String> = match api::retention_policy::all(&state.config.data_dir) {
+                            Ok(entries) => entries.into_keys().collect(),
+                            Err(error) => {
+                                tracing::warn!("[retention-reaper] failed to read retention entries: {error}");
+                                Vec::new()
+                            }
+                        };
+                        api::retention_policy::sweep_ids(listed, sidecar_keys)
                     } else {
                         state
                             .fast_retention_channels
@@ -675,65 +729,10 @@ pub async fn run_with_modules(
                     };
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
-                        // Serialize against policy changes through this deletion batch.
-                        let _policy_guard = state.retention_policy_lock.lock().await;
-                        let ranges = match api::retention_policy::epochs(
-                            &state.config.data_dir,
-                            &channel_id,
-                        ) {
-                            Ok(Some(epochs)) => {
-                                api::retention_policy::expired_ranges(&epochs, now_micros)
-                            }
-                            Ok(None) => {
-                                match api::retention_policy::channel_expiry_micros(&state, &channel_id)
-                                    .await
-                                {
-                                    Ok(Some(micros)) => vec![(0, now_micros.saturating_sub(micros))],
-                                    Ok(None) => continue,
-                                    Err(error) => {
-                                        tracing::warn!(channel = %channel_id, "[retention-reaper] policy lookup failed: {error}");
-                                        continue;
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                tracing::warn!(channel = %channel_id, "[retention-reaper] policy lookup failed: {error}");
-                                continue;
-                            }
-                        };
-                        for (from, through) in ranges {
-                            let messages = match wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
-                                &state.wdb.engine().projection_state(), &channel_id, from, through, 1000,
-                            ) {
-                                Ok(messages) => messages,
-                                Err(error) => {
-                                    tracing::warn!(channel = %channel_id, "[retention-reaper] message lookup failed: {error}");
-                                    continue;
-                                }
-                            };
-                            for message in messages {
-                                if state
-                                    .wdb
-                                    .delete_message(&message.message_id, 0)
-                                    .await
-                                    .is_err()
-                                {
-                                    continue;
-                                }
-                                state
-                                    .session_messages
-                                    .write()
-                                    .await
-                                    .entry(channel_id.clone())
-                                    .or_default()
-                                    .retain(|item| {
-                                        item.get("id").and_then(|value| value.as_str())
-                                            != Some(message.message_id.as_str())
-                                    });
-                                if let Some(io) = state.socket_io() {
-                                    let _ = io.to(channel_id.clone()).emit("message-deleted", &serde_json::json!({"channelId": channel_id, "messageId": message.message_id})).await;
-                                }
-                            }
+                        if let Err(error) = api::retention_policy::sweep_expired_channel(
+                            &state, &channel_id, now_micros, 1000,
+                        ).await {
+                            tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
                         }
                     }
                 }).await;
@@ -830,6 +829,10 @@ pub async fn run_with_modules(
     // created there too — it must be added before the router is finalised.
     let app = crate::app_router::build_app_router(state.clone());
 
+    if let Some((_, port)) = &operator_door {
+        let _ = state.operator_port.set(*port);
+    }
+
     // This record is address discovery only; supervisors must still check
     // /readyz and /api/setup/status while observing child liveness.
     if args.print_bound_address {
@@ -839,7 +842,27 @@ pub async fn run_with_modules(
     info!("✅ Server ready on {}", bound_addr);
     info!("🌐 Frontend: http://localhost:{}", config.port);
     info!("🔌 API: http://localhost:{}/api", config.port);
-    info!("🔧 Operator break-glass available on loopback (set WABI_OPERATOR_SECRET)");
+    let (door_stop, door_stopped) = tokio::sync::watch::channel(());
+    let door_task = match operator_door {
+        Some((door, port)) => {
+            info!("🔧 Operator break-glass on 127.0.0.1:{port} (loopback only)");
+            let router = crate::app_router::build_operator_router(state.clone());
+            let mut stopped = door_stopped;
+            Some(tokio::spawn(
+                axum::serve(door, router.into_make_service_with_connect_info::<SocketAddr>())
+                    .with_graceful_shutdown(async move {
+                        // Fires when the main listener starts its graceful
+                        // shutdown, or when that future is dropped.
+                        let _ = stopped.changed().await;
+                    })
+                    .into_future(),
+            ))
+        }
+        None => {
+            info!("🔧 Operator break-glass is off: set WABI_OPERATOR_SECRET to serve it on 127.0.0.1 only");
+            None
+        }
+    };
 
     let shutdown_state = state.clone();
     let server_result = axum::serve(
@@ -848,6 +871,7 @@ pub async fn run_with_modules(
     )
     .with_graceful_shutdown(async move {
         wait_for_shutdown(args.shutdown_on_stdin_close).await;
+        let _ = door_stop.send(());
         #[cfg(target_os = "linux")]
         if let Some(publisher) = &shutdown_state.recovery_publication {
             if let Err(error) = publisher.shutdown().await {
@@ -874,6 +898,11 @@ pub async fn run_with_modules(
         shutdown_state.tailcat.shutdown().await;
     })
     .await;
+    // The door's stop signal was sent, or its sender dropped with the future.
+    let door_result = match door_task {
+        Some(task) => task.await.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+        None => Ok(()),
+    };
 
     // Also drain after an unexpected serve error or a cancelled graceful
     // waiter. Retained supervision returns the actual repeated terminal
@@ -884,11 +913,114 @@ pub async fn run_with_modules(
         None => Ok(()),
     };
     server_result?;
+    door_result?;
     #[cfg(target_os = "linux")]
     publication_result?;
 
     info!("Server shut down gracefully");
     Ok(())
+}
+
+/// Default port of the operator door when `WABI_OPERATOR_PORT` is unset.
+pub const DEFAULT_OPERATOR_PORT: u16 = 3091;
+
+/// Where the operator door opens (owner's answer 44). Pure, so every case is
+/// testable without binding anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorDoor {
+    /// No operator secret: no door.
+    Closed,
+    /// `WABI_OPERATOR_PORT` names the port.
+    Explicit(u16),
+    /// No `WABI_OPERATOR_PORT`: the default port.
+    Defaulted(u16),
+    /// No `WABI_OPERATOR_PORT`, and the default is the main port.
+    DefaultedConflict,
+    /// `WABI_OPERATOR_PORT` is malformed or the main port.
+    Invalid(String),
+}
+
+pub fn operator_door_plan(
+    secret: Option<&str>,
+    port: Option<&std::ffi::OsStr>,
+    main_port: u16,
+) -> OperatorDoor {
+    // A value that is set but is not valid UTF-8 is malformed, not unset: it
+    // must refuse the start like any other bad value (choice for 44).
+    let port = match port.map(|p| p.to_str().ok_or(p)) {
+        None => None,
+        Some(Ok(text)) => Some(text.trim()).filter(|p| !p.is_empty()),
+        Some(Err(raw)) => {
+            if secret.is_none_or(str::is_empty) {
+                tracing::warn!(
+                    "WABI_OPERATOR_PORT is set but WABI_OPERATOR_SECRET is not; the operator door stays closed"
+                );
+                return OperatorDoor::Closed;
+            }
+            return OperatorDoor::Invalid(format!(
+                "WABI_OPERATOR_PORT must be a free port other than the main port (got {:?}, which is not valid text)",
+                raw.to_string_lossy()
+            ));
+        }
+    };
+    if secret.is_none_or(str::is_empty) {
+        if port.is_some() {
+            tracing::warn!(
+                "WABI_OPERATOR_PORT is set but WABI_OPERATOR_SECRET is not; the operator door stays closed"
+            );
+        }
+        return OperatorDoor::Closed;
+    }
+    match port {
+        None if main_port == DEFAULT_OPERATOR_PORT => OperatorDoor::DefaultedConflict,
+        None => OperatorDoor::Defaulted(DEFAULT_OPERATOR_PORT),
+        Some(value) => match value.parse::<u16>() {
+            Ok(p) if p != 0 && p != main_port => OperatorDoor::Explicit(p),
+            _ => OperatorDoor::Invalid(format!(
+                "WABI_OPERATOR_PORT must be a free port other than the main port (got {value:?})"
+            )),
+        },
+    }
+}
+
+#[cfg(test)]
+mod operator_door_tests {
+    use super::{operator_door_plan, OperatorDoor};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn operator_door_plan_follows_answer_44() {
+        let s = Some("secret");
+        let p = |v: &'static str| Some(OsStr::new(v));
+        assert_eq!(operator_door_plan(None, None, 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(None, p("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(Some(""), p("4000"), 3001), OperatorDoor::Closed);
+        assert_eq!(operator_door_plan(s, None, 3001), OperatorDoor::Defaulted(3091));
+        assert_eq!(operator_door_plan(s, p(""), 3001), OperatorDoor::Defaulted(3091));
+        assert_eq!(operator_door_plan(s, None, 3091), OperatorDoor::DefaultedConflict);
+        assert_eq!(operator_door_plan(s, p("4001"), 3001), OperatorDoor::Explicit(4001));
+        for bad in ["abc", "3001", "0", "65536", "-1"] {
+            assert!(
+                matches!(operator_door_plan(s, p(bad), 3001), OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
+                "{bad}"
+            );
+        }
+    }
+
+    /// A value that is set but is not valid UTF-8 is malformed: it refuses the
+    /// start like any other bad value, and does not count as unset (which
+    /// would open the door on the default port).
+    #[cfg(unix)]
+    #[test]
+    fn operator_door_plan_refuses_a_port_that_is_not_text() {
+        use std::os::unix::ffi::OsStrExt;
+        let bad = OsStr::from_bytes(b"30\xff91");
+        let plan = operator_door_plan(Some("secret"), Some(bad), 3001);
+        assert!(
+            matches!(plan, OperatorDoor::Invalid(ref m) if m.contains("WABI_OPERATOR_PORT")),
+            "{plan:?}"
+        );
+    }
 }
 
 fn print_bound_address(address: SocketAddr) -> std::io::Result<()> {

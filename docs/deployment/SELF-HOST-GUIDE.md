@@ -70,6 +70,16 @@ key. It is **not yet an automatic first-time invitation path**: a new guest
 cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
+On the `claude/bold-pasteur-gfch5s` branch (not merged, not released), guest
+accounts (joining without a password) are off until the owner or an admin turns
+them on in Settings › Admin › Who can join, and a server that never saved this
+setting stops admitting new guests after the update; a guest then gets 403
+"Guest access is disabled on this server". A server whose saved setting already
+says guests are allowed keeps admitting them (older setup screens ticked that
+box by default), so check the switch after updating. On the same branch, closing
+guest access also signs out guests already inside, so a server that never saved
+the setting signs out every guest at its first start after the update.
+
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity
 is not a calling or GPS test. Public access should use HTTPS, with calling/TURN
@@ -119,12 +129,27 @@ Snapshots appear in the hosting folder's `backups` directory. After stopping
 hosting, copy the entire hosting folder, including `host.json` and the snapshots,
 to another disk using your file manager. A copy on the same disk
 protects against some mistakes, but not disk loss. Backups contain community
-secrets and server-readable content; keep them private.
+secrets and server-readable content; keep them private. To restore from a
+copied hosting folder, put the folder back, then choose the snapshot in hosting
+settings and **Restore**; copying the data folder back by hand keeps every old
+sign-in valid.
 
 To restore an available snapshot, choose it in hosting settings and confirm.
 Wabi validates the snapshot, stops hosting, restores through a staging folder
 and keeps the previous data in `before-restore-…`. A failed startup retains
 recovery files. It does not merge communities or delete the previous tree.
+
+A restore signs every person out, the owner included. The restored community
+gets a newly generated sign-in key (`jwt_secret`) and its first start signs
+every account out, so every sign-in and every Lore connect token (`wabi-sync`
+login) made before the restore stops working; the snapshot and the `before-restore-…` copy keep
+their own keys, and the community identity stays the same. Everyone signs in
+again with the password they had when the snapshot was taken. These come back
+as they were in the snapshot: bans, role and password changes, bot keys revoked
+since (they work again), invites revoked since and recovery codes used since.
+Repeat those changes after restoring: ban again, revoke the bot keys again and
+give out new recovery codes. Notifications stop on every device registered
+before the restore; each person turns them on again after signing in.
 Keep the saved `host.json` with a full hosting-folder backup: it records the
 community identity, local port and data location. Restoring on a different
 machine currently needs an operator migration; see

@@ -114,9 +114,9 @@
       "rank": null, "id": "B-13", "severity": "P2",
       "title": "Human-adjudicate 85 HTTP + 27 Socket.IO REVIEW rows in the authorization matrix",
       "owner": "Security / Backend lead", "ifs": "not-filed", "tracker": null,
-      "evidence": "2026-11-authorization-matrix.md generated 452 rows; 112 have no handler-level guard token",
+      "evidence": "2026-11-authorization-matrix.md generated 452 rows; 112 have no handler-level guard token. Partly done, not met (2026-12-09): an AI-run audit on branch claude/bold-pasteur-gfch5s (not merged, not deployed) gave a verdict to every entry point (528), including all 84 HTTP and 29 Socket.IO rows a script counts as REVIEW on the matrix just before that branch; suspected holes had an independent AI second reader. No human has judged these rows, and the regenerated matrix at the branch head still shows 82 HTTP and 29 Socket.IO REVIEW rows in the guard column, because the generator searches for keywords and does not read the verdicts. See docs/audits/2026-12-authorization-adjudication.md, section 'The November review list (backlog item B-13)'",
       "fix": "reviewed matrix with guard or explicit no-guard rationale per row",
-      "proof_gate": "matrix regenerated with zero REVIEW rows", "target": "backlog"
+      "proof_gate": "matrix regenerated with zero REVIEW rows, and a human's sign-off on the adjudication", "target": "backlog"
     },
     {
       "rank": null, "id": "B-14", "severity": "P2",
@@ -133,6 +133,94 @@
       "evidence": "cargo tree --duplicates not run; 6 lifecycle scripts remain allowlisted",
       "fix": "version auction + CI flag",
       "proof_gate": "cargo tree --duplicates + full build + 3-OS CI matrix", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-16", "severity": "Owner decision",
+      "title": "GET /api/blobs/{hash} serves any blob's bytes to an anonymous caller who knows the hash",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "helper_client.rs blob_mirror downloads it with no credential; listed in OPEN_PENDING_OWNER_DECISION in tests/authz_default_deny_contract.rs, not approved",
+      "fix": "owner decision: PUBLIC_ROUTES, or a helper credential plus a refusal test",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-17", "severity": "Owner decision",
+      "title": "GET /api/blobs/{hash}/meta gives an anonymous caller uploader id, channel id, message id, name, MIME type, size and storage nodes",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "helper_client.rs blob_mirror reads originalName/mimeType with no credential; listed in OPEN_PENDING_OWNER_DECISION, not approved",
+      "fix": "as B-16",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-18", "severity": "Owner decision",
+      "title": "GET /api/addons lists every enabled add-on to an anonymous caller (F-08)",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "no anonymous client caller found; frontend readers run signed in; tests/workspace_contract.rs reads it anonymously; listed in OPEN_PENDING_OWNER_DECISION, not approved. Owner answered question 39 on 2026-12-10: signed-in people only; not built",
+      "fix": "owner decision; if closed, AuthUser on the handler with a refusal test",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-19", "severity": "Owner decision",
+      "title": "GET /api/addons/{id} returns one add-on's capability record to an anonymous caller (F-08)",
+      "owner": "Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "no anonymous client caller found (addons/loader.ts runs signed in); listed in OPEN_PENDING_OWNER_DECISION, not approved. Owner answered question 39 on 2026-12-10: signed-in people only; not built",
+      "fix": "as B-18",
+      "proof_gate": "the entry leaves OPEN_PENDING_OWNER_DECISION", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-20", "severity": "Owner decision",
+      "title": "Answer the open owner questions of the December authorization audit, then build the chosen answers",
+      "owner": "Owner, then Backend lead", "ifs": "not-filed", "tracker": null,
+      "evidence": "45 questions in docs/audits/evidence/2026-12-authz/results/owner-questions.json plus question 46 (who may send the pieces of an upload), each with a recommended answer (a), and the open decisions beyond the numbered questions. B-16 to B-19 are questions 38 and 39 of this set. Answered on 2026-12-10 (recorded in docs/plans/2026-12-08-authorization-adjudication.md, 014efec), with later replies in the ninth and tenth replies and the owner's answer L1/L2. Still waiting: H1, H2, H4 and H5, A1 to A6, R1 to R6, T1 to T3, N1 to N4, V1 and V2, and the open decisions beyond the numbered questions. Answers are built in build rounds 8a to 8c8; the rest of the queue is in the build order. See docs/audits/2026-12-authorization-adjudication.md, sections 'Decisions waiting for the owner' and 'Open decisions beyond the numbered questions'",
+      "fix": "owner answers; then build following the checked, unapproved plan in owner-answers-plan.json and its build order",
+      "proof_gate": "the owner's answers recorded in docs/plans/2026-12-08-authorization-adjudication.md; each built task with a regression test that failed first; full server suite", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-21", "severity": "P1",
+      "title": "Real-browser, real-terminal and real-device acceptance of the December authorization branch before any deploy",
+      "owner": "Owner / QA lead", "ifs": "not-filed", "tracker": null,
+      "evidence": "None done: two-device call, admin password reset screen with step-up, terminal admin reset, breakout drags, browser smoke script against a release build, the admins-on-admins switch screens, web screens changed by the fixes and the rank rule, guest profile-picture upload, desktop release build. See docs/audits/2026-12-authorization-adjudication.md, section 'Before any deploy'",
+      "fix": "run the checklist on real devices",
+      "proof_gate": "every item in the report's 'Before any deploy' checklist ticked with dated evidence", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-22", "severity": "P1 / Medium",
+      "title": "Known authorization gaps the December audit did not fix",
+      "owner": "Backend lead", "ifs": "not-filed", "tracker": null,
+      "evidence": "the first pass left 4 holes open and 3 partly fixed out of 65 rows, and 5 of the 13 holes the later rounds confirmed are not fully fixed (policy-bypass#2 is also a first-pass row); the bundled TURN relay reaching private addresses (execution-proxy#5) and phone notifications that outlive a ban or sign-out (push-messages#2) are fixed on the branch and no longer count; any admin can delete a whole community channel against the rank rule; smaller gaps listed by area. See docs/audits/2026-12-authorization-adjudication.md, section 'Known gaps that are not fixed'. **Update 2026-12-10 (branch, not merged, not deployed; AI work, no human review):** closed on the branch with a failing-first test: the invitation spent by a racing sign-up, guest join or new bot (b197c77, 6fa96ca); the bot role menu offering Moderator or Admin (4acda1e, f6a4374); channel parent loops (b3d892f, 158e929, 9d6f712); a recording stop reaching only the recorder (08679f4, c853892); a DM create abandoned on another DM's error (64a1221, a5940ee); the forum showing \"Forbidden\" (a9e0281, 1b873b7); refused uploads answering 500 (5b65d09, 6220b22); the revision part of the signed Lore link, L15 (8ed7a81). Still open from those rows: a rename can still spend an invitation; a loop saved by older code stays saved; a \"direct call\" recording scope with no call is accepted; a signed Lore link outlives \"sign out everywhere\" by up to an hour; five member screens post to the admin-only upload. Left by this round's repairs: GET /api/user/profile-media still shows its owner a bad address planted before 9c7bdc0 until the next save. Over the round's limit of 12 tasks, not built: tests for a wrong upload token, guest file conversion and the other staff pages behind the guest check; a Lore promote that checks a revoked upload before a name clash; recording which admin lifted a payment block (changes a WabiStore method; check readers of caller_user_id); a Lore test for a bot stored as Moderator; a test of renaming to the reserved bot name over the socket; refused storage delete tests; fence labels that match the real checks. Dropped: re-checking a mute or timeout under the channel gate before a send (mutes and timeouts do not take that gate, so it only moves the gap); a test for a voice mute placed by a previous owner (proves nothing new). See docs/audits/2026-12-authorization-adjudication.md, section 'After the report: the round of 10 December' **Update 2026-12-12, build round 8c4 (branch, not merged, not deployed; AI work, no human review):** the bundled TURN relay reaching private addresses (execution-proxy#5) is fixed on the branch in the relay's configuration (c117b1e, test turn_configuration_contract::coturn_relay_refuses_private_and_internal_peers_unless_listed); not tried against a real coturn, and coturn installed by hand needs the same lines copied in.",
+      "fix": "per gap, or a recorded owner decision",
+      "proof_gate": "each gap closed with a regression test that failed first, or closed by a recorded owner decision", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-23", "severity": "P2",
+      "title": "Second reading of what the December audit left unchecked (done 2026-12-10 on the branch)",
+      "owner": "Security / Backend lead", "ifs": "not-filed", "tracker": null,
+      "evidence": "Second reading of what the December audit left unchecked. **Done 2026-12-10** by an AI second reader (not a human review), recorded in the audit report (section 'After the report: the round of 10 December'), not in the evidence files: findings.json still says unverified for 18 findings and review.json has no verdict for 3 problems. Results: of the 18 findings, 11 are real (gap-guard-to-commit-atomicity#1 and gap-socketio-outside-rate-limit#1 medium; gap-guard-to-commit-atomicity#4, gap-name-canonicalisation#3 and #4, gap-socketio-outside-rate-limit#2, gap-archive-export-restore-content#2, gap-tauri-ipc-boundary#1 low; gap-archive-export-restore-content#4, gap-tauri-ipc-boundary#2 and #4 informational), 3 were already fixed and 4 are not a problem; all 3 review problems were already fixed. Of the 11, only gap-guard-to-commit-atomicity#4 is fixed (f40b859, 620da24, 57a0b94). Still open: gap-guard-to-commit-atomicity#1 needs a large Lore import redesign; gap-name-canonicalisation#4 was judged too wide to build; the two socket rate-limit findings and gap-name-canonicalisation#3 wait for an owner decision; gap-archive-export-restore-content#2 and #4 follow owner answers 42 and 43 (given 2026-12-10, not built); the three desktop findings wait for owner question 45. The connect-time Socket.IO defect (a join sent right after 40 could be dropped) was confirmed by the second reader and fixed on the branch in da03c70; an older bug found beside it, where a broken connect could hold the revocations lock for ever, was fixed in eec5e20 and repaired in 649d22f and b1ad0ef. Not tried in a real browser. Still uncertain: whether that defect caused the one timeout of racing_answer_and_cancel_never_leave_a_signalling_link (it passed in the next full run). The intermittent failure of concurrent_opposing_parent_changes_cannot_store_a_parent_loop was found to come from the tests' connection helper (a routine ping before or with the connected answer), not from b1ad0ef or the server; the helpers were fixed in 36435a1 and 1ca43db, and the test then passed 90 runs in a row and the next full run. See docs/audits/2026-12-authorization-adjudication.md, sections 'Findings first left without a second reading' and 'The one test that timed out once'",
+      "fix": "independent second reading of each",
+      "proof_gate": "a recorded second-reader verdict for each (met on the branch, not yet in the evidence files); confirmed ones become fixes with a failing-first test or a recorded owner decision", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-24", "severity": "P2",
+      "title": "The 33 hardening notes the December audit sent to the backlog",
+      "owner": "Backend lead", "ifs": "not-filed", "tracker": null,
+      "evidence": "32 hardening, 1 design question; 27 low, 5 informational, 1 medium (no per-account password attempt limit, unauthenticated#8). One is already fixed on the branch (sio-whiteboard#1). See docs/audits/2026-12-authorization-adjudication.md, section 'Notes sent to the backlog'. **Update 2026-12-10 (branch only):** also fixed on the branch: user#1 (9c7bdc0, af0eaec), node-secrets#6 (1722def, 231310b), boosters#1 (103f170); the rank part of admin-2#3 (session revoke by id is owner-only, 0c7e219), which still needs no step-up. Statuses in findings.json were not updated",
+      "fix": "per note",
+      "proof_gate": "each note fixed with a regression test or closed with a written rationale", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-25", "severity": "P1",
+      "title": "Human security review of branch claude/bold-pasteur-gfch5s",
+      "owner": "Security lead (human)", "ifs": "not-filed", "tracker": null,
+      "evidence": "The December audit, its second readings and its reviews were all done by AI agents; no human security reviewer has checked the findings, the fixes or the tests; the plan's final independent review of the whole branch diff has not been done. See docs/audits/2026-12-authorization-adjudication.md, sections 'Limits of the method' and 'What this audit does not show'",
+      "fix": "human review of the branch diff",
+      "proof_gate": "a named human reviewer's written sign-off on the branch diff", "target": "backlog"
+    },
+    {
+      "rank": null, "id": "B-26", "severity": "P1",
+      "title": "Merge gates for the December authorization branch",
+      "owner": "Build/CI lead, Owner", "ifs": "not-filed", "tracker": null,
+      "evidence": "GitHub CI has never run on the branch; the private-details check passes again since f198aae (fix-results.json scrubbed, three example addresses allowlisted; python3 -m unittest discover -s scripts/tests OK at 014efec); GitHub reported zero check runs and a pending combined status with zero reports for 014efec when checked on 2026-12-10, and there is no pull request; nothing in the records shows the 12 sandbox-only test failures passing on a machine where they could; the Spanish and Thai switch text has had no native-speaker check; the owner has not re-approved the switch's changed warning text; the full run of 2026-12-10 had one failure off the sandbox list (concurrent_opposing_parent_changes_cannot_store_a_parent_loop, intermittent); its cause was the test connection helper, fixed in 36435a1 and 1ca43db, and the next full run (7fe6412, 1446 passed, 12 failed) had none off the list. See docs/audits/2026-12-authorization-adjudication.md, sections 'Has GitHub's own test system run on this branch?' and 'Known gaps that are not fixed'",
+      "fix": "run CI; run the 12 tests off-sandbox; find the cause of the intermittent connect failure; human translation check; owner approval",
+      "proof_gate": "CI green on the branch; python3 -m unittest discover -s scripts/tests OK; the 12 tests pass on a non-sandbox machine; translations and warning text approved", "target": "backlog"
     }
   ]
 }

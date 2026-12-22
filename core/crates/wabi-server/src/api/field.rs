@@ -220,8 +220,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     // must explicitly opt in on the Authority before any session route exists.
     let router = Router::new();
     if !pilot_enabled() {
+        // Answer 39: only signed-in people learn whether this optional feature
+        // is on. Every /api/field path authenticates first, then answers 404.
         return router
             .route("/capability", get(pilot_disabled))
+            .fallback(pilot_disabled)
             .layer(axum::middleware::from_fn(super::games::no_store))
             .with_state(state);
     }
@@ -253,10 +256,10 @@ fn pilot_enabled() -> bool {
         .is_some_and(|value| value.trim() == "1")
 }
 
-async fn pilot_disabled() -> Result<Json<serde_json::Value>> {
+async fn pilot_disabled(_auth: AuthUser) -> Result<Json<serde_json::Value>> {
     Err(not_found())
 }
-async fn pilot_capability() -> Json<serde_json::Value> {
+async fn pilot_capability(_auth: AuthUser) -> Json<serde_json::Value> {
     Json(serde_json::json!({"enabled": true}))
 }
 

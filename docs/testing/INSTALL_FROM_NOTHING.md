@@ -113,6 +113,8 @@ The backup held `jwt_secret`, `wabidb/root_key` and the sidecars (`channel_reten
 
 "Restore onto a clean Authority" is ten prose steps with no commands. Run here, derived from the prose:
 
+(At the time of this run the section had ten steps. Since build round 8c3 of the authorization work, 11 December 2026, it has eleven: a new step 7 runs `wabi-instance-snapshot rotate-signing-key` on the copy, so every old sign-in ends, and it gives that command. The run below predates that step.)
+
 | # | Command |
 |---|---|
 | 22 | `mkdir -p restored/data` |

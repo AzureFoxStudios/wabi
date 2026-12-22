@@ -4,8 +4,10 @@
 //! real WabiDB; the Lore CLI is a shell stand-in (not the real `lore` binary).
 #![cfg(all(feature = "wabi-lore", unix))]
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -130,7 +132,7 @@ async fn fixture() -> Fixture {
     // Shell stand-in for the lore binary: every commit gets a fresh signature.
     let counter = path.join("commit-counter");
     let binary = path.join("lore-fixture");
-    std::fs::write(
+    fake_program::install_program(
         &binary,
         format!(
             "#!/bin/sh\n\
@@ -143,9 +145,7 @@ async fn fixture() -> Fixture {
              esac\n",
             c = counter.display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig {
         enabled: true,
         lore_binary_path: binary,

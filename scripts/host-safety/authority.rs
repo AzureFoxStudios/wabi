@@ -265,19 +265,43 @@ fn real_authority_owner_restart_profile_lock_snapshot_and_restore() {
         &profile::bootstrap_token().unwrap(),
     );
     assert_eq!(ready(&mut restored), address);
+    // Owner's answer 42: the restored community has a new signing key, so
+    // sign-ins made before the restore are refused.
+    let old_access = login.1["accessToken"].as_str().unwrap();
+    let old_refresh = login.1["refreshToken"].as_str().unwrap();
+    assert_eq!(
+        request(address, "/api/user/me", None, None, Some(old_access)).0,
+        401
+    );
     assert_eq!(
         request(
             address,
-            "/api/auth/login",
-            Some(json!({"username":"host-owner", "password":"host-test-password"})),
+            "/api/auth/refresh",
+            Some(json!({"refreshToken": old_refresh})),
             None,
             None
         )
         .0,
-        200
+        401
     );
+    let fresh = request(
+        address,
+        "/api/auth/login",
+        Some(json!({"username":"host-owner", "password":"host-test-password"})),
+        None,
+        None,
+    );
+    assert_eq!(fresh.0, 200, "{}", fresh.1);
+    let me = request(
+        address,
+        "/api/user/me",
+        None,
+        None,
+        Some(fresh.1["accessToken"].as_str().unwrap()),
+    );
+    assert_eq!(me.0, 200, "{}", me.1);
     assert!(restored.stop(Duration::from_secs(10)).unwrap());
-    assert_eq!(fs::read(root.join("data/jwt_secret")).unwrap(), jwt);
+    assert_ne!(fs::read(root.join("data/jwt_secret")).unwrap(), jwt);
     assert_eq!(
         fs::read(root.join("data/wabidb/root_key")).unwrap(),
         root_key

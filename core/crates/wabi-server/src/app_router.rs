@@ -508,6 +508,24 @@ mod cors_tests {
     }
 }
 
+/// What an AI app calls: OAuth discovery, registration, tokens, and MCP itself.
+/// Not under `/api`, so not in `docs/audits/authz-routes.json`; the refusals are
+/// covered by `tests/ai_connections_contract.rs`.
+fn ai_app_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    use crate::api::ai_connect as ai;
+    use axum::routing::post;
+    Router::new()
+        .route("/.well-known/oauth-protected-resource/mcp/{id}", get(ai::resource_metadata))
+        .route("/.well-known/oauth-authorization-server/mcp/{id}", get(ai::server_metadata))
+        .route("/mcp/{id}", post(ai::mcp))
+        .route("/mcp/{id}/register", post(ai::register))
+        .route("/mcp/{id}/token", post(ai::token))
+        .route("/mcp/{id}/revoke", post(ai::revoke))
+        .layer(axum::middleware::map_response(ai::no_store))
+        .layer(axum::extract::DefaultBodyLimit::max(ai::MAX_BODY))
+        .with_state(state)
+}
+
 /// Health check endpoint
 async fn health_check(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
@@ -878,11 +896,21 @@ async fn serve_static(
             // SPA fallback — deep links (e.g. /channels/x) get the SAME
             // composed shell as "/", so branding never flickers on
             // non-root navigations.
-            (
+            let mut response = (
                 [(CONTENT_TYPE, "text/html"), (CACHE_CONTROL, "no-cache")],
                 composed_index_html(&state).await,
             )
-                .into_response()
+                .into_response();
+            // The Allow page grants access with one press: no other site may
+            // put it in a frame, and its address must not travel onward.
+            // The app decodes its address, so `/%63onnect-ai` is the same page.
+            if path.starts_with("connect-ai") || path.contains('%') {
+                let headers = response.headers_mut();
+                headers.insert(axum::http::header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+                headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'".parse().unwrap());
+                headers.insert(axum::http::header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+            }
+            response
         }
     }
 }
@@ -900,6 +928,24 @@ async fn ip_deny_middleware(
     };
     if blacklist.is_ip_banned(&client_ip).await.is_some() {
         return (StatusCode::FORBIDDEN, "This address is blocked by this server's operator").into_response();
+    }
+    next.run(request).await
+}
+
+/// The main listener answers 403 to every `/api/operator` path, whatever the
+/// peer and headers, before any route runs (owner's answer 44). The routes are
+/// served by `build_operator_router` on the loopback-only operator door.
+async fn refuse_operator_paths(request: Request, next: axum::middleware::Next) -> Response {
+    let path = request.uri().path();
+    if path == "/api/operator" || path.starts_with("/api/operator/") {
+        return (
+            StatusCode::FORBIDDEN,
+            [(CACHE_CONTROL, "no-store, private")],
+            axum::Json(serde_json::json!({
+                "error": "Operator commands are served only on this machine's operator door; see the break-glass operator section of docs/SECURITY-MODEL.md"
+            })),
+        )
+            .into_response();
     }
     next.run(request).await
 }
@@ -984,6 +1030,55 @@ async fn json_body_budget_middleware(
     next.run(request).await
 }
 
+/// Rate limiting (configurable via env, default: 10 req/s, burst 20).
+fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
+    let rate_limit_rps = std::env::var("WABI_RATE_LIMIT_RPS")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(10);
+    let rate_limit_burst = std::env::var("WABI_RATE_LIMIT_BURST")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(20);
+    crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies()
+}
+
+/// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
+fn api_timeout_layer() -> TimeoutLayer {
+    TimeoutLayer::new(Duration::from_secs(
+        std::env::var("WABI_HTTP_TIMEOUT_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(30),
+    ))
+}
+
+/// The operator door's request timeout: a fixed 30 seconds (owner's answer
+/// 44). It never reads the environment, so `WABI_HTTP_TIMEOUT_SECS`, which
+/// still sets the main listener's `/api` timeout, cannot make the break-glass
+/// commands fail.
+pub fn operator_door_timeout() -> Duration {
+    Duration::from_secs(30)
+}
+
+/// Cuts an operator door request off after [`operator_door_timeout`] and says
+/// so in plain words. The command may already be partly done.
+pub async fn operator_door_timeout_middleware(
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    match tokio::time::timeout(operator_door_timeout(), next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::REQUEST_TIMEOUT,
+            axum::Json(serde_json::json!({
+                "error": "The operator command did not finish within 30 seconds. Check the server log before trying again; part of it may already have been done."
+            })),
+        )
+            .into_response(),
+    }
+}
+
 /// Build the full application router. Extracted from `main()` so tests can
 /// reach the fallback (`serve_static`).
 pub fn build_app_router(state: Arc<AppState>) -> Router {
@@ -994,16 +1089,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    // Rate limiting (configurable via env, default: 10 req/s, burst 20)
-    let rate_limit_rps = std::env::var("WABI_RATE_LIMIT_RPS")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(10);
-    let rate_limit_burst = std::env::var("WABI_RATE_LIMIT_BURST")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(20);
-    let rate_limit_state = crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies();
+    let rate_limit_state = rate_limit_state_from_env();
 
     Router::new()
         // Health checks (no rate limit)
@@ -1024,13 +1110,10 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
             "/api",
             crate::api::routes::create_api_router(state.clone())
                 .layer(axum::middleware::from_fn(metrics_middleware))
-                .layer(TimeoutLayer::new(Duration::from_secs(
-                    std::env::var("WABI_HTTP_TIMEOUT_SECS")
-                        .ok()
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(30),
-                ))),
+                .layer(api_timeout_layer()),
         )
+        // AI connections: 404 until the owner makes one.
+        .merge(ai_app_routes(state.clone()).layer(api_timeout_layer()))
         // WebSocket endpoint (plain WS, kept for future use)
         .nest("/ws", crate::websocket::ws_router(state.clone()))
         // Uploaded media files
@@ -1048,6 +1131,9 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
         .merge(crate::checkpoint_jobs::routes())
+        // Owner's answer 44: break-glass and checkpoint commands are served
+        // only on the local operator door, never on this listener.
+        .layer(axum::middleware::from_fn(refuse_operator_paths))
         .layer(axum::middleware::from_fn_with_state(state.clone(), ip_deny_middleware))
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         // Also bound direct Body readers (including Socket.IO polling), not
@@ -1062,4 +1148,47 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
+}
+
+/// The operator door (owner's answer 44): the break-glass and checkpoint
+/// routes alone, for the second listener startup binds to 127.0.0.1 only when
+/// `WABI_OPERATOR_SECRET` is set. No app, community API, Socket.IO, uploads or
+/// CORS; any other path is 404. `operator_auth` still guards every route.
+pub fn build_operator_router(state: Arc<AppState>) -> Router {
+    let max_body_bytes = state
+        .config
+        .max_body_size
+        .unwrap_or(50 * 1024 * 1024 * 1024);
+    Router::new()
+        .nest(
+            "/api/operator",
+            crate::api::operator::routes(state.clone())
+                .layer(axum::middleware::from_fn(operator_door_timeout_middleware)),
+        )
+        // No rate limit here: every caller of the door is 127.0.0.1, so a
+        // throttle cannot tell the operator from a guesser and would let any
+        // local program turn the operator away. What protects the door is a
+        // long random secret, and a weak one is warned about at startup.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
+        // Checkpoint control must remain outside operation admission: it drains
+        // that gate, and status must remain reachable while it owns the pause.
+        .merge(crate::checkpoint_jobs::routes())
+        .fallback(operator_door_fallback)
+        .layer(axum::middleware::from_fn(json_body_budget_middleware))
+        .layer(RequestBodyLimitLayer::new(max_body_bytes))
+        .layer(TraceLayer::new_for_http())
+        .layer(DefaultBodyLimit::max(max_body_bytes))
+        .with_state(state)
+}
+
+/// Any path the operator door does not serve.
+async fn operator_door_fallback() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": "This port serves only the operator commands under /api/operator."
+        })),
+    )
+        .into_response()
 }

@@ -19,7 +19,21 @@ use wabidb::{
     engine::wabi_store::WabiStore,
 };
 
+/// These fixtures put guest accounts on the server. With no saved join
+/// setting guest access is closed (owner's answer 1), and a server whose guest
+/// access is closed signs its guests out (answer 2), so the fixture saves
+/// guest access open, as a server that has guests would.
+fn admit_guests(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+}
+
 async fn server(path: &Path) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(
         AppState::new(ServerConfig {
             host: "127.0.0.1".into(),
@@ -92,6 +106,9 @@ fn app(state: &Arc<AppState>) -> Router {
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct SocketClient {
     app: Router,
     sid: String,
@@ -151,12 +168,31 @@ impl SocketClient {
             format!("40{}", json!({"token": token})),
         )
         .await;
-        let result = Self::transport(app, Method::GET, &client.path(), String::new()).await;
-        if let Some(payload) = result.strip_prefix("40") {
-            let connected: Value = serde_json::from_str(payload).unwrap();
-            client.socket_id = connected["sid"].as_str().unwrap().into();
+        let result = client.namespace_answer().await;
+        if let Some(socket_id) = socket_connect::accepted_socket_id(&result) {
+            client.socket_id = socket_id;
         }
         (client, result)
+    }
+
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
@@ -1097,4 +1133,408 @@ async fn persisted_channel_ban_orders_pending_board_joins_before_completed_evict
     }
     assert_no_board_updates(&mut removed, &boards).await;
     assert_no_board_updates(&mut pending, &boards).await;
+}
+
+#[tokio::test]
+async fn whiteboard_cursor_label_is_server_attested() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    let mut forger = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut viewer = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for socket in [&mut forger, &mut viewer] {
+        socket
+            .emit("whiteboard:join", json!({"boardId":board}))
+            .await;
+        assert_eq!(socket.event("whiteboard:joined").await["boardId"], board.as_str());
+    }
+    forger
+        .emit(
+            "whiteboard:cursor",
+            json!({"boardId":board,"username":"owner","color":"#000000","cursor":{
+                "x":1,"y":2,"username":"owner","color":"#000000"
+            }}),
+        )
+        .await;
+    let cursor = viewer.event("whiteboard:cursor").await;
+    assert_eq!(cursor["userId"], format!("user-{member}"));
+    assert_eq!(cursor["username"], "member");
+    assert_eq!(cursor["cursor"]["username"], "member");
+    assert_eq!(cursor["cursor"]["x"], 1);
+    assert_eq!(cursor["cursor"]["y"], 2);
+}
+
+fn whiteboard_upload_files(state: &AppState) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(&state.config.uploads_dir) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("wbi-") || name.starts_with("wbf-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn guest_cannot_publish_whiteboard_image_or_font() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let channel = unique_channel(&state, "guest uploads", ChannelKind::Text, owner).await;
+    for uid in [owner, member, guest] {
+        state
+            .wdb
+            .add_channel_member(&channel, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    let app = app(&state);
+
+    for (route, name) in [("images", "x.html"), ("fonts", "f.woff2")] {
+        for (uid, is_guest, expected) in [
+            (guest, true, StatusCode::FORBIDDEN),
+            (member, false, StatusCode::OK),
+        ] {
+            let before = whiteboard_upload_files(&state);
+            let boundary = "wabi-boundary";
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nupload-canary\r\n--{boundary}--\r\n"
+            );
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/whiteboard/boards/channel%3A{channel}/{route}"))
+                        .header(
+                            "authorization",
+                            format!("Bearer {}", jwt(&state, &claims(uid, is_guest))),
+                        )
+                        .header(
+                            "content-type",
+                            format!("multipart/form-data; boundary={boundary}"),
+                        )
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            assert_eq!(
+                status,
+                expected,
+                "{route} uid {uid}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            let after = whiteboard_upload_files(&state);
+            if expected == StatusCode::OK {
+                assert_eq!(after.len(), before.len() + 1, "{route} member upload published");
+            } else {
+                assert_eq!(after, before, "{route}: nothing the guest sent was published");
+            }
+        }
+    }
+    assert_eq!(whiteboard_upload_files(&state).len(), 2);
+}
+
+async fn upload_whiteboard_file(
+    app: &Router,
+    state: &AppState,
+    uid: u64,
+    channel: &str,
+    route: &str,
+    name: &str,
+) -> (StatusCode, Value) {
+    let boundary = "wabi-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\nupload-canary\r\n--{boundary}--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/whiteboard/boards/channel%3A{channel}/{route}"))
+                .header(
+                    "authorization",
+                    format!("Bearer {}", jwt(state, &claims(uid, false))),
+                )
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn fetch_whiteboard_file(
+    app: &Router,
+    state: &AppState,
+    uid: u64,
+    channel: &str,
+    file_id: &str,
+) -> (StatusCode, Vec<u8>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/whiteboard/boards/channel%3A{channel}/files/{}",
+                    urlencoding::encode(file_id)
+                ))
+                .header(
+                    "authorization",
+                    format!("Bearer {}", jwt(state, &claims(uid, false))),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, bytes.to_vec())
+}
+
+/// A group whose participants are `member` and a second member; the server
+/// owner is not in it.
+async fn group_without_owner(state: &AppState, member: u64) -> (String, u64) {
+    let member2 = state
+        .wdb
+        .create_user("member2", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let group = unique_channel(state, "group-wb", ChannelKind::GroupDm, member).await;
+    for uid in [member, member2] {
+        state
+            .wdb
+            .add_channel_member(&group, uid, MemberRole::Member)
+            .await
+            .unwrap();
+    }
+    (group, member2)
+}
+
+#[tokio::test]
+async fn non_participant_cannot_upload_whiteboard_images_or_fonts_even_as_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let (group, _) = group_without_owner(&state, member).await;
+    let app = app(&state);
+
+    for (route, name) in [("images", "x.png"), ("fonts", "f.woff2")] {
+        let before = whiteboard_upload_files(&state);
+        let (status, body) = upload_whiteboard_file(&app, &state, owner, &group, route, name).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}: {body}");
+        assert_eq!(body, json!({"success": false, "error": "Access denied"}), "{route}");
+        assert_eq!(
+            whiteboard_upload_files(&state),
+            before,
+            "{route}: nothing the owner sent to a group they are not in was published"
+        );
+
+        let (status, body) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        assert_eq!(body["success"], true, "{route}");
+        assert_eq!(
+            whiteboard_upload_files(&state).len(),
+            before.len() + 1,
+            "{route}: the participant's upload was published"
+        );
+    }
+}
+
+// These pin the /api/whiteboard/.../files route only. The canonical
+// /uploads/{id} URL stays a capability URL without a per-member ACL
+// (docs/PROJECT_STATUS.md, "Upload URLs remain capability URLs"), so these
+// tests are not a file ACL.
+#[tokio::test]
+async fn whiteboard_file_route_refuses_a_non_participant() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let (group, _) = group_without_owner(&state, member).await;
+    let app = app(&state);
+
+    for (route, name, id_field) in [("images", "x.png", "fileId"), ("fonts", "f.woff2", "fontId")] {
+        let (status, uploaded) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {uploaded}");
+        let file_id = uploaded[id_field].as_str().unwrap().to_string();
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, owner, &group, &file_id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+        assert_eq!(
+            bytes, b"Access denied",
+            "{route}: the whiteboard file route gave the owner no bytes"
+        );
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member, &group, &file_id).await;
+        assert_eq!(status, StatusCode::OK, "{route}");
+        assert_eq!(bytes, b"upload-canary", "{route}");
+
+        // By design, anyone holding the id reads it at the canonical URL,
+        // signed in or not: a capability URL, not a file ACL.
+        let response = wabi_server::app_router::build_app_router(state.clone())
+            .oneshot(
+                Request::get(format!("/uploads/{file_id}"))
+                    .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                        [127, 0, 0, 1],
+                        3001,
+                    ))))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{route}: /uploads/{{id}} is a capability URL, not a file ACL"
+        );
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(&bytes[..], b"upload-canary", "{route}");
+    }
+}
+
+// Pins the /api/whiteboard/.../files route only; see the note above
+// whiteboard_file_route_refuses_a_non_participant.
+#[tokio::test]
+async fn a_board_file_cannot_be_fetched_through_another_boards_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, _owner, _) = accounts(&state).await;
+    let (group, member2) = group_without_owner(&state, member).await;
+    let other = unique_channel(&state, "other board", ChannelKind::Text, member2).await;
+    state
+        .wdb
+        .add_channel_member(&other, member2, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = app(&state);
+
+    for (route, name, id_field) in [("images", "x.png", "fileId"), ("fonts", "f.woff2", "fontId")] {
+        let (status, uploaded) = upload_whiteboard_file(&app, &state, member, &group, route, name).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {uploaded}");
+        let file_id = uploaded[id_field].as_str().unwrap().to_string();
+
+        // member2 reads both boards, but the group's file is not the other board's.
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member2, &other, &file_id).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{route}");
+        assert_eq!(bytes, b"Access denied", "{route}");
+
+        let (status, bytes) = fetch_whiteboard_file(&app, &state, member2, &group, &file_id).await;
+        assert_eq!(status, StatusCode::OK, "{route}");
+        assert_eq!(bytes, b"upload-canary", "{route}");
+    }
+}
+
+#[tokio::test]
+async fn custom_member_draw_role_excludes_guest_accounts() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, guest) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member, guest]).await;
+    let app = app(&state);
+
+    let mut doc = json!({"version":0,"elements":[{"id":"owner-drawing"}]});
+    doc["policy"] = json!({"access":"open","writeAccess":"anyone",
+        "drawRole":"custom","drawRoles":["member"]});
+    let (status, response) = put_document(&app, &state, owner, &board, doc).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    // A registered member with no stored role is admitted as 'member'.
+    let mut drawing = saved(&state, &board).await;
+    drawing["elements"] = json!([{"id":"member-drawing"}]);
+    let (status, response) = put_document(&app, &state, member, &board, drawing).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+
+    // A guest row (empty password hash) does not count as 'member'.
+    let before = saved(&state, &board).await;
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let mut wipe = before.clone();
+    wipe["elements"] = json!([]);
+    assert_eq!(
+        put_document(&app, &state, guest, &board, wipe).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(saved(&state, &board).await, before);
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq
+    );
+}
+
+#[tokio::test]
+async fn custom_draw_roles_ignore_a_staff_or_member_role_stored_for_a_bot() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _guest) = accounts(&state).await;
+    let bot = state
+        .wdb
+        .create_user("draw-bot", None, "registered-test-hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let board = board(&state, owner, &[owner, member, bot]).await;
+    let app = app(&state);
+
+    for (stored, allowed) in [("Admin", "admin"), ("Moderator", "mod"), ("Member", "member")] {
+        set_role(&state, bot, stored).await;
+        set_role(&state, member, stored).await;
+        let mut doc = json!({"version":0,"elements":[]});
+        if let Some(current) = state.wdb.get_whiteboard_doc(&board).await.unwrap() {
+            doc = serde_json::from_str(&current).unwrap();
+        }
+        doc["policy"] = json!({"access":"open","writeAccess":"anyone",
+            "drawRole":"custom","drawRoles":[allowed]});
+        let (status, response) = put_document(&app, &state, owner, &board, doc).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+
+        // A person holding the role still draws.
+        let mut drawing = saved(&state, &board).await;
+        drawing["elements"] = json!([{"id": format!("member-{allowed}")}]);
+        let (status, response) = put_document(&app, &state, member, &board, drawing).await;
+        assert_eq!(status, StatusCode::OK, "{stored}: {response}");
+
+        // A bot holding the same stored role is refused and nothing is committed.
+        let before = saved(&state, &board).await;
+        let seq = state.wdb.engine().projection_state().applied_commit_seq();
+        let mut wipe = before.clone();
+        wipe["elements"] = json!([]);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/whiteboard/boards/{board}/document"))
+                    .header("authorization", format!("Bot {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(wipe.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{stored}");
+        assert_eq!(saved(&state, &board).await, before);
+        assert_eq!(
+            state.wdb.engine().projection_state().applied_commit_seq(),
+            seq
+        );
+    }
 }

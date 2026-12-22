@@ -5,6 +5,7 @@
  import { getServerUrl } from '$lib/serverUrl';
  import { fetchChannel } from '$lib/api/channelAccess';
  import ProjectAIConnection from './ProjectAIConnection.svelte';
+ import { currentUser } from '$lib/presenceIdentity';
  let { channelId }: { channelId: string } = $props();
  type Step = { operationId:string; tool:string; arguments:unknown; result:unknown };
  type Run = { runId:string; botUserId:number; createdByUserId:number; mode:string; prompt:string; reply:string; status:string; revision:number; attempt:number; leaseUntilMicros:number; provider:string; model:string; checkpoint:string; pending:Step|null; steps:Step[]; workerId?:string; targetWorkerId?:string; recoveryCount?:number; recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[];maxRecoveries:number} };
@@ -23,6 +24,8 @@
  const expired=(r:Run)=>r.leaseUntilMicros<=Date.now()*1000+clockOffset;
  const workerName=(id?:string)=>workers.find(w=>w.workerId===id)?.name??$_('project_assistant.unregistered_worker');
  function resetSelection(){workerId='';backups=[];automatic=false;operationId=null;consent=false;}
+ // Owner decision (question 4): guests see runs but cannot request or control assistant work.
+ let readOnly = $derived($currentUser?.isRegistered === false);
  const active = (r:Run) => ['queued','running','paused'].includes(r.status);
  const base = () => `${getServerUrl()}/api/projects/${encodeURIComponent(channelId)}`;
  const headers = () => ({ 'Content-Type':'application/json', Authorization:`Bearer ${getAuthToken()}` });
@@ -97,10 +100,11 @@
    {#if run.recoveryPolicy?.automatic}<p class="model">{$_('project_assistant.auto_recovery', { values: { count: run.recoveryCount??0, max: run.recoveryPolicy.maxRecoveries } })}</p>{/if}
    {#if run.provider}<p class="model">{run.provider} / {run.model} · {$_('project_assistant.attempt', { values: { n: run.attempt } })}</p>{/if}
    {#if run.steps.length || run.pending}<details><summary>{$_('project_assistant.recorded_steps', { values: { count: run.steps.length } })}{run.pending?$_('project_assistant.uncertain_pending'):''}</summary>{#each run.steps as step (step.operationId)}<div class="step"><strong>{stepTitle(step.tool)}</strong><p>{stepSentence(step.arguments, step.result)}</p></div>{/each}{#if run.pending}<div class="error"><strong>{$_('project_assistant.review_before')}</strong><p>{$_('project_assistant.check_pending')}</p><p>{pendingSentence(run.pending)}</p></div>{/if}</details>{/if}
-   {#if run.status==='completed'}<button class="continue" type="button" onclick={() => { bot=String(run.botUserId); mode='chat'; consent=false; operationId=null; prompt=`Previous question:\n${run.prompt}\nAssistant reply:\n${run.reply}\n\nFollow-up:\n`; }}>{$_('project_assistant.continue_conv')}</button>{/if}
-   {#if active(run)}<div class="run-controls">{#if run.status!=='paused'}<button type="button" disabled={busy} onclick={() => void control(run,'pause')}>{$_('project_assistant.pause')}</button>{/if}{#if !run.pending && (run.status==='paused' || run.status==='running' && expired(run))}<label>{$_('project_assistant.resume_on')}<select aria-label={$_('project_assistant.resume_for', { values: { prompt: run.prompt } })} bind:value={resumeTargets[run.runId]}><option value="">{$_('project_assistant.prev_selected')}</option>{#each workers.filter(w=>!run.provider || w.provider===run.provider && w.model===run.model) as computer (computer.workerId)}<option value={computer.workerId} disabled={!ready(computer)}>{computer.name}{ready(computer)?'':$_('project_assistant.contact_lost')}</option>{/each}</select></label><button type="button" disabled={busy} onclick={() => void control(run,'resume')}>{$_('project_assistant.resume_saved')}</button>{/if}<button type="button" disabled={busy} onclick={() => void control(run,'takeover')}>{$_('project_assistant.takeover')}</button><button type="button" disabled={busy} onclick={() => void control(run,'cancel')}>{$_('project_assistant.cancel_run')}</button></div>{/if}
+   {#if run.status==='completed' && !readOnly}<button class="continue" type="button" onclick={() => { bot=String(run.botUserId); mode='chat'; consent=false; operationId=null; prompt=`Previous question:\n${run.prompt}\nAssistant reply:\n${run.reply}\n\nFollow-up:\n`; }}>{$_('project_assistant.continue_conv')}</button>{/if}
+   {#if active(run) && !readOnly}<div class="run-controls">{#if run.status!=='paused'}<button type="button" disabled={busy} onclick={() => void control(run,'pause')}>{$_('project_assistant.pause')}</button>{/if}{#if !run.pending && (run.status==='paused' || run.status==='running' && expired(run))}<label>{$_('project_assistant.resume_on')}<select aria-label={$_('project_assistant.resume_for', { values: { prompt: run.prompt } })} bind:value={resumeTargets[run.runId]}><option value="">{$_('project_assistant.prev_selected')}</option>{#each workers.filter(w=>!run.provider || w.provider===run.provider && w.model===run.model) as computer (computer.workerId)}<option value={computer.workerId} disabled={!ready(computer)}>{computer.name}{ready(computer)?'':$_('project_assistant.contact_lost')}</option>{/each}</select></label><button type="button" disabled={busy} onclick={() => void control(run,'resume')}>{$_('project_assistant.resume_saved')}</button>{/if}<button type="button" disabled={busy} onclick={() => void control(run,'takeover')}>{$_('project_assistant.takeover')}</button><button type="button" disabled={busy} onclick={() => void control(run,'cancel')}>{$_('project_assistant.cancel_run')}</button></div>{/if}
   </article>{/each}
  </div>
+ {#if readOnly}<p class="worker-note" role="note">{$_('project_assistant.guests_read_only')}</p>{:else}
  <form onsubmit={(e) => {e.preventDefault();void send();}}>
   <h3>{$_('project_assistant.send_to_worker')}</h3>
   <p class="worker-note">{$_('project_assistant.worker_note')}</p>
@@ -112,6 +116,7 @@
   <label class="consent"><input type="checkbox" bind:checked={consent} /><span>{mode==='work' ? $_('project_assistant.consent_work') : $_('project_assistant.consent_reply')}</span></label>
   <div class="composer-footer"><span>{$_('project_assistant.composer_footer')}</span><button class="send" type="submit" disabled={busy || !bot || !prompt.trim() || !consent || automatic && !backups.length}>{busy?$_('project_assistant.sending'):mode==='work'?$_('project_assistant.start_work'):$_('project_assistant.send_request')}</button></div>
  </form>
+ {/if}
  {/if}
 </section>
 <style>

@@ -6,6 +6,8 @@
  */
 
 import { parseApiJson } from '$lib/api/utils';
+import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+import { getAuthToken } from '$lib/authSession';
 import { isEndpointUnsupported, markEndpointUnsupported } from '$lib/optionalEndpoints';
 
 export type AddonRuntimeSide = 'frontend' | 'backend';
@@ -170,8 +172,12 @@ export async function fetchPluginInventory(
 	if (isEndpointUnsupported(addonsUrl)) return null;
 
 	try {
+		// Owner answer 39: the list needs an account credential. Renew a stale
+		// access token first; the renewed stored token wins over the one passed.
+		await ensureFreshAccessToken(base);
+		const bearer = getAuthToken(base) ?? token;
 		const response = await fetch(addonsUrl, {
-			headers: token ? { Authorization: `Bearer ${token}` } : undefined
+			headers: bearer ? { Authorization: `Bearer ${bearer}` } : undefined
 		});
 		if (!response.ok) {
 			if (response.status === 404 || response.status === 405) {

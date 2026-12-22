@@ -345,3 +345,45 @@ async fn cancellation_after_admission_cannot_strand_a_committed_denial_outside_t
             .await
     );
 }
+
+/// Owner's answer 42: a plain restore or `rotate-signing-key` leaves a marker,
+/// and the next start signs everyone out through the global floor before it
+/// serves, whatever the marker is. One it cannot remove refuses the start
+/// instead of being skipped or applied at every start.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restore_sign_out_marker_is_applied_once_and_never_skipped() {
+    use wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER;
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join(RESTORE_SIGN_OUT_MARKER);
+    let earlier = chrono::Utc::now().timestamp() - 10;
+    let state = AppState::new(config(directory.path())).await.unwrap();
+    assert!(!state.is_token_revoked("before-restore", 8, earlier).await);
+    drop(state);
+    drop(writer_drain::wait_for_stopped_engine(&directory.path().join("wabidb")).await);
+
+    // A symlink is not trusted as a file, and not ignored either: everyone is
+    // signed out, the link goes, and what it pointed at is untouched.
+    let elsewhere = directory.path().join("unrelated");
+    std::fs::write(&elsewhere, "keep").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &marker).unwrap();
+    let state = writer_drain::app_state(&config(directory.path())).await.unwrap();
+    assert!(state.is_token_revoked("before-restore", 8, earlier).await);
+    assert!(std::fs::symlink_metadata(&marker).is_err());
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
+    let epoch = state.revocations.read().await.epoch;
+    drop(state);
+    drop(writer_drain::wait_for_stopped_engine(&directory.path().join("wabidb")).await);
+
+    // Without a marker the next start writes no new floor.
+    let state = writer_drain::app_state(&config(directory.path())).await.unwrap();
+    assert_eq!(state.revocations.read().await.epoch, epoch);
+    drop(state);
+    drop(writer_drain::wait_for_stopped_engine(&directory.path().join("wabidb")).await);
+
+    // A marker that cannot be removed refuses the start.
+    std::fs::create_dir(&marker).unwrap();
+    let refused = writer_drain::app_state(&config(directory.path())).await.err().unwrap();
+    assert!(format!("{refused:#}").contains(RESTORE_SIGN_OUT_MARKER), "{refused:#}");
+    assert!(marker.is_dir());
+}

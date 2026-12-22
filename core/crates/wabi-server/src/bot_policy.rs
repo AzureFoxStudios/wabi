@@ -45,7 +45,8 @@ pub struct AuditEvent {
     pub at_micros: i64,
     pub bot_user_id: u64,
     /// `post`, `post_refused`, `channel_granted`, `channel_revoked`,
-    /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`.
+    /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
+    /// `ai_allowed` (a member let an AI app use this bot's connection).
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,

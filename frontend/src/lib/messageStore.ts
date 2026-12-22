@@ -342,6 +342,39 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	});
 }
 
+/** The row as it stood before an edit the server has not yet answered, so a refusal can restore it. */
+const pendingEdits = new Map<string, { channelId: string; previous: Partial<Message> }>();
+
+function rememberPendingEdit(channelId: string, messageId: string): void {
+	// A second edit before the first is answered keeps the last state the server holds.
+	if (pendingEdits.has(messageId)) return;
+	const row = (get(channelMessages)[channelId] || []).find((m) => m.id === messageId) as any;
+	if (!row) return;
+	pendingEdits.set(messageId, {
+		channelId,
+		previous: {
+			text: row.text, isEdited: row.isEdited, encrypted: row.encrypted, e2ee: row.e2ee,
+			e2eeVerified: row.e2eeVerified, e2eeEpoch: row.e2eeEpoch,
+			[E2EE_OBSERVED]: row[E2EE_OBSERVED], [E2EE_READ]: row[E2EE_READ]
+		} as Partial<Message>
+	});
+}
+
+/** The server accepted an edit of this message: its own text is now the truth. */
+export function settlePendingEdit(messageId: string): void {
+	pendingEdits.delete(messageId);
+}
+
+/** The server refused an edit (`edit-error`): put the previous text back and say why. False when no edit of it was pending. */
+export function rejectPendingEdit(messageId: string, error?: string): boolean {
+	const pending = pendingEdits.get(messageId);
+	if (!pending) return false;
+	pendingEdits.delete(messageId);
+	updateOptimisticMessage(pending.channelId, (m) => m.id === messageId, pending.previous);
+	showToast(error || 'Edit was not saved.', 'error');
+	return true;
+}
+
 export async function editMessage(channelId: string, messageId: string, newText: string): Promise<void> {
 	const sock = getSocket();
 	if (!sock) return;
@@ -354,6 +387,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			if (encrypted) wireText = encrypted.wireText;
 			// An encrypted edit marks the row (privacy/contentEgress.ts), even when it replaces an
 			// older plaintext message: the new text must not reach previews or embeds before the echo.
+			rememberPendingEdit(channelId, messageId);
 			updateOptimisticMessage(channelId, matches, {
 				text: newText,
 				isEdited: true,
@@ -366,12 +400,14 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			return;
 		}
 	} else {
+		rememberPendingEdit(channelId, messageId);
 		updateOptimisticMessage(channelId, matches, { text: newText, isEdited: true });
 	}
 
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		settlePendingEdit(messageId);
 		await db.enqueue({
 			scopeId: 'corechat',
 			type: 'edit-message',
@@ -384,13 +420,46 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });
 }
 
+/** A row hidden by a delete the server has not yet answered, so a refusal can put it back. */
+const pendingDeletes = new Map<string, { channelId: string; row: Message; index: number; nextId?: string }>();
+
+function rememberPendingDelete(channelId: string, messageId: string): void {
+	const rows = get(channelMessages)[channelId] || [];
+	const index = rows.findIndex((m) => m.id === messageId);
+	if (index < 0) return;
+	pendingDeletes.set(messageId, { channelId, row: rows[index], index, nextId: rows[index + 1]?.id });
+}
+
+/** The server removed this message (`message-deleted`): nothing to restore. */
+export function settlePendingDelete(messageId: string): void {
+	pendingDeletes.delete(messageId);
+}
+
+/** The server refused a delete (`delete-error`): show the row again where it was and say why. False when no delete of it was pending. */
+export function rejectPendingDelete(messageId: string, error?: string): boolean {
+	const pending = pendingDeletes.get(messageId);
+	if (!pending) return false;
+	pendingDeletes.delete(messageId);
+	channelMessages.update((msgs) => {
+		const rows = msgs[pending.channelId] || [];
+		if (rows.some((m) => m.id === messageId)) return msgs;
+		const after = pending.nextId ? rows.findIndex((m) => m.id === pending.nextId) : -1;
+		const at = after >= 0 ? after : Math.min(pending.index, rows.length);
+		return { ...msgs, [pending.channelId]: [...rows.slice(0, at), pending.row, ...rows.slice(at)] };
+	});
+	showToast(error || 'Message was not deleted.', 'error');
+	return true;
+}
+
 export async function deleteMessage(channelId: string, messageId: string): Promise<void> {
 	const sock = getSocket();
 	if (!sock) return;
+	rememberPendingDelete(channelId, messageId);
 	removeOptimisticMessage(channelId, messageId);
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		settlePendingDelete(messageId);
 		await db.enqueue({ scopeId: 'corechat', type: 'delete-message', payload: { channelId, messageId } });
 		return;
 	}

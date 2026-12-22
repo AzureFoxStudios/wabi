@@ -69,6 +69,33 @@ async fn server(path: &Path) -> Arc<AppState> {
     )
 }
 
+/// A step-up token as POST /api/auth/stepup mints it, issued `age` seconds ago.
+fn stepup_aged(state: &AppState, uid: u64, age: i64) -> (String, String, i64) {
+    let iat = chrono::Utc::now().timestamp() - age;
+    let jti = uuid::Uuid::new_v4().to_string();
+    let exp = iat + wabi_server::auth_extractor::STEPUP_TTL_SECONDS;
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("user-{uid}"),
+            is_guest: false,
+            exp,
+            iat,
+            jti: jti.clone(),
+            stepup: true,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    (token, jti, exp)
+}
+
+fn stepup(state: &AppState, uid: u64) -> String {
+    stepup_aged(state, uid, 0).0
+}
+
 async fn request(
     app: &Router,
     method: Method,
@@ -76,17 +103,29 @@ async fn request(
     credential: &str,
     body: Value,
 ) -> (StatusCode, Value) {
+    request_with(app, method, path, credential, None, body).await
+}
+
+/// `request` with an optional X-Stepup-Token header.
+async fn request_with(
+    app: &Router,
+    method: Method,
+    path: &str,
+    credential: &str,
+    stepup: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", credential)
+        .header("content-type", "application/json");
+    if let Some(stepup) = stepup {
+        builder = builder.header("x-stepup-token", stepup);
+    }
     let response = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(path)
-                .header("authorization", credential)
-                .header("content-type", "application/json")
-                .body(Body::from(body.to_string()))
-                .unwrap(),
-        )
+        .oneshot(builder.body(Body::from(body.to_string())).unwrap())
         .await
         .unwrap();
     let status = response.status();
@@ -174,11 +213,12 @@ async fn bot_wiki_access_follows_project_membership_and_token_revocation() {
         StatusCode::FORBIDDEN,
     );
     assert_eq!(
-        request(
+        request_with(
             &app,
             Method::POST,
             "/bot/project-access",
             &jwt(&state, human),
+            Some(&stepup(&state, human)),
             grant
         )
         .await
@@ -536,11 +576,12 @@ async fn human_and_bot_share_durable_project_cards_without_lost_edits() {
     assert_eq!(unchanged["revision"], 2);
     assert_eq!(unchanged["status"], "in_progress");
     assert_eq!(
-        request(
+        request_with(
             &app,
             Method::POST,
             "/bot/project-access",
             &human_credential,
+            Some(&stepup(&state, human)),
             json!({"botUserId":bot, "channelId":project, "allow":true})
         )
         .await
@@ -577,11 +618,12 @@ async fn human_and_bot_share_durable_project_cards_without_lost_edits() {
     .await;
     assert_eq!(unchanged["revision"], 2);
     assert_eq!(
-        request(
+        request_with(
             &app,
             Method::POST,
             "/bot/project-access",
             &human_credential,
+            Some(&stepup(&state, human)),
             json!({"botUserId":bot, "channelId":project, "allow":true})
         )
         .await
@@ -619,6 +661,205 @@ async fn human_and_bot_share_durable_project_cards_without_lost_edits() {
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["revision"], 3);
     assert_eq!(saved["description"], "finished");
+}
+
+/// A planning channel owned by `human` holding one unassigned card. Returns
+/// the card's id and the card list as the human sees it.
+async fn board_with_one_card(
+    state: &Arc<AppState>,
+    app: &Router,
+) -> (u64, String, String, Value) {
+    let human = state
+        .wdb
+        .create_user("board-owner", None, "test-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let project = state
+        .wdb
+        .create_channel("Project", ChannelKind::Planning, human, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, human, MemberRole::Member)
+        .await
+        .unwrap();
+    let (status, created) = request(
+        app,
+        Method::POST,
+        &format!("/projects/{project}/tasks"),
+        &jwt(state, human),
+        json!({
+            "operationId":"0c9a3f1e-5d7b-4c2a-9e61-7a8b9c0d1e2f",
+            "title":"Shared card", "status":"todo", "priority":"medium"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let task_id = created["taskId"].as_str().unwrap().to_string();
+    let (status, listed) = request(
+        app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        &jwt(state, human),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["tasks"].as_array().unwrap().len(), 1);
+    (human, project, task_id, listed)
+}
+
+/// Sends create, update and claim for the board as `credential`; each must be
+/// refused with 403.
+async fn card_writes_are_refused(
+    app: &Router,
+    credential: &str,
+    project: &str,
+    task_id: &str,
+    revision: &Value,
+) {
+    for (method, path, body) in [
+        (
+            Method::POST,
+            format!("/projects/{project}/tasks"),
+            json!({
+                "operationId":"6f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0",
+                "title":"Refused card", "status":"todo", "priority":"medium"
+            }),
+        ),
+        (
+            Method::PUT,
+            format!("/projects/{project}/tasks/{task_id}"),
+            json!({
+                "expectedRevision":revision, "title":"Refused edit",
+                "status":"done", "priority":"medium"
+            }),
+        ),
+        (
+            Method::POST,
+            format!("/projects/{project}/tasks/{task_id}/claim"),
+            json!({"expectedRevision":revision}),
+        ),
+    ] {
+        let (status, body) = request(app, method.clone(), &path, credential, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+    }
+}
+
+/// The card list is exactly what it was, and the owner can still edit the card
+/// at its current revision, so the 403s above are not a broken route.
+async fn board_unchanged_and_owner_still_edits(
+    app: &Router,
+    owner_credential: &str,
+    project: &str,
+    task_id: &str,
+    before: &Value,
+) {
+    let (status, after) = request(
+        app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        owner_credential,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(&after, before);
+    let card = &after["tasks"][0];
+    assert_eq!(card["taskId"], task_id);
+    assert_eq!(card["title"], "Shared card");
+    assert_eq!(card["assigneeUserId"], Value::Null);
+    let (status, edited) = request(
+        app,
+        Method::PUT,
+        &format!("/projects/{project}/tasks/{task_id}"),
+        owner_credential,
+        json!({
+            "expectedRevision":card["revision"], "title":"Owner edit",
+            "status":"in_progress", "priority":"medium"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["title"], "Owner edit");
+}
+
+#[tokio::test]
+async fn outsider_cannot_create_claim_or_update_project_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (human, project, task_id, before) = board_with_one_card(&state, &app).await;
+    let outsider = state
+        .wdb
+        .create_user("board-stranger", None, "test-hash")
+        .await
+        .unwrap();
+    // A non-member is refused twice: by the require_channel route layer and
+    // again by require_participation in each handler. This case proves the
+    // pair holds, not either check alone; the timed-out member case below
+    // isolates the handler check.
+    card_writes_are_refused(
+        &app,
+        &jwt(&state, outsider),
+        &project,
+        &task_id,
+        &before["tasks"][0]["revision"],
+    )
+    .await;
+    board_unchanged_and_owner_still_edits(&app, &jwt(&state, human), &project, &task_id, &before)
+        .await;
+}
+
+#[tokio::test]
+async fn member_timed_out_in_the_project_cannot_create_claim_or_update_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (human, project, task_id, before) = board_with_one_card(&state, &app).await;
+    let member = state
+        .wdb
+        .create_user("board-member", None, "test-hash")
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, member, MemberRole::Member)
+        .await
+        .unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&project, member as i64, "contract timeout", Some(until))
+        .await
+        .unwrap();
+    // The route layer does not look at timeouts; only require_participation
+    // in each handler refuses these.
+    card_writes_are_refused(
+        &app,
+        &jwt(&state, member),
+        &project,
+        &task_id,
+        &before["tasks"][0]["revision"],
+    )
+    .await;
+    // A timeout stops writes, not reads.
+    let (status, seen) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{project}/tasks"),
+        &jwt(&state, member),
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    board_unchanged_and_owner_still_edits(&app, &jwt(&state, human), &project, &task_id, &before)
+        .await;
 }
 
 #[tokio::test]
@@ -678,11 +919,12 @@ async fn wabi_bot_ping_requires_text_channel_membership_and_is_visible_to_human(
         StatusCode::FORBIDDEN,
     );
     assert_eq!(
-        request(
+        request_with(
             &app,
             Method::POST,
             "/bot/channel-access",
             &jwt(&state, human),
+            Some(&stepup(&state, human)),
             json!({"botUserId":bot, "channelId":text, "allow":true})
         )
         .await
@@ -1080,7 +1322,7 @@ async fn bot_reaches_only_owner_granted_channels_and_cannot_join_others() {
         );
     }
     assert_eq!(
-        request(&app, Method::POST, "/bot/channel-access", &owner_credential, grant(&granted, true)).await.0,
+        request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)), grant(&granted, true)).await.0,
         StatusCode::OK,
     );
     let trigger = human_post(&app, &jwt(&state, member), &granted, "@scope-bot hello").await;
@@ -1142,11 +1384,12 @@ async fn owner_cannot_grant_a_bot_a_dm_or_group() {
         let conversation = state.wdb.create_channel("private", kind, owner, false).await.unwrap();
         state.wdb.add_channel_member(&conversation, owner, MemberRole::Member).await.unwrap();
         assert_eq!(
-            request(
+            request_with(
                 &app,
                 Method::POST,
                 "/bot/channel-access",
                 &jwt(&state, owner),
+                Some(&stepup(&state, owner)),
                 json!({"botUserId":bot, "channelId":conversation, "allow":true})
             )
             .await
@@ -1156,6 +1399,76 @@ async fn owner_cannot_grant_a_bot_a_dm_or_group() {
         assert!(!state.wdb.list_channel_members(&conversation).await.unwrap().iter().any(|m| m.user_id == bot));
         assert_eq!(bot_send(&app, &format!("Bot {token}"), &conversation, "x").await, StatusCode::FORBIDDEN);
     }
+}
+
+/// The members who added a bot to their DM or group chose a trigger-only bot:
+/// the owner cannot let it post there unprompted. Clearing stays possible.
+#[tokio::test]
+async fn owner_cannot_allow_unprompted_bot_posts_in_a_dm_or_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("up-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("up-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("up-bot", None, "test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_credential = jwt(&state, owner);
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let conversation = state.wdb.create_channel("private", kind, member, false).await.unwrap();
+        // The members, not the owner, added the bot.
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&conversation, user, MemberRole::Member).await.unwrap();
+        }
+        let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":conversation, "allow":true})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(!state.bot_policy.allows_unprompted(bot, &conversation).await);
+        let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":conversation, "allow":false})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // An ordinary channel the owner granted still takes the exception.
+    let channel = state.wdb.create_channel("summaries", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, bot, MemberRole::Member).await.unwrap();
+    let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+        json!({"botUserId":bot, "channelId":channel, "allow":true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.bot_policy.allows_unprompted(bot, &channel).await);
+}
+
+/// An unprompted exception stored for a DM or group before the route refused
+/// it is ignored when the bot posts; a person's @-mention still works.
+#[tokio::test]
+async fn stored_unprompted_exception_in_a_dm_or_group_is_not_honoured() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("legacy-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("legacy-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("legacy-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let member_credential = jwt(&state, member);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let conversation = state.wdb.create_channel("legacy-private", kind, member, false).await.unwrap();
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&conversation, user, MemberRole::Member).await.unwrap();
+        }
+        // Simulates an allow stored by a build that still accepted it.
+        state.bot_policy.set_unprompted(bot, &conversation, true).await.unwrap();
+        assert_eq!(bot_send(&app, &bot_credential, &conversation, "unprompted").await, StatusCode::FORBIDDEN, "{kind:?}");
+        let call = human_post(&app, &member_credential, &conversation, "@legacy-bot hi").await;
+        assert_eq!(bot_reply(&app, &bot_credential, &conversation, "reply", Some(&call)).await, StatusCode::OK, "{kind:?}");
+    }
+    // A stored exception in an ordinary granted channel still works.
+    let channel = state.wdb.create_channel("legacy-text", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, bot, MemberRole::Member).await.unwrap();
+    state.bot_policy.set_unprompted(bot, &channel, true).await.unwrap();
+    assert_eq!(bot_send(&app, &bot_credential, &channel, "summary").await, StatusCode::OK);
 }
 
 /// Listing a bot in admin_user_ids must not turn its token into access to
@@ -1229,7 +1542,7 @@ async fn bot_posts_only_where_a_person_called_it_and_every_attempt_is_audited() 
     let app = create_api_router(state.clone()).with_state(state.clone());
     for (bot_id, channel) in [(bot, &called), (bot, &elsewhere), (other_bot, &called), (other_bot, &elsewhere)] {
         assert_eq!(
-            request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)),
                 json!({"botUserId":bot_id, "channelId":channel, "allow":true})).await.0,
             StatusCode::OK,
         );
@@ -1287,7 +1600,7 @@ async fn bot_posts_only_where_a_person_called_it_and_every_attempt_is_audited() 
     // Revoking the channel also drops the exception: a re-grant starts trigger-only.
     for allow in [false, true] {
         assert_eq!(
-            request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)),
                 json!({"botUserId":bot, "channelId":elsewhere, "allow":allow})).await.0,
             StatusCode::OK,
         );
@@ -1341,7 +1654,7 @@ async fn bot_post_and_unprompted_allow_wait_for_a_revoke_in_progress() {
     state.wdb.add_channel_member(&channel, owner, MemberRole::Member).await.unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
     assert_eq!(
-        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+        request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)),
             json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
         StatusCode::OK,
     );
@@ -1368,4 +1681,582 @@ async fn bot_post_and_unprompted_allow_wait_for_a_revoke_in_progress() {
     assert_eq!(post.await.unwrap(), StatusCode::FORBIDDEN);
     assert_eq!(allow.await.unwrap(), StatusCode::BAD_REQUEST);
     assert!(!state.bot_policy.allows_unprompted(bot, &channel).await);
+}
+
+/// A bot post authenticates before it waits for channel admission. A disable
+/// that returns while it waits must stop it: the post rechecks its credential
+/// after the wait and holds it until the message is stored.
+#[tokio::test]
+async fn a_bot_post_admitted_before_disable_does_not_land_after_disable_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("disable-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("disable-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let channel = state.wdb.create_channel("disable", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&channel, owner, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)),
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    let mention = human_post(&app, &owner_credential, &channel, "@disable-bot ping").await;
+    // The enabled bot answering a person's call still posts.
+    assert_eq!(bot_reply(&app, &bot_credential, &channel, "early-post", Some(&mention)).await, StatusCode::OK);
+
+    let blocker = state.membership_gate.clone().write_owned().await;
+    let baseline = Arc::strong_count(&state.membership_gate);
+    let post = {
+        let (app, credential, channel, mention) = (app.clone(), bot_credential.clone(), channel.clone(), mention.clone());
+        tokio::spawn(async move {
+            request(&app, Method::POST, "/bot/send-message", &credential,
+                json!({"channel_id":channel, "content":"late-post", "replyTo":mention})).await
+        })
+    };
+    // read_owned clones the gate before it waits: the post is past its
+    // credential extractor and queued for admission.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while Arc::strong_count(&state.membership_gate) <= baseline {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the bot post never reached channel admission");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), state.bot_registry.disable(bot))
+            .await
+            .expect("disable must not wait for a post queued on admission")
+            .unwrap()
+    );
+    drop(blocker);
+
+    let (status, body) = post.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a disabled bot's queued post landed: {body}");
+    let (status, history) =
+        request(&app, Method::GET, &format!("/messages/{channel}"), &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let contents: Vec<&str> = history["messages"].as_array().unwrap().iter()
+        .filter_map(|message| message["content"].as_str()).collect();
+    assert!(contents.contains(&"early-post"), "{history}");
+    assert!(!contents.contains(&"late-post"), "a disabled bot's queued post was stored: {history}");
+    let (status, audit) =
+        request(&app, Method::GET, &format!("/bot/audit?botUserId={bot}"), &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    let entries = audit["entries"].as_array().unwrap();
+    assert_eq!(entries.iter().filter(|e| e["event"] == "post").count(), 1, "{audit}");
+    assert!(
+        entries.iter().any(|e| e["event"] == "post_refused"
+            && e["reason"].as_str().is_some_and(|reason| reason.contains("no longer valid"))),
+        "{audit}"
+    );
+}
+
+/// A bot must not pick the name the trigger rule matches on; only its
+/// owner names it. A person can still rename themselves.
+#[tokio::test]
+async fn bot_cannot_rename_itself_to_widen_its_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("rn-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("rn-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("rn-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let channel = state.wdb.create_channel("rn", ChannelKind::Text, owner, false).await.unwrap();
+    for user in [owner, member] {
+        state.wdb.add_channel_member(&channel, user, MemberRole::Member).await.unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(&app, Method::POST, "/bot/channel-access", &jwt(&state, owner), Some(&stepup(&state, owner)),
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+
+    for method in [Method::PUT, Method::POST] {
+        let (status, body) =
+            request(&app, method, "/user/settings", &bot_credential, json!({"displayName":"everyone"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a bot renamed itself: {body}");
+    }
+    assert_eq!(state.wdb.get_user(bot).await.unwrap().unwrap().username, "rn-bot");
+
+    // '@everyone' is not a call to this bot, so it still cannot post.
+    let broadcast = human_post(&app, &jwt(&state, member), &channel, "@everyone release is out").await;
+    assert_eq!(
+        bot_reply(&app, &bot_credential, &channel, "uncalled", Some(&broadcast)).await,
+        StatusCode::FORBIDDEN,
+    );
+
+    // The bot's other profile fields stay its own to set.
+    let (status, body) =
+        request(&app, Method::PUT, "/user/settings", &bot_credential, json!({"statusMessage":"idle"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A person renaming themselves is unchanged.
+    let (status, body) =
+        request(&app, Method::PUT, "/user/settings", &jwt(&state, member), json!({"displayName":"rn-member-2"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().username, "rn-member-2");
+}
+
+/// The owner's review of a bot's channels names its ordinary channels only;
+/// the DMs and groups it was added to appear as a count, never by id or name.
+#[tokio::test]
+async fn bot_channel_list_counts_private_chats_without_naming_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("count-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("count-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("count-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let member_credential = jwt(&state, member);
+    let granted = state.wdb.create_channel("granted", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&granted, owner, MemberRole::Member).await.unwrap();
+    let dm = state.wdb.create_channel("dm-count", ChannelKind::Dm, member, false).await.unwrap();
+    let group = state.wdb.create_channel("secret circle", ChannelKind::GroupDm, member, false).await.unwrap();
+    for conversation in [&dm, &group] {
+        for user in [member, bot] {
+            state.wdb.add_channel_member(conversation, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(&app, Method::POST, "/bot/channel-access", &owner_credential, Some(&stepup(&state, owner)),
+            json!({"botUserId":bot, "channelId":granted, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+            json!({"botUserId":bot, "channelId":granted, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+
+    let path = format!("/bot/channel-access?botUserId={bot}");
+    let (status, listed) = request(&app, Method::GET, &path, &owner_credential, json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let ids: Vec<&str> = listed["channels"].as_array().unwrap().iter()
+        .map(|c| c["channelId"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec![granted.as_str()], "{listed}");
+    assert_eq!(listed["channels"][0]["unprompted"], json!(true), "{listed}");
+    assert_eq!(listed["privateChatCount"], json!(2), "{listed}");
+    let serialized = listed.to_string();
+    for hidden in ["secret circle", dm.as_str(), group.as_str()] {
+        assert!(!serialized.contains(hidden), "{hidden} leaked: {serialized}");
+    }
+
+    for credential in [&member_credential, &bot_credential] {
+        assert_eq!(request(&app, Method::GET, &path, credential, json!(null)).await.0, StatusCode::FORBIDDEN);
+    }
+}
+
+/// Question 29 and the rank rule: DM ids are built from the two account ids,
+/// so the owner's bot settings must answer a DM that does not exist exactly
+/// like one that does. Otherwise they tell the owner who has a DM with whom.
+#[tokio::test]
+async fn bot_settings_answer_a_missing_dm_like_an_existing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("probe-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let alice = state.wdb.create_user("probe-alice", None, "test-hash").await.unwrap();
+    let bob = state.wdb.create_user("probe-bob", None, "test-hash").await.unwrap();
+    let carol = state.wdb.create_user("probe-carol", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("probe-bot", None, "test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let pair = |a: u64, b: u64| {
+        let mut ids = [format!("user-{a}"), format!("user-{b}")];
+        ids.sort();
+        format!("dm-{}", ids.join("-"))
+    };
+    let existing = pair(alice, bob);
+    let members = [format!("user-{alice}"), format!("user-{bob}")];
+    state.wdb.create_dm_channel(&existing, "DM", Some(&members), alice as i64).await.unwrap();
+    assert!(state.wdb.get_channel(&existing).await.unwrap().is_some());
+    let missing = pair(alice, carol);
+    assert!(state.wdb.get_channel(&missing).await.unwrap().is_none());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_credential = jwt(&state, owner);
+    for path in ["/bot/channel-access", "/bot/project-access", "/bot/unprompted"] {
+        for allow in [true, false] {
+            if path == "/bot/unprompted" && !allow {
+                continue; // Clearing reads no channel and is allowed for any id.
+            }
+            let answer = |channel: String| {
+                let app = app.clone();
+                let credential = owner_credential.clone();
+                // A grant needs the owner's recent step-up (question 11).
+                let stepup = stepup(&state, owner);
+                async move {
+                    request_with(&app, Method::POST, path, &credential, Some(&stepup),
+                        json!({"botUserId":bot, "channelId":channel, "allow":allow})).await
+                }
+            };
+            let real = answer(existing.clone()).await;
+            let never = answer(missing.clone()).await;
+            assert_eq!(real.0, StatusCode::BAD_REQUEST, "{path} allow={allow}: {}", real.1);
+            assert_eq!(real, never, "{path} allow={allow} tells the owner whether the DM exists");
+        }
+    }
+    assert!(!state.wdb.list_channel_members(&existing).await.unwrap().iter().any(|m| m.user_id == bot));
+    assert!(!state.bot_policy.allows_unprompted(bot, &existing).await);
+}
+
+/// Question 11: creating a bot, rotating its key and granting it a channel or
+/// Project need the owner's own password step-up from the last two minutes.
+/// Removing a grant, disabling a bot and the other bot settings do not.
+#[tokio::test]
+async fn bot_keys_and_grants_need_the_owner_password_step_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("stepup-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("stepup-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("stepup-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let bot_credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let text = state.wdb.create_channel("stepup-text", ChannelKind::Text, owner, false).await.unwrap();
+    let project = state.wdb.create_channel("stepup-project", ChannelKind::Planning, owner, false).await.unwrap();
+    for channel in [&text, &project] {
+        state.wdb.add_channel_member(channel, owner, MemberRole::Member).await.unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (revoked, revoked_jti, revoked_exp) = stepup_aged(&state, owner, 0);
+    state.revoke_token_with_exp(revoked_jti, revoked_exp).await.unwrap();
+    let stale = stepup_aged(&state, owner, 121).0;
+    let plain_access = owner_credential.trim_start_matches("Bearer ").to_string();
+    let others = stepup(&state, member);
+    let refused: [(&str, Option<&str>); 5] = [
+        ("no step-up", None),
+        ("another user's step-up", Some(&others)),
+        ("the plain access token", Some(&plain_access)),
+        ("a revoked owner step-up", Some(&revoked)),
+        ("an owner step-up older than two minutes", Some(&stale)),
+    ];
+    let bot_is_member = |channel: String| {
+        let state = state.clone();
+        async move {
+            wabi_server::channel_access::is_member(&state, bot as i64, &channel).await.unwrap()
+        }
+    };
+    for (label, header) in refused {
+        let (status, body) = request_with(&app, Method::POST, "/bot/create", &owner_credential, header,
+            json!({"username":"stepup-made-bot"})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "create with {label}: {body}");
+        assert!(state.wdb.get_user_by_username("stepup-made-bot").await.unwrap().is_none(), "create with {label}");
+
+        let (status, body) = request_with(&app, Method::POST, "/bot/rotate", &owner_credential, header,
+            json!({"botUserId":bot})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "rotate with {label}: {body}");
+        assert_eq!(state.bot_registry.authenticate(&token).await, Some(bot), "rotate with {label}");
+
+        for (path, channel) in [("/bot/channel-access", &text), ("/bot/project-access", &project)] {
+            let (status, body) = request_with(&app, Method::POST, path, &owner_credential, header,
+                json!({"botUserId":bot, "channelId":channel, "allow":true})).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path} with {label}: {body}");
+            assert!(!bot_is_member(channel.clone()).await, "{path} with {label}");
+        }
+    }
+
+    // Non-owners are refused as before, even with their own step-up.
+    let member_credential = jwt(&state, member);
+    let bot_stepup = stepup(&state, bot);
+    for (credential, own) in [(&member_credential, &others), (&bot_credential, &bot_stepup)] {
+        let (status, body) = request_with(&app, Method::POST, "/bot/create", credential, Some(own),
+            json!({"username":"stepup-made-bot"})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"], json!("Only the server owner can manage bots"), "{body}");
+    }
+    assert!(state.wdb.get_user_by_username("stepup-made-bot").await.unwrap().is_none());
+
+    // A fresh owner step-up lets each one through.
+    for (path, channel) in [("/bot/channel-access", &text), ("/bot/project-access", &project)] {
+        let (status, body) = request_with(&app, Method::POST, path, &owner_credential, Some(&stepup(&state, owner)),
+            json!({"botUserId":bot, "channelId":channel, "allow":true})).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(bot_is_member(channel.clone()).await, "{path}");
+    }
+    // Unprompted posts, removing a grant and disabling need no step-up.
+    let (status, body) = request(&app, Method::POST, "/bot/unprompted", &owner_credential,
+        json!({"botUserId":bot, "channelId":text, "allow":true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (path, channel) in [("/bot/channel-access", &text), ("/bot/project-access", &project)] {
+        let (status, body) = request(&app, Method::POST, path, &owner_credential,
+            json!({"botUserId":bot, "channelId":channel, "allow":false})).await;
+        assert_eq!(status, StatusCode::OK, "{path} remove: {body}");
+        assert!(!bot_is_member(channel.clone()).await, "{path} remove");
+    }
+    let (status, body) = request_with(&app, Method::POST, "/bot/rotate", &owner_credential,
+        Some(&stepup(&state, owner)), json!({"botUserId":bot})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.bot_registry.authenticate(&token).await, None);
+    let rotated = body["botToken"].as_str().unwrap().to_string();
+    let (status, body) = request_with(&app, Method::POST, "/bot/create", &owner_credential,
+        Some(&stepup(&state, owner)), json!({"username":"stepup-made-bot"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.wdb.get_user_by_username("stepup-made-bot").await.unwrap().is_some());
+    let (status, body) = request(&app, Method::POST, "/bot/disable", &owner_credential, json!({"botUserId":bot})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.bot_registry.authenticate(&rotated).await, None);
+}
+
+#[tokio::test]
+async fn a_bot_cannot_delete_a_page_it_did_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let human = state
+        .wdb
+        .create_user("project-human", None, "test-hash")
+        .await
+        .unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let bot = state
+        .wdb
+        .create_user("project-bot", None, "test-hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let project = state
+        .wdb
+        .create_channel("Project", ChannelKind::Planning, human, false)
+        .await
+        .unwrap();
+    state
+        .wdb
+        .add_channel_member(&project, human, MemberRole::Member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(
+            &app,
+            Method::POST,
+            "/bot/project-access",
+            &jwt(&state, human),
+            Some(&stepup(&state, human)),
+            json!({"botUserId":bot, "channelId":project, "allow":true})
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    let page = state
+        .wdb
+        .create_wiki_page(&project, "Human notes", "written by a person", human, "", "", 0)
+        .await
+        .unwrap();
+    let stamp = state
+        .wdb
+        .get_wiki_page(&project, &page)
+        .await
+        .unwrap()
+        .unwrap()
+        .updated_at_micros;
+    // The bot can read the project's pages, so the refusal is about authorship.
+    assert_eq!(
+        request(&app, Method::GET, &format!("/wiki/{project}/pages"), &credential, json!(null))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/wiki/{project}/pages/{page}?expectedUpdatedAtMicros={stamp}"),
+        &credential,
+        json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a bot deleted a person's page: {body}");
+    assert!(
+        body.to_string().contains("Only the author or a moderator of higher rank"),
+        "{body}"
+    );
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq);
+    assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
+}
+
+/// A deleted page keeps its stored record. Nobody reads its text any more
+/// though, not by its id and not in its earlier versions: it answers like a
+/// page that never existed.
+#[tokio::test]
+async fn the_text_of_a_deleted_wiki_page_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("gone-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let author = state.wdb.create_user("gone-author", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("gone-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let project = state.wdb.create_channel("Project", ChannelKind::Planning, owner, false).await.unwrap();
+    for user in [owner, author, bot] {
+        state.wdb.add_channel_member(&project, user, MemberRole::Member).await.unwrap();
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let by_author = jwt(&state, author);
+    let mut pages = Vec::new();
+    for title in ["Taken back", "Kept"] {
+        let (status, page) = request(&app, Method::POST, &format!("/wiki/{project}/pages"), &by_author,
+            json!({"title":title, "body":"SECRET-FIRST"})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let id = page["pageId"].as_str().unwrap().to_string();
+        let (status, page) = request(&app, Method::PUT, &format!("/wiki/{project}/pages/{id}"), &by_author,
+            json!({"title":title, "body":"SECRET-SECOND", "expectedUpdatedAtMicros":page["updatedAtMicros"]})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        pages.push((id, page["updatedAtMicros"].as_i64().unwrap()));
+    }
+    let [(gone, stamp), (kept, _)] = &pages[..] else { unreachable!() };
+    let path = |page: &str| format!("/wiki/{project}/pages/{page}");
+    let (_, history) = request(&app, Method::GET, &format!("{}/revisions", path(gone)), &by_author, json!(null)).await;
+    let version = history["revisions"][0]["revisionId"].as_str().unwrap().to_string();
+    assert_eq!(history["revisions"][0]["body"], "SECRET-FIRST", "{history}");
+    assert_eq!(
+        request(&app, Method::DELETE, &format!("{}?expectedUpdatedAtMicros={stamp}", path(gone)), &by_author, json!(null)).await.0,
+        StatusCode::OK
+    );
+    let readers = [jwt(&state, owner), by_author, format!("Bot {token}")];
+    let read = |path: String, reader: String| { let app = app.clone(); async move { request(&app, Method::GET, &path, &reader, json!(null)).await } };
+
+    // The same answers before and after the deleted records are compacted away.
+    for compacted in [false, true] {
+        if compacted {
+            assert_eq!(wabidb::projections::wiki::WikiProjection::compact(&state.wdb.engine().projection_state()), 1);
+        } else {
+            assert!(state.wdb.get_wiki_page(&project, gone).await.unwrap().unwrap().is_deleted, "the record stays");
+        }
+        for reader in &readers {
+            for (suffix, status) in [
+                (String::new(), StatusCode::NOT_FOUND),
+                ("/revisions".into(), StatusCode::OK),
+                (format!("/revisions/{version}"), StatusCode::NOT_FOUND),
+            ] {
+                let deleted = read(format!("{}{suffix}", path(gone)), reader.clone()).await;
+                assert_eq!(deleted.0, status, "{suffix}: {}", deleted.1);
+                assert!(!deleted.1.to_string().contains("SECRET"), "{suffix}: {}", deleted.1);
+                assert_eq!(deleted, read(format!("{}{suffix}", path("page_never")), reader.clone()).await, "{suffix}");
+            }
+            let (_, listed) = read(format!("/wiki/{project}/pages"), reader.clone()).await;
+            let ids: Vec<_> = listed["pages"].as_array().unwrap().iter().map(|p| p["pageId"].as_str().unwrap()).collect();
+            assert_eq!(ids, [kept.as_str()], "{listed}");
+
+            // A page that is there keeps its text and its history.
+            assert_eq!(read(path(kept), reader.clone()).await.1["body"], "SECRET-SECOND");
+            let (_, history) = read(format!("{}/revisions", path(kept)), reader.clone()).await;
+            let version = history["revisions"][0]["revisionId"].as_str().unwrap();
+            assert_eq!(read(format!("{}/revisions/{version}", path(kept)), reader.clone()).await.1["body"], "SECRET-FIRST");
+        }
+    }
+}
+
+/// The refusal above must not read the bot registry a second time while the
+/// bot's own credential (a registry reader) is held: with a rotation of any
+/// bot queued behind that reader, a second read waits for ever, and every
+/// later registry reader (every bot sign-in) waits behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let human = state.wdb.create_user("lock-human", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(human).await.unwrap();
+    *state.owner_user_id.write().await = Some(human as i64);
+    let bot = state.wdb.create_user("lock-bot", None, "test-hash").await.unwrap();
+    let other = state.wdb.create_user("lock-other-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    state.bot_registry.create(other).await.unwrap();
+    let credential = format!("Bot {token}");
+    let project = state.wdb.create_channel("Lock project", ChannelKind::Planning, human, false).await.unwrap();
+    state.wdb.add_channel_member(&project, human, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    assert_eq!(
+        request_with(&app, Method::POST, "/bot/project-access", &jwt(&state, human),
+            Some(&stepup(&state, human)), json!({"botUserId":bot, "channelId":project, "allow":true})).await.0,
+        StatusCode::OK,
+    );
+    let page = state
+        .wdb
+        .create_wiki_page(&project, "Human notes", "written by a person", human, "", "", 0)
+        .await
+        .unwrap();
+    let stamp = state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().updated_at_micros;
+
+    // Park the delete after its admission, so it holds the bot credential (a
+    // registry reader) before the authorship check runs. The blacklist is read
+    // before admission (credential extractor) and again after it (admission
+    // ban check, channel checks). The lock is fair, so queueing the next write
+    // before releasing the held one lets the request through exactly one
+    // blacklist read per step, until it waits there holding its credential.
+    let mut parked = state.blacklist.write().await;
+    let delete = {
+        let (app, credential) = (app.clone(), credential.clone());
+        let uri = format!("/wiki/{project}/pages/{page}?expectedUpdatedAtMicros={stamp}");
+        tokio::spawn(async move { request(&app, Method::DELETE, &uri, &credential, json!(null)).await })
+    };
+    let mut steps = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!delete.is_finished(), "the delete finished before it could be parked");
+        if state.bot_registry.credential_write_blocked() {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 100, "the bot's delete never waited while holding its credential");
+        let next = state.blacklist.write();
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        drop(parked);
+        parked = next.await;
+    }
+    let rotation = {
+        let state = state.clone();
+        tokio::spawn(async move { state.bot_registry.rotate(other).await })
+    };
+    // A new reader queues only once the rotation waits behind the held reader.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
+            tokio::pin!(reader);
+            if futures::poll!(reader.as_mut()).is_pending() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the rotation never queued behind the bot's credential");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!rotation.is_finished(), "the rotation must still wait for the bot's held credential");
+    drop(parked);
+
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), delete)
+        .await
+        .expect("the bot's delete deadlocked behind the queued rotation")
+        .unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("Only the author or a moderator of higher rank"), "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        .await
+        .expect("the rotation never finished")
+        .unwrap()
+        .unwrap()
+        .expect("the other bot is rotated");
+    assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
 }

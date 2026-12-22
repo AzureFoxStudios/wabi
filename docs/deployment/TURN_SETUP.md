@@ -13,9 +13,17 @@ use the application relay first either way. See the
 [route handshake](../architecture/CALLING_TRANSPORT_ARCHITECTURE.md#direct-call-route-handshake-2026-11-29).
 
 An HTTP tunnel can expose Wabi behind CGNAT, but does not make that host's TURN
-listener and UDP relay ports publicly reachable. Keep `WABI_TURN_ENABLED=false`
-until you have tested a reachable TURN endpoint. Do not advertise a private
-address to public clients or treat the proxied app hostname as a TURN address.
+listener and UDP relay ports publicly reachable. If you set TURN up by hand,
+keep `WABI_TURN_ENABLED=false` until you have tested a reachable TURN endpoint.
+Installs made by the setup scripts can have the relay switched on by the
+script: `scripts/launch.sh` does it when that run starts coturn and the address
+is public. `scripts/setup-forWindows.ps1` starts nothing: it does it when TURN
+was not turned down and the address is public, and the relay then works only if
+you start the stack with the `--profile turn` command it prints; see
+[Installs made by the setup scripts](#installs-made-by-the-setup-scripts).
+Those owners should still run the check described there. Do not advertise a
+private address to public clients or treat the proxied app hostname as a TURN
+address.
 
 ## Runtime credentials, not frontend secrets
 
@@ -48,6 +56,250 @@ STUN. Google STUN remains opt-in.
 Never put the HMAC secret in `VITE_*` values. Explicit legacy
 `VITE_TURN_USERNAME`/`VITE_TURN_PASSWORD` compatibility remains, but these values
 are public in compiled assets and are not the recommended deployment path.
+`VITE_TURN_SERVER` and `VITE_TURN_PORT`, which `launch.sh` and
+`setup-forWindows.ps1` write, are compiled into the public app files too. So
+anyone who can load the app can read the relay's host and port from them,
+whatever sign-in rule `GET /api/media/runtime` applies (that route names the
+relay only to signed-in members and guests). A server that hands out runtime
+credentials does not need them: the client prefers the runtime relay.
+
+The relay password's lifetime is set by the server (24 hours today), not by a
+`.env` line.
+
+## Installs made by the setup scripts
+
+`scripts/launch.sh` and `scripts/setup-forWindows.ps1` write `TURN_HMAC_KEY`,
+the secret coturn and the server share. They also write
+`WABI_TURN_ENABLED=true` and `WABI_TURN_URI=turn:<TURN_EXTERNAL_IP>:3478`:
+
+- `launch.sh` when this run starts coturn and `TURN_EXTERNAL_IP` is a public IP.
+- `setup-forWindows.ps1` when you keep the TURN profile (no `-DisableTurn`, and
+  not answering no to the TURN prompt) and give a public IP. This script starts
+  nothing; it prints a `--profile turn up -d --build` command. If you start the
+  stack without `--profile turn`, coturn is not running but the server still
+  hands out relay passwords, so then set `WABI_TURN_ENABLED=false` (or re-run
+  the script with `-DisableTurn`).
+
+With `127.0.0.1`, a private or CGNAT address, or something that is not an IP,
+the relay stays off and the script says so.
+
+What `launch.sh` does on later runs (an ordinary run; the last item covers
+`--reconfigure` and a run with `.env` or `frontend/.env` missing):
+
+- It does not change a `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
+  `WABI_TURN_SECRET` line you set yourself, with one exception: after a run
+  without coturn has set `LAUNCH_CALL_RELAY_SWITCH=paused`, it cannot tell a
+  `WABI_TURN_ENABLED=false` you leave in place from its own. The next run that
+  starts coturn sets it back to `true` only when `WABI_TURN_URI` is an address
+  the server accepts and the relay secret is set. When `WABI_TURN_URI` is
+  missing or one the server refuses, that run leaves the relay off and names
+  the three lines to delete (`WABI_TURN_ENABLED`, `WABI_TURN_URI` and
+  `LAUNCH_CALL_RELAY_SWITCH`) so the next run writes them again.
+- It marks the switch it turned on itself with `LAUNCH_CALL_RELAY_SWITCH`, and
+  turns only that switch off on a run that does not start coturn
+  (`--no-turn-profile`, or `CALLS=off` or `CALLS=external_turn` in
+  `wabi.config`).
+- Its relay step checks every relay line before it writes one. It stops only on
+  a relay line the server would refuse however Compose reads it: a
+  `WABI_TURN_ENABLED` that is not `true` or `false`, or
+  `WABI_TURN_ENABLED=true` with a missing or empty `WABI_TURN_URI`, a
+  `WABI_TURN_URI` the server cannot parse (see the URI rules above), or an
+  empty secret. When it stops it has written no relay line. For a line it
+  cannot be sure of (a trailing comment, `export`, a `$`, a backslash, or a
+  character other than plain printable ASCII at either end of the value, inside
+  quotes or before a comment, such as a no-break space) it warns,
+  writes no relay switch or address, and lets the server decide when it starts.
+  Its stop and warning messages name the line and the reason, never the value,
+  because a relay address may hold a login and a password.
+- Before the relay step, `launch.sh` reads `.env` with bash. A line bash cannot
+  run (spaces around `=`, `KEY: value`, an unquoted space inside a value, or
+  `${VAR}` naming a variable that is not set) stops it there, and bash's error
+  may show part of that line. Write such lines as `KEY=value`, quoting a value
+  that has spaces.
+- When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, the warning
+  comes on a run that starts coturn. The "coturn would refuse the server's
+  relay passwords" warning, with "set on, but calls cannot use it until those
+  two secrets match", is given only when `WABI_TURN_URI` names this machine.
+  When it names a host name, the script says coturn would refuse them if that
+  name is this machine, and that another relay must use `WABI_TURN_SECRET`.
+  When it names another IP address, the script says that relay is not the
+  coturn this run started and must use the server's secret. With no
+  `WABI_TURN_ENABLED` line and a differing secret, the relay stays off and the
+  script says why. It never changes `WABI_TURN_SECRET` on an ordinary run; it
+  adds `TURN_HMAC_KEY` only when that line is missing or a placeholder (a
+  placeholder followed by a comment counts). On a run that starts coturn, a
+  `TURN_HMAC_KEY` line with a trailing comment may reach coturn and the server
+  as two different keys, so the script does not switch the relay on from it and
+  never calls that key shared; it warns instead.
+- The exception: `launch.sh --reconfigure`, or a run when `.env` or
+  `frontend/.env` is missing or empty, writes `.env` again from scratch and
+  keeps no copy. This happens before the relay step, with or without coturn.
+  It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
+  `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
+  `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
+  Copy `.env` first.
+
+`scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
+`wabi-server` service, and by default it starts or updates coturn only when
+`.env` switches the server's call relay on for this machine's coturn: the relay
+is on, the server signs with the same secret coturn reads, and the relay address
+is not another machine's. When that is not so, it says so at start, names the
+reason, and prints the command that stops a coturn left over from an earlier run
+(`docker compose --profile turn stop coturn`). When it cannot be sure — a relay
+line Compose may read more than one way, or a `TURN_HMAC_KEY` set in the shell
+it runs in that differs from the `.env` line — it keeps the older behaviour and
+starts coturn, saying why. `--turn-profile` starts coturn regardless, with a
+warning when the relay will not use it; `--no-turn-profile` never starts it.
+
+Earlier scripts wrote `TURN_SHARED_SECRET`, which was never read by anything,
+so on those installs neither coturn nor the server's relay worked. Running the
+new `launch.sh` once with coturn (no `--no-turn-profile`, and `CALLS` not `off`
+or `external_turn`) adds `TURN_HMAC_KEY`; after that you can delete the old
+`TURN_SHARED_SECRET` line.
+
+What `setup-forWindows.ps1` does on later runs: it keeps every line of `.env`
+it does not own, exactly as written and in place (comments, your own keys,
+`WABIDB_ROOT_KEY`, `WABI_JWT_KEY`). It changes only the values that follow
+this run's answers (`FRONTEND_URL`, `PUBLIC_URL`, `ALLOWED_ORIGINS`,
+`TURN_EXTERNAL_IP`, `TURN_REALM`, `ENABLE_TURN_PROFILE`, `VITE_TURN_SERVER`
+and its own relay lines), adds any other default key that is missing, and never
+resets one you changed. It keeps a usable `JWT_SECRET` and `TURN_HMAC_KEY`. It
+makes a new one, and says so, only when the key is missing, a public example
+value or placeholder, or one the server or the bundled relay refuses; a new
+`JWT_SECRET` means everyone signs in again, and none is written when
+`WABI_JWT_KEY` is set or the server has its own key in
+`data/wabi-server/jwt_secret`. A key name on more than one line is never
+changed. A sign-in key line it cannot be sure Compose reads the same way (a
+`$`, a backslash inside quotes, an unclosed quote, or no `=`) is neither
+checked nor changed, and the script says so. It stops before writing anything
+when `WABI_JWT_KEY`, or a
+`JWT_SECRET` on more than one line, is one the server refuses, or when the
+server has data and no sign-in key in `.env` or in
+`data/wabi-server/jwt_secret`, and says how to put a key back. A value that
+follows the answers replaces one you edited by hand, such as a longer
+`ALLOWED_ORIGINS`. Before it changes `.env`, `frontend/.env` or `Caddyfile` it
+saves the old file as
+`<file>.bak-<UTC time>` and prints which keys changed; the copies hold your
+secrets, so delete them when you no longer need them. It keeps any
+`WABI_TURN_ENABLED`, `WABI_TURN_URI` or `WABI_TURN_SECRET` line you set
+yourself, exactly as written, and lists the kept lines at the end. This has been
+run under PowerShell 7 on Linux only, never on Windows or under Windows
+PowerShell 5.1. It records the values it wrote itself in
+`SETUP_WINDOWS_CALL_RELAY_SWITCH` and `SETUP_WINDOWS_CALL_RELAY_URI`, so a run
+with `-DisableTurn` or without a public address turns off only the switch the
+script turned on. Like `launch.sh`, it stops before writing anything when a kept
+relay line would stop the server, and it leaves the relay off when a
+`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It also keeps
+the relay off when `-PublicIp` is not written as a plain IP address (for example
+`8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
+`launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;
+a malformed one kept with the relay on stops the server.
+
+UDP and TCP port 3478 and UDP ports 49160-49200 must reach the machine from
+outside. A Cloudflare tunnel does not carry them.
+
+How to check:
+
+1. `docker ps` shows `wabi-coturn` as Up.
+2. `GET /api/media/runtime` shows `turn` with `configured: true`. This describes
+   configuration, not measured reachability.
+3. During a call between two different networks, `chrome://webrtc-internals`
+   shows a selected candidate pair of type `relay`. The fuller test is in
+   [Prove traffic, not merely startup](#prove-traffic-not-merely-startup).
+
+The way back: set `WABI_TURN_ENABLED=false` in `.env` and recreate the server.
+On a `launch.sh` install, also delete the `LAUNCH_CALL_RELAY_SWITCH` line, or
+keep running it without coturn (`--no-turn-profile`, or `CALLS=off` in
+`wabi.config`); otherwise, when
+that line says `paused`, the next run that starts coturn switches the relay back
+on. On Windows, a `WABI_TURN_ENABLED=false` you write by hand is kept by later
+runs; re-running the script with `-DisableTurn`, or answering no to the TURN
+prompt, also turns the relay off.
+
+## Where the relay may send traffic
+
+The bundled coturn (`turn-server/turnserver.conf.template`) refuses to relay
+traffic to private, CGNAT, link-local, loopback, multicast and Docker-internal
+addresses, and does no TCP relaying (`no-tcp-relay`, `no-multicast-peers` and
+one `denied-peer-ip` line per range). Without these lines anyone who can get a
+relay password, guests included where guests are on, could reach this
+machine's own network and the services on it through the relay.
+
+The relay also refuses the same private and internal IPv4 ranges written as
+IPv6: IPv4-mapped (inside `::ffff:0:0/96`), IPv4-compatible (inside `::/96`) and
+the NAT64 prefix `64:ff9b::/96`. These extra lines refuse no public address in
+any spelling. The local NAT64 prefix `64:ff9b:1::/48` is not refused. On the
+default Docker network the relay has no routable IPv6 address, as far as the
+configuration shows. These lines matter if you turn IPv6 on for Docker, use host
+networking or install coturn by hand. `TURN_ALLOWED_PEER_IPS` (below) accepts
+only private addresses written as plain IPv4 (10.x, 172.16-31.x, 192.168.x,
+100.64-127.x) or inside `fc00::/7`; an IPv6 spelling of an IPv4 address is
+refused.
+
+To allow chosen private addresses, set `TURN_ALLOWED_PEER_IPS` in `.env`: single
+addresses or `start-end` ranges, private only, separated by commas, for example
+`TURN_ALLOWED_PEER_IPS=<first address of your home range>-<last address>`. Any
+other value stops coturn with a plain message. Recreate coturn after changing it
+(`docker compose --profile turn up -d --force-recreate coturn`). Allowing the
+whole 172.16-172.31 private block reopens Docker's internal network, so list
+only the addresses you need. Devices on a Tailscale or Headscale network use addresses from the 100.64-100.127
+block and, for IPv6, from `fd7a:115c:a1e0::/48`; the relay refuses both. Only if
+your relay must carry traffic to tailnet addresses, list just those devices here.
+Whatever you list can be reached through the relay by everyone who gets a relay
+password, guests included where guests are on, and listing the whole
+100.64-100.127 block opens every tailnet device the relay machine can reach.
+
+For coturn installed by hand, copy the same `denied-peer-ip`, `no-tcp-relay`
+and `no-multicast-peers` lines from `turn-server/turnserver.conf.template`.
+
+Calls where both people can only connect through the relay need the relay to
+pass the call to itself. coturn treats a call to its own public address as a
+call to its own private address, which the lines above refuse. So when the
+bundled relay is alone in its container network, its entrypoint allows that one
+address and no other. Only the relay listens there, over UDP; there is no TCP
+relaying. Your home network, Docker's other containers, loopback and cloud
+metadata stay refused. To check it, look in the container's `docker logs` for
+the line "calls where both people need this relay are allowed", and in coturn's log
+for a `White listing` line naming the same address. When the entrypoint cannot
+tell that the relay is alone, it allows nothing extra, says in `docker logs`
+that these calls will be refused and why, and still starts coturn. That happens
+when the relay has more than one address, when another program listens or
+receives in its network, or when the public address is IPv6. Then a 1:1 call on
+Automatic moves to the server after about 8 seconds, and a 1:1 or small group
+call on a device set to direct only, and a direct file transfer, fail. Voice
+channels are not affected.
+
+For the bundled Docker relay, write TURN_EXTERNAL_IP as one address. The
+`public/private` form makes coturn allow whatever private address is written
+there, and a wrong one breaks every relayed call.
+
+For coturn installed by hand or run with host networking: do NOT add
+allowed-peer-ip for this machine's own LAN address. It opens every program on
+the machine that receives UDP. Accept that these calls are refused, or run
+coturn in its own container.
+
+These lines and the setting were added on 11 December 2026, the IPv6 spellings
+and the relay's own address on 12 December 2026. They are checked by a test
+that renders the configuration, not by a running coturn; the owner's check with
+a real call (step 1 below, on a test machine) is what shows these calls work.
+coturn 4.6.2 skips a line it cannot read and keeps running without it, rather
+than stopping. After recreating coturn, check in this order:
+
+1. Confirm that a call between two networks still connects through the relay,
+   including one between two phones on mobile data from different carriers with
+   one phone set to direct only. Such a call is refused only when the
+   entrypoint could not tell that the relay is alone in its network (see
+   above); in that case the log's `denied in the range` line names the relay's
+   own private address, not a public one, and putting the old template back
+   does not help.
+2. Read the logs. The template writes coturn's log to files under
+   `/var/log/turnserver` and not to the console, so read both:
+   `docker logs wabi-coturn` and
+   `docker exec wabi-coturn sh -c 'grep -rhE "Black listing|White listing|Wrong address|denied in the range" /var/log/turnserver/'`.
+3. `Wrong address format` means coturn skipped a line and is running without it.
+4. `denied in the range` naming a public address means a line is wrong: put the
+   previous template back and restart coturn.
+5. Check that a relay allocation to an address on your own network is refused.
 
 ## Optional coturn deployment
 
@@ -93,11 +345,20 @@ prevents new issuance but does not invalidate an already-issued coturn
 credential. The existing 24-hour lifetime remains because active peers do not
 yet rotate their ICE credentials in place.
 
+Bot accounts receive no relay credentials: all three credential routes
+(`POST /api/auth/turn-credentials`, `GET /api/media/turn-credentials`,
+`GET /api/media-turn/turn-credentials`) answer `403` to a bot key. Registered
+members and guests still receive them.
+
 ## Prove traffic, not merely startup
 
 1. Verify Wabi readiness and authenticated credential issuance. Invalid
    authentication must be denied; disabled TURN must not issue credentials.
    Runtime media status describes configuration, not measured reachability.
+   Check `GET /api/media/runtime` with a member's `Authorization: Bearer`
+   header: without a sign-in (or with a bot key) it still says whether the
+   relay is configured, but shows `media.turn.server` and `media.turn.port` as
+   `null`.
 2. From outside the server network, test STUN and authenticated allocation over
    the intended transport. Verify the returned IP and published relay range.
 3. Force WebRTC to `iceTransportPolicy: 'relay'`, exchange media/data, and check

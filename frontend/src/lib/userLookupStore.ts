@@ -111,7 +111,9 @@ export function getCurrentReactionIdentityIds(currentUser: User | null): string[
 
 export function isOwnMessage(message: { user?: string; userId?: string }, currentUser: { username?: string; id?: string; dbUserId?: number } | null): boolean {
 	if (!currentUser) return false;
-	if (message.user === currentUser.username) return true;
+	// Authorship is the account id, as the server decides it; display names are reusable.
+	// REST live sends carry the bare account id.
+	if (currentUser.dbUserId !== undefined && message.userId === String(currentUser.dbUserId)) return true;
 	if (message.userId === currentUser.id) return true;
 	if (currentUser.dbUserId !== undefined && message.userId === `user-${currentUser.dbUserId}`) return true;
 	return false;

@@ -20,6 +20,9 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/api/media/runtime
 curl -s http://127.0.0.1:3001/api/media/runtime | head -20
 # -> {"media":{"localEnhancedEnabled":true,...}}
 ```
+Without a sign-in, `turn.server` and `turn.port` in that answer are `null`
+even when the relay is set up; only a signed-in member or guest who is not a
+bot gets them (`api/media.rs` `media_runtime_snapshot`).
 
 ## Pitfall
 If you moved a handler between modules and `cargo check` says

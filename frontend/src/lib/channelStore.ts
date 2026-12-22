@@ -215,7 +215,10 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 		const removedIds = descendantIds(get(channels), channelId);
 		removedIds.add(channelId);
 		if (options.preserveChildren) {
-			channels.update((list) => list.map((channel) => removedIds.has(channel.id) && channel.id !== channelId ? { ...channel, parentId: undefined } : channel));
+			// Match the server: only the deleted room's direct children move to
+			// the top level; deeper rooms keep their parent (a breakout stays
+			// under its voice room, a nested folder keeps its rooms).
+			channels.update((list) => list.map((channel) => channel.parentId === channelId ? { ...channel, parentId: undefined } : channel));
 			removedIds.clear(); removedIds.add(channelId);
 		}
 		const remaining = get(channels).filter((channel) => !removedIds.has(channel.id));
@@ -247,11 +250,41 @@ export function reorderChannels(requested: { id: string; position: number; paren
 	// One private conversation in the batch makes the server refuse all of it.
 	const orders = sharedReorderBatch(requested, get(channels));
 	if (orders.length === 0) return;
+	const before = new Map(get(channels).filter(ch => orders.some(o => o.id === ch.id)).map(ch => [ch.id, { position: ch.position, parentId: ch.parentId }]));
 	channels.update(list => list.map(ch => {
 		const order = orders.find(o => o.id === ch.id);
 		return order ? { ...ch, position: order.position, parentId: order.parentId ?? undefined } : ch;
 	}));
-	const sock = getSocket(); if (sock) sock.emit('reorder-channels', { channels: orders });
+	const sock = getSocket();
+	if (!sock) return;
+	pendingReorders.push({ orders, before });
+	sock.emit('reorder-channels', { channels: orders });
+}
+
+/** Batches sent with `reorder-channels` and not yet answered, oldest first; the server answers them in order. */
+const pendingReorders: { orders: { id: string; position: number; parentId: string | null }[]; before: Map<string, { position?: number; parentId?: string }> }[] = [];
+
+/** `channels-reordered` echoed one of this client's batches: it is the truth now. */
+export function settlePendingReorder(echoed: { id: string; position?: number; parentId?: string | null }[]): void {
+	const at = pendingReorders.findIndex(p => p.orders.length === echoed.length &&
+		p.orders.every(o => echoed.some(e => e.id === o.id && e.position === o.position && (e.parentId ?? null) === o.parentId)));
+	if (at >= 0) pendingReorders.splice(at, 1);
+}
+
+/** A full channel list from the server replaces whatever was in flight (e.g. after a reconnect). */
+export function _resetPendingReorders(): void { pendingReorders.length = 0; }
+
+/** The server refused the oldest batch (`reorder-channels-error`) and wrote nothing: undo it locally. */
+export function rejectPendingReorder(): void {
+	const pending = pendingReorders.shift();
+	if (!pending) return;
+	channels.update(list => list.map(ch => {
+		const order = pending.orders.find(o => o.id === ch.id);
+		const previous = pending.before.get(ch.id);
+		// Leave a row alone if something newer has already moved it again.
+		if (!order || !previous || ch.position !== order.position || (ch.parentId ?? null) !== order.parentId) return ch;
+		return { ...ch, position: previous.position, parentId: previous.parentId };
+	}));
 }
 
 function retentionWireValue(value: string | number | null): string {

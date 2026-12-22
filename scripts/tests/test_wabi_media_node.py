@@ -9,6 +9,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pathlib
+import subprocess
 import tempfile
 import time
 import threading
@@ -30,26 +32,66 @@ def decode_jwt_payload(token: str) -> dict:
 
 
 @contextmanager
-def permission_server(response_body=None, redirect=None):
-    received = []
+def permission_server(response_body=None, redirect=None, rooms=None, participants=None,
+                      not_found=(), fail_remove=False, sleep_seconds=0.0):
+    """A stand-in for LiveKit's Twirp RoomService.
+
+    Nobody can run a real LiveKit server here, so this answers the three calls
+    the node makes from fixed lists: ListRooms returns the live rooms, then
+    ListParticipants returns each room's participants (dicts with identity and
+    an optional joinedAt), and RemoveParticipant records what was asked and
+    answers 404 for names in `not_found`. `fail_remove` makes every removal
+    answer 500. The Default shape above (one UpdateParticipant answer) is kept
+    for the permission tests. The real answer shapes are from memory and are
+    not proved here.
+    """
+    attempts = []
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            received.append((self.path, dict(self.headers), json.loads(
-                self.rfile.read(int(self.headers["Content-Length"])))))
-            self.send_response(307 if redirect else 200)
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            method = self.path.rsplit("/", 1)[-1]
+            attempts.append((self.path, dict(self.headers), body))
             if redirect:
+                self.send_response(307)
                 self.send_header("Location", redirect)
+                self.end_headers()
+                return
+            if sleep_seconds:
+                time.sleep(sleep_seconds)
+            status, payload = 200, None
+            if method == "ListRooms":
+                payload = {"rooms": [{"name": name, "sid": f"sid-{index}"}
+                    for index, name in enumerate(rooms or [])]}
+            elif method == "ListParticipants":
+                payload = {"participants": [dict(person) for person
+                    in (participants or {}).get(body.get("room"), [])]}
+            elif method == "RemoveParticipant":
+                identity = body.get("identity")
+                if fail_remove:
+                    status, payload = 500, {}
+                elif identity in not_found:
+                    status, payload = 404, {"code": "not_found", "msg": "participant not found"}
+                else:
+                    payload = {}
+            elif response_body is not None:
+                raw = response_body
+            else:
+                payload = {"identity": "user:42"}
+            self.send_response(status)
             self.end_headers()
-            if not redirect:
-                self.wfile.write(response_body if response_body is not None else
-                    json.dumps({"identity": "user:42"}).encode())
+            if method == "RemoveParticipant" :
+                pass  # empty answer, as LiveKit sends
+            elif response_body is not None and method == "UpdateParticipant":
+                self.wfile.write(raw)
+            else:
+                self.wfile.write(json.dumps(payload).encode())
         def log_message(self, *_args):
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", received
+        yield f"http://127.0.0.1:{server.server_port}", attempts
     finally:
         server.shutdown()
         server.server_close()
@@ -253,7 +295,7 @@ class MediaNodeControllerTests(unittest.TestCase):
             with self.assertRaises(media_node.ControllerError):
                 profile.ensure_token_signing_ready()
 
-    def permission_session(self, endpoint):
+    def permission_session(self, endpoint, store=None):
         config = self.profile_config()
         config["sfuEndpoint"] = endpoint
         with mock.patch.dict(os.environ, {
@@ -263,11 +305,90 @@ class MediaNodeControllerTests(unittest.TestCase):
         session = media_node.AuthoritySession({}, {
             "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
             "nodeSecret": "node-secret", "authorityNodeId": "authority-a"
-        }, profile, threading.Event())
+        }, profile, threading.Event(), store)
         return session
 
+    def test_room_admin_refuses_other_community_rooms(self):
+        """A shared node serves only the rooms of the community that paired it.
+
+        f3c... s1-node-room-admin-stays-in-own-community. Room names are built
+        as wabi-<tenant>-<roomId> by the server (media/mod.rs:318-349), so a job
+        naming another community's tenant is one this node must not act on.
+        """
+        with permission_server() as (endpoint, received):
+            session = self.permission_session(endpoint)
+
+            # (a) minting a token for another community's room fails.
+            mint = {"operation": "mint_token", "assignedNodeId": "node-a",
+                    "tenantNamespace": "tenant-a", "roomId": "room-1",
+                    "externalRoomName": "wabi-tenant-b-room-1",
+                    "identity": "user:42", "ttlSeconds": 900,
+                    "grants": {"canPublish": True, "canSubscribe": True,
+                               "canPublishData": True, "canPublishSources": ["camera"]}}
+            with self.assertRaises(media_node.ControllerError):
+                session.mint_token(mint)
+
+            # (b) changing grants in another community's room touches nothing.
+            payload = self.permission_payload()
+            payload.update({"tenantNamespace": "tenant-a", "roomId": "room-local"})
+            payload["externalRoomName"] = "wabi-tenant-b-room-local"
+            with self.assertRaises(media_node.ControllerError):
+                session.update_participant_permissions(payload)
+        self.assertEqual(received, [], "the stand-in received a request for another community's room")
+
+    def test_a_pairing_stays_bound_to_the_first_community(self):
+        """(c) The saved community wins over a later, different one."""
+        with permission_server() as (endpoint, received):
+            directory = tempfile.mkdtemp()
+            self.addCleanup(lambda: subprocess.run(["rm", "-rf", directory]))
+            store = media_node.PairingStore(pathlib.Path(directory) / "pairings.json")
+            session = self.permission_session(endpoint, store=store)
+
+            good = {"operation": "mint_token", "assignedNodeId": "node-a",
+                    "tenantNamespace": "tenant-a", "roomId": "room-1",
+                    "externalRoomName": "wabi-tenant-a-room-1",
+                    "identity": "user:42", "ttlSeconds": 900,
+                    "grants": {"canPublish": True, "canSubscribe": True,
+                               "canPublishData": True, "canPublishSources": ["camera"]}}
+            session.mint_token(good)
+            saved = store.get(session.url)
+            self.assertEqual(saved["tenantNamespace"], "tenant-a")
+
+            other = dict(good, tenantNamespace="tenant-b",
+                         externalRoomName="wabi-tenant-b-room-1")
+            with self.assertRaises(media_node.ControllerError):
+                session.mint_token(other)
+            # The file still says the first community, and no second one was saved.
+            self.assertEqual(store.get(session.url)["tenantNamespace"], "tenant-a")
+            self.assertEqual(len(received), 0, "no request should reach the stand-in")
+
+    def test_tenant_namespace_matches_the_server_rule(self):
+        """(d) The literals of media/mod.rs tenant_room_names_strip_unsafe_punctuation."""
+        # The server's own test (media/mod.rs:432) asserts exactly this name.
+        self.assertEqual(media_node.expected_room_name("tenant @ 01", "room-123"),
+                         "wabi-tenant---01-room-123")
+        name = media_node.expected_room_name("tenant @ 01", "room-123")
+        self.assertNotIn("@", name)
+        self.assertNotIn("/", name)
+        for value, expected in (
+            ("  Tenant-A  ", "tenant-a"),
+            ("", "tenant"),
+            ("---", "tenant"),
+            ("a" * 60, "a" * 48),
+            ("a b", "a-b"),
+            ("a/b", "a-b"),
+            ("日本語", "tenant"),
+            ("Ünïcode", "n-code"),  # the leading dash is stripped, as the Rust does
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(media_node.normalize_tenant_namespace(value), expected)
+
     def permission_payload(self):
+        # tenantNamespace and roomId are what the node checks the room name
+        # against (s1-node-room-admin-stays-in-own-community); the name below is
+        # the server's own form for them.
         return {"operation": "update_participant_permissions", "assignedNodeId": "node-a",
+            "tenantNamespace": "tenant-a",
             "roomId": "room-local", "externalRoomName": "wabi-tenant-a-room-local",
             "identity": "user:42", "grants": {"canPublish": False,
                 "canSubscribe": False, "canPublishData": False,
@@ -351,6 +472,436 @@ class MediaNodeControllerTests(unittest.TestCase):
         with permission_server(response_body=b"x" * (media_node.MAX_PERMISSION_RESPONSE_BYTES + 1)) as (endpoint, _):
             with self.assertRaises(media_node.ControllerError):
                 media_node.http_json("POST", endpoint, {})
+
+class MediaNodeRemovalTests(unittest.TestCase):
+    """s1-node-removes-livekit-participants.
+
+    Nobody can run a real LiveKit server here. These tests use the stand-in
+    above and pin what the node is asked to do; they cannot prove LiveKit's
+    real answer shapes, whether a removed client can rejoin with a token
+    LiveKit itself handed out, or whether a 30-second watch is fast enough.
+    """
+
+    TAG = "0123456789abcdef"
+
+    def removal_session(self, endpoint, listen_port=0):
+        config = {
+            "name": "Test Node", "provider": "livekit", "sfuEndpoint": endpoint,
+            "region": "test-region", "sharing": "shared",
+            "capacity": {"maxRooms": 10, "maxParticipants": 100,
+                         "maxParticipantsPerRoom": 50},
+            "authorities": [{"url": "https://a.example.test", "pairingToken": "once"}],
+        }
+        with mock.patch.dict(os.environ, {
+            "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
+        }):
+            profile = media_node.MediaProfile(config)
+        # The saved pairing names the community this node already serves, so a
+        # job naming another one is a job it must refuse.
+        return media_node.AuthoritySession({}, {
+            "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
+            "nodeSecret": "node-secret", "authorityNodeId": "authority-a",
+            "tenantNamespace": "tenant-a",
+        }, profile, threading.Event())
+
+    def room(self, room_id="room-1", tenant="tenant-a"):
+        return {"tenantNamespace": tenant, "roomId": room_id,
+                "externalRoomName": f"wabi-{tenant}-{room_id}"}
+
+    def removal_payload(self, **overrides):
+        room = self.room()
+        payload = {"operation": "remove_participants", "assignedNodeId": "node-a",
+                   "cutoffAt": 1_000, "rooms": [room], "signInTags": [],
+                   "accountPrefixes": [], "everyone": False, "identities": [],
+                   "keepSignInTags": []}
+        payload.update(overrides)
+        return payload
+
+    def removed(self, attempts):
+        return sorted(body.get("identity") for path, _headers, body in attempts
+                      if path.endswith("RemoveParticipant"))
+
+    def test_account_prefix_sweep_only_removes_whole_accounts_joined_by_the_cutoff(self):
+        people = {
+            "wabi-tenant-a-room-1": [
+                {"identity": "user:42:device:a", "joinedAt": 990},
+                {"identity": "user:42:device:b", "joinedAt": 1010},
+                {"identity": "user:4:device:c", "joinedAt": 990},
+                {"identity": "user:420:device:d", "joinedAt": 990},
+            ],
+        }
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            session = self.removal_session(endpoint)
+            result = session.remove_livekit_participants(
+                self.removal_payload(accountPrefixes=["user:42:"]))
+        self.assertEqual(self.removed(attempts), ["user:42:device:a"])
+        self.assertEqual(result, {"removed": 1, "notPresent": 0, "roomsChecked": 1})
+
+    def test_sign_in_tag_removes_regardless_of_join_time_but_kept_tags_are_never_removed(self):
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": f"user:42:signin:{self.TAG}:device:x", "joinedAt": 1010},
+            {"identity": f"user:4:signin:{self.TAG}:device:y", "joinedAt": 990},
+            {"identity": "user:7:signin:fedcba9876543210:device:z", "joinedAt": 990},
+        ]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload(signInTags=[self.TAG], cutoffAt=2_000))
+        self.assertEqual(self.removed(attempts), [
+            f"user:42:signin:{self.TAG}:device:x", f"user:4:signin:{self.TAG}:device:y"])
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload(signInTags=[self.TAG], cutoffAt=2_000,
+                                     keepSignInTags=[self.TAG]))
+        self.assertEqual(self.removed(attempts), [], "a kept sign-in tag was removed")
+
+    def test_everyone_with_a_cutoff_removes_only_people_who_joined_by_it(self):
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": "user:1:device:a", "joinedAt": 1_000},
+            {"identity": "user:2:device:b", "joinedAt": 1_001},
+        ]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload(everyone=True))
+        self.assertEqual(self.removed(attempts), ["user:1:device:a"])
+
+    def test_a_join_time_missing_lets_only_the_tag_rule_act_after_two_minutes(self):
+        now = int(time.time())
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": "user:42:device:a"},
+            {"identity": f"user:42:signin:{self.TAG}:device:b"},
+        ]}
+        old = self.removal_payload(accountPrefixes=["user:42:"], signInTags=[self.TAG],
+                                   cutoffAt=now - 121)
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(old)
+        self.assertEqual(self.removed(attempts), [f"user:42:signin:{self.TAG}:device:b"])
+
+    def test_everyone_leaves_identities_that_are_not_wabi_accounts_alone(self):
+        """'everyone' means every Wabi account; a non-account identity is not one."""
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": "user:1:device:a", "joinedAt": 990},
+            {"identity": "recorder:studio", "joinedAt": 990},
+        ]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload(everyone=True))
+        self.assertEqual(self.removed(attempts), ["user:1:device:a"])
+
+    def test_a_device_id_that_looks_like_a_tag_is_not_a_sign_in_tag(self):
+        """Only ':signin:<tag>:' is rule (ii); other 16-hex segments are not tags."""
+        seen = self.TAG
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": f"user:9:device:{seen}", "joinedAt": 990},
+            {"identity": f"user:8:signin:{seen}:device:ok", "joinedAt": 999},
+        ]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload(signInTags=[seen], cutoffAt=2_000))
+        self.assertEqual(self.removed(attempts), [f"user:8:signin:{seen}:device:ok"])
+
+    def test_a_room_livekit_does_not_list_is_never_listed_for_participants(self):
+        with permission_server(rooms=[], participants={}) as (endpoint, attempts):
+            result = self.removal_session(endpoint).remove_livekit_participants(
+                self.removal_payload())
+        self.assertEqual([path for path, _h, _b in attempts], ["/twirp/livekit.RoomService/ListRooms"])
+        self.assertEqual(result, {"removed": 0, "notPresent": 0, "roomsChecked": 0})
+
+    def test_a_missing_room_and_a_gone_participant_are_reported_not_failed(self):
+        people = {"wabi-tenant-a-room-1": [{"identity": "user:1:device:a", "joinedAt": 990},
+                                           {"identity": "user:2:device:b", "joinedAt": 990}]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people,
+                               not_found=["user:1:device:a"]) as (endpoint, _attempts):
+            session = self.removal_session(endpoint)
+            with mock.patch.object(session, "report_job") as report:
+                session.handle_job({"jobId": "job-1", "kind": "media_relay",
+                                    "payload": self.removal_payload(everyone=True)})
+            report.assert_called_once_with("job-1", True, result_payload={
+                "removed": 1, "notPresent": 1, "roomsChecked": 1})
+
+    def test_a_failing_removal_fails_the_job(self):
+        people = {"wabi-tenant-a-room-1": [{"identity": "user:1:device:a", "joinedAt": 990}]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people,
+                               fail_remove=True) as (endpoint, _attempts):
+            session = self.removal_session(endpoint)
+            with mock.patch.object(session, "report_job") as report:
+                with self.assertRaises(media_node.ControllerError):
+                    session.handle_job({"jobId": "job-1", "kind": "media_relay",
+                                        "payload": self.removal_payload(everyone=True)})
+            self.assertFalse(report.call_args.args[1])
+
+    def test_the_admin_token_names_one_room_and_lives_sixty_seconds(self):
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants={}) as (endpoint, attempts):
+            self.removal_session(endpoint).remove_livekit_participants(self.removal_payload())
+        room_token = attempts[0][1]["Authorization"].removeprefix("Bearer ")
+        claims = decode_jwt_payload(room_token)
+        self.assertEqual(claims["video"], {"roomList": True})
+        self.assertEqual(claims["exp"] - claims["iat"], 60)
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants={}) as (endpoint, attempts):
+            profile = self.removal_session(endpoint).profile
+            profile.livekit_room_service("ListParticipants",
+                {"room": "wabi-tenant-a-room-1"}, "wabi-tenant-a-room-1")
+        token = attempts[0][1]["Authorization"].removeprefix("Bearer ")
+        self.assertEqual(decode_jwt_payload(token)["video"],
+                         {"roomAdmin": True, "room": "wabi-tenant-a-room-1"})
+
+    def test_bad_shapes_are_refused_before_any_request(self):
+        bad = [
+            {"accountPrefixes": ["user:"]},
+            {"accountPrefixes": ["user:4a:"]},
+            {"identities": ["someone"]},
+            {"identities": ["user:" + "x" * 300]},
+            {"rooms": [self.room(room_id=f"room-{n}") for n in range(65)]},
+            {"rooms": [self.room(tenant="tenant-b")]},
+            {"signInTags": ["not-hex-at-all1"]},
+            {"signInTags": [self.TAG] * 9},
+            {"everyone": "yes"},
+            {"cutoffAt": "soon"},
+        ]
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants={}) as (endpoint, attempts):
+            for change in bad:
+                with self.assertRaises(media_node.ControllerError, msg=str(change)[:60]):
+                    self.removal_session(endpoint).remove_livekit_participants(
+                        self.removal_payload(**change))
+        self.assertEqual(attempts, [], "a refused payload reached LiveKit")
+
+    def test_a_slow_removal_never_delays_a_join_token(self):
+        """The owner's rule: a slow LiveKit call must not hold up join tokens."""
+        config = {
+            "name": "Test Node", "provider": "livekit", "sfuEndpoint": "http://127.0.0.1:9",
+            "sharing": "shared",
+            "authorities": [{"url": "https://a.example.test", "pairingToken": "once"}],
+        }
+        with mock.patch.dict(os.environ, {
+            "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
+        }):
+            profile = media_node.MediaProfile(config)
+        session = media_node.AuthoritySession({}, {
+            "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
+            "nodeSecret": "node-secret", "authorityNodeId": "authority-a",
+        }, profile, threading.Event())
+        session.heartbeat = lambda: None
+        session.advertise = lambda: None
+        first = self.removal_payload()
+        mint = {"operation": "mint_token", "assignedNodeId": "node-a",
+                "tenantNamespace": "tenant-a", "roomId": "room-1",
+                "externalRoomName": "wabi-tenant-a-room-1", "identity": "user:42",
+                "grants": {"canPublish": True, "canSubscribe": True,
+                           "canPublishData": True, "canPublishSources": ["camera"]}}
+        jobs = [{"jobId": "job-remove", "kind": "media_relay", "payload": first},
+                {"jobId": "job-mint", "kind": "media_relay", "payload": mint}]
+        claimed = []
+        reported = []
+
+        def claim():
+            return jobs.pop(0) if jobs else None
+
+        def report(job_id, success, result_payload=None, error_message=None):
+            reported.append((job_id, success, time.monotonic()))
+
+        session.claim_job = claim
+        session.report_job = report
+        slow_started = threading.Event()
+
+        def slow_removal(_payload):
+            slow_started.set()
+            time.sleep(3)
+            return {"removed": 0, "notPresent": 0, "roomsChecked": 0}
+
+        session.remove_livekit_participants = slow_removal
+        started = time.monotonic()
+        worker = threading.Thread(target=session.run, daemon=True)
+        worker.start()
+        self.assertTrue(slow_started.wait(5), "the removal job never started")
+        deadline = started + 1.0
+        while time.monotonic() < deadline and not any(j == "job-mint" for j, _s, _t in reported):
+            time.sleep(0.01)
+        fresh = [t for job, _s, t in reported if job == "job-mint"]
+        self.assertTrue(fresh, "a slow removal held up the join token")
+        self.assertLess(fresh[0] - started, 1.0)
+        session.stop.set()
+        worker.join(timeout=10)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and not any(job == "job-remove" for job, _s, _t in reported):
+            time.sleep(0.05)
+        self.assertTrue(any(job == "job-remove" and success for job, success, _t in reported),
+                        "the slow removal was never reported successful")
+
+    def test_a_removed_person_is_removed_again_for_one_hour(self):
+        people = {"wabi-tenant-a-room-1": [
+            {"identity": "user:1:device:a", "joinedAt": 990}]}
+        with permission_server(rooms=["wabi-tenant-a-room-1"], participants=people) as (endpoint, attempts):
+            session = self.removal_session(endpoint)
+            session.remove_livekit_participants(self.removal_payload(everyone=True))
+            self.assertEqual(len(self.removed(attempts)), 1)
+            with mock.patch.object(media_node.time, "time", return_value=time.time() + 31):
+                session.watch_pass()
+            self.assertEqual(len(self.removed(attempts)), 2,
+                             "someone who came back was left in the room")
+            with mock.patch.object(media_node.time, "time", return_value=time.time() + 3601):
+                session.watch_pass()
+            self.assertEqual(len(self.removed(attempts)), 2,
+                             "the watch outlived the longest token the node signs")
+
+class MediaNodeRoomRemovalTests(unittest.TestCase):
+    """l1-node-removes-from-one-room.
+
+    Owner's answer L1 (a): a voice kick or a channel ban also takes the person
+    out of that one LiveKit room, through the node. These use the same stand-in
+    as the s1 tests and cannot prove LiveKit's real answers either.
+    """
+
+    def session(self, endpoint):
+        config = {"name": "Test Node", "provider": "livekit", "sfuEndpoint": endpoint,
+                  "sharing": "shared",
+                  "authorities": [{"url": "https://a.example.test", "pairingToken": "once"}]}
+        with mock.patch.dict(os.environ, {
+            "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"}):
+            profile = media_node.MediaProfile(config)
+        return media_node.AuthoritySession({}, {
+            "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
+            "nodeSecret": "node-secret", "authorityNodeId": "authority-a",
+            "tenantNamespace": "tenant-a",
+        }, profile, threading.Event())
+
+    A = "wabi-tenant-a-room-1"
+    B = "wabi-tenant-a-room-2"
+
+    def room(self, name=None):
+        name = name or self.A
+        tenant, _dash, room_id = name.removeprefix("wabi-").rpartition("-room-")
+        return {"tenantNamespace": "tenant-a", "roomId": f"room-{room_id}",
+                "externalRoomName": name}
+
+    def job(self, **overrides):
+        payload = {"operation": "remove_room_participants", "assignedNodeId": "node-a",
+                   "mode": "kick", "cutoffAtMs": 1_000_000, "rooms": [self.room()],
+                   "accountPrefix": "user:42:", "identities": []}
+        payload.update(overrides)
+        return payload
+
+    def removed(self, attempts):
+        return [body.get("identity") for path, _h, body in attempts
+                if path.endswith("RemoveParticipant")]
+
+    def listed(self, attempts):
+        return [body.get("room") for path, _h, body in attempts if path.endswith("ListParticipants")]
+
+    PEOPLE = {A: [{"identity": "user:42:device:a", "joinedAt": 990},
+                  {"identity": "user:42:device:b", "joinedAt": 1005},
+                  {"identity": "user:420:device:c", "joinedAt": 990},
+                  {"identity": "user:4:device:d", "joinedAt": 990}],
+              "wabi-tenant-a-room-2": [{"identity": "user:42:device:e", "joinedAt": 990}]}
+
+    def test_a_kick_takes_the_whole_accounts_devices_out_of_its_rooms_only(self):
+        """(a) rule (ii): joined at or before the cut-off, and nothing in room B."""
+        with permission_server(rooms=[self.A, self.B], participants=self.PEOPLE) as (endpoint, attempts):
+            session = self.session(endpoint)
+            result = session.remove_room_participants(self.job())
+        self.assertEqual(self.removed(attempts), ["user:42:device:a"])
+        self.assertEqual(self.listed(attempts), [self.A], "room B was listed")
+        self.assertEqual(result["removed"], 1)
+        self.assertEqual(result["skippedAdmitted"], 0)
+
+    def test_a_late_kick_spares_a_device_wabi_admitted_after_its_cut_off(self):
+        """(b) a token minted after the cut-off means Wabi let them in again."""
+        with permission_server(rooms=[self.A], participants={self.A: self.PEOPLE[self.A][:1]}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.mint_token({"operation": "mint_token", "assignedNodeId": "node-a",
+                "tenantNamespace": "tenant-a", "roomId": "room-1",
+                "externalRoomName": self.A, "identity": "user:42:device:a",
+                "admittedAtMs": 1_002_000,
+                "grants": {"canPublish": True, "canSubscribe": True,
+                           "canPublishData": True, "canPublishSources": ["camera"]}})
+            before = len(attempts)
+            result = session.remove_room_participants(self.job(
+                mode="kick", identities=["user:42:device:a"]))
+        self.assertEqual(self.removed(attempts[before:]), [])
+        self.assertEqual(result["skippedAdmitted"], 1)
+
+    def test_a_kick_after_a_release_still_removes_the_device(self):
+        """(c) the second reader's case: a release lifts bans, not kicks."""
+        with permission_server(rooms=[self.A], participants={self.A: self.PEOPLE[self.A][:1]}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=1_050_000))
+            before = len(attempts)
+            result = session.remove_room_participants(self.job())
+        self.assertEqual(self.removed(attempts[before:]), ["user:42:device:a"])
+        self.assertEqual(result["skippedReleased"], 0)
+
+    def test_a_ban_remembers_the_device_for_an_hour_and_a_mint_does_not_release_it(self):
+        """(d) a ban outlasts a join token, and Wabi admitting them changes nothing."""
+        c = "user:42:device:c"
+        people = {self.A: [{"identity": c, "joinedAt": 1020}]}
+        with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.remove_room_participants(self.job(mode="ban", identities=[c]))
+            self.assertEqual(self.removed(attempts), [c])
+            session.mint_token({"operation": "mint_token", "assignedNodeId": "node-a",
+                "tenantNamespace": "tenant-a", "roomId": "room-1",
+                "externalRoomName": self.A, "identity": c, "admittedAtMs": 9_000_000,
+                "grants": {"canPublish": True, "canSubscribe": True,
+                           "canPublishData": True, "canPublishSources": ["camera"]}})
+            with session._room_lock:
+                self.assertIn(c, session._ban_watch.get(self.A, {}),
+                              "Wabi admitting the device cleared its ban watch")
+            with mock.patch.object(media_node.time, "time", return_value=time.time() + 31):
+                session.watch_pass()
+            self.assertEqual(self.removed(attempts), [c, c], "a mint released a ban")
+            with mock.patch.object(media_node.time, "time", return_value=time.time() + 3601):
+                session.watch_pass()
+            self.assertEqual(self.removed(attempts), [c, c], "the ban watch outlived an hour")
+
+    def test_a_release_lifts_only_its_own_ban_watch(self):
+        """(e) a release keeps an s1 account watch and a kick watch."""
+        c = "user:1:signin:0123456789abcdef:device:z"
+        people = {self.A: [{"identity": c, "joinedAt": 990}]}
+        with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.remove_livekit_participants({"operation": "remove_participants",
+                "assignedNodeId": "node-a", "cutoffAt": 995, "rooms": [self.room()],
+                "everyone": True})
+            session.remove_room_participants(self.job(mode="ban", accountPrefix="user:42:"))
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=2_000_000))
+            seen = len(self.removed(attempts))
+            with mock.patch.object(media_node.time, "time", return_value=time.time() + 31):
+                session.watch_pass()
+        self.assertEqual(self.removed(attempts)[seen:], [c],
+                         "the release should leave the s1 account watch alone")
+
+    def test_a_ban_after_a_release_removes_nobody_and_says_why(self):
+        """(f) a release at T+50000 silences a ban whose cut-off is T."""
+        with permission_server(rooms=[self.A], participants={self.A: self.PEOPLE[self.A][:1]}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=1_050_000))
+            before = len(attempts)
+            result = session.remove_room_participants(self.job(mode="ban"))
+        self.assertEqual(self.removed(attempts[before:]), [])
+        self.assertEqual(result["skippedReleased"], 1)
+
+    def test_bad_room_jobs_are_refused_before_any_request(self):
+        """(g) every shape the record names is refused with nothing sent."""
+        cases = [
+            {"identities": ["user:4:device:x"]},
+            {"accountPrefix": "user:"},
+            {"accountPrefix": "user:42:x"},
+            {"unknownKey": 1},
+            {"mode": "release", "identities": ["user:42:device:a"]},
+            {"rooms": [self.room(f"wabi-tenant-a-room-{n}") for n in range(65)]},
+            {"rooms": [{"tenantNamespace": "tenant-b", "roomId": "room-1",
+                        "externalRoomName": "wabi-tenant-b-room-1"}]},
+            {"mode": "suspend"},
+        ]
+        with permission_server(rooms=[self.A], participants={}) as (endpoint, attempts):
+            for change in cases:
+                with self.assertRaises(media_node.ControllerError, msg=str(change)[:60]):
+                    self.session(endpoint).remove_room_participants(self.job(**change))
+        self.assertEqual(attempts, [], "a refused room job reached LiveKit")
+
+    def test_a_release_makes_no_livekit_request_at_all(self):
+        with permission_server(rooms=[self.A], participants={}) as (endpoint, attempts):
+            self.session(endpoint).remove_room_participants(self.job(mode="release"))
+        self.assertEqual(attempts, [])
+
 
 
 if __name__ == "__main__":

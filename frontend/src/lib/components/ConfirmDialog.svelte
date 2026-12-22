@@ -31,18 +31,31 @@
 	export let overlayZIndex: number | string | null = null;
 	/** The action is running: buttons are disabled and the action reads as busy. */
 	export let busy = false;
+	/** A password field (promptPassword in $lib/confirm); null shows none. */
+	export let passwordLabel: string | null = null;
+	export let onPassword: (password: string) => void = () => {};
+
+	let password = '';
 
 	const bodyId = `confirm-dialog-${++confirmCounter}-body`;
 
 	$: danger = variant === 'danger';
-	$: initialFocus = danger && cancelText ? '[data-confirm-cancel]' : '[data-confirm-action]';
+	$: initialFocus = passwordLabel ? '[data-confirm-password]' : danger && cancelText ? '[data-confirm-cancel]' : '[data-confirm-action]';
 
 	function handleConfirm() {
-		if (!busy) onConfirm();
+		if (busy) return;
+		if (passwordLabel) {
+			if (!password) return;
+			onPassword(password);
+			password = '';
+		}
+		onConfirm();
 	}
 
 	function handleCancel() {
-		if (!busy) onCancel();
+		if (busy) return;
+		password = '';
+		onCancel();
 	}
 </script>
 
@@ -61,6 +74,20 @@
 >
 	{#if message}
 		<p class="confirm-dialog__body" id={bodyId}>{message}</p>
+	{/if}
+	{#if passwordLabel}
+		<label class="confirm-dialog__password">
+			<span>{passwordLabel}</span>
+			<input
+				type="password"
+				class="w-field"
+				autocomplete="current-password"
+				data-confirm-password
+				disabled={busy}
+				bind:value={password}
+				on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); handleConfirm(); } }}
+			/>
+		</label>
 	{/if}
 
 	<div slot="footer" class="w-dialog__foot confirm-dialog__foot">
@@ -93,6 +120,13 @@
 		color: var(--w-mute);
 		font: var(--w-t-ui);
 		text-wrap: pretty;
+	}
+
+	.confirm-dialog__password {
+		display: grid;
+		gap: 0.35rem;
+		margin-top: 0.75rem;
+		font: var(--w-t-ui);
 	}
 
 	/* Three buttons never squeeze below the label width; on a phone they wrap, action last. */

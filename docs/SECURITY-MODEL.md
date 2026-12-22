@@ -166,7 +166,7 @@ unmanageable. The hardening below defends against both:
 | 0 | Real `is_admin` / `has_role` | `state.rs:342`, `:362` | Authorization is actually enforced |
 | 1 | Token revocation (`jti`) | `state.rs:120` `RevocationStore`, `auth_extractor.rs` | Kill a token/user/all without rotating secret |
 | 2 | Hybrid governance | `admin.rs` transfer-ownership, recovery-codes | Ownership can move; owner can re-assert via codes |
-| 3 | Break-glass operator | `api/operator.rs`, `routes.rs:54` | Loopback-only recovery when locked out |
+| 3 | Break-glass operator | `api/operator.rs`, `app_router.rs` `build_operator_router`, `startup.rs` `operator_door_plan` | Recovery when locked out, served only on a separate 127.0.0.1 port |
 | 4 | Step-up authentication | `auth.rs:366` `handle_stepup`, `admin.rs:648` `admin_auth_stepup` | Destructive actions need a fresh password proof |
 | 5 | `jwt_secret` hardening | `main.rs:211` `resolve_jwt_secret` | No weak built-in default secret |
 | 6 | wabiDB `rbac_roles` index | `projections/audit.rs:130` `get_role`, `engine/wabi_store.rs:144` `get_user_role` | Live role lookup backing `is_admin` |
@@ -192,9 +192,34 @@ and admin status widens channel access, so a bot counted as admin would reach
 every ordinary channel. A bot also cannot join a channel itself: the owner
 grants each one with `POST /api/bot/channel-access` (or `/api/bot/project-access`
 for Projects) and can list a bot's channels with
-`GET /api/bot/channel-access?botUserId=`. DMs and groups cannot be granted.
+`GET /api/bot/channel-access?botUserId=`. That list names the bot's ordinary
+channels only; DMs and groups the bot was added to are given as a count
+(`privateChatCount`), not by id or name. DMs and groups cannot be granted.
+The owner holds the bot's token (it is returned on create and on rotate), and
+with it can act as the bot and see every chat the bot is in; the list route
+does not hide that.
 This bounds what a prompt-injected agent can reach to the channels the owner
 chose; read vs. post scopes within a granted channel are not implemented yet.
+
+On branch `claude/bold-pasteur-gfch5s` (December 2026, not merged) a bot key
+is also refused, with 403, on routes that would tell it about the server's
+call infrastructure: the three TURN credential routes, the helper list and
+LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
+routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` gives the
+call relay's (TURN) host and port, and the LiveKit URL, only to a signed-in
+account that is not a bot (members and guests). Anonymous callers, bots and
+bad tokens get the same 200 answer with those fields null: they learn only
+whether each service is set up (and whether the relay uses TLS). This does not
+make the relay address secret: every signed-in member and guest gets it, app
+files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
+the machine has it in the server's configuration. Guests are
+refused the two `/api/lan` routes too. `/api/lan/route` for a media room
+names only a helper paired with the media relay power, and answers 204 when
+none is online. A bot key still counts as an account
+credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
+same branch need an account credential or a paired blob-cache helper's node
+credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
+check; whether bots keep that is an open owner question.
 
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not
@@ -209,6 +234,11 @@ Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
 
+**AI connections.** A Project member can sign an AI app in to a connection the owner
+made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
+access to the Project. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
+Contract: `tests/ai_connections_contract.rs`.
+
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable
 actions; the owner reads it with `GET /api/bot/audit?botUserId=&limit=`.
@@ -221,6 +251,18 @@ Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.r
 - Cannot be **demoted or removed**; only the owner may grant the `Owner` role,
   and a role assignment that would strip the owner is rejected
   (`socketio/wiring_handlers.rs:62`, `:72`, `:118`).
+
+**Rank between staff.** A staff power on another account works only when the
+actor strictly outranks it (`AppState::outranks`); nobody acts on the owner. On
+this branch the owner can turn on "Admins can act on other admins"
+(`staff_peer_actions`, off by default); while it is on, an admin also reaches a
+different admin, never the owner, only at these sites: demotion to Moderator or
+Member, community voice moderation (mute, deafen, kick, move, breakouts, and
+lifting a restriction whose record names a placer other than the current
+owner), deleting or pinning messages, deleting forum posts, gallery works,
+feedback and albums, and ending presentations in community channels
+(`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
+gives no power inside a DM or group.
 
 The legacy always-true stub has been removed — `is_admin` is now a genuine gate
 used by both REST handlers (`api/payments/mod.rs:215` `is_admin_user`) and the
@@ -237,15 +279,47 @@ the `RevocationStore` (`state.rs:120`) on every authenticated request
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token`).
 - **whole user** — `revoke_user(user_id)` force-logs out every token for that
-  user (cannot target the owner).
+  user (cannot target the owner; another administrator only by the owner).
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
   issued before it is rejected.
+- **one sign-in** (branch `claude/bold-pasteur-gfch5s`, build round 8c2; not
+  merged or deployed) — since `45f1d69` the access and refresh tokens of one
+  login, registration or guest join carry one sign-in id in their `jti`
+  (`<sign-in>.<token>`), kept across refreshes and across the device's own
+  password change. `end_sign_in` writes one `signin:<id>` entry in the existing
+  token list (no new stored record); every token of that sign-in is then refused.
+  Older tokens with a plain `jti` have no sign-in id and are handled as before.
 
-HTTP endpoints (all require admin):
-- `POST /api/auth/logout` — revokes the caller's own `jti`.
-- `POST /api/admin/revoke/user`  `{ "userId": <id> }`
-- `POST /api/admin/revoke/token` `{ "jti": "<id>" }`
-- `POST /api/admin/revoke/all`    (global re-auth; see step-up, §6)
+Refresh tokens (same branch): a refresh token that was already used and comes
+back ends only the sign-in it belongs to ("token reuse detected; this sign-in was
+ended"); one from before sign-in ids still signs the account out everywhere
+("token reuse detected; all sessions revoked"). A refresh token refused only
+because it is older than a password change, a sign-everyone-out or an account
+cut-off gets a plain 401 and writes nothing. Changing one's own password answers
+with a new token pair that continues the caller's sign-in; every other session is
+still cut off. When guest access closes, every guest account gets the account
+cut-off and a guest refresh answers 401.
+
+Push (same branch): a Web Push record in `web_push.json` remembers the session
+that registered it. Nothing is sent while the account is banned, switched off or
+missing, and a record whose session was cut off (account sign-out, staff reset,
+ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
+deleted at the next push. `POST /api/admin/revoke/token` removes only a device
+registered with that exact `jti` and does not end the sign-in.
+
+HTTP endpoints:
+- `POST /api/auth/logout` — with a token that carries a sign-in id (an access
+  token, even one expired up to 31 days), ends that whole sign-in: its tokens,
+  its refresh token, its Socket.IO connections (closed before the answer), its
+  `/ws` call-state connections (closed at their next once-a-second check) and its
+  push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
+  403. It does not end Lore connect tokens, bot keys or a media connection on the
+  experimental LiveKit relay. On the branch the web and desktop app do not call
+  it yet; the terminal client does.
+- `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
+- `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner only: a `jti`
+  names no account, so no rank comparison is possible)
+- `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
 
 Tokens are signed with `jwt_secret` (§8) using HS256.
 
@@ -255,7 +329,10 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
 
 - **`POST /api/admin/transfer-ownership`** `{ "userId": <id> }` — **owner-only**.
   Transfers ownership, revokes the old owner's sessions, and persists the new
-  owner in the WDB. (Step-up required — §6.)
+  owner in the WDB. (Step-up required — §6.) It also spends every unused
+  recovery code, the old owner's and any an earlier owner still held, so after
+  a transfer no previous owner can use `/api/auth/recover` to take the server
+  back. The new owner issues their own codes.
 - **`POST /api/admin/recovery-codes`** — **owner-only**. Returns a fresh set of
   one-time codes (`state.rs:469` `generate_recovery_codes`). Shown once.
 - **`POST /api/auth/recover`** `{ "userId": <id>, "code": "..." }` — **public, no
@@ -264,13 +341,18 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   when the password is lost but codes are available.
 
 Design principle: ownership is never "lost" as long as either recovery codes or
-machine-console access (§7) exists.
+machine-console access (§7) exists. Codes belong to the owner who issued them
+and end at the next transfer of ownership. If an attacker with the owner's
+password and a step-up token transfers ownership, the real owner's codes are
+spent too; recovery from that is the machine console (§7). Codes still work
+when the owner was replaced in any other way (for example by the operator
+reset, §7), until the next transfer.
 
 ---
 
 ## 6. Step-up authentication (destructive-action gate)
 
-A stolen bearer token is not enough to take over the server, because the four
+A stolen bearer token is not enough to take over the server, because the five
 most destructive admin actions require a **step-up token** — a short-lived
 (10-minute) JWT minted only after the user re-proves their password.
 
@@ -289,53 +371,195 @@ Gated endpoints (require both `Authorization: Bearer …` and `X-Stepup-Token`):
 - `POST /api/admin/revoke/all`
 - `POST /api/admin/transfer-ownership`
 - `POST /api/admin/recovery-codes`
+- `POST /api/admin/users/reset-password` (the web admin dialog asks for the
+  acting admin's own password and steps up before sending the reset)
+
+A staff password reset is recorded before the password changes, in the sidecar
+file `staff-password-resets-v1.json` beside the settings files (actor, target,
+time; no entry is ever dropped, so a staff member cannot push an earlier
+reset or its notice out by resetting other accounts many times). If the file cannot be read or is damaged, the
+reset is refused with 503 and the password stays as it was; the file is not
+overwritten. Only the owner can list the record
+(`GET /api/admin/users/password-resets`). At every password sign-in the member
+whose password staff reset gets `staffPasswordReset: {"at": <ms>}` in the
+login answer until they change their password themselves; then it is null
+again, and the record stays. A reset that the password write refuses after
+the entry is written removes that entry again. Older clients ignore the field, and no screen
+shows it yet. A crash between recording and the password write leaves an entry
+for a reset that did not happen. Whoever runs the machine can read and edit
+this file like any other on the server, so it is a record kept by the server,
+not tamper-proof evidence.
+
+`POST /api/admin/policies/staff_peer_actions` also needs a step-up token, only
+to turn the owner's "Admins can act on other admins" switch on, and only one
+minted at most 120 seconds earlier; turning it off needs none.
 
 `verify_stepup_token` (`auth_extractor.rs:154`) rejects: a normal token
 (`stepup` claim absent/false), a token whose subject differs from the caller,
 and a token signed with the wrong secret. Guests (no password) cannot step up.
 
-> Note: live socketio destructive actions (channel delete / ban via realtime
-> events) remain `is_admin`-gated only; extending step-up there would require
-> threading the token through the socket payload and is intentionally out of
-> scope for now.
+Making an administrator over the socket (`assign-role` with role `admin`)
+needs the caller's own step-up token in the payload as `stepupToken`, minted
+at most 120 seconds earlier and not revoked (`handle_assign_role` in
+`socketio/wiring_handlers.rs`). It is checked after every other refusal: for
+another account only the server owner reaches it; an admin re-affirming its
+own Admin role also reaches it and needs its own step-up. It is checked under
+the revocation reader the event already holds, so a sign-out either lands
+first and refuses the grant or waits for that one write. A refusal answers `assign-role-error` with
+`stepupRequired: true` and writes nothing. Granting moderator or member needs
+no step-up. REST, the bot API and the terminal client cannot assign roles.
+The web client (Admin > Users, the member list and a member's popout) asks
+the owner for their password before choosing Admin, mints a step-up from it
+and sends it with that one request; a wrong password sends nothing. Nobody
+has tried this prompt in a real browser yet.
+
+Minting a bot key and granting a bot a channel also need the owner's own
+step-up token in `X-Stepup-Token`, minted at most 120 seconds earlier and not
+revoked: `POST /api/bot/create`, `POST /api/bot/rotate`, and
+`POST /api/bot/channel-access` or `/api/bot/project-access` with
+`allow: true` (`api/bots.rs`, `owner_bot_operation_stepped_up` in
+`auth_credentials.rs`). A non-owner is refused with 403 first; a missing,
+foreign, plain, revoked or older step-up answers 401 and changes nothing.
+The step-up is checked under the same revocation reader as the owner, so a
+sign-out either lands first and refuses or waits for that one operation.
+Removing a grant (`allow: false`), `/api/bot/disable`, `/api/bot/unprompted`
+and the read routes need no step-up. The web client's AI connection screen
+asks for the owner's password beside the consent box, mints a step-up just
+before create and sends it on create and project-access only (not on revoke);
+a refused password creates nothing. It renews the sign-in before it asks for
+the step-up, and only a 401 from `/api/auth/stepup` on a fresh sign-in is
+shown as a wrong password; any other 401 asks the owner to sign in again. If
+project-access is refused after create, the new bot is disabled again.
+Checked against fixture HTTP in a headful browser smoke, not against a real
+server.
+
+> Note: other live socketio destructive actions (channel delete / ban via
+> realtime events) remain `is_admin`-gated only; extending step-up there would
+> require threading the token through the socket payload and is out of scope
+> for now.
 
 ---
 
 ## 7. Break-glass operator (loopback only)
 
-`/api/operator/*` (`api/operator.rs`) is for the "person with console access to
-the machine" scenario: the owner is compromised/locked out **and** recovery
-codes are unavailable.
+`/api/operator/*` (`api/operator.rs`) and the checkpoint routes under
+`/api/operator/checkpoints` (`checkpoint_jobs.rs`) are for the "person with
+console access to the machine" scenario: the owner is compromised/locked out
+**and** recovery codes are unavailable.
 
-Both guards must pass or the request is rejected:
+**Where they are served (owner's answer 44).** Only on the operator door, a
+second listener the Authority binds to `127.0.0.1` alone, on
+`WABI_OPERATOR_PORT` (default `3091`), and only when `WABI_OPERATOR_SECRET` is
+set (`startup.rs` `operator_door_plan`, `app_router.rs`
+`build_operator_router`). The door serves these routes and nothing else; any
+other path there is 404. Without a secret there is no door. When the secret is
+set and the door cannot open (the port is taken, `WABI_OPERATOR_PORT` is
+malformed, including a value that is not valid text, or it is the main port,
+including the default 3091 when the main port is 3091), the server refuses to
+start and the message names the port and `WABI_OPERATOR_PORT`, so the emergency commands are never silently missing.
+Desktop-hosted servers run without an operator secret, so they have no door.
+
+The main listener answers **403** to every `/api/operator` path before any
+route runs, whatever the peer address, the headers or the secret
+(`app_router.rs` `refuse_operator_paths`): `{"error":"Operator commands are
+served only on this machine's operator door; see the break-glass operator
+section of docs/SECURITY-MODEL.md"}`. The text is the same for every caller and names no port and
+does not say whether a door is open; this section is where the owner finds the
+port.
+A reverse proxy, tunnel, Anchor relay or the Tailcat pipe forwarder all reach
+the main listener, so none of them can reach these routes, however it is
+configured. The built-in service gateway refuses a `service_endpoints.json`
+entry that points at the Authority's own listener or at a loopback address on
+the operator port (`service_access.rs`, `registry`), so it cannot tunnel a
+member into the door either.
+
+On the door, both guards must still pass or the request is rejected:
 1. **Loopback only** — `is_loopback` checks `ConnectInfo` source IP
-   (`operator.rs:47`). Routed via `into_make_service_with_connect_info` in
-   `main.rs`.
+   (`operator.rs:47`). A request that carries a forwarding header (`Forwarded`,
+   `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) or a
+   Tailcat pipe tag (`x-wabi-pipe-auth`, `x-wabi-pipe-client`) is refused even
+   from a loopback peer (`FORWARDING_HEADERS`, `operator.rs:80`). Because the
+   door listens on `127.0.0.1` only, a caller must be a program on the server
+   machine itself (inside the container, with Docker).
 2. **Operator secret** — `x-operator-secret` header must equal `WABI_OPERATOR_SECRET`
-   (constant-time compare, `operator.rs:52`). If the env var is unset/empty the
-   endpoints are disabled.
+   (compared as SHA-256 digests in constant time, so the length does not leak,
+   `operator.rs`). The secret should be at least 24 random characters. A
+   shorter one, or an example value from these docs, still opens the door, but
+   the server warns once at start, in its log file and on stderr (so it shows
+   in `docker logs`), and in every `status` reply (`secretWarning`; the value
+   itself is never printed). Use only visible ASCII characters with no space at
+   either end: a secret with any other character, or a leading or trailing
+   space or tab, can never be sent in the header, so every command is refused
+   with 403; the server still starts and warns that the door can never be
+   opened.
 
-Endpoints:
+A refused request says why: a wrong or missing secret gets 403 "Wrong or
+missing operator secret. Send the value of WABI_OPERATOR_SECRET from this
+server's settings in the x-operator-secret header."; a forwarded or
+non-loopback request gets 403 "Operator commands must come straight from a
+program on this machine, not through a proxy, tunnel or forwarder." Neither
+text says anything about the secret's value or length. `reset-owner` and
+starting a peer verification check the secret before they read the request
+body. The Docker command below uses `wget -q`, which by default does not print
+the body of a 403, so a Docker operator sees a failed exit status rather than
+these texts.
+
+The door has no rate limit (`app_router.rs` `build_operator_router`). Every
+caller of the door is `127.0.0.1`, so a limit cannot tell the operator from a
+guesser, and it would let any local program turn the operator away. What
+protects the door is a random secret of at least 24 characters, for example
+the output of `openssl rand -hex 32`, which cannot be guessed in any useful
+time. The server checks only the length and known example values, not
+randomness: when the secret is too short or is an example, it warns at start
+and in the status reply, and it still starts. A word, a name or a patterned
+phrase can be guessed even when it is long, so a secret that passes the check
+is not safe for that reason alone. The door's commands (`status`,
+`reset-owner`, `revoke-all`) get a fixed 30 seconds, whatever
+`WABI_HTTP_TIMEOUT_SECS` says. The checkpoint routes keep their own deadlines
+(`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
+
+Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
 - `GET  /api/operator/status` — shows current owner + whether enabled.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.
+- `/api/operator/checkpoints/*` — checkpoint jobs
+  (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
-These bypass normal JWT auth by design; the loopback + secret dual control is the
-only thing standing between the network and full takeover, so never expose the
-operator port off-machine and always set `WABI_OPERATOR_SECRET` in production.
+Commands, before and after this change (only the port changes):
+
+```bash
+# Before: the main port (3001), now answered with 403.
+curl -H 'x-operator-secret: <secret>' http://127.0.0.1:3001/api/operator/status
+# After, bare metal: the operator port (3091, or WABI_OPERATOR_PORT).
+curl -H 'x-operator-secret: <secret>' http://127.0.0.1:3091/api/operator/status
+curl -X POST -H 'x-operator-secret: <secret>' -H 'content-type: application/json' \
+  -d '{"userId":<id>}' http://127.0.0.1:3091/api/operator/reset-owner
+# After, Docker: run it inside the container; the door listens on its loopback.
+docker exec wabi-server sh -c 'wget -qO- --header "x-operator-secret: $WABI_OPERATOR_SECRET" http://127.0.0.1:3091/api/operator/status'
+```
+
+These bypass normal JWT auth by design; the separate loopback door plus the
+secret is the only thing standing between the network and full takeover, so
+never publish or forward the operator port off-machine and always use a
+`WABI_OPERATOR_SECRET` of at least 24 random characters, for example
+`openssl rand -hex 32`. Anyone who can run programs on the server machine
+and read its environment can use these commands.
 
 ---
 
 ## 8. `jwt_secret` hardening
 
 `resolve_jwt_secret(data_dir)` (`main.rs:211`):
-- If `JWT_SECRET` env is set, use it.
+- If `WABI_JWT_KEY` (or the legacy `JWT_SECRET`) env is set, use it.
 - Else if `<data_dir>/jwt_secret` exists, load it.
 - Else generate a random secret, **persist it to `<data_dir>/jwt_secret`**, and
   use it.
 
-There is no weak built-in default. Losing/rotating this file invalidates all
+There is no weak built-in default. A new secret is generated only for a new
+community: if `wabidb/` already holds a community and the file is missing, the
+server refuses to start ("Existing community is missing jwt_secret") rather
+than make a replacement (`secrets.rs`). Replacing the key invalidates all
 issued tokens (users re-authenticate).
 
 ---
@@ -360,15 +584,21 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 |--------|------|------|-------|
 | POST | `/api/auth/register` | none | first registrant becomes owner |
 | POST | `/api/auth/login` | password | bcrypt verify |
-| POST | `/api/auth/logout` | bearer | revokes own `jti` |
+| POST | `/api/auth/logout` | bearer | ends the caller's sign-in (plain-`jti` tokens: revokes own `jti`) |
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
-| POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target owner |
-| POST | `/api/admin/revoke/token` | admin | by `jti` |
-| POST | `/api/admin/revoke/all` | admin + **step-up** | global epoch bump |
+| POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
+| POST | `/api/admin/revoke/token` | owner | by `jti` |
+| POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
-| GET/POST | `/api/operator/*` | loopback + `WABI_OPERATOR_SECRET` | break-glass only |
+| POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
+| GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
+| GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
+| POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
+| POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
+| POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |
 
 ---
 
@@ -379,21 +609,34 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
    reasserted, all tokens revoked.
 2. Log in fresh, rotate recovery codes via `/api/admin/recovery-codes`.
 
+Codes issued before a transfer of ownership no longer work, whoever holds
+them: the transfer spends them. After a transfer, only the new owner's codes recover the server.
+
 **Lost password AND no recovery codes, but have machine console:**
-1. Ensure `WABI_OPERATOR_SECRET` is set and you're hitting the server from
-   localhost.
-2. `POST /api/operator/reset-owner` with the new owner `userId` → ownership
-   reassigned, global tokens revoked.
+1. Ensure `WABI_OPERATOR_SECRET` is set to at least 24 random characters
+   (for example `openssl rand -hex 32`; restart after setting it, and with
+   Docker run `docker compose up -d`) and the log shows `Operator break-glass on 127.0.0.1:<port> (loopback only)`.
+2. On the server machine (inside the container with Docker), `POST
+   http://127.0.0.1:<port>/api/operator/reset-owner` (port 3091 unless
+   `WABI_OPERATOR_PORT` is set) with the new owner `userId` → ownership
+   reassigned, global tokens revoked. The same request on the main port gets
+   403.
 3. Log in as the new owner.
 
 **Suspected bearer-token theft:**
 1. `POST /api/auth/stepup` (re-prove password) → get step-up token.
-2. `POST /api/admin/revoke/all` with the step-up token → force everyone
+2. As the owner, `POST /api/admin/revoke/all` with the step-up token → force everyone
    (including the attacker) to re-authenticate.
 3. Optionally revoke a specific user with `/api/admin/revoke/user`.
 
-**Rotating `jwt_secret`:** delete `<data_dir>/jwt_secret` (or set `JWT_SECRET`)
-and restart; all existing tokens become invalid and users re-auth.
+**Rotating `jwt_secret`:** with the server stopped, run
+`wabi-instance-snapshot rotate-signing-key --data-dir <data_dir>` as the user
+that owns the data, then start it; all existing tokens become invalid and users
+re-auth. The command also leaves a marker, so the first start signs everyone
+out through the revocation list even when `WABI_JWT_KEY`/`JWT_SECRET` overrides
+the file (then also change that value if it may have leaked). Do not just
+delete the file: an existing community then refuses to start. See
+`docs/deployment/BACKUP_AND_RECOVERY.md`, "Restore onto a clean Authority".
 
 ---
 
@@ -402,7 +645,8 @@ and restart; all existing tokens become invalid and users re-auth.
 | Variable | Purpose |
 |----------|---------|
 | `WABI_ADMIN_USER_IDS` | Comma-separated user IDs granted admin (in addition to owner/role). |
-| `WABI_OPERATOR_SECRET` | Enables loopback break-glass operator; send via `x-operator-secret`. Leave unset to disable. |
+| `WABI_OPERATOR_SECRET` | Opens the break-glass operator door on `127.0.0.1`; send via `x-operator-secret`. Use at least 24 random characters (`openssl rand -hex 32`); a shorter or example value still opens the door but is warned about. Leave unset to disable (no door). |
+| `WABI_OPERATOR_PORT` | Port of the operator door (default `3091`); ignored without `WABI_OPERATOR_SECRET`. If it is malformed, the main port or cannot be bound, or the default cannot be bound, the server refuses to start. |
 | `JWT_SECRET` | Override the persisted `jwt_secret`. |
 | `<data_dir>/jwt_secret` | Auto-generated, persisted signing secret. |
 
@@ -419,7 +663,9 @@ and restart; all existing tokens become invalid and users re-auth.
 - `core/crates/wabi-server/src/api/admin.rs` — `admin_auth`, `admin_auth_stepup`,
   revoke/transfer/recovery endpoints.
 - `core/crates/wabi-server/src/api/operator.rs` — break-glass operator.
-- `core/crates/wabi-server/src/api/routes.rs` — operator nest (loopback).
+- `core/crates/wabi-server/src/api/routes.rs` — operator nest inside the API router; the main
+  listener refuses it in `app_router.rs` (`refuse_operator_paths`), and
+  `build_operator_router` serves it on the operator door.
 - `core/crates/wabi-server/src/main.rs` — `resolve_jwt_secret`,
   `into_make_service_with_connect_info`, operator status log.
 - `core/crates/wabi-server/src/socketio/wiring_handlers.rs`,
@@ -482,7 +728,17 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Rate limiter respects trusted proxies (`WABI_TRUSTED_PROXIES` env var).
 - Uses `ConnectInfo<SocketAddr>` for peer IP.
 - Bounded limiter map with eviction at 10k keys.
-- Guest creation rate-limited per IP (5/hour).
+- Guest creation rate-limited per IP (5/hour). The count is taken before the
+  admission check, so refused attempts count too.
+- Guest admission (owner's answer to question 1; branch
+  `claude/bold-pasteur-gfch5s`, not merged). `POST /api/auth/guest` admits a
+  guest only when the saved `auth_policy` in `admin_policies.json` has
+  `allowGuest` exactly `true` and its mode is neither `invite` nor `closed`;
+  raid mode and a desktop-hosted server refuse as before. No saved policy, a
+  missing `allowGuest` or any other value answers 403 and creates no account,
+  and `GET /api/public/auth-policy` reports `allowGuest: false`. An unreadable
+  or malformed policy file answers 500 and admits nobody. Any admin, not only
+  the owner, can change the setting.
 
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`
@@ -490,6 +746,79 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Registry-backed kill-switch: `UploadRegistry::revoke/is_revoked`.
 - `serve_upload` returns 410 for revoked names.
 - Admin routes: `POST /api/admin/uploads/revoke` + `GET /api/admin/uploads`.
+  A non-owner admin revokes only its own files, or files whose recorded
+  uploader it strictly outranks and that are not in a DM or group; a file with
+  no recorded uploader is the owner's to revoke.
+- Admin file lists and private chats (fifth reply, answer 4). Admin >
+  Storage (`GET /api/server-center/storage`) and `GET /api/admin/uploads` do
+  not list, to an admin who is not the owner, a file the upload registry
+  recorded as stored in a DM or group that admin is not in, unless the admin
+  uploaded it; a recorded `dm-`/`group-` chat id with no live chat counts as
+  hidden. Members of the chat and the owner still see it. The storage totals
+  (`totalBytes`, `fileCount`) and the per-kind summary still count those
+  files, and `hiddenPrivateFiles` gives the number of rows left out (always 0
+  for the owner); it names no chat, file or uploader. `?channel_id=` for a
+  hidden chat answers exactly as an unknown id does. If a membership check
+  cannot be read, either list answers 503 with no rows and no totals. Rows are
+  hidden by the chat recorded at upload, not by every chat the link was later
+  posted in (see the caveat below). This hides rows in the app and its API
+  only: whoever runs the machine can read `upload_registry.json` and the
+  uploads folder, and `/uploads/{filename}` still serves the file to anyone
+  who holds its name.
+- The same rule applies to the admin blob list (`GET /api/blobs`): it leaves
+  out, for an admin who is not the owner, a blob tagged with a DM or group
+  that admin is not in, unless the admin uploaded it. The owner and members
+  of that chat still see it. The response has no count of what was left out;
+  if a membership check cannot be read, it answers 503. The upload route
+  (`POST /api/blobs/upload`) now checks a blob's chat id against the
+  uploader's room access and answers 403 "channel tag refused" to a chat id
+  the uploader cannot open, so a member can no longer tag a new blob with a
+  chat it is not in, or an invented one, to keep it out of other admins'
+  list. Blobs stored before this change, and duplicates of already stored
+  bytes, keep the labels they were first stored with. This hides entries in
+  the app and its API only: `blob_registry.json` stays readable on disk to
+  whoever runs the machine.
+- Owner removal of a private chat's file (Question 27). When the owner
+  revokes (`POST /api/admin/uploads/revoke`) or deletes the bytes of
+  (`DELETE /api/server-center/storage/{filename}`) another person's file
+  stored in a DM or group the owner is not in, the first request answers 409
+  `confirm_private_chat_removal` with the chat's id and name (a group's name,
+  or "DM between <a> and <b>" from its members' usernames). That answer
+  already shows the name even if the owner then cancels, and the cancel is not
+  logged. The removal runs only on a resend carrying that chat's id
+  (`confirmConversationId` in the body or the query). Before anything is
+  removed, one line (time, actor, action `revoke` or `delete_bytes`, filename,
+  chat id and kind, uploader; no chat name) is appended and synced to
+  `<data_dir>/private_file_removals.jsonl` and a warning is logged; if that
+  line cannot be written the request answers 503 and nothing is removed. A
+  line records a confirmed attempt, not that the removal finished. The file is
+  outside WabiDB: whoever runs the machine can read or edit it. Server rank
+  gives no extra reach: admins remain refused as above. The gate checks the
+  chat the upload registry recorded for the file, not every chat its link was
+  posted in: an upload may be unbound to any chat (`api/upload.rs` init with
+  an empty channel id), and plaintext messages do not check where an
+  attachment came from (`socketio/messages.rs` checks this only for encrypted
+  messages).
+- Direct person-to-person transfers (Question 27). The file itself goes
+  directly between the two people over a WebRTC data channel, or through a
+  TURN relay if one is set up, encrypted; it is never uploaded. The offer
+  passes through the server (`p2p-offer`, `p2p-answer`, `p2p-ice-candidate`
+  in `socketio/media_reactions_signaling.rs`): its file name, size, the
+  sender's account and name, and the connection details with network
+  addresses go only to the recipient's account room `user-<id>`, which staff
+  cannot join. The server does not store them, list them, or show them to
+  staff in the app; the test reads the decoded WabiDB event log and scans
+  the plaintext read model and uploads (`realtime_security_contract.rs`
+  `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default
+  log level they are not logged; if whoever runs the machine turns on trace
+  logging (`RUST_LOG=trace`), the WebSocket library (tungstenite's
+  "Received message" trace line) writes every message, these included, to the
+  daily log file `logs/wabi-server.log.<date>`. A TURN relay, when used, sees
+  network addresses and traffic volume, not the file. The encryption keys
+  are agreed through the server's own signaling (the offer and answer pass
+  through it unchecked), so this protects against onlookers on the network,
+  not against a server operator who deliberately alters the offer; it is not
+  independently verified operator-blind encryption.
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening

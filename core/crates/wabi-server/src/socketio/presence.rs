@@ -47,32 +47,30 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 
     // Inherit presence from another live socket of the same account
     // (multi-tab): a second tab shouldn't flip Invisible back to Active.
-    let inherited_presence = {
-        let connected = state.connected_users.read().await;
-        connected
+    // The first socket starts with the presence its handshake carried.
+    // Read and register under one lock, so a concurrent set-presence either
+    // sees this socket or is seen by it.
+    {
+        let mut connected = state.connected_users.write().await;
+        let inherited_presence = connected
             .values()
             .find(|u| u.db_user_id == Some(user_id_num))
             .map(|u| u.presence)
-            .unwrap_or(UserPresence::Active)
-    };
-
-    let connected_user = ConnectedUser {
-        stable_id: stable_id.clone(),
-        db_user_id: if user_id_num > 0 {
-            Some(user_id_num)
-        } else {
-            None
-        },
-        username: authed_username.clone(),
-        color: color.clone(),
-        presence: inherited_presence,
-        last_seen_micros: now_micros(),
-    };
-
-    // Register in presence map
-    {
-        let mut connected = state.connected_users.write().await;
-        connected.insert(socket.id.to_string(), connected_user.clone());
+            .or_else(|| socket.extensions.get::<HandshakePresence>().map(|p| p.0))
+            .unwrap_or(UserPresence::Active);
+        let connected_user = ConnectedUser {
+            stable_id: stable_id.clone(),
+            db_user_id: if user_id_num > 0 {
+                Some(user_id_num)
+            } else {
+                None
+            },
+            username: authed_username.clone(),
+            color: color.clone(),
+            presence: inherited_presence,
+            last_seen_micros: now_micros(),
+        };
+        connected.insert(socket.id.to_string(), connected_user);
     }
 
     let owner_id = *state.app.owner_user_id.read().await;
@@ -86,6 +84,10 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         let connected = state.connected_users.read().await;
         let mut views = Vec::new();
         for u in connected.values() {
+            // An Invisible account is listed only to its own sockets.
+            if u.presence == UserPresence::Invisible && u.db_user_id != Some(user_id_num) {
+                continue;
+            }
             views.push(connected_user_to_view(u, owner_id, &state).await);
         }
         views
@@ -108,6 +110,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
             socket.join(channel.channel_id.clone());
         }
     }
+    let visible_ids: HashSet<String> = visible.iter().map(|channel| channel.channel_id.clone()).collect();
     let mut channels = Vec::with_capacity(visible.len());
     for channel in visible {
         if channel.channel_kind == wabidb::domain::ChannelKind::GroupDm {
@@ -136,12 +139,13 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 
     // Voice occupancy rosters, so voice chips survive a page refresh. Mirrors
     // the shape the FE reads at socketConnectionCore.ts:651 — a channel_id ->
-    // members[] map. Only channels with live participants are included.
+    // members[] map. Only channels with live participants are included, and
+    // only those this account can list (emit_voice_roster's audience rule).
     let voice_state: Value = {
         let voice = state.voice_channels.read().await;
         let mut map = serde_json::Map::new();
         for (channel_id, members) in voice.iter() {
-            if members.is_empty() {
+            if members.is_empty() || !visible_ids.contains(channel_id) {
                 continue;
             }
             let views: Vec<Value> =
@@ -163,13 +167,31 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "session": { "sessionId": socket.id.to_string() },
     });
 
+    // Broadcast arrival to all other connected sockets, unless the account is
+    // Invisible: a new tab must not reveal it is online. The presence is read
+    // again now, not taken from join time: another tab may have gone Invisible
+    // meanwhile. The read guard is held across the emit, so a set-presence
+    // racing it lands either before the check or after this user-joined.
+    let socket_key = socket.id.to_string();
+    loop {
+        let Some(current) = state.connected_users.read().await.get(&socket_key).cloned() else { break };
+        if current.presence == UserPresence::Invisible {
+            break;
+        }
+        let user_view = connected_user_to_view(&current, owner_id, &state).await;
+        let connected = state.connected_users.read().await;
+        if connected.get(&socket_key).map(|u| u.presence) != Some(current.presence) {
+            continue;
+        }
+        let _ = socket.broadcast().emit("user-joined", &user_view).await;
+        break;
+    }
+
+    // init goes out last, so once this socket has it any user-joined about it
+    // is already queued for every other socket.
     if let Err(e) = socket.emit("init", &init) {
         warn!("[sio] init emit failed: {}", e);
     }
-
-    // Broadcast arrival to all other connected sockets
-    let user_view = connected_user_to_view(&connected_user, owner_id, &state).await;
-    let _ = socket.broadcast().emit("user-joined", &user_view).await;
     let _ = io; // keep io alive
 }
 
@@ -242,7 +264,10 @@ async fn profile_media_for(
         }
     }
     let root: Value = serde_json::from_str(&stored.layout_json).ok()?;
-    let media = root.get("profile_media").and_then(|v| v.as_object().cloned());
+    let media = root
+        .get("profile_media")
+        .and_then(|v| v.as_object().cloned())
+        .map(crate::api::user::sanitize_stored_profile_media);
     let mut cache = state.app.profile_media_cache.write().await;
     cache.insert(
         db_user_id as u64,
@@ -362,13 +387,13 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     if data.get("status").is_some() && data.get("statusMessage").is_none() {
         let _ = socket.emit("presence-ignored", &json!({ "reason": "use set-presence for presence changes" }));
     }
-    let updates = match crate::api::user::profile_user_patch(&data) {
-        Ok(updates) => updates,
-        Err(reason) => { fail(&reason); return; }
-    };
     let current = match state.app.wdb.get_user(db_user_id as u64).await {
         Ok(Some(current)) => current,
         _ => { fail("could not read the current profile"); return; }
+    };
+    let updates = match crate::api::user::profile_user_patch(&data, Some(&current.username)) {
+        Ok(updates) => updates,
+        Err(reason) => { fail(&reason); return; }
     };
     let mut media_request = serde_json::Map::new();
     for (wire, stored) in [
@@ -388,7 +413,8 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
             Ok(root) => root.unwrap_or_else(|| json!({})),
             Err(_) => { fail("stored profile settings are invalid; nothing was saved"); return; }
         };
-        let existing = root.get("profile_media").and_then(Value::as_object).cloned().unwrap_or_default();
+        let existing = root.get("profile_media").and_then(Value::as_object).cloned()
+            .map(crate::api::user::sanitize_stored_profile_media).unwrap_or_default();
         let media = match crate::api::user::profile_media_patch(&Value::Object(media_request), existing) {
             Ok(media) => media,
             Err(reason) => { fail(&reason); return; }
@@ -408,7 +434,11 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     if has_user_patch {
         if let Err(error) = state.app.wdb.update_user(db_user_id as u64, updates).await {
             warn!("[sio] update-profile failed: {}", error);
-            fail("failed to persist profile");
+            if matches!(&error, wabidb::error::WabiError::Validation { command, .. } if command == "user_identity") {
+                fail("That name is already taken or looks too much like another account's name");
+            } else {
+                fail("failed to persist profile");
+            }
             return;
         }
     }
@@ -425,20 +455,41 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     for user in state.connected_users.write().await.values_mut() {
         if user.db_user_id == Some(db_user_id) { user.username = username.clone(); user.color = color.clone(); }
     }
-    let view = build_user_view(
+    let mut view = build_user_view(
         &state, db_user_id, &username, &color, profile_picture, username_font, bio, status_message,
         !current.password_hash.is_empty(), media_patch.map(|(media, _)| media),
     ).await;
+    // Report the account's real presence, with the same masking as
+    // connected_user_to_view. An Invisible account's profile save reaches
+    // only its own sockets: user-updated would list it online to others.
+    // The read guard is held across the emits so a concurrent set-presence
+    // is ordered entirely before or after them.
+    let connected = state.connected_users.read().await;
+    let mut entries = connected.values().filter(|u| u.db_user_id == Some(db_user_id)).map(|u| u.presence);
+    let first = entries.next();
+    let presence = match first {
+        Some(UserPresence::Invisible) => entries.find(|p| *p != UserPresence::Invisible).unwrap_or(UserPresence::Invisible),
+        Some(presence) => presence,
+        None => socket.extensions.get::<HandshakePresence>().map(|p| p.0).unwrap_or(UserPresence::Active),
+    };
+    let invisible = presence == UserPresence::Invisible;
+    view["status"] = json!(if invisible { "offline" } else { presence.as_str() });
+    if invisible { view["statusMessage"] = Value::Null; }
     let mut receipt = view.clone();
     if !request_id.is_null() { receipt["profileRequestId"] = request_id; }
     let _ = socket.emit("profile-updated", &receipt);
     let _ = io.to(format!("user-{}", db_user_id)).emit("user-updated", &view).await;
-    let _ = socket.broadcast().emit("user-updated", &view).await;
+    if !invisible {
+        let _ = socket.broadcast().emit("user-updated", &view).await;
+    }
+    drop(connected);
 }
 
-/// Handle `set-presence`: update this socket's self-selected presence
-/// (active/away/busy/invisible) and broadcast the masked view. Invisible is
-/// emitted as "offline" so no observer can distinguish it from a real leave.
+/// Handle `set-presence`: update this account's self-selected presence
+/// (active/away/busy/invisible). The account's own sockets get the masked
+/// view (Invisible reads as "offline"). Other sockets see going Invisible as
+/// the `user-left` a real last-socket disconnect sends, and leaving it as
+/// `user-joined`; only changes among visible states are `presence-changed`.
 async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let Some(identity) = resolve_identity(&socket, &state).await else {
         let _ = socket.emit("presence-rejected", &json!({ "reason": "authentication required" }));
@@ -459,20 +510,29 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
 
     let stable_id = format!("user-{}", user_id);
 
-    // Update every live socket of this account (multi-tab consistency).
-    {
+    // Update every live socket of this account (multi-tab consistency),
+    // remembering what others were last told about it.
+    // An account with any visible socket counts as announced to others.
+    // The guard is downgraded and held across the emits below, so a
+    // set-presence from another tab cannot change the state, and announce its
+    // change, between this change and its announcement.
+    let (was_visible, joined, connected) = {
         let mut connected = state.connected_users.write().await;
+        let mut was_visible = false;
+        let mut joined = None;
         for u in connected.values_mut() {
             if u.db_user_id == Some(user_id) {
+                was_visible |= u.presence != UserPresence::Invisible;
                 u.presence = presence;
+                joined.get_or_insert_with(|| u.clone());
             }
         }
-    }
+        (was_visible, joined, connected.downgrade())
+    };
 
-    // Masked view: invisible → "offline". Broadcast namespace-wide
-    // (includes the emitter's own sockets).
+    // Masked view: invisible → "offline", sent to the account's own sockets.
     let mut view = json!({
-        "id": stable_id,
+        "id": stable_id.clone(),
         "username": identity.username,
         "status": if presence == UserPresence::Invisible { "offline" } else { presence.as_str() },
         "dbUserId": user_id,
@@ -480,7 +540,37 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     if presence == UserPresence::Invisible {
         view["statusMessage"] = Value::Null;
     }
-    let _ = io.emit("presence-changed", &view).await;
+    // Others are told first: once the account's own sockets see the change,
+    // every emit about it to others is already queued ahead of later events.
+    // An account with no joined socket was never announced to others.
+    if let Some(user) = joined {
+        match (was_visible, presence != UserPresence::Invisible) {
+            (true, false) => {
+                let _ = io
+                    .except(stable_id.clone())
+                    .emit(
+                        "user-left",
+                        &json!({
+                            "id":       user.stable_id,
+                            "dbUserId": user.db_user_id,
+                            "username": user.username,
+                        }),
+                    )
+                    .await;
+            }
+            (false, true) => {
+                let owner_id = *state.app.owner_user_id.read().await;
+                let user_view = connected_user_to_view(&user, owner_id, &state).await;
+                let _ = io.except(stable_id.clone()).emit("user-joined", &user_view).await;
+            }
+            (true, true) => {
+                let _ = io.except(stable_id.clone()).emit("presence-changed", &view).await;
+            }
+            (false, false) => {}
+        }
+    }
+    let _ = io.to(stable_id).emit("presence-changed", &view).await;
+    drop(connected);
 }
 
 #[allow(dead_code)]
@@ -499,7 +589,10 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         other.id != socket.id && other.connected()
             && get_my_stable_id(other, &state.app.config.jwt_secret) == departed_stable);
     let direct_call_peers = if account_still_connected { Vec::new() } else {
-        let peers = dm_link_peers(&departed_stable);
+        let mut peers = dm_link_peers(&departed_stable);
+        for peer in dm_ring_peers(&departed_stable) {
+            if !peers.contains(&peer) { peers.push(peer); }
+        }
         dm_link_clear_user(&departed_stable);
         peers
     };
@@ -507,15 +600,19 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // Recording transparency cleanup (2026-08-27 round 5): a disconnected
     // recorder stops recording — tell the members of every channel they
     // recorded so no stale REC badge survives on other screens.
+    // A direct-call recorder's audience is the DM peer. The recorder's own
+    // stable-id room is always added, so this never becomes a namespace-wide
+    // emit (socketioxide treats an empty room list as "every socket").
     if let Some(entry) = recording_presence_remove(&socket_id) {
-        let rooms = recording_presence_departure_rooms(&state, &entry).await;
-        let _ = io
-            .to(rooms)
-            .emit(
-                "call-recording-presence-changed",
-                &recording_presence_payload(&entry, false),
-            )
-            .await;
+        let mut rooms = recording_presence_departure_rooms(&state, &entry).await;
+        if entry.scope == "direct" {
+            if account_still_connected {
+                rooms.extend(dm_link_peers(&departed_stable));
+            } else {
+                rooms.extend(direct_call_peers.iter().cloned());
+            }
+        }
+        broadcast_recording_presence(&io, &entry, false, rooms).await;
     }
 
     let departed = {
@@ -523,7 +620,11 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         connected.remove(&socket_id)
     };
 
-    if let Some(user) = departed.as_ref().filter(|_| !account_still_connected) {
+    // An Invisible account already reads as offline; its leave stays silent.
+    if let Some(user) = departed
+        .as_ref()
+        .filter(|u| !account_still_connected && u.presence != UserPresence::Invisible)
+    {
         let _ = io
             .emit(
                 "user-left",
@@ -600,25 +701,15 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         }
         drop(voice);
         for (channel_id, stable_id) in &voice_lefts {
-            let _ = io
-                .emit(
-                    "voice-channel-left",
-                    &json!({
-                        "channelId": channel_id,
-                        "userId":    stable_id,
-                    }),
-                )
-                .await;
-            let _ = io
-                .emit(
-                    "voice-channel-user-left",
-                    &json!({
-                        "channelId": channel_id,
-                        "userId":    stable_id,
-                        "socketId":  socket_id,
-                    }),
-                )
-                .await;
+            emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-left", &json!({
+                "channelId": channel_id,
+                "userId":    stable_id,
+            })).await;
+            emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-user-left", &json!({
+                "channelId": channel_id,
+                "userId":    stable_id,
+                "socketId":  socket_id,
+            })).await;
         }
     }
 

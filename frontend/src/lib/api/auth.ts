@@ -2,6 +2,10 @@ import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';
 import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
+import { requestStepupToken } from './stepup';
+import { ensureFreshAccessToken, setRefreshToken } from './authRefresh';
+import { authSessionGeneration, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken } from '../authSession';
+import { getServerUrl, normalizeServerUrl } from '../serverUrl';
 
 export type FollowedChannelPollChannelResult = SharedFollowedChannelPollChannelResult<Message>;
 export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Message>;
@@ -87,10 +91,17 @@ export async function changePassword(
 	currentPassword: string,
 	newPassword: string
 ): Promise<void> {
+	const base = normalizeServerUrl(getServerUrl());
+	// Renew an expired or expiring access token first and send the stored one.
+	// Otherwise the request layer refreshes on the 401 and resends with a
+	// token this function never saw, and the pair below would be dropped.
+	if (token) await ensureFreshAccessToken(base);
+	const bearer = token ? getAuthToken(base) || token : token;
+	const generation = authSessionGeneration(base);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/change-password`, {
 		method: 'POST',
 		headers: {
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ currentPassword, newPassword })
@@ -100,18 +111,51 @@ export async function changePassword(
 		const error = (await safeJsonParse(res)) as Record<string, any>;
 		throw new Error(error.error || 'Failed to change password');
 	}
+	// The change cuts off every older token of this account, this device's
+	// refresh token included. The server answers with a pair made after the
+	// cut; keep it only if this is still the session that made the change.
+	// An older server answers without a pair and nothing changes here.
+	const data = (await safeJsonParse(res)) as { accessToken?: unknown; refreshToken?: unknown } | null;
+	if (
+		data &&
+		typeof data.accessToken === 'string' &&
+		typeof data.refreshToken === 'string' &&
+		data.accessToken &&
+		data.refreshToken &&
+		authSessionGeneration(base) === generation &&
+		getAuthToken(base) === bearer
+	) {
+		setAuthToken(data.accessToken, base);
+		setRefreshToken(data.refreshToken, base);
+		persistRememberedAuthAfterRefresh(base);
+	}
+	// The change signs out this account's other sessions, and push follows the
+	// session a device registered with. Re-register this device with its
+	// still-valid session so it keeps getting notifications. Best effort.
+	void import('../pwa/pushClient')
+		.then((push) => push.autoSubscribePush())
+		.catch(() => undefined);
 }
 
+/** The server requires the acting admin's own step-up proof (`actorPassword`) for this reset. */
 export async function adminResetUserPassword(
 	token: string | null | undefined,
 	targetUserId: number,
 	newPassword: string,
-	temporary = false
+	temporary = false,
+	actorPassword = ''
 ): Promise<void> {
+	if (!token || !actorPassword) throw new Error('Enter your own account password to reset this password');
+	// The step-up uses plain fetch so a wrong password never refreshes; renew an
+	// expired or expiring access token first so it is not mistaken for one.
+	await ensureFreshAccessToken(getApiBase());
+	const bearer = getAuthToken(getApiBase()) || token;
+	const stepupToken = await requestStepupToken(getApiBase(), bearer, actorPassword);
 	const res = await fetchWithTimeout(`${getApiBase()}/api/admin/users/reset-password`, {
 		method: 'POST',
 		headers: {
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			Authorization: `Bearer ${bearer}`,
+			'X-Stepup-Token': stepupToken,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify({ targetUserId, newPassword, temporary })
@@ -119,7 +163,7 @@ export async function adminResetUserPassword(
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to reset user password');
+		throw Object.assign(new Error(error.error || 'Failed to reset user password'), { status: res.status });
 	}
 }
 

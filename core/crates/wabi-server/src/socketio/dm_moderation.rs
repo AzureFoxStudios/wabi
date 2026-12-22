@@ -84,6 +84,14 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     // Register the encrypted-by-default boundary before the new channel can
     // accept messages. Reopening an older DM preserves its existing policy.
     if !existing {
+        // A deleted DM keeps its messages; re-creating it must not serve the
+        // ones whose retention ran out. If expiry cannot be checked, refuse.
+        let now_micros = chrono::Utc::now().timestamp_micros();
+        if let Err(error) = crate::api::retention_policy::sweep_expired_channel(&state.app, &channel_id, now_micros, 1000).await {
+            warn!("[sio] create-dm: retention sweep failed for {}: {}", channel_id, error);
+            let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
+            return;
+        }
         if let Err(error) = crate::api::e2ee::mark_new_room_pending(&state.app.config.data_dir, &channel_id) {
             warn!("[e2ee] failed to prepare new DM {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Could not prepare private conversation", "channelId": channel_id }));
@@ -165,16 +173,23 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         None => return,
     };
 
+    // Auth check first: a missing DM id answers like someone else's DM.
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
+
     if state.app.wdb.get_channel_kind(&channel_id).await.as_deref() != Some("dm") {
         let _ = socket.emit("dm-error", &json!({ "error": "Not a DM channel", "channelId": channel_id }));
         return;
     }
 
-    // Auth check
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
     let my_user_id = identity.user_id;
     if my_user_id <= 0 || identity.is_guest {
         let _ = socket.emit("dm-error", &json!({ "error": "Guests cannot delete DMs", "channelId": channel_id }));
+        return;
+    }
+    // Deleting the DM removes it and its shared notes for both people: a
+    // timed-out participant cannot, as they cannot delete one note.
+    if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
+        let _ = socket.emit("dm-error", &json!({ "error": error.to_string(), "channelId": channel_id }));
         return;
     }
 
@@ -192,7 +207,7 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 
     let _ = socket.emit("dm-deleted", &json!({ "channelId": channel_id }));
     let recipients: Vec<String> = members.iter().map(|m| format!("user-{}", m.user_id)).collect();
-    let _ = io.to(recipients).emit("dm-deleted", &json!({ "channelId": channel_id })).await;
+    let _ = emit_to_rooms_nonempty(&io, recipients, "dm-deleted", &json!({ "channelId": channel_id })).await;
 }
 
 #[allow(dead_code)]

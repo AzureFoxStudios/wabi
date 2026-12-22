@@ -439,3 +439,20 @@ describe('controls.css: the legacy buttons are drawn like the kit (§7.1, forum-
 		expect(css).not.toMatch(/\brgba?\(/);
 	});
 });
+
+describe('a refused thread or reply shows the server reason in the composer', () => {
+	test('ForumChannel hands runAction failure back to the composer', () => {
+		const thread = channel.slice(channel.indexOf('async function handleCreateNewThread'), channel.indexOf('async function handleReply'));
+		const reply = channel.slice(channel.indexOf('async function handleReply'), channel.indexOf('async function handleVote'));
+		for (const body of [thread, reply]) {
+			expect(body).toMatch(/failure\s*\}\s*=\s*await runAction/);
+			expect(body).toMatch(/return[^;]*failure/);
+			expect(body).not.toMatch(/return Boolean\(/);
+		}
+	});
+	test('ForumComposer shows a string refusal instead of not_confirmed', () => {
+		expect(composer).toMatch(/onSubmit:[^;]*Promise<[^>]*string/);
+		expect(composer).toMatch(/typeof accepted === 'string' \? accepted/);
+		expect(composer).toMatch(/accepted === true/);
+	});
+});

@@ -59,7 +59,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	let wizardStep: 1 | 2 = 1;
 	let pendingOwnerLogin: { username: string; token: string } | null = null;
 	let joinPolicy: 'open' | 'closed' = 'open';
-	let allowGuests = true;
+	let allowGuests = false;
 	let starterTemplate: 'basic' | 'project' | 'community' | 'blank' = 'basic';
 	let starterChannels: StarterChannel[] = [{ name: 'general', kind: 'text' }, { name: 'general', kind: 'voice' }];
 	function chooseStarterTemplate(value: typeof starterTemplate): void {
@@ -76,7 +76,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	// fall back to the bundled mark instead of rendering a broken image.
 	let logoFailed = false;
 	let lastHostLogoUrl = '';
-	let authPolicy: AuthPolicy = { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false };
+	let authPolicy: AuthPolicy = { mode: 'open', allowGuest: false, allowRegister: true, emailVerifyRequired: false };
 
 	$: selectedLocale = $currentLocale || 'en';
 	$: neutralBranding = $currentSavedServer?.useNeutralBranding === true;

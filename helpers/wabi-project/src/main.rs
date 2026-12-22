@@ -1,3 +1,4 @@
+mod sync;
 mod connector;
 mod gateway;
 mod worker;
@@ -34,8 +35,17 @@ fn env_connection() -> Value {
 }
 #[tokio::main]
 async fn main() {
-    let mut args = env::args().skip(1).collect::<Vec<_>>();
-    let executable = env::args().next().unwrap_or_default();
+    // Text that is not UTF-8 is read with replacement characters, as the Node scripts read it.
+    // `env::args` would stop with a crash that repeats it.
+    let mut typed = env::args_os();
+    let executable = typed.next().unwrap_or_default();
+    let mut readable = true;
+    let mut args = typed
+        .map(|s| {
+            readable &= s.to_str().is_some();
+            s.to_string_lossy().into_owned()
+        })
+        .collect::<Vec<_>>();
     let name = Path::new(&executable)
         .file_name()
         .and_then(|s| s.to_str())
@@ -56,6 +66,14 @@ async fn main() {
             args.insert(0, command.into());
         }
     }
+    // A command would send or create something under a changed name, so it stops here. The
+    // gateway refuses such text itself, after the hints it prints for a mistyped address.
+    if !readable && args.first().map(String::as_str) != Some("gateway") {
+        eprintln!(
+            "Type the command again in plain text: part of it cannot be read as UTF-8. Nothing was done."
+        );
+        std::process::exit(1)
+    }
     if let Err(e) = dispatch(&args).await {
         eprintln!("{e}");
         std::process::exit(1)
@@ -63,23 +81,44 @@ async fn main() {
 }
 async fn dispatch(args: &[String]) -> Result<()> {
     let Some((cmd, args)) = args.split_first() else {
-        return Err("Commands: mcp, gateway, worker, agent, package, health, control".into());
+        return Err("Commands: sync, mcp, gateway, worker, agent, package, health, control".into());
     };
     match cmd.as_str(){
+ "sync" => sync::run(args).await,
  "mcp"=>{let raw=if args.is_empty(){env_connection()}else if args.len()==2&&args[0]=="--connection"{let b=fs::read(&args[1]).map_err(|_|"Cannot open Wabi Project connection.")?;if b.len()>8192{return Err("Cannot open Wabi Project connection.".into())}serde_json::from_slice(&b).map_err(|_|"Cannot open Wabi Project connection.")?}else{return Err("Use mcp --connection FILE or the three WABI Project environment variables.".into())};stdio(Connector::new(raw)?).await},
  "worker"=>{if args.iter().any(|s|s!="--once"){return Err("Use worker [--once]".into())}let cancel=CancellationToken::new();signals(cancel.clone());worker::Worker::env()?.run(args.iter().any(|s|s=="--once"),&cancel).await.map(|_|()).map_err(|_|"Project worker stopped. Check configuration and the durable run checkpoint.".into())},
- "gateway"=>gateway_main(args).await.map_err(|_|"Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.".into()),
+ // Only the two fixed loopback hints are ever shown, on a line of their own before the generic sentence; no other reason and no typed text is.
+ "gateway"=>gateway_main(args).await.map_err(|e|format!("{}Cannot start Wabi Project plugin. Use a protected --connection FILE, --public-url ORIGIN, --name LABEL and at least one exact --callback URL.",[gateway::LOOPBACK_OPTION_HINT,gateway::LOOPBACK_IN_CALLBACK_HINT].into_iter().find(|hint|*hint==e).map(|hint|format!("{hint}\n")).unwrap_or_default())),
  "control"=>control_client(args).await,
  "health"=>health(args).await,
  "package"=>package(args),"agent"=>agent(args).await,_=>Err("Unknown helper command.".into())}
 }
 fn signals(cancel: CancellationToken) {
+    // The handlers are in place when this returns. Installed by the task itself, they could come
+    // after an early stop signal, which then ended the process without its clean-up.
+    // Closing the terminal window sends a hangup, a stop like Ctrl+C. Without a terminal the
+    // hangup keeps its usual meaning, so `nohup` works.
+    #[cfg(unix)]
+    let (mut int, mut term, mut hangup) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (
+            signal(SignalKind::interrupt()).unwrap(),
+            signal(SignalKind::terminate()).unwrap(),
+            io::stdin()
+                .is_terminal()
+                .then(|| signal(SignalKind::hangup()).unwrap()),
+        )
+    };
     tokio::spawn(async move {
         #[cfg(unix)]
         {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+            let hung_up = async {
+                match hangup.as_mut() {
+                    Some(hangup) => hangup.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {_=int.recv()=>{},_=term.recv()=>{},_=hung_up=>{}}
         }
         #[cfg(not(unix))]
         {
@@ -204,12 +243,15 @@ async fn send(out: &Arc<Mutex<tokio::io::Stdout>>, v: Value) {
 async fn gateway_main(args: &[String]) -> Result<()> {
     let mut opts = std::collections::HashMap::new();
     let mut callbacks = vec![];
+    let mut loopback = vec![];
     if args.len() % 2 != 0 {
         return Err("Invalid options".into());
     }
     for pair in args.chunks(2) {
         if pair[0] == "--callback" {
             callbacks.push(pair[1].clone())
+        } else if pair[0] == "--loopback-callback" {
+            loopback.push(pair[1].clone())
         } else if [
             "--connection",
             "--public-url",
@@ -258,14 +300,25 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         get("--name"),
         get("--auth-path"),
         callbacks,
+        loopback,
         registered,
         port,
     )?;
+    // Such text was read with replacement characters: a name or a path would be another one.
+    if args.iter().any(|s| s.contains('\u{FFFD}')) {
+        return Err("Invalid options".into());
+    }
     let cancel = CancellationToken::new();
     signals(cancel.clone());
-    if !get("--control-socket").is_empty() {
-        start_control(g.clone(), get("--control-socket"), cancel.clone()).await?
-    }
+    // The port comes before the control socket: a busy port then leaves no socket file behind.
+    let listener = tokio::net::TcpListener::bind((listen, port))
+        .await
+        .map_err(|_| "Cannot bind gateway")?;
+    let control = if get("--control-socket").is_empty() {
+        None
+    } else {
+        Some(start_control(g.clone(), get("--control-socket"), cancel.clone()).await?)
+    };
     if io::stdin().is_terminal() && io::stderr().is_terminal() {
         let g = g.clone();
         let cancel = cancel.clone();
@@ -276,13 +329,13 @@ async fn gateway_main(args: &[String]) -> Result<()> {
             }
         });
     }
-    let listener = tokio::net::TcpListener::bind((listen, port))
-        .await
-        .map_err(|_| "Cannot bind gateway")?;
     eprintln!(
         "Wabi Project plugin listening on {listen}:{port}. Connect {}",
         g.resource
     );
+    for entry in &g.loopback {
+        eprintln!("Native loopback sign-in is on: any port at {entry}");
+    }
     let app = axum::Router::new()
         .fallback(gateway::handler)
         .with_state(g.clone());
@@ -292,6 +345,10 @@ async fn gateway_main(args: &[String]) -> Result<()> {
         .await
         .map_err(|_| "Gateway stopped")?;
     g.control("revoke");
+    // The control task removes the socket. Leaving before it has done so would make the next start fail.
+    if let Some(control) = control {
+        let _ = control.await;
+    }
     Ok(())
 }
 #[cfg(unix)]
@@ -299,7 +356,7 @@ async fn start_control(
     g: Arc<gateway::Gateway>,
     path: &str,
     cancel: CancellationToken,
-) -> Result<()> {
+) -> Result<tokio::task::JoinHandle<()>> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let path = PathBuf::from(path);
     if !path.is_absolute() {
@@ -318,7 +375,7 @@ async fn start_control(
         .map_err(|_| "Cannot inspect socket")?
         .ino();
     let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
-    tokio::spawn(async move {
+    Ok(tokio::spawn(async move {
         loop {
             tokio::select! {_=cancel.cancelled()=>break,r=listener.accept()=>{let Ok((socket,_))=r else{break};let Ok(permit)=semaphore.clone().try_acquire_owned()else{continue};let g=g.clone();tokio::spawn(async move{let _permit=permit;let mut reader=BufReader::new(socket);let mut bytes=vec![];if let Ok(Ok(n))=tokio::time::timeout(std::time::Duration::from_secs(2),read_frame(&mut reader,&mut bytes,64)).await{if n<=64&&bytes.ends_with(b"\n"){let value=g.control(String::from_utf8_lossy(&bytes).trim());let _=reader.get_mut().write_all(format!("{value}\n").as_bytes()).await;}}});}}
         }
@@ -326,11 +383,14 @@ async fn start_control(
         if fs::symlink_metadata(&path).is_ok_and(|m| m.ino() == inode) {
             let _ = fs::remove_file(path);
         }
-    });
-    Ok(())
+    }))
 }
 #[cfg(not(unix))]
-async fn start_control(_: Arc<gateway::Gateway>, _: &str, _: CancellationToken) -> Result<()> {
+async fn start_control(
+    _: Arc<gateway::Gateway>,
+    _: &str,
+    _: CancellationToken,
+) -> Result<tokio::task::JoinHandle<()>> {
     Err("Control sockets require Unix.".into())
 }
 #[cfg(unix)]

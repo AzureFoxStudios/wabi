@@ -164,7 +164,9 @@ holds the correct record; the gap is only that the event isn't in the replay log
 2. Re-emit the owner's `user_registered` event for `user_id 1` into the commit
    log with the **verified** snapshot password_hash + handle/color. The exact
    mechanism depends on a server-side path; prefer, in order:
-   - an operator break-glass / owner-seed endpoint (loopback + `WABI_OPERATOR_SECRET`), or
+   - an operator break-glass / owner-seed endpoint (served only on the operator port
+     `127.0.0.1:WABI_OPERATOR_PORT`, default 3091, with `WABI_OPERATOR_SECRET`; the main
+     port answers 403 to `/api/operator`), or
    - a one-shot Rust tool that opens the WabiDB and appends a `user_registered`
      event (id 1, the snapshot's postcard `UserRecord` bytes) to the commit log,
      then the next restart replays it and repopulates the index.

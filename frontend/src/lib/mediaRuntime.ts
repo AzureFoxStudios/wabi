@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import { getServerUrl } from './serverUrl';
+import { getAuthToken } from '$lib/authSession';
 import { isDesktopTauri, isMobileTauri, isTauriRuntime as detectTauriRuntime } from './tauri-platform';
 import type {
 	BoosterRelayMode,
@@ -231,9 +232,16 @@ export function isSrtGatewayEnabled(): boolean {
 export async function syncMediaRuntimeFromServer(): Promise<ServerMediaRuntimeResponse | null> {
 	if (!browser) return null;
 	try {
-		const response = await fetch(`${getServerUrl()}/api/media/runtime`, {
+		const serverUrl = getServerUrl();
+		// The server names the LiveKit helper only to a signed-in caller, so
+		// send the account token when there is one. Each call transport
+		// resolution probes again, so a sign-in is picked up on the next call.
+		const token = getAuthToken(serverUrl);
+		const response = await fetch(`${serverUrl}/api/media/runtime`, {
 			method: 'GET',
-			headers: { 'Content-Type': 'application/json' }
+			headers: token
+				? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+				: { 'Content-Type': 'application/json' }
 		});
 		if (!response.ok) return null;
 		const data = (await response.json()) as ServerMediaRuntimeResponse;

@@ -3,9 +3,11 @@
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
-	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions } from '$lib/socket';
+	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
+	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
@@ -1470,7 +1472,9 @@
 
 	function isOwnMessage(message: Message): boolean {
 		if (!$currentUser) return false;
-		if (message.user === $currentUser.username) return true;
+		// Authorship is the account id, as the server decides it; display names are reusable.
+		// REST live sends carry the bare account id.
+		if ($currentUser.dbUserId && message.userId === String($currentUser.dbUserId)) return true;
 		return ownIdentityIds.has(message.userId);
 	}
 
@@ -1491,9 +1495,12 @@
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: if (!canUseDeletionMode && deletionModeEnabled) deletionModeEnabled = false;
 
-	function canDeleteMessage(message: Message): boolean {
-		return isOwnMessage(message) || canUseDeletionMode;
-	}
+	// Someone else's message needs a higher rank than its author's, as the server checks; with the
+	// owner's "Admins can act on other admins" switch on, an admin also reaches another admin's
+	// message (deletion mode is never offered in a DM or group).
+	// Reactive so the affordances follow role and roster updates.
+	$: canDeleteMessage = (message: Message): boolean =>
+		isOwnMessage(message) || (canUseDeletionMode && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(message.userId, $users, $serverMembers), $staffPeerActions.adminsOnAdmins));
 
 	function setDeletionModeDeleting(messageId: string, deleting: boolean): void {
 		const next = new Set(deletionModeDeletingIds);

@@ -19,13 +19,21 @@ use wabi_server::{
 };
 
 fn jwt(state: &AppState, uid: u64) -> String {
+    token(state, uid, false)
+}
+
+fn guest_jwt(state: &AppState, uid: u64) -> String {
+    token(state, uid, true)
+}
+
+fn token(state: &AppState, uid: u64, is_guest: bool) -> String {
     let now = chrono::Utc::now().timestamp();
     let token = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &JwtClaims {
             sub: uid.to_string(),
             username: format!("user-{uid}"),
-            is_guest: false,
+            is_guest,
             exp: now + 3600,
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
@@ -1208,6 +1216,277 @@ async fn step_budget_and_consent_are_enforced_by_the_server() {
     assert_eq!(r["status"], "completed");
 }
 
+/// An account outside the project is refused twice: by the router's
+/// `require_channel` layer and again by `admission()` in project_runs.rs.
+/// This test fails only if both are removed.
+#[tokio::test]
+async fn non_member_cannot_list_start_control_or_see_project_workers() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    enroll(&app, &channel, &b, &uuid::Uuid::new_v4().to_string()).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let outsider = state.wdb.create_user("outsider", None, "hash").await.unwrap();
+    let o = jwt(&state, outsider);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (method, path, body) in [
+        (Method::GET, format!("/projects/{channel}/runs"), json!({})),
+        (
+            Method::POST,
+            format!("/projects/{channel}/runs"),
+            json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Outsider run","providerConsent":true}),
+        ),
+        (
+            Method::POST,
+            format!("/projects/{channel}/runs/{id}/control"),
+            json!({"expectedRevision":r["revision"],"action":"pause"}),
+        ),
+        (Method::GET, format!("/projects/{channel}/workers"), json!({})),
+    ] {
+        let (s, body) = request(&app, method.clone(), &path, &o, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused outsider request wrote something"
+    );
+    let runs = state.wdb.project_runs(&channel).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "queued");
+    assert_eq!(runs[0].revision, r["revision"].as_u64().unwrap());
+    // A member reads the same project.
+    let (s, listed) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{channel}/runs"),
+        &h,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{listed}");
+    assert_eq!(listed["runs"][0]["runId"], r["runId"]);
+}
+
+/// Question 4 (owner, 2026-12-10): only registered human members may request
+/// assistant work or pause, cancel, take over or resume a run. A guest who is a
+/// channel member still sees the list of runs.
+#[tokio::test]
+async fn guests_cannot_request_or_control_assistant_runs() {
+    let (_dir, state, app, h, _b, _human, bot, channel) = fixture().await;
+    let visitor = state.wdb.create_user("visitor", None, "").await.unwrap();
+    state
+        .wdb
+        .add_channel_member(&channel, visitor, MemberRole::Member)
+        .await
+        .unwrap();
+    let g = guest_jwt(&state, visitor);
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    // (1) A guest cannot request work.
+    let (s, body) = request(&app, Method::POST, &format!("/projects/{channel}/runs"), &g, json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Guest run","providerConsent":true})).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["error"],
+        "Guests cannot request assistant work; register an account first",
+        "{body}"
+    );
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused guest request wrote something"
+    );
+    assert!(state.wdb.project_runs(&channel).unwrap().is_empty());
+    // (2) A member's run cannot be controlled by a guest.
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for action in ["pause", "cancel", "takeover", "resume"] {
+        let (s, body) = request(
+            &app,
+            Method::POST,
+            &format!("/projects/{channel}/runs/{id}/control"),
+            &g,
+            json!({"expectedRevision":r["revision"],"action":action}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{action}: {body}");
+        assert_eq!(
+            body["error"],
+            "Guests cannot control assistant work; register an account first",
+            "{action}: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused guest control wrote something"
+    );
+    let run = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(run.status, "queued");
+    assert_eq!(run.revision, r["revision"].as_u64().unwrap());
+    // (3) The guest still sees the list.
+    let (s, listed) = request(
+        &app,
+        Method::GET,
+        &format!("/projects/{channel}/runs"),
+        &g,
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{listed}");
+    assert_eq!(listed["runs"][0]["runId"], r["runId"]);
+    // (4) The member who started it can still cancel it.
+    let (s, cancelled) = request(
+        &app,
+        Method::POST,
+        &format!("/projects/{channel}/runs/{id}/control"),
+        &h,
+        json!({"expectedRevision":r["revision"],"action":"cancel"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+}
+
+/// A timed-out member passes the router's `require_channel` layer, which does
+/// not look at timeouts; only `admission()` in project_runs.rs (and the claim
+/// handler's check on the run's creator) refuses these.
+#[tokio::test]
+async fn member_timed_out_in_the_project_cannot_start_control_or_claim_runs() {
+    let (_dir, state, app, h, b, human, bot, channel) = fixture().await;
+    enroll(&app, &channel, &b, &uuid::Uuid::new_v4().to_string()).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    state
+        .get_blacklist()
+        .await
+        .unwrap()
+        .restrict_channel(&channel, human as i64, "contract timeout", Some(until))
+        .await
+        .unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for (path, credential, body) in [
+        (
+            format!("/projects/{channel}/runs"),
+            &h,
+            json!({"operationId":uuid::Uuid::new_v4(),"botUserId":bot,"mode":"work","prompt":"Timed out","providerConsent":true}),
+        ),
+        (
+            format!("/projects/{channel}/runs/{id}/control"),
+            &h,
+            json!({"expectedRevision":r["revision"],"action":"pause"}),
+        ),
+        (
+            format!("/projects/{channel}/runs/{id}/claim"),
+            &b,
+            json!({"expectedRevision":r["revision"],"provider":"p","model":"m"}),
+        ),
+    ] {
+        let (s, body) = request(&app, Method::POST, &path, credential, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {body}");
+        assert!(
+            body.to_string().contains("timed out"),
+            "{path} was refused for another reason: {body}"
+        );
+    }
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a timed-out member's run request wrote something"
+    );
+    let runs = state.wdb.project_runs(&channel).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "queued");
+    assert_eq!(runs[0].revision, r["revision"].as_u64().unwrap());
+}
+
+async fn second_bot(state: &AppState, channel: &str) -> String {
+    let other = state
+        .wdb
+        .create_user("second-service", None, "hash")
+        .await
+        .unwrap();
+    let (token, _) = state.bot_registry.create(other).await.unwrap();
+    state
+        .wdb
+        .add_channel_member(channel, other, MemberRole::Member)
+        .await
+        .unwrap();
+    format!("Bot {token}")
+}
+
+#[tokio::test]
+async fn second_granted_bot_cannot_claim_another_bots_run() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    let other = second_bot(&state, &channel).await;
+    let worker = uuid::Uuid::new_v4().to_string();
+    enroll(&app, &channel, &other, &worker).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let id = r["runId"].as_str().unwrap();
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (s, body) = request(
+        &app,
+        Method::POST,
+        &format!("/projects/{channel}/runs/{id}/claim"),
+        &other,
+        json!({"expectedRevision":r["revision"],"workerId":worker,"provider":"test","model":"test"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused claim wrote something"
+    );
+    let stored = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(stored.bot_user_id, bot);
+    assert_eq!(stored.status, "queued");
+    assert_eq!(stored.revision, r["revision"].as_u64().unwrap());
+    // The assigned bot claims the same run.
+    let claimed = claim_run(&app, &channel, &b, &r).await;
+    assert_eq!(claimed["status"], "running");
+    assert_eq!(claimed["botUserId"], bot);
+}
+
+#[tokio::test]
+async fn second_granted_bot_cannot_step_another_bots_run() {
+    let (_dir, state, app, h, b, _, bot, channel) = fixture().await;
+    let other = second_bot(&state, &channel).await;
+    let r = start(&app, &channel, &h, bot, "work").await;
+    let r = claim_run(&app, &channel, &b, &r).await;
+    let id = r["runId"].as_str().unwrap();
+    let path = format!("/projects/{channel}/runs/{id}/step");
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    let (s, body) = request(
+        &app,
+        Method::POST,
+        &path,
+        &other,
+        action(&r, "list_cards", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        state.wdb.engine().projection_state().applied_commit_seq(),
+        seq,
+        "a refused step wrote something"
+    );
+    let stored = state.wdb.project_run(&channel, id).unwrap().unwrap();
+    assert_eq!(stored.revision, r["revision"].as_u64().unwrap());
+    assert!(stored.steps.is_empty());
+    // The assigned bot advances the same run with the same step.
+    let (s, next) = request(
+        &app,
+        Method::POST,
+        &path,
+        &b,
+        action(&r, "list_cards", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{next}");
+    assert_eq!(next["steps"].as_array().unwrap().len(), 1);
+}
+
 async fn assistant_security_snapshot(state: &AppState, channel: &str) -> Value {
     json!({
         "runs": state.wdb.project_runs(channel).unwrap(),
@@ -1422,7 +1701,7 @@ async fn cancelled_worker_step_retains_admission_through_tool_and_checkpoint() {
     let mut rotation = tokio::spawn(async move { rotation_state.bot_registry.rotate(bot).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let reader = state.bot_registry.is_bot(bot);
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
             tokio::pin!(reader);
             if futures::poll!(reader.as_mut()).is_pending() {
                 break;

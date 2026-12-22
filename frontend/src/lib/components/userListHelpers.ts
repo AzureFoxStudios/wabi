@@ -5,6 +5,8 @@ import { queueConversationPaymentLaunch } from '$lib/payments/paymentLaunch';
 import { getUserIdentityKey } from '$lib/localNicknames';
 import { startCall } from '$lib/calling';
 import { canFriendUser, type FriendshipRelation } from '$lib/friendshipRelation';
+import { peerAdminsAllowed } from '$lib/voiceModerationRank';
+import { assignRolePayload, roleCommandError } from '$lib/serverRoleCommands';
 
 const fallbackRolePriority: Record<string, number> = {
 	owner: 100, admin: 90, mod: 70, member: 10, guest: 0
@@ -116,6 +118,11 @@ export interface BuildMenuContext {
 		priority: number;
 		capabilities?: string[];
 	}> | null;
+	/**
+	 * The owner's "Admins can act on other admins" switch (staffPeerActions). When on, an admin
+	 * may move another admin down to a role below admin; bans stay the owner's. Default off.
+	 */
+	adminsOnAdmins?: boolean;
 }
 
 import { selectAssignableRoles } from './roleCatalog';
@@ -154,7 +161,7 @@ export function requestLiveRoleChange(
 	socket: LiveRoleSocket | null | undefined,
 	userId: string | number | null | undefined,
 	roleName: string,
-	options?: { timeoutMs?: number }
+	options?: { timeoutMs?: number; stepupToken?: string }
 ): Promise<void> {
 	const sock: LiveRoleSocket | null | undefined = socket;
 	if (!sock?.connected) return Promise.reject(new Error('Reconnect before changing roles.'));
@@ -182,7 +189,7 @@ export function requestLiveRoleChange(
 		};
 		const onError = (payload: any) => {
 			if (payload?.requestId !== requestId) return;
-			finish(new Error(typeof payload?.error === 'string' ? payload.error : 'The server could not change this role.'));
+			finish(roleCommandError(payload));
 		};
 		const onDisconnect = () => finish(new Error('Connection changed before the role change was confirmed. Check the member’s role after reconnecting.'));
 		sock.on('assign-role-success', onSuccess);
@@ -190,7 +197,7 @@ export function requestLiveRoleChange(
 		sock.on('disconnect', onDisconnect);
 		timer = setTimeout(() => finish(new Error('The server did not confirm the role change. Reload the member list before trying again.')), options?.timeoutMs ?? 10_000);
 		try {
-			sock.emit('assign-role', { targetUserId, roleName, requestId });
+			sock.emit('assign-role', assignRolePayload(targetUserId, roleName, requestId, options?.stepupToken));
 		} catch {
 			onDisconnect();
 		}
@@ -205,8 +212,13 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 	const myRole = currentUser?.highestRole;
 	const canManageRoles = myRole === 'owner' || myRole === 'admin';
 
+	// Staff powers need a strictly higher rank: only the owner acts on an admin. With the owner's
+	// switch on, another admin may also change an admin's role (never to admin), but not ban them.
+	const targetIsAdmin = getTargetRoleNames(contextMenuUser).has('admin');
+	const peerDemotion = targetIsAdmin && peerAdminsAllowed(myRole, 'admin', ctx.adminsOnAdmins === true);
 	const canManageContextUserRoles = (): boolean => {
 		if (!contextMenuUser.dbUserId || contextMenuUser.isRegistered === false || isSelf || !canManageRoles) return false;
+		if (myRole !== 'owner' && targetIsAdmin && !peerDemotion) return false;
 		return contextMenuUser.highestRole !== 'owner';
 	};
 
@@ -267,12 +279,18 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 		// Live role list: lore roles from the catalog plus mod for moderation.
 		// `make-role:<id>` grants, `remove-role:<id>` reverts to member — the
 		// host component maps those ids to the assign-role flow.
-		const offerable = selectAssignableRoles(ctx.roleDefinitions, ctx.rolePriority);
+		// Only the owner makes an administrator.
+		const offerable = selectAssignableRoles(ctx.roleDefinitions, ctx.rolePriority)
+			.filter((role) => myRole === 'owner' || role.roleName !== 'admin');
 
 		items.push({ id: 'role-divider', type: 'separator' });
 
+		// The server refuses a moderator or admin role for a bot and always reports a bot
+		// as member/developer/artist, so staff grants are skipped for bots.
+		const staffRoleNames = new Set(['owner', 'admin', 'mod', 'moderator']);
 		for (const role of offerable) {
 			const hasRole = targetRoles.has(role.roleName);
+			if (!hasRole && contextMenuUser.isBot === true && staffRoleNames.has(role.roleName.toLowerCase())) continue;
 			items.push({
 				id: hasRole ? `remove-role:${role.roleName}` : `make-role:${role.roleName}`,
 				label: hasRole ? `Remove ${role.displayName}` : `Make ${role.displayName}`,
@@ -282,15 +300,18 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			});
 		}
 
-		if (offerable.some((role) => targetRoles.has(role.roleName))) {
+		if (peerDemotion || offerable.some((role) => targetRoles.has(role.roleName))) {
 			items.push({ id: 'reset-member', label: 'Reset to Member', icon: 'settings', danger: true, onSelect: () => {} });
 		}
 
 		const isBanned = typeof contextMenuUser.dbUserId === 'number'
 			? ctx.bannedUserIds?.has(contextMenuUser.dbUserId) ?? false
 			: false;
-		if (isBanned) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
-		else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
+		// Banning an admin and lifting an admin's ban stay the owner's, switch or not.
+		if (myRole === 'owner' || !targetIsAdmin) {
+			if (isBanned) items.push({ id: 'unban-user', label: 'Unban', icon: 'settings', onSelect: () => {} });
+			else items.push({ id: 'ban-user', label: 'Ban from server', icon: 'settings', danger: true, onSelect: () => {} });
+		}
 	}
 
 	return items;

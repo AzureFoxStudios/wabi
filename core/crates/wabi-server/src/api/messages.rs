@@ -156,7 +156,7 @@ async fn send_message(
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.lock().await;
-        crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
+        let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
             Err(wabidb::error::WabiError::Validation { .. }) => {
@@ -170,6 +170,14 @@ async fn send_message(
         if blacklist.is_channel_timed_out(&req.channel_id, auth.user_id).await.is_some() {
             return Err(AppError::Forbidden("You are timed out in this channel".into()));
         }
+        // Mute holds here as on the Socket.IO path, and fails closed when unreadable.
+        match state.wdb.is_user_muted(&req.channel_id, auth.user_id as u64).await {
+            Ok(false) => {}
+            Ok(true) => return Err(AppError::Forbidden("You are muted in this channel".into())),
+            Err(_) => return Err(AppError::Internal("Channel permissions could not be checked; message refused".into())),
+        }
+        // Answer 14: only moderators and above post in Announcement channels.
+        crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
 
         // Serialize policy changes with the message commit so a pending room
         // cannot write plaintext after a participant enables encryption.
@@ -204,6 +212,10 @@ async fn send_message(
                         let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
                         blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
                             .map_err(|error| AppError::Internal(format!("safety timeout could not be saved: {error}")))?;
+                        // A timeout also stops a member already speaking in the room's SFU call.
+                        if crate::api::media_permissions::refresh_participant_permissions(&state, &req.channel_id, auth.user_id).await.is_err() {
+                            tracing::warn!(channel_id = %req.channel_id, user_id = auth.user_id, "safety timeout saved, but media permission refresh failed");
+                        }
                         return Err(AppError::Forbidden(format!("Timed out for {minutes} minute(s): {reason}")));
                     }
                     crate::api::server_center::SafetyAction::Ban => {

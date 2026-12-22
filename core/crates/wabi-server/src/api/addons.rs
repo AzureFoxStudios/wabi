@@ -5,6 +5,11 @@
 //!
 //! Frontend must call this endpoint (not `/api/plugins`). A3 wires
 //! `hasAddonCapability()`; this module only serves the server side.
+//!
+//! `GET /api/addons` and `GET /api/addons/{id}` are (auth): owner answer 39
+//! (docs/plans/2026-12-08-authorization-adjudication.md) keeps the add-on
+//! set-up to signed-in callers. Any account credential reads it (member,
+//! guest, admin or bot token); a missing, bad or expired one gets 401.
 
 use axum::{extract::State, Json, Router};
 use serde::Serialize;
@@ -346,15 +351,20 @@ async fn configured_workspace_addons(state: &AppState) -> Result<Vec<AddonCapabi
     Ok(out)
 }
 
-/// GET /api/addons — list enabled addons + frontend extension manifests.
-async fn list_addons(State(state): State<Arc<AppState>>) -> Result<Json<AddonsListResponse>> {
+/// GET /api/addons (auth) — list enabled addons + frontend extension manifests.
+async fn list_addons(
+    _auth: crate::auth_extractor::AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<AddonsListResponse>> {
     Ok(Json(AddonsListResponse {
         addons: configured_workspace_addons(&state).await?,
     }))
 }
 
-/// GET /api/addons/:id — single addon capability (404 if not enabled in this binary).
+/// GET /api/addons/:id (auth) — single addon capability (404 if not enabled in
+/// this binary; a caller with no credential gets 401 first).
 async fn get_addon(
+    _auth: crate::auth_extractor::AuthUser,
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<AddonCapability>> {

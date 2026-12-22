@@ -159,3 +159,107 @@ async fn games_replay_after_process_exit_preserves_account_and_private_board() {
     let row=store.get_game_profile(user.user_id).unwrap();assert_eq!(row.entries.len(),1);assert_eq!(row.steam_id.as_deref(),Some("76561198000000000"));
     assert_eq!(row.entries[0].visibility,wabidb::projections::game_profiles::Visibility::Private);
 }
+// The Steam tests set and clear one process-wide variable; run them one at a time.
+static STEAM_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+#[tokio::test]
+async fn steam_link_complete_refuses_another_account_and_another_session() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    std::env::set_var("WABI_STEAM_PUBLIC_URL","https://wabi.example");
+    state.set_addon_enabled("steam",true).await.unwrap();
+    let a=state.wdb.create_user("steam-a",None,"hash").await.unwrap();
+    let b=state.wdb.create_user("steam-b",None,"hash").await.unwrap();
+    let (ta1,ta2,tb)=(jwt(&state,a),jwt(&state,a),jwt(&state,b));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let (status,started)=request(&app,Method::POST,"/steam/link/start",&ta1,json!({"revision":"0"})).await;
+    assert_eq!(status,StatusCode::OK,"{started}");
+    let body=json!({"ticket":started["ticket"],"proof":started["proof"],"receipt":"ab".repeat(32)});
+    // Another account, holding the ticket and proof, cannot complete A's connection.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&tb,body.clone()).await;
+    assert_eq!(status,StatusCode::FORBIDDEN,"another account completed A's Steam link: {reply}");
+    assert!(reply.to_string().contains("Use the Wabi session that started this connection"),"{reply}");
+    // A's other session (a different jti) cannot complete it either.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta2,body.clone()).await;
+    assert_eq!(status,StatusCode::FORBIDDEN,"another session completed A's Steam link: {reply}");
+    assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none());
+    assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none());
+    // The starting session passes the binding and stops only at the Steam stage,
+    // which also shows the refused attempts left the flow in place.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body).await;
+    assert_eq!(status,StatusCode::BAD_REQUEST,"{reply}");
+    assert!(reply.to_string().contains("Complete Steam sign-in first"),"{reply}");
+    assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none());
+    std::env::remove_var("WABI_STEAM_PUBLIC_URL");
+}
+#[tokio::test]
+async fn steam_link_complete_binds_only_for_starting_session_when_verified() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    std::env::set_var("WABI_STEAM_PUBLIC_URL","https://wabi.example");
+    state.set_addon_enabled("steam",true).await.unwrap();
+    let a=state.wdb.create_user("steam-va",None,"hash").await.unwrap();
+    let b=state.wdb.create_user("steam-vb",None,"hash").await.unwrap();
+    let (ta1,ta2,tb)=(jwt(&state,a),jwt(&state,a),jwt(&state,b));
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let (status,started)=request(&app,Method::POST,"/steam/link/start",&ta1,json!({"revision":"0"})).await;
+    assert_eq!(status,StatusCode::OK,"{started}");
+    // Steam has verified the flow and the browser holds the real receipt.
+    let receipt="cd".repeat(32);let sid="76561198000000000";
+    assert!(state.steam_cache.lock().await.mark_verified_for_tests(started["ticket"].as_str().unwrap(),sid,&receipt));
+    let body=json!({"ticket":started["ticket"],"proof":started["proof"],"receipt":receipt});
+    // Ticket, proof and the valid receipt are still refused to another account
+    // and to A's other session, and neither account gets the Steam id.
+    for tok in [&tb,&ta2] {
+        let (status,reply)=request(&app,Method::POST,"/steam/link/complete",tok,body.clone()).await;
+        assert_eq!(status,StatusCode::FORBIDDEN,"{reply}");
+        assert!(state.wdb.get_game_profile(a).unwrap().steam_id.is_none(),"{reply}");
+        assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none(),"{reply}");
+    }
+    // The same body from the starting session binds the id.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body.clone()).await;
+    assert_eq!(status,StatusCode::OK,"{reply}");
+    assert_eq!(state.wdb.get_game_profile(a).unwrap().steam_id.as_deref(),Some(sid));
+    assert!(state.wdb.get_game_profile(b).unwrap().steam_id.is_none());
+    // One-shot: the ticket cannot be replayed.
+    let (status,reply)=request(&app,Method::POST,"/steam/link/complete",&ta1,body).await;
+    assert_eq!(status,StatusCode::BAD_REQUEST,"{reply}");
+    assert!(reply.to_string().contains("Connection expired"),"{reply}");
+    std::env::remove_var("WABI_STEAM_PUBLIC_URL");
+}
+/// Answer 39: whether Steam is switched on is for signed-in people only. The
+/// OpenID return URL stays anonymous (Steam's browser redirect lands on it),
+/// so with Steam off it answers exactly as it does on for a ticket that names
+/// no connection: no 404, nothing that differs between the two states.
+#[tokio::test]
+async fn steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off() {
+    let _env=STEAM_ENV.lock().await;
+    let dir=tempfile::tempdir().unwrap();let state=server(dir.path()).await;
+    let app=create_api_router(state.clone()).with_state(state.clone());
+    let random="0123456789abcdef".repeat(4);
+    let probes=[
+        "/steam/link/callback".to_string(),
+        format!("/steam/link/callback?ticket={random}"),
+        format!("/steam/link/callback?ticket={random}&openid.mode=id_res&openid.ns=x"),
+        "/steam/link/callback?ticket=NOT-HEX".to_string(),
+        "/steam/link/callback?ticket=a&ticket=b".to_string(),
+        "/steam/link/callback?url=https://evil.invalid".to_string(),
+    ];
+    let mut answers=std::collections::BTreeMap::new();
+    for on in [false,true] {
+        state.set_addon_enabled("steam",on).await.unwrap();
+        for probe in &probes {
+            let (status,body)=request(&app,Method::GET,probe,"",json!(null)).await;
+            assert_ne!(status,StatusCode::NOT_FOUND,"{probe} with Steam on={on}: {body}");
+            answers.entry(probe.clone()).or_insert_with(Vec::new).push((status,body));
+        }
+    }
+    for (probe,seen) in &answers {
+        assert_eq!(seen[0],seen[1],"{probe}: Steam off vs on answered differently");
+    }
+    let (status,body)=&answers[&format!("/steam/link/callback?ticket={random}")][0];
+    assert_eq!(*status,StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("Connection expired; start again in Wabi"),"{body}");
+    let (status,body)=&answers["/steam/link/callback"][0];
+    assert_eq!(*status,StatusCode::BAD_REQUEST);
+    assert!(body.to_string().contains("Missing connection ticket"),"{body}");
+}

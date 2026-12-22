@@ -180,6 +180,9 @@ pub struct RecordingPresenceEntry {
     /// group: the session channel; channel: every occupied voice channel;
     /// direct: empty.
     pub channel_ids: Vec<String>,
+    /// Stable-id rooms told this recording started (in memory only), so a
+    /// stop or scope change reaches everyone who saw the REC badge appear.
+    pub notified_rooms: Vec<String>,
 }
 
 fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, RecordingPresenceEntry>> {
@@ -200,6 +203,18 @@ pub fn recording_presence_upsert(
         .insert(socket_id.to_string(), entry)
 }
 
+/// Keep `rooms` among the rooms a socket's recording must tell when it
+/// stops (a re-announcement of the same recording must not forget the people
+/// told earlier).
+pub fn recording_presence_keep_notified(socket_id: &str, rooms: &[String]) {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    if let Some(entry) = map.get_mut(socket_id) {
+        entry.notified_rooms.extend(rooms.iter().cloned());
+        entry.notified_rooms.sort();
+        entry.notified_rooms.dedup();
+    }
+}
+
 /// Forget a socket's recording (explicit stop or disconnect). Returns the
 /// entry so the caller can broadcast the deactivation.
 pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEntry> {
@@ -207,6 +222,24 @@ pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEnt
         .write()
         .expect("recording presence lock")
         .remove(socket_id)
+}
+
+/// Stop addressing `channel_id` in a socket's channel-scope recording (its
+/// roster slot there was evicted). Returns the entry narrowed to that channel
+/// so the caller can broadcast its deactivation; forgets the recording when
+/// no channel remains.
+pub fn recording_presence_drop_channel(socket_id: &str, channel_id: &str) -> Option<RecordingPresenceEntry> {
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    let entry = map.get_mut(socket_id)?;
+    if entry.scope != "channel" || !entry.channel_ids.iter().any(|id| id == channel_id) {
+        return None;
+    }
+    entry.channel_ids.retain(|id| id != channel_id);
+    let dropped = RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], ..entry.clone() };
+    if entry.channel_ids.is_empty() {
+        map.remove(socket_id);
+    }
+    Some(dropped)
 }
 
 /// Cheap recursive size estimate for a parsed JSON envelope — dominated by
@@ -229,8 +262,9 @@ pub fn json_size_hint(value: &serde_json::Value) -> usize {
 // DM call link registry (signaling consent for direct calls)
 // ---------------------------------------------------------------------------
 
-/// Sorted (stable_id, stable_id) pairs with an active DM call — created by
-/// call-initiate, cleared by answer/leave flows and disconnect cleanup.
+/// Sorted (stable_id, stable_id) pairs with an active DM call — created when
+/// the callee answers, cleared by leave flows and disconnect cleanup. A ring
+/// alone never creates one: see `dm_ring_*`.
 fn dm_call_links() -> &'static std::sync::RwLock<HashSet<(String, String)>> {
     static LINKS: std::sync::OnceLock<std::sync::RwLock<HashSet<(String, String)>>> =
         std::sync::OnceLock::new();
@@ -284,12 +318,81 @@ pub fn dm_link_peers(stable_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// Remove every link mentioning `stable_id` (disconnect cleanup).
+/// Remove every link and ring mentioning `stable_id` (disconnect cleanup).
 pub fn dm_link_clear_user(stable_id: &str) {
+    // Hold the ring lock across both, so an answer cannot turn a ring into a
+    // link between the two clears.
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
     dm_call_links()
         .write()
         .expect("dm link lock")
         .retain(|(a, b)| a != stable_id && b != stable_id);
+    rings.retain(|(caller, callee)| caller != stable_id && callee != stable_id);
+}
+
+/// Directional (caller, callee) pairs of a DM call that is still ringing.
+/// A ring lets the callee answer or decline and the caller cancel; it is not
+/// signalling consent. Only the callee's answer turns it into a call link.
+fn dm_call_rings() -> &'static std::sync::RwLock<HashSet<(String, String)>> {
+    static RINGS: std::sync::OnceLock<std::sync::RwLock<HashSet<(String, String)>>> =
+        std::sync::OnceLock::new();
+    RINGS.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
+}
+
+pub fn dm_ring_remember(caller: &str, callee: &str) {
+    if caller == callee || caller.is_empty() || callee.is_empty() {
+        return;
+    }
+    dm_call_rings()
+        .write()
+        .expect("dm ring lock")
+        .insert((caller.to_string(), callee.to_string()));
+}
+
+/// Forget the ring; true when `caller` was ringing `callee`.
+pub fn dm_ring_forget(caller: &str, callee: &str) -> bool {
+    dm_call_rings()
+        .write()
+        .expect("dm ring lock")
+        .remove(&(caller.to_string(), callee.to_string()))
+}
+
+/// The callee's answer: consume the ring and link the pair in one step, so a
+/// cancel or decline racing it sees either the ring or the link, never
+/// neither. True only for the one answer that consumed the ring. Lock order
+/// is ring then link, as in `dm_link_clear_user`.
+pub fn dm_ring_accept(caller: &str, callee: &str) -> bool {
+    let mut rings = dm_call_rings().write().expect("dm ring lock");
+    if !rings.remove(&(caller.to_string(), callee.to_string())) {
+        return false;
+    }
+    dm_call_links()
+        .write()
+        .expect("dm link lock")
+        .insert(dm_link_key(caller, callee));
+    true
+}
+
+pub fn dm_ring_exists(caller: &str, callee: &str) -> bool {
+    dm_call_rings()
+        .read()
+        .expect("dm ring lock")
+        .contains(&(caller.to_string(), callee.to_string()))
+}
+
+/// Accounts this account is ringing or being rung by, so a disconnect can
+/// stop a ring the same way it ends a call.
+pub fn dm_ring_peers(stable_id: &str) -> Vec<String> {
+    dm_call_rings()
+        .read()
+        .expect("dm ring lock")
+        .iter()
+        .filter_map(|(caller, callee)| {
+            if caller == stable_id { Some(callee.clone()) }
+            else if callee == stable_id { Some(caller.clone()) }
+            else { None }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +599,7 @@ mod call_security_tests {
             is_deafened: false,
             transmit_mode: "primary".to_string(),
             is_listening_only: false,
+            timeout_listener: false,
             profile_picture: None,
         }
     }
@@ -696,6 +800,23 @@ mod call_security_tests {
     }
 
     #[test]
+    fn dm_ring_accept_turns_one_ring_into_one_link() {
+        // Distinct ids from the other tests — the registry is global.
+        assert!(!dm_ring_accept("user-20", "user-21"), "no ring, no link");
+        assert!(!dm_link_exists("user-20", "user-21"));
+        dm_ring_remember("user-20", "user-21");
+        assert!(!dm_ring_accept("user-21", "user-20"), "only the callee answers");
+        assert!(dm_ring_accept("user-20", "user-21"));
+        assert!(!dm_ring_exists("user-20", "user-21"));
+        assert!(dm_link_exists("user-21", "user-20"));
+        assert!(!dm_ring_accept("user-20", "user-21"), "a ring is accepted once");
+        // A cancel after the accept finds no ring but the link.
+        assert!(!dm_ring_forget("user-20", "user-21"));
+        dm_link_forget("user-20", "user-21");
+        assert!(!dm_link_exists("user-20", "user-21"));
+    }
+
+    #[test]
     fn media_rate_bucket_drops_floods_and_refills() {
         let socket = "rate-test-socket";
         // Well under burst: allowed.
@@ -846,6 +967,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "channel".to_string(),
             channel_ids: vec!["ch-1".to_string()],
+            notified_rooms: vec![],
         };
         assert!(recording_presence_upsert(socket, entry.clone()).is_none());
         // A scope switch returns the previous entry so its deactivation can
@@ -855,9 +977,33 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "direct".to_string(),
             channel_ids: vec![],
+            notified_rooms: vec![],
         };
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
         assert_eq!(recording_presence_remove(socket), Some(next));
         assert!(recording_presence_remove(socket).is_none());
+    }
+
+    #[test]
+    fn recording_presence_drop_channel_narrows_then_forgets() {
+        let socket = "rec-pres-drop-test-socket";
+        let entry = RecordingPresenceEntry {
+            stable_id: "user-43".to_string(),
+            username: "recorder".to_string(),
+            scope: "channel".to_string(),
+            channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
+            notified_rooms: vec![],
+        };
+        recording_presence_upsert(socket, entry.clone());
+        assert!(recording_presence_drop_channel(socket, "ch-c").is_none());
+        let dropped = recording_presence_drop_channel(socket, "ch-a").unwrap();
+        assert_eq!(dropped.channel_ids, vec!["ch-a".to_string()]);
+        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
+        assert_eq!(recording_presence_drop_channel(socket, "ch-b").unwrap().channel_ids, vec!["ch-b".to_string()]);
+        assert!(recording_presence_remove(socket).is_none());
+        // A group recording is not a voice roster slot's to withdraw.
+        recording_presence_upsert(socket, RecordingPresenceEntry { scope: "group".to_string(), ..entry });
+        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
+        assert!(recording_presence_remove(socket).is_some());
     }
 }

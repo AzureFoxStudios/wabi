@@ -35,9 +35,11 @@ async function command(program, args) {
     env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' } });
 }
 async function auditCopy(source, restored) {
+  // A plain stopped restore writes a new sign-in key; only data/jwt_secret may differ.
   const { stdout } = await command('python3', [audit, '--left-data', join(source, 'data'),
     '--left-uploads', join(source, 'uploads'), '--right-data', join(restored, 'data'),
-    '--right-uploads', join(restored, 'uploads'), '--max-bytes', String(64 * 1024 * 1024)]);
+    '--right-uploads', join(restored, 'uploads'), '--max-bytes', String(64 * 1024 * 1024),
+    '--rotated-signing-key']);
   const value = JSON.parse(stdout);
   assert.equal(value.result, 'PASS');
   return value;
@@ -100,11 +102,13 @@ try {
   stage = 'source-fixture';
   const source = await start('source');
   stage = 'source-owner-registration';
+  const ownerCredentials = { username: 'core_owner', password: 'Disposable-Core-Rehearsal-Only!' };
+  const deniedCredentials = { username: 'core_denied', password: 'Disposable-Denied-Rehearsal-Only!' };
   const owner = await api(source, '/api/auth/register', { method: 'POST', status: 'success',
-    body: { username: 'core_owner', password: 'Disposable-Core-Rehearsal-Only!' } });
+    body: ownerCredentials });
   stage = 'source-second-registration';
   const denied = await api(source, '/api/auth/register', { method: 'POST', status: 'success',
-    body: { username: 'core_denied', password: 'Disposable-Denied-Rehearsal-Only!' } });
+    body: deniedCredentials });
   stage = 'source-channel';
   const channel = await api(source, '/api/channels', { method: 'POST', token: owner.accessToken,
     status: 'success', body: { name: 'core-recovery', channel_type: 'text' } });
@@ -113,8 +117,8 @@ try {
   stage = 'source-retention';
   await api(source, `/api/channels/${channelId}/retention`, { method: 'PUT', token: owner.accessToken,
     body: { retention: 'forever' } });
-  const post = (instance, content) => api(instance, '/api/messages', { method: 'POST',
-    status: 'success', token: owner.accessToken, body: { channel_id: channelId, content, message_type: 'text' } });
+  const post = (instance, content, token = owner.accessToken) => api(instance, '/api/messages', { method: 'POST',
+    status: 'success', token, body: { channel_id: channelId, content, message_type: 'text' } });
   stage = 'source-message';
   const retained = await post(source, 'retained stopped-core fixture');
   const fileBytes = Buffer.from('stopped core attachment 文');
@@ -151,17 +155,33 @@ try {
   receipt.stoppedComparison = await auditCopy(source.directory, restoredRoot);
   stage = 'clean-replay-reads';
   let restored = await start('restored');
+  stage = 'old-sign-ins-refused';
+  // The restore wrote a new sign-in key: every sign-in made before it is refused.
+  await request(restored, '/api/user/me', { token: owner.accessToken, status: 401 });
+  await request(restored, '/api/user/me', { token: denied.accessToken, status: 401 });
+  receipt.oldSignInsRefusedAfterRestore = true;
+  stage = 'sign-in-again';
+  const login = credentials => api(restored, '/api/auth/login', { method: 'POST', status: 'success',
+    body: credentials });
+  const ownerAgain = await login(ownerCredentials);
+  assert.equal(String(ownerAgain.user.id), String(owner.user.id));
+  stage = 'restored-session-denial';
+  const deniedAgain = await login(deniedCredentials);
+  await api(restored, '/api/auth/logout', { method: 'POST', token: deniedAgain.accessToken });
+  await request(restored, '/api/user/me', { token: deniedAgain.accessToken, status: 401 });
+  stage = 'clean-replay-reads';
   async function verify(instance, additional = null) {
-    const me = await api(instance, '/api/user/me', { token: owner.accessToken });
+    const me = await api(instance, '/api/user/me', { token: ownerAgain.accessToken });
     assert.equal(String(me.userId), String(owner.user.id));
     assert.equal(me.isOwner, true);
-    const history = await api(instance, `/api/messages/${channelId}`, { token: owner.accessToken });
+    const history = await api(instance, `/api/messages/${channelId}`, { token: ownerAgain.accessToken });
     assert.ok(history.messages.some(message => message.id === retained.id));
     if (additional) assert.ok(history.messages.some(message => message.id === additional.id));
-    const policy = await api(instance, `/api/channels/${channelId}/retention`, { token: owner.accessToken });
+    const policy = await api(instance, `/api/channels/${channelId}/retention`, { token: ownerAgain.accessToken });
     assert.ok(policy.epochs?.some(epoch => epoch.label === 'forever'));
     await request(instance, '/api/user/me', { token: denied.accessToken, status: 401 });
-    const attachment = await request(instance, completed.fileUrl, { token: owner.accessToken });
+    await request(instance, '/api/user/me', { token: deniedAgain.accessToken, status: 401 });
+    const attachment = await request(instance, completed.fileUrl, { token: ownerAgain.accessToken });
     assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), fileBytes);
     assert.equal(await readFile(join(instance.directory, 'data/unknown/state'), 'utf8'), 'private synthetic state');
   }
@@ -173,7 +193,7 @@ try {
   receipt.revokedSessionStillDenied = true;
   receipt.uploadBytesPreserved = true;
   stage = 'post-restore-write-restart';
-  const later = await post(restored, 'write only on replacement; source remains stopped');
+  const later = await post(restored, 'write only on replacement; source remains stopped', ownerAgain.accessToken);
   await stop(restored);
   restored = await start('restored');
   await verify(restored, later);

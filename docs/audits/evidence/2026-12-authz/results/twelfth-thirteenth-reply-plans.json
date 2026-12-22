@@ -1,0 +1,662 @@
+{
+ "about": "Read-only planning round wf_cb4c4019-e6d (12 December 2026) for the owner's twelfth and thirteenth replies. It was to plan five items, each as a plan, a second reader's attack and a revised plan: V1 (a community timeout takes the person out of community voice calls), V2 (a LiveKit room follows Wabi's own list), the owner's request to follow what comparable services do (with the N7 check), N6 (a new sign-in key only as an explicit choice) and O2/O3 (the documented emergency commands). STATE WHEN THE WORK WAS PAUSED: only the first plan for V1 had finished. It has NOT been attacked by a second reader, NOT revised and NOT merged into round8-build-order.json; the other four items were not planned at all. The V1 plan replaces the earlier 'timed-out people stay and listen' plan, so the queued tasks f2-livekit-grants-follow-timeout-everywhere and f2-voice-roster-follows-timeout must not be built as queued. It leaves two choices for the owner (under 'choices'). To continue: resume the round with the planning script and this run id; the finished plan is reused.",
+ "wf_cb4c4019-e6d/plan:v1-timeout-takes-person-out-of-calls": {
+  "reading": "HOW I READ THE OWNER\n\nThe owner's words on V1 (twelfth reply): \"V1 I guess it depends. I read timeout as people are mad at the target and want them to be disciplined by isolation? there's enough tools to force them to not speak already so I guess it would in theory boot them from call? does that sound logical?\" Together with answer 19 (\"Timeout probably stops them being in call right?\") and answer 13 (\"Timeout is the logical next step being an all channel post block, then a ban.\") I read this as a fixed rule, not a setting: while a community timeout is active, the person is taken out of community voice rooms and breakouts and cannot join one. Reading text channels stays (a timeout is still less than a ban; answer 12 is about bans). The owner did not say anything about DM or group calls; the rank rule (docs/plans/2026-12-08-authorization-adjudication.md:136-150, rule 6) says server rank has no power there, so they are not touched. The orchestrator's reading at :756 of that file matches the owner's words; I found nothing in it that the owner did not say, except two details I flag below (telling the person the end time, and short automatic timeouts).\n\nThe owner also wrote \"please follow same protocol as other services that are the same\". I read Discord's developer docs: a timed-out member loses every permission except viewing channels and reading history, so they cannot connect to voice. That matches this plan. Whether Discord also disconnects someone already in a voice channel: from memory, not checked. Discord exempts owners and administrators; Wabi instead follows the owner's rank rule (the owner can time out an admin; nobody can time out the owner).\n\nA correction to the task text: the plan that produced the f2- tasks is in docs/audits/evidence/2026-12-authz/results/followup-plan.json (keys wf_5115a370-d4a/fu-plan|fu-attack|fu-revise:timeouts). The \"F2\" keys in ninth-reply-plans.json are a different subject (the bots-paused queue). None of the f2-, s1- or l1- tasks is built (none is in already_built in round8-build-order.json; core/crates/wabi-server/src/api/livekit_removal.rs does not exist; scripts/wabi-media-node.py:566-596 knows only activate_room, mint_token and update_participant_permissions).\n\nWHAT THE CODE DOES TODAY (tree at 8862f2b; the three files another agent is editing are set-up scripts and were not needed)\n\n(1) Placing, extending, lifting, expiry. A timeout is one line in blacklist.txt, kept in memory (core/crates/wabi-server/src/blacklist.rs:51, :225-235). It is placed by: a staff case action from a report (api/server_center.rs:1433-1553, write at :1500-1508); a word-filter rule on a socket message or edit (socketio/messages.rs:38-52; second caller socketio/group_members_messages.rs:170); a word-filter rule on a REST message (api/messages.rs:210-218); or a line written by hand and read at start (state.rs:507). Placing again on the same channel overwrites the line (blacklist.rs:225-235). Today only the case action \"lift\" removes one (server_center.rs:1507); the planned tasks f2-case-lift-clears-every-community-timeout and f2-staff-lift-timeout-without-report add more. Expiry is checked when the line is read (blacklist.rs:213-223) and a cleanup loop deletes old lines every 300 seconds (:329-369); no event is sent. Today placing a timeout does nothing to Wabi's voice list. A later join in that exact channel is admitted as a forced listener (socketio/voice_channels.rs:28-35, :85). The built-in relay drops that person's packets in that exact channel (socketio/media_reactions_signaling.rs:169). LiveKit gets a grants update for that one channel that removes speaking but keeps hearing (api/media_permissions.rs:59-62; called at server_center.rs:1529-1533, socketio/messages.rs:44, api/messages.rs:216), and the lift gives speaking back.\n\n(2) Kinds of call. Community calls exist only in Voice-kind channels (voice_channels.rs:19); breakouts are Voice-kind channels too (socketio/breakout_ops.rs:328-475). Listen-only is a policy of a voice room, same join path. A media room record can be made for any channel (api/media.rs:144-162) but a LiveKit token is only given for a Voice-kind channel with a voice admission (api/media.rs:561-590), so nobody can be \"in a call\" in a text channel's media room. Presentations are slide decks, not calls; starting, steering and asking already need the write check (api/workspace_present.rs:351, :462, :636) and watching is reading (:238). Screen share rides on the voice list (media_reactions_signaling.rs:447-496, :545-591). DM calls and group calls use their own paths (socketio/direct_calls.rs:108, :390) and never get LiveKit tokens.\n\n(3) Ways in. Every way into a community call needs a slot on Wabi's voice list. Slots are created at exactly four lines: voice_channels.rs:92 (join), :235 (listen-in), breakout_ops.rs:214 (moves) and :553 (return from a closed breakout). The relay join and every relay packet need that slot (socketio/call_security.rs:471-523), screen-share signalling needs it (media_reactions_signaling.rs:447-496), and the LiveKit token route needs the matching admission (api/media.rs:583-590). The desktop app gets its LiveKit token from the same route (src-tauri/src/voice.rs:258-282). I found no voice code in the terminal client (grep of core/crates/wabi-tui/src). Bots are refused by the media routes (api/media.rs:109-124, :548); whether a bot account can open a live socket is not checked, but the new refusal goes by account so it would hold a bot too. So the refusal belongs at the four slot-creating paths, with back-up checks at the relay and the token route, and a test that fails if a fifth slot-creating line appears.\n\n(4) What people are told. Today a kicked person gets the event voice-self-kicked with only the channel and their own id (voice_channels.rs:675-685) and the app shows a fixed English sentence (frontend/src/lib/calling_impl_core.ts:1959-1964). A stored timeout reason can be the reporter's own words (server_center.rs:1470), so the reason must never be sent. The plan sends only \"timed_out\" and the end time to the person, and to the others only the ordinary \"left voice\" events with no reason. Telling the person the end time is new: the earlier plan left it out because the owner had not asked. I planned it because it is the person's own restriction and tells them nothing about anyone else; it is one field and easy to remove.\n\n(5) End of a timeout. The join check reads the line at that moment, so after expiry or a lift the person can join again with no staff step. No code puts anyone back, and the plan adds none. On a lift the plan also stops the LiveKit \"give speaking back\" update, because the person is no longer in the room on Wabi's side.\n\n(6) Very short automatic timeouts. A word-filter rule can time out from one minute (socketio/messages.rs:38-40). Under this plan, typing a filtered word in a text channel while sitting in a voice room drops the person from the call, even for one minute. The owner's words cover timeouts in general, and Discord's automatic moderation uses the same timeout for keyword rules, so the plan uses one rule. It may still surprise, so it is the first question in \"choices\".\n\n(7) Rank and the owner. Who may place a timeout does not change: not yourself, never the owner, only someone you strictly outrank (server_center.rs:1448-1459); an admin only by the owner, or by another admin once q15-peer-admin-channel-timeout-and-ban is built and the admins switch is on. Word filters skip the owner (socketio/messages.rs:218, api/messages.rs:199). Removal from calls runs only after a timeout was successfully placed. One gap: a timeout line that names the account that is the owner now (possible only after ownership is handed over, or by a hand-edited file) would hold the owner. Exempting the owner would loosen an existing check, so I did not plan it; it is the second question.\n\nWHAT I DECIDED\n\n- Server side: one helper says whether a person has an active community timeout and until when. All four slot-creating paths, the relay join and packets, and the LiveKit token route refuse on it. Placing a timeout evicts the person from every community voice room (the same steps as a kick, never the ban eviction, so text channels stay open).\n- LiveKit: reuse the l1 room-scoped removal in \"kick\" mode over every community LiveKit room. Kick mode fits because its watch on a device ends only when Wabi admits that device again, and Wabi refuses that while a timeout holds; so no job is needed on lift or expiry. \"Ban\" mode and the account-wide s1 job were rejected because their one-hour watch would keep removing someone after a one-minute timeout ended. No new Media Node operation, mode or payload key. Everything is queued in the background; nothing waits for LiveKit. For an older Media Node that refuses the removal job, the grants update (which every node understands today) now takes away hearing as well as speaking.\n- Four existing tests pin \"admitted as a listener\" (core/crates/wabi-server/tests/realtime_security_contract.rs:4047, :4105, :4161, :4204) and three pin \"hearing stays, lift gives speaking back\" (tests/helper_resource_security_contract.rs:482-743, :1673, :1729). They are rewritten to the stricter rule, not weakened; each is named in its task.\n- Order: f2-timeout-reaches-every-community-channel (8e, early) no longer touches voice. v1-timed-out-person-cannot-enter-voice goes right after q21-listen-only-speakers-server, then f2-voice-roster-follows-timeout, then v1-livekit-token-refused-while-timed-out. f2-livekit-grants-follow-timeout-everywhere moves to the very end of 8e, after the l1- tasks it builds on. v1-node-kick-covers-every-named-room is last in 8d. The wording, the notice and the docs are in 8f.\n\nNOT CHECKED: whether the app's forced-leave also closes its LiveKit connection; whether the app sends \"listen-in\" requests on its own; whether a bot account can open a live socket; whether guests can carry a timeout; the full ownership-transfer handler; anything about a real LiveKit server; docs/architecture/ROLES.md timeout text.",
+  "tasks": [
+   {
+    "id": "v1-node-kick-covers-every-named-room",
+    "title": "A kick-mode room removal job that names several LiveKit rooms removes that account from each named room, leaves other rooms alone, and stops watching a device in a room only when Wabi admits that device to that room again.",
+    "kind": "test",
+    "question": "twelfth reply, V1",
+    "group": "livekit",
+    "today": "scripts/wabi-media-node.py handles only activate_room, mint_token and update_participant_permissions (:566-596). The planned task l1-node-removes-from-one-room (last in round 8d, not built) adds the operation remove_room_participants with modes kick, ban and release and a list of 1 to 64 rooms. Its record's tests cover kick with one room only. The timeout plan sends one kick job that names every community LiveKit room, so the several-rooms case must be pinned.",
+    "change": "Round 8d, last, right after l1-node-removes-from-one-room.\n1. In scripts/tests/test_wabi_media_node.py add tests that use the same fake LiveKit client that the l1 task's tests use.\n2. Cases:\n(a) One kick job names rooms A and B, an account prefix for one account and a cutoff time T. The account's participants are removed from A and from B. Room C and other accounts are untouched.\n(b) A later mint_token job for room A whose admittedAtMs is after T ends the watch for that device in A only. If the same device shows up in B, the next watch pass still removes it.\n(c) A mint_token job for A whose admittedAtMs is at or before T does not end the watch. (This is a token job that was queued before the timeout was placed.)\n(d) A job naming 64 rooms is accepted. A job naming 65 rooms is refused, as the l1 record says.\n(e) The log lines hold counts only: no identity, no room name.\n3. If a case fails, repair only the node's kick handling so each named room is handled on its own. Add no payload key, no mode and no new operation.",
+    "files": [
+     "scripts/tests/test_wabi_media_node.py",
+     "scripts/wabi-media-node.py"
+    ],
+    "failing_test": "scripts/tests/test_wabi_media_node.py, the five cases above. Said plainly: if l1-node-removes-from-one-room was built exactly to its record, these cases may pass at once; then this task is a pin and the node file is not touched. If the node handled only the first room, or cleared the watch for every room on one re-admission, case (a) or (b) fails first. The test cannot prove anything about a real LiveKit server: it uses a fake client. Join-time units, how LiveKit treats a second connection with the same identity, and the real remove call have never been tried.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "If the l1 task was built differently from its record (other key names), the builder adapts the test to the built names and reports it; no new key may be added, because the node refuses unknown keys.",
+     "The watch lives in the node's memory for one hour and is lost when the node restarts. That is an l1 limit this task does not change."
+    ],
+    "owner_hands": "Nothing now. On a real LiveKit deployment later: time out a test member who is in a LiveKit room and watch that they drop out of it.",
+    "depends_on": [
+     "l1-node-removes-from-one-room"
+    ],
+    "conflicts_with": [
+     "l1-node-removes-from-one-room"
+    ]
+   },
+   {
+    "id": "f2-timeout-reaches-every-community-channel",
+    "title": "A member or bot account with any active community-channel timeout cannot post, react, edit, upload, draw, write wiki or forum content or start project runs in any community channel, but can still read; a DM or group checks only a timeout placed in that same chat; voice is closed to them by the v1- tasks that follow.",
+    "kind": "refusal",
+    "question": "fifth reply, 2; twelfth reply, V1",
+    "group": "safety",
+    "today": "Every place that enforces a timeout asks BlacklistManager::is_channel_timed_out(channel, user), which looks up only the exact key for that one channel (core/crates/wabi-server/src/blacklist.rs:213-223). The timeouts sit in one HashMap keyed by 'type:value' (blacklist.rs:51). Call sites today (grep run on 8862f2b):\n- channel_access.rs:285 (require_participation);\n- socketio/messages.rs:160;\n- socketio/media_reactions_signaling.rs:334 (reactions);\n- api/bots.rs:617 (the bot's own account);\n- api/project_runs.rs:285;\n- api/messages.rs:170;\n- voice and LiveKit sites: socketio/voice_channels.rs:8 (used at :28 and :191) and :466, socketio/breakout_ops.rs:112, the relay packet check at socketio/media_reactions_signaling.rs:169, api/media.rs:625 and :714, api/media_permissions.rs:61.\nA member timed out in channel A posts freely in channel B.",
+    "change": "Round 8e, same place as before (third in the round).\n1. blacklist.rs:\n- Hold, under the same RwLock as the map, an in-memory index from user id to the channel ids of their channel_timeout entries.\n- Rebuild it wherever the map changes: load, restrict_channel, remove_channel_restriction, the expiry cleanup at :329-347, and any other mutator.\n- The file format is unchanged.\n- Add `pub async fn active_channel_timeouts_for_user(&self, user_id: i64) -> Vec<(String, BlacklistEntry)>`. It reads only the index and the matching keys and returns the entries that have not expired.\n- Keep is_channel_timed_out as an exact-key probe.\n2. channel_access.rs: add `pub async fn active_timeout(state: &AppState, channel_id: &str, user_id: i64) -> Result<Option<BlacklistEntry>>`.\n- If the blacklist is unavailable, return AppError::Internal('Channel restriction enforcement unavailable').\n- Get the list from step 1. If it is empty, return Ok(None) with no database read.\n- Decide whether the target channel is a conversation (is_conversation, :38). If it is, return only the exact-key entry.\n- If it is not, every entry counts except entries whose own channel is a DM or group. When several count, return the one that ends last.\n- Channel kind comes from a small in-memory cache (channel id -> is_conversation), filled from state.wdb.get_channel the first time an id is seen. Only Some results are cached.\n- A deleted channel's entry counts (strict side). A missing target channel is treated as community. A read error returns AppError::Internal (fail-closed).\n3. Replace only the non-voice call sites with this helper: channel_access.rs:285, socketio/messages.rs:160, socketio/media_reactions_signaling.rs:334, api/bots.rs:617, api/project_runs.rs:285, api/messages.rs:170. Each keeps its fail-closed shape, error code and refusal text ('You are timed out in this channel', 'Bot is timed out in this channel', 'You are timed out in this project', socket code 'timed_out', the reaction-error text).\n4. Do NOT touch the voice and LiveKit sites in this task (voice_channels.rs:8 and :466, breakout_ops.rs:112, media_reactions_signaling.rs:169, api/media.rs:625 and :714, api/media_permissions.rs:61). They stay exact-key until v1-timed-out-person-cannot-enter-voice and v1-livekit-token-refused-while-timed-out change them. In between, voice behaves exactly as today, which is no weaker than today. The old step that moved a blacklist read out of the voice lock is dropped, because that code is no longer changed here.\n5. Before building, check whether a timed-out member can start assistant or bot work through a route other than project_runs.rs:285. If such a route posts on the member's behalf without require_participation or this helper, add it to this task's call sites and to the test, and report what was found.\n6. Order inside the participation gates of channel_access.rs is fixed: timeout, then mute (q13), then the rules check. The Announcement check is not inside require_participation (q14 uses require_contribution). Change only the timeout line.\n7. Do not touch: require_access, read paths, the case route, the safety-rule placement arms, any owner or rank check.",
+    "files": [
+     "core/crates/wabi-server/src/blacklist.rs",
+     "core/crates/wabi-server/src/channel_access.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs",
+     "core/crates/wabi-server/src/api/bots.rs",
+     "core/crates/wabi-server/src/api/project_runs.rs",
+     "core/crates/wabi-server/src/api/messages.rs",
+     "core/crates/wabi-server/tests/timeout_everywhere_contract.rs"
+    ],
+    "failing_test": "New core/crates/wabi-server/tests/timeout_everywhere_contract.rs. Set-up is copied from server_center_rank_contract.rs and realtime_security_contract.rs (SocketClient; time_out_in_channel at realtime_security_contract.rs:4021).\nFixture: an owner; member M; a bot account Bt; text channels A, B and C; an Announcement channel N where M may post; a DM between M and the owner. M is timed out in A for one hour through restrict_channel.\nIt asserts:\n(1) M's REST post to B gets 403 'You are timed out in this channel'.\n(2) M's socket send-message to B is rejected with code 'timed_out'.\n(3) M's reaction in B gets a reaction-error.\n(4) M's GET of B's messages returns 200 (reading stays).\n(5) M's post in N is refused.\n(6) M's post in the DM succeeds.\n(7) A timeout placed only on the DM channel id does not stop M posting in B.\n(8) After the A line is removed with remove_channel_restriction, M posts in B at once.\n(9) Bt, timed out in A, gets 'Bot is timed out in this channel' when sending to B.\n(10) The kind cache's miss counter stays at zero while a member with no timeouts posts 50 messages.\n(11) A timeout line on a channel id that does not exist still blocks M in C.\n(12) With two community timeouts on M, active_timeout returns the one that ends last.\nFails before the change because (1), (2), (3), (5), (9) and (11) pass the exact-key check. This test says nothing about voice; voice is proven in the v1 tasks.\nThe builder then runs the full server suite. If an existing test fails only because its timeout now reaches another text channel, move that test's timeout to the channel it means. Never weaken an assertion. The four voice tests at realtime_security_contract.rs:4047, :4105, :4161 and :4204 must still pass unchanged after this task.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "Existing tests that time a member out in one channel and then expect writes in another will fail. Their fixture may be moved, but no assertion may be weakened.",
+     "A timeout on a deleted channel blocks everywhere until it expires. An unreadable channel record refuses writes everywhere until repaired (fail-closed).",
+     "The index must be rebuilt on every mutation. Missing one would let a timeout be skipped. The test covers restrict, remove and expiry.",
+     "Abuse: the reach grows from one channel to all community channels, which is the owner's intent. Rank checks are unchanged. Word-filter reach is bounded by f2-safety-timeout-capped-at-seven-days and q16.",
+     "A timeout line that names the account that is the owner now would hold the owner in every community channel. No placement path can create one today (server_center.rs:1451-1453; socketio/messages.rs:218); see the second question for the owner."
+    ],
+    "owner_hands": "On a real server: time out a test member from a report in one text channel. On their device, confirm that posting and reacting fail in other channels and that they can still read. Voice is checked after the v1 tasks.",
+    "depends_on": [
+     "q13-mute-stops-every-write",
+     "q13-whiteboard-restricted-code",
+     "q16-safety-rules-for-admins-setting",
+     "f2-safety-timeout-capped-at-seven-days"
+    ],
+    "conflicts_with": [
+     "v1-timed-out-person-cannot-enter-voice"
+    ]
+   },
+   {
+    "id": "v1-timed-out-person-cannot-enter-voice",
+    "title": "While a community timeout is active on a person, every way into a community voice room or breakout refuses them, with the reason 'timed out' and the end time, and the built-in relay carries nothing from them; DM and group calls are not touched.",
+    "kind": "refusal",
+    "question": "twelfth reply, V1",
+    "group": "safety",
+    "today": "A timed-out person is let into voice as a forced listener, and only the exact channel of the timeout counts:\n- socketio/voice_channels.rs:6-9 reads the exact-key timeout; the join at :28-35 sets forced_listen_only = timed_out || policy_listen_only and admits them (:85 sets timeout_listener);\n- the listen-in request (voice-channel-subscribe, :172-316) checks the timeout only for the reply (:191) and adds a slot (:235, :263);\n- a self-move lands as a listener (socketio/breakout_ops.rs:105-124, read at :112);\n- staff moves, breakout auto-assign and the return from a closed breakout do not look at timeouts (breakout_ops.rs:63-90, :328-475, :541-553, :601-);\n- the relay join needs only a slot (socketio/media_reactions_signaling.rs:5-93); the per-packet check at :169 drops packets only for a timeout in that exact channel.\nFour existing tests pin the listener behaviour: realtime_security_contract.rs:4047, :4105, :4161, :4204. The planned q21 test has a case (g) that expects a timed-out admin to be admitted with listeningOnly true.",
+    "change": "Round 8e, right after q21-listen-only-speakers-server (so q21's edits to the same lines land first) and before f2-voice-roster-follows-timeout.\n1. channel_access.rs: add `pub async fn community_timeout_until(state: &AppState, user_id: i64) -> Result<Option<u64>>`. It takes the list from active_channel_timeouts_for_user (built by f2-timeout-reaches-every-community-channel), drops entries whose own channel is a DM or group (same kind cache), and returns the latest end time in Unix seconds. An empty list returns Ok(None) with no database read. An unavailable blacklist or a failed kind read returns Err; every caller then refuses (strict side). No owner exemption is added.\n2. voice_channels.rs join (:28-35): if the helper says Some(until), emit the existing event voice-channel-error with {channelId, requestId, error: 'You are timed out in this community and cannot join voice rooms until the timeout ends. You can still read.', code: 'timed_out', until: <RFC 3339 time>} and return before any roster or admission write. On Err keep today's handling of an unreadable blacklist at that spot. forced_listen_only becomes the room's listen-only policy alone. timeout_listener is set false wherever it is set; the field itself stays.\n3. voice_channels.rs listen-in (:191): the same refusal. A timed-out person may not listen in either.\n4. breakout_ops.rs self_move_entry (:105-124): a timed-out self-mover is refused with the same text and code, on the error event that function already uses.\n5. breakout_ops.rs voice_relocation_allowed (:63-90): answers no for a target with a community timeout. So a staff move (:601-682, :686-) and breakout auto-assign (:328-475) never place a timed-out person; staff see today's general refusal text, which does not mention the timeout. On a breakout close (:541-553) a timed-out occupant is not returned to the parent room and gets the existing voice-self-kicked event, with reason 'timed_out' and until added. Compute the timeout answer before taking the voice write lock.\n6. media_reactions_signaling.rs: on_join_wabidb_call (:5-93) refuses a person with a community timeout for a channel session of a Voice-kind channel, with the existing wabidb-call-denied event and the same text. The per-packet check (:169) uses active_timeout, so a community timeout anywhere drops the packet in a community voice room. For a group-chat session the check stays as it is today (only a timeout placed in that same group counts). Sessions of DM calls are not touched.\n7. Leave on_set_voice_transmit_mode (:461-479) as it is.\n8. Do not touch: require_access, text room membership, who can see a voice room's member list (a timed-out person still sees it; reading stays), socketio/direct_calls.rs, any rank check.\n9. The refusal payload carries only code and until. Never the stored reason (it can be the reporter's words, server_center.rs:1470), never the channel where the timeout was placed, never a staff name.",
+    "files": [
+     "core/crates/wabi-server/src/channel_access.rs",
+     "core/crates/wabi-server/src/socketio/voice_channels.rs",
+     "core/crates/wabi-server/src/socketio/breakout_ops.rs",
+     "core/crates/wabi-server/src/socketio/media_reactions_signaling.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/realtime_security_contract.rs, using its socket harness. Written first; they fail today because a timed-out member is admitted as a listener.\nFour existing tests are rewritten to the stricter rule (not weakened):\n- :4047 becomes timed_out_member_is_refused_at_every_voice_door: voice-channel-join and voice-channel-subscribe both answer voice-channel-error with code 'timed_out' and an until that parses and lies in the future; no voice-channel-admitted arrives; the speaker's roster has no entry for the member; join-wabidb-call answers wabidb-call-denied; the speaker's packet never reaches the member. The error payload has no key other than channelId, requestId, error, code, until.\n- :4105 keeps its first half (a line written straight into the blacklist, with no removal step, still makes the relay drop that person's packets). Its second half now asserts that the member's join to another community voice room is refused and that a self-move is refused, with no new roster entry.\n- :4161 becomes a_member_refused_while_timed_out_joins_as_a_speaker_once_it_is_lifted: refused; the line is removed; the member's own new join is admitted with listeningOnly false and their packets flow; no event arrived in between that put them back.\n- :4204: the timed-out member's join is refused, so the moderator's move answers the existing 'no voice presence' error. The second half is unchanged.\n- q21's case (g) (a timed-out admin on a fresh device) now expects the refusal instead of listeningOnly true.\nNew cases:\n- Expiry: a line that ends 2 seconds ahead refuses the join; 3 seconds later the same join is admitted; nobody did anything in between.\n- A timeout line whose channel is a group chat does not refuse the member's join to a community voice room.\n- A community timeout does not refuse or disturb a group call or a DM call of that member (packets still pass).\n- A member already in room V gets a line written straight into the blacklist; breakout auto-assign then does not move them into a breakout.\n- A member with no timeouts sends 50 relay packets and the kind cache's miss counter stays at zero.\n- Source pin: reading the text of core/crates/wabi-server/src/socketio/*.rs, the voice list gains a slot at exactly four places (voice_channels.rs join and listen-in, breakout_ops.rs move and breakout close). A fifth fails with a message that names this rule.\nWhat it cannot prove: a renamed variable could escape the source pin; nothing here touches LiveKit (next tasks); no real device is involved.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "After this task and before f2-voice-roster-follows-timeout, a person already in a call when the timeout lands stays on the list and still hears (as today). The two tasks are built one after the other in the same round.",
+     "If the blacklist cannot be read, voice joins are refused for everyone until it is repaired (strict side, same as writes).",
+     "If the app sends listen-in requests on its own (not checked), a timed-out person's app gets repeated refusals; the notice task must not repeat itself.",
+     "Abuse: staff can now cut someone from voice by a timeout. That is the owner's intent; who may place a timeout does not change.",
+     "A timeout line naming the current owner would keep the owner out of voice until it ends (see the second question for the owner)."
+    ],
+    "owner_hands": "On a real server with two devices: time out a test member, then on their device try to join a voice room, a breakout and a listen-only room. Each must refuse. Start a DM call with them and confirm it works.",
+    "depends_on": [
+     "f2-timeout-reaches-every-community-channel",
+     "q21-listen-only-speakers-server"
+    ],
+    "conflicts_with": [
+     "q21-listen-only-speakers-server",
+     "f2-voice-roster-follows-timeout",
+     "f7-guest-voice-rosters-joined-rooms-only"
+    ]
+   },
+   {
+    "id": "f2-voice-roster-follows-timeout",
+    "title": "When a community timeout is placed, the person is taken out of every community voice room and breakout at once on all their devices and told it is a timeout and when it ends, while their text channels stay open and DM and group calls are not touched.",
+    "kind": "behaviour",
+    "question": "twelfth reply, V1",
+    "group": "safety",
+    "today": "Placing a timeout does nothing to Wabi's voice list. The three placement spots are api/server_center.rs:1500-1508 (case action), socketio/messages.rs:38-52 (word filter on a socket message or edit) and api/messages.rs:210-218 (word filter on a REST message). A person already in a call stays on the list and keeps hearing; only their relay packets in that exact channel are dropped (socketio/media_reactions_signaling.rs:169). The ban eviction (socketio/shared.rs:49-131) is too broad for a timeout: it leaves the text room and emits channel-access-revoked, which makes the app drop the channel (frontend/src/lib/socketConnectionCore.ts:845-863). The kick (socketio/voice_channels.rs:597-713) does the right steps, for one room.",
+    "change": "Round 8e, right after v1-timed-out-person-cannot-enter-voice (the place this task already had, before f7-guest-voice-rosters-joined-rooms-only).\n1. In socketio/shared.rs, next to evict_voice_roster_slots (:163-182), add `pub async fn evict_timed_out_from_voice(io, state, user_id, until) -> Vec<String>`.\n- Under a read lock, list the channel ids where this account has a slot on the voice list (any of their devices).\n- For each channel, one at a time: take that channel's publication gate (channel_access.rs:31-36; never hold two); skip it if the kind cache says it is a DM or group (a guard; slots exist only for Voice-kind channels, voice_channels.rs:19); remove the account's slots with evict_voice_roster_slots.\n- For each removed slot do what the kick does at voice_channels.rs:643-685: advance the voice intent, make that socket leave only the relay room 'wabidb-call-channel:<id>', remove that socket's voice admission and self-state, and emit voice-self-kicked straight to that socket with {channelId, userId, reason: 'timed_out', until: <RFC 3339>}.\n- Tell the others with announce_voice_roster_evictions (:187-209) and a fresh voice-channel-state. These carry no reason.\n- Emit screen-share-stopped {senderId, userId, channelId} to the remaining participants, the same payload q20-mute-ends-running-peer-share uses, so a running browser-to-browser share from that person is closed by the viewers' apps.\n- Never leave the text room, never emit channel-access-revoked, never touch group-call or DM-call state.\n- Return the channel ids. Log failures; return no error.\n2. Call it after restrict_channel succeeded, and after the existing LiveKit refresh call, at the three placement spots:\n- apply_report_action's timeout arm (server_center.rs:1500-1533), inside its success check and after whatever q15 built;\n- the socket word-filter Timeout arm (socketio/messages.rs:38-52), only when the channel is not a DM or group (that arm can run in a private chat when private-content checks are on, server_center.rs:1749-1761);\n- the REST word-filter Timeout arm (api/messages.rs:210-218), same condition.\nThe until value is community_timeout_until after the write, or the placed end time if that read fails.\n3. Confirm that no publication gate is held at those three spots (the ban eviction beside each takes the same gate itself), because the gate must not be taken twice.\n4. Placing again (a longer or shorter timeout) runs the same step; it finds nobody if the person is already out.\n5. Nothing runs on a lift or on expiry. Nobody is put back.\n6. The HTTP answer, the refusal text the sender sees ('Timed out for N minute(s): ...') and every rank check stay as they are.\n7. The old plan's reapply_timeout_listener is NOT built.",
+    "files": [
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/api/messages.rs",
+     "core/crates/wabi-server/tests/realtime_security_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/realtime_security_contract.rs (it already drives a case action at :3381 and has the socket harness). New test a_timeout_placed_from_a_text_channel_takes_the_person_out_of_every_voice_room:\n(a) Member M is in voice room V on device 1 and in voice room W on device 2; the owner O is in V. Staff place a case timeout on M from a report in text channel T. Then: both M devices receive voice-self-kicked with reason 'timed_out' and an until in the future, and the payload has no key other than channelId, userId, reason, until; O receives voice-channel-user-left for M and a voice-channel-state without M, with no reason in them; M's relay packet after that never reaches O and O's packet never reaches M; M's join-wabidb-call is denied; M still receives a new text message posted in T and no channel-access-revoked arrived; the case action still answered 200.\n(b) A word-filter rule with a one-minute timeout: M, sitting in V, posts the word in T. M's message is refused with today's text and M gets voice-self-kicked in V.\n(c) A word-filter timeout inside a group chat (private-content checks on): M is not removed from V.\n(d) A DM call and a group call of M keep working after a community timeout.\n(e) The line is removed: no event puts M back; M's own new join is admitted with listeningOnly false.\n(f) Source pin: the files that call restrict_channel( are exactly the known placement files; a new one fails with a message telling the builder to add the removal step there.\nFails before the change because a timeout placed in T does nothing to V's voice list.\nWhat it cannot prove: that viewers' apps really close a running share (a modified app could ignore the event); LiveKit (next tasks); a real device.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "A one-minute automatic timeout drops someone from a call (first question for the owner).",
+     "A line written by hand into blacklist.txt removes nobody when the server starts (nobody is in a call then); from then on joins are refused.",
+     "A direct browser-to-browser link that already exists is closed by the apps, not by the server. A modified app could keep it until the other side leaves. Not checked: whether the other member's app closes its link when it sees the person leave.",
+     "Others in the room see only that the person left. They are not told why. Staff who placed it know.",
+     "Abuse: only someone already allowed to time the person out can trigger the removal."
+    ],
+    "owner_hands": "On a real server with two devices: put a test member in a voice room, time them out from a report in a text channel, and watch them drop out with a notice. Check they can still read the text channels. Check a DM call with them is not ended.",
+    "depends_on": [
+     "v1-timed-out-person-cannot-enter-voice",
+     "f2-timeout-reaches-every-community-channel",
+     "q15-peer-admin-channel-timeout-and-ban",
+     "q20-mute-ends-running-peer-share"
+    ],
+    "conflicts_with": [
+     "l1-channel-ban-queues-room-and-breakout-removal",
+     "f7-guest-voice-rosters-joined-rooms-only",
+     "v1-livekit-token-refused-while-timed-out",
+     "f2-livekit-grants-follow-timeout-everywhere"
+    ]
+   },
+   {
+    "id": "v1-livekit-token-refused-while-timed-out",
+    "title": "While a community timeout holds, the LiveKit token route gives that person no token, a grants update takes away hearing as well as speaking in community rooms, and lifting a timeout never hands LiveKit grants back to someone Wabi has taken out of the room.",
+    "kind": "refusal",
+    "question": "twelfth reply, V1",
+    "group": "livekit",
+    "today": "LiveKit is experimental and off unless the server is built with the feature experimental-livekit-broker (api/media.rs:545). The token route reads the exact-key timeout and still gives a token, without the speak grant (api/media.rs:620-626), and checks again after the Media Node answers (:708-717). A grants update computes canPublish false but canSubscribe true for a timed-out person (api/media_permissions.rs:59-62 and the grant lines after it), so they keep hearing. On a lift the same update gives speaking back (server_center.rs:1529-1533).",
+    "change": "Round 8e, right after f2-voice-roster-follows-timeout.\n1. api/media.rs:620-626: ask community_timeout_until. If a timeout holds, answer 403 with 'You are timed out in this community and cannot join voice rooms until the timeout ends.' before the mint job is queued (:639-655). A failed read refuses, as today.\n2. api/media.rs:708-717: after the Media Node answers, check again; if a timeout holds now, the token is not returned (403).\n3. api/media_permissions.rs:59-62: timed_out comes from active_timeout(state, channel_id, user_id), so a community timeout anywhere counts for a community room. Grants while timed out: canPublish false, canSubscribe false, canPublishData false. The mute and deafen parts are unchanged.\n4. In evict_timed_out_from_voice (built by f2-voice-roster-follows-timeout), inside each channel's gate and before the admissions are removed, call refresh_participant_permissions(state, channel, user) and log a failure. This way each admitted device gets the deny-all update (the function builds the device names from the live admissions, media_permissions.rs). This is the fallback for a Media Node that does not know the removal job yet.\n5. Lifts queue no grants update: in apply_report_action the lift arm no longer calls the refresh, and the lift paths built by f2-case-lift-clears-every-community-timeout and f2-staff-lift-timeout-without-report must not call it either. Reason: the person is no longer in the room on Wabi's side; giving grants back would let a connection Wabi does not list speak again.\n6. The refresh only queues jobs. Nothing here waits for the Media Node, and a failure is logged and never fails the timeout.",
+    "files": [
+     "core/crates/wabi-server/src/api/media.rs",
+     "core/crates/wabi-server/src/api/media_permissions.rs",
+     "core/crates/wabi-server/src/socketio/shared.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/tests/helper_resource_security_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/helper_resource_security_contract.rs. Three existing tests are rewritten to the stricter rule (not weakened):\n- delayed_media_credentials_recheck_revocation_and_moderation (:482-743, only built with the feature experimental-livekit-broker): the case 'timeout_before_mint' now expects 403 and no mint_token job, where it expected 200 with canPublish false and canSubscribe true. Add a case: a timeout placed while the mint job waits gives 403 when the answer arrives.\n- livekit_refresh_keeps_a_timed_out_participant_unable_to_publish (:1673): now asserts canPublish, canSubscribe and canPublishData are all false while timed out; also false when the timeout sits on another community text channel; unchanged when the only timeout sits inside a group chat.\n- a_case_action_timeout_revokes_publishing_from_a_member_in_the_livekit_room (:1729): the timeout half asserts all three grants false; the lift half asserts that the lift queues no update_participant_permissions job (it used to assert that speaking came back).\nFails before the change because today the token is given, hearing stays, and the lift queues a re-grant.\nWhat it cannot prove: the first test runs only when the suite is built with that feature (whether the usual test run includes it: not checked; the builder runs it with the feature on). Nothing here talks to a real LiveKit server.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "With an older Media Node (no removal job) a timed-out person may stay connected in LiveKit, deaf and silent, until their app leaves; after the timeout ends they must leave and join again. Nobody is put back, as the owner's reading says.",
+     "The lift no longer gives speaking back. That is right only because the person was taken out on placement; the tests of the previous task prove that.",
+     "LiveKit stays experimental. No wording may claim this was tried on a real LiveKit server."
+    ],
+    "owner_hands": "Only on a real LiveKit deployment: time out a member who is in a LiveKit room; they must stop hearing and speaking at once, and a new join must be refused until it ends.",
+    "depends_on": [
+     "v1-timed-out-person-cannot-enter-voice",
+     "f2-voice-roster-follows-timeout"
+    ],
+    "conflicts_with": [
+     "s1-livekit-identity-names-sign-in",
+     "s1-recent-livekit-tokens-removed-too",
+     "l1-token-job-carries-admission-time",
+     "f2-livekit-grants-follow-timeout-everywhere"
+    ]
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "title": "When a community timeout is placed, Wabi also asks the Media Node, in the background, to remove that person from every community LiveKit room, and placing, lifting or the running out of a timeout never waits for LiveKit or fails because of it (experimental; never tried on a real LiveKit server).",
+    "kind": "behaviour",
+    "question": "twelfth reply, V1",
+    "group": "livekit",
+    "today": "A timeout only changes LiveKit grants, and only for the one channel it was placed in (server_center.rs:1529-1533, socketio/messages.rs:44, api/messages.rs:216). Nothing removes the person from a LiveKit room. The removal tools are planned, not built: l1-kick-queues-one-room-livekit-removal adds spawn_room_removal for one room in api/livekit_removal.rs (the file does not exist yet), and l1-node-removes-from-one-room adds the Media Node operation remove_room_participants with modes kick, ban and release.",
+    "change": "Round 8e, LAST in the round, after l1-lift-channel-ban-releases-livekit-watch (moved from its old early place, because it builds on the l1- tasks and edits the same file).\n1. In api/livekit_removal.rs add `pub fn spawn_timeout_removal(state: Arc<AppState>, user_id: i64, cutoff_at_ms: i64)`. It is a plain function that starts a background task; nothing waits for it and it returns no error. Inside the task:\n- take the media rooms from media_registry.list_rooms() (media/mod.rs:278);\n- keep a room only if it is Assigned or Active on a node whose catalog record says provider 'livekit' and its channel is a Voice-kind channel (state.wdb.get_channel). A room that belongs to a DM or group is never named. A room whose channel cannot be read is skipped and counted in the log;\n- group the rooms by node and cut them into lists of at most 64;\n- identities are the s1 recent-token entries for those rooms that start with this account's prefix;\n- queue one MediaRelay job per list with the l1 payload and nothing else: operation 'remove_room_participants', assignedNodeId, mode 'kick', cutoffAtMs, rooms, accountPrefix, identities; max_retries 2; prune old finished jobs as the l1 task does;\n- log counts only.\nShare the room-list and job-building code with spawn_room_removal instead of copying it.\n2. Call it right after evict_timed_out_from_voice at the three placement spots (case action, socket word filter, REST word filter), under the same 'community channel only' condition. cutoff_at_ms is the time of the call.\n3. Why mode 'kick': its watch on a device ends only when Wabi admits that device to that room again, and Wabi refuses that while any community timeout holds. So nothing has to be sent when a timeout is lifted or runs out. Mode 'ban' and the account-wide s1 job are not used: their one-hour watch would keep removing a person after a short timeout had ended. No new operation, mode or payload key is added.\n4. A lift and the expiry cleanup queue no LiveKit job of any kind.\n5. Check that the 'removal set aside' warning from l1-kick-queues-one-room-livekit-removal reads correctly for a job that names several rooms; it must hold no identity.\n6. The old plan's media_permissions::timeout_changed (grants refreshed in every room on place and on lift) is NOT built.",
+    "files": [
+     "core/crates/wabi-server/src/api/livekit_removal.rs",
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/src/socketio/messages.rs",
+     "core/crates/wabi-server/src/api/messages.rs",
+     "core/crates/wabi-server/src/jobs/mod.rs",
+     "core/crates/wabi-server/tests/livekit_removal_contract.rs"
+    ],
+    "failing_test": "core/crates/wabi-server/tests/livekit_removal_contract.rs (created by s1-cutoffs-queue-livekit-removal), new test a_timeout_from_a_text_channel_queues_kick_removal_for_every_community_livekit_room. Fixture: two Voice rooms R and S on one LiveKit node; a group chat with its own media room record G; text channel T; the s1 test hook records a recent token for member M in R. Each case waits up to 2 seconds for a job.\n(a) Staff place a case timeout on M from a report in T. Exactly one remove_room_participants job appears: mode 'kick'; rooms names R and S and not G; the account prefix is M's; identities holds the R entry; cutoffAtMs is within 2 seconds of now; the payload has no key outside the l1 list.\n(b) With no Media Node advertised, the same case action still answers 200, the timeout line exists, and no job is queued.\n(c) A word-filter timeout from a socket message in T queues one such job.\n(d) A word-filter timeout inside a group chat queues none.\n(e) Lifting the timeout queues no MediaRelay job at all.\n(f) A unit test of the list-cutting helper: 65 rooms give two lists, 64 and 1.\nFails before the change because no such job is queued for a timeout.\nWhat it cannot prove: that a real Media Node and a real LiveKit server remove anyone. The Python node tests use a fake client.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule.",
+    "risks": [
+     "An older Media Node refuses the job. Wabi logs a warning; the deny-all grants update from v1-livekit-token-refused-while-timed-out still stops hearing and speaking for devices Wabi had admitted.",
+     "The node's watch lasts one hour in memory and is lost when the node restarts. After that only Wabi's refusal to give a token protects the room; a token is valid for 60 seconds (api/media.rs:639-655).",
+     "A job names every community LiveKit room. Staff who can read the job list can see those room ids; rooms of private chats are never named.",
+     "LiveKit stays experimental. Never tried against a real LiveKit server."
+    ],
+    "owner_hands": "Only on a real LiveKit deployment with the updated Media Node: time out a member who sits in a LiveKit room and confirm they are removed from it within a few seconds and are not removed again after the timeout has ended and they rejoin.",
+    "depends_on": [
+     "f2-voice-roster-follows-timeout",
+     "v1-livekit-token-refused-while-timed-out",
+     "v1-node-kick-covers-every-named-room",
+     "l1-kick-queues-one-room-livekit-removal",
+     "l1-token-job-carries-admission-time",
+     "s1-recent-livekit-tokens-removed-too",
+     "s1-livekit-identity-names-sign-in"
+    ],
+    "conflicts_with": [
+     "l1-channel-ban-queues-room-and-breakout-removal",
+     "l1-lift-channel-ban-releases-livekit-watch"
+    ]
+   },
+   {
+    "id": "f2-staff-lift-timeout-without-report",
+    "title": "Staff who outrank a member can see and lift that member's community timeouts without a report, including word-filter ones; a lift ends all of them in one step and puts nobody back into a voice room.",
+    "kind": "behaviour",
+    "question": "fifth reply, 2; eighth reply, D3 (a)",
+    "group": "safety",
+    "today": "The only code that removes a timeout is the report route (server_center.rs:1500-1508, the only callers of remove_channel_restriction). The routes list has no lift without a report (server_center.rs:373-395, per the earlier plan; not re-read). A word-filter timeout has no report, so it lasts until it runs out (at most 7 days after f2-safety-timeout-capped-at-seven-days).",
+    "change": "Round 8e, same place as before. The owner chose D3 (a) on 11 December 2026, so this is built.\n1. Add GET /server-center/members/{user_id}/timeouts and POST /server-center/members/{user_id}/timeouts/lift.\n- Both need staff_auth (server_center.rs:426-434).\n- They apply the same refusals as apply_report_action (:1448-1459): not on yourself, never on the owner, a non-owner never on an admin unless q15 allows it, and the actor must strictly outrank the member.\n- They list or remove only community timeouts.\n- The lift removes all of the member's community timeouts in one saved step. It reuses remove_channel_timeouts and the same all-or-nothing q15 refusal that f2-case-lift-clears-every-community-timeout built. Do not write a second removal path.\n- A lift is journaled in a new list of member actions inside server_center.json. Because that is a new sidecar field, it uses serde default so an older binary ignores it. The builder must confirm the struct does not deny unknown fields.\n2. The lift has no voice step and no LiveKit step. It does not call any grants refresh and queues no Media Node job. The member can join a voice room again by themselves; nobody is put back. (This replaces the old step that called media_permissions::timeout_changed, which is not built.)\n3. Build no screen here; the screen is a separate later task.",
+    "files": [
+     "core/crates/wabi-server/src/api/server_center.rs",
+     "core/crates/wabi-server/tests/timeout_everywhere_contract.rs"
+    ],
+    "failing_test": "In core/crates/wabi-server/tests/timeout_everywhere_contract.rs, add staff_can_lift_a_word_filter_timeout_without_a_report:\n- a word-filter rule times out member M in A;\n- a moderator who outranks M lists it and lifts it, and M then posts in B;\n- a moderator lifting on an admin gets 403;\n- a member gets 403;\n- lifting on the owner gets 403;\n- the lift queues no job of any kind in the job list.\nFails before the change because the route does not exist (404).",
+    "stored_data_change": false,
+    "needs_ui": true,
+    "sandbox_provable": true,
+    "size": "medium",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; a fixed rule. Who may lift follows the rank rule.",
+    "risks": [
+     "A new staff power. It must not become a way around rank: the test covers each refusal.",
+     "Adding a field to server_center.json must stay readable by the older binary (not checked whether ServerCenterData denies unknown fields)."
+    ],
+    "owner_hands": "none",
+    "depends_on": [
+     "f2-timeout-reaches-every-community-channel",
+     "f2-case-lift-clears-every-community-timeout"
+    ],
+    "conflicts_with": [
+     "d3-server-member-timeouts-answer-shape"
+    ]
+   },
+   {
+    "id": "f2-ui-timeout-scope-wording",
+    "title": "The case form's timeout option and the safety rule editor explain that a timeout stops every kind of contribution in all community channels and takes the person out of voice rooms until it ends while reading stays open, say what happens in private chats, and the case screen shows how many timeouts a lift ended; past history labels are unchanged.",
+    "kind": "ui",
+    "question": "fifth reply, 2; twelfth reply, V1",
+    "group": "safety",
+    "today": "ModerationCenter.svelte:164 shows mod.opt_channel_timeout 'Timeout in this channel' (frontend/src/lib/i18n/locales/en.json:7477; es and th at the same line of es.json and th.json). The safety action is safety.action_timeout (en.json:7528; SafetyRulesPanel.svelte:16, minutes input at :66). History labels are mod.action_channel_timeout and mod.action_lift_channel_timeout (en.json:7440, :7443). The lift request is at ModerationCenter.svelte:86. Nothing explains the scope. (Svelte line numbers are from the earlier plan; not re-read.)",
+    "change": "Round 8f, same place as before.\n1. New pure helper frontend/src/lib/components/admin/timeoutScope.ts, exporting its own CaseActionKind union and:\n- caseActionScopeKey(kind): 'mod.scope_timeout' for channel_timeout, 'mod.scope_lift_timeout' for lift_channel_timeout, null otherwise;\n- safetyActionScopeKey(action): 'safety.scope_timeout' for 'timeout', null otherwise;\n- liftedTimeoutsMessage(n: number | null): null for 0 or null, otherwise the key 'mod.timeouts_lifted' with {count}.\n2. ModerationCenter.svelte: one muted hint line under the action select, using an existing semantic text token class. After a lift, show liftedTimeoutsMessage from the answer's liftedCount in the existing result area. No new buttons.\n3. SafetyRulesPanel.svelte: when the action is timeout, show the safety hint beside the minutes input, with the same token class.\n4. English texts:\n- mod.opt_channel_timeout -> 'Timeout in all community channels'\n- new mod.scope_timeout: 'Stops every kind of contribution (posts, reactions, edits, uploads, drawing) in all community channels until it ends. It also takes them out of voice rooms and they cannot join one until it ends. They can still read. Private chats and private calls are not affected.'\n- new mod.scope_lift_timeout: 'Ends every community timeout on this member. They are not put back into a voice room; they can join again themselves.'\n- new mod.timeouts_lifted: 'Lifted {count} timeout(s).'\n- safety.action_timeout stays 'Timeout'.\n- new safety.scope_timeout: 'In a community channel, stops every kind of contribution in all community channels for up to 7 days and takes the person out of voice rooms until it ends; reading stays open. In a private chat (only when private-content checks are on), only in that chat.'\n- mod.action_channel_timeout, mod.action_lift_channel_timeout and mod.opt_lift_channel_timeout are unchanged, so old history is not relabelled.\n5. es and th get the same keys. Proposed es option text: 'Silenciar en todos los canales de la comunidad'. Proposed th: 'พักการใช้งานในทุกช่องของชุมชน'. The builder drafts the hint strings. A speaker must check es and th before merge; not checked here.\n6. No text anywhere in these keys may say that a timed-out person can listen.",
+    "files": [
+     "frontend/src/lib/components/admin/timeoutScope.ts",
+     "frontend/src/lib/components/admin/timeoutScope.test.ts",
+     "frontend/src/lib/components/admin/ModerationCenter.svelte",
+     "frontend/src/lib/components/admin/SafetyRulesPanel.svelte",
+     "frontend/src/lib/i18n/locales/en.json",
+     "frontend/src/lib/i18n/locales/es.json",
+     "frontend/src/lib/i18n/locales/th.json"
+    ],
+    "failing_test": "frontend/src/lib/components/admin/timeoutScope.test.ts (bun test). It asserts:\n- the key mappings, including null for channel_ban and server_ban;\n- liftedTimeoutsMessage(0) and (null) are null, and (2) carries count 2;\n- every new key exists in en, es and th;\n- en mod.opt_channel_timeout contains 'all community channels' and not 'this channel';\n- en mod.scope_timeout and en safety.scope_timeout contain 'voice rooms' and do not contain 'listen';\n- en safety.scope_timeout mentions 'private chat';\n- en mod.action_channel_timeout still equals its current text (no rewrite of history).\nFails before the change because the module and keys do not exist.\nWhat it cannot prove: how the hint lines look on a screen (no browser here), and whether the es and th wording is right.",
+    "stored_data_change": false,
+    "needs_ui": true,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; wording only.",
+    "risks": [
+     "es and th need a speaker's check. The existing locale-completeness tests must stay green (not checked what they require).",
+     "No real browser is available, so the look of the hint lines is not proven.",
+     "The wording is true only once the server tasks are built; build this after them."
+    ],
+    "owner_hands": "On a real device, desktop and narrow: in Admin > Moderation, choose Timeout and read the hint. In Admin > Safety, choose Timeout and read the hint. Lift a timeout and see the count.",
+    "depends_on": [
+     "f2-timeout-reaches-every-community-channel",
+     "f2-case-lift-clears-every-community-timeout",
+     "f2-voice-roster-follows-timeout",
+     "q16-safety-rules-for-admins-control"
+    ],
+    "conflicts_with": [
+     "v1-ui-voice-timeout-notice"
+    ]
+   },
+   {
+    "id": "v1-ui-voice-timeout-notice",
+    "title": "A person taken out of a voice room by a timeout, or refused at the door because of one, sees in their own language that they are timed out and until when, and never a reason, a channel or a staff name.",
+    "kind": "ui",
+    "question": "twelfth reply, V1",
+    "group": "safety",
+    "today": "The app handles voice-self-kicked with only channelId and userId (frontend/src/lib/socketConnectionCore.ts:1407-1412) and shows the fixed English sentence 'You were removed from the voice channel' (frontend/src/lib/calling_impl_core.ts:1959-1964). A refused join shows the server's English error text through the voice error paths (calling_impl_core.ts:1608, :1672); voice-channel-error is otherwise only written to the console (socketConnectionCore.ts:1435-1438). The admission reply type has no code or until field and the refusal becomes a plain Error (frontend/src/lib/voiceAdmission.ts:22-51, :104). Others see '<name> left voice' with no reason (calling_impl_core.ts:2613-2631).",
+    "change": "Round 8f, right after f2-ui-timeout-scope-wording and before f2-docs-timeout-everywhere.\n1. New pure helper frontend/src/lib/voiceTimeoutNotice.ts: voiceTimeoutNotice(input: {reason?: string; code?: string; until?: string}, now: Date, locale: string) returns null unless reason or code is 'timed_out'. Otherwise it returns {key, params}: key 'voice.timeout_removed' or 'voice.timeout_refused' with {time} formatted for the locale when until parses to a time after now; the keys 'voice.timeout_removed_no_time' or 'voice.timeout_refused_no_time' when until is missing, unreadable or in the past.\n2. socketConnectionCore.ts:1407 passes the payload's reason and until on to handleForcedVoiceLeave. calling_impl_core.ts:1959 shows the translated notice (using get(_) as frontend/src/lib/adminRoleStepupPrompt.ts:8-19 does) when the helper returns one; a plain kick keeps today's sentence.\n3. voiceAdmission.ts: the reply type gains optional code and until, and the refusal carries them, so the join failure path shows the translated notice instead of the raw server text.\n4. English texts: voice.timeout_removed 'You are timed out in this community until {time}. You were taken out of the voice room. You can still read.'; voice.timeout_refused 'You are timed out in this community until {time}, so you cannot join voice rooms. You can still read.'; the two no-time variants say 'until the timeout ends'. es and th get the same keys; a speaker must check them.\n5. The notice uses the existing voice notice area. No new button, panel or route. A repeated refusal for the same room within a short time shows one notice, not many.\n6. Nothing changes for the others in the room.\n7. If the owner answers that the end time must not be shown, only the no-time keys are used; that is a one-line change in the helper.",
+    "files": [
+     "frontend/src/lib/voiceTimeoutNotice.ts",
+     "frontend/src/lib/voiceTimeoutNotice.test.ts",
+     "frontend/src/lib/socketConnectionCore.ts",
+     "frontend/src/lib/calling_impl_core.ts",
+     "frontend/src/lib/voiceAdmission.ts",
+     "frontend/src/lib/voiceAdmission.test.ts",
+     "frontend/src/lib/i18n/locales/en.json",
+     "frontend/src/lib/i18n/locales/es.json",
+     "frontend/src/lib/i18n/locales/th.json"
+    ],
+    "failing_test": "frontend/src/lib/voiceTimeoutNotice.test.ts (bun test). It asserts:\n- null for a payload with no reason (a plain kick) and for another reason;\n- the removed key for reason 'timed_out' and the refused key for code 'timed_out', each with a time when until is in the future;\n- the no-time keys when until is missing, not a date, or already past;\n- the four keys exist in en, es and th, and no en text among them contains 'listen';\n- the helper's result has no field other than key and params.\nIn frontend/src/lib/voiceAdmission.test.ts (it already simulates a denial at :99): a denial that carries code and until is rejected with those two values readable by the caller.\nFails before the change because the module, the keys and the fields do not exist.\nWhat it cannot prove: that the notice really appears on a device, that the call is fully closed in the app (including an experimental LiveKit connection; not checked), or that the es and th wording is right.",
+    "stored_data_change": false,
+    "needs_ui": true,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; wording only.",
+    "risks": [
+     "The person learns when their own timeout ends. The owner did not ask for that in so many words; it tells them nothing about anyone else, and it is easy to remove (step 7).",
+     "If the app sends listen-in requests on its own (not checked), refusals could repeat; step 5 keeps the notice from repeating.",
+     "An older app that does not know the new fields still leaves the call on voice-self-kicked and shows the old sentence."
+    ],
+    "owner_hands": "On a real device, desktop and phone: be timed out while in a voice room and read the notice; try to join again and read the second notice; check the time shown is right for your time zone.",
+    "depends_on": [
+     "f2-voice-roster-follows-timeout",
+     "v1-timed-out-person-cannot-enter-voice"
+    ],
+    "conflicts_with": [
+     "f2-ui-timeout-scope-wording"
+    ]
+   },
+   {
+    "id": "f2-docs-timeout-everywhere",
+    "title": "The adjudication plan, ROLES.md, the moderation recovery guide, the calling architecture page and the Media Node guide say that a timeout blocks every kind of contribution in all community channels and takes the person out of community voice rooms until it ends while reading stays open, that private chats and private calls are untouched, that word-filter timeouts last at most 7 days, and what lifting does.",
+    "kind": "docs",
+    "question": "fifth reply, 2; twelfth reply, V1",
+    "group": "safety",
+    "today": "docs/deployment/MODERATION_POLICY_RECOVERY.md:13 describes channel_timeout lines as channel_id:positive_user_id with no word on reach. docs/deployment/SHARED_MEDIA_NODE_SETUP.md:199-201 says 'no current channel timeout: a timeout removes the publish grant, also for a member already in the call'. docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md:319 lists 'deafen, timeout and listen-only' as still open on the browser-to-browser share path. docs/architecture/ROLES.md timeout text: not checked (the earlier plan's grep found none). The adjudication plan records the twelfth reply and its reading at docs/plans/2026-12-08-authorization-adjudication.md:752-756.",
+    "change": "Round 8f, same place as before (after f2-ui-timeout-scope-wording and v1-ui-voice-timeout-notice, before d3-docs-lift-without-report).\n1. MODERATION_POLICY_RECOVERY.md: a channel_timeout line on a community channel stops that account writing in every community channel and keeps it out of community voice rooms; a line on a DM or group id applies only in that chat; the format is unchanged; a line written by hand while the server is stopped removes nobody from a call (nobody is in one at start) and refuses joins from then on.\n2. ROLES.md: one row saying who places a timeout (staff who outrank the member, from a report; word filters, capped at 7 days); its reach (all community channels; taken out of voice rooms and breakouts and refused at the door until it ends; reading stays); that it is never placed from a private-chat report and never touches DM or group calls; how it ends (it runs out, or one lift ends all of the member's community timeouts and the answer says how many; nobody is put back into a room).\n3. CALLING_TRANSPORT_ARCHITECTURE.md:319: take 'timeout' out of the list of open items and say what happens now: the person leaves the voice list, so new share signalling is refused, and a running share is ended by the screen-share-stopped event, which relies on the viewers' apps (a modified app could ignore it).\n4. SHARED_MEDIA_NODE_SETUP.md:199-201: replace the bullet. New content: with an active community timeout the token route gives no token; a person already in the call is taken out of Wabi's room, their grants are set to no hearing and no speaking, and the Media Node is asked to remove them. Say plainly: experimental; needs a Media Node that knows remove_room_participants (an older one refuses and Wabi logs a warning); the node's watch lasts one hour in memory and is lost on restart; never tried against a real LiveKit server. Keep the 'on this branch, not merged' wording.\n5. Adjudication plan, under the twelfth reply: what was built; the agent's choices (the person is told the end time and never the reason; kick mode; a lift does not give LiveKit grants back; the voice member list stays visible); the two open questions for the owner; the known limits above; that a deleted channel's timeout counts until it runs out; that refusal texts for writing are unchanged.\n6. No sentence in these five files may say a timed-out person can listen or joins as a listener.",
+    "files": [
+     "docs/deployment/MODERATION_POLICY_RECOVERY.md",
+     "docs/architecture/ROLES.md",
+     "docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md",
+     "docs/deployment/SHARED_MEDIA_NODE_SETUP.md",
+     "docs/plans/2026-12-08-authorization-adjudication.md",
+     "scripts/tests/test_timeout_docs.py"
+    ],
+    "failing_test": "New scripts/tests/test_timeout_docs.py (Python, reads the files' text, like scripts/tests/test_operator_door_docs.py). It asserts:\n- SHARED_MEDIA_NODE_SETUP.md no longer contains 'a timeout removes the publish grant' and has a timeout sentence that contains 'remove' and 'experimental';\n- CALLING_TRANSPORT_ARCHITECTURE.md no longer contains 'deafen, timeout and listen-only on that path remain open';\n- ROLES.md has a timeout row that contains 'voice' and 'read';\n- MODERATION_POLICY_RECOVERY.md says a community channel_timeout line reaches every community channel;\n- in ROLES.md, MODERATION_POLICY_RECOVERY.md, CALLING_TRANSPORT_ARCHITECTURE.md and SHARED_MEDIA_NODE_SETUP.md no line that mentions a timeout also says 'listening only', 'as a listener' or 'still listen'.\nFails before the change because of the two old sentences and the missing row.\nWhat it cannot prove: that the docs are true. They are reviewed against the code of the server tasks.",
+    "stored_data_change": false,
+    "needs_ui": false,
+    "sandbox_provable": true,
+    "size": "small",
+    "default_when_unset": "Not a setting.",
+    "who_may_change": "Nobody; docs only.",
+    "risks": [
+     "Present-tense claims must wait until the server tasks are on the branch (AGENTS.md rule 14).",
+     "l1-docs-kick-and-ban-livekit is built later and its note still says a timeout 'stays a grants change: listening only'. That note is overtaken by the twelfth reply; the last assertion of this test fails if such a sentence is written into these files.",
+     "LiveKit wording must stay 'experimental' (AGENTS.md rule 13)."
+    ],
+    "owner_hands": "Read the two open questions recorded in the plan and answer them.",
+    "depends_on": [
+     "f2-timeout-reaches-every-community-channel",
+     "v1-timed-out-person-cannot-enter-voice",
+     "f2-voice-roster-follows-timeout",
+     "v1-livekit-token-refused-while-timed-out",
+     "f2-livekit-grants-follow-timeout-everywhere",
+     "f2-case-lift-clears-every-community-timeout",
+     "f2-ui-timeout-scope-wording",
+     "v1-ui-voice-timeout-notice"
+    ],
+    "conflicts_with": [
+     "l1-docs-kick-and-ban-livekit",
+     "s1-docs-livekit-removal",
+     "d3-docs-lift-without-report"
+    ]
+   }
+  ],
+  "existing_tasks": [
+   {
+    "id": "f2-safety-timeout-capped-at-seven-days",
+    "action": "keep",
+    "why": "It only limits how long a word-filter timeout may be (1 minute to 7 days). Nothing in it speaks about voice or listening."
+   },
+   {
+    "id": "f2-timeout-reaches-every-community-channel",
+    "action": "change",
+    "why": "Its title and test said a timed-out person 'can still read and listen' and joins voice as a listener. The new record covers writing only and leaves every voice and LiveKit line to the v1- tasks. Same place in round 8e."
+   },
+   {
+    "id": "f2-livekit-grants-follow-timeout-everywhere",
+    "action": "change",
+    "why": "It was written to keep the person in the LiveKit room without the speak grant and to give it back on a lift. Now it asks the Media Node to remove the person from every community LiveKit room, reusing the l1 kick-mode removal, in the background. It moves to the very end of round 8e, after the l1- tasks."
+   },
+   {
+    "id": "f2-voice-roster-follows-timeout",
+    "action": "change",
+    "why": "It was written to turn a speaker into a listener. Now placing a timeout takes the person out of every community voice room and breakout and tells them why and until when. Same place in round 8e, right after the new v1-timed-out-person-cannot-enter-voice."
+   },
+   {
+    "id": "f2-case-lift-clears-every-community-timeout",
+    "action": "keep",
+    "why": "One lift ends every community timeout on the member. It has no voice text. Note for its builder: it must not add a LiveKit grants refresh on lift; v1-livekit-token-refused-while-timed-out removes the lift-side refresh."
+   },
+   {
+    "id": "f2-staff-lift-timeout-without-report",
+    "action": "change",
+    "why": "Its step 2 called media_permissions::timeout_changed, which is no longer built, and it depended on the old LiveKit task. The new record has no voice or LiveKit step and drops that dependency. Same place in round 8e."
+   },
+   {
+    "id": "f2-case-lift-reports-remaining",
+    "action": "keep",
+    "why": "Already set aside (listed under covered_elsewhere, not built) after the owner chose D3 (a). Nothing here brings it back."
+   },
+   {
+    "id": "f2-ui-timeout-scope-wording",
+    "action": "change",
+    "why": "Its proposed texts said 'They can still read and listen' and 'reading and listening stay open'. The new texts say the person is taken out of voice rooms and can still read, and show how many timeouts a lift ended (liftedCount). Same place in round 8f."
+   },
+   {
+    "id": "f2-docs-timeout-everywhere",
+    "action": "change",
+    "why": "It said 'voice as a listener'. The new record also fixes two sentences found in the docs (SHARED_MEDIA_NODE_SETUP.md:199 and CALLING_TRANSPORT_ARCHITECTURE.md:319) and gets a Python test instead of no test. Same place in round 8f."
+   },
+   {
+    "id": "q21-listen-only-speakers-server",
+    "action": "keep",
+    "why": "Built as planned, just before v1-timed-out-person-cannot-enter-voice, which edits the same lines afterwards. Its phrase 'a timeout still silences an admin' and its test case (g) (a timed-out admin admitted as a listener) are then made stricter by the v1 task: the admin is refused."
+   },
+   {
+    "id": "q20-mute-ends-running-peer-share",
+    "action": "keep",
+    "why": "Its screen-share-stopped event and payload are reused by the removal step. No change to it."
+   },
+   {
+    "id": "q19-breakout-livekit-and-roster-follow-main-room-mute",
+    "action": "keep",
+    "why": "Built in 8d before the v1 tasks. The timeout removal does not need its breakout list, because it walks the person's own voice slots and every LiveKit room."
+   },
+   {
+    "id": "q15-peer-admin-channel-timeout-and-ban",
+    "action": "keep",
+    "why": "It decides when an admin may time out another admin (only with the admins switch on). The removal from voice runs only after its checks let the timeout be placed."
+   },
+   {
+    "id": "q15-peer-switch-wording",
+    "action": "keep",
+    "why": "No text about listening in it."
+   },
+   {
+    "id": "q16-safety-rules-for-admins-setting",
+    "action": "keep",
+    "why": "It decides whether word filters apply to admins. A word-filter timeout on an admin, where the owner's setting allows one, now also takes that admin out of voice."
+   },
+   {
+    "id": "q13-mute-stops-every-write",
+    "action": "keep",
+    "why": "Order of the write checks (timeout, then mute) is unchanged."
+   },
+   {
+    "id": "f7-guest-voice-rosters-joined-rooms-only",
+    "action": "keep",
+    "why": "It edits voice list code after the two voice tasks here. Build it after f2-voice-roster-follows-timeout, as the round already orders it."
+   },
+   {
+    "id": "d3-server-member-timeouts-answer-shape",
+    "action": "keep",
+    "why": "It depends on f2-staff-lift-timeout-without-report, which keeps its routes and place. No voice text."
+   },
+   {
+    "id": "d3-ui-member-timeouts-helper",
+    "action": "keep",
+    "why": "Not affected."
+   },
+   {
+    "id": "d3-ui-profile-timeout-card",
+    "action": "keep",
+    "why": "Not affected. If its card describes what a timeout does, it must not say 'can listen' (not checked whether it does)."
+   },
+   {
+    "id": "d3-docs-lift-without-report",
+    "action": "keep",
+    "why": "Built after f2-docs-timeout-everywhere; it must not write that a timed-out person can listen."
+   },
+   {
+    "id": "ai-3-bot-chat-word-filters",
+    "action": "keep",
+    "why": "It depends on f2-timeout-reaches-every-community-channel, whose helper active_timeout keeps its name and shape."
+   },
+   {
+    "id": "ai-9-member-ai-refused-where-keeper-is",
+    "action": "keep",
+    "why": "Same: it uses active_timeout, which is unchanged in shape."
+   },
+   {
+    "id": "l1-node-removes-from-one-room",
+    "action": "keep",
+    "why": "Not built yet. Its kick mode is reused as it is: no new key or mode. Its note 'a timeout (it stays a grants change: listening only)' is overtaken by the twelfth reply. The new v1-node-kick-covers-every-named-room is built right after it."
+   },
+   {
+    "id": "l1-token-job-carries-admission-time",
+    "action": "keep",
+    "why": "Not built yet. The admission time it adds is what lets the kick-mode watch end when the person rejoins after the timeout."
+   },
+   {
+    "id": "l1-kick-queues-one-room-livekit-removal",
+    "action": "keep",
+    "why": "Not built yet. Its job-building code and warning are reused by the timeout removal. Its note about timeouts 'listening only' is overtaken."
+   },
+   {
+    "id": "l1-channel-ban-queues-room-and-breakout-removal",
+    "action": "keep",
+    "why": "Not built yet. It edits the same three placement spots for bans; the timeout tasks edit the timeout arms beside them. f2-voice-roster-follows-timeout is built before it, the LiveKit timeout task after it."
+   },
+   {
+    "id": "l1-lift-channel-ban-releases-livekit-watch",
+    "action": "keep",
+    "why": "Not built yet. Timeouts need no release job, so nothing is added to it."
+   },
+   {
+    "id": "l1-docs-kick-and-ban-livekit",
+    "action": "keep",
+    "why": "Built after f2-docs-timeout-everywhere. It must not write that a timeout is 'listening only'; the new docs test fails if it does."
+   },
+   {
+    "id": "s1-node-removes-livekit-participants",
+    "action": "keep",
+    "why": "Not built yet. Its account-wide removal is not used for timeouts (its one-hour watch would outlast a short timeout)."
+   },
+   {
+    "id": "s1-cutoffs-queue-livekit-removal",
+    "action": "keep",
+    "why": "Not built yet. It creates api/livekit_removal.rs and the test file the timeout task adds to."
+   },
+   {
+    "id": "s1-recent-livekit-tokens-removed-too",
+    "action": "keep",
+    "why": "Not built yet. Its recent-token list supplies the exact device names for the timeout removal job."
+   },
+   {
+    "id": "s1-livekit-identity-names-sign-in",
+    "action": "keep",
+    "why": "Not built yet. It edits the token route after v1-livekit-token-refused-while-timed-out; the refusal must stay in front of the mint."
+   },
+   {
+    "id": "s1-authority-warns-when-removal-set-aside",
+    "action": "keep",
+    "why": "Not built yet. Its warning (widened by the l1 kick task) is what tells the operator that an older Media Node refused the job."
+   },
+   {
+    "id": "s1-app-livekit-call-not-rejoined-in-a-loop",
+    "action": "keep",
+    "why": "Not built yet. It keeps the app from rejoining in a loop after it was removed from LiveKit, which a timeout now also causes."
+   },
+   {
+    "id": "s1-docs-livekit-removal",
+    "action": "keep",
+    "why": "Not affected, apart from sharing a file with the docs task; different sections."
+   }
+  ],
+  "choices": [
+   {
+    "question": "A word-filter rule can time someone out automatically, even for one minute. With this plan that also drops them from a voice call they are sitting in, the moment they type the filtered word in a text channel. Is that what you want?",
+    "recommended": "(a) Yes. Every community timeout works the same way: it takes the person out of voice until it ends, whether staff placed it or a word filter did.",
+    "alternatives": [
+     "(b) Only timeouts placed by staff from a report take people out of calls. Automatic word-filter timeouts only stop writing. This needs extra work: a timeout line does not record who placed it today, so a marker would have to be added first.",
+     "(c) Automatic timeouts take people out of calls only when they are longer than a few minutes (you would pick the number). Also extra work, for the same reason."
+    ],
+    "why": "Your words were about timeouts in general (\"disciplined by isolation ... boot them from call\"), and Discord uses the same timeout for its automatic keyword rules, so (a) is the simple system. But a one-minute automatic timeout ending a call could surprise people. The plan builds (a); (b) or (c) would be a follow-up, not a rebuild."
+   },
+   {
+    "question": "If the server is handed over to a new owner who happens to be timed out at that moment (or someone edits the blacklist file by hand), the timeout would hold the new owner: no posting and no voice until it runs out, and an owner cannot lift a timeout on themselves. Should a timeout simply never apply to whoever is the owner right now?",
+    "recommended": "(a) Yes. A timeout line never holds the current owner. This would be one small extra task.",
+    "alternatives": [
+     "(b) No. Leave it; it can only happen after a handover or a hand edit, it ends by itself, and whoever runs the server can delete the line from the file."
+    ],
+    "why": "Your standing rule is that the owner must never be locked out of their own server by a safety feature. Today nobody can place a timeout on the owner (the server refuses), so this is a rare leftover case. I did not plan it without asking because it makes one existing check less strict for one account."
+   }
+  ],
+  "not_planned": [
+   "DM calls and group calls: not touched in any way. Server rank has no power inside private chats (rank rule 6). A word-filter timeout placed inside a group chat keeps its existing effect in that chat only (that person's relay packets in that group's call are dropped today, socketio/media_reactions_signaling.rs:169); this is not changed and not widened.",
+   "An owner exemption when a timeout line is read: it would loosen an existing check for one account, so it is the second question for the owner instead of a task.",
+   "Putting anyone back into a call when a timeout ends or is lifted: the owner's reading says nobody is put back; the person joins again by themselves.",
+   "Telling the other people in the room why someone left: they see the ordinary 'left voice'. The stored reason can be the reporter's own words (api/server_center.rs:1470) and is never sent to anyone by these tasks.",
+   "A message to the person when their timeout ends ('you may join again'): not asked for; the end time is in the notice they already got.",
+   "Hiding the voice room member list from a timed-out person: reading stays open, so they still see who is in a room. This matches Discord, where a timed-out member keeps the permission to view channels.",
+   "Presentations (slide decks): they are not calls. Starting, steering and asking questions are writes and are already refused during a timeout (api/workspace_present.rs:351, :462, :636); watching is reading and stays.",
+   "Media room records in text channels: a record can exist, but no LiveKit token is ever given for a channel that is not a voice channel (api/media.rs:561-566), so there is no call to leave.",
+   "A new Media Node operation, a new mode, a new payload key, or a longer watch: the l1 kick mode is reused as planned. The one-hour in-memory watch and its loss on a node restart are l1 limits and stay.",
+   "Removing the now unused 'timeout listener' flag from the voice list code (socketio/shared.rs:544): it is always false after these tasks, but deleting it touches lines that q19, q21 and f7 also edit. Left for a later clean-up.",
+   "An 'ask to speak' mode from answer 20: recorded by the owner as an idea for organised meetings; it is a different feature and not part of V1.",
+   "Any change to who may place or lift a timeout, to the 7-day cap, or to whether word filters apply to admins: those are q15, q16 and the other f2- tasks, unchanged.",
+   "A setting to switch this rule off: the owner gave a fixed answer for V1, so it is a fixed rule. If the first question is answered (b) or (c), that follow-up may add one.",
+   "docs/PROJECT_STATUS.md: no maturity claim changes here; LiveKit stays experimental. The l1 docs task already edits that file for the removal feature.",
+   "Anything on the owner's live server: nothing is deployed, restarted or reconfigured. No record that WabiDB stores is changed; a timeout stays a line in blacklist.txt."
+  ],
+  "plain_summary": "A community timeout will take the person out of every community voice room and breakout at once, on all their devices, and they cannot join one again until it ends. They can still read the text channels, and their private DM and group calls are not touched. They are told it is a timeout and when it ends, never why or who reported them, and the others only see that they left. When the timeout runs out or is lifted they can join again by themselves; nobody is put back automatically, and nothing ever waits for LiveKit (which stays experimental and untested on a real LiveKit server). Who may time out whom does not change, no stored record changes, and nothing is deployed to your server.",
+  "sources": [
+   {
+    "claim": "On Discord a timed-out member loses every permission except viewing channels and reading message history (so they cannot connect to voice), and owners and administrators are exempt.",
+    "source": "https://raw.githubusercontent.com/discord/discord-api-docs/main/developers/topics/permissions.mdx (lines 314-316)"
+   },
+   {
+    "claim": "On Discord a timeout can last up to 28 days and cannot be placed on an administrator or the server owner.",
+    "source": "https://raw.githubusercontent.com/discord/discord-api-docs/main/developers/resources/guild.mdx (line 1095)"
+   },
+   {
+    "claim": "Discord's automatic moderation has a timeout action for keyword and mention-spam rules, with a duration in seconds (the example uses 60) up to four weeks.",
+    "source": "https://raw.githubusercontent.com/discord/discord-api-docs/main/developers/resources/auto-moderation.mdx (lines 54, 194, 197, 209)"
+   },
+   {
+    "claim": "Discord disconnects a member who is already in a voice channel at the moment the timeout is placed, and shows the timed-out member when it ends.",
+    "source": "from memory, not checked (support.discord.com could not be reached from this session)"
+   },
+   {
+    "claim": "LiveKit applies a token's grants when a participant joins, and a second connection with the same identity replaces the first.",
+    "source": "from memory, not checked"
+   },
+   {
+    "claim": "None of the f2-, s1- and l1- tasks is built; the round order and every task record quoted here.",
+    "source": "/home/user/wabi/docs/audits/evidence/2026-12-authz/results/round8-build-order.json"
+   },
+   {
+    "claim": "The plan that produced the f2- tasks is the 'timeouts' follow-up plan, not the F2 keys of the ninth-reply file.",
+    "source": "/home/user/wabi/docs/audits/evidence/2026-12-authz/results/followup-plan.json"
+   },
+   {
+    "claim": "The owner's twelfth reply, its reading, the rank rule and answers 13, 15, 19 and 20.",
+    "source": "/home/user/wabi/docs/plans/2026-12-08-authorization-adjudication.md"
+   },
+   {
+    "claim": "The Media Node script today knows only activate_room, mint_token and update_participant_permissions.",
+    "source": "/home/user/wabi/scripts/wabi-media-node.py"
+   }
+  ]
+ }
+}

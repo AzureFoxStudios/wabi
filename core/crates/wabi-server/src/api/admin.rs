@@ -138,7 +138,8 @@ impl Default for AuthPolicy {
     fn default() -> Self {
         Self {
             mode: "open".into(),
-            allow_guest: true,
+            // Guest access is off until the owner turns it on (question 1).
+            allow_guest: false,
             allow_register: true,
             email_verify_required: false,
         }
@@ -761,6 +762,7 @@ fn policy_default(key: &str) -> Value {
             serde_json::to_value(CommunityNodeAnnouncementsPolicy::default()).unwrap()
         }
         "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
+        "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
         _ => json!({}),
     }
 }
@@ -832,7 +834,16 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "community_node_access"
             | "community_node_announcements"
             | "translator_assist"
+            | "staff_peer_actions"
     )
+}
+
+/// The only body the owner may send for `staff_peer_actions`; who changed it
+/// and when are filled in by the server.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct StaffPeerActionsInput {
+    admins_on_admins: bool,
 }
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -865,6 +876,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/transfer-ownership", post(transfer_ownership))
         .route("/recovery-codes", post(recovery_codes))
         .route("/users/reset-password", post(reset_user_password))
+        .route("/users/password-resets", get(super::staff_resets::list))
         .route("/users/clear-login-lockout", post(clear_login_lockout))
         .route("/uploads/revoke", post(revoke_upload))
         .route("/uploads", get(list_uploads))
@@ -881,13 +893,17 @@ async fn list_dead_lettered(
     headers: axum::http::HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return Err(resp);
-    }
-    let jobs = state
-        .job_queue
-        .list_jobs(Some(JobStatus::DeadLettered))
-        .await;
+    let caller = admin_auth(&headers, &state).await?;
+    let jobs = crate::api::jobs::jobs_visible_to(
+        &state,
+        caller,
+        state
+            .job_queue
+            .list_jobs(Some(JobStatus::DeadLettered))
+            .await,
+    )
+    .await
+    .map_err(|_| json_error(StatusCode::SERVICE_UNAVAILABLE, "jobs could not be checked"))?;
     let out: Vec<serde_json::Value> = jobs
         .iter()
         .map(|j| {
@@ -915,8 +931,16 @@ async fn requeue_job(
     State(state): State<Arc<AppState>>,
     Path(job_id): Path<String>,
 ) -> Result<Response, Response> {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return Err(resp);
+    let caller = admin_auth(&headers, &state).await?;
+    match crate::api::jobs::job_id_hidden_from(&state, caller, &job_id).await {
+        Ok(false) => {}
+        Ok(true) => return Err(json_error(StatusCode::NOT_FOUND, "job not found")),
+        Err(_) => {
+            return Err(json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "jobs could not be checked",
+            ))
+        }
     }
     match state.job_queue.requeue_job(&job_id).await {
         Ok(job) => Ok(Json(serde_json::json!({
@@ -992,14 +1016,14 @@ struct ResetUserPasswordRequest {
 
 /// POST /api/admin/users/reset-password — admin forcibly sets a new password
 /// for a registered user. Revokes all existing tokens for the target so stale
-/// sessions cannot linger. Gated on admin role only (the frontend admin UI
-/// sends no X-Stepup-Token; stepup can be layered on when the UI grows it).
+/// sessions cannot linger. Requires the caller's own step-up token
+/// (`X-Stepup-Token`), like the other account-takeover-capable admin actions.
 async fn reset_user_password(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Json(req): Json<ResetUserPasswordRequest>,
 ) -> Response {
-    let actor = match admin_auth_user(&headers, &state).await {
+    let actor = match admin_auth_stepup_user(&headers, &state).await {
         Ok(auth) => auth,
         Err(response) => return response,
     };
@@ -1017,6 +1041,12 @@ async fn reset_user_password(
         return json_error(
             StatusCode::FORBIDDEN,
             "The server owner's password cannot be reset here",
+        );
+    }
+    if !state.is_owner(actor_id).await && !state.outranks(actor_id, req.target_user_id).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can reset another administrator's password",
         );
     }
     match state
@@ -1080,8 +1110,21 @@ async fn reset_user_password(
             )
         }
     };
-    if let Err(error) = state.replace_password(actor, req.target_user_id, proof, password_hash, true).await {
-        return error.into_response();
+    // Recorded before the password changes (question 10): a reset that cannot
+    // be recorded does not happen.
+    match super::staff_resets::reset_recorded(&state, actor, req.target_user_id, proof, password_hash)
+        .await
+    {
+        Ok(()) => {}
+        Err(super::staff_resets::RecordedResetError::NotRecorded) => {
+            return json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The reset could not be recorded; the password was not changed",
+            );
+        }
+        Err(super::staff_resets::RecordedResetError::Refused(error)) => {
+            return error.into_response();
+        }
     }
     Json(json!({ "success": true })).into_response()
 }
@@ -1095,6 +1138,10 @@ struct ClearLoginLockoutRequest {
 #[derive(Debug, Deserialize)]
 struct RevokeUploadRequest {
     filename: String,
+    /// The owner's confirm of the DM or group a file is stored in, when the
+    /// owner is not in it (Question 27). Without it such a revoke answers 409.
+    #[serde(default, rename = "confirmConversationId")]
+    confirm_conversation_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1221,16 +1268,88 @@ async fn save_policy(
     headers: axum::http::HeaderMap,
     Path(key): Path<String>,
     Extension(store): Extension<Arc<RwLock<PolicyStore>>>,
-    Json(input): Json<SavePolicyInput>,
+    request: axum::extract::Request,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
-    }
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
     if !is_valid_policy_key(&key) {
         return json_error(
             StatusCode::NOT_FOUND,
             &format!("Unknown policy key: {}", key),
         );
+    }
+    // The owner check for the switch runs before the body is read, so a
+    // non-owner gets the same refusal whatever the body is.
+    if key == "staff_peer_actions" && !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can change this setting",
+        );
+    }
+    let input = match <Json<SavePolicyInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
+        Ok(Json(input)) => input,
+        Err(rejection) => return rejection.into_response(),
+    };
+    if key == "staff_peer_actions" {
+        let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {
+            Ok(input) => input.admins_on_admins,
+            Err(_) => {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    r#"Send {"adminsOnAdmins": true|false}"#,
+                )
+            }
+        };
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        let current = match guard.get(&key) {
+            Ok(value) => value
+                .as_ref()
+                .and_then(|value| value.get("adminsOnAdmins"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            // Turning the switch on needs a password step-up the owner made
+            // in the last two minutes; turning it off never does.
+            let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
+                );
+            };
+            if let Err(e) = verify_stepup_token(&state, token, actor).await {
+                return json_error(StatusCode::UNAUTHORIZED, &e.to_string());
+            }
+            let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+                Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
+                Err(_) => false,
+            };
+            if !fresh {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Confirm your password again to turn this on",
+                );
+            }
+        }
+        let value = json!({
+            "adminsOnAdmins": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, admins_on_admins = requested, "staff_peer_actions switch saved");
+        // Other admins' clients re-read the switch (GET stays admin-only), so
+        // the signal carries no value.
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("staff-peer-actions-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {
         let policy = match crate::api::payments::parse_access_policy(&input.config) {
@@ -1315,6 +1434,9 @@ async fn save_policy(
         if !matches!(policy.mode.as_str(), "open" | "invite" | "closed") || policy.email_verify_required {
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
+        // Note whether guest access was open before this save, so a closing
+        // is seen as one (question 2).
+        crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
     }
     {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
@@ -1333,6 +1455,10 @@ async fn save_policy(
         if let Err(error) = guard.set(key.clone(), merged.clone()) {
             return policy_unavailable(&error);
         }
+    }
+    if key == "auth_policy" {
+        // Closing guest access signs out the guests already inside.
+        crate::guest_departure::enforce_guest_admission(&state).await;
     }
     Json(json!({ "config": merged })).into_response()
 }
@@ -1500,9 +1626,27 @@ async fn create_payment_block(
         Err(response) => return response,
     };
     let admin_id = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
+        if !crate::api::payments::may_act_on(&state, owner, admin_id, input.user_id).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only the server owner can restrict another administrator",
+            );
+        }
         let _policy = state.payment_policy_lock.clone().lock_owned().await;
+        if let Err(response) = crate::api::payments::may_place_block(
+            &state,
+            owner,
+            admin_id,
+            "default-workspace",
+            input.user_id,
+        )
+        .await
+        {
+            return response;
+        }
         let now = chrono::Utc::now().timestamp_millis();
         let block = PaymentUserBlock {
             user_id: input.user_id,
@@ -1533,9 +1677,16 @@ async fn clear_payment_block(
         Ok(admission) => admission,
         Err(response) => return response,
     };
+    let actor = admission.user_id;
+    let owner = admission.owner_id();
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
         let _policy = state.payment_policy_lock.clone().lock_owned().await;
+        if let Err(response) =
+            crate::api::payments::may_lift_block(&state, owner, actor, blocked_user_id).await
+        {
+            return response;
+        }
         if let Err(e) = state
             .wdb
             .delete_payment_user_block("default-workspace", blocked_user_id)
@@ -1922,11 +2073,21 @@ async fn revoke_user(
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeUserInput>,
 ) -> Response {
-    if let Err(resp) = admin_auth_stepup(&headers, &state).await {
-        return resp;
-    }
+    let actor_id = match admin_auth_stepup(&headers, &state).await {
+        Ok(actor_id) => actor_id,
+        Err(resp) => return resp,
+    };
     if state.is_owner(input.user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Cannot revoke the server owner");
+    }
+    if input.user_id != actor_id
+        && !state.is_owner(actor_id).await
+        && !state.outranks(actor_id, input.user_id).await
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can revoke another administrator's sessions",
+        );
     }
     if state.revoke_user(input.user_id).await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
@@ -1940,8 +2101,15 @@ async fn revoke_all(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if let Err(resp) = admin_auth_stepup(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth_stepup(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can sign out every account",
+        );
     }
     if state.revoke_all_tokens().await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
@@ -1955,13 +2123,26 @@ async fn revoke_token(
     headers: axum::http::HeaderMap,
     Json(input): Json<RevokeTokenInput>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    // A jti names no account, so no rank comparison is possible: only the
+    // owner, who outranks everyone, may revoke a session by its id.
+    if !state.is_owner(actor).await {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can revoke a session by its id",
+        );
     }
     if state
         .revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX))
         .await.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
+    }
+    // The devices this session registered stop getting push with it.
+    if let Err(error) = state.push_store.remove_for_session_jti(&input.jti).await {
+        tracing::warn!("revoked a session but could not remove its push devices: {error}");
     }
     Json(json!({ "success": true, "jti": input.jti })).into_response()
 }
@@ -2031,6 +2212,94 @@ async fn revoke_upload(
         Ok(id) => id,
         Err(resp) => return resp,
     };
+    if !state.is_owner(caller).await {
+        let meta = state.upload_registry.get(&req.filename).await;
+        // A file recorded in a DM or group the caller is not in (a deleted
+        // one included) gets one refusal, before the uploader and rank checks,
+        // so the answer says nothing about who uploaded it.
+        if let Some(meta) = meta.as_ref() {
+            if let Some(channel_id) = meta.channel_id.as_deref() {
+                if meta.uploader_id != Some(caller) {
+                    match crate::channel_access::private_chat_hidden_from(&state, caller, channel_id).await {
+                        Err(_) => {
+                            return json_error(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "The file's room could not be checked",
+                            );
+                        }
+                        Ok(true) => {
+                            return json_error(
+                                StatusCode::FORBIDDEN,
+                                "Files in private conversations are not revoked by server rank",
+                            );
+                        }
+                        Ok(false) => {}
+                    }
+                }
+            }
+        }
+        let Some(uploader) = meta.as_ref().and_then(|meta| meta.uploader_id) else {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Only the server owner can revoke a file with no recorded uploader",
+            );
+        };
+        if uploader != caller && !state.outranks(caller, uploader).await {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "You can only revoke files uploaded by members of lower rank",
+            );
+        }
+        if let Some(channel_id) = meta.and_then(|meta| meta.channel_id) {
+            if uploader != caller {
+                match state.wdb.get_channel(&channel_id).await {
+                    Err(_) => {
+                        return json_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "The file's room could not be checked",
+                        );
+                    }
+                    Ok(Some(channel))
+                        if crate::channel_access::is_conversation(channel.channel_kind) =>
+                    {
+                        return json_error(
+                            StatusCode::FORBIDDEN,
+                            "Files in private conversations are not revoked by server rank",
+                        );
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+    } else {
+        let meta = state.upload_registry.get(&req.filename).await;
+        match crate::private_file_removal::owner_private_chat_gate(
+            &state,
+            caller,
+            meta.as_ref(),
+            req.confirm_conversation_id.as_deref(),
+        )
+        .await
+        {
+            Err(response) => return response,
+            Ok(None) => {}
+            Ok(Some(removal)) => {
+                if let Err(error) = crate::private_file_removal::append_removal_log(
+                    &state.config.data_dir,
+                    caller,
+                    "revoke",
+                    &req.filename,
+                    &removal,
+                ) {
+                    tracing::error!(%error, "failed to log a private-chat file removal");
+                    return json_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The removal could not be logged, so nothing was removed",
+                    );
+                }
+            }
+        }
+    }
     let newly_revoked = match state
         .upload_registry
         .revoke_canonical(&req.filename, state.wdb.engine(), u64::try_from(caller).unwrap_or(0))
@@ -2046,18 +2315,60 @@ async fn revoke_upload(
         .into_response()
 }
 
-/// List uploaded files (WS-6b). Optionally filter by channel.
+/// List uploaded files (WS-6b). Optionally filter by channel. A non-owner
+/// admin is not listed a file recorded as stored in a DM or group they are not
+/// in, unless they uploaded it (fifth reply, answer 4); `?channel_id=` for
+/// such a chat answers exactly as an unknown id does.
 async fn list_uploads(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
     Query(query): Query<ListUploadsQuery>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
-    }
-    let files = match query.channel_id {
-        Some(ch) => state.upload_registry.by_channel(&ch).await,
+    let caller = match admin_auth(&headers, &state).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
+    let is_owner = state.is_owner(caller).await;
+    let mut hidden_cache: HashMap<String, bool> = HashMap::new();
+    let unavailable = |error: crate::error::AppError| {
+        tracing::error!(%error, "failed to check upload rows against private chats");
+        json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked")
+    };
+    let rows = match query.channel_id {
+        Some(ch) => {
+            match crate::private_file_removal::storage_row_hidden_from(
+                &state,
+                caller,
+                is_owner,
+                Some(&ch),
+                false,
+                &mut hidden_cache,
+            )
+            .await
+            {
+                Ok(false) => state.upload_registry.by_channel(&ch).await,
+                Ok(true) => Vec::new(),
+                Err(error) => return unavailable(error),
+            }
+        }
         None => state.upload_registry.list().await,
     };
+    let mut files = Vec::with_capacity(rows.len());
+    for row in rows {
+        match crate::private_file_removal::storage_row_hidden_from(
+            &state,
+            caller,
+            is_owner,
+            row.channel_id.as_deref(),
+            row.uploader_id == Some(caller),
+            &mut hidden_cache,
+        )
+        .await
+        {
+            Ok(false) => files.push(row),
+            Ok(true) => {}
+            Err(error) => return unavailable(error),
+        }
+    }
     Json(json!({ "success": true, "files": files })).into_response()
 }

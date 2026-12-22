@@ -30,8 +30,8 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 	});
 
 	test('leaving Invite only never turns guest access back on', () => {
-		// The stored allowGuest is usually still true (AuthPolicy default, the wizard) while the
-		// mode refuses guests and the switch shows Off.
+		// The stored allowGuest can still be true (an owner who turned guests on, the wizard) while
+		// the mode refuses guests and the switch shows Off.
 		const invite = { ...wizardOpen, mode: 'invite' };
 		expect(guestsAllowed(invite)).toBe(false);
 		for (const next of ['closed', 'open'] as const) {
@@ -79,6 +79,12 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(guestsAllowed({ ...wizardOpen, allowRegister: false })).toBe(true);
 		expect(guestSwitchAvailable({ ...wizardOpen, mode: 'invite' })).toBe(false);
 		expect(guestSwitchAvailable({ ...wizardOpen, allowRegister: false })).toBe(true);
+	});
+
+	test('a policy with no allowGuest value takes no guests', () => {
+		// Owner's answer to question 1: guests join only when the saved setting says true.
+		expect(guestsAllowed({ mode: 'open', allowRegister: true, emailVerifyRequired: false })).toBe(false);
+		expect(guestsAllowed(wizardOpen)).toBe(true);
 	});
 
 	test('the tab saves auth_policy through the helpers, with words for every mode', () => {

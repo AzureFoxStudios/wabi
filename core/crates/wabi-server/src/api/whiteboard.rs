@@ -24,7 +24,7 @@ use std::sync::Arc;
 use tokio::fs;
 
 use crate::auth_extractor::AuthUser;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::socketio::whiteboard_versions;
 use crate::state::AppState;
 use crate::upload_registry::UploadKind;
@@ -292,6 +292,9 @@ async fn upload_whiteboard_image(
 ) -> Result<impl IntoResponse> {
     // Auth check
     let user_id = auth.user_id;
+    if auth.is_guest {
+        return Err(AppError::Forbidden("Guests cannot upload files".into()));
+    }
 
     // Validate board ID
     let board_id = board_id.trim().to_string();
@@ -445,6 +448,9 @@ async fn upload_whiteboard_font(
     mut multipart: axum::extract::Multipart,
 ) -> Result<impl IntoResponse> {
     let user_id = auth.user_id;
+    if auth.is_guest {
+        return Err(AppError::Forbidden("Guests cannot upload files".into()));
+    }
 
     let board_id = board_id.trim().to_string();
     if board_id.is_empty() {

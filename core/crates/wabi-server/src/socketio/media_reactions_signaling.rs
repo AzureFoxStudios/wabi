@@ -165,6 +165,8 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         // Corrupt restriction reads refuse relay and replay-cache publication.
         if !matches!(state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await, Ok(false))
             || state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await.is_err() { return; }
+        // A channel timeout stops speaking, including for a member admitted before it.
+        if !matches!(voice_timed_out(&state, channel_id, identity.user_id).await, Some(false)) { return; }
     }
 
     let room_id = format!("wabidb-call-{}", session_id);
@@ -313,7 +315,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     }
     let user_id_num = identity.user_id;
 
-    if user_id_num <= 0 {
+    if identity.is_guest {
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Guests cannot react" }));
         return None;
     }
@@ -332,6 +334,11 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     if blacklist.is_channel_timed_out(&channel_id, user_id_num).await.is_some() {
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "You are timed out in this channel" }));
         return None;
+    }
+    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
+        Ok(false) => {}
+        Ok(true) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel" })); return None; }
+        Err(_) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" })); return None; }
     }
 
     // A reaction is stored and broadcast as-is, in every room: keep it an
@@ -386,7 +393,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     }
     let user_id_num = identity.user_id;
 
-    if user_id_num <= 0 {
+    if identity.is_guest {
         return None;
     }
 
@@ -461,6 +468,11 @@ async fn signaling_consent(
     match record.channel_kind {
         wabidb::domain::ChannelKind::Voice if p2p_call => false,
         wabidb::domain::ChannelKind::Voice => {
+            // A roster slot alone is not access: the peer must still hold it.
+            if let Some(peer) = target_stable.as_deref() {
+                let Some(uid) = peer.strip_prefix("user-").and_then(|s| s.parse::<i64>().ok()) else { return false; };
+                if crate::channel_access::require_access(&state.app, uid, channel).await.is_err() { return false; }
+            }
             let voice = state.voice_channels.read().await;
             voice.get(channel).is_some_and(|members| {
                 members.iter().any(|p| p.socket_id == socket_id && p.stable_id == sender)
@@ -538,6 +550,16 @@ async fn on_start_screen_share(socket: SocketRef, data: Value, state: SioState, 
         let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "Screen share call access denied"}));
         return;
     };
+    let Some(identity) = resolve_identity(&socket, &state).await else {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "Screen share call access denied"}));
+        return;
+    };
+    // Q20: a server-muted member sends nothing in a voice room, including a
+    // browser-to-browser share. Stopping an earlier share stays allowed.
+    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "You are muted in this voice room, so you cannot share your screen here"}));
+        return;
+    }
 
     let targets: Vec<Value> = audience
         .iter()
@@ -587,6 +609,20 @@ async fn on_stop_screen_share(socket: SocketRef, data: Value, state: SioState, i
             }),
         )
         .await;
+}
+
+/// True when `data` names a Voice room in which `user_id` is server-muted, or
+/// whose mute state cannot be read. Channel-less (direct-call) signaling is
+/// not channel moderation; a failed channel lookup is already refused by
+/// signaling consent.
+async fn voice_share_refused_by_server_mute(state: &SioState, user_id: i64, data: &Value) -> bool {
+    let Some(channel_id) = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return false; };
+    match state.app.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {
+            !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false))
+        }
+        _ => false,
+    }
 }
 
 async fn scoped_screen_share_audience(socket: &SocketRef, state: &SioState, data: &Value) -> Option<(String, Vec<(String, String)>)> {
@@ -675,7 +711,8 @@ async fn on_call_recording_set_active(
 
     if !active {
         if let Some(entry) = recording_presence_remove(&socket.id.to_string()) {
-            broadcast_recording_presence(&io, &entry, false, Vec::new()).await;
+            let told = entry.notified_rooms.clone();
+            broadcast_recording_presence(&io, &entry, false, told).await;
         }
         let _ = ack.send(&json!({"ok": true}));
         return;
@@ -714,14 +751,25 @@ async fn on_call_recording_set_active(
             vec![group_id.to_string()]
         }
         "channel" => {
-            let voice = state.voice_channels.read().await;
-            voice
-                .iter()
-                .filter(|(_, members)| {
-                    members.iter().any(|p| p.socket_id == socket.id.to_string())
-                })
-                .map(|(channel_id, _)| channel_id.clone())
-                .collect()
+            let joined: Vec<String> = {
+                let voice = state.voice_channels.read().await;
+                voice
+                    .iter()
+                    .filter(|(_, members)| {
+                        members.iter().any(|p| p.socket_id == socket.id.to_string())
+                    })
+                    .map(|(channel_id, _)| channel_id.clone())
+                    .collect()
+            };
+            // A stale roster slot in a room the recorder can no longer access
+            // does not address that room.
+            let mut channel_ids = Vec::new();
+            for channel_id in joined {
+                if crate::channel_access::require_access(&state.app, identity.user_id, &channel_id).await.is_ok() {
+                    channel_ids.push(channel_id);
+                }
+            }
+            channel_ids
         }
         _ => {
             let _ = ack.send(&json!({"ok": false, "error": "unknown recording scope"}));
@@ -729,24 +777,30 @@ async fn on_call_recording_set_active(
         }
     };
 
+    // Audience = everyone sharing a call relationship with the recorder
+    // (same consent scan as screen-share notifications) + the recorder's own
+    // stable-id room (their other devices stay in sync).
+    let (_, audience) = screen_share_audience(&socket, &state).await;
+    let extra_rooms: Vec<String> = audience.into_iter().map(|(id, _)| id).collect();
     let entry = RecordingPresenceEntry {
         stable_id: stable_id.clone(),
         username,
         scope: scope.clone(),
         channel_ids,
+        notified_rooms: extra_rooms.clone(),
     };
-    // Scope changes mid-recording first deactivate the previous scope so no
-    // stale REC badge survives (e.g. group → channel).
+    // Scope changes mid-recording first deactivate the previous scope, for
+    // everyone who was told it started, so no stale REC badge survives
+    // (e.g. group → channel). Re-announcing the same recording keeps the
+    // people told earlier among those its stop will reach.
     if let Some(previous) = recording_presence_upsert(&socket.id.to_string(), entry.clone()) {
         if previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
-            broadcast_recording_presence(&io, &previous, false, Vec::new()).await;
+            let told = previous.notified_rooms.clone();
+            broadcast_recording_presence(&io, &previous, false, told).await;
+        } else {
+            recording_presence_keep_notified(&socket.id.to_string(), &previous.notified_rooms);
         }
     }
-    // Audience = everyone sharing a call relationship with the recorder
-    // (same consent scan as screen-share notifications) + the recorder's own
-    // stable-id room (their other devices stay in sync).
-    let (_, audience) = screen_share_audience(&socket, &state).await;
-    let extra_rooms = audience.into_iter().map(|(id, _)| id).collect();
     broadcast_recording_presence(&io, &entry, true, extra_rooms).await;
     let _ = ack.send(&json!({"ok": true}));
 }
@@ -840,6 +894,18 @@ async fn on_webrtc_offer(socket: SocketRef, data: Value, state: SioState, io: So
         warn!(
             "[sio] webrtc-offer consent denied: socket {} ({}) -> {}",
             socket.id, sender_id, target_id
+        );
+        return;
+    }
+    let Some(identity) = resolve_identity(&socket, &state).await else {
+        warn!("[sio] webrtc-offer from unauthenticated socket {}: dropped", socket.id);
+        return;
+    };
+    // Q20: a server-muted member may not open a peer share in a voice room.
+    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
+        warn!(
+            "[sio] webrtc-offer refused: socket {} ({}) is server-muted in the voice room",
+            socket.id, sender_id
         );
         return;
     }

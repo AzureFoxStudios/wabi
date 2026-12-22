@@ -8,6 +8,9 @@
 //!   stable across connections; untrusted tags fall back to the peer IP
 //! - admin gating on the HTTP surface
 
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,11 +88,7 @@ fi\n\
 exit 1\n",
         args_log.display()
     );
-    std::fs::write(&path, script).unwrap();
-    let mut perms = std::fs::metadata(&path).unwrap().permissions();
-    use std::os::unix::fs::PermissionsExt;
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).unwrap();
+    fake_program::install_program(&path, script);
     path
 }
 
@@ -438,6 +437,12 @@ async fn fresh_forwarder_connections_cannot_reset_guest_creation_allowance() {
 
     let tmp = tempfile::tempdir().unwrap();
     let (state, _, _) = open(&tmp.path().join("data")).await;
+    // Guest access is off until the owner turns it on (question 1).
+    std::fs::write(
+        tmp.path().join("data").join("admin_policies.json"),
+        br#"{"auth_policy":{"mode":"open","allowGuest":true,"allowRegister":true,"emailVerifyRequired":false}}"#,
+    )
+    .unwrap();
     let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
     let authority = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let authority_addr = authority.local_addr().unwrap();
@@ -705,10 +710,89 @@ async fn valid_pipe_tag_never_grants_account_or_admin_authorization() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
-// Characterization, not a policy recommendation: registration currently accepts
-// every AuthUser variant and automatically admits new device keys.
+/// The audit tail (who changed the pipe, which keys were revoked) is admin-only:
+/// a valid pipe tag alone and an ordinary member are refused without any entries.
 #[tokio::test]
-async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
+async fn audit_tail_is_admin_only_even_with_a_valid_pipe_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member) = open(&tmp.path().join("data")).await;
+    let app: axum::Router = api::routes(state.clone()).with_state(state.clone());
+    let token = state.tailcat.pipe_auth_token_for_tests();
+    let owner_bearer = format!(
+        "Bearer {}",
+        mint_token(&state.config.jwt_secret, &owner.to_string())
+    );
+    let member_bearer = format!(
+        "Bearer {}",
+        mint_token(&state.config.jwt_secret, &member.to_string())
+    );
+    // Seed one audited admin action so a leak would have something to show.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/disable")
+                .header("authorization", &owner_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!state.tailcat.audit_tail(50).is_empty());
+
+    for (bearer, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(&member_bearer), StatusCode::FORBIDDEN),
+    ] {
+        let mut request = Request::builder()
+            .uri("/audit")
+            .header("x-wabi-pipe-auth", token)
+            .header("x-wabi-pipe-client", "127.0.0.1:41000");
+        if let Some(bearer) = bearer {
+            request = request.header("authorization", bearer);
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "bearer={bearer:?}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("entries"), "refused audit leaked: {text}");
+        assert!(!text.contains("\"disable\""), "refused audit leaked: {text}");
+    }
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/audit")
+                .header("authorization", &owner_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let entries = json["entries"].as_array().expect("entries array");
+    assert!(entries
+        .iter()
+        .any(|e| e["action"] == "disable" && e["actor"] == owner));
+}
+
+/// Answer 13 (owner, 2026-12-11): private access is for registered members
+/// only. A guest or a bot may not register a device key, and is refused the
+/// whole connection-info answer, even for a key it registered before the rule.
+#[tokio::test]
+async fn private_access_refuses_guest_and_bot_auth_users() {
     use wabidb::engine::wabi_store::WabiStore;
     let tmp = tempfile::tempdir().unwrap();
     let (state, _, _) = open(tmp.path()).await;
@@ -719,21 +803,29 @@ async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
         .unwrap();
     let (bot_token, _) = state.bot_registry.create(bot_id).await.unwrap();
     let guest_id = state.wdb.create_user("guest", None, "").await.unwrap();
-    let guest_claims = serde_json::json!({
-        "sub": guest_id.to_string(), "username": "guest", "is_guest": true,
-        "exp": 9999999999i64, "iat": 0, "jti": "guest-enrollment", "token_type": "access"
-    });
-    let guest_token = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &guest_claims,
-        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-    )
-    .unwrap();
+    let mint = |sub: u64, is_guest: bool, jti: &str| {
+        let claims = serde_json::json!({
+            "sub": sub.to_string(), "username": "guest", "is_guest": is_guest,
+            "exp": 9999999999i64, "iat": 0, "jti": jti, "token_type": "access"
+        });
+        jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap()
+    };
+    let guest_token = mint(guest_id, true, "guest-enrollment");
+    // A token that does not say "guest" for a password-less (guest) row is
+    // still refused: the account row decides, not only the claim.
+    let unflagged_guest_token = mint(guest_id, false, "guest-unflagged");
     let app = api::routes(state.clone()).with_state(state.clone());
-    for (credential, digit, user_id) in [
+    let refused = [
         (format!("Bearer {guest_token}"), 'a', guest_id as i64),
+        (format!("Bearer {unflagged_guest_token}"), 'c', guest_id as i64),
         (format!("Bot {bot_token}"), 'b', bot_id as i64),
-    ] {
+    ];
+    for (credential, digit, user_id) in &refused {
         let response = app
             .clone()
             .oneshot(
@@ -749,15 +841,357 @@ async fn enrollment_is_self_service_for_guest_and_bot_auth_users() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(state
-            .tailcat
-            .keys()
-            .iter()
-            .any(|k| k.user_id == user_id && k.allowed));
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!state.tailcat.keys().iter().any(|k| k.user_id == *user_id));
     }
     assert!(
         !state.tailcat.status().await.enabled,
         "enrollment alone does not enable transport"
     );
+
+    // (a) Keys a guest or a bot registered before the rule do not open
+    // /connect: the whole answer is refused, not only the address.
+    state
+        .tailcat
+        .register_key(guest_id as i64, "d".repeat(64), None)
+        .await
+        .unwrap();
+    state
+        .tailcat
+        .register_key(bot_id as i64, "e".repeat(64), None)
+        .await
+        .unwrap();
+    for (credential, _, _) in &refused {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/connect")
+                    .header("authorization", credential)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("address"), "refusal leaks address: {text}");
+        assert!(!text.contains("pipePort"), "refusal leaks pipePort: {text}");
+    }
+
+    // (b) A registered member still registers a key, allowed at once.
+    let member_id = state
+        .wdb
+        .create_user("registered-member", None, "member-password-hash")
+        .await
+        .unwrap();
+    let member_token = mint(member_id, false, "member-enrollment");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/keys")
+                .header("authorization", format!("Bearer {member_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"publicKey": "f".repeat(64)}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(state
+        .tailcat
+        .keys()
+        .iter()
+        .any(|k| k.user_id == member_id as i64 && k.allowed));
+}
+
+/// Revoking, blocking or re-allowing a device key is a staff power on the
+/// key's owner: a non-owner admin may not touch the server owner's key or a
+/// peer admin's, and may not lift a block on its own key, while it still
+/// manages a member's keys and revokes or blocks its own, and the owner
+/// manages anyone's.
+#[tokio::test]
+async fn device_key_admin_actions_reach_only_keys_of_lower_rank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member) = open(&tmp.path().join("data")).await;
+    *state.owner_user_id.write().await = Some(owner);
+    let admin = state.wdb.create_user("tailcat-admin", None, "unused").await.unwrap() as i64;
+    let peer = state.wdb.create_user("tailcat-peer-admin", None, "unused").await.unwrap() as i64;
+    for uid in [admin, peer] {
+        state
+            .wdb
+            .ingest_event(
+                "rbac",
+                "assign_role",
+                &serde_json::json!({
+                    "userId": uid, "workspaceId": "default-workspace",
+                    "role": "Admin", "assignedBy": owner,
+                }),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(state.is_owner(owner).await);
+    assert!(state.is_admin(admin).await && !state.is_owner(admin).await);
+    assert!(state.is_admin(peer).await);
+    let secret = state.config.jwt_secret.clone();
+    let app: axum::Router = api::routes(state.clone()).with_state(state.clone());
+
+    let mut ids = std::collections::HashMap::new();
+    for (uid, digit) in [(owner, "1"), (peer, "2"), (member, "3"), (admin, "4")] {
+        let record = state
+            .tailcat
+            .register_key(uid, digit.repeat(64), None)
+            .await
+            .unwrap();
+        ids.insert(uid, record.id);
+    }
+    let send = |method: &'static str, path: String, actor: i64, body: Option<bool>| {
+        let app = app.clone();
+        let token = mint_token(&secret, &actor.to_string());
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"));
+            let request = match body {
+                Some(allowed) => request
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "allowed": allowed }).to_string())),
+                None => request.body(Body::empty()),
+            };
+            app.oneshot(request.unwrap()).await.unwrap().status()
+        }
+    };
+    let allowed = |uid: i64| {
+        state
+            .tailcat
+            .keys()
+            .iter()
+            .find(|k| k.user_id == uid)
+            .map(|k| k.allowed)
+    };
+
+    // The owner blocks the peer admin's key.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&peer]), owner, Some(false)).await,
+        StatusCode::OK
+    );
+    // The admin blocks its own key.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&admin]), admin, Some(false)).await,
+        StatusCode::OK
+    );
+
+    let keys_before = serde_json::to_string(&state.tailcat.keys()).unwrap();
+    let audit_before = state.tailcat.audit_tail(1000).len();
+    let mut accepted = Vec::new();
+    for (method, path, body, label) in [
+        ("PUT", format!("/keys/{}/access", ids[&owner]), Some(false), "admin blocks the owner's key"),
+        ("PUT", format!("/keys/{}/access", ids[&peer]), Some(false), "admin blocks a peer admin's key"),
+        ("PUT", format!("/keys/{}/access", ids[&peer]), Some(true), "admin re-allows a peer admin's key the owner blocked"),
+        ("PUT", format!("/keys/{}/access", ids[&admin]), Some(true), "admin re-allows its own blocked key"),
+        ("DELETE", format!("/keys/{}", ids[&admin]), None, "admin forgets its own blocked key"),
+        ("DELETE", format!("/keys/{}", ids[&owner]), None, "admin revokes the owner's key"),
+        ("DELETE", format!("/keys/{}", ids[&peer]), None, "admin revokes a peer admin's key"),
+    ] {
+        let status = send(method, path, admin, body).await;
+        if status != StatusCode::FORBIDDEN {
+            accepted.push(format!("{label}: {status}"));
+        }
+    }
+    assert!(accepted.is_empty(), "must be refused: {accepted:?}");
+    assert_eq!(
+        serde_json::to_string(&state.tailcat.keys()).unwrap(),
+        keys_before,
+        "a refused key change writes nothing"
+    );
+    assert_eq!(
+        state.tailcat.audit_tail(1000).len(),
+        audit_before,
+        "a refused key change is not audited"
+    );
+    assert_eq!(allowed(owner), Some(true));
+    assert_eq!(allowed(peer), Some(false));
+    assert_eq!(allowed(admin), Some(false));
+
+    // A higher rank on a lower one, an account on itself, and the owner on
+    // anyone still work.
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&member]), admin, Some(false)).await,
+        StatusCode::OK,
+        "admin blocks a member's key"
+    );
+    assert_eq!(allowed(member), Some(false));
+    assert_eq!(
+        send("DELETE", format!("/keys/{}", ids[&member]), admin, None).await,
+        StatusCode::OK,
+        "admin revokes a member's key"
+    );
+    assert_eq!(allowed(member), None);
+    // Forgetting its own blocked key and registering it again would lift
+    // the block, so the admin's block stays until the owner lifts it.
+    let again = state.tailcat.register_key(admin, "4".repeat(64), None).await.unwrap();
+    assert!(!again.allowed, "re-registering a blocked device stays blocked");
+    assert_eq!(allowed(admin), Some(false));
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&admin]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows the admin's key"
+    );
+    assert_eq!(
+        send("DELETE", format!("/keys/{}", ids[&admin]), admin, None).await,
+        StatusCode::OK,
+        "admin revokes its own allowed key"
+    );
+    assert_eq!(allowed(admin), None);
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&peer]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows a peer admin's key"
+    );
+    assert_eq!(allowed(peer), Some(true));
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&owner]), owner, Some(false)).await,
+        StatusCode::OK,
+        "the owner blocks its own key"
+    );
+    assert_eq!(
+        send("PUT", format!("/keys/{}/access", ids[&owner]), owner, Some(true)).await,
+        StatusCode::OK,
+        "the owner re-allows its own key"
+    );
+    assert_eq!(allowed(owner), Some(true));
+}
+
+/// A key another account already holds is refused with one plain 409, the
+/// same body whoever holds it (member, guest, bot, blocked copy), naming no
+/// account; nothing is taken over; a malformed key is still a 400; the
+/// holder re-registering its own key still succeeds.
+#[tokio::test]
+async fn held_device_key_refusal_is_one_plain_conflict() {
+    use wabidb::engine::wabi_store::WabiStore;
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, member_a) = open(tmp.path()).await;
+    let member_c = state
+        .wdb
+        .create_user("tailcat-c", None, "unused")
+        .await
+        .unwrap() as i64;
+    let guest = state
+        .wdb
+        .create_user("tailcat-guest", None, "")
+        .await
+        .unwrap() as i64;
+    let bot = state
+        .wdb
+        .create_user("tailcat-bot", None, "unused")
+        .await
+        .unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let bot = bot as i64;
+
+    let seeded = [("5", member_a), ("6", guest), ("7", bot), ("8", member_a)];
+    let mut blocked_id = String::new();
+    for (digit, holder) in seeded {
+        let record = state
+            .tailcat
+            .register_key(holder, digit.repeat(64), None)
+            .await
+            .unwrap();
+        if digit == "8" {
+            blocked_id = record.id;
+        }
+    }
+    state
+        .tailcat
+        .set_key_allowed(&blocked_id, false, owner)
+        .await
+        .unwrap();
+
+    let secret = state.config.jwt_secret.clone();
+    let app = api::routes(state.clone()).with_state(state.clone());
+    let post = |user: i64, key: String| {
+        let app = app.clone();
+        let token = mint_token(&secret, &user.to_string());
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/keys")
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            serde_json::json!({"publicKey": key}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, body)
+        }
+    };
+
+    // (a) A key a member holds: 409 with the plain message, no account id.
+    let (status, first) = post(member_c, "5".repeat(64)).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&first)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(json["error"], wabi_tailcat::DEVICE_KEY_HELD);
+    assert_eq!(json["type"], "Conflict");
+    assert!(!json["error"]
+        .as_str()
+        .unwrap()
+        .contains(&member_a.to_string()));
+
+    // (b) Guest, bot and blocked-copy holders give the very same body.
+    for digit in ["6", "7", "8"] {
+        let (status, body) = post(member_c, digit.repeat(64)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "holder of {digit}");
+        assert_eq!(body, first, "holder of {digit} is told apart");
+    }
+
+    // (c) Nothing was taken over: one record per key, original holder.
+    let stored: Vec<serde_json::Value> = serde_json::from_slice(
+        &std::fs::read(tmp.path().join("tailcat").join("keys.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored.len(), seeded.len());
+    for (digit, holder) in seeded {
+        let matching: Vec<_> = stored
+            .iter()
+            .filter(|k| {
+                k["public_key"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&digit.repeat(64))
+            })
+            .collect();
+        assert_eq!(matching.len(), 1, "key {digit}");
+        assert_eq!(matching[0]["user_id"], holder, "key {digit}");
+    }
+
+    // (d) A malformed key is still a 400.
+    let (status, _) = post(member_c, "zz".into()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // (e) The holder re-registering its own key still succeeds.
+    let (status, body) = post(member_a, "5".repeat(64)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 }

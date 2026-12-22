@@ -44,6 +44,56 @@ fn is_hop_by_hop(name: &http::HeaderName, upgrading: bool) -> bool {
     )
 }
 
+/// Origins the Wabi desktop app loads from: the same set
+/// `crate::hosting::local_main_origin` accepts for the main window.
+const PACKAGED_APP_ORIGINS: [&str; 3] = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+const DEVELOPMENT_APP_ORIGIN: &str = "http://localhost:5173";
+
+/// The forwarder answers only requests addressed to its own loopback name
+/// and port, and only from the Wabi app's own web origin. A foreign Host
+/// (DNS rebinding) or a foreign Origin (any other web page, `null`
+/// included) is refused. A request without Origin passes this check: the
+/// app's own `<img>`/`<video>` loads send none.
+fn admitted_host_and_origin(headers: &http::HeaderMap, listen_port: u16, development: bool) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = match (hosts.next(), hosts.next()) {
+        (Some(host), None) => host,
+        _ => return false,
+    };
+    let Ok(host) = host.to_str() else {
+        return false;
+    };
+    let host_ok = [format!("127.0.0.1:{listen_port}"), format!("localhost:{listen_port}")]
+        .iter()
+        .any(|own| host.eq_ignore_ascii_case(own));
+    if !host_ok {
+        return false;
+    }
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    match (origins.next(), origins.next()) {
+        (None, _) => true,
+        (Some(origin), None) => match origin.to_str() {
+            Ok(origin) => {
+                PACKAGED_APP_ORIGINS.contains(&origin) || (development && origin == DEVELOPMENT_APP_ORIGIN)
+            }
+            Err(_) => false,
+        },
+        (Some(_), Some(_)) => false,
+    }
+}
+
+fn refused() -> Response<PBody> {
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(
+            http_body_util::Full::new(Bytes::from_static(b"This private tunnel only serves the Wabi app"))
+                .map_err(|never| match never {})
+                .boxed(),
+        )
+        .expect("static response")
+}
+
 /// Run the forwarder on a pre-bound loopback listener until `shutdown` fires.
 /// `target_authority` is e.g. `server.tailcat:3102`.
 pub async fn run(
@@ -53,6 +103,8 @@ pub async fn run(
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let listen = listener.local_addr()?;
+    let listen_port = listen.port();
+    let development = cfg!(debug_assertions);
     let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks_port}"))?;
     let client = reqwest::Client::builder().proxy(proxy).build()?;
     log::info!("[tailcat-proxy] forwarder on {listen} -> {target_authority} via socks:{socks_port}");
@@ -77,7 +129,11 @@ pub async fn run(
                     let service = service_fn(move |req| {
                         let client = client.clone();
                         let target = target.clone();
-                        async move { Ok::<_, std::convert::Infallible>(proxy_one(client, target, req).await) }
+                        async move {
+                            Ok::<_, std::convert::Infallible>(
+                                proxy_one(client, target, listen_port, development, req).await,
+                            )
+                        }
                     });
                     // with_upgrades(): socket.io websockets.
                     let _ = hyper::server::conn::http1::Builder::new()
@@ -93,8 +149,13 @@ pub async fn run(
 async fn proxy_one(
     client: reqwest::Client,
     target: String,
+    listen_port: u16,
+    development: bool,
     req: Request<Incoming>,
 ) -> Response<PBody> {
+    if !admitted_host_and_origin(req.headers(), listen_port, development) {
+        return refused();
+    }
     match proxy_inner(client, &target, req).await {
         Ok(res) => res,
         Err(e) => {
@@ -248,10 +309,13 @@ mod upgrade_tests {
             let (stream, _peer) = proxy_listener.accept().await.unwrap();
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
             let target = target.to_string();
+            let listen_port = proxy_address.port();
             let service = service_fn(move |req| {
                 let client = client.clone();
                 let target = target.clone();
-                async move { Ok::<_, std::convert::Infallible>(proxy_one(client, target, req).await) }
+                async move {
+                    Ok::<_, std::convert::Infallible>(proxy_one(client, target, listen_port, false, req).await)
+                }
             });
             hyper::server::conn::http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), service)
@@ -261,7 +325,11 @@ mod upgrade_tests {
         });
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut client = TcpStream::connect(proxy_address).await.unwrap();
-            client.write_all(b"GET /upgrade HTTP/1.1\r\nHost: localhost\r\nConnection: upgrade\r\nUpgrade: wabi-test\r\n\r\n").await.unwrap();
+            let request = format!(
+                "GET /upgrade HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: upgrade\r\nUpgrade: wabi-test\r\n\r\n",
+                proxy_address.port()
+            );
+            client.write_all(request.as_bytes()).await.unwrap();
             let mut headers = Vec::new();
             while !headers.ends_with(b"\r\n\r\n") {
                 headers.push(client.read_u8().await.unwrap());
@@ -278,5 +346,165 @@ mod upgrade_tests {
         }).await.expect("upgrade round trip must not hang");
         upstream.await.unwrap();
         forwarder.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::admitted_host_and_origin;
+    use http::{header, HeaderMap, HeaderValue};
+
+    fn headers(hosts: &[&str], origin: Option<&str>) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for host in hosts {
+            map.append(header::HOST, HeaderValue::from_str(host).unwrap());
+        }
+        if let Some(origin) = origin {
+            map.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn own_host_without_origin_is_admitted() {
+        assert!(admitted_host_and_origin(&headers(&["127.0.0.1:41000"], None), 41000, false));
+        assert!(admitted_host_and_origin(&headers(&["LOCALHOST:41000"], None), 41000, false));
+    }
+
+    #[test]
+    fn app_origins_are_admitted() {
+        for origin in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
+            assert!(admitted_host_and_origin(&headers(&["localhost:41000"], Some(origin)), 41000, false), "{origin}");
+            assert!(admitted_host_and_origin(&headers(&["127.0.0.1:41000"], Some(origin)), 41000, true), "{origin}");
+        }
+    }
+
+    #[test]
+    fn foreign_or_missing_host_is_refused() {
+        assert!(!admitted_host_and_origin(&headers(&["attacker.example:41000"], None), 41000, false));
+        assert!(!admitted_host_and_origin(&headers(&["127.0.0.1:41001"], None), 41000, false));
+        assert!(!admitted_host_and_origin(&headers(&["127.0.0.1"], None), 41000, false));
+        assert!(!admitted_host_and_origin(&headers(&[], None), 41000, false));
+        assert!(!admitted_host_and_origin(
+            &headers(&["127.0.0.1:41000", "attacker.example:41000"], Some("tauri://localhost")),
+            41000,
+            false
+        ));
+        assert!(!admitted_host_and_origin(&headers(&["127.0.0.1:41000", "127.0.0.1:41000"], None), 41000, false));
+    }
+
+    #[test]
+    fn foreign_origins_are_refused() {
+        for origin in ["https://evil.example", "null", "http://127.0.0.1:41000", "tauri://localhost.evil.example"] {
+            assert!(!admitted_host_and_origin(&headers(&["127.0.0.1:41000"], Some(origin)), 41000, true), "{origin}");
+        }
+    }
+
+    #[test]
+    fn development_origin_is_admitted_only_in_development() {
+        let map = headers(&["127.0.0.1:41000"], Some("http://localhost:5173"));
+        assert!(admitted_host_and_origin(&map, 41000, true));
+        assert!(!admitted_host_and_origin(&map, 41000, false));
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    async fn counting_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    let service = service_fn(move |_req: Request<Incoming>| {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            Ok::<_, std::convert::Infallible>(
+                                Response::builder().status(StatusCode::OK).body(empty()).unwrap(),
+                            )
+                        }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        (address, count)
+    }
+
+    async fn forwarder(target: SocketAddr) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let client = client.clone();
+                let target = target.to_string();
+                let listen_port = address.port();
+                tokio::spawn(async move {
+                    let service = service_fn(move |req| {
+                        let client = client.clone();
+                        let target = target.clone();
+                        async move {
+                            Ok::<_, std::convert::Infallible>(
+                                proxy_one(client, target, listen_port, false, req).await,
+                            )
+                        }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        address
+    }
+
+    async fn send(proxy: SocketAddr, host: &str, origin: Option<&str>) -> String {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut stream = TcpStream::connect(proxy).await.unwrap();
+            let origin = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+            let request = format!("GET /api/health HTTP/1.1\r\nHost: {host}\r\n{origin}Connection: close\r\n\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).await.unwrap();
+            String::from_utf8_lossy(&response).into_owned()
+        })
+        .await
+        .expect("forwarder must answer")
+    }
+
+    #[tokio::test]
+    async fn refused_requests_never_reach_the_private_server() {
+        let (upstream, count) = counting_upstream().await;
+        let proxy = forwarder(upstream).await;
+        let own_host = format!("127.0.0.1:{}", proxy.port());
+
+        let rebound = send(proxy, &format!("attacker.example:{}", proxy.port()), None).await;
+        assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
+        assert!(rebound.contains("This private tunnel only serves the Wabi app"), "{rebound}");
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+
+        let foreign = send(proxy, &own_host, Some("https://evil.example")).await;
+        assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+
+        let app = send(proxy, &own_host, Some("tauri://localhost")).await;
+        assert!(app.starts_with("HTTP/1.1 200"), "{app}");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }

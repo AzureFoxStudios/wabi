@@ -400,8 +400,17 @@ impl ApiClient {
         self.token = Some(token);
     }
 
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
     pub fn clear_token(&mut self) {
         self.token = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_for_test(&self) -> Option<&str> {
+        self.token.as_deref()
     }
 
     fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -409,6 +418,34 @@ impl ApiClient {
             req.bearer_auth(t)
         } else {
             req
+        }
+    }
+
+    /// The request that ends this client's sign-in on the server. None when
+    /// there is no token, so there is no sign-in to end.
+    fn logout_request(&self) -> Option<reqwest::RequestBuilder> {
+        self.token.as_ref()?;
+        let url = format!("{}/api/auth/logout", self.base_url);
+        Some(self.auth(self.client.post(&url)))
+    }
+
+    /// Tell the server to end this sign-in. Gives up after 5 seconds so a
+    /// slow or unreachable server cannot hold the terminal for long.
+    pub async fn logout(&self) -> Result<()> {
+        let req = self
+            .logout_request()
+            .ok_or_else(|| anyhow::anyhow!("not signed in"))?;
+        let resp = req
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else if status == reqwest::StatusCode::UNAUTHORIZED {
+            anyhow::bail!("server did not end the sign-in ({status})");
+        } else {
+            anyhow::bail!("server returned {status}");
         }
     }
 
@@ -612,21 +649,57 @@ impl ApiClient {
         })
     }
 
+    fn stepup_request(&self, password: &str) -> reqwest::Result<reqwest::Request> {
+        let url = format!("{}/api/auth/stepup", self.base_url);
+        self.auth(self.client.post(&url))
+            .json(&serde_json::json!({ "password": password }))
+            .build()
+    }
+
+    /// Re-prove the signed-in account's own password and receive a short-lived
+    /// step-up token for the `X-Stepup-Token` header.
+    pub async fn stepup(&self, password: &str) -> Result<String> {
+        let resp = self.client.execute(self.stepup_request(password)?).await?;
+        if !resp.status().is_success() {
+            let t = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Step-up failed: {t}");
+        }
+        let body: serde_json::Value = resp.json().await?;
+        body.get("stepupToken")
+            .and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("The server did not return a step-up token"))
+    }
+
+    /// The server requires the acting admin's own step-up token and refuses
+    /// temporary passwords, so neither is optional here.
+    fn reset_password_request(
+        &self,
+        target_user_id: i64,
+        new_password: &str,
+        stepup_token: &str,
+    ) -> reqwest::Result<reqwest::Request> {
+        let url = format!("{}/api/admin/users/reset-password", self.base_url);
+        self.auth(self.client.post(&url))
+            .header("X-Stepup-Token", stepup_token)
+            .json(&serde_json::json!({
+                "targetUserId": target_user_id,
+                "newPassword": new_password,
+                "temporary": false
+            }))
+            .build()
+    }
+
     pub async fn admin_reset_password(
         &self,
         target_user_id: i64,
         new_password: &str,
-        temporary: bool,
+        stepup_token: &str,
     ) -> Result<()> {
-        let url = format!("{}/api/admin/users/reset-password", self.base_url);
         let resp = self
-            .auth(self.client.post(&url))
-            .json(&serde_json::json!({
-                "targetUserId": target_user_id,
-                "newPassword": new_password,
-                "temporary": temporary
-            }))
-            .send()
+            .client
+            .execute(self.reset_password_request(target_user_id, new_password, stepup_token)?)
             .await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
@@ -888,6 +961,143 @@ fn encode_repo_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logout_request_posts_bearer_to_the_logout_route() {
+        let mut api = ApiClient::new("http://h:1");
+        api.set_token("T".into());
+        let req = api
+            .logout_request()
+            .expect("a signed-in client builds a logout request")
+            .build()
+            .expect("build request");
+        assert_eq!(req.method(), reqwest::Method::POST);
+        assert_eq!(req.url().as_str(), "http://h:1/api/auth/logout");
+        assert_eq!(
+            req.headers()
+                .get(reqwest::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer T"),
+            "the server ends the sign-in named by the bearer token"
+        );
+
+        let signed_out = ApiClient::new("http://h:1");
+        assert!(
+            signed_out.logout_request().is_none(),
+            "without a token there is no sign-in to end"
+        );
+    }
+
+    /// One-shot HTTP server on 127.0.0.1 that answers the first request
+    /// with `reply` (or never answers when None). Returns its base URL.
+    async fn one_shot_server(reply: Option<&'static str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            match reply {
+                Some(r) => {
+                    let _ = sock.write_all(r.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                }
+                None => {
+                    // Hold the connection open without answering.
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    drop(sock);
+                }
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn signed_in(base: &str) -> ApiClient {
+        let mut api = ApiClient::new(base);
+        api.set_token("T".into());
+        api
+    }
+
+    #[tokio::test]
+    async fn logout_succeeds_when_the_server_ends_the_sign_in() {
+        let base =
+            one_shot_server(Some("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"))
+                .await;
+        signed_in(&base).logout().await.expect("200 ends the sign-in");
+    }
+
+    #[tokio::test]
+    async fn logout_reports_a_401_as_the_sign_in_not_ended() {
+        let base = one_shot_server(Some(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ))
+        .await;
+        let err = signed_in(&base).logout().await.expect_err("401 is not success");
+        assert!(
+            err.to_string().contains("did not end the sign-in"),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_gives_up_on_a_silent_server_within_about_five_seconds() {
+        let base = one_shot_server(None).await;
+        let started = std::time::Instant::now();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            signed_in(&base).logout(),
+        )
+        .await
+        .expect("logout() must give up by itself before the outer 8s guard");
+        assert!(res.is_err(), "a silent server is not a finished sign-out");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(7),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_without_a_token_sends_nothing() {
+        let err = ApiClient::new("http://127.0.0.1:9")
+            .logout()
+            .await
+            .expect_err("no token, no sign-in to end");
+        assert!(err.to_string().contains("not signed in"), "got: {err}");
+    }
+
+    #[test]
+    fn admin_reset_password_sends_own_stepup_and_never_temporary() {
+        let api = ApiClient::new("http://127.0.0.1:3001");
+        let req = api
+            .reset_password_request(42, "new-secret-pw", "stepup-abc")
+            .expect("build request");
+        assert_eq!(req.url().path(), "/api/admin/users/reset-password");
+        assert_eq!(
+            req.headers()
+                .get("x-stepup-token")
+                .and_then(|v| v.to_str().ok()),
+            Some("stepup-abc"),
+            "the server refuses a reset without the caller's own step-up"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(req.body().and_then(|b| b.as_bytes()).expect("json body"))
+                .unwrap();
+        assert_eq!(body["targetUserId"], 42);
+        assert_eq!(body["newPassword"], "new-secret-pw");
+        // The server answers 400 to temporary:true.
+        assert_eq!(body["temporary"], false);
+
+        let stepup = api.stepup_request("own-pw").expect("build request");
+        assert_eq!(stepup.url().path(), "/api/auth/stepup");
+        let body: serde_json::Value =
+            serde_json::from_slice(stepup.body().and_then(|b| b.as_bytes()).expect("json body"))
+                .unwrap();
+        assert_eq!(body, serde_json::json!({ "password": "own-pw" }));
+    }
 
     #[test]
     fn channel_kind_parses_known_and_unknown_types() {

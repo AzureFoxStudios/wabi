@@ -34,7 +34,9 @@ exercised while the cache is cold, i.e. exactly in the post-deploy window.
    expected, not a bug. To probe authenticated you need a guest token, but
    `POST /api/auth/guest` is rate-limited fast from one IP (403 after ~4
    attempts, long cooldown) — don't burn attempts; read the handler code
-   instead. Code-reading found the suspect faster than another live probe.
+   instead. On a server built from branch `claude/bold-pasteur-gfch5s`
+   (not merged or deployed) it also answers 403 "Guest access is disabled
+   on this server" unless guests were switched on, so it may give no token. Code-reading found the suspect faster than another live probe.
 4. Read the join handler for cache-vs-fallback branches before touching
    frontend stores — the frontend merge logic was fine here.
 

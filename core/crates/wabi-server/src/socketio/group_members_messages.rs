@@ -54,11 +54,15 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         return;
     }
     let my_user_id = identity.user_id;
-    let my_username = identity.username;
-    if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
-        let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
-        return;
-    }
+    let channel = match crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
+        Ok(channel) => channel,
+        Err(error) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
+            return;
+        }
+    };
+    // Staff rank gives no edit power inside a DM or group, as with delete.
+    let is_private_conversation = crate::channel_access::is_conversation(channel.channel_kind);
 
     // Keep edits ordered with encryption mode changes just like new sends.
     let encryption_policy_guard = state.app.retention_policy_lock.lock().await;
@@ -73,20 +77,47 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     };
+    // A channel mute stops edits as it stops new sends.
+    match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
+        Ok(false) => {}
+        Ok(true) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel." }));
+            return;
+        }
+        Err(error) => {
+            warn!("[sio] could not check edit mute: {error}");
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
+            return;
+        }
+    }
+    // Answer 14: only moderators and above post, or edit, in Announcement channels.
+    match crate::channel_access::require_announcement_poster(&state.app, my_user_id, channel.channel_kind).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Forbidden(_)) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "announcement_staff_only", "error": "Only moderators and above can post in announcement channels." }));
+            return;
+        }
+        Err(_) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
+            return;
+        }
+    }
 
-    let is_admin = my_user_id > 0 && state.app.is_admin(my_user_id).await;
+    let is_admin = my_user_id > 0 && !is_private_conversation && state.app.is_admin(my_user_id).await;
     let mut owns_message = false;
+    let mut author: Option<i64> = None;
 
-    // Session cache identity check covers live messages and guests.
+    // Session cache identity check covers live messages. Authorship is the
+    // account id only (`user-<id>` from socket sends, the bare id from REST
+    // live sends); display names are reusable and never prove authorship.
     {
         let session = state.app.session_messages.read().await;
         if let Some(msgs) = session.get(&channel_id) {
             if let Some(m) = msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str())) {
-                let author = m.get("user").and_then(|v| v.as_str()).unwrap_or("");
                 let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
-                if (!my_username.is_empty() && author == my_username)
-                    || author_uid == socket.id.to_string()
-                    || (my_user_id > 0 && author_uid == format!("user-{}", my_user_id))
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+                if my_user_id > 0
+                    && (author_uid == format!("user-{}", my_user_id) || author_uid == my_user_id.to_string())
                 {
                     owns_message = true;
                 }
@@ -95,7 +126,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     }
     if !owns_message && my_user_id > 0 {
         match state.app.wdb.get_message_typed(&message_id).await {
-            Ok(Some(m)) => owns_message = m.author_user_id == my_user_id as u64,
+            Ok(Some(m)) => {
+                owns_message = m.author_user_id == my_user_id as u64;
+                author = Some(m.author_user_id as i64);
+            }
             Ok(None) => {}
             Err(e) => warn!("Failed to check message ownership: {}", e),
         }
@@ -110,6 +144,36 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             &json!({ "messageId": message_id, "error": "Cannot edit others' messages" }),
         );
         return;
+    }
+    // A staff edit reaches only an author the editor strictly outranks. An
+    // author that cannot be resolved is left to the owner.
+    if !owns_message {
+        let allowed = match author {
+            Some(author) => state.app.outranks(my_user_id, author).await,
+            None => state.app.is_owner(my_user_id).await,
+        };
+        if !allowed {
+            let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only edit messages of members of lower rank"}));
+            return;
+        }
+    }
+
+    // New server-readable text meets the same safety rules as a new send,
+    // whether the author or staff wrote it. Any restriction a rule applies
+    // falls on the editor, never on the message's author.
+    let mut safety_flag = None;
+    if !e2ee && !state.app.is_owner(my_user_id).await {
+        let Some(blacklist) = state.app.get_blacklist().await else {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel restrictions could not be checked." }));
+            return;
+        };
+        match apply_safety_rules(&state, &io, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation).await {
+            Ok(rule) => safety_flag = rule,
+            Err((code, error)) => {
+                let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": error }));
+                return;
+            }
+        }
     }
 
     let mut found_in_session = false;
@@ -141,6 +205,13 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     }
 
     drop(encryption_policy_guard);
+    if let Some(rule) = safety_flag {
+        if let Err(error) = crate::api::server_center::record_safety_flag(&state.app, &channel_id, &message_id, my_user_id, &identity.username, &rule).await {
+            warn!("[safety] message {} edited but flag case could not be recorded: {}", message_id, error);
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "safety_flag_unconfirmed", "error": format!("Message {message_id} may be changed, but its safety flag could not be recorded. Check history before retrying.") }));
+            return;
+        }
+    }
     let _ = io.to(channel_id.clone()).emit(
         "message-edited",
         &json!({ "channelId": channel_id, "messageId": message_id, "newText": new_text, "encrypted": e2ee }),
@@ -148,7 +219,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 }
 
 /// Toggle the pinned state of a message. Only the server owner or an admin
-/// (mods+ per the RBAC TODO) may pin. Mirrors the edit/delete permission gate.
+/// may pin, and in a community channel only a message of their own or of an
+/// author they strictly outrank.
 async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
@@ -181,6 +253,36 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
             }),
         );
         return;
+    }
+    // In a community channel staff pin another account's message only when
+    // they strictly outrank its author; an unresolved author is left to the
+    // owner. Pinning inside a DM or group is unchanged. With the owner's
+    // staff_peer_actions switch on, an admin also pins a different admin's
+    // message, only in a channel known to be a community channel (a failed
+    // lookup is not).
+    let channel_lookup = state.app.wdb.get_channel(&channel_id).await;
+    let is_private_conversation = matches!(&channel_lookup, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
+    let known_community = matches!(&channel_lookup, Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind));
+    if !is_private_conversation {
+        let mut author: Option<i64> = None;
+        {
+            let session = state.app.session_messages.read().await;
+            if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
+                let author_uid = m.get("userId").and_then(|v| v.as_str()).unwrap_or("");
+                author = author_uid.strip_prefix("user-").unwrap_or(author_uid).parse::<i64>().ok();
+            }
+        }
+        if author.is_none() {
+            if let Ok(Some(m)) = state.app.wdb.get_message_typed(&message_id).await { author = Some(m.author_user_id as i64); }
+        }
+        let allowed = match author {
+            Some(author) => author == user_id || state.app.outranks(user_id, author).await || (known_community && state.app.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, author).await),
+            None => is_owner,
+        };
+        if !allowed {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only pin messages of members of lower rank"}));
+            return;
+        }
     }
 
     let mut new_pinned = false;

@@ -77,7 +77,8 @@
 
 	// ---------------------------------------------------------------- who may do what
 	$: isStaff = canManageChannel($currentUser?.highestRole);
-	$: canClearMessages = isStaff;
+	// Clearing reaches every author at once, so the server allows only its owner.
+	$: canClearMessages = $currentUser?.highestRole === 'owner';
 	$: canDeleteChannel = isStaff && channel.id !== 'general' && channel.id !== 'voice';
 
 	$: channelKind = (channel.type || 'text') as string;
@@ -632,7 +633,7 @@
 			cleanup();
 			console.warn('[channel-settings] clear failed', payload?.error);
 			clearState = 'error';
-			clearProblem = $_('chset.clear_nothing');
+			clearProblem = payload?.error || $_('chset.clear_nothing');
 		};
 		const cleanup = () => {
 			clearTimeout(timer);

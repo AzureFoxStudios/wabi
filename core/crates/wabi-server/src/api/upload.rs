@@ -10,6 +10,11 @@
 //! - Completed files: `{uploads_dir}/{uuid}.{ext}`
 //!
 //! The server must also serve static files from uploads_dir via a separate route.
+//!
+//! Credentials: init and complete need the signed-in account that started the
+//! upload (resuming through init too). The chunk route needs only the
+//! `x-upload-token` header, a capability token for that one upload; see
+//! [`upload_chunk`] for why the account is not checked there.
 
 use axum::{
     extract::{Query, State},
@@ -169,7 +174,7 @@ async fn init_upload(
     Json(req): Json<InitUploadRequest>,
 ) -> Result<Json<InitUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload files").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload files".into()));
     }
     if !req.channel_id.is_empty() {
         let channel = crate::channel_access::require_participation(&state, auth.user_id, &req.channel_id).await?;
@@ -297,7 +302,16 @@ fn complete_size_matches(uploaded_bytes: u64, declared_size: u64, actual_size: u
     uploaded_bytes == declared_size && actual_size == declared_size
 }
 
-/// Upload a chunk
+/// Upload a chunk.
+///
+/// `x-upload-token` is a capability token for one upload: whoever holds it can
+/// append the next bytes at the session's current position, and nothing else.
+/// It is handed out only in the init response to the account that started (or
+/// resumes) the upload. The signed-in account is deliberately not checked here
+/// (owner's answer to question 46: upload reliability first): a 15-minute
+/// access token that lapses during a long upload must not stop it in the
+/// middle. Resuming and completing the upload do check the account. A wrong
+/// token is refused before any byte is staged.
 async fn upload_chunk(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -588,12 +602,14 @@ async fn upload_simple(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload branding assets").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot use this upload".into()));
     }
 
     // WS-3e: require admin for branding uploads.
     if !state.is_admin(auth.user_id).await {
-        return Err(anyhow::anyhow!("Only admins can upload branding assets").into());
+        return Err(crate::error::AppError::Forbidden(
+            "Only admins can use this upload; use the attachment upload for other files".into(),
+        ));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
@@ -617,6 +633,17 @@ async fn upload_simple(
 
     if file_data.is_empty() {
         return Err(anyhow::anyhow!("No file data provided").into());
+    }
+
+    // The body wait can outlast a revocation, a ban or a demotion. Recheck
+    // the credential and the admin role after it, and hold both proofs
+    // (role changes take the membership gate) until the asset is published.
+    let _membership = state.membership_gate.clone().read_owned().await;
+    let _credential = auth.admit_current(&state).await?;
+    if !state.is_admin(auth.user_id).await {
+        return Err(crate::error::AppError::Forbidden(
+            "Only admins can use this upload; use the attachment upload for other files".into(),
+        ));
     }
 
     let ext = std::path::Path::new(&filename)
@@ -681,7 +708,7 @@ pub async fn upload_background_image(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<BackgroundImageResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload backgrounds").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload backgrounds".into()));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
@@ -809,7 +836,7 @@ pub async fn upload_profile_media(
     mut multipart: axum::extract::Multipart,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload media").into());
+        return Err(crate::error::AppError::Forbidden("Guests cannot upload media".into()));
     }
 
     let mut file_data: Vec<u8> = Vec::new();
@@ -892,7 +919,9 @@ pub async fn upload_profile_picture(
 ) -> Result<Json<ProfilePictureResponse>> {
     // WS-3e: guests cannot upload profile pictures.
     if auth.is_guest {
-        return Err(anyhow::anyhow!("Guests cannot upload profile pictures").into());
+        return Err(crate::error::AppError::Forbidden(
+            "Guests cannot upload profile pictures".into(),
+        ));
     }
 
     let mut file_data: Vec<u8> = Vec::new();

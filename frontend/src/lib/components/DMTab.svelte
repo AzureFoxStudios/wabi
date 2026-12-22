@@ -315,8 +315,15 @@
 			danger: true
 		});
 		if (!remove) return;
-		deleteDM(channel.id);
-		if (selectedDmId === channel.id) layoutStore.closeRightDm();
+		const wasSelected = selectedDmId === channel.id;
+		// A refused delete (for example a timed-out participant) keeps the DM
+		// open and says why; only an accepted or queued delete closes it.
+		const result = await deleteDM(channel.id);
+		if (result.ok === false) {
+			showToast(result.error, 'error');
+			return;
+		}
+		if (wasSelected) layoutStore.closeRightDm();
 	}
 
 	async function startDMQuickCall(user: User, withVideo: boolean) {

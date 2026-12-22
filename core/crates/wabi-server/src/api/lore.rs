@@ -9,21 +9,46 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tracing::{info, warn};
 
-use super::lore_auth::{LoreReadUser, LoreWriteUser, OptionalLoreReadUser, TokenScope};
+use super::lore_auth::{
+    LoreProbeUser, LoreReadUser, LoreWriteUser, OptionalLoreReadUser, TokenScope,
+};
 use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
 /// HMAC-SHA256 signature helper for signed download URLs (L7).
-/// Payload: `{channel_id}|{user_id}|{path}|{expires}` — user is embedded so
-/// membership can be re-checked at download time, not just at mint time.
-fn lore_signature(secret: &str, channel_id: i64, user_id: i64, path: &str, expires: i64) -> String {
+/// Payload: `{channel_id}|{user_id}|{expires}|{revision}|{path}` — user is
+/// embedded so membership can be re-checked at download time, not just at
+/// mint time. The revision is `head` when absent and length-prefixed when
+/// present, so a link serves only the revision it was signed for.
+fn lore_signature_payload(
+    channel_id: i64,
+    user_id: i64,
+    path: &str,
+    revision: Option<&str>,
+    expires: i64,
+) -> String {
+    let revision = match revision {
+        Some(revision) => format!("rev{}:{revision}", revision.len()),
+        None => "head".to_string(),
+    };
+    format!("{channel_id}|{user_id}|{expires}|{revision}|{path}")
+}
+
+fn lore_signature(
+    secret: &str,
+    channel_id: i64,
+    user_id: i64,
+    path: &str,
+    revision: Option<&str>,
+    expires: i64,
+) -> String {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     type HmacSha256 = Hmac<Sha256>;
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
-    mac.update(format!("{channel_id}|{user_id}|{path}|{expires}").as_bytes());
+    mac.update(lore_signature_payload(channel_id, user_id, path, revision, expires).as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
 
@@ -32,6 +57,7 @@ fn valid_lore_signature(
     channel_id: i64,
     user_id: i64,
     path: &str,
+    revision: Option<&str>,
     expires: i64,
     signature: &str,
 ) -> bool {
@@ -43,7 +69,7 @@ fn valid_lore_signature(
         return false;
     };
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC key");
-    mac.update(format!("{channel_id}|{user_id}|{path}|{expires}").as_bytes());
+    mac.update(lore_signature_payload(channel_id, user_id, path, revision, expires).as_bytes());
     mac.verify_slice(&bytes).is_ok()
 }
 
@@ -254,12 +280,24 @@ async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serd
 /// Workspace-role gates for Lore (L8).
 /// Owner/Admin/Developer = full edit; Artist = asset-write only; Viewer = read-only.
 async fn lore_role(state: &AppState, user_id: i64) -> Option<String> {
-    state
+    let role = state
         .wdb
         .get_user_role("default-workspace", user_id as u64)
         .await
         .ok()
-        .flatten()
+        .flatten();
+    // A bot is never staff (`is_admin`, `has_role`): a stored Owner, Admin or
+    // Moderator role must not give it every capability, lore.admin included,
+    // or the bundle of a custom Lore role that reuses a staff id.
+    if user_id > 0
+        && state.is_bot_user(user_id as u64).await
+        && role.as_deref().is_some_and(|r| {
+            ["owner", "admin", "moderator"].iter().any(|staff| r.eq_ignore_ascii_case(staff))
+        })
+    {
+        return None;
+    }
+    role
 }
 
 async fn can_edit_lore(state: &AppState, user_id: i64) -> bool {
@@ -312,6 +350,16 @@ pub(crate) async fn can_lore(state: &AppState, user_id: i64, capability: &str) -
         },
         None => default_fallback(),
     }
+}
+
+/// Rank rule for a Lore power used on another account (its connect token or
+/// a repo it created): refused when that account holds a staff rank the
+/// actor does not strictly outrank. Member-rank targets keep the plain
+/// capability gate. An unknown rank counts as the owner's.
+async fn lore_rank_refuses(state: &AppState, actor: i64, target: i64) -> bool {
+    target != actor
+        && state.staff_rank(target).await.unwrap_or(3) > 0
+        && !state.outranks(actor, target).await
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -445,6 +493,34 @@ async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) 
     Ok(())
 }
 
+/// Write paths: the strict member check plus channel_access::require_participation,
+/// so channel timeouts and the rules acknowledgement stop Lore writes too.
+/// Reads keep ensure_channel_member, so a timed-out member can still read.
+async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
+    let ch_str = format!("ch_{:x}", channel_id);
+    crate::auth_extractor::ensure_active_principal(state, user_id).await?;
+    crate::channel_access::require_participation(state, user_id, &ch_str).await?;
+    let members = state.wdb.list_channel_members(&ch_str).await?;
+    if !members.iter().any(|m| m.user_id == user_id as u64) {
+        return Err(AppError::Forbidden(format!(
+            "User {user_id} is not a member of channel {channel_id}"
+        )));
+    }
+    Ok(())
+}
+
+/// A repo name that is one plain URL path segment: `[A-Za-z0-9._-]`, not
+/// empty, not `.` or `..`. Anything else could name the same repo as a
+/// different string once the Lore server normalises the clone URL.
+fn is_plain_repo_segment(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 async fn lore_service(state: &AppState) -> Result<Arc<wabi_lore::LoreService>> {
     state
         .lore_service
@@ -486,7 +562,7 @@ async fn create_repo(
     admission
         .run(&operation_state, async move {
             let channel_id = payload["channelId"].as_i64().unwrap_or(0);
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -506,11 +582,31 @@ async fn create_repo(
             // Creating over a repo that is already registered renames it,
             // takes it over and can turn review on. That is repo
             // administration, gated like PATCH.
-            if lore.get_repo(channel_id).await.is_some()
+            if let Some(existing) = lore.get_repo(channel_id).await {
+                if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                    return Err(AppError::Forbidden(
+                        "Changing an existing Lore repo requires the lore.admin capability".into(),
+                    ));
+                }
+                // Re-creating resets created_by to the caller: a takeover of
+                // the creator's repo.
+                let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                    Some(record) => record.created_by,
+                    None => existing.created_by,
+                };
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+                    ));
+                }
+            } else if lore.kept_tree_exists(channel_id)
                 && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
             {
+                // A detached repo's files are still on disk and create_repo
+                // would adopt them with their history (owner's answer 35).
+                // Nothing records the old creator, so there is no rank check.
                 return Err(AppError::Forbidden(
-                    "Changing an existing Lore repo requires the lore.admin capability".into(),
+                    "Re-linking a detached Lore repo requires the lore.admin capability".into(),
                 ));
             }
             let repo = lore
@@ -544,7 +640,7 @@ async fn link_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -552,13 +648,109 @@ async fn link_repo(
                 ));
             }
             let repo_name = payload["repoName"].as_str().unwrap_or("default");
+            // The name goes into the clone URL as is. Only one plain path
+            // segment is accepted, so no other spelling ("x/../secret",
+            // "secret/", "%73ecret") can reach a repo the check below misses.
+            if !is_plain_repo_segment(repo_name) {
+                return Err(AppError::BadRequest(
+                    "repoName must be one segment of letters, digits, '.', '_' or '-'".into(),
+                ));
+            }
 
             let lore = lore_service(&state).await?;
+            // Linking over this channel's repo replaces it and resets
+            // created_by to the caller, the same takeover as re-creating it.
+            if let Some(existing) = lore.get_repo(channel_id).await {
+                // Owner's answer 35: this takeover needs lore.admin, as
+                // re-creating or importing over the repo does. Answered
+                // before any clone or write.
+                if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                    return Err(AppError::Forbidden(
+                        "Linking over an existing Lore repo requires the lore.admin capability"
+                            .into(),
+                    ));
+                }
+                let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                    Some(record) => record.created_by,
+                    None => existing.created_by,
+                };
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+                    ));
+                }
+            } else if lore.kept_tree_exists(channel_id)
+                && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
+            {
+                // Linking onto a detached repo's kept files clones over them
+                // and takes them over (owner's answer 35). Answered before
+                // any clone and before another channel's membership is read.
+                return Err(AppError::Forbidden(
+                    "Re-linking a detached Lore repo requires the lore.admin capability".into(),
+                ));
+            }
             // Embedded mode runs offline with no server to clone an existing repo from.
             if matches!(lore.mode(), wabi_lore::LoreMode::Embedded) {
                 return Err(AppError::BadRequest(
                     "linking an existing lore repo requires sidecar or remote mode".into(),
                 ));
+            }
+            // A name bound to another channel clones that channel's repo, so
+            // the caller must be able to access that channel too. Names are
+            // compared case-insensitively in case the Lore server folds case.
+            let unbound_refusal = || {
+                AppError::Forbidden(
+                    "linking an unbound Lore repo requires the lore.admin capability".into(),
+                )
+            };
+            let mut bound = false;
+            for other in lore.list_repos().await {
+                if !other.repo_name.eq_ignore_ascii_case(repo_name) {
+                    continue;
+                }
+                bound = true;
+                if other.channel_id == channel_id {
+                    continue;
+                }
+                let other_ch = format!("ch_{:x}", other.channel_id);
+                if state.wdb.get_channel(&other_ch).await?.is_none() {
+                    // The channel was deleted and its binding left behind.
+                    // No member can vouch for its history any more, so only
+                    // the server owner or an admin may pick it up.
+                    if !(state.is_owner(auth.user_id).await
+                        || state.is_admin(auth.user_id).await)
+                    {
+                        return Err(AppError::Forbidden(
+                            "repo is bound to a deleted channel; only an admin can re-link it"
+                                .into(),
+                        ));
+                    }
+                    continue;
+                }
+                if ensure_channel_member(&state, other.channel_id, auth.user_id).await.is_err() {
+                    warn!(
+                        channel_id,
+                        bound_channel_id = other.channel_id,
+                        user_id = auth.user_id,
+                        "refused to link a Lore repo bound to a channel the caller cannot access"
+                    );
+                    // Answer as this caller would be answered for a name
+                    // nobody holds, so the refusal does not confirm that a
+                    // channel they cannot see has a repo under this name.
+                    if can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                        // A missing repo fails the clone: an internal error.
+                        return Err(AppError::Anyhow(anyhow::anyhow!(
+                            "lore clone refused: repo is bound to an inaccessible channel"
+                        )));
+                    }
+                    return Err(unbound_refusal());
+                }
+            }
+            // A detached or never-bound name may still hold another
+            // channel's history on the Lore server, and nothing records whose
+            // it was. Linking it is repo administration.
+            if !bound && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
+                return Err(unbound_refusal());
             }
             let repo = lore.link_repo(channel_id, auth.user_id, repo_name).await?;
 
@@ -608,18 +800,34 @@ async fn delete_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
                 ));
             }
             let lore = lore_service(&state).await?;
+            // The service can hold a repo whose WabiDB binding failed to
+            // persist; its creator still decides who may remove it.
+            let created_by = match state.wdb.lore_get_repo(channel_id).await? {
+                Some(record) => Some(record.created_by),
+                None => lore.get_repo(channel_id).await.map(|repo| repo.created_by),
+            };
+            if let Some(created_by) = created_by {
+                if lore_rank_refuses(&state, auth.user_id, created_by).await {
+                    return Err(AppError::Forbidden(
+                        "Only a higher rank can delete or detach a repo created by a member of your rank or above".into(),
+                    ));
+                }
+            }
 
             if query.mode.as_deref() == Some("detach") {
                 // Drop the channel binding only. The orphaned tree remains on disk;
                 // create_repo adopts an existing working tree, so re-linking the
-                // same channel picks it back up with history intact.
+                // same channel picks it back up with history intact. Bringing
+                // the channel back through POST /repos, /link or /external
+                // picks the kept tree up and needs lore.admin; the creator is
+                // not recorded once a repo is detached.
                 state.wdb.lore_delete_repo(channel_id, auth.user_id).await?;
                 lore.detach_repo(channel_id).await;
                 info!(channel_id, "Lore repo detached via API (working tree kept)");
@@ -657,7 +865,7 @@ async fn update_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Changing Lore repo settings requires the lore.admin capability".into(),
@@ -725,7 +933,7 @@ async fn set_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -792,7 +1000,7 @@ async fn delete_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -894,6 +1102,13 @@ async fn promote_from_message(
     auth: AuthUser,
     Json(payload): Json<PromoteFromMessagePayload>,
 ) -> Result<Json<serde_json::Value>> {
+    // A promote posts a chat announcement as the caller. Bots post only
+    // through the bot send route, where the trigger rule and audit apply.
+    if auth.is_bot {
+        return Err(AppError::Forbidden(
+            "Bots cannot promote chat attachments; use the Lore file API".into(),
+        ));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -901,6 +1116,8 @@ async fn promote_from_message(
         .wdb
         .get_message_typed(&payload.message_id)
         .await?
+        // A removed message stays readable by id until compaction.
+        .filter(|m| !m.is_deleted)
         .ok_or_else(|| AppError::NotFound(format!("Message {} not found", payload.message_id)))?;
     // Channel ids are "ch_{seq:x}" strings; lore addressing is numeric.
     let channel_id: i64 = message
@@ -914,6 +1131,10 @@ async fn promote_from_message(
             ))
         })?;
     ensure_channel_member(&state, channel_id, auth.user_id).await?;
+    // The announcement is posted as the caller, so a timeout, a channel mute
+    // or pending rules acknowledgement in the origin channel refuses the promote.
+    crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
+        .await?;
     {
         // A promotion writes a durable chat announcement after committing to
         // Lore. Reject up front so a Live room never reports a failed request
@@ -956,7 +1177,7 @@ async fn promote_from_message(
         })?;
     // The capability checks below are global; membership of the *target* repo
     // channel is what scopes a promote to repos the caller may write to.
-    ensure_channel_member(&state, repo_channel_id, auth.user_id).await?;
+    ensure_channel_participant(&state, repo_channel_id, auth.user_id).await?;
     let base_path = payload
         .path
         .clone()
@@ -1041,6 +1262,17 @@ async fn promote_from_message(
     if filename.is_empty() || filename.contains("..") {
         return Err(AppError::BadRequest("Invalid attachment URL".into()));
     }
+    // Revocation keeps the bytes on disk and only denies serving them; promote
+    // honours the same denial `/uploads/{filename}` applies first.
+    if filename.contains('/')
+        || filename.contains('\\')
+        || state.upload_registry.is_revoked(&filename).await
+    {
+        return Err(AppError::NotFound(format!(
+            "Attachment {} is no longer available",
+            attachment.file_url
+        )));
+    }
     let uploads_dir = std::path::PathBuf::from(&state.config.uploads_dir);
     let local_path = uploads_dir.join(&filename);
     if !local_path.exists() {
@@ -1119,7 +1351,18 @@ async fn promote_from_message(
         )
     };
     let retention_guard = state.retention_policy_lock.lock().await;
-    let announcement_posted = !state
+    // The check above ran before the wait on Lore. A ban or mute placed
+    // meanwhile must still keep the announcement out: recheck under the
+    // channel's publication gate, which eviction also takes. The commit has
+    // landed, so a refusal here only skips the announcement.
+    let publication = crate::channel_access::publication_gate(&state, &message.channel_id)
+        .lock()
+        .await;
+    let may_post =
+        crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
+            .await
+            .is_ok();
+    let announcement_posted = may_post && !state
         .channel_auto_delete_label
         .read()
         .await
@@ -1140,12 +1383,19 @@ async fn promote_from_message(
                 &[],
             )
             .await?;
+    } else if !may_post {
+        tracing::warn!(
+            channel_id,
+            user_id = auth.user_id,
+            "Caller may no longer post in the origin channel; Lore chat announcement skipped"
+        );
     } else {
         tracing::warn!(
             channel_id,
             "Live or encryption policy prevents a durable Lore chat announcement"
         );
     }
+    drop(publication);
     drop(retention_guard);
 
     info!(channel_id, repo_channel_id, path = %display_path, pending_review, "Attachment promoted to Lore from chat");
@@ -1198,13 +1448,24 @@ async fn register_external_mirror(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
-    ensure_channel_member(&state, channel_id, auth.user_id).await?;
+    ensure_channel_participant(&state, channel_id, auth.user_id).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
         ));
     }
     let lore = lore_service(&state).await?;
+    // A mirror over a detached repo's kept files rewrites their state file
+    // and a later delete removes them (owner's answer 35). A live
+    // registration is refused by the service, as before.
+    if lore.get_repo(channel_id).await.is_none()
+        && lore.kept_tree_exists(channel_id)
+        && !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await
+    {
+        return Err(AppError::Forbidden(
+            "Re-linking a detached Lore repo requires the lore.admin capability".into(),
+        ));
+    }
     let repo = lore
         .register_external_mirror(
             channel_id,
@@ -1241,7 +1502,7 @@ async fn refresh_mirror_cache(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
                     "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1274,6 +1535,32 @@ async fn _probe_import_sig(
     Ok(axum::response::Response::default())
 }
 
+/// Whether `caller` may import over the repo registered for `channel_id`
+/// (owner's answer 35): Lore admin rights, and the rank rule against the
+/// repo's creator. `Err` carries the 403 text.
+async fn import_adoption_allowed(
+    state: &AppState,
+    caller: i64,
+    channel_id: i64,
+    service_created_by: i64,
+) -> std::result::Result<(), String> {
+    if !can_lore(state, caller, crate::lore_roles::CAP_ADMIN).await {
+        return Err("Importing over an existing Lore repo requires the lore.admin capability".into());
+    }
+    // An unreadable record never widens access: refuse rather than guess.
+    let created_by = match state.wdb.lore_get_repo(channel_id).await {
+        Ok(Some(record)) => record.created_by,
+        Ok(None) => service_created_by,
+        Err(_) => return Err("Could not read the existing Lore repo's creator".into()),
+    };
+    if lore_rank_refuses(state, caller, created_by).await {
+        return Err(
+            "Only a higher rank can take over a repo created by a member of your rank or above".into(),
+        );
+    }
+    Ok(())
+}
+
 async fn import_repo(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -1282,19 +1569,36 @@ async fn import_repo(
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
-    ensure_channel_member(&state, payload.channel_id, auth.user_id).await?;
+    ensure_channel_participant(&state, payload.channel_id, auth.user_id).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
         ));
     }
     let lore = lore_service(&state).await?;
+    // Importing adopts this channel's empty repo and resets created_by to the
+    // caller, the same takeover as re-creating it. Refused before any clone:
+    // here to fail fast, and again by the service under its I/O gate, since a
+    // create queued on that gate can register a repo after this check.
+    if let Some(existing) = lore.get_repo(payload.channel_id).await {
+        if let Err(reason) =
+            import_adoption_allowed(&state, auth.user_id, payload.channel_id, existing.created_by).await
+        {
+            return Err(AppError::Forbidden(reason));
+        }
+    }
+    let gate_state = state.clone();
+    let caller = auth.user_id;
+    let channel_id = payload.channel_id;
     match lore
         .import_from_git(
             payload.channel_id,
             auth.user_id,
             &payload.name,
             &payload.upstream_url,
+            move |existing| async move {
+                import_adoption_allowed(&gate_state, caller, channel_id, existing.created_by).await
+            },
         )
         .await
     {
@@ -1326,6 +1630,7 @@ async fn import_repo(
             Json(serde_json::json!({ "error": stderr })),
         )
             .into_response()),
+        Err(wabi_lore::LoreImportError::Forbidden(reason)) => Err(AppError::Forbidden(reason)),
         Err(wabi_lore::LoreImportError::Other(e)) => Err(e.into()),
     }
     }).await
@@ -1347,7 +1652,7 @@ async fn snapshot(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: commits = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -1795,6 +2100,11 @@ async fn revoke_connect_token(
                     ))
                 }
             };
+            if lore_rank_refuses(&state, auth.user_id, record.user_id).await {
+                return Err(AppError::Forbidden(
+                    "You can only revoke connect tokens of members of lower rank".into(),
+                ));
+            }
             state
                 .wdb
                 .lore_revoke_token(&record.token_hash, auth.user_id)
@@ -1836,7 +2146,7 @@ async fn admit_file_upload(
     channel_id: i64,
     repo_path: &str,
 ) -> Result<Option<Arc<wabi_lore::LoreService>>> {
-    ensure_channel_member(state, channel_id, auth.user_id).await?;
+    ensure_channel_participant(state, channel_id, auth.user_id).await?;
     // L8: asset writes = Owner/Admin/Developer/Artist
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -2071,7 +2381,7 @@ async fn admit_recording_upload(
             AppError::Internal(format!("Invalid Recordings channel id {channel_id_str}"))
         })?;
 
-    ensure_channel_member(state, lore_channel_id, auth.user_id).await?;
+    ensure_channel_participant(state, lore_channel_id, auth.user_id).await?;
     // Same asset-write gate as upload_file.
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -2257,6 +2567,7 @@ async fn signed_download_url(
         channel_id,
         auth.user_id,
         &query.path,
+        query.revision.as_deref(),
         expires,
     );
 
@@ -2329,10 +2640,23 @@ async fn download_file(
             channel_id,
             uid,
             &path,
+            query.revision.as_deref(),
             expires,
             sig,
         ) {
             return Err(AppError::Forbidden("invalid signed URL signature".into()));
+        }
+        // A server ban keeps channel rows and `is_active`, so the checks
+        // below would still admit the signer; consult the ban list here.
+        if state
+            .get_blacklist()
+            .await
+            .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?
+            .is_user_banned(uid)
+            .await
+            .is_some()
+        {
+            return Err(AppError::Forbidden("signed URL signer is banned".into()));
         }
         uid
     } else {
@@ -2490,7 +2814,7 @@ async fn delete_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: asset writes = Owner/Admin/Developer/Artist
             if !can_asset_write_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2567,7 +2891,7 @@ async fn lock_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await {
                 return Err(AppError::Forbidden(
                     "Lore locking requires the lore.lock capability".into(),
@@ -2597,7 +2921,7 @@ async fn unlock_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await {
                 return Err(AppError::Forbidden(
                     "Lore unlocking requires the lore.lock capability".into(),
@@ -2741,7 +3065,7 @@ async fn create_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: branch management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2776,7 +3100,7 @@ async fn merge_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             // L8: branch management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2817,7 +3141,7 @@ async fn approve_review_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {
                 return Err(AppError::Forbidden(
                     "Review approval requires the lore.approve capability".into(),
@@ -2849,7 +3173,7 @@ async fn reject_review_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_member(&state, channel_id, auth.user_id).await?;
+            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {
                 return Err(AppError::Forbidden(
                     "Review rejection requires the lore.approve capability".into(),
@@ -2871,7 +3195,15 @@ async fn reject_review_branch(
 
 // -- Health --
 
-async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+/// Owner answer 39: only a caller with a credential this server issued is told
+/// whether Lore is on, off or failing. A guest login and a bot key count; so
+/// does a valid connect token, because `wabi-sync` probes with the only
+/// credential it holds. The extractor refuses everyone else: 401, or 403 for
+/// a connect token whose holder is no longer in its repository.
+async fn health_check(
+    _caller: LoreProbeUser,
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
     let lore = state.lore_service.read().await;
     match lore.as_ref() {
         Some(service) => match service.health_check().await {
@@ -2913,12 +3245,13 @@ mod tests {
 
     #[test]
     fn signed_downloads_bind_channel_account_path_and_expiry() {
-        let signature = lore_signature("fixture-key", 1, 2, "a/b", 100);
+        let signature = lore_signature("fixture-key", 1, 2, "a/b", None, 100);
         assert!(valid_lore_signature(
             "fixture-key",
             1,
             2,
             "a/b",
+            None,
             100,
             &signature
         ));
@@ -2933,6 +3266,7 @@ mod tests {
                 channel,
                 user,
                 path,
+                None,
                 expires,
                 &signature
             ));
@@ -2942,8 +3276,52 @@ mod tests {
             1,
             2,
             "a/b",
+            None,
             100,
             "not hex"
+        ));
+        // The revision is signed: a head link cannot be pinned, and a pinned
+        // link can be neither dropped back to head nor moved elsewhere.
+        assert!(!valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &signature
+        ));
+        let pinned = lore_signature("fixture-key", 1, 2, "a/b", Some("r1"), 100);
+        assert!(valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &pinned
+        ));
+        for revision in [None, Some("r2"), Some("")] {
+            assert!(!valid_lore_signature(
+                "fixture-key",
+                1,
+                2,
+                "a/b",
+                revision,
+                100,
+                &pinned
+            ));
+        }
+        // Path and revision cannot trade characters across their boundary.
+        let split = lore_signature("fixture-key", 1, 2, "b", Some("r1|a/"), 100);
+        assert!(!valid_lore_signature(
+            "fixture-key",
+            1,
+            2,
+            "a/b",
+            Some("r1"),
+            100,
+            &split
         ));
     }
 
@@ -3085,12 +3463,10 @@ exit 0
 
     fn stub_service(data_dir: &std::path::Path) -> wabi_lore::LoreService {
         let stub_bin = data_dir.join("lore-stub.sh");
-        std::fs::write(&stub_bin, STUB_LORE).unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stub_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::fake_program::install_program(&stub_bin, STUB_LORE);
+        #[cfg(not(unix))]
+        std::fs::write(&stub_bin, STUB_LORE).unwrap();
         wabi_lore::LoreService::new(wabi_lore::LoreConfig {
             enabled: true,
             mode: wabi_lore::LoreMode::Embedded,
@@ -3403,7 +3779,7 @@ exit 0
         let source = tmp.path().join("private-upstream");
         tokio::fs::create_dir_all(&source).await.unwrap();
         tokio::fs::write(source.join("private-canary"), b"never import host files").await.unwrap();
-        assert!(service.import_from_git(channel_id, 1, "imported", source.to_str().unwrap()).await.is_err());
+        assert!(service.import_from_git(channel_id, 1, "imported", source.to_str().unwrap(), |_| async { Ok(()) }).await.is_err());
         let retained = service.get_repo(channel_id).await.unwrap();
         assert_eq!(retained.id, original.id);
         assert_eq!(retained.working_tree, original.working_tree);

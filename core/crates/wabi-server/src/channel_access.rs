@@ -69,6 +69,20 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
     )
 }
 
+/// True when a DM or group's private content (such as its call) must be left
+/// out of what `user_id` is shown: they are not a member. Server rank gives no
+/// extra reach. An id shaped like a private chat with no live channel is
+/// hidden from everyone. Read errors propagate, never reveal.
+pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    match state.wdb.get_channel(channel_id).await? {
+        Some(channel) if is_conversation(channel.channel_kind) => {
+            Ok(!is_member(state, user_id, channel_id).await?)
+        }
+        Some(_) => Ok(false),
+        None => Ok(channel_id.starts_with("dm-") || channel_id.starts_with("group-")),
+    }
+}
+
 /// Persisted Server Center role gate for ordinary channels. Existing channel
 /// membership never overrides a stricter current role requirement.
 pub async fn channel_role_allows(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
@@ -157,11 +171,15 @@ async fn own_channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
 /// Require a live channel and its current authorization. Never infer membership
 /// from dm-* IDs: doing so resurrects access after removal/deletion/replay.
 pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
-    let channel = state
-        .wdb
-        .get_channel(channel_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    let channel = match state.wdb.get_channel(channel_id).await? {
+        Some(channel) => channel,
+        // DM ids are deterministic: a missing one answers like someone else's,
+        // so an outsider cannot learn who has a DM with whom.
+        None if channel_id.starts_with("dm-") => {
+            return Err(AppError::Forbidden("Channel access denied".into()))
+        }
+        None => return Err(AppError::NotFound("Channel not found".into())),
+    };
     let blacklist = state
         .get_blacklist()
         .await
@@ -186,6 +204,12 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         return Ok(channel);
     }
     Err(AppError::Forbidden("Channel access denied".into()))
+}
+
+/// True when `user_id` reaches this channel only through the admin access
+/// bypass in `require_access`: an ordinary channel it is not a member of.
+pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
 }
 
 /// Joinable ordinary channels plus the caller's private conversations. There is
@@ -263,6 +287,81 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
     }
     require_rules_for_mutation(state, user_id, channel.channel_kind).await?;
     Ok(channel)
+}
+
+/// Chat-like writes (forum threads and posts) also stop under a channel mute,
+/// as a chat send does. Fails closed when the mute cannot be read.
+/// Announcement channels also stop anyone below moderator (answer 14).
+///
+/// Reads bot status through `BotRegistry::is_bot`, so it may run under a held
+/// bot credential. `require_admitted_chat_participation` spares that path the
+/// rank read.
+pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    chat_participation(state, user_id, false, channel_id).await
+}
+
+/// `require_chat_participation` for work admitted with `admit_mutation`.
+/// A held bot credential already proves the caller is a bot, which ranks 0
+/// (answer 14) without a rank read. An account's rank is read as usual.
+pub(crate) async fn require_admitted_chat_participation(
+    state: &AppState,
+    auth: &AuthUser,
+    channel_id: &str,
+) -> Result<Channel> {
+    chat_participation(state, auth.user_id, auth.is_bot, channel_id).await
+}
+
+async fn chat_participation(
+    state: &AppState,
+    user_id: i64,
+    holds_bot_credential: bool,
+    channel_id: &str,
+) -> Result<Channel> {
+    let channel = require_participation(state, user_id, channel_id).await?;
+    match state.wdb.is_user_muted(channel_id, user_id as u64).await {
+        Ok(false) => {
+            announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
+            Ok(channel)
+        }
+        Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
+        Err(_) => Err(AppError::Internal("Channel restriction enforcement unavailable".into())),
+    }
+}
+
+/// Owner's answer 14: in an Announcement channel only a moderator, an admin or
+/// the owner posts, edits a message, or starts or replies to a forum thread;
+/// everyone else reads and reacts. Other kinds pass. A rank threshold only:
+/// bots and accounts without a staff role rank 0, and the admins-on-admins
+/// switch is not read. Fails closed when the rank cannot be read.
+///
+/// Reads bot status through `BotRegistry::is_bot`, which never waits on the
+/// registry lock, so a bot path may call it while it holds its bot credential.
+pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: ChannelKind) -> Result<()> {
+    announcement_poster(state, user_id, false, kind).await
+}
+
+async fn announcement_poster(
+    state: &AppState,
+    user_id: i64,
+    holds_bot_credential: bool,
+    kind: ChannelKind,
+) -> Result<()> {
+    if kind != ChannelKind::Announcement {
+        return Ok(());
+    }
+    // A held bot credential proves the caller is a bot: rank 0.
+    let rank = if holds_bot_credential {
+        Some(0)
+    } else {
+        state.staff_rank(user_id).await
+    };
+    match rank {
+        Some(rank) if rank >= 1 => Ok(()),
+        Some(_) => Err(AppError::Forbidden(
+            "Only moderators and above can post in announcement channels".into(),
+        )),
+        None => Err(AppError::Internal("Channel posting rule could not be checked".into())),
+    }
 }
 
 /// Keep membership and the original credential valid until the admitted work

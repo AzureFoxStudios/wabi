@@ -86,6 +86,8 @@ export interface ProfileMenuInput {
 	localNicknamesEnabled: boolean;
 	localNickname: string;
 	canManageRoles: boolean;
+	/** Ban/unban rows; off for an admin acting on another admin, even with the peer switch on. Default true. */
+	canBan?: boolean;
 	targetRole: string;
 	roles: Array<{ roleName: string; displayName: string }>;
 	isBanned: boolean;
@@ -179,7 +181,9 @@ export function buildProfileMenu(input: ProfileMenuInput): MenuEntry[] {
 			}
 		}));
 		group('roles', roleRows, 'Server role');
-		if (input.isBanned) {
+		if (input.canBan === false) {
+			// No ban row: only the owner bans an admin or lifts an admin's ban.
+		} else if (input.isBanned) {
 			group('moderation', [{ id: 'unban', label: 'Unban from server', icon: 'shield', seal: true, onSelect: input.onUnbanUser }], 'Moderation');
 		} else {
 			destructive.push({ id: 'ban', label: 'Ban from server', icon: 'shield', danger: true, onSelect: input.onBanUser });

@@ -14,7 +14,21 @@ async fn server(path: &Path) -> Arc<AppState> {
     configured_server(path, vec![]).await
 }
 
+/// These fixtures put guest accounts on the server. With no saved join
+/// setting guest access is closed (owner's answer 1), and a server whose guest
+/// access is closed signs its guests out (answer 2), so the fixture saves
+/// guest access open, as a server that has guests would.
+fn admit_guests(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(
+        path.join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+}
+
 async fn configured_server(path: &Path, admin_user_ids: Vec<i64>) -> Arc<AppState> {
+    admit_guests(path);
     Arc::new(AppState::new(ServerConfig {
         host: "127.0.0.1".into(), port: 0,
         data_dir: path.to_string_lossy().into_owned(), uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
@@ -33,6 +47,22 @@ fn token(state: &AppState, uid: u64) -> String {
     }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap()
 }
 
+/// A step-up token as POST /api/auth/stepup mints it, issued `age` seconds ago.
+fn stepup_aged(state: &AppState, uid: u64, age: i64) -> (String, String, i64) {
+    let iat = chrono::Utc::now().timestamp() - age;
+    let jti = uuid::Uuid::new_v4().to_string();
+    let exp = iat + wabi_server::auth_extractor::STEPUP_TTL_SECONDS;
+    let token = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &JwtClaims {
+        sub: uid.to_string(), username: format!("user-{uid}"), is_guest: false,
+        exp, iat, jti: jti.clone(), stepup: true, token_type: "access".into(),
+    }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    (token, jti, exp)
+}
+
+fn stepup(state: &AppState, uid: u64) -> String {
+    stepup_aged(state, uid, 0).0
+}
+
 fn router(state: &Arc<AppState>) -> Router {
     create_api_router(state.clone()).with_state(state.clone())
         .layer(wabi_server::socketio::create_socket_layer(state.clone()))
@@ -47,6 +77,9 @@ async fn seed(state: &AppState) -> (u64, u64, u64) {
     (owner, member, guest)
 }
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
 struct Client { app: Router, sid: String, socket_id: String, events: Vec<Value> }
 impl Client {
     async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
@@ -57,15 +90,33 @@ impl Client {
         String::from_utf8(to_bytes(response.into_body(), 1024 * 1024).await.unwrap().to_vec()).unwrap()
     }
     fn path(&self) -> String { format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid) }
+    /// The `40…`/`44…` packet answering the connect POST. Pings that share or
+    /// precede it are answered and events are kept (fixtures/socket_connect.rs).
+    async fn namespace_answer(&mut self) -> String {
+        socket_connect::within_connect_deadline(async {
+            for _ in 0..20 {
+                let batch =
+                    Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut self.events);
+                for _ in 0..read.pings {
+                    Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    return answer;
+                }
+            }
+            panic!("no namespace answer to the connect packet");
+        })
+        .await
+    }
     async fn connect(app: &Router, token: &str) -> Self {
         let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
         let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), socket_id: String::new(), events: vec![] };
         Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({"token":token}))).await;
-        let connected = Self::transport(app, Method::GET, &client.path(), String::new()).await;
+        let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
-        let namespace: Value = serde_json::from_str(connected.split('\u{1e}').next().unwrap().strip_prefix("40").unwrap()).unwrap();
-        client.socket_id = namespace["sid"].as_str().unwrap().into();
+        client.socket_id = socket_connect::accepted_socket_id(&connected).unwrap();
         // Namespace acceptance is not the application's initialized state.
         // Match the real client: finish join/init before issuing admin commands.
         client.emit("join", json!("test client")).await;
@@ -108,9 +159,15 @@ impl Client {
         panic!("missing {names:?} event");
     }
     async fn assign(&mut self, target: u64, role: &str, expected: &str) -> Value {
+        self.assign_with(target, role, None, expected).await
+    }
+    async fn assign_with(&mut self, target: u64, role: &str, stepup: Option<&str>, expected: &str) -> Value {
         let request = uuid::Uuid::new_v4().to_string();
-        self.emit("assign-role", json!({"targetUserId":target,"roleName":role,"requestId":request})).await;
-        let result = self.event(expected).await;
+        let mut payload = json!({"targetUserId":target,"roleName":role,"requestId":request});
+        if let Some(stepup) = stepup { payload["stepupToken"] = json!(stepup); }
+        self.emit("assign-role", payload).await;
+        let (kind, result) = self.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(kind, expected, "{role} for {target}: {result}");
         assert_eq!(result["requestId"], request);
         result
     }
@@ -220,7 +277,8 @@ async fn lowercase_assignments_have_one_durable_authority_and_update_live_and_re
     let mut client = Client::connect(&app, &token(&state, owner)).await;
     for (input, stored, display) in [("admin", "Admin", "admin"), ("mod", "Moderator", "mod"), ("member", "Member", "member"), ("MoDeRaToR", "Moderator", "mod")] {
         let before = state.wdb.engine().projection_state().applied_commit_seq();
-        assert_eq!(client.assign(member, input, "assign-role-success").await["role"], stored);
+        let proof = (stored == "Admin").then(|| stepup(&state, owner));
+        assert_eq!(client.assign_with(member, input, proof.as_deref(), "assign-role-success").await["role"], stored);
         assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before + 1);
         assert_eq!(state.wdb.get_user_role("default-workspace", member).await.unwrap().as_deref(), Some(stored));
         assert_eq!(state.get_user_highest_role(member as i64).await, stored);
@@ -267,7 +325,7 @@ async fn authorization_rechecks_current_role_and_legacy_removal_has_an_honest_re
     let app = router(&state);
     let mut admin = Client::connect(&app, &token(&state, owner)).await;
     let mut future_admin = Client::connect(&app, &token(&state, member)).await;
-    admin.assign(member, "Admin", "assign-role-success").await;
+    admin.assign_with(member, "Admin", Some(&stepup(&state, owner)), "assign-role-success").await;
     future_admin.assign(target, "mod", "assign-role-success").await;
     admin.assign(member, "member", "assign-role-success").await;
     future_admin.assign(target, "admin", "assign-role-error").await;
@@ -331,7 +389,7 @@ async fn write_role_replay_fixture_child() {
     assert_eq!(response.status(), StatusCode::OK);
     let stats: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(stats["overview"]["onlineUsers"], 1, "two tabs belong to one online member");
-    client.assign(member, "admin", "assign-role-success").await;
+    client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
 }
 
 #[tokio::test]
@@ -346,12 +404,14 @@ async fn concurrent_admin_replacements_publish_each_committed_role_in_order() {
         })).await.unwrap();
     }
     let app = router(&state);
-    let mut first = Client::connect(&app, &token(&state, first_admin)).await;
-    let mut second = Client::connect(&app, &token(&state, second_admin)).await;
+    // Only the owner may make an admin, so two owner sockets race here.
+    let mut first = Client::connect(&app, &token(&state, owner)).await;
+    let mut second = Client::connect(&app, &token(&state, owner)).await;
     let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let mut first_admin_client = Client::connect(&app, &token(&state, first_admin)).await;
     let before = state.wdb.engine().projection_state().applied_commit_seq();
     tokio::join!(
-        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"first"})),
+        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"first","stepupToken":stepup(&state, owner)})),
         second.emit("assign-role", json!({"targetUserId":target,"roleName":"mod","requestId":"second"})),
     );
     assert_eq!(first.event("assign-role-success").await["role"], "Admin");
@@ -367,17 +427,18 @@ async fn concurrent_admin_replacements_publish_each_committed_role_in_order() {
     // Demotion and another command by that same administrator have two valid
     // serial orders. Once demotion wins, stale socket identity cannot authorize
     // a new write. If the other command wins first, it must be acknowledged.
+    let racing_target = state.wdb.create_user("racing-target", None, "registered-test-hash").await.unwrap();
     let before_demotion = state.wdb.engine().projection_state().applied_commit_seq();
     tokio::join!(
         observer.emit("assign-role", json!({"targetUserId":first_admin,"roleName":"member","requestId":"demote"})),
-        first.emit("assign-role", json!({"targetUserId":target,"roleName":"admin","requestId":"racing"})),
+        first_admin_client.emit("assign-role", json!({"targetUserId":racing_target,"roleName":"mod","requestId":"racing"})),
     );
     assert_eq!(observer.event("assign-role-success").await["requestId"], "demote");
-    let (kind, result) = first.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+    let (kind, result) = first_admin_client.event_one_of(&["assign-role-success", "assign-role-error"]).await;
     assert_eq!(result["requestId"], "racing");
     let accepted = kind == "assign-role-success";
     assert_eq!(state.get_user_highest_role(first_admin as i64).await, "Member");
-    assert_eq!(state.get_user_highest_role(target as i64).await, if accepted { "Admin" } else { final_role });
+    assert_eq!(state.get_user_highest_role(racing_target as i64).await, if accepted { "Moderator" } else { "Member" });
     assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before_demotion + if accepted { 2 } else { 1 });
 }
 
@@ -402,6 +463,116 @@ async fn role_assignment_survives_process_restart() {
     assert_eq!(stats["recentAudit"][0]["action"], "role_assigned");
     assert_eq!(stats["recentAudit"][0]["targetUser"], "member");
     assert!(stats["recentAudit"][0]["createdAt"].is_null());
+}
+
+async fn admin_post(app: &Router, token: &str, stepup: Option<&str>, path: &str, body: Value) -> StatusCode {
+    let mut request = Request::post(path).header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json");
+    if let Some(stepup) = stepup { request = request.header("x-stepup-token", stepup); }
+    app.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap().status()
+}
+
+fn session(state: &AppState, uid: u64, stepup: bool) -> (JwtClaims, String) {
+    let now = chrono::Utc::now().timestamp();
+    let claims = JwtClaims {
+        sub: uid.to_string(), username: format!("user-{uid}"), is_guest: false,
+        exp: now + 600, iat: now, jti: uuid::Uuid::new_v4().to_string(), stepup, token_type: "access".into(),
+    };
+    let token = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    (claims, token)
+}
+
+#[tokio::test]
+async fn non_owner_admin_cannot_reset_revoke_or_remove_a_peer_admin() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, first_admin, _) = seed(&state).await;
+    let second_admin = state.wdb.create_user("second-admin", None, "registered-test-hash").await.unwrap();
+    let member = state.wdb.create_user("plain-member", None, "registered-test-hash").await.unwrap();
+    for admin in [first_admin, second_admin] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":admin,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let (victim_session, _) = session(&state, second_admin, false);
+    let (_, attacker_stepup) = session(&state, first_admin, true);
+    let attacker = token(&state, first_admin);
+    let mut attacker_socket = Client::connect(&app, &attacker).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"attacker-chosen-pass-1"})).await, StatusCode::FORBIDDEN);
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/revoke/user",
+        json!({"userId":second_admin})).await, StatusCode::FORBIDDEN);
+    attacker_socket.emit("remove-role", json!({"targetUserId":second_admin,"roleName":"admin"})).await;
+    attacker_socket.event("remove-role-error").await;
+
+    assert_eq!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&victim_session.jti, second_admin as i64, victim_session.iat).await);
+    assert!(state.is_admin(second_admin as i64).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // The rule is about peers: the same admin still manages ordinary members,
+    // and the owner still manages administrators.
+    assert_eq!(admin_post(&app, &attacker, Some(&attacker_stepup), "/admin/revoke/user",
+        json!({"userId":member})).await, StatusCode::OK);
+    let (_, owner_stepup) = session(&state, owner, true);
+    let owner_token = token(&state, owner);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/revoke/user",
+        json!({"userId":second_admin})).await, StatusCode::OK);
+    assert!(state.is_token_revoked(&victim_session.jti, second_admin as i64, victim_session.iat).await);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await, StatusCode::OK);
+    assert_ne!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+}
+
+#[tokio::test]
+async fn admin_password_reset_requires_the_callers_own_step_up() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, admin, _) = seed(&state).await;
+    let member = state.wdb.create_user("plain-member", None, "registered-test-hash").await.unwrap();
+    let second_admin = state.wdb.create_user("second-admin", None, "registered-test-hash").await.unwrap();
+    for user in [admin, second_admin] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":user,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let (member_session, _) = session(&state, member, false);
+    let admin_token = token(&state, admin);
+    let owner_token = token(&state, owner);
+    let (_, owner_stepup) = session(&state, owner, true);
+    let (_, plain_session_as_stepup) = session(&state, admin, false);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    // A bearer token alone, a non-step-up token, or somebody else's step-up
+    // proof does not let an administrator set a member's password.
+    for stepup in [None, Some(plain_session_as_stepup.as_str()), Some(owner_stepup.as_str())] {
+        assert_eq!(admin_post(&app, &admin_token, stepup, "/admin/users/reset-password",
+            json!({"targetUserId":member,"newPassword":"admin-chosen-pass-1"})).await,
+            StatusCode::UNAUTHORIZED, "reset without the caller's own step-up: {stepup:?}");
+    }
+    // The owner is held to the same proof.
+    assert_eq!(admin_post(&app, &owner_token, None, "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await,
+        StatusCode::UNAUTHORIZED);
+    assert_eq!(state.wdb.get_user(member).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert_eq!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&member_session.jti, member as i64, member_session.iat).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // With their own fresh step-up the administrator still resets the member,
+    // and the owner still resets an administrator.
+    let (_, admin_stepup) = session(&state, admin, true);
+    assert_eq!(admin_post(&app, &admin_token, Some(&admin_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":member,"newPassword":"admin-chosen-pass-1"})).await, StatusCode::OK);
+    assert!(bcrypt::verify("admin-chosen-pass-1",
+        &state.wdb.get_user(member).await.unwrap().unwrap().password_hash).unwrap());
+    assert!(state.is_token_revoked(&member_session.jti, member as i64, member_session.iat).await);
+    assert_eq!(admin_post(&app, &owner_token, Some(&owner_stepup), "/admin/users/reset-password",
+        json!({"targetUserId":second_admin,"newPassword":"owner-chosen-pass-1"})).await, StatusCode::OK);
+    assert_ne!(state.wdb.get_user(second_admin).await.unwrap().unwrap().password_hash, "registered-test-hash");
 }
 
 async fn dashboard(app: &Router, token: Option<&str>) -> (StatusCode, Value) {
@@ -657,4 +828,598 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
     assert_eq!(update["badges"].as_array().unwrap().iter().map(|badge| badge["id"].as_str().unwrap()).collect::<Vec<_>>(),
         vec!["founder", "supporter"]);
     assert_eq!(state.wdb.list_user_badges(member).await.unwrap().len(), 2);
+}
+
+/// Bots are never staff. An admin cannot give a bot a moderator or admin
+/// role, and a staff role already stored for a bot grants it nothing. The
+/// Lore tiers and Member stay assignable, and people still get staff roles.
+#[tokio::test]
+async fn a_bot_cannot_be_given_or_use_a_moderator_or_admin_role() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let bot = state.wdb.create_user("role-bot", None, "registered-test-hash").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    let app = router(&state);
+    let mut admin = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for role in ["mod", "admin", "owner"] {
+        admin.emit("assign-role", json!({"targetUserId":bot,"roleName":role})).await;
+        let (answer, body) = admin.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(answer, "assign-role-error", "{role} must be refused for a bot: {body}");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused bot role must not be written");
+    assert_eq!(state.wdb.get_user_role("default-workspace", bot).await.unwrap(), None);
+    for (input, stored) in [("developer", "Developer"), ("artist", "Artist"), ("member", "Member")] {
+        assert_eq!(admin.assign(bot, input, "assign-role-success").await["role"], stored);
+    }
+    assert_eq!(admin.assign(member, "mod", "assign-role-success").await["role"], "Moderator");
+    assert!(state.has_role(member as i64, "Moderator").await);
+
+    // A staff role stored by an older build, or by any other path.
+    for role in ["Moderator", "Admin"] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": bot, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+        assert!(!state.is_admin(bot as i64).await);
+        assert!(!state.has_role(bot as i64, "Moderator").await, "stored {role} must not make a bot a moderator");
+        assert_eq!(state.get_user_highest_role(bot as i64).await, "Member");
+    }
+}
+
+/// One shared ladder for staff powers: owner 3 > admin 2 (configured admins
+/// included) > moderator 1 > everyone else 0. Bots and the Lore tiers hold no
+/// staff rank, and the comparison is strict with no self exemption.
+#[tokio::test]
+async fn staff_rank_orders_owner_admin_moderator_and_ignores_bots_and_lore_tiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, member, _) = seed(&state).await;
+    let account = |name: &'static str, role: Option<&'static str>| {
+        let state = state.clone();
+        async move {
+            let uid = state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+            if let Some(role) = role {
+                state.wdb.ingest_event("rbac", "assign_role", &json!({
+                    "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+                })).await.unwrap();
+            }
+            uid as i64
+        }
+    };
+    let admin = account("rank admin", Some("Admin")).await;
+    let peer_admin = account("rank peer admin", Some("Admin")).await;
+    let moderator = account("rank moderator", Some("Moderator")).await;
+    let peer_moderator = account("rank peer moderator", Some("Moderator")).await;
+    let developer = account("rank developer", Some("Developer")).await;
+    let bot = account("rank bot", Some("Admin")).await;
+    state.bot_registry.create(bot as u64).await.unwrap();
+    let owner = owner as i64;
+    let member = member as i64;
+
+    // A configured admin is ranked like a stored Admin role.
+    let configured_dir = tempfile::tempdir().unwrap();
+    let configured = configured_server(configured_dir.path(), vec![member]).await;
+    assert_eq!(configured.staff_rank(member).await, Some(2));
+
+    assert_eq!(state.staff_rank(owner).await, Some(3));
+    assert_eq!(state.staff_rank(admin).await, Some(2));
+    assert_eq!(state.staff_rank(moderator).await, Some(1));
+    assert_eq!(state.staff_rank(developer).await, Some(0));
+    assert_eq!(state.staff_rank(member).await, Some(0));
+    assert_eq!(state.staff_rank(bot).await, Some(0), "a bot holding the Admin role is not staff");
+    assert_eq!(state.staff_rank(0).await, Some(0));
+
+    assert!(state.outranks(owner, admin).await);
+    assert!(state.outranks(admin, moderator).await);
+    assert!(state.outranks(moderator, member).await);
+    assert!(!state.outranks(admin, peer_admin).await, "equal rank is refused");
+    assert!(!state.outranks(moderator, peer_moderator).await, "equal rank is refused");
+    assert!(!state.outranks(admin, owner).await, "nobody outranks the owner");
+    assert!(!state.outranks(bot, member).await);
+    for uid in [owner, admin, moderator, member] {
+        assert!(!state.outranks(uid, uid).await, "the helper has no self exemption");
+    }
+    assert!(state.outranks_with_owner(Some(owner), owner, admin).await);
+    assert_eq!(state.staff_rank_with_owner(None, owner).await, Some(0));
+}
+
+/// A role record that no longer decodes is an unknown rank, not a member: the
+/// helper fails closed (actor 0, target 3), so nobody below the owner acts on
+/// an account whose stored role is unreadable (the owner may, to repair it),
+/// and that account cannot act on anyone.
+#[tokio::test]
+async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, member, _) = seed(&state).await;
+    let moderator = state.wdb.create_user("rank corrupt moderator", None, "registered-test-hash").await.unwrap();
+    let unreadable = state.wdb.create_user("rank corrupt admin", None, "registered-test-hash").await.unwrap();
+    for (uid, role) in [(moderator, "Moderator"), (unreadable, "Admin")] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+    }
+    // Overwrite the projection row with bytes the role record cannot decode
+    // (the rbac_roles key layout: workspace length, workspace, user id).
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&unreadable.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+
+    let (moderator, unreadable) = (moderator as i64, unreadable as i64);
+    assert_eq!(state.staff_rank(unreadable).await, None, "an unreadable role is unknown, not member");
+    assert!(!state.outranks(moderator, unreadable).await, "a moderator cannot act on an unreadable role");
+    assert!(!state.outranks(unreadable, member as i64).await, "an unreadable role grants no staff power");
+    assert!(state.outranks(owner as i64, unreadable).await, "the owner may repair an unreadable role");
+    assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
+}
+
+/// The owner can still act on, and repair, an account whose stored role no
+/// longer decodes; lower ranks still fail closed against it.
+#[tokio::test]
+async fn the_owner_can_repair_an_account_whose_stored_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = configured_server(dir.path(), vec![]).await;
+    let (owner, _member, _) = seed(&state).await;
+    let moderator = state.wdb.create_user("repair moderator", None, "registered-test-hash").await.unwrap();
+    let admin = state.wdb.create_user("repair admin", None, "registered-test-hash").await.unwrap();
+    let unreadable = state.wdb.create_user("repair corrupt admin", None, "registered-test-hash").await.unwrap();
+    for (uid, role) in [(moderator, "Moderator"), (admin, "Admin"), (unreadable, "Admin")] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId": uid, "workspaceId": "default-workspace", "role": role, "assignedBy": owner,
+        })).await.unwrap();
+    }
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&unreadable.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+
+    let (owner, moderator, admin, unreadable) = (owner as i64, moderator as i64, admin as i64, unreadable as i64);
+    assert_eq!(state.staff_rank(unreadable).await, None);
+    assert!(!state.outranks(moderator, unreadable).await, "a moderator still fails closed");
+    assert!(!state.outranks(admin, unreadable).await, "an admin still fails closed");
+    assert!(!state.outranks(unreadable, owner).await, "nobody outranks the owner");
+    assert!(state.outranks(owner, unreadable).await, "the owner may act on an unknown rank");
+    assert!(!state.outranks(owner, owner).await, "the owner still has no self exemption");
+    // The owner's reassignment rewrites the row and repairs the rank.
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": unreadable, "workspaceId": "default-workspace", "role": "Member", "assignedBy": owner,
+    })).await.unwrap();
+    assert_eq!(state.staff_rank(unreadable).await, Some(0), "the row decodes again");
+}
+
+/// Changing another account's server role is a staff power on that account:
+/// a non-owner admin may not demote a peer admin, and may grant only roles
+/// below its own rank, so only the owner makes an admin.
+#[tokio::test]
+async fn a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let admin = state.wdb.create_user("rank admin", None, "registered-test-hash").await.unwrap();
+    let peer = state.wdb.create_user("rank peer admin", None, "registered-test-hash").await.unwrap();
+    for uid in [admin, peer] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let mut actor = Client::connect(&app, &token(&state, admin)).await;
+    let mut owner_client = Client::connect(&app, &token(&state, owner)).await;
+
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (target, role) in [(peer, "member"), (peer, "mod"), (member, "admin")] {
+        let request = format!("refused-{role}-{target}");
+        actor.emit("assign-role", json!({"targetUserId":target,"roleName":role,"requestId":request})).await;
+        let (kind, result) = actor.event_one_of(&["assign-role-success", "assign-role-error"]).await;
+        assert_eq!(result["requestId"], request);
+        assert_eq!(kind, "assign-role-error", "a non-owner admin assigning {role} to {target} must be refused");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused change writes nothing");
+    assert_eq!(state.get_user_highest_role(peer as i64).await, "Admin");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Member");
+
+    // A role below the actor's rank on a lower-ranked account still works,
+    // and the owner may make or unmake an admin.
+    actor.assign(member, "mod", "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Moderator");
+    owner_client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Admin");
+    owner_client.assign(peer, "member", "assign-role-success").await;
+    assert_eq!(state.get_user_highest_role(peer as i64).await, "Member");
+}
+
+/// Giving or taking a profile badge is a staff power on the badge holder: a
+/// non-owner admin, RBAC or configured, may not touch the owner's badges or a
+/// peer admin's, while it still badges a member or itself and the owner
+/// badges anyone.
+#[tokio::test]
+async fn badges_on_the_owner_or_a_peer_admin_need_the_owner() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let admin = state.wdb.create_user("badge admin", None, "registered-test-hash").await.unwrap();
+    let peer = state.wdb.create_user("badge peer admin", None, "registered-test-hash").await.unwrap();
+    let configured = state.wdb.create_user("badge configured admin", None, "registered-test-hash").await.unwrap();
+    for uid in [admin, peer] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let mut config = state.config.clone();
+    config.admin_user_ids = vec![configured as i64];
+    drop(state);
+    let state = Arc::new(writer_drain::app_state(&config).await.unwrap());
+    assert!(state.is_owner(owner as i64).await);
+    assert!(state.is_admin(configured as i64).await);
+    let app = router(&state);
+    // Indexed by OWNER, ADMIN and CONFIGURED below.
+    let mut clients = [
+        Client::connect(&app, &token(&state, owner)).await,
+        Client::connect(&app, &token(&state, admin)).await,
+        Client::connect(&app, &token(&state, configured)).await,
+    ];
+    const OWNER: usize = 0; const ADMIN: usize = 1; const CONFIGURED: usize = 2;
+    let mut observer = Client::connect(&app, &token(&state, member)).await;
+
+    async fn badge(client: &mut Client, event: &str, target: u64, badge: &str, request: &str) -> (String, Value) {
+        client.emit(event, json!({"targetUserId":target,"badgeId":badge,"requestId":request})).await;
+        let (kind, result) = client.event_one_of(&[&format!("{event}-success"), &format!("{event}-error")]).await;
+        assert_eq!(result["requestId"], request);
+        assert_eq!(result["targetUserId"], target);
+        assert_eq!(result["badgeId"], badge);
+        (kind, result)
+    }
+    async fn settle(observer: &mut Client) {
+        observer.emit("get-badge-catalog", Value::Null).await;
+        observer.event("badge-catalog").await;
+    }
+
+    let (kind, _) = badge(&mut clients[OWNER], "assign-badge", owner, "founder", "owner-self").await;
+    assert_eq!(kind, "assign-badge-success");
+    assert_eq!(observer.event("user-badges-updated").await["dbUserId"], owner);
+    settle(&mut observer).await;
+    observer.events.clear();
+
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (client, event, target, label) in [
+        (ADMIN, "remove-badge", owner, "admin-removes-owner-founder"),
+        (ADMIN, "assign-badge", peer, "admin-badges-peer-admin"),
+        (CONFIGURED, "assign-badge", peer, "configured-admin-badges-peer-admin"),
+    ] {
+        let (kind, result) = badge(&mut clients[client], event, target, "founder", label).await;
+        assert_eq!(kind, format!("{event}-error"), "{label} must be refused");
+        assert_eq!(result["error"], "Not authorized");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "a refused badge change writes nothing");
+    assert_eq!(state.wdb.list_user_badges(owner).await.unwrap().len(), 1);
+    assert!(state.wdb.list_user_badges(peer).await.unwrap().is_empty());
+    settle(&mut observer).await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-badges-updated"),
+        "a refused badge change is not broadcast");
+
+    // A higher rank on a lower one, an account on itself, and the owner on
+    // anyone still work.
+    for (client, event, target, label) in [
+        (ADMIN, "assign-badge", member, "admin-badges-member"),
+        (ADMIN, "remove-badge", member, "admin-unbadges-member"),
+        (ADMIN, "assign-badge", admin, "admin-badges-self"),
+        (OWNER, "assign-badge", peer, "owner-badges-peer-admin"),
+    ] {
+        let (kind, _) = badge(&mut clients[client], event, target, "supporter", label).await;
+        assert_eq!(kind, format!("{event}-success"), "{label} must succeed");
+        assert_eq!(observer.event("user-badges-updated").await["dbUserId"], target);
+    }
+    assert!(state.wdb.list_user_badges(member).await.unwrap().is_empty());
+    assert_eq!(state.wdb.list_user_badges(admin).await.unwrap()[0].badge_id, "supporter");
+    assert_eq!(state.wdb.list_user_badges(peer).await.unwrap()[0].badge_id, "supporter");
+}
+
+/// The hand-written peer-admin guards fail closed like the rank helper: an
+/// admin whose stored role no longer decodes is an unknown rank, so a non-owner
+/// admin cannot reset, revoke, strip or ban it.
+#[tokio::test]
+async fn non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, first_admin, _) = seed(&state).await;
+    let victim = state.wdb.create_user("corrupt-admin", None, "registered-test-hash").await.unwrap();
+    for uid in [first_admin, victim] {
+        state.wdb.ingest_event("rbac", "assign_role", &json!({
+            "userId":uid,"workspaceId":"default-workspace","role":"Admin","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let workspace = "default-workspace";
+    let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
+    key.extend_from_slice(workspace.as_bytes());
+    key.extend_from_slice(&victim.to_le_bytes());
+    let projection = state.wdb.engine().projection_state();
+    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(!state.is_admin(victim as i64).await, "the corrupt row reads as no role here");
+
+    let app = router(&state);
+    let (victim_session, _) = session(&state, victim, false);
+    let (_, stepup) = session(&state, first_admin, true);
+    let attacker = token(&state, first_admin);
+    let mut socket = Client::connect(&app, &attacker).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    assert_eq!(admin_post(&app, &attacker, Some(&stepup), "/admin/users/reset-password",
+        json!({"targetUserId":victim,"newPassword":"attacker-chosen-pass-1"})).await, StatusCode::FORBIDDEN);
+    assert_eq!(admin_post(&app, &attacker, Some(&stepup), "/admin/revoke/user",
+        json!({"userId":victim})).await, StatusCode::FORBIDDEN);
+    socket.emit("remove-role", json!({"targetUserId":victim,"roleName":"admin"})).await;
+    socket.event("remove-role-error").await;
+    socket.emit("admin-ban-user", json!({"targetUserId":victim,"reason":"x","requestId":"r1"})).await;
+    socket.event("admin-ban-error").await;
+
+    assert_eq!(state.wdb.get_user(victim).await.unwrap().unwrap().password_hash, "registered-test-hash");
+    assert!(!state.is_token_revoked(&victim_session.jti, victim as i64, victim_session.iat).await);
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+
+    // The owner may still act on, and so repair, such an account.
+    let (_, owner_stepup) = session(&state, owner, true);
+    assert_eq!(admin_post(&app, &token(&state, owner), Some(&owner_stepup), "/admin/revoke/user",
+        json!({"userId":victim})).await, StatusCode::OK);
+    assert!(state.is_token_revoked(&victim_session.jti, victim as i64, victim_session.iat).await);
+}
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(&jsonwebtoken::Header::default(), &JwtClaims {
+        sub: uid.to_string(), username: "guest".into(), is_guest: true,
+        exp: now + 3600, iat: now, jti: uuid::Uuid::new_v4().to_string(), stepup: false, token_type: "access".into(),
+    }, &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap()
+}
+
+async fn moderator(state: &AppState, owner: u64) -> u64 {
+    let uid = state.wdb.create_user("plain-moderator", None, "registered-test-hash").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId":uid,"workspaceId":"default-workspace","role":"Moderator","assignedBy":owner,
+    })).await.unwrap();
+    uid
+}
+
+async fn call(app: &Router, method: Method, token: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let request = Request::builder().method(method).uri(path)
+        .header("authorization", format!("Bearer {token}")).header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string()))).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// Saving an admin policy is an admin power: a member, a guest and a
+/// moderator are each refused before anything reaches the policy file.
+#[tokio::test]
+async fn non_admins_cannot_save_admin_policies_and_the_stored_policy_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let owner_token = token(&state, owner);
+    let path = "/admin/policies/auth_policy";
+    let file = dir.path().join("admin_policies.json");
+    // The saved body is the policy itself (SavePolicyInput flattens it).
+    let body = json!({"mode":"invite","allowGuest":false,"allowRegister":false,"emailVerifyRequired":false});
+    let (status, original) = call(&app, Method::GET, &owner_token, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(original["config"]["mode"], "open");
+    let file_before = std::fs::read(&file).ok();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
+        let (status, reply) = call(&app, Method::POST, &bearer, path, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {reply}");
+        assert_eq!(reply["error"], "Admin access required", "{label}");
+        assert_eq!(std::fs::read(&file).ok(), file_before, "{label} wrote the policy file");
+        assert_eq!(call(&app, Method::GET, &owner_token, path, None).await.1, original, "{label} changed the policy");
+    }
+
+    // The owner still saves the same body.
+    let (status, reply) = call(&app, Method::POST, &owner_token, path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(call(&app, Method::GET, &owner_token, path, None).await.1["config"]["mode"], "invite");
+}
+
+/// Switching a compiled-in add-on is an admin power: a member, a guest and a
+/// moderator are each refused and the stored switch stays as it was.
+#[tokio::test]
+async fn non_admins_cannot_switch_a_compiled_in_addon() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let file = dir.path().join("addons.json");
+    assert!(!state.addon_enabled("steam", None, false).await);
+    let file_before = std::fs::read(&file).ok();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
+        let (status, reply) = call(&app, Method::POST, &bearer, "/addons/steam/switch", Some(json!({"enabled":true}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{label}: {reply}");
+        assert!(!state.addon_enabled("steam", None, false).await, "{label} switched steam on");
+        assert_eq!(std::fs::read(&file).ok(), file_before, "{label} wrote the add-on switches");
+    }
+
+    // The owner still switches it.
+    let (status, reply) = call(&app, Method::POST, &token(&state, owner), "/addons/steam/switch",
+        Some(json!({"enabled":true}))).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["id"], "steam");
+    assert_eq!(reply["enabled"], true);
+    assert!(state.addon_enabled("steam", None, false).await);
+}
+
+/// Lore roles are managed by admins only: a member, a guest or a moderator
+/// cannot list, create, delete or set the default policy, and nothing is
+/// stored or sent.
+#[tokio::test]
+async fn non_admin_cannot_list_or_change_lore_roles_or_the_default_policy() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.lore_roles.snapshot();
+    assert_ne!(before["defaultPolicy"], "open");
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest)),
+        ("moderator", token(&state, moderator))] {
+        let mut actor = Client::connect(&app, &bearer).await;
+        for (event, payload) in [
+            ("lore-roles-set-default", json!({"requestId":"r1","policy":"open"})),
+            ("lore-roles-upsert", json!({"requestId":"r2","id":"forged","name":"Forged","capabilities":["lore.admin"]})),
+            ("lore-roles-delete", json!({"requestId":"r3","id":"forged"})),
+            ("lore-roles-list", json!({"requestId":"r4"})),
+        ] {
+            let request = payload["requestId"].clone();
+            actor.emit(event, payload).await;
+            let error = actor.event("lore-roles-error").await;
+            assert_eq!(error["error"], "Only admins can manage Lore roles", "{label} {event}");
+            assert_eq!(error["requestId"], request, "{label} {event}");
+        }
+        assert!(!actor.events.iter().any(|event| event[0] == "lore-roles-updated"), "{label} was sent the roles");
+        assert_eq!(state.lore_roles.snapshot(), before, "{label} changed the Lore roles");
+    }
+    observer.emit("get-role-definitions", json!(null)).await;
+    observer.event("role-definitions-updated").await;
+    assert!(!observer.events.iter().any(|event| event[0] == "lore-roles-updated"), "a refused change is not broadcast");
+
+    // The owner still sets the default policy.
+    observer.emit("lore-roles-set-default", json!({"requestId":"owner","policy":"open"})).await;
+    assert_eq!(observer.event("lore-roles-updated").await["defaultPolicy"], "open");
+    assert_eq!(state.lore_roles.snapshot()["defaultPolicy"], "open");
+}
+
+/// Removing a server role is an admin power: a member, a guest or a
+/// moderator is refused, and the moderator keeps the role.
+#[tokio::test]
+async fn non_admin_cannot_remove_a_server_role() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, guest) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    let app = router(&state);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for (label, bearer) in [("member", token(&state, member)), ("guest", guest_token(&state, guest))] {
+        let mut actor = Client::connect(&app, &bearer).await;
+        actor.emit("remove-role", json!({"targetUserId":moderator,"roleName":"moderator"})).await;
+        assert_eq!(actor.event("remove-role-error").await["error"], "Only admins can remove roles", "{label}");
+        assert_eq!(state.get_user_highest_role(moderator as i64).await, "Moderator", "{label}");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label} wrote a role change");
+    }
+
+    // A moderator outranks the member, so only the admin gate can refuse it.
+    assert!(state.outranks(moderator as i64, member as i64).await);
+    let mut actor = Client::connect(&app, &token(&state, moderator)).await;
+    for target in [member, moderator] {
+        actor.emit("remove-role", json!({"targetUserId":target,"roleName":"moderator"})).await;
+        assert_eq!(actor.event("remove-role-error").await["error"], "Only admins can remove roles", "moderator on {target}");
+    }
+    assert_eq!(state.get_user_highest_role(moderator as i64).await, "Moderator");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Member");
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "the moderator wrote a role change");
+
+    // The owner still removes it.
+    let mut admin = Client::connect(&app, &token(&state, owner)).await;
+    admin.emit("remove-role", json!({"targetUserId":moderator,"roleName":"moderator"})).await;
+    assert_eq!(admin.event("remove-role-success").await["role"], "Member");
+    assert_eq!(state.get_user_highest_role(moderator as i64).await, "Member");
+}
+
+/// Badges are an admin power even on one's own profile: a plain member or a
+/// moderator (neither a guest) cannot give itself a badge or take one away.
+#[tokio::test]
+async fn ordinary_member_cannot_assign_or_remove_badges() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let moderator = moderator(&state, owner).await;
+    for uid in [member, moderator] {
+        state.wdb.ingest_event("badges", "assign_badge", &json!({
+            "userId":uid,"badgeId":"supporter","assignedBy":owner,
+        })).await.unwrap();
+    }
+    let app = router(&state);
+    let mut observer = Client::connect(&app, &token(&state, owner)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+
+    for (label, uid) in [("member", member), ("moderator", moderator)] {
+        let mut actor = Client::connect(&app, &token(&state, uid)).await;
+        let badges = state.wdb.list_user_badges(uid).await.unwrap();
+        for (event, badge, request) in [("assign-badge", "founder", "m1"), ("remove-badge", "supporter", "m2")] {
+            actor.emit(event, json!({"targetUserId":uid,"badgeId":badge,"requestId":request})).await;
+            let denied = actor.event(&format!("{event}-error")).await;
+            assert_eq!(denied["error"], "Not authorized", "{label} {event}");
+            assert_eq!(denied["requestId"], request, "{label} {event}");
+        }
+        assert_eq!(state.wdb.list_user_badges(uid).await.unwrap(), badges, "{label} changed its badges");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label} wrote a badge change");
+    }
+    observer.emit("get-badge-catalog", Value::Null).await;
+    observer.event("badge-catalog").await;
+    assert!(!observer.events.iter().any(|event| event[0] == "user-badges-updated"), "a refused badge change is not broadcast");
+
+    // The owner still gives the member the same badge.
+    observer.emit("assign-badge", json!({"targetUserId":member,"badgeId":"founder","requestId":"owner"})).await;
+    assert_eq!(observer.event("user-badges-updated").await["dbUserId"], member);
+    assert_eq!(observer.event("assign-badge-success").await["requestId"], "owner");
+}
+
+/// Question 11: making an administrator asks for the password again. The
+/// owner's grant of Admin needs the owner's own step-up token minted in the
+/// last two minutes and not revoked; every other role change is unchanged.
+#[tokio::test]
+async fn making_an_admin_needs_a_recent_owner_step_up() {
+    let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let other = state.wdb.create_user("other-member", None, "registered-test-hash").await.unwrap();
+    let app = router(&state);
+    let owner_access = token(&state, owner);
+    let mut client = Client::connect(&app, &owner_access).await;
+
+    let (revoked, revoked_jti, revoked_exp) = stepup_aged(&state, owner, 0);
+    state.revoke_token_with_exp(revoked_jti, revoked_exp).await.unwrap();
+    let stale = stepup_aged(&state, owner, 121).0;
+    let for_member = stepup(&state, member);
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    for (label, proof) in [
+        ("no step-up", None),
+        ("the owner's plain access token", Some(owner_access.as_str())),
+        ("a step-up belonging to the member", Some(for_member.as_str())),
+        ("a revoked owner step-up", Some(revoked.as_str())),
+        ("an owner step-up minted 121 s ago", Some(stale.as_str())),
+        ("garbage", Some("not-a-token")),
+    ] {
+        let refused = client.assign_with(member, "admin", proof, "assign-role-error").await;
+        assert_eq!(refused["stepupRequired"], true, "{label}: {refused}");
+        assert_eq!(refused["targetUserId"], member, "{label}");
+        assert_eq!(refused["error"], "Re-enter your password to make an administrator", "{label}");
+        assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before, "{label}: nothing written");
+        assert_eq!(state.get_user_highest_role(member as i64).await, "Member", "{label}");
+    }
+
+    // Lower roles need no step-up, as before.
+    assert_eq!(client.assign(other, "mod", "assign-role-success").await["role"], "Moderator");
+    assert_eq!(client.assign(other, "member", "assign-role-success").await["role"], "Member");
+
+    // A fresh owner step-up makes the administrator.
+    let granted = client.assign_with(member, "admin", Some(&stepup(&state, owner)), "assign-role-success").await;
+    assert_eq!(granted["role"], "Admin");
+    assert_eq!(state.get_user_highest_role(member as i64).await, "Admin");
+
+    // An admin with its own fresh step-up is still not the owner: the grant
+    // ceiling refuses it before the step-up is looked at.
+    let mut admin = Client::connect(&app, &token(&state, member)).await;
+    let before = state.wdb.engine().projection_state().applied_commit_seq();
+    let refused = admin.assign_with(other, "admin", Some(&stepup(&state, member)), "assign-role-error").await;
+    assert_eq!(refused["error"], "Only the server owner can make an administrator");
+    assert!(refused.get("stepupRequired").is_none());
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
+    assert_eq!(state.get_user_highest_role(other as i64).await, "Member");
 }

@@ -135,6 +135,102 @@ pub fn encode_key(user_id: u64) -> Vec<u8> {
 
 pub struct UsersProjection;
 
+/// The server-made service bot's username. Members are refused this name
+/// before it reaches WabiDB, so a new account with exactly this name comes
+/// from the server or the owner's bot API; for it only exact copies clash,
+/// and a member's look-alike name never blocks it.
+pub const SERVICE_BOT_NAME: &str = "hermes-bot";
+
+/// How a new name clashes with an existing username or handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clash {
+    /// The same name once case and compatibility forms (fullwidth letters,
+    /// ligatures) are set aside.
+    Exact,
+    /// A different name that is drawn the same: letters from another
+    /// alphabet or Unicode TR39 confusables such as 0/O or I/l.
+    LookAlike,
+}
+
+/// NFKC of the trimmed name without emoji style marks (U+FE00..U+FE0F) and
+/// joiners (U+200D), and with one space for each run of spaces. The marks and
+/// the further spaces are not drawn, so two names that differ only in them
+/// look the same and count as the same name.
+fn nfkc_trimmed(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}'))
+        .nfkc()
+        .collect();
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The name with emoji that many devices draw alike made equal: every family
+/// becomes one picture, and the England, Scotland and Wales flags become the
+/// black flag that older fonts show for them.
+///
+/// Known limits: a few country flags are drawn alike (United States and its
+/// outlying islands, for example), and digits beside right-to-left letters can
+/// change places on screen. Such twins are not found.
+fn same_picture(name: &str) -> String {
+    const FAMILY: char = '\u{1F46A}';
+    let person = |c: char| matches!(c, '\u{1F466}'..='\u{1F469}');
+    let name: Vec<char> = name
+        .chars()
+        .filter(|c| !matches!(c, '\u{E0020}'..='\u{E007F}'))
+        .collect();
+    let mut out = String::with_capacity(name.len());
+    let mut i = 0;
+    while i < name.len() {
+        let start = i;
+        while person(name[i]) && name.get(i + 1) == Some(&'\u{200D}') && name.get(i + 2).is_some_and(|c| person(*c)) {
+            i += 2;
+        }
+        out.push(if i > start { FAMILY } else { name[i] });
+        i += 1;
+    }
+    out
+}
+
+/// Exact identity of a name: NFKC of the trimmed name, lowercased. Stricter
+/// than plain lowercase, so nothing it admits was refused before.
+fn exact_key(name: &str) -> String {
+    nfkc_trimmed(name).to_lowercase()
+}
+
+/// Two TR39 skeleton keys of a name. Both are needed: the skeleton of the
+/// name as typed catches `Iris`/`lris`, the skeleton of its lowercase form
+/// catches `R\u{043e}NIN`/`ronin`.
+pub fn name_keys(name: &str) -> [String; 2] {
+    use unicode_security::confusable_detection::skeleton;
+    let name = nfkc_trimmed(&same_picture(name));
+    let typed: String = skeleton(&name).collect();
+    let lower: String = skeleton(&name.to_lowercase()).collect();
+    [typed.to_lowercase(), lower.to_lowercase()]
+}
+
+/// Whether new name `a` clashes with existing name `b`. Exact copies always
+/// clash; look-alikes clash only when `refuse_lookalikes` is set.
+pub fn names_clash(a: &str, b: &str, refuse_lookalikes: bool) -> Option<Clash> {
+    if exact_key(a) == exact_key(b) {
+        return Some(Clash::Exact);
+    }
+    if refuse_lookalikes {
+        let (a, b) = (name_keys(a), name_keys(b));
+        if a.iter().any(|key| b.contains(key)) {
+            return Some(Clash::LookAlike);
+        }
+    }
+    None
+}
+
+/// The rule for a new service-bot account: only today's exact copies
+/// (case aside) clash, so no member's name can keep the bot from being made.
+fn service_bot_clash(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 /// Admission only: older duplicate names remain replayable. The sequencer
 /// isolates identity writes, so every check observes preceding applied names.
 pub fn preflight_command(
@@ -144,6 +240,7 @@ pub fn preflight_command(
         return Ok(());
     }
     let mut users = UsersProjection.query(state, &UsersFilter::default())?;
+    let refuse_lookalikes = state.lookalike_names_refused();
     for event in events {
         if event.event_type == "owner_claimed" {
             let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.plaintext)
@@ -166,7 +263,10 @@ pub fn preflight_command(
                 .ok_or_else(|| crate::error::WabiError::Validation {
                     command: "user_identity".into(), reason: "account no longer exists".into(),
                 })?;
-            if record.username.is_empty() || record.username.to_lowercase() == current.username.to_lowercase() {
+            // Only a byte-identical re-save skips the check: name_keys depends
+            // on letter case (capital I is drawn like small l), so a case
+            // change alone can make a look-alike.
+            if record.username.is_empty() || record.username == current.username {
                 continue;
             }
         }
@@ -175,11 +275,27 @@ pub fn preflight_command(
                 command: "user_identity".into(), reason: "username cannot be empty".into(),
             });
         }
-        let name = record.username.to_lowercase();
-        if users.iter().any(|user| user.username.to_lowercase() == name && (registered || user.user_id != record.user_id)) {
+        let service_bot = registered && record.username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
+        let clashes = |new: &str, existing: &str| if service_bot {
+            service_bot_clash(new, existing)
+        } else {
+            names_clash(new, existing, refuse_lookalikes).is_some()
+        };
+        let name = record.username.as_str();
+        if users.iter().any(|user| (registered || user.user_id != record.user_id)
+            && (clashes(name, &user.username)
+                || user.handle.as_ref().is_some_and(|handle| clashes(name, handle)))) {
             return Err(crate::error::WabiError::Validation {
                 command: "user_identity".into(), reason: "username is already taken".into(),
             });
+        }
+        if let Some(handle) = record.handle.as_ref().filter(|_| registered) {
+            if users.iter().any(|user| clashes(handle, &user.username)
+                || user.handle.as_ref().is_some_and(|other| clashes(handle, other))) {
+                return Err(crate::error::WabiError::Validation {
+                    command: "user_identity".into(), reason: "handle is already taken".into(),
+                });
+            }
         }
         if registered { users.push(record); }
         else if let Some(current) = users.iter_mut().find(|user| user.user_id == record.user_id) {
@@ -486,5 +602,218 @@ mod tests {
         }
         let results = proj.query(&state, &UsersFilter { limit: Some(2), ..Default::default() }).unwrap();
         assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates() {
+        use crate::format::record::RecordKind;
+        use crate::sequencer::types::EventToWrite;
+        let user = |username: &str, handle: Option<&str>| UserRecord {
+            user_id: 0,
+            username: username.into(),
+            handle: handle.map(String::from),
+            color: "blue".into(),
+            password_hash: "hash".into(),
+            is_registered: true,
+            is_active: true,
+            created_at_micros: 1_000_000,
+            last_seen_micros: 1_000_000,
+            profile_picture: None,
+            username_font: None,
+            bio: None,
+            status_message: None,
+        };
+        let write = |event_type: &str, record: &UserRecord| EventToWrite {
+            stream_id: "users".into(),
+            event_type: event_type.into(),
+            stream_kind: 6,
+            record_kind: RecordKind::Event,
+            plaintext: encode_record(record),
+        };
+        // Two stored accounts already share a handle: replay applies both.
+        let state = ProjectionState::new();
+        for (seq, record) in [(1, user("ronin", Some("ronin"))), (2, user("ronin-old", Some("ronin")))] {
+            UsersProjection.apply(&DurableEvent {
+                commit_seq: seq, stream_id: "users".into(), event_type: "user_registered".into(),
+                payload: encode_record(&record),
+            }, &state).unwrap();
+        }
+        assert_eq!(UsersProjection.query(&state, &UsersFilter::default()).unwrap().len(), 2);
+
+        let taken = |result: Result<()>, reason: &str| match result {
+            Err(crate::error::WabiError::Validation { command, reason: got }) => {
+                assert_eq!(command, "user_identity");
+                assert_eq!(got, reason);
+            }
+            other => panic!("expected {reason:?}, got {other:?}"),
+        };
+        // A new handle equal to another account's username or handle.
+        taken(preflight_command(&[write("user_registered", &user("ronin-2", Some("Ronin")))], &state), "handle is already taken");
+        taken(preflight_command(&[write("user_registered", &user("someone", Some("ronin-old")))], &state), "handle is already taken");
+        // A new or renamed username equal to another account's handle.
+        let mut other = user("alice", Some("ali"));
+        other.user_id = 3;
+        UsersProjection.apply(&DurableEvent {
+            commit_seq: 3, stream_id: "users".into(), event_type: "user_registered".into(),
+            payload: encode_record(&other),
+        }, &state).unwrap();
+        taken(preflight_command(&[write("user_registered", &user("ALI", None))], &state), "username is already taken");
+        let mut rename = user("Ali", None);
+        rename.user_id = 1;
+        taken(preflight_command(&[write("user_updated", &rename)], &state), "username is already taken");
+        // Within one batch, a later registration sees an earlier one's handle.
+        taken(preflight_command(&[
+            write("user_registered", &user("bea", Some("bee"))),
+            write("user_registered", &user("bee", None)),
+        ], &state), "username is already taken");
+
+        // Allowed: an account takes its own handle as its name, and fresh names pass.
+        let mut own = user("Ali", None);
+        own.user_id = 3;
+        preflight_command(&[write("user_updated", &own)], &state).unwrap();
+        preflight_command(&[write("user_registered", &user("carol", Some("carol")))], &state).unwrap();
+        preflight_command(&[write("user_registered", &user("guest", None))], &state).unwrap();
+    }
+
+    fn identity_fixtures() -> (
+        impl Fn(&str, Option<&str>) -> UserRecord,
+        impl Fn(&str, &UserRecord) -> crate::sequencer::types::EventToWrite,
+    ) {
+        use crate::format::record::RecordKind;
+        let user = |username: &str, handle: Option<&str>| UserRecord {
+            user_id: 0,
+            username: username.into(),
+            handle: handle.map(String::from),
+            color: "blue".into(),
+            password_hash: "hash".into(),
+            is_registered: true,
+            is_active: true,
+            created_at_micros: 1_000_000,
+            last_seen_micros: 1_000_000,
+            profile_picture: None,
+            username_font: None,
+            bio: None,
+            status_message: None,
+        };
+        let write = |event_type: &str, record: &UserRecord| crate::sequencer::types::EventToWrite {
+            stream_id: "users".into(),
+            event_type: event_type.into(),
+            stream_kind: 6,
+            record_kind: RecordKind::Event,
+            plaintext: encode_record(record),
+        };
+        (user, write)
+    }
+
+    fn stored(state: &ProjectionState, seq: u64, record: &UserRecord) {
+        UsersProjection.apply(&DurableEvent {
+            commit_seq: seq, stream_id: "users".into(), event_type: "user_registered".into(),
+            payload: encode_record(record),
+        }, state).unwrap();
+    }
+
+    fn refused(result: Result<()>) {
+        match result {
+            Err(crate::error::WabiError::Validation { command, reason }) => {
+                assert_eq!(command, "user_identity");
+                assert!(reason == "username is already taken" || reason == "handle is already taken", "{reason}");
+            }
+            other => panic!("expected a name clash refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn preflight_refuses_a_lookalike_but_replays_stored_lookalikes() {
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        assert!(state.lookalike_names_refused(), "strict until something sets it");
+        // Stored look-alikes (written before this rule) still replay.
+        stored(&state, 1, &user("ronin", Some("ronin")));
+        stored(&state, 2, &user("r\u{043e}nin", None));
+        stored(&state, 3, &user("Iris", Some("iris")));
+        assert_eq!(UsersProjection.query(&state, &UsersFilter::default()).unwrap().len(), 3);
+
+        refused(preflight_command(&[write("user_registered", &user("\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}", None))], &state));
+        refused(preflight_command(&[write("user_registered", &user("lris", None))], &state));
+        refused(preflight_command(&[write("user_registered", &user("bob", Some("r0nin")))], &state));
+        let mut rename = user("r0nin", None);
+        rename.user_id = 3;
+        refused(preflight_command(&[write("user_updated", &rename)], &state));
+        // A no-op write of a stored look-alike (password change, profile save).
+        let mut same = user("r\u{043e}nin", None);
+        same.user_id = 2;
+        preflight_command(&[write("user_updated", &same)], &state).unwrap();
+        // Names that look different pass.
+        preflight_command(&[write("user_registered", &user("roman", None))], &state).unwrap();
+        preflight_command(&[write("user_registered", &user("Irma", None))], &state).unwrap();
+
+        // With the check relaxed, look-alikes pass but exact copies do not.
+        state.set_lookalike_names_refused(false);
+        preflight_command(&[write("user_registered", &user("r0nin", None))], &state).unwrap();
+        refused(preflight_command(&[write("user_registered", &user("RONIN", None))], &state));
+        refused(preflight_command(&[write("user_registered", &user("\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}", None))], &state));
+    }
+
+    #[test]
+    fn preflight_checks_a_case_only_rename_that_makes_a_lookalike() {
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        stored(&state, 1, &user("lena", None));
+        stored(&state, 2, &user("iena", None));
+        // Capital I is drawn like small l: "Iena" looks like "lena".
+        let mut rename = user("Iena", None);
+        rename.user_id = 2;
+        refused(preflight_command(&[write("user_updated", &rename)], &state));
+        // A re-save of the exact stored name and a credential-only patch pass.
+        let mut same = user("iena", None);
+        same.user_id = 2;
+        preflight_command(&[write("user_updated", &same)], &state).unwrap();
+        let mut credential_only = user("", None);
+        credential_only.user_id = 2;
+        preflight_command(&[write("user_updated", &credential_only)], &state).unwrap();
+        // A case change that looks like nobody else still passes.
+        stored(&state, 3, &user("mara", None));
+        let mut recased = user("MARA", None);
+        recased.user_id = 3;
+        preflight_command(&[write("user_updated", &recased)], &state).unwrap();
+    }
+
+    #[test]
+    fn service_bot_name_is_not_blocked_by_a_member_lookalike() {
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        stored(&state, 1, &user("hermes-b0t", Some("hermes-b0t")));
+        preflight_command(&[write("user_registered", &user(SERVICE_BOT_NAME, Some(SERVICE_BOT_NAME)))], &state).unwrap();
+        let mut bot = user(SERVICE_BOT_NAME, Some(SERVICE_BOT_NAME));
+        bot.user_id = 2;
+        stored(&state, 2, &bot);
+        refused(preflight_command(&[write("user_registered", &user("Hermes-Bot", None))], &state));
+    }
+
+    #[test]
+    fn name_clash_keys() {
+        assert_eq!(names_clash("ronin", "RONIN", true), Some(Clash::Exact));
+        assert_eq!(names_clash("\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}", "ronin", false), Some(Clash::Exact));
+        assert_eq!(names_clash("R\u{043e}NIN", "ronin", true), Some(Clash::LookAlike));
+        assert_eq!(names_clash("lris", "Iris", true), Some(Clash::LookAlike));
+        assert_eq!(names_clash("r0nin", "ronin", true), Some(Clash::LookAlike));
+        assert_eq!(names_clash("r0nin", "ronin", false), None);
+        // Nothing drawn tells these apart.
+        for (a, b) in [("Bea  Two", "Bea Two"), ("Bea\u{00A0}\u{2003}Two", "bea two"), ("Rosa \u{2764}\u{FE0F}", "Rosa \u{2764}")] {
+            assert_eq!(names_clash(a, b, false), Some(Clash::Exact), "{a:?} vs {b:?}");
+        }
+        // Many devices draw every family alike, and these flags as a black flag.
+        let family = "Rosa \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
+        let england = "Rosa \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        for (a, b) in [(family, "Rosa \u{1F46A}"), (family, "Rosa \u{1F469}\u{200D}\u{1F467}"), (england, "Rosa \u{1F3F4}")] {
+            assert_eq!(names_clash(a, b, true), Some(Clash::LookAlike), "{a:?} vs {b:?}");
+            assert_eq!(names_clash(a, b, false), None, "{a:?} vs {b:?}");
+        }
+        for (a, b) in [("Rosa \u{1F468}", "Rosa \u{1F469}"), (family, "Rosa \u{1F468}"), ("BeaTwo", "Bea Two")] {
+            assert_eq!(names_clash(a, b, true), None, "{a:?} vs {b:?}");
+        }
+        for (a, b) in [("ronin2", "ronin"), ("Irma", "Iris"), ("roman", "ronin"), ("Bea Two", "bea")] {
+            assert_eq!(names_clash(a, b, true), None, "{a} vs {b}");
+        }
     }
 }

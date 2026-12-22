@@ -166,13 +166,13 @@ def lock_engine(stack, data):
     return engine, fd, (info.st_dev, info.st_ino)
 
 
-def inventory(stack, data, uploads, budget, inactive):
-    items, snapshot, key_valid = {}, None, False
+def inventory(stack, data, uploads, budget, inactive, want_jwt=False):
+    items, snapshot, key_valid, jwt_payload = {}, None, False, None
     root_fd = open_directory(stack, data)
     upload_relative = uploads.relative_to(data).as_posix() if descendant(uploads, data) else None
 
     def walk(fd, prefix, data_tree, depth=0):
-        nonlocal snapshot, key_valid
+        nonlocal snapshot, key_valid, jwt_payload
         budget.check()
         if depth > 64:
             raise Refused("DEPTH_LIMIT")
@@ -208,7 +208,10 @@ def inventory(stack, data, uploads, budget, inactive):
                         continue
                     guard = inactive and data_tree and relative in LIVE_GUARDS
                     collect = data_tree and relative in {SNAPSHOT, "wabidb/root_key"}
+                    jwt_collect = want_jwt and data_tree and relative == "jwt_secret"
                     limit = JSON_LIMIT if relative == SNAPSHOT else 256
+                    if jwt_collect and seen.st_size > limit:
+                        raise Refused("INVALID_ROTATED_KEY")
                     if (collect and seen.st_size > limit) or (guard and seen.st_size > 256):
                         raise Refused("PROJECTION_LIMIT" if relative == SNAPSHOT else "INVALID_KEY_OR_GUARD")
                     digest, payload, size = hashlib.sha256(), bytearray(), 0
@@ -219,7 +222,7 @@ def inventory(stack, data, uploads, budget, inactive):
                         budget.bytes(len(chunk))
                         digest.update(chunk)
                         size += len(chunk)
-                        if collect or guard:
+                        if collect or guard or jwt_collect:
                             payload.extend(chunk)
                             if len(payload) > limit:
                                 raise Refused("TREE_CHANGED")
@@ -235,6 +238,8 @@ def inventory(stack, data, uploads, budget, inactive):
                         snapshot = projection(payload)
                     if data_tree and relative == "wabidb/root_key":
                         key_valid = bool(re.fullmatch(rb"[0-9a-fA-F]{64}", payload.strip()))
+                    if jwt_collect:
+                        jwt_payload = bytes(payload)
                 finally:
                     os.close(handle)
             else:
@@ -253,10 +258,15 @@ def inventory(stack, data, uploads, budget, inactive):
         for relative in LIVE_GUARDS:
             if not (data / relative).is_file():
                 raise Refused("MISSING_INACTIVE_GUARD")
+    if want_jwt:
+        return items, snapshot, jwt_payload
     return items, snapshot
 
 
-def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=False, limits=Limits()):
+def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=False,
+            rotated_signing_key=False, limits=Limits()):
+    """With rotated_signing_key, data/jwt_secret alone may differ: the right
+    side must hold a new 64-hex key (a plain stopped restore writes one)."""
     budget = Budget(limits)
     roots = [checked_root(p) for p in (left_data, left_uploads, right_data, right_uploads)]
     ld, lu, rd, ru = roots
@@ -281,10 +291,21 @@ def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=Fals
                     raise Refused("LOCK_CHANGED")
         verify_locks()
         li, lp = inventory(stack, ld, lu, budget, False)
-        ri, rp = inventory(stack, rd, ru, budget, inactive)
+        if rotated_signing_key:
+            ri, rp, right_jwt = inventory(stack, rd, ru, budget, inactive, want_jwt=True)
+        else:
+            ri, rp = inventory(stack, rd, ru, budget, inactive)
         verify_locks()
         if root_inodes != [(p.stat().st_dev, p.stat().st_ino) for p in roots]:
             raise Refused("TREE_CHANGED")
+        if rotated_signing_key:
+            key = ("data", "jwt_secret")
+            if not right_jwt or not re.fullmatch(rb"[0-9a-fA-F]{64}", right_jwt.strip()):
+                raise Refused("INVALID_ROTATED_KEY")
+            if li[key] == ri[key]:
+                raise Refused("SIGNING_KEY_NOT_ROTATED")
+            li, ri = dict(li), dict(ri)
+            del li[key], ri[key]
         left_only, right_only = li.keys() - ri.keys(), ri.keys() - li.keys()
         changed = sum(li[key] != ri[key] for key in li.keys() & ri.keys())
         equal = not left_only and not right_only and not changed and lp == rp
@@ -293,7 +314,8 @@ def compare(left_data, left_uploads, right_data, right_uploads, *, inactive=Fals
                 "leftOnlyEntries": len(left_only), "rightOnlyEntries": len(right_only),
                 "changedEntries": changed, "leftEntries": len(li), "rightEntries": len(ri),
                 "projectionMatch": lp == rp, "projection": lp if lp == rp else None,
-                "inactiveGuardsChecked": inactive, "scannedFileBytes": budget.file_bytes,
+                "inactiveGuardsChecked": inactive, "signingKeyRotated": rotated_signing_key,
+                "scannedFileBytes": budget.file_bytes,
                 "engineReplayTested": False, "externalStateVerified": False,
                 "fullInstanceReady": False, "authorityRecoveryTested": False}
 
@@ -303,6 +325,8 @@ def main():
     for flag in ("left-data", "left-uploads", "right-data", "right-uploads"):
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--inactive-live", action="store_true")
+    parser.add_argument("--rotated-signing-key", action="store_true",
+                        help="allow only data/jwt_secret to differ; the right side must hold a new 64-hex key")
     parser.add_argument("--max-entries", type=int, default=Limits.entries)
     parser.add_argument("--max-bytes", type=int, default=Limits.file_bytes)
     parser.add_argument("--max-path-bytes", type=int, default=Limits.path_bytes)
@@ -310,7 +334,8 @@ def main():
     args = parser.parse_args()
     try:
         result = compare(args.left_data, args.left_uploads, args.right_data, args.right_uploads,
-                         inactive=args.inactive_live, limits=Limits(
+                         inactive=args.inactive_live,
+                         rotated_signing_key=args.rotated_signing_key, limits=Limits(
                              args.max_entries, args.max_bytes, args.max_path_bytes, args.deadline_seconds))
     except Refused as error:
         result = {"schemaVersion": 1, "result": "REFUSED", "reason": str(error),

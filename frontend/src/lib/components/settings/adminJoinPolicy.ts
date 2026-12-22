@@ -6,7 +6,8 @@
  * - registration is refused when `allowRegister` is false or `mode` is "closed", and that check
  *   runs before invites are looked at, so Closed also stops invite links;
  * - `mode: "invite"` lets someone register only with an invite;
- * - guests are refused when `allowGuest` is false or `mode` is "invite" or "closed";
+ * - guests are refused unless `allowGuest` is true, and always when `mode` is "invite" or
+ *   "closed" (a policy that never saved `allowGuest` takes no guests);
  * - `mode: "verified"` or `emailVerifyRequired: true` asks for email checks the server does not
  *   have, so `load_auth_policy` refuses every registration and every guest, and the admin save
  *   route rejects the policy (400). That reads as "unsupported", never as Open.
@@ -45,7 +46,7 @@ export function joinModeOf(policy: AuthPolicy | null | undefined): JoinModeState
 /** Whether guests can actually join under this policy. */
 export function guestsAllowed(policy: AuthPolicy | null | undefined): boolean {
 	if (!policy || needsEmailCheck(policy)) return false;
-	return policy.allowGuest !== false && policy.mode !== 'invite' && policy.mode !== 'closed';
+	return policy.allowGuest === true && policy.mode !== 'invite' && policy.mode !== 'closed';
 }
 
 /**

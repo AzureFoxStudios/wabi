@@ -322,3 +322,42 @@ async fn feedback_missing_or_foreign_resources_are_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(state.wdb.list_gallery_feedback(&channel, &derived).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_item_address_from_elsewhere_cannot_borrow_a_members_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (victim, attacker) = users(&state).await;
+    let channel = gallery_channel(&state, victim).await;
+    state.wdb.add_channel_member(&channel, attacker, MemberRole::Member).await.unwrap();
+    let album = state.wdb.create_album("channel", &channel, "Gallery", victim).await.unwrap();
+    state
+        .upload_registry
+        .record("victim.png", "victim.png", None, Some(victim as i64),
+            wabi_server::upload_registry::UploadKind::Profile, 10)
+        .await
+        .unwrap();
+    let token = jwt(&state, attacker);
+    let items = format!("/albums/{album}/items");
+    for url in [
+        "https://attacker.example/uploads/victim.png",
+        "//attacker.example/uploads/victim.png",
+        "/elsewhere/uploads/victim.png",
+    ] {
+        let (status, body) = request(&app, Method::POST, &items, &token,
+            json!({"attachmentUrl": url, "attachmentName": "x.png", "attachmentMime": "image/png",
+                   "caption": "not the victim's words"})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["item"].get("uploaded_by").is_none(), "{url} named the file's uploader: {body}");
+    }
+    let (status, body) = request(&app, Method::GET, &items, &token, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["items"].as_array().unwrap().iter().all(|item| item.get("uploaded_by").is_none()), "{body}");
+
+    // This server's own upload path still names the file's uploader.
+    let (status, body) = request(&app, Method::POST, &items, &jwt(&state, victim),
+        json!({"attachmentUrl": "/uploads/victim.png", "attachmentName": "v.png"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["uploaded_by"], json!(victim), "{body}");
+}

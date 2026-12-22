@@ -1,0 +1,244 @@
+{
+ "insufficient": [
+  {
+   "by": "da74b14 (with d369dfa: bots hold no staff role)",
+   "entry": "DELETE /api/albums/{id}",
+   "now": "fixed",
+   "reason": "delete_album (core/crates/wabi-server/src/api/albums.rs:229-257) now runs admit_mutation, then authorized_album, then require_participation on album.scope_id (so timeout and rules-ack apply), then gallery::require_author_or_moderator against owner_user_id. That check grants no staff power in a conversation or to a guest (gallery.rs:22-28). Both gaps in the row are closed.",
+   "unit": "albums"
+  },
+  {
+   "by": "da74b14",
+   "entry": "DELETE /api/albums/{id}/items/{item_id}",
+   "now": "fixed",
+   "reason": "delete_item (albums.rs:323-358) now allows only the uploader of the item's file (looked up in upload_registry); anyone else must pass require_author_or_moderator against the album owner (albums.rs:344-352). A fellow member who is not the uploader now gets 403. Known side effect, recorded in review.json albums-incidents#1: the member who added someone else's attachment cannot remove it, because the item stores no adder.",
+   "unit": "albums"
+  },
+  {
+   "by": "85fbf4a and feb5593 (partial only)",
+   "entry": "PUT /api/channels/{id}/retention",
+   "now": "still-open-unaddressed",
+   "reason": "Partly fixed. The disclosure is closed: a conversation's retention change now goes only to its members' user-N rooms, and a gated channel's change goes to its viewers (channels.rs:243-264, commit 85fbf4a). Bots are refused (channels.rs:226-230, feb5593). The other gap in the row remains: the conversation branch still uses require_access, the read guard (channels.rs:237), with no admit_mutation and no require_participation. A member timed out in a DM or group can still change the room's retention, for example to live or forever. This is tracked only as the unverified hardening note channels#3, with no fix commit and no owner item.",
+   "unit": "channels"
+  },
+  {
+   "by": "e57bfb4",
+   "entry": "POST /api/e2ee/channels/{channel_id}/allow-server-readable",
+   "now": "fixed",
+   "reason": "allow_server_readable (core/crates/wabi-server/src/api/e2ee.rs:457-) now refuses auth.is_bot with 'Bots cannot choose private-room mode' (e2ee.rs:473-477) before private_room_members and the policy write.",
+   "unit": "e2ee"
+  },
+  {
+   "by": "bda341b, tightened by 1a593b2",
+   "entry": "POST /api/forum/{channel_id}/threads/{thread_id}/posts/{post_id}/solution",
+   "now": "fixed",
+   "reason": "mark_solution (core/crates/wabi-server/src/api/forum.rs:327-365) now refuses when the target post is the caller's own. It also refuses when the caller is neither the thread starter's author nor passes can_moderate (forum.rs:344-352), under a per-thread lock.",
+   "unit": "forum-incidents"
+  },
+  {
+   "by": "c590da0, 636f95a",
+   "entry": "POST /api/addons/lore/repos/{channel_id}/link",
+   "now": "fixed",
+   "reason": "link_repo (core/crates/wabi-server/src/api/lore.rs:576-665) now: uses ensure_channel_participant; accepts only a single plain repo-name segment (is_plain_repo_segment, lore.rs:476-486, 598-602); requires membership of any other channel the name is bound to; requires owner or admin for a name bound to a deleted channel; and requires lore.admin for an unbound or detached name (lore.rs:614-653). Residual, from review.json x-docs-and-records#5: the 403 versus not-found difference on guessed names can reveal that a name exists. That is a low-severity oracle, not the row's gap.",
+   "unit": "lore-1"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "PUT /api/addons/lore/repos/{channel_id}/files/{*path}",
+   "now": "fixed",
+   "reason": "admit_file_upload (lore.rs:1948-) now calls ensure_channel_participant (lore.rs:1954). That function runs ensure_active_principal, then channel_access::require_participation (timeout and rules-ack), then the strict member check (lore.rs:463-474). The default-open lore.stage policy for guests is a separate design note (lore-2#3), not this row's gap.",
+   "unit": "lore-2"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "DELETE /api/addons/lore/repos/{channel_id}/files/{*path}",
+   "now": "fixed",
+   "reason": "delete_file (lore.rs:2608-) now uses ensure_channel_participant (lore.rs:2620), which includes require_participation.",
+   "unit": "lore-2"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "POST /api/addons/lore/repos/{channel_id}/lock/{*path}",
+   "now": "fixed",
+   "reason": "lock_file (lore.rs:2687-) now uses ensure_channel_participant (lore.rs:2697) before the CAP_LOCK check.",
+   "unit": "lore-3"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "DELETE /api/addons/lore/repos/{channel_id}/lock/{*path}",
+   "now": "fixed",
+   "reason": "The timeout and rules-ack gap is closed: unlock_file (lore.rs:2717-2742) now uses ensure_channel_participant (lore.rs:2727). The second issue in the row is not closed: any lore.lock holder can release anyone's lock, because there is still no holder comparison and lore.unlock_file(channel_id, &path) takes no holder. That issue matches the documented rule (docs/addons/lore.md:743, 757: lock/unlock require lore.lock) and is tracked only as the unverified design note lore-3#2 under the plan's 'Still to do' (check the 113 hardening and design notes). It should be put to the owner explicitly.",
+   "unit": "lore-3"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "POST /api/addons/lore/repos/{channel_id}/branches",
+   "now": "fixed",
+   "reason": "create_branch (lore.rs:2860-) now uses ensure_channel_participant (lore.rs:2871). The row's other remark, that no test covers a member lacking the capability, is a test gap only.",
+   "unit": "lore-3"
+  },
+  {
+   "by": "b5639fb",
+   "entry": "POST /api/addons/lore/repos/{channel_id}/branches/{branch_name}/merge",
+   "now": "fixed",
+   "reason": "merge_branch (lore.rs:2896-) now uses ensure_channel_participant (lore.rs:2906) before the can_edit_lore and CAP_APPROVE gates.",
+   "unit": "lore-3"
+  },
+  {
+   "by": "b5639fb, c590da0, 2749b23",
+   "entry": "POST /api/addons/lore/promote/from-message",
+   "now": "fixed",
+   "reason": "promote_from_message (lore.rs:983-) now: refuses bots; filters out messages with is_deleted (lore.rs:1003, c590da0); calls require_participation on the origin message channel, so the chat announcement honours timeout and rules-ack (lore.rs:1017-1020); and uses ensure_channel_participant on the target repo channel (lore.rs:1063). 2749b23 also refuses revoked uploads.",
+   "unit": "lore-4"
+  },
+  {
+   "by": "1c9922a",
+   "entry": "POST /api/messages/",
+   "now": "fixed",
+   "reason": "The HTTP send_message (core/crates/wabi-server/src/api/messages.rs:~173-177) now checks wdb.is_user_muted and returns 403 'You are muted in this channel'. It fails closed when the mute cannot be read, matching the Socket.IO path.",
+   "unit": "push-messages"
+  },
+  {
+   "by": "fd32a86, b5835b0 (and d9750d0 for the eviction)",
+   "entry": "socket:reorder-channels",
+   "now": "fixed",
+   "reason": "on_reorder_channels (core/crates/wabi-server/src/socketio/channel_ops.rs:109-230) now treats any change to a Voice channel's link to or from a Voice parent as admin-only (channel_ops.rs:149-176). It holds the membership writer across the writes and evicts sockets that lose access (channel_ops.rs:180-230). Moderators can still reparent non-voice channels, which carry no access policy. Residual race, from review.json x-locks-and-awaits#4: the role and voice-link decisions are made under the reader and not rechecked after the writer is taken. Low severity, recorded in the review, no fix commit.",
+   "unit": "sio-channel-ops"
+  },
+  {
+   "by": "4922788, 0e7ed40",
+   "entry": "socket:edit-message",
+   "now": "fixed",
+   "reason": "on_edit_message (core/crates/wabi-server/src/socketio/group_members_messages.rs:31-) now decides authorship by account id only. The session-cache userId must equal user-<id> or <id>; otherwise the durable author_user_id is compared (group_members_messages.rs:95-117). The username comparison is gone. 0e7ed40 adds the mute and safety-rule parity.",
+   "unit": "sio-groups"
+  },
+  {
+   "by": "4a62ae7",
+   "entry": "socket:call-recording-set-active",
+   "now": "fixed",
+   "reason": "broadcast_recording_presence (media_reactions_signaling.rs:771-788) always pushes the recorder's own stable-id room, so the room list is never empty and the emit is never namespace-wide. Disconnect cleanup (core/crates/wabi-server/src/socketio/presence.rs:588-604) adds DM peers or direct-call peers for the 'direct' scope only.",
+   "unit": "sio-media-reactions-signaling-2"
+  },
+  {
+   "by": "4922788",
+   "entry": "socket:delete-message",
+   "now": "fixed",
+   "reason": "on_delete_message (core/crates/wabi-server/src/socketio/messages.rs:~480-515) now matches the session-cache userId against the account id only, otherwise the durable author_user_id. The username short-circuit is gone, and conversations grant no staff power (messages.rs:494-497). The row's last remark (moderators delete messages of higher-ranked authors, design note sio-messages#2) is deliberately left for the owner in plan :114 ('moderators deleting messages of higher-ranked authors').",
+   "unit": "sio-messages"
+  },
+  {
+   "by": "e10318d, 3c628a6, ee3b249, 29b008b",
+   "entry": "socket:join",
+   "now": "fixed",
+   "reason": "on_join's init roster lists an Invisible account only to its own sockets (presence.rs:87-88). The join announcement is suppressed while the account is Invisible, re-reading the presence at emit time (presence.rs:171-180). Profile and view building mask Invisible as offline (presence.rs:455-474). Leave is silent for Invisible accounts (presence.rs:611-614). ee3b249 and 29b008b close the multi-tab race in review.json x-locks-and-awaits#6.",
+   "unit": "sio-presence-inline"
+  },
+  {
+   "by": "d762a7f",
+   "entry": "socket:voice-channel-subscribe",
+   "now": "fixed",
+   "reason": "Subscribe now records policy_listening_only from the channel's entry_mode (core/crates/wabi-server/src/socketio/voice_channels.rs:195, 287). The transmit-mode switch refuses a participant whose admission is policy_listening_only (voice_channels.rs:397, 478). review.json voice-policy#5 notes that the test's last lines assert nothing; that is test strength, not an open gap.",
+   "unit": "sio-voice-channels"
+  },
+  {
+   "by": "a9e3af1 (with 389018a for rank)",
+   "entry": "socket:move-user-to-voice-channel",
+   "now": "fixed",
+   "reason": "move_voice_participant (core/crates/wabi-server/src/socketio/breakout_ops.rs:151-252) now applies the destination's user_limit (breakout_ops.rs:162), forced listen-only from ListenOnly entry mode or a timeout (breakout_ops.rs:203-209), and record_admission with policy_listening_only (breakout_ops.rs:241-246). Residual, from review.json x-locks-and-awaits#5 and confirmed in code (breakout_ops.rs has no publication_gate): a self-move can race a channel-ban eviction and leave a banned socket in the in-memory roster. The HTTP media-token recheck still refuses it media. Low severity, recorded in the review, not fixed.",
+   "unit": "sio-voice-moderation-breakout"
+  },
+  {
+   "by": "566bf04 (partial only)",
+   "entry": "socket:whiteboard:cursor",
+   "now": "still-open-unaddressed",
+   "reason": "566bf04 closed only the spoofed label: username and color now come from connected_users (core/crates/wabi-server/src/socketio/whiteboard_ops.rs:463-474). The row's main gap remains. on_whiteboard_cursor still admits through require_socket_channel (whiteboard_ops.rs:460), which is can_access_channel, a read check (shared.rs:1078-1085), never require_participation. A member timed out in the channel, or one who has not acknowledged the rules, can keep relaying arbitrary cursor JSON up to 128 KB to every board viewer. This is tracked only as the unverified hardening note sio-whiteboard#1, with no fix commit and no owner item.",
+   "unit": "sio-whiteboard"
+  },
+  {
+   "by": "docs/plans/2026-12-08-authorization-adjudication.md:95 (sio-wiring-handlers-1#1)",
+   "entry": "socket:assign-role",
+   "now": "still-open-owner-decision",
+   "reason": "Still unfixed in code. handle_assign_role (core/crates/wabi-server/src/socketio/wiring_handlers.rs:319-) checks that the caller is an admin and not a guest, refuses bot staff targets (:342-346, added since), protects the owner (:352-367) and protects configured admins (:369-371). It never compares the caller's rank with a peer RBAC Admin target, so a non-owner admin can still demote a peer admin and then ban them. The plan explicitly leaves this to the owner because refusing it conflicts with an existing concurrent admin-role-change test. review.json confirms that 1c2e1fe did not cover this path.",
+   "unit": "sio-wiring-handlers-1"
+  },
+  {
+   "by": "c5d99dc",
+   "entry": "POST /api/conversation-notes/{channel_id}",
+   "now": "fixed",
+   "reason": "create_note (core/crates/wabi-server/src/api/conversation_notes.rs:159-) now calls require_conversation_write, which uses channel_access::require_participation (conversation_notes.rs:118-119), so a channel timeout refuses the write.",
+   "unit": "workspace-present-conversion-notes"
+  },
+  {
+   "by": "c5d99dc",
+   "entry": "PUT /api/conversation-notes/{channel_id}/{note_id}",
+   "now": "fixed",
+   "reason": "update_note (conversation_notes.rs:182-) and delete_note (:204-) now also use require_conversation_write (require_participation), keeping the parent tie and author check.",
+   "unit": "workspace-present-conversion-notes"
+  }
+ ],
+ "uncertain": [
+  {
+   "entry": "GET /api/blobs/{hash}",
+   "question": "Should anyone who knows a file's SHA-256 hash be able to download it without signing in, only because helper nodes mirror blobs that way? Recommended default: require a signed-in account with access to the blob's channel, or a helper node credential, and give the blob_mirror job that credential.",
+   "reason": "Unchanged since the audit: download_blob (core/crates/wabi-server/src/api/blobs.rs:97-114) takes OptionalAuthUser and ignores it. The only stated reason is the helper blob_mirror job, which fetches without a credential. The fence parks it in OPEN_PENDING_OWNER_DECISION (tests/authz_default_deny_contract.rs:119-121). The plan lists 'anonymous blob download by hash' as not asked and left unchanged (docs/plans/2026-12-08-authorization-adjudication.md:114). No commit after 827ba24 touches blobs.rs. The response headers are sandboxed (no-store, attachment disposition), so the only exposure is the content to anyone who knows the SHA-256.",
+   "resolution": "OWNER_DECISION",
+   "unit": "blobs-sync-service-access"
+  },
+  {
+   "entry": "GET /api/blobs/{hash}/meta",
+   "question": "Should the blob metadata route, which names the uploader, channel and message, be readable without signing in? Recommended default: no. Require a helper node credential or channel access. If anonymous access stays for helpers, return only originalName, mimeType and size.",
+   "reason": "Unchanged: blob_meta (blobs.rs:196-207) returns the whole BlobMeta to anonymous callers, including the uploader's user id, channel id and message id. The fence parks it (authz_default_deny_contract.rs:122-124) and notes that the helper reads only originalName and mimeType. This is the same owner question as the download route (plan :114), but it discloses more than the helper needs.",
+   "resolution": "OWNER_DECISION",
+   "unit": "blobs-sync-service-access"
+  },
+  {
+   "entry": "PUT /api/incidents/{channel_id}/{incident_id}",
+   "question": "",
+   "reason": "Settled by 34b47a2 ('Only an incident's reporter, its assignee or staff can update or resolve it'). update_incident (core/crates/wabi-server/src/api/incidents.rs:100-157) runs admit_mutation, then require_participation, then existence under the same channel. A text change, or any change by someone other than the assignee, also needs gallery::require_author_or_moderator against reporter_user_id (incidents.rs:119-133). That check refuses staff power in conversations and to guests (gallery.rs:12-32), and bots hold no staff role (d369dfa). Leftover hardening only: the assignee may still set assigned_user_id to any id, which is not checked for membership.",
+   "resolution": "SUFFICIENT",
+   "unit": "forum-incidents"
+  },
+  {
+   "entry": "POST /api/incidents/{channel_id}/{incident_id}/resolve",
+   "question": "",
+   "reason": "Settled by 34b47a2. resolve_incident (incidents.rs:159-193) runs admit_mutation, require_participation and existence. Anyone other than the assignee must also pass require_author_or_moderator against the reporter (incidents.rs:174-182).",
+   "resolution": "SUFFICIENT",
+   "unit": "forum-incidents"
+  },
+  {
+   "entry": "GET /api/lan/discover",
+   "question": "Should guest and bot accounts be told the internal LAN addresses and capabilities of helper nodes? Recommended default: no. Refuse guests and bots, keeping discovery for ordinary signed-in members, since only member clients use LAN acceleration.",
+   "reason": "Unchanged: get_lan_discover (core/crates/wabi-server/src/api/lan.rs:142-) needs only AuthUser, so guests and bots get helper ids, names, LAN endpoints, capabilities and the mDNS overlay. The plan lists 'LAN discovery for guests and bots' as not asked and left unchanged (plan :114). Finding friends-privacy-community-lan#2 (design_question, unverified).",
+   "resolution": "OWNER_DECISION",
+   "unit": "friends-privacy-community-lan"
+  },
+  {
+   "entry": "GET /api/lan/route",
+   "question": "",
+   "reason": "get_lan_route (lan.rs:87-138) still mints a signed 5-minute token for any capability and resource_id without checking the caller's access to that resource. But nothing honours the token yet: the helper listener exposes only /health and /verify-token (core/crates/wabi-server/src/helper_api.rs:53-54). The token middleware (helper_api.rs:~130-170) checks only signature and expiry and guards no resource route. No other code consumes SignedLocalRouteToken. Today the token grants nothing. Latent hardening (friends-privacy-community-lan#1): before any helper resource handler trusts it, either get_lan_route must check the caller's access to resource_id or the helper must re-check access. Add a regression test then.",
+   "resolution": "SUFFICIENT",
+   "unit": "friends-privacy-community-lan"
+  },
+  {
+   "entry": "socket:p2p-offer",
+   "question": "May any signed-in account, guests included, send a peer-to-peer file offer to any other account, or only accounts that share a channel or DM, or friends? Recommended default: refuse guests, and allow only senders who share a DM, group or channel with the target.",
+   "reason": "Unchanged: on_p2p_offer (core/crates/wabi-server/src/socketio/media_reactions_signaling.rs:935-983) relays a file offer to any active account's user-N room, with a server-attested senderId and username. There is no relationship, block or consent check. The plan lists 'peer-to-peer file offers with no relationship check' as not asked and left unchanged (plan :114). Finding sio-media-reactions-signaling-2#3. The recipient only sees an accept prompt.",
+   "resolution": "OWNER_DECISION",
+   "unit": "sio-media-reactions-signaling-2"
+  },
+  {
+   "entry": "socket:p2p-answer",
+   "question": "Should the server bind p2p answers and ICE candidates to a prior offer between the same two accounts, or is it enough for the client to ignore signaling whose server-attested senderId is not the transfer's peer? Recommended default: make the small client change (compare senderId with the offer's target and drop mismatches). Add server-side transferId-to-(offerer, target) binding only if p2p transfer is kept as a product feature.",
+   "reason": "Unchanged: on_p2p_answer (media_reactions_signaling.rs:985-1014) relays to any active account, attests senderId, and keeps no transfer state binding the answer to an offer. The client's handleP2PAnswer (frontend/src/lib/p2pFileTransfer.ts:547-555) applies any answer for a known transferId and never compares senderId with the peer it offered to. To exploit this, an attacker must guess a live transferId (p2pFileTransfer.ts:157: millisecond timestamp plus six base36 characters) during the transfer. This is the 'transfer-state binding' half of design finding sio-media-reactions-signaling-2#3, which plan :114 parks together with the p2p offer question.",
+   "resolution": "OWNER_DECISION",
+   "unit": "sio-media-reactions-signaling-2"
+  },
+  {
+   "entry": "socket:p2p-ice-candidate",
+   "question": "Same question as p2p-answer: should ICE candidates be accepted only from the account the transfer was offered to? Recommended default: the client drops candidates whose senderId does not match the transfer's peer.",
+   "reason": "Same as p2p-answer: on_p2p_ice_candidate (media_reactions_signaling.rs:1016-1045) keeps no binding state, and handleP2PIceCandidate (p2pFileTransfer.ts:557-567) ignores senderId. Parked with the p2p design question (plan :114, finding sio-media-reactions-signaling-2#3).",
+   "resolution": "OWNER_DECISION",
+   "unit": "sio-media-reactions-signaling-2"
+  }
+ ]
+}

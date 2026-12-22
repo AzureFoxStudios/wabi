@@ -9,6 +9,9 @@
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
 //! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
 //!
+//! Create, rotate and a grant (`allow: true`) also need the owner's password
+//! step-up from the last two minutes in `X-Stepup-Token` (question 11).
+//!
 //! Bot chat posts must reply (`replyTo`) to a recent message from a person in
 //! the same channel that @-mentions the bot; see `crate::bot_policy`.
 //!
@@ -24,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::auth_extractor::AuthUser;
+use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -79,6 +82,21 @@ struct BotRotateResponse {
     bot_token: String,
 }
 
+/// The caller's X-Stepup-Token (question 11). Its owner, age and revocation
+/// are checked later, under the owner operation's revocation reader. The
+/// token is never logged.
+fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
+    headers
+        .get(STEPUP_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            AppError::Unauthorized(
+                "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup".into(),
+            )
+        })
+}
+
 /// Require that the authenticated user is the server owner.
 async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
     if auth.is_bot || !state.is_owner(auth.user_id).await {
@@ -93,9 +111,12 @@ async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
 async fn handle_create(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotCreateRequest>,
 ) -> Result<Json<BotCreateResponse>> {
     require_owner(&state, &auth).await?;
+    // Minting a bot key needs a recent owner password step-up (question 11).
+    let stepup = stepup_header(&headers)?;
 
     let username = req.username.trim().to_string();
     if username.is_empty() {
@@ -108,8 +129,12 @@ async fn handle_create(
     // Bots have no password: store a random bcrypt hash so password login
     // always fails and the account can never be used as a human login.
     let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
+    // Claiming a name waits for GRANTS, as registration does. Taken before the
+    // owner operation so the order matches registration: GRANTS, then the
+    // instance gate and owner lock it reaches through claim_ownership.
+    let _grants_guard = super::invites::GRANTS.lock().await;
     state
-        .owner_bot_operation(auth, move |state| async move {
+        .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let user_id = state
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
@@ -128,14 +153,17 @@ async fn handle_create(
 async fn handle_rotate(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotUserRequest>,
 ) -> Result<Json<BotRotateResponse>> {
     require_owner(&state, &auth).await?;
+    // Minting a bot key needs a recent owner password step-up (question 11).
+    let stepup = stepup_header(&headers)?;
     let actor = auth.user_id;
     let bot_user_id = req.bot_user_id;
 
     let result = state
-        .owner_bot_operation(auth, move |state| async move {
+        .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -194,9 +222,10 @@ struct BotProjectAccessRequest {
 async fn handle_project_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotProjectAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    set_bot_channel_access(state, auth, req, true).await
+    set_bot_channel_access(state, auth, &headers, req, true).await
 }
 
 /// POST /api/bot/channel-access — owner-controlled admission to any ordinary
@@ -206,9 +235,10 @@ async fn handle_project_access(
 async fn handle_channel_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    headers: axum::http::HeaderMap,
     Json(req): Json<BotProjectAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    set_bot_channel_access(state, auth, req, false).await
+    set_bot_channel_access(state, auth, &headers, req, false).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,9 +247,12 @@ struct BotChannelListQuery {
     bot_user_id: u64,
 }
 
-/// GET /api/bot/channel-access?botUserId= — every channel a bot is a member
-/// of, so an owner can review (and revoke) a bot's reach, including channels
-/// it joined itself before bots needed a grant.
+/// GET /api/bot/channel-access?botUserId= — every ordinary channel a bot is a
+/// member of, so an owner can review (and revoke) a bot's reach, including
+/// channels it joined itself before bots needed a grant. DMs and groups the
+/// bot was added to are private chats: they are given only as
+/// `privateChatCount`, never by id or name. This does not hide them from the
+/// owner holding the bot's token, who can act as the bot.
 async fn handle_list_channel_access(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -230,10 +263,13 @@ async fn handle_list_channel_access(
         return Err(AppError::NotFound("Bot not found".into()));
     }
     let unprompted = state.bot_policy.unprompted_channels(query.bot_user_id).await;
-    let channels: Vec<serde_json::Value> = state
+    let (conversations, ordinary): (Vec<_>, Vec<_>) = state
         .wdb
         .list_channels(Some(query.bot_user_id))
         .await?
+        .into_iter()
+        .partition(|channel| crate::channel_access::is_conversation(channel.channel_kind));
+    let channels: Vec<serde_json::Value> = ordinary
         .into_iter()
         .map(|channel| json!({
             "unprompted": unprompted.contains(&channel.channel_id),
@@ -242,33 +278,48 @@ async fn handle_list_channel_access(
             "kind": channel.channel_kind,
         }))
         .collect();
-    Ok(Json(json!({ "botUserId": query.bot_user_id, "channels": channels })))
+    Ok(Json(json!({
+        "botUserId": query.bot_user_id,
+        "channels": channels,
+        "privateChatCount": conversations.len(),
+    })))
 }
 
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
+    headers: &axum::http::HeaderMap,
     req: BotProjectAccessRequest,
     projects_only: bool,
 ) -> Result<Json<serde_json::Value>> {
     require_owner(&state, &auth).await?;
+    // Granting needs a recent owner password step-up (question 11); removing
+    // a grant does not.
+    let stepup = if req.allow { Some(stepup_header(headers)?) } else { None };
     let actor = auth.user_id;
     let (bot_user_id, channel_id, allow) = (req.bot_user_id, req.channel_id.clone(), req.allow);
     // Serialize admission changes with in-flight channel, Project and wiki
     // writes, so a removed bot cannot commit after revocation completes.
     let membership = state.membership_gate.clone().write_owned().await;
-    let result = state.owner_bot_operation(auth, move |state| async move {
+    let operation = move |state: Arc<AppState>| async move {
     let _membership = membership;
     if !state.bot_registry.is_bot(req.bot_user_id).await {
         return Err(AppError::NotFound("Bot not found".into()));
     }
-    let channel = state.wdb.get_channel(&req.channel_id).await?
-        .ok_or_else(|| AppError::NotFound(if projects_only { "Project channel not found" } else { "Channel not found" }.into()))?;
+    let conversation_refused = || AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into());
+    let channel = match state.wdb.get_channel(&req.channel_id).await? {
+        Some(channel) => channel,
+        // DM ids are deterministic: a missing one answers like an existing
+        // DM, so bot settings cannot tell the owner who has a DM with whom.
+        None if req.channel_id.starts_with("dm-") => return Err(conversation_refused()),
+        None => return Err(AppError::NotFound(if projects_only { "Project channel not found" } else { "Channel not found" }.into())),
+    };
+    // Checked before the Project kind, so both routes refuse a DM alike.
+    if crate::channel_access::is_conversation(channel.channel_kind) {
+        return Err(conversation_refused());
+    }
     if projects_only && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Planning | wabidb::domain::ChannelKind::Lore) {
         return Err(AppError::BadRequest("Bot project access requires a Planning or Project channel".into()));
-    }
-    if crate::channel_access::is_conversation(channel.channel_kind) {
-        return Err(AppError::BadRequest("Bots cannot be granted DMs or groups; their members decide who joins".into()));
     }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
@@ -282,7 +333,11 @@ async fn set_bot_channel_access(
             .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
     }
     Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "allowed": req.allow })))
-    }).await;
+    };
+    let result = match stepup {
+        Some(stepup) => state.owner_bot_operation_stepped_up(auth, stepup, operation).await,
+        None => state.owner_bot_operation(auth, operation).await,
+    };
     if result.is_ok() {
         let event = if allow { "channel_granted" } else { "channel_revoked" };
         state.bot_policy.record(AuditEvent::new(bot_user_id, event).channel(&channel_id).actor(actor)).await;
@@ -309,6 +364,21 @@ async fn handle_unprompted(
         let _membership = membership;
         if !state.bot_registry.is_bot(req.bot_user_id).await {
             return Err(AppError::NotFound("Bot not found".into()));
+        }
+        if req.allow {
+            // The members of a DM or group decide who joins and chose a
+            // trigger-only bot; the owner cannot lift that for them.
+            let refused = || AppError::BadRequest("Unprompted posts cannot be allowed in DMs or groups".into());
+            let channel = match state.wdb.get_channel(&req.channel_id).await? {
+                Some(channel) => channel,
+                // A missing DM id answers like an existing DM, so this
+                // route cannot tell the owner who has a DM with whom.
+                None if req.channel_id.starts_with("dm-") => return Err(refused()),
+                None => return Err(AppError::NotFound("Channel not found".into())),
+            };
+            if crate::channel_access::is_conversation(channel.channel_kind) {
+                return Err(refused());
+            }
         }
         if req.allow && !crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await? {
             return Err(AppError::BadRequest("Grant the bot this channel before allowing unprompted posts".into()));
@@ -377,22 +447,28 @@ async fn handle_send_message(
     // /api/messages does: a revoke takes the writer, so it cannot return
     // while this post is between its check and its commit.
     let membership = state.membership_gate.clone().read_owned().await;
+    // The bot token was checked before the wait above. Recheck it and hold
+    // it to the commit, so a disable or rotation that has returned is never
+    // followed by a post from the old token. Lock order is membership ->
+    // retention -> credential, so a rotation or disable never waits on a post
+    // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
-    let retention_guard = state.retention_policy_lock.lock().await;
-    if let Err(error) = authorize_bot_post(&state, &auth, &req).await {
-        drop(retention_guard);
-        drop(membership);
-        state
-            .bot_policy
-            .record(
-                AuditEvent::new(sender_id, "post_refused")
-                    .channel(&req.channel_id)
-                    .reply_to(req.reply_to.as_deref())
-                    .reason(&error.to_string()),
-            )
-            .await;
-        return Err(error);
-    }
+    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
+        Ok(admitted) => admitted,
+        Err(error) => {
+            drop(membership);
+            state
+                .bot_policy
+                .record(
+                    AuditEvent::new(sender_id, "post_refused")
+                        .channel(&req.channel_id)
+                        .reply_to(req.reply_to.as_deref())
+                        .reason(&error.to_string()),
+                )
+                .await;
+            return Err(error);
+        }
+    };
     let created_at_micros = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_micros() as i64)
@@ -413,6 +489,7 @@ async fn handle_send_message(
         .send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[])
         .await?;
     drop(retention_guard);
+    drop(credential);
     drop(membership);
     state
         .bot_policy
@@ -491,6 +568,8 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
     // No existing bot — create one via the registry.
     let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)
         .map_err(|e| AppError::Internal(format!("bcrypt error: {e}")))?;
+    // Claiming a name waits for GRANTS, as registration does.
+    let grants_guard = super::invites::GRANTS.lock().await;
     let user_id = state
         .wdb
         .create_user(
@@ -500,6 +579,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         )
         .await
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
+    drop(grants_guard);
     let (_token, _) = state.bot_registry.create(user_id).await?;
     tracing::info!(
         "[bot:hermes] registered hermes-bot account (id={})",
@@ -509,9 +589,24 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 }
 
 /// Every check a bot post must pass before it is stored: channel access,
-/// moderation, encryption, retention mode, and the trigger rule.
-async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMessageRequest) -> Result<()> {
-    crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
+/// moderation, the current credential, encryption, retention mode, and the
+/// trigger rule. Call under the membership gate. On success the caller holds
+/// the returned credential and retention guards until the commit. Retention
+/// is taken before the credential, so a rotation or disable never waits on a
+/// post that is itself waiting for retention. Once the credential is held,
+/// nothing here may take the bot registry lock again (`admit_current`,
+/// `BotRegistry::authenticate`): that reader would wait for ever behind a
+/// rotation or disable queued on the held one. `is_bot`, and the role checks
+/// that use it, do not take that lock.
+async fn authorize_bot_post<'a>(
+    state: &'a AppState,
+    auth: &AuthUser,
+    req: &BotSendMessageRequest,
+) -> Result<(
+    crate::auth_extractor::CurrentAuthorizationGuard,
+    tokio::sync::MutexGuard<'a, ()>,
+)> {
+    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
         .get_blacklist()
         .await
@@ -525,7 +620,12 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
             "Bot is timed out in this channel".into(),
         ));
     }
-    crate::api::e2ee::require_bot_post_allowed(state, &req.channel_id).await?;
+    // Answer 14: bots hold no staff rank, so they never post in an
+    // Announcement channel.
+    crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
+    let retention_guard = state.retention_policy_lock.lock().await;
+    let credential = auth.admit_current(state).await?;
+    crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
     if state
         .channel_auto_delete_label
         .read()
@@ -537,15 +637,33 @@ async fn authorize_bot_post(state: &AppState, auth: &AuthUser, req: &BotSendMess
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));
     }
-    require_trigger(state, auth.user_id as u64, &req.channel_id, req.reply_to.as_deref()).await
+    require_trigger(
+        state,
+        &credential,
+        auth.user_id as u64,
+        &req.channel_id,
+        channel.channel_kind,
+        req.reply_to.as_deref(),
+    )
+    .await?;
+    Ok((credential, retention_guard))
 }
 
 /// A bot may post only in reply to a recent message from a person, in the
 /// same channel, that @-mentions the bot, unless the owner allowed
 /// unprompted posts for this bot in this channel. Text the bot read in one
 /// channel therefore cannot make it post anywhere a person did not call it.
-async fn require_trigger(state: &AppState, bot_user_id: u64, channel_id: &str, reply_to: Option<&str>) -> Result<()> {
-    if state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
+/// A DM or group never takes the exception, even one stored before the
+/// route refused it there.
+async fn require_trigger(
+    state: &AppState,
+    credential: &crate::auth_extractor::CurrentAuthorizationGuard,
+    bot_user_id: u64,
+    channel_id: &str,
+    kind: wabidb::domain::ChannelKind,
+    reply_to: Option<&str>,
+) -> Result<()> {
+    if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
         return Ok(());
     }
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
@@ -562,7 +680,7 @@ async fn require_trigger(state: &AppState, bot_user_id: u64, channel_id: &str, r
     else {
         return refuse("The trigger message is not in this channel");
     };
-    if trigger.author_user_id == bot_user_id || state.bot_registry.is_bot(trigger.author_user_id).await {
+    if trigger.author_user_id == bot_user_id || credential.is_bot_user(state, trigger.author_user_id).await {
         return refuse("Only a person's message can trigger a bot post");
     }
     let age = crate::bot_policy::now_micros() - trigger.created_at_micros;

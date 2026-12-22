@@ -10,6 +10,7 @@
 	import { get, type Readable } from 'svelte/store';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { users, serverMembers, currentUser, currentChannel, channels, createDM, joinChannel, socket, roleDefinitions, voiceChannelMembers, typingUsers } from '$lib/socket';
+	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
 	import { layoutStore } from '$lib/layoutStore';
@@ -70,6 +71,7 @@
 		startDMCall,
 		type BuildMenuContext
 	} from './userListHelpers';
+	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { getWorkspacePanelManifest, setPanelFrameCount } from '$lib/workspacePanels';
 
@@ -498,10 +500,13 @@
 		if (!target?.dbUserId) return;
 		closeContextMenu();
 		try {
-			await requestLiveRoleChange($socket, target.dbUserId, roleName);
+			// Making an administrator asks for the owner's password first (question 11).
+			const stepup = await askAdminRoleStepup(roleName, target.username);
+			if (!stepup) return;
+			await requestLiveRoleChange($socket, target.dbUserId, roleName, { stepupToken: stepup.stepupToken });
 			showToast($_('ulist.toast_role', { values: { name: target.username } }), 'info');
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('ulist.err_role'), 'error');
+			showToast(roleChangeErrorText(error, $_('ulist.err_role')), 'error');
 		}
 	}
 
@@ -560,7 +565,8 @@
 		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser)),
 		socket: $socket,
 		bannedUserIds: $bannedUserIds,
-		roleDefinitions: $roleDefinitions
+		roleDefinitions: $roleDefinitions,
+		adminsOnAdmins: $staffPeerActions.adminsOnAdmins
 	} satisfies BuildMenuContext);
 	$: userMenuItems = rawMenuItems.map((item): MenuEntry => {
 		const handlers: Record<string, () => void> = {

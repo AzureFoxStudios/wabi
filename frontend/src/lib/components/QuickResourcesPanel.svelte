@@ -13,6 +13,7 @@
 		dmOtherUser
 	} from '$lib/layoutStoreStates';
 	import { channelMessages, channels, currentUser, sendMessage, joinChannel, type Message, type User } from '$lib/socket';
+	import { isOwnMessage as isOwnAccountMessage } from '$lib/userLookupStore';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -250,7 +251,7 @@
 	}
 
 	function isOwnMessage(msg: Message): boolean {
-		return msg.userId === $currentUser?.id || msg.senderStableId === $currentUser?.id || msg.user === $currentUser?.username;
+		return msg.senderStableId === $currentUser?.id || isOwnAccountMessage(msg, $currentUser);
 	}
 </script>
 

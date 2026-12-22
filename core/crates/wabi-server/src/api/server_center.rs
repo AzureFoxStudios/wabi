@@ -6,7 +6,7 @@
 use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::Arc};
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -319,7 +319,7 @@ pub(crate) async fn inherit_channel_gates(state: &AppState, parent: &str, childr
     Ok(())
 }
 
-async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>) {
+pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>) {
     // Existing breakouts dynamically inherit Voice parent policy. Revoke
     // receive rooms while the shared admission writer still fences new media.
     match state.wdb.list_channels(None).await {
@@ -640,6 +640,9 @@ async fn set_channel_gate(
         Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind)
             && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception) => channel,
         Ok(Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
+        // A missing DM id answers like an existing conversation, so staff
+        // cannot learn who has a DM with whom.
+        Ok(None) if channel_id.starts_with("dm-") => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "Channel not found"),
         Err(error) => { tracing::error!(%error, "channel gate lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access could not be checked"); }
     };
@@ -707,7 +710,7 @@ async fn put_community_roles(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Json(input): Json<PutCommunityRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.channel_roles.len() > 128 { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
     let _membership = state.membership_gate.write().await;
     let _message_commit = state.retention_policy_lock.lock().await;
@@ -726,6 +729,35 @@ async fn put_community_roles(
     candidate.channel_community_roles = input.channel_roles;
     candidate.community_roles_revision = candidate.community_roles_revision.saturating_add(1);
     let valid_ids: std::collections::HashSet<_> = candidate.community_roles.iter().map(|role| role.id.as_str()).collect();
+    // Dropping a role strips it from every holder: only for holders the actor outranks.
+    let dropped: Vec<&str> = guard.data.community_roles.iter().map(|role| role.id.as_str())
+        .filter(|id| !valid_ids.contains(id)).collect();
+    if !dropped.is_empty() && !state.is_owner(actor).await {
+        for (holder, roles) in &guard.data.member_community_roles {
+            if *holder != actor && roles.iter().any(|role| dropped.contains(&role.as_str()))
+                && !state.outranks(actor, *holder).await {
+                return json_error(StatusCode::FORBIDDEN, "Only the owner can remove a role an administrator holds");
+            }
+        }
+    }
+    // Pruning clears role reactions too: only on messages the actor may set them on.
+    if !state.is_owner(actor).await {
+        let pickable: std::collections::HashSet<&str> = candidate.community_roles.iter()
+            .filter(|role| role.self_assignable).map(|role| role.id.as_str()).collect();
+        for (message_id, entry) in &guard.data.reaction_roles {
+            if entry.rules.iter().all(|rule| pickable.contains(rule.role_id.as_str())) { continue; }
+            match state.wdb.get_message_typed(message_id).await {
+                Ok(Some(message)) if !message.is_deleted => {
+                    let author = message.author_user_id as i64;
+                    if author != actor && !state.outranks(actor, author).await {
+                        return json_error(StatusCode::FORBIDDEN, "Only the owner can change role reactions on messages by an administrator");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => { tracing::error!(%error, "role reaction message lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The message could not be checked"); }
+            }
+        }
+    }
     for roles in candidate.member_community_roles.values_mut() { roles.retain(|role| valid_ids.contains(role.as_str())); }
     prune_reaction_roles(&mut candidate);
     if let Err(error) = validate_server_center_data(&candidate) {
@@ -835,7 +867,7 @@ async fn put_my_community_roles(
         Ok(Some(user)) if user.is_active && !user.password_hash.is_empty() => {}
         _ => return json_error(StatusCode::FORBIDDEN, "Active member account required"),
     }
-    let result = commit_member_roles(&state, auth.user_id, |data, held| {
+    let result = commit_member_roles(&state, auth.user_id, None, |data, held| {
         let current: std::collections::HashSet<_> = held.iter().collect();
         let expected: std::collections::HashSet<_> = input.expected_role_ids.iter().collect();
         if current != expected || expected.len() != input.expected_role_ids.len() {
@@ -870,11 +902,18 @@ type RoleRefusal = (StatusCode, &'static str);
 /// staff in People, and role reactions. `decide` sees the stored data and the
 /// roles the member holds, under the admission writer, and returns the roles
 /// they hold next. Rooms the member may no longer open are closed for them.
+/// When staff act (`outranked_by`), their rank over the member is read again
+/// under the writer, so a promotion that lands first refuses the change.
 async fn commit_member_roles(
-    state: &AppState, user_id: i64,
+    state: &AppState, user_id: i64, outranked_by: Option<i64>,
     decide: impl FnOnce(&ServerCenterData, &[String]) -> Result<Vec<String>, RoleRefusal>,
 ) -> Result<Vec<String>, RoleRefusal> {
     let _membership = state.membership_gate.write().await;
+    if let Some(actor) = outranked_by {
+        if actor != user_id && !state.outranks(actor, user_id).await {
+            return Err((StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles"));
+        }
+    }
     let _message_commit = state.retention_policy_lock.lock().await;
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
@@ -928,7 +967,7 @@ pub async fn apply_reaction_role(state: &AppState, user_id: i64, channel_id: &st
         return;
     }
     let mut changed: Option<(String, String)> = None;
-    let result = commit_member_roles(state, user_id, |data, held| {
+    let result = commit_member_roles(state, user_id, None, |data, held| {
         let Some(role_id) = rule_role(data) else { return Ok(held.to_vec()); };
         let Some(role) = data.community_roles.iter().find(|role| role.id == role_id && role.self_assignable) else {
             return Ok(held.to_vec());
@@ -983,17 +1022,21 @@ async fn put_reaction_roles(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(message_id): Path<String>,
     Json(input): Json<PutReactionRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.rules.len() > MAX_REACTION_ROLE_RULES { return json_error(StatusCode::BAD_REQUEST, "Too many role reactions on one message"); }
     match state.wdb.get_channel(&input.channel_id).await {
         Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind) => {}
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Role reactions belong on a message in a shared room"),
         Err(error) => { tracing::error!(%error, "role reaction room lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The room could not be checked"); }
     }
-    match state.wdb.get_message_typed(&message_id).await {
-        Ok(Some(message)) if message.channel_id == input.channel_id && !message.is_deleted => {}
+    let message = match state.wdb.get_message_typed(&message_id).await {
+        Ok(Some(message)) if message.channel_id == input.channel_id && !message.is_deleted => message,
         Ok(_) => return json_error(StatusCode::NOT_FOUND, "That message is not in this room"),
         Err(error) => { tracing::error!(%error, "role reaction message lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The message could not be checked"); }
+    };
+    let author = message.author_user_id as i64;
+    if author != actor && !state.outranks(actor, author).await {
+        return json_error(StatusCode::FORBIDDEN, "Role reactions go only on your own messages or those of members of lower rank");
     }
     let mut emoji = std::collections::HashSet::new();
     if !input.rules.iter().all(|rule| crate::socketio::valid_reaction_emoji_id(&rule.emoji_id) && emoji.insert(rule.emoji_id.as_str())) {
@@ -1073,14 +1116,17 @@ async fn put_member_roles(
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(user_id): Path<i64>,
     Json(input): Json<PutMemberRolesInput>,
 ) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.role_ids.len() > 16 { return json_error(StatusCode::BAD_REQUEST, "Choose at most 16 roles"); }
     match state.wdb.get_user(user_id.max(0) as u64).await {
         Ok(Some(user)) if user_id > 0 && user.is_active && !user.password_hash.is_empty() => {}
         Ok(_) => return json_error(StatusCode::BAD_REQUEST, "Roles are for active member accounts"),
         Err(error) => { tracing::error!(%error, "member lookup for roles failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The member could not be checked"); }
     }
-    let result = commit_member_roles(&state, user_id, |data, _held| {
+    if user_id != actor && !state.outranks(actor, user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles");
+    }
+    let result = commit_member_roles(&state, user_id, Some(actor), |data, _held| {
         let valid: std::collections::HashSet<_> = data.community_roles.iter().map(|role| role.id.as_str()).collect();
         let unique: std::collections::HashSet<_> = input.role_ids.iter().map(String::as_str).collect();
         if unique.len() != input.role_ids.len() || !unique.iter().all(|role| valid.contains(role)) {
@@ -1106,14 +1152,20 @@ async fn put_raid_mode(
     let until = if input.minutes == 0 { None } else {
         Some((chrono::Utc::now() + chrono::Duration::minutes(input.minutes as i64)).to_rfc3339())
     };
-    let mut guard = store.write().await;
-    let before = guard.data.clone();
-    guard.data.raid_mode.until = until.clone();
-    if let Err(error) = guard.persist() {
-        guard.data = before;
-        tracing::error!(%error, "failed to persist raid posture");
-        return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
+    // Note whether guest access was open before raid mode (question 2).
+    crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
+    {
+        let mut guard = store.write().await;
+        let before = guard.data.clone();
+        guard.data.raid_mode.until = until.clone();
+        if let Err(error) = guard.persist() {
+            guard.data = before;
+            tracing::error!(%error, "failed to persist raid posture");
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
+        }
     }
+    // Raid mode closes guest access: sign out the guests already inside.
+    crate::guest_departure::enforce_guest_admission(&state).await;
     Json(json!({ "active": until.is_some(), "until": until })).into_response()
 }
 
@@ -1261,16 +1313,29 @@ async fn list_reports(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>,
 ) -> Response {
-    if let Err(resp) = staff_auth(&headers, &state).await { return resp; }
+    let (user_id, _) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    // Read before the store guard: nothing below may wait on another lock.
+    let is_owner = state.is_owner(user_id).await;
     let mut guard = store.write().await;
     if let Err(error) = guard.expire_evidence() {
         tracing::error!(%error, "expired report evidence could not be removed");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Report evidence expiry could not be saved");
     }
     let mut reports = guard.data.reports.clone();
+    drop(guard);
+    // A staff member sees nothing of a report (or safety flag) about their
+    // own message: not that it exists, nor its room, reason or reporter. The
+    // owner is exempt. Status and comment routes refuse such a case by id.
+    reports.retain(|report| !is_own_case(report, user_id, is_owner));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Json(json!({ "reports": reports })).into_response()
 }
+
+fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> bool {
+    caller > 0 && report.author_user_id as i64 == caller && !caller_is_owner
+}
+
+const OWN_REPORT_REFUSAL: &str = "A report about your own message is handled by someone else";
 
 async fn list_my_reports(auth: AuthUser, Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>) -> Response {
     let mut reports: Vec<_> = store.read().await.data.reports.iter()
@@ -1295,6 +1360,17 @@ async fn add_staff_comment(
     let (user_id, username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
     let body: String = input.body.trim().chars().take(2000).collect();
     if body.is_empty() { return json_error(StatusCode::BAD_REQUEST, "Comment cannot be empty"); }
+    // Anyone on staff may discuss a case; only a higher rank takes one about
+    // a member of the commenter's rank or above into review.
+    let subject = match store.read().await.data.reports.iter().find(|report| report.id == report_id) {
+        Some(report) => report.author_user_id as i64,
+        None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
+    };
+    let subject_is_owner = subject > 0 && subject == user_id && state.is_owner(user_id).await;
+    if subject > 0 && subject == user_id && !subject_is_owner {
+        return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
+    }
+    let may_move = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
     let mut guard = store.write().await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
@@ -1302,7 +1378,7 @@ async fn add_staff_comment(
     };
     let comment = StaffComment { id: uuid::Uuid::new_v4().to_string(), author_user_id: user_id, author_username: username, body, created_at: chrono::Utc::now().to_rfc3339() };
     report.staff_comments.push(comment.clone());
-    if matches!(report.status, ReportStatus::Open) { report.status = ReportStatus::Reviewing; }
+    if may_move && matches!(report.status, ReportStatus::Open) { report.status = ReportStatus::Reviewing; }
     if let Err(error) = guard.persist() {
         guard.data = before;
         tracing::error!(%error, "failed to persist moderation comment");
@@ -1321,6 +1397,16 @@ async fn update_report_status(
     Json(input): Json<UpdateReportStatusInput>,
 ) -> Response {
     let (user_id, username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    let subject = match store.read().await.data.reports.iter().find(|report| report.id == report_id) {
+        Some(report) => report.author_user_id as i64,
+        None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
+    };
+    if subject > 0 && subject == user_id && !state.is_owner(user_id).await {
+        return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
+    }
+    if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
+        return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
+    }
     let mut guard = store.write().await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
@@ -1366,6 +1452,9 @@ async fn apply_report_action(
     }
     if !state.is_owner(actor_user_id).await && state.is_admin(target_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "Only the owner can restrict another administrator");
+    }
+    if !state.outranks(actor_user_id, target_user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "You can only act on members of lower rank");
     }
     let server_action = matches!(input.kind, CaseActionKind::ServerBan | CaseActionKind::LiftServerBan);
     if server_action && !state.is_admin(actor_user_id).await {
@@ -1424,16 +1513,23 @@ async fn apply_report_action(
         }
         if let Some(io) = state.socket_io() {
             crate::socketio::evict_server_user(&io, target_user_id);
-            let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id, "bannedByUserId": actor_user_id, "reason": reason })).await;
+            let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftServerBan) {
         if let Some(io) = state.socket_io() {
-            let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id, "unbannedByUserId": actor_user_id })).await;
+            let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {
         if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &report.channel_id, target_user_id).await; }
+    }
+    // A timeout stops a member already speaking in the room's SFU call; a
+    // lift is re-evaluated the same way rather than restored blindly.
+    if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelTimeout | CaseActionKind::LiftChannelTimeout)
+        && crate::api::media_permissions::refresh_participant_permissions(&state, &report.channel_id, target_user_id).await.is_err()
+    {
+        tracing::warn!(channel_id = %report.channel_id, target_user_id, "channel timeout saved, but media permission refresh failed");
     }
     action.outcome = if result.is_ok() { "applied".into() } else { "failed".into() };
     {
@@ -1480,16 +1576,34 @@ async fn delete_report_evidence(
     Json(json!({ "success": true })).into_response()
 }
 
+/// Admin > Storage. A non-owner admin is not listed a file recorded as stored
+/// in a DM or group they are not in, unless they uploaded it (fifth reply,
+/// answer 4); the totals and per-kind summary still count every row, and
+/// `hiddenPrivateFiles` says how many rows were left out.
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
+    let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
+    let is_owner = state.is_owner(caller).await;
     let uploads = state.upload_registry.list().await;
+    let file_count = uploads.len();
     let mut total_bytes = 0u64;
+    let mut hidden_private_files = 0usize;
+    let mut hidden_cache: HashMap<String, bool> = HashMap::new();
     let mut by_kind: HashMap<String, (u64, u64)> = HashMap::new();
     let mut files = Vec::with_capacity(uploads.len());
     for upload in uploads {
         total_bytes = total_bytes.saturating_add(upload.size);
         let kind = upload.kind.as_str().to_string();
         let entry = by_kind.entry(kind.clone()).or_insert((0, 0)); entry.0 += 1; entry.1 = entry.1.saturating_add(upload.size);
+        match crate::private_file_removal::storage_row_hidden_from(
+            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller), &mut hidden_cache,
+        ).await {
+            Ok(false) => {}
+            Ok(true) => { hidden_private_files += 1; continue; }
+            Err(error) => {
+                tracing::error!(%error, "failed to check storage rows against private chats");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked");
+            }
+        }
         let revoked = state.upload_registry.is_revoked(&upload.filename).await;
         let on_disk = FsPath::new(&state.config.uploads_dir).join(&upload.filename).is_file();
         files.push(json!({
@@ -1499,13 +1613,25 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         }));
     }
     let summary: Vec<_> = by_kind.into_iter().map(|(kind, (count, bytes))| json!({ "kind": kind, "count": count, "bytes": bytes })).collect();
-    Json(json!({ "totalBytes": total_bytes, "fileCount": files.len(), "summary": summary, "files": files })).into_response()
+    Json(json!({
+        "totalBytes": total_bytes, "fileCount": file_count, "summary": summary, "files": files,
+        "hiddenPrivateFiles": hidden_private_files,
+    })).into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DeleteStorageQuery {
+    /// The owner's confirm of the DM or group the file is stored in, when the
+    /// owner is not in it (Question 27).
+    #[serde(default, rename = "confirmConversationId")]
+    confirm_conversation_id: Option<String>,
 }
 
 async fn delete_storage_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(filename): Path<String>,
+    Query(query): Query<DeleteStorageQuery>,
 ) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await {
         Ok(id) => id,
@@ -1526,11 +1652,37 @@ async fn delete_storage_file(
         return json_error(StatusCode::BAD_REQUEST, "Invalid upload filename");
     }
     let target = PathBuf::from(&state.config.uploads_dir).join(&filename);
-    if state.upload_registry.get(&filename).await.is_none() {
+    let Some(meta) = state.upload_registry.get(&filename).await else {
         return json_error(
             StatusCode::NOT_FOUND,
             "Upload is not present in the registry",
         );
+    };
+    match crate::private_file_removal::owner_private_chat_gate(
+        &state,
+        caller,
+        Some(&meta),
+        query.confirm_conversation_id.as_deref(),
+    )
+    .await
+    {
+        Err(response) => return response,
+        Ok(None) => {}
+        Ok(Some(removal)) => {
+            if let Err(error) = crate::private_file_removal::append_removal_log(
+                &state.config.data_dir,
+                caller,
+                "delete_bytes",
+                &filename,
+                &removal,
+            ) {
+                tracing::error!(%error, file=%filename, "failed to log a private-chat file removal");
+                return json_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The removal could not be logged, so nothing was removed",
+                );
+            }
+        }
     }
     if let Err(error) = state
         .upload_registry

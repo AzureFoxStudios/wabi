@@ -63,6 +63,21 @@ Measured on `main` (2026-11-13) as root, without IPv6, with an empty
 | non-root user | `channel_access_contract::failed_retention_write_preserves_policy_and_rolls_back_new_channel` |
 | non-root user | `recovery_peer_operator_contract::allocated_cleanup_failure_closes_admission_and_restart_refuses_remnants` |
 
+Fixed, not environmental (2026-12-11, branch `claude/bold-pasteur-gfch5s`):
+`wabi_sync_contract::health_probe_answers` (and in stress runs any test in that
+target) failed now and then with "Text file busy (os error 26)" while starting
+the stand-in `lore` program the test had just written. Cause, reproduced: while
+the test process held the new file open for writing, another test thread forked
+a child; the child kept a copy of that handle until its own exec, and Linux
+refuses to run a file something holds open for writing (6 of 30 runs at
+`--test-threads=32`; 0 without sibling forks). Tests that write a program and
+run it now install it with `tests/fixtures/fake_program.rs`
+(`install_program`), which copies it into place from a child process, so the
+test process never holds it open for writing. Write any new stand-in program
+the same way; `a_fake_program_runs_at_once_while_other_threads_start_processes`
+in `wabi_sync_contract` guards it, and `no_test_writes_a_program_with_fs_write`
+there fails if any test file writes a shebang script with `fs::write`. A "Text file busy" seen again is real.
+
 **A failure not on this list is real** until you show otherwise. Read its
 panic message; do not assume it is the environment.
 

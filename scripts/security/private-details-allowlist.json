@@ -48,9 +48,74 @@
       "reason": "Smoke-test fixtures for the LAN sharing flow; the host page uses 192.168.1.25 as its input placeholder."
     },
     {
+      "path": "scripts/tests/test_setup_scripts_call_relay.py",
+      "values": ["192.168.1.10", "10.0.0.5", "100.64.0.1", "172.16.0.1", "172.17.0.2"],
+      "reason": "Unit-test fixtures: one address inside each of 192.168/16, 10/8, 100.64/10 and 172.16/12 that launch.sh must treat as private and keep the call relay off for, and a Docker-network address as the private half of a public/private TURN_EXTERNAL_IP pair. No real host."
+    },
+    {
+      "path": "scripts/tests/test_setup_windows_behaviour.py",
+      "values": ["192.168.1.10"],
+      "reason": "unit-test fixtures: private addresses the Windows script must keep the relay off for"
+    },
+    {
       "path": "scripts/tests/desktop-host-invites.test.mjs",
       "values": ["192.168.1.2", "10.0.1.2"],
       "reason": "Unit-test fixtures: invite addresses must be private-LAN values for the code path under test."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/findings.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
+      "reason": "First and last address of each private, shared and link-local range, and the cloud metadata address, quoted by audit findings about which destinations a relay or a server-side fetch should refuse; plus 10.0.0.1, an example peer inside 10/8 for the TURN deny-list test idea, and 10.0.0.5, the example internal host in a URL a client would fetch. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/review.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same kept addresses as findings.json, quoted by the fix review and repair reports that discuss those findings. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/fix-results.json",
+      "values": ["169.254.169.254", "10.0.0.1", "10.0.0.5", "64:ff9b::c633:6407", "64:ff9b::a9fe:a9fe", "64:ff9b::1", "64:ff9b::a00:1"],
+      "reason": "The same kept addresses as findings.json, quoted by the fix and repair reports that discuss those findings. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The reports of build round 8c6 also quote four test peers written in the NAT64 well-known prefix 64:ff9b::/96: a documentation address, the cloud metadata address, the kept example peer 10.0.0.1 and the first address after the prefix. They are generic test values for the relay's deny list, not hosts."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round7-plan.json",
+      "values": ["169.254.169.254"],
+      "reason": "The cloud metadata address, the standard example target for a server-side request forgery, quoted by the second readings of findings that discuss it. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/collect.py",
+      "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
+      "reason": "The private ranges the collector rewrites to documentation addresses, and the addresses it keeps: the metadata address and two examples whose point is that they are private. Range definitions and examples, not hosts."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/ninth-reply-plans.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same kept addresses as findings.json: the first and last address of each private, shared and link-local range and the cloud metadata address, quoted by the plan that makes the bundled call relay refuse those destinations, plus the two kept examples 10.0.0.1 and 10.0.0.5. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round8-build-order.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5", "64:ff9b::1", "64:ff9b::6440:0", "64:ff9b::647f:ffff", "64:ff9b::7f00:0", "64:ff9b::7fff:ffff", "64:ff9b::a00:0", "64:ff9b::a00:1", "64:ff9b::a9fe:0", "64:ff9b::a9fe:a9fe", "64:ff9b::a9fe:ffff", "64:ff9b::ac10:0", "64:ff9b::ac1f:ffff", "64:ff9b::aff:ffff", "64:ff9b::c000:0", "64:ff9b::c000:ff", "64:ff9b::c0a8:0", "64:ff9b::c0a8:ffff", "64:ff9b::c612:0", "64:ff9b::c613:ffff", "64:ff9b::c633:6407", "64:ff9b::e000:0", "64:ff9b::ff:ffff", "64:ff9b::ffff:ffff"],
+      "reason": "The same kept addresses as findings.json, in the build tasks copied from that plan: the ranges the bundled call relay must refuse, which the builder has to see as written. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The build tasks merged on 12 December from the repair plans for the relay's deny list also quote the planned deny lines for the NAT64 well-known prefix 64:ff9b::/96 (first and last address of each refused range written in that prefix) and four test peers inside it: the same generic values that are allowed for r8c4-repair-review-and-plans.json, which the builder has to see as written."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/round8-reviews.json",
+      "values": ["10.0.0.1", "64:ff9b::ffff:ffff", "64:ff9b::808:808", "64:ff9b::a00:1"],
+      "reason": "Quoted by the reviewers of build round 8c4 who list address forms the call relay's deny list does not cover: 10.0.0.1 is the kept example peer inside 10/8 (here written as an IPv4-mapped IPv6 address), and 64:ff9b::ffff:ffff is the last address of the well-known NAT64 prefix 64:ff9b::/96, a range boundary. No real host. collect.py rewrites every other private address in this file to 192.0.2.0/24. The reviewers of build round 8c6 also quote two generic test peers in that prefix: a well-known public resolver address as an example of a public address that must stay reachable, and the kept example peer 10.0.0.1."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/r8c4-repair-review-and-plans.json",
+      "values": ["10.0.0.0", "10.255.255.255", "100.64.0.0", "100.127.255.255", "169.254.0.0", "169.254.255.255", "169.254.169.254", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255", "10.0.0.1", "10.0.0.5", "64:ff9b::ff:ffff", "64:ff9b::a00:0", "64:ff9b::aff:ffff", "64:ff9b::6440:0", "64:ff9b::647f:ffff", "64:ff9b::7f00:0", "64:ff9b::7fff:ffff", "64:ff9b::a9fe:0", "64:ff9b::a9fe:ffff", "64:ff9b::ac10:0", "64:ff9b::ac1f:ffff", "64:ff9b::c000:0", "64:ff9b::c000:ff", "64:ff9b::c0a8:0", "64:ff9b::c0a8:ffff", "64:ff9b::c612:0", "64:ff9b::c613:ffff", "64:ff9b::e000:0", "64:ff9b::ffff:ffff", "64:ff9b::1", "64:ff9b::a00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::808:808", "64:ff9b::c633:6407", "1:2:3:4:5::1", "1:2:3:4:5:6::1"],
+      "reason": "The review of build round 8c4's repairs and the plans for the call relay's deny list quote the deny lines themselves, which a reader has to see as written: the first and last address of each private or reserved IPv4 range, and the same ranges written inside the well-known NAT64 prefix 64:ff9b::/96 (64:ff9b::a00:0 is 10.0.0.0 in that prefix). The rest are the readers' test peers: the kept examples 10.0.0.1 and 10.0.0.5, the cloud metadata address 169.254.169.254, their NAT64 forms, 64:ff9b::1, a well-known public resolver and a documentation address in NAT64 form (64:ff9b::808:808, 64:ff9b::c633:6407), and two made-up addresses for address-parsing cases (1:2:3:4:5::1, 1:2:3:4:5:6::1). No real host. collect.py rewrites every other private IPv4 address in this file to 192.0.2.0/24."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/method/xform.py",
+      "values": ["10.0.0.0", "100.64.0.0", "169.254.0.0", "169.254.169.254", "172.16.0.0", "192.168.0.0", "10.0.0.1", "10.0.0.5"],
+      "reason": "The same range definitions and kept examples as collect.py, in the helper that writes other made-up private addresses with an x in the third place before collect.py reads them. Range definitions and examples, not hosts."
+    },
+    {
+      "path": "docs/audits/evidence/2026-12-authz/results/notes-8c5-8c6.json",
+      "values": ["64:ff9b::5", "64:ff9b::808:808"],
+      "reason": "Quoted by the readers who sorted the notes of build rounds 8c5 and 8c6 about the call relay's deny list: 64:ff9b::5 is 0.0.0.5, an address in the unroutable 0/8 range, written in the well-known NAT64 prefix 64:ff9b::/96 as a test peer, and 64:ff9b::808:808 is a well-known public resolver address in that prefix, the same generic test peer that is allowed for round8-reviews.json. No real host. Every other private address in this file is written with an x in the third place."
     }
   ]
 }

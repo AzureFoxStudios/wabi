@@ -109,10 +109,10 @@ On `Error: engine already running`, find and stop the process that actually hold
 ## General Lore Health Check Order
 
 1. `docker inspect --format='{{.State.Health.Status}}' wabi-server` — must be `healthy`
-2. `curl /api/addons` — `lore` must appear with `"enabled": true`
+2. `curl -H "Authorization: Bearer $TOKEN" /api/addons` (an account session token; without one it is 401) — `lore` must appear with `"enabled": true`
 3. `docker exec wabi-server /usr/local/lorebin/lore --version` — binary reachable
 4. `docker logs wabi-server 2>&1 | grep -i lore` — no permission/init errors
-5. `curl /api/addons/lore/health` — must be 200
+5. `curl -H "Authorization: Bearer $TOKEN" /api/addons/lore/health` — must be 200. With the credential, 401 means Lore is compiled in but the credential is missing or bad, 403 means a connect token whose holder has left the repository, and 404 means Lore is not compiled in.
 6. `curl -X POST /api/addons/lore/repos` (with auth) — must return repo JSON, not 405
 
 Only after all six pass should you probe `/repos/{id}/files`, `/branches`, `/history`.

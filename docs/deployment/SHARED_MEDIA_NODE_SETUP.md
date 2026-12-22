@@ -195,13 +195,34 @@ The Authority's LiveKit token endpoint currently verifies:
 - an authenticated non-bot account;
 - current access to a Voice channel;
 - assignment to an authenticated advertised LiveKit Media Node;
-- current per-channel server mute/deafen state.
+- current per-channel server mute/deafen state;
+- no current channel timeout: a timeout removes the publish grant, also for a
+  member already in the call (rechecked after the mint job and on permission
+  refresh; fixed on branch `claude/bold-pasteur-gfch5s`, not merged);
+- the token name is always the caller's account name; a `displayName` in the
+  request is ignored (same branch).
 
 Server mute removes publish permission from the token; server deafen removes
-subscribe permission. The remaining voice-policy work (muted-on-entry,
-listen-only/stage speaking policy, and stronger binding to the exact admitted
-voice session/device) must be completed before this is called the final voice
-permission model.
+subscribe permission. Listen-only admission already removes publish
+permission. Muted-on-entry, stage speaking policy and stronger binding to the
+exact admitted voice session/device remain to be completed before this is
+called the final voice permission model.
+
+On the same branch (not merged, not deployed), the Media Node's address is no
+longer given to every caller. `GET /api/media/runtime` still tells anyone
+whether LiveKit is configured, but it fills `media.livekit.url` only for a
+signed-in caller that is not a bot. An anonymous `curl` therefore shows
+`"url": null` even when a Media Node is advertised; check with a member's
+`Authorization: Bearer` header instead. The same rule covers the call relay
+(TURN): the route says to anyone whether the relay is configured and whether it
+uses TLS, but fills `media.turn.server` and `media.turn.port` only for a
+signed-in caller that is not a bot, so an anonymous `curl` shows both as
+`null`. The web client now sends the sign-in on
+that probe. The media room routes (`POST /api/media/rooms`,
+`GET /api/media/rooms/{id}`, `GET /api/media/rooms/by-channel/{channel_id}`,
+`GET /api/media/rooms/{id}/endpoint`) answer `403` to a bot key. Guests and
+registered members get the same answers as before. Nobody has tried a LiveKit
+call in a real browser after this change.
 
 ## 8. Simple-setup target
 

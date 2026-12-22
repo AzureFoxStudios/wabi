@@ -234,11 +234,11 @@ pub(super) fn routes() -> Router<WorkspaceState> {
         )
 }
 async fn allowed(state: &WorkspaceState, session: &Session, user: i64) -> Result<()> {
-    if session.owner_user_id == user as u64 {
-        return Ok(());
-    }
     if let Some(channel) = &session.channel_id {
         channel_access::require_access(&state.app, user, channel).await?;
+        return Ok(());
+    }
+    if session.owner_user_id == user as u64 {
         return Ok(());
     }
     let (_, artifact) = artifact(state, &session.artifact_id)?;
@@ -461,9 +461,49 @@ async fn control(
             if let Some(channel) = &session.channel_id {
                 channel_access::require_participation(&state.app, auth.user_id, channel).await?;
             }
+            let session_in_conversation = match &session.channel_id {
+                Some(channel) => channel_access::is_conversation(
+                    channel_access::require_access(&state.app, auth.user_id, channel)
+                        .await?
+                        .channel_kind,
+                ),
+                None => false,
+            };
+            // With the owner's staff_peer_actions switch on, an admin also
+            // ends a different admin's presentation, only in a community
+            // channel; a presentation with no channel keeps the strict rule.
+            let known_community = session.channel_id.is_some() && !session_in_conversation;
             let may_end = input.action == "end"
                 && (auth.user_id as u64 == session.owner_user_id
-                    || state.app.is_admin(auth.user_id).await);
+                    || (state.app.is_admin(auth.user_id).await
+                        && !session_in_conversation
+                        && ((state
+                            .app
+                            .outranks(auth.user_id, session.owner_user_id as i64)
+                            .await
+                            // The presenter is the controller, who may differ
+                            // from the creator after a handoff.
+                            && state
+                                .app
+                                .outranks(auth.user_id, session.controller as i64)
+                                .await)
+                            || (known_community
+                                && state
+                                    .app
+                                    .outranks_or_peer(
+                                        crate::state::PeerAction::CommunityContent,
+                                        auth.user_id,
+                                        session.owner_user_id as i64,
+                                    )
+                                    .await
+                                && state
+                                    .app
+                                    .outranks_or_peer(
+                                        crate::state::PeerAction::CommunityContent,
+                                        auth.user_id,
+                                        session.controller as i64,
+                                    )
+                                    .await))));
             let owner_recovery = input.action == "handoff"
                 && session.controller_lost
                 && auth.user_id as u64 == session.owner_user_id;

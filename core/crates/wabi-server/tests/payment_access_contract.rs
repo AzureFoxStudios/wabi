@@ -158,6 +158,39 @@ async fn request(
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
+/// Owner answer 39 (2026-12-10): signed-in people only. The payment policy,
+/// including the role names allowed to pay, is not told to a caller without
+/// an account credential. A guest is signed in and still reads it.
+#[tokio::test]
+async fn payment_access_needs_an_account_credential() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let app = router(&state);
+    let (_owner, member) = seed(&state).await;
+    for refused in ["", "not-a-real-token"] {
+        let (status, body) = request(&app, "GET", "/payments/access", refused, None).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "GET /payments/access with credential {refused:?} must be refused, got {body}"
+        );
+        assert!(
+            body.get("policy").is_none() && body.get("actor").is_none(),
+            "a refused caller must not see the payment policy: {body}"
+        );
+        assert_eq!(body["success"], false);
+    }
+    let guest = state.wdb.create_user("guest", None, "").await.unwrap();
+    let mut guest_claims = claims(guest);
+    guest_claims.is_guest = true;
+    for allowed in [token(&state, member), sign(&state, &guest_claims)] {
+        let (status, body) = request(&app, "GET", "/payments/access", &allowed, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["policy"], policy(true));
+        assert_eq!(body["actor"]["authenticated"], true);
+    }
+}
+
 #[tokio::test]
 async fn both_admin_routes_share_default_save_enforcement_and_restart() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -167,11 +200,11 @@ async fn both_admin_routes_share_default_save_enforcement_and_restart() {
     let owner_token = token(&state, owner);
     let member_token = token(&state, member);
     let admin = request(&app, "GET", ADMIN_PATH, &owner_token, None).await;
-    let public = request(&app, "GET", "/payments/access", "", None).await;
+    // Answer 39: the policy is read with an account credential (a member's).
+    let public = request(&app, "GET", "/payments/access", &member_token, None).await;
     assert_eq!(admin.1["config"], policy(true));
     assert_eq!(admin.1["defaults"], policy(true));
     assert_eq!(public.1["policy"], admin.1["config"]);
-    assert_eq!(public.1["actor"]["canCreate"], false);
     assert_eq!(
         request(&app, "POST", ADMIN_PATH, &member_token, Some(policy(false)))
             .await
@@ -309,10 +342,17 @@ async fn legacy_import_is_admin_owned_and_canonical_row_wins_forever() {
     let app = router(&state);
     let (owner, member) = seed(&state).await;
     let owner_token = token(&state, owner);
+    // Answer 39: an anonymous read is refused; neither it nor a member's read
+    // may migrate the legacy entry.
     for bearer in [String::new(), token(&state, member)] {
         let access = request(&app, "GET", "/payments/access", &bearer, None).await;
-        assert_eq!(access.0, StatusCode::OK);
-        assert_eq!(access.1["policy"], policy(false));
+        if bearer.is_empty() {
+            assert_eq!(access.0, StatusCode::UNAUTHORIZED);
+            assert!(access.1.get("policy").is_none(), "{}", access.1);
+        } else {
+            assert_eq!(access.0, StatusCode::OK);
+            assert_eq!(access.1["policy"], policy(false));
+        }
         assert!(
             state.wdb.get_payment_policy(KEY).await.unwrap().is_none(),
             "ordinary reads may not migrate"
@@ -624,9 +664,10 @@ async fn admin_and_creation_reject_non_account_and_revoked_credentials() {
                 "{method} {path} must reject non-account/revoked credentials"
             );
         }
+        // Answer 39: the payment policy is refused, not shown, to this caller.
         let public = request(&app, "GET", "/payments/access", &invalid, None).await;
-        assert_eq!(public.1["actor"]["authenticated"], false);
-        assert_eq!(public.1["actor"]["canCreate"], false);
+        assert_eq!(public.0, StatusCode::UNAUTHORIZED);
+        assert!(public.1.get("policy").is_none(), "{}", public.1);
     }
     assert_eq!(
         request(&app, "GET", ADMIN_PATH, &token(&state, owner), None)
@@ -678,6 +719,30 @@ async fn admin_and_creation_reject_non_account_and_revoked_credentials() {
         .0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+/// The donation summary is read only by the signed-in donation sheet
+/// (frontend ServerDonationModal, inside Settings). A caller with no account
+/// credential, or with a non-account token, is refused; a member still reads it.
+#[tokio::test]
+async fn donation_summary_is_read_only_with_an_account_credential() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let app = router(&state);
+    let (owner, member) = seed(&state).await;
+    let mut lore = claims(owner);
+    lore.token_type = "lore".into();
+    for credential in ["".to_string(), "lore_scoped_tool_token".to_string(), sign(&state, &lore)] {
+        assert_eq!(
+            request(&app, "GET", "/payments/donations", &credential, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "GET /payments/donations must refuse a caller without an account credential"
+        );
+    }
+    let (status, body) = request(&app, "GET", "/payments/donations", &token(&state, member), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["success"], true);
+    assert_eq!(body["config"]["enabled"], false);
 }
 
 #[tokio::test]
@@ -784,6 +849,24 @@ async fn actual_owner_moderator_and_guest_roles_drive_both_actor_and_creation() 
     );
 }
 
+/// Admin password reset requires the caller's own step-up token.
+async fn admin_reset(app: &Router, token: &str, stepup: &str, body: Value) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/users/reset-password")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-stepup-token", stepup)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
 #[tokio::test]
 async fn permanent_password_reset_protects_owner_and_self_and_revokes_target_session() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -800,6 +883,9 @@ async fn permanent_password_reset_protects_owner_and_self_and_revokes_target_ses
     // a legacy extra Owner row no longer creates another protected owner.
     assign_role(&state, owner, "Owner").await;
     let admin_token = token(&state, admin);
+    let mut admin_stepup = claims(admin);
+    admin_stepup.stepup = true;
+    let admin_stepup = sign(&state, &admin_stepup);
     let member_claims = claims(member);
     state
         .revoke_user_other_sessions(member as i64, &member_claims.jti)
@@ -812,15 +898,13 @@ async fn permanent_password_reset_protects_owner_and_self_and_revokes_target_ses
     );
     for target in [admin, owner] {
         assert_eq!(
-            request(
+            admin_reset(
                 &app,
-                "POST",
-                "/admin/users/reset-password",
                 &admin_token,
-                Some(json!({ "targetUserId": target, "newPassword": "new-password-test" }))
+                &admin_stepup,
+                json!({ "targetUserId": target, "newPassword": "new-password-test" })
             )
-            .await
-            .0,
+            .await,
             StatusCode::FORBIDDEN
         );
         assert_eq!(
@@ -839,8 +923,8 @@ async fn permanent_password_reset_protects_owner_and_self_and_revokes_target_ses
         StatusCode::OK,
         "valid non-owner administrator remains allowed"
     );
-    assert_eq!(request(&app, "POST", "/admin/users/reset-password", &admin_token, Some(json!({ "targetUserId": member, "newPassword": "new-password-test", "temporary": true }))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(request(&app, "POST", "/admin/users/reset-password", &admin_token, Some(json!({ "targetUserId": member, "newPassword": "new-password-test", "temporary": false }))).await.0, StatusCode::OK);
+    assert_eq!(admin_reset(&app, &admin_token, &admin_stepup, json!({ "targetUserId": member, "newPassword": "new-password-test", "temporary": true })).await, StatusCode::BAD_REQUEST);
+    assert_eq!(admin_reset(&app, &admin_token, &admin_stepup, json!({ "targetUserId": member, "newPassword": "new-password-test", "temporary": false })).await, StatusCode::OK);
     let hash = state
         .wdb
         .get_user(member)

@@ -60,30 +60,71 @@ async fn breakout_moderator(socket: &SocketRef, state: &SioState, parent: &str) 
     Some(identity)
 }
 
-async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str) -> bool {
+async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str, peer: Option<crate::state::PeerAction>) -> bool {
     let Some(target_uid) = target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
         .filter(|uid| *uid > 0 && target == format!("user-{uid}")) else { return false; };
     let self_move = target_uid == actor.user_id;
     let can_moderate = !actor.is_guest && (state.app.is_admin(actor.user_id).await
         || state.app.has_role(actor.user_id, "Moderator").await);
     let source_channels: Vec<_> = state.voice_channels.read().await.iter()
-        .filter(|(_, members)| members.iter().any(|member| member.stable_id == target && !member.is_listening_only))
+        .filter(|(_, members)| members.iter().any(|member| member.stable_id == target && (!member.is_listening_only || member.timeout_listener)))
         .map(|(id, _)| id.clone()).collect();
     let mut allowed = (self_move || can_moderate)
         && crate::auth_extractor::ensure_active_principal(&state.app, target_uid).await.is_ok()
         && can_access_channel(state, target_uid, destination).await;
+    // A relocation takes the target off its room like a kick, so it reaches
+    // only a member of lower rank (or, with `peer`, a different admin while
+    // the owner's staff_peer_actions switch is on).
+    if allowed && !self_move && !voice_moderator_outranks(state, actor.user_id, target_uid, peer).await {
+        allowed = false;
+    }
     if allowed && !self_move {
         for source in source_channels {
             if !can_access_channel(state, actor.user_id, &source).await { allowed = false; break; }
         }
     }
     if !allowed {
-        let _ = socket.emit(error_event, &json!({ "error": "Voice relocation requires current channel access and permission to move this member" }));
+        let _ = socket.emit(error_event, &json!({ "error": "Voice relocation requires current channel access and permission to move this member of lower rank" }));
     }
     allowed
 }
 
-/// Emit a fresh `voice-channel-state` roster for a channel to all clients.
+/// What a self-move takes on from its destination, read the same way
+/// `voice-channel-join` reads it. A moderator's relocation carries none.
+struct SelfMoveEntry {
+    user_id: i64,
+    policy: crate::api::voice_policy::VoiceChannelPolicy,
+    /// Timed out in the destination: held as a listener while it lasts.
+    timed_out: bool,
+    server_muted: bool,
+    server_deafened: bool,
+}
+
+/// `Ok(None)` for a moderator moving someone else; `Ok(Some)` for a self-move,
+/// which must be admitted under the destination's policy like a join.
+async fn self_move_entry(socket: &SocketRef, state: &SioState, actor: &SocketIdentity, target: &str, destination: &str, error_event: &str) -> Result<Option<SelfMoveEntry>, ()> {
+    if target != format!("user-{}", actor.user_id) { return Ok(None); }
+    let policy = match crate::api::voice_policy::get(&state.app.config.data_dir, destination) {
+        Ok(policy) => policy,
+        Err(_) => { let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel voice policy unavailable" })); return Err(()); }
+    };
+    // A member timed out in the destination enters it as a forced listener.
+    let Some(timed_out) = voice_timed_out(state, destination, actor.user_id).await else {
+        let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel restrictions could not be checked" }));
+        return Err(());
+    };
+    let (Ok(server_muted), Ok(server_deafened)) = (
+        state.app.wdb.is_user_muted(destination, actor.user_id as u64).await,
+        state.app.wdb.is_user_deafened(destination, actor.user_id as u64).await,
+    ) else {
+        let _ = socket.emit(error_event, &json!({ "channelId": destination, "error": "Channel moderation state unavailable" }));
+        return Err(());
+    };
+    Ok(Some(SelfMoveEntry { user_id: actor.user_id, policy, timed_out, server_muted, server_deafened }))
+}
+
+/// Emit a fresh `voice-channel-state` roster for a channel to the clients
+/// that can see it.
 async fn emit_voice_channel_state(state: &SioState, io: &SocketIo, channel_id: &str) {
     let members: Vec<Value> = state
         .voice_channels
@@ -92,12 +133,7 @@ async fn emit_voice_channel_state(state: &SioState, io: &SocketIo, channel_id: &
         .get(channel_id)
         .map(|m| m.iter().map(voice_participant_to_view).collect())
         .unwrap_or_default();
-    let _ = io
-        .emit(
-            "voice-channel-state",
-            &json!({ "channelId": channel_id, "members": members }),
-        )
-        .await;
+    emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
 }
 
 /// A participant relocated by `move_voice_participant`, with the channel they
@@ -111,15 +147,31 @@ struct MovedParticipant {
 /// Move a user's primary voice presence into `to_channel_id`, removing them
 /// from whatever voice channel they were in. Returns the affected channels
 /// with their post-move rosters, plus the moved participant when one was found.
+/// A self-move (`entry`) is admitted like a join: it is refused with the
+/// destination's user limit when full and takes on its entry mode.
 async fn move_voice_participant(
     state: &SioState,
     target_user_id: &str,
     to_channel_id: &str,
-) -> (Vec<(String, Vec<Value>)>, Option<MovedParticipant>) {
+    entry: Option<&SelfMoveEntry>,
+) -> Result<(Vec<(String, Vec<Value>)>, Option<MovedParticipant>), u32> {
     let mut changed: Vec<(String, Vec<Value>)> = Vec::new();
     let mut moved_info: Option<MovedParticipant> = None;
     {
         let mut voice = state.voice_channels.write().await;
+        // Count stable users under the roster lock, as voice-channel-join does.
+        if let Some(limit) = entry.and_then(|entry| entry.policy.user_limit) {
+            let members = voice.get(to_channel_id).map(Vec::as_slice).unwrap_or_default();
+            let already_present = members.iter().any(|p| p.stable_id == target_user_id);
+            let unique_count = members
+                .iter()
+                .map(|p| p.stable_id.as_str())
+                .collect::<HashSet<_>>()
+                .len();
+            if !already_present && unique_count >= limit as usize {
+                return Err(limit);
+            }
+        }
         let mut moved: Option<VoiceParticipant> = None;
         let mut source_channels: Vec<String> = Vec::new();
         for (channel_id, members) in voice.iter_mut() {
@@ -129,7 +181,7 @@ async fn move_voice_participant(
             let before = members.len();
             let mut removed: Option<VoiceParticipant> = None;
             members.retain(|p| {
-                if p.stable_id == target_user_id && !p.is_listening_only && removed.is_none() {
+                if p.stable_id == target_user_id && (!p.is_listening_only || p.timeout_listener) && removed.is_none() {
                     removed = Some(p.clone());
                     false
                 } else {
@@ -147,10 +199,21 @@ async fn move_voice_participant(
                 });
             }
         }
-        if let Some(p) = moved {
-            let entry = voice.entry(to_channel_id.to_string()).or_default();
-            entry.retain(|m| m.socket_id != p.socket_id);
-            entry.push(p);
+        if let Some(mut p) = moved {
+            if let Some(entry) = entry {
+                let policy_listen_only = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly);
+                let forced_listen_only = entry.timed_out || policy_listen_only;
+                let muted_on_entry = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
+                p.is_muted = entry.server_muted || muted_on_entry;
+                p.is_deafened = entry.server_deafened;
+                p.transmit_mode = if forced_listen_only { "listening" } else { "primary" }.to_string();
+                p.is_listening_only = forced_listen_only;
+                p.timeout_listener = entry.timed_out && !policy_listen_only;
+                if let Some(info) = moved_info.as_mut() { info.participant = p.clone(); }
+            }
+            let members = voice.entry(to_channel_id.to_string()).or_default();
+            members.retain(|m| m.socket_id != p.socket_id);
+            members.push(p);
         }
         for channel_id in source_channels {
             changed.push((
@@ -169,7 +232,29 @@ async fn move_voice_participant(
                 .unwrap_or_default(),
         ));
     }
-    (changed, moved_info)
+    // The moved device holds the destination's admission, not the source's.
+    if let (Some(entry), Some(moved)) = (entry, &moved_info) {
+        let data_dir = &state.app.config.data_dir;
+        let socket_id = &moved.participant.socket_id;
+        let muted_on_entry = matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted);
+        crate::api::voice_policy::remove_admission(data_dir, &moved.from_channel_id, socket_id);
+        crate::api::voice_self_state::remove(&moved.from_channel_id, socket_id);
+        crate::api::voice_policy::record_admission(data_dir, to_channel_id, crate::api::voice_policy::VoiceAdmission {
+            user_id: entry.user_id,
+            channel_id: to_channel_id.to_string(),
+            socket_id: socket_id.clone(),
+            listening_only: moved.participant.is_listening_only,
+            policy_listening_only: matches!(entry.policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::ListenOnly),
+            muted_on_entry,
+            server_muted: entry.server_muted,
+            server_deafened: entry.server_deafened,
+        });
+        crate::api::voice_self_state::set(to_channel_id, socket_id, crate::api::voice_self_state::SelfVoiceState {
+            muted: muted_on_entry,
+            deafened: false,
+        });
+    }
+    Ok((changed, moved_info))
 }
 
 /// Tell the moved user's client to re-tune its media session. The roster move
@@ -356,7 +441,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         "rooms": rooms,
     });
     let _ = socket.emit("breakout-rooms-created", &payload);
-    let _ = socket.broadcast().emit("breakout-rooms-created", &payload).await;
+    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-created", &payload).await;
 
     if auto_assign {
         let primary_members: Vec<String> = state
@@ -367,7 +452,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
             .map(|members| {
                 members
                     .iter()
-                    .filter(|p| !p.is_listening_only)
+                    .filter(|p| !p.is_listening_only || p.timeout_listener)
                     .map(|p| p.stable_id.clone())
                     .collect()
             })
@@ -375,15 +460,13 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         let assignments = assign_breakout_round_robin(primary_members.len(), created.len());
         for (member, room_idx) in primary_members.iter().zip(assignments) {
             let Some(room) = created.get(room_idx) else { continue };
-            if !voice_relocation_allowed(&socket, &state, &identity, member, &room.id, "breakout-rooms-error").await { continue; }
-            let (changed, moved) = move_voice_participant(&state, member, &room.id).await;
+            if !voice_relocation_allowed(&socket, &state, &identity, member, &room.id, "breakout-rooms-error", Some(crate::state::PeerAction::VoiceModeration)).await { continue; }
+            let Ok((changed, moved)) = move_voice_participant(&state, member, &room.id, None).await else { continue; };
             if let Some(m) = &moved {
                 emit_voice_self_moved(&io, m, &room.id).await;
             }
             for (channel_id, members) in changed {
-                let _ = io
-                    .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-                    .await;
+                emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
             }
         }
     }
@@ -407,10 +490,42 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     let parent_channel_id = payload.parent_channel_id;
     let Some(identity) = breakout_moderator(&socket, &state, &parent_channel_id).await else { return; };
 
-    let rooms = {
-        let mut sessions = state.breakout_rooms.write().await;
-        sessions.remove(&parent_channel_id).unwrap_or_default()
-    };
+    let rooms = state.breakout_rooms.read().await.get(&parent_channel_id).cloned().unwrap_or_default();
+    if rooms.is_empty() {
+        let _ = socket.emit(
+            "breakout-rooms-error",
+            &json!({ "parentChannelId": parent_channel_id, "error": "no breakout rooms exist for this channel" }),
+        );
+        return;
+    }
+
+    // Closing moves every occupant and deletes rooms a staff member created,
+    // all at once: it needs to outrank each occupant and each room's creator
+    // (an admin also passes a different admin while the owner's
+    // staff_peer_actions switch is on; the owner still blocks).
+    let mut accounts: HashSet<i64> = state.voice_channels.read().await.iter()
+        .filter(|(id, _)| rooms.iter().any(|room| room.id == **id))
+        .flat_map(|(_, members)| members.iter()
+            .map(|member| member.stable_id.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok()).unwrap_or(0)))
+        .collect();
+    for room in &rooms {
+        match state.app.wdb.get_channel(&room.id).await {
+            Ok(Some(channel)) => { accounts.insert(channel.owner_user_id as i64); }
+            Ok(None) => {}
+            Err(_) => {
+                let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Breakout rooms could not be checked" }));
+                return;
+            }
+        }
+    }
+    for uid in accounts {
+        if uid > 0 && uid != identity.user_id && !state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, identity.user_id, uid).await {
+            let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Only someone who outranks everyone in the breakout rooms can close them" }));
+            return;
+        }
+    }
+
+    let rooms = state.breakout_rooms.write().await.remove(&parent_channel_id).unwrap_or_default();
     if rooms.is_empty() {
         let _ = socket.emit(
             "breakout-rooms-error",
@@ -457,6 +572,11 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
     }
 
+    // A deleted room has no audience left to check: send its emptied roster
+    // while the room still exists.
+    for room in &rooms {
+        emit_voice_channel_state(&state, &io, &room.id).await;
+    }
     let actor = identity.user_id as u64;
     for room in &rooms {
         if let Err(e) = state.app.wdb.delete_channel(&room.id, actor).await {
@@ -470,12 +590,9 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         "rooms": closed,
     });
     let _ = socket.emit("breakout-rooms-closed", &payload);
-    let _ = socket.broadcast().emit("breakout-rooms-closed", &payload).await;
+    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-closed", &payload).await;
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
-    for room in &rooms {
-        emit_voice_channel_state(&state, &io, &room.id).await;
-    }
 }
 
 /// Move a user from main voice to a breakout room.
@@ -515,16 +632,39 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
         return;
     }
 
+    // Admit the move into the destination as voice-channel-join does: under
+    // its publication gate, which a channel-ban eviction also takes, so a ban
+    // either refuses the move or removes the admission it records.
+    let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
     if require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "breakout-rooms-error", None).await.is_none() { return; }
-    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await { return; }
+    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error", Some(crate::state::PeerAction::VoiceModeration)).await { return; }
+    let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "breakout-rooms-error").await else { return; };
 
     let (changed, moved) =
-        move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id).await;
+        match move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id, entry.as_ref()).await {
+            Ok(result) => result,
+            Err(limit) => {
+                let _ = socket.emit("breakout-rooms-error", &json!({
+                    "channelId": payload.to_channel_id,
+                    "code": "voice_full",
+                    "error": format!("Voice channel is full ({limit}/{limit})"),
+                }));
+                return;
+            }
+        };
+    drop(channel_gate);
 
-    if let Some(m) = &moved {
-        emit_voice_self_moved(&io, m, &payload.to_channel_id).await;
-    }
+    // Report a move only when a voice presence actually moved.
+    let Some(m) = &moved else {
+        let _ = socket.emit("breakout-rooms-error", &json!({
+            "parentChannelId": payload.parent_channel_id,
+            "toChannelId": payload.to_channel_id,
+            "error": "This member has no voice presence that can be moved",
+        }));
+        return;
+    };
+    emit_voice_self_moved(&io, m, &payload.to_channel_id).await;
 
     let _ = socket.emit(
         "breakout-user-moved",
@@ -536,9 +676,7 @@ async fn on_move_user_to_breakout(socket: SocketRef, data: Value, state: SioStat
     );
 
     for (channel_id, members) in changed {
-        let _ = io
-            .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
     }
 }
 
@@ -559,14 +697,37 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
 
     let Some(identity) = require_call_channel(&socket, &state, &payload.to_channel_id,
         wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await else { return; };
-    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await { return; }
+    // Admitted like voice-channel-join: recheck and record the destination
+    // admission under its publication gate, which channel-ban eviction takes.
+    let channel_gate = crate::channel_access::publication_gate(&state.app, &payload.to_channel_id).lock().await;
+    if require_call_channel(&socket, &state, &payload.to_channel_id,
+        wabidb::domain::ChannelKind::Voice, "move-user-to-voice-channel-error", None).await.is_none() { return; }
+    if !voice_relocation_allowed(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error", Some(crate::state::PeerAction::VoiceModeration)).await { return; }
+    let Ok(entry) = self_move_entry(&socket, &state, &identity, &payload.target_user_id, &payload.to_channel_id, "move-user-to-voice-channel-error").await else { return; };
 
     let (changed, moved) =
-        move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id).await;
+        match move_voice_participant(&state, &payload.target_user_id, &payload.to_channel_id, entry.as_ref()).await {
+            Ok(result) => result,
+            Err(limit) => {
+                let _ = socket.emit("move-user-to-voice-channel-error", &json!({
+                    "channelId": payload.to_channel_id,
+                    "code": "voice_full",
+                    "error": format!("Voice channel is full ({limit}/{limit})"),
+                }));
+                return;
+            }
+        };
+    drop(channel_gate);
 
-    if let Some(m) = &moved {
-        emit_voice_self_moved(&io, m, &payload.to_channel_id).await;
-    }
+    // Report a move only when a voice presence actually moved.
+    let Some(m) = &moved else {
+        let _ = socket.emit("move-user-to-voice-channel-error", &json!({
+            "channelId": payload.to_channel_id,
+            "error": "This member has no voice presence that can be moved",
+        }));
+        return;
+    };
+    emit_voice_self_moved(&io, m, &payload.to_channel_id).await;
 
     let _ = socket.emit(
         "breakout-user-moved",
@@ -577,9 +738,7 @@ async fn on_move_user_to_voice_channel(socket: SocketRef, data: Value, state: Si
     );
 
     for (channel_id, members) in changed {
-        let _ = io
-            .emit("voice-channel-state", &json!({ "channelId": channel_id, "members": members }))
-            .await;
+        emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-channel-state", &json!({ "channelId": channel_id, "members": members })).await;
     }
 }
 

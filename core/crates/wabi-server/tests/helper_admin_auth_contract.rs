@@ -459,3 +459,125 @@ async fn paired_node_secrets_still_work_and_standby_remains_explicitly_incomplet
     assert_eq!(status, StatusCode::OK);
     assert_eq!(readiness["localWriterFenced"], true);
 }
+
+async fn pair_node(app: &Router, token: &str, capability: &str) -> (String, String, String) {
+    let (status, pairing) = request(
+        app,
+        "POST",
+        "/nodes/pairing-tokens",
+        Some(token),
+        Some(json!({"label":"snapshot fixture", "capabilities":[capability]})),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let recipient = recipient_to_string(&generate_standby_identity());
+    let (status, joined) = request(
+        app,
+        "POST",
+        "/nodes/join",
+        None,
+        Some(json!({
+            "token":pairing["token"], "displayName":"fixture", "publicKey":recipient,
+            "reachability":"outbound_only"
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    (
+        joined["node"]["nodeId"].as_str().unwrap().to_owned(),
+        joined["nodeSecret"].as_str().unwrap().to_owned(),
+        recipient,
+    )
+}
+
+fn snapshot_envelope(recipient_node_id: &str, recipient: &str) -> Value {
+    let encrypted_payload_b64 =
+        encrypt_to_recipient_b64(b"isolated encrypted fixture", recipient).unwrap();
+    let manifest = SnapshotManifest::new_live_state(
+        "test",
+        recipient_node_id,
+        &BASE64.decode(&encrypted_payload_b64).unwrap(),
+        SNAPSHOT_ENCRYPTION_ALGORITHM,
+    );
+    serde_json::to_value(EncryptedSnapshotEnvelope {
+        manifest,
+        encrypted_payload_b64,
+    })
+    .unwrap()
+}
+
+fn stored_snapshot_count(data_dir: &Path) -> usize {
+    std::fs::read_dir(data_dir.join("standby_snapshots"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn snapshot_receive_refuses_a_non_standby_node_and_an_envelope_for_another_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _) = seed(&state).await;
+    let token = sign(&state, &serde_json::to_value(claims(owner)).unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone());
+
+    let (relay_id, relay_secret, relay_recipient) = pair_node(&app, &token, "media_relay").await;
+    let (a_id, a_secret, a_recipient) = pair_node(&app, &token, "standby").await;
+    let (b_id, _, b_recipient) = pair_node(&app, &token, "standby").await;
+
+    // A paired node without standby or backup capability cannot deliver a
+    // snapshot, even one addressed to itself.
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/standby/snapshots",
+        None,
+        Some(snapshot_envelope(&relay_id, &relay_recipient)),
+        &[
+            ("x-wabi-node-id", &relay_id),
+            ("x-wabi-node-secret", &relay_secret),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(
+        body["error"],
+        "node is not registered with standby or backup capability"
+    );
+    assert_eq!(stored_snapshot_count(dir.path()), 0);
+
+    // A standby node cannot deliver a snapshot addressed to another node.
+    let a_headers = [
+        ("x-wabi-node-id", a_id.as_str()),
+        ("x-wabi-node-secret", a_secret.as_str()),
+    ];
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/standby/snapshots",
+        None,
+        Some(snapshot_envelope(&b_id, &b_recipient)),
+        &a_headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "snapshot recipient did not match authenticated standby node"
+    );
+    assert_eq!(stored_snapshot_count(dir.path()), 0);
+
+    // The same standby node may deliver one addressed to itself.
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/standby/snapshots",
+        None,
+        Some(snapshot_envelope(&a_id, &a_recipient)),
+        &a_headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(stored_snapshot_count(dir.path()), 1);
+}

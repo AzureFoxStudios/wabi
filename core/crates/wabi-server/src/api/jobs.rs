@@ -16,8 +16,61 @@ use axum::{
 use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
-use crate::jobs::{ClaimJobRequest, JobQueueError, JobResultRequest, SubmitJobRequest};
+use crate::jobs::{
+    ClaimJobRequest, Job, JobKind, JobQueueError, JobResultRequest, SubmitJobRequest,
+};
 use crate::state::AppState;
+
+/// Question 28: a DM or group call is private. Its media jobs carry the chat's
+/// id, so staff outside that chat (the owner included) neither see nor act on
+/// them. Helper claim/result routes are node-authenticated and unaffected.
+pub(crate) async fn media_job_hidden_from(
+    state: &AppState,
+    caller: i64,
+    job: &Job,
+) -> crate::error::Result<bool> {
+    if job.kind != JobKind::MediaRelay {
+        return Ok(false);
+    }
+    let Some(channel_id) = job.payload.get("channelId").and_then(|v| v.as_str()) else {
+        return Ok(false);
+    };
+    crate::channel_access::private_chat_hidden_from(state, caller, channel_id).await
+}
+
+/// The jobs `caller` may see, in queue order. Err if any check fails.
+pub(crate) async fn jobs_visible_to(
+    state: &AppState,
+    caller: i64,
+    jobs: Vec<Job>,
+) -> crate::error::Result<Vec<Job>> {
+    let mut visible = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        if !media_job_hidden_from(state, caller, &job).await? {
+            visible.push(job);
+        }
+    }
+    Ok(visible)
+}
+
+/// Ok(true) when `job_id` names a job hidden from `caller`; an unknown id is
+/// Ok(false) and left to the queue's own JobNotFound.
+pub(crate) async fn job_id_hidden_from(
+    state: &AppState,
+    caller: i64,
+    job_id: &str,
+) -> crate::error::Result<bool> {
+    let job = state
+        .job_queue
+        .list_jobs(None)
+        .await
+        .into_iter()
+        .find(|j| j.job_id == job_id);
+    match job {
+        Some(job) => media_job_hidden_from(state, caller, &job).await,
+        None => Ok(false),
+    }
+}
 
 async fn require_admin(
     state: &AppState,
@@ -75,7 +128,9 @@ async fn list_jobs(
     auth: AuthUser,
 ) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
     let _authorization = require_admin(&state, &auth).await?;
-    let jobs = state.job_queue.list_jobs(None).await;
+    let jobs = jobs_visible_to(&state, auth.user_id, state.job_queue.list_jobs(None).await)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let out: Vec<_> = jobs
         .into_iter()
         .map(|j| {
@@ -136,6 +191,16 @@ async fn cancel_job(
     let _authorization = require_admin(&state, &auth)
         .await
         .map_err(|status| (status, "Admin access required".into()))?;
+    match job_id_hidden_from(&state, auth.user_id, &job_id).await {
+        Ok(false) => {}
+        Ok(true) => return Err((StatusCode::NOT_FOUND, "job not found".into())),
+        Err(_) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "jobs could not be checked".into(),
+            ))
+        }
+    }
     match state.job_queue.cancel_job(&job_id).await {
         Ok(job) => Ok(Json(serde_json::json!({
             "jobId": job.job_id,
