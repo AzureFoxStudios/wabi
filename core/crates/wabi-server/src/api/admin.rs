@@ -1593,7 +1593,7 @@ async fn save_policy(
     }
     // Note whether guest access was open before this save, so a closing is seen
     // as one, and what the admin chose for the guests inside (question 2).
-    let guests_were_in = key == "auth_policy" && crate::guest_departure::before_closing(&state, departure).await;
+    let closing = if key == "auth_policy" { Some(crate::guest_departure::before_closing(&state, departure).await) } else { None };
     let refused = {
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         if key == "frontend_app_metadata" {
@@ -1611,10 +1611,10 @@ async fn save_policy(
         guard.set(key.clone(), merged.clone()).err()
     };
     let mut answer = json!({ "config": merged });
-    if key == "auth_policy" {
+    if let Some(closing) = closing {
         // Closing guest access signs out the guests already inside, now or
         // after the notice chosen.
-        if let Some(applied) = crate::guest_departure::after_closing(&state, guests_were_in, departure).await {
+        if let Some(applied) = crate::guest_departure::after_closing(&state, closing, refused.is_none()).await {
             answer["guestDeparture"] = applied.as_json();
         }
     }

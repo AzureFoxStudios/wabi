@@ -33,6 +33,14 @@ describe('people a guest starts or stops sharing a room with', () => {
 		expect(listedMembers(mergeVisibleMembers(next, { members: [person(7, 'active')] }))).toHaveLength(2);
 	});
 
+	test('names a guest was given are carried over a reconnect, and a person who is listed again wins', () => {
+		const before = nameMembers([person(1, 'active')], { people: [{ dbUserId: 7, username: 'Staff' }, { dbUserId: 8, username: 'Back' }] });
+		const fresh = [person(1, 'active'), person(8, 'active')];
+		const after = nameMembers(fresh, { people: before.filter((user) => user.nameOnly) });
+		expect(after.map((user) => [user.dbUserId, Boolean(user.nameOnly)])).toEqual([[1, false], [8, false], [7, true]]);
+		expect(source('socketConnectionCore.ts')).toContain('nameMembers(current, { people: named })');
+	});
+
 	test('a damaged message changes nothing', () => {
 		const users = [person(1, 'active')];
 		for (const payload of [null, 'x', {}, { members: 5 }, { members: [{}, null, { username: 'no id' }] }, { dbUserIds: 'all' }, { people: [{ dbUserId: 'x' }, null] }]) {
@@ -52,5 +60,7 @@ describe('people a guest starts or stops sharing a room with', () => {
 		const core = source('socketConnectionCore.ts');
 		for (const event of ['members-visible', 'members-hidden', 'people-named']) expect(core).toContain(`on('${event}'`);
 		expect(source('components/UserListTabImpl.svelte')).toContain('members: listedMembers($serverMembers)');
+		expect(source('components/JumpPalette.svelte')).toContain('...listedMembers($serverMembers)]');
+		expect(source('components/chat/ChatComposer.svelte')).toContain('mentionDirectory(listedMembers($serverMembers');
 	});
 });

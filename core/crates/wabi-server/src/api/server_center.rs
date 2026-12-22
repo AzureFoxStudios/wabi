@@ -1240,6 +1240,9 @@ async fn commit_member_roles(
         for channel_id in &affected {
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true)) {
                 crate::socketio::evict_channel_user(&io, state, channel_id, user_id).await;
+            } else if matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                // The new role may have opened a room this person joined before.
+                crate::socketio::announce_new_shared_members(state, channel_id, user_id);
             }
         }
         evict_inherited_voice_policy(&io, state, Some(user_id)).await;
@@ -1475,7 +1478,7 @@ async fn put_raid_mode(
     };
     // Note whether guest access was open before raid mode, and what the admin
     // chose for the guests inside (question 2).
-    let guests_were_in = crate::guest_departure::before_closing(&state, departure).await;
+    let closing = crate::guest_departure::before_closing(&state, departure).await;
     let saved = {
         let mut guard = store.write().await;
         let before = guard.data.clone();
@@ -1488,7 +1491,7 @@ async fn put_raid_mode(
     };
     // Raid mode closes guest access: sign out the guests already inside, now or
     // after the notice chosen.
-    let applied = crate::guest_departure::after_closing(&state, guests_were_in, departure).await;
+    let applied = crate::guest_departure::after_closing(&state, closing, saved).await;
     if !saved { return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved"); }
     let mut answer = json!({ "active": until.is_some(), "until": until });
     if let Some(applied) = applied { answer["guestDeparture"] = applied.as_json(); }
@@ -1875,6 +1878,7 @@ async fn apply_report_action(
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
         crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);
+        crate::socketio::announce_new_shared_members(&state, &report.channel_id, target_user_id);
     }
     // A timeout stops a member already speaking in the room's SFU call; a
     // lift is re-evaluated the same way rather than restored blindly.

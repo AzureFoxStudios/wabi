@@ -247,6 +247,7 @@ async fn create(
             };
             let made = async {
                 state.wdb.add_channel_member(&request.channel_id, bot_user_id, wabidb::domain::MemberRole::Member).await?;
+                crate::socketio::announce_new_shared_members(&state, &request.channel_id, bot_user_id as i64);
                 state.ai_connections.insert(connection.clone()).await.map_err(internal)
             }.await;
             if let Err(error) = made {

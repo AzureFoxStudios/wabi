@@ -582,3 +582,96 @@ async fn measure_five_hundred_members_with_and_without_guests() {
     println!("and is banned from it in {:?}", begin.elapsed());
     drop(warm);
 }
+
+/// The guest connects while the room is gated, the gate is removed, the guest opens the
+/// room again. Ann (a member of it) is now "visible" to the server, so no name is sent for her
+/// reaction, and nobody ever sent her as a member either: the app has a bare number.
+#[tokio::test]
+async fn a_reopened_room_gives_a_guest_its_people_or_their_names() {
+    let s = Server::start().await;
+    let message = s.state.wdb.send_message(&s.r, s.owner, "hello", false, &[]).await.unwrap();
+    s.state.wdb.add_reaction(&message, s.ann, "1F44D").await.unwrap();
+    let gate = format!("/server-center/channel-gates/{}", s.r);
+    let (status, body) = s.call(s.owner, Method::PUT, &gate, json!({"minRole": "member"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut guest = s.connect(s.guest).await;
+    assert!(!ids(&guest.init["serverMembers"]).contains(&s.ann), "gated: ann is not shared");
+    let (status, body) = s.call(s.owner, Method::PUT, &gate, json!({"minRole": null})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    s.join(s.guest, &s.r).await;
+    guest.emit("join-channel", json!(s.r)).await;
+    let mut events = until(&mut guest, |event| event[0] == "channel-messages").await;
+    // Give a "members-visible" sent on its own the chance to arrive.
+    guest.emit("set-presence", json!({"presence": "busy"})).await;
+    events.extend(until(&mut guest, |event| event[0] == "presence-changed").await);
+    let told: Vec<Value> = events.into_iter().filter(|event| event[0] == "members-visible" || event[0] == "people-named").collect();
+    assert!(names(&told, s.ann, "ann"), "a reaction by user-{} has no name: {told:?}", s.ann);
+}
+
+/// The same after a channel ban is lifted (reload while banned, then lifted).
+#[tokio::test]
+async fn a_lifted_channel_ban_gives_a_guest_the_names_back() {
+    let s = Server::start().await;
+    let message = s.state.wdb.send_message(&s.r, s.ann, "hello", false, &[]).await.unwrap();
+    s.state.wdb.add_reaction(&message, s.ann, "1F44D").await.unwrap();
+    s.ban_from(&s.r, s.ann).await;
+    let mut guest = s.connect(s.guest).await;
+    assert!(!ids(&guest.init["serverMembers"]).contains(&s.ann));
+    s.state.get_blacklist().await.unwrap().remove_channel_restriction(&s.r, s.ann as i64, false).await.unwrap();
+    guest.emit("join-channel", json!(s.r)).await;
+    let events = until(&mut guest, |event| event[0] == "channel-messages").await;
+    let told: Vec<Value> = events.into_iter().filter(|event| event[0] == "members-visible" || event[0] == "people-named").collect();
+    assert!(names(&told, s.ann, "ann"), "a reaction by user-{} has no name: {told:?}", s.ann);
+}
+
+/// A wiki page by somebody not on the guest's list carries only a number.
+#[tokio::test]
+async fn a_wiki_author_keeps_a_name_for_a_guest() {
+    let s = Server::start().await;
+    let wiki = s.room("wiki", ChannelKind::Wiki, &[s.bob, s.guest]).await;
+    let (status, body) = s.call(s.bob, Method::POST, &format!("/wiki/{wiki}/pages"), json!({"title": "Rules", "body": "text"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    s.ban_from(&wiki, s.bob).await;
+    let mut guest = s.connect(s.guest).await;
+    let (status, _) = s.call(s.guest, Method::GET, &format!("/wiki/{wiki}/pages"), json!(null)).await;
+    assert_eq!(status, StatusCode::OK);
+    guest.emit("set-presence", json!({"presence": "busy"})).await;
+    let events = until(&mut guest, |event| event[0] == "presence-changed").await;
+    assert!(events.iter().any(|event| event[0] == "people-named" && names(&[event.clone()], s.bob, "bob")), "{events:?}");
+}
+
+/// How long a member waits for the own reaction with guests in the room.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, run by hand"]
+async fn measure_a_members_reaction_with_guests_in_the_room() {
+    let s = Server::start().await;
+    for n in 0..500 {
+        let id = s.state.wdb.create_user(&format!("member number {n}"), None, "hash").await.unwrap();
+        s.state.wdb.add_channel_member(&s.r, id, MemberRole::Member).await.unwrap();
+    }
+    let message = s.state.wdb.send_message(&s.r, s.ann, "hello", false, &[]).await.unwrap();
+    let mut ann = s.connect(s.ann).await;
+    ann.emit("join-channel", json!(s.r)).await;
+    ann.event("channel-messages").await;
+    let mut guests = Vec::new();
+    for count in [0usize, 10, 40] {
+        while guests.len() < count {
+            let id = s.state.wdb.create_user(&format!("Guest_crowd_{}", guests.len()), None, "").await.unwrap();
+            s.state.wdb.add_channel_member(&s.r, id, MemberRole::Member).await.unwrap();
+            let mut guest = Client::connect(&s.app, &guest_token(&s.state, id)).await;
+            guest.emit("join-channel", json!(s.r)).await;
+            guest.event("channel-messages").await;
+            guests.push(guest);
+        }
+        let mut times = Vec::new();
+        for n in 0..20 {
+            let (send, back) = if n % 2 == 0 { ("add-emoji-reaction", "emoji-reaction-added") } else { ("remove-emoji-reaction", "emoji-reaction-removed") };
+            let begin = std::time::Instant::now();
+            ann.emit(send, json!({"channelId": s.r, "messageId": message, "emojiId": "1F44D"})).await;
+            ann.event(back).await;
+            if n % 2 == 0 { times.push(begin.elapsed()); }
+        }
+        times.sort();
+        println!("{count} guests in the room: a member's reaction comes back in {:?} (median of 10)", times[5]);
+    }
+}

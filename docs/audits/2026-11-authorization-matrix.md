@@ -349,9 +349,9 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/whiteboard.rs:65` | API | `/whiteboard` | `/boards/{board_id}/fonts` | GET/POST | `list_whiteboard_fonts, upload_whiteboard_font` | AuthUser bearer, channel policy, membership gate, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:69` | API | `/whiteboard` | `/boards/{board_id}/files/{file_id}` | GET | `serve_whiteboard_file` | AuthUser bearer, channel policy, membership gate, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:73` | API | `/whiteboard` | `/boards/{board_id}/document` | GET/PUT | `get_board_document, put_board_document` | AuthUser bearer, channel policy, membership gate, gate |
-| `core/crates/wabi-server/src/api/wiki.rs:14` | API | `/wiki` | `/{channel_id}/pages` | GET/POST | `list_pages, create_page` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/wiki.rs:14` | API | `/wiki` | `/{channel_id}/pages` | GET/POST | `list_pages_with_names, create_page` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/wiki.rs:18` | API | `/wiki` | `/{channel_id}/pages/{page_id}` | GET/PUT/DELETE | `get_page, update_page, delete_page` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/wiki.rs:24` | API | `/wiki` | `/{channel_id}/pages/{page_id}/revisions` | GET | `list_revisions` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/wiki.rs:24` | API | `/wiki` | `/{channel_id}/pages/{page_id}/revisions` | GET | `list_revisions` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/wiki.rs:28` | API | `/wiki` | `/{channel_id}/pages/{page_id}/revisions/{revision_id}` | GET | `get_revision` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/workspace.rs:132` | API | `/workspace` | `/capabilities` | GET/PUT | `capabilities, set_capabilities` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/workspace.rs:133` | API | `/workspace` | `/artifacts` | GET/POST | `list_artifacts, create_artifact` | AuthUser bearer, channel_access module, gate |

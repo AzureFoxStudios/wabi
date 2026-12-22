@@ -759,7 +759,11 @@ export class SocketManager {
 			}
 
 			_setUsers(payload?.users || []);
+			// Names a guest was given for old posts outlive a reconnect; clearAccountRoster drops them
+			// with everything else when the server or the account changes.
+			const named = get(serverMembers).filter((user) => user.nameOnly);
 			_setServerMembers(payload?.serverMembers || []);
+			if (named.length) serverMembers.update((current) => nameMembers(current, { people: named }));
 			_setRoleDefinitions((payload?.roleDefinitions || []) as any[]);
 
 			// Re-assert the locally stored presence choice (away/busy/invisible

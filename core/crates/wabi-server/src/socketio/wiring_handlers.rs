@@ -490,7 +490,7 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
             evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
         }
     }
-    let _ = io.emit("channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
 }
 
 /// Admin ban surface backed by the durable file-backed blacklist manager.
@@ -739,7 +739,7 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
             evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
         }
     }
-    let _ = io.emit("channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
 }
 
 #[allow(dead_code)]

@@ -95,6 +95,8 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         server_members.retain(|view| view["dbUserId"].as_i64().is_some_and(|id| sees.contains(&id)));
     }
 
+    // Read once, before the lock, and only when a guest is there to be shown.
+    let guest_media = if connected_guests(&io).is_empty() { None } else { Some(state.app.guest_media_policy().await) };
     let online_users: Vec<Value> = {
         let connected = state.connected_users.read().await;
         let mut views = Vec::new();
@@ -106,7 +108,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
             if guest_sees.as_ref().is_some_and(|sees| !u.db_user_id.is_some_and(|id| sees.contains(&id))) {
                 continue;
             }
-            views.push(connected_user_to_view(u, owner_id, &state).await);
+            views.push(connected_user_to_view_with(u, &state, guest_media.as_ref()).await);
         }
         views
     };
@@ -195,15 +197,20 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     // meanwhile. The read guard is held across the emit, so a set-presence
     // racing it lands either before the check or after this user-joined.
     let socket_key = socket.id.to_string();
+    let mut audience = GuestAudience::about(&state.app, &io, user_id_num).await;
     loop {
         let Some(current) = state.connected_users.read().await.get(&socket_key).cloned() else { break };
         if current.presence == UserPresence::Invisible {
             break;
         }
         let user_view = connected_user_to_view(&current, owner_id, &state).await;
-        let audience = GuestAudience::about(&state.app, &io, user_id_num).await;
         let connected = state.connected_users.read().await;
-        if connected.get(&socket_key).map(|u| u.presence) != Some(current.presence) || !audience.covers(&io) {
+        if connected.get(&socket_key).map(|u| u.presence) != Some(current.presence) {
+            continue;
+        }
+        if !audience.covers(&io) {
+            drop(connected);
+            audience.consider_newcomers(&state.app, &io).await;
             continue;
         }
         audience.emit(&io, Some(&socket_key), "user-joined", &user_view).await;
@@ -214,6 +221,12 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     // is already queued for every other socket.
     if let Err(e) = socket.emit("init", &init) {
         warn!("[sio] init emit failed: {}", e);
+    }
+    // A guest who reloads while the server is closing to guests is told again.
+    if guest {
+        if let Some(notice) = crate::guest_departure::running_notice(&state.app).await {
+            let _ = socket.emit("guest-access-closing", &notice);
+        }
     }
 }
 
@@ -500,10 +513,12 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     // only its own sockets: user-updated would list it online to others.
     // The read guard is held across the emits so a concurrent set-presence
     // is ordered entirely before or after them.
-    let (audience, connected) = loop {
-        let audience = GuestAudience::about(&state.app, &io, db_user_id).await;
+    let mut audience = GuestAudience::about(&state.app, &io, db_user_id).await;
+    let connected = loop {
         let connected = state.connected_users.read().await;
-        if audience.covers(&io) { break (audience, connected); }
+        if audience.covers(&io) { break connected; }
+        drop(connected);
+        audience.consider_newcomers(&state.app, &io).await;
     };
     let mut entries = connected.values().filter(|u| u.db_user_id == Some(db_user_id)).map(|u| u.presence);
     let first = entries.next();
@@ -529,18 +544,23 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
 /// changed what guests may show. Called from the policy save, over HTTP.
 pub async fn republish_guest_views(app: &AppState) {
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
+    let policy = app.guest_media_policy().await;
     let mut seen = HashSet::new();
     let people: Vec<ConnectedUser> = state.connected_users.read().await.values()
         .filter(|user| user.presence != UserPresence::Invisible && user.db_user_id.is_some_and(|id| seen.insert(id)))
         .cloned().collect();
     for user in people {
-        let view = connected_user_to_view(&user, None, &state).await;
-        if view["isRegistered"] == false {
-            emit_about_account(app, &io, user.db_user_id.unwrap_or(0), "user-updated", &view).await;
+        let view = connected_user_to_view_with(&user, &state, Some(&policy)).await;
+        if view["isRegistered"] != false { continue; }
+        let audience = GuestAudience::about(app, &io, user.db_user_id.unwrap_or(0)).await;
+        // It may have left or gone Invisible meanwhile: then nobody hears of it.
+        let connected = state.connected_users.read().await;
+        let same = |other: &&ConnectedUser| other.stable_id == user.stable_id;
+        if connected.values().filter(same).any(|now| now.presence == user.presence) {
+            audience.emit(&io, None, "user-updated", &view).await;
         }
     }
     // A voice room remembers the picture from when somebody joined it.
-    let policy = app.guest_media_policy().await;
     let in_voice: HashSet<String> = state.voice_channels.read().await.values().flatten()
         .map(|person| person.stable_id.clone()).collect();
     for stable_id in in_voice {
@@ -585,12 +605,14 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
     // The guard is downgraded and held across the emits below, so a
     // set-presence from another tab cannot change the state, and announce its
     // change, between this change and its announcement.
-    let (was_visible, joined, connected, audience) = {
-        // Who may hear of it is read before the lock, not under it.
-        let (audience, mut connected) = loop {
-            let audience = GuestAudience::about(&state.app, &io, user_id).await;
+    // Who may hear of it is read before the lock, not under it.
+    let mut audience = GuestAudience::about(&state.app, &io, user_id).await;
+    let (was_visible, joined, connected) = {
+        let mut connected = loop {
             let connected = state.connected_users.write().await;
-            if audience.covers(&io) { break (audience, connected); }
+            if audience.covers(&io) { break connected; }
+            drop(connected);
+            audience.consider_newcomers(&state.app, &io).await;
         };
         let mut was_visible = false;
         let mut joined = None;
@@ -601,7 +623,7 @@ async fn on_set_presence(socket: SocketRef, data: Value, state: SioState, io: So
                 joined.get_or_insert_with(|| u.clone());
             }
         }
-        (was_visible, joined, connected.downgrade(), audience)
+        (was_visible, joined, connected.downgrade())
     };
 
     // Masked view: invisible → "offline", sent to the account's own sockets.
@@ -691,8 +713,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // Worked out while a departing guest still has its rooms: the reaping
     // below takes them away with the account.
     let audience = match departed.as_ref().and_then(|user| user.db_user_id) {
-        Some(user_id) => Some(GuestAudience::about(&state.app, &io, user_id).await),
-        None => None,
+        Some(user_id) if !account_still_connected => Some(GuestAudience::about(&state.app, &io, user_id).await),
+        _ => None,
     };
 
     // An Invisible account already reads as offline; its leave stays silent.
@@ -705,7 +727,12 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
             "dbUserId": user.db_user_id,
             "username": user.username,
         });
+        // The account may have come back on another socket meanwhile, and been
+        // announced: it did not leave then. The guard keeps the two in order.
+        let connected = state.connected_users.read().await;
+        let back = connected.values().any(|other| other.stable_id == user.stable_id && other.presence != UserPresence::Invisible);
         match &audience {
+            _ if back => {}
             Some(audience) => audience.emit(&io, None, "user-left", &left).await,
             None => { let _ = io.except(GUEST_SOCKETS).emit("user-left", &left).await; }
         }

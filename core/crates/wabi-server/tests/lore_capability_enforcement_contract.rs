@@ -1592,3 +1592,23 @@ async fn guests_cannot_snapshot_merge_or_review_lore_while_guest_files_are_off()
     let (status, body) = call(&f, "guest", snapshot.0, &snapshot.1, snapshot.2).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+
+/// With "Guests may change files" off a guest still fills a repo-less room with files
+/// of its choosing (an outside repo as mirror). Uses with_guest() and GUEST_REFUSED of that file.
+#[tokio::test]
+async fn guests_cannot_put_an_outside_repo_into_a_room_while_guest_files_are_off() {
+    let mut f = fixture().await;
+    with_guest(&mut f).await;
+    let empty = f.state.wdb.create_channel("empty", ChannelKind::Lore, 1, false).await.unwrap();
+    let guest = f.state.wdb.list_users().await.unwrap().into_iter().find(|user| user.password_hash.is_empty()).unwrap().user_id;
+    f.state.wdb.add_channel_member(&empty, guest, MemberRole::Member).await.unwrap();
+    for (uri, body) in [
+        (format!("/addons/lore/repos/{}/external", numeric(&empty)), json!({"name": "planted", "upstream_url": "https://github.com/octocat/Hello-World"})),
+        (format!("/addons/lore/repos/{}/link", numeric(&empty)), json!({"repoName": "repo"})),
+    ] {
+        let (status, answer) = call(&f, "guest", Method::POST, &uri, Some(body)).await;
+        assert_eq!((status, answer["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {answer}");
+    }
+    assert!(f.state.wdb.lore_get_repo(numeric(&empty)).await.unwrap().is_none(), "no repo was attached");
+}

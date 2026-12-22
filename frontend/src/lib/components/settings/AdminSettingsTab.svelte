@@ -9,6 +9,7 @@
 	import { currentUser, channels, users, connected } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getAdminPolicy, saveAdminPolicy } from '$lib/api';
+	import { closeToGuests } from '$lib/api/admin';
 	import type { AdminSection } from '$lib/adminNavigation';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
@@ -81,12 +82,11 @@
 		policySaving = true;
 		policyNote = null;
 		try {
-			const saved = leaving
-				? await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next, undefined, departureQuery(leaving))
-				: await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
+			const closed = leaving ? await closeToGuests<AuthPolicy>(token, next, departureQuery(leaving)) : null;
+			const saved = closed ? closed.config : await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
 			policy = { ...next, ...(saved ?? {}) };
 			pendingClose = null;
-			policyNote = { text: $t(leaving?.mode === 'notice' ? 'ast.policy_saved_guests_notice' : closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
+			policyNote = { text: $t(closed?.guests === 'notice' ? 'ast.policy_saved_guests_notice' : closed?.guests === 'none' ? 'ast.policy_saved' : closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;

@@ -22,28 +22,38 @@ fn connected_guests(io: &SocketIo) -> HashSet<i64> {
 struct GuestAudience {
     considered: HashSet<i64>,
     seeing: Vec<String>,
+    subject: i64,
+    rounds: u8,
 }
 
 impl GuestAudience {
     /// Reads the store and the role settings, so work it out before taking
     /// `connected_users`, then check `covers` under that guard.
     async fn about(app: &AppState, io: &SocketIo, subject: i64) -> Self {
-        let considered = connected_guests(io);
-        let mut seeing = Vec::new();
-        for guest in &considered {
-            match crate::guest_visibility::guest_sees(app, *guest, subject).await {
-                Ok(true) => seeing.push(format!("user-{guest}")),
-                Ok(false) => {}
-                // The strict side: that guest is not told.
-                Err(error) => warn!("[sio] rooms of guest {guest} unreadable; event about {subject} left out: {error}"),
-            }
-        }
-        Self { considered, seeing }
+        let mut audience = Self { considered: HashSet::new(), seeing: Vec::new(), subject, rounds: 0 };
+        audience.consider_newcomers(app, io).await;
+        audience
     }
 
-    /// False when a guest connected since: work the audience out again.
+    /// Look at the guests that connected since the last look, and only those.
+    async fn consider_newcomers(&mut self, app: &AppState, io: &SocketIo) {
+        self.rounds += 1;
+        for guest in connected_guests(io) {
+            if !self.considered.insert(guest) { continue; }
+            match crate::guest_visibility::guest_sees(app, guest, self.subject).await {
+                Ok(true) => self.seeing.push(format!("user-{guest}")),
+                Ok(false) => {}
+                // The strict side: that guest is not told.
+                Err(error) => warn!("[sio] rooms of guest {guest} unreadable; event about {} left out: {error}", self.subject),
+            }
+        }
+    }
+
+    /// False when a guest connected since: `consider_newcomers`, then look
+    /// again. After a few rounds it is true regardless, so a rush of guests
+    /// never holds a member up; a guest left out catches up when it reconnects.
     fn covers(&self, io: &SocketIo) -> bool {
-        connected_guests(io).is_subset(&self.considered)
+        self.rounds >= 3 || connected_guests(io).is_subset(&self.considered)
     }
 
     /// Send `event` to every other viewer, and to the guests who may hear it.
@@ -81,6 +91,15 @@ pub fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64
     operations.spawn(async move { send_new_shared_members(&state, &io, guests, &channel_id, joiner).await; });
 }
 
+/// A room may have become shared again (a gate removed, a ban lifted): send
+/// each guest in it the people it shares the room with now.
+pub(crate) fn announce_room_shared_again(app: &AppState, channel_id: &str) {
+    announce_new_shared_members(app, channel_id, EVERYBODY);
+}
+
+/// Stands for "the whole room" where a newcomer is named.
+const EVERYBODY: i64 = 0;
+
 async fn send_new_shared_members(state: &SioState, io: &SocketIo, guests: HashSet<i64>, channel_id: &str, joiner: i64) {
     let app = &state.app;
     let members: HashSet<i64> = match app.wdb.list_channel_members(channel_id).await {
@@ -90,7 +109,8 @@ async fn send_new_shared_members(state: &SioState, io: &SocketIo, guests: HashSe
     let mut views: Option<HashMap<i64, Value>> = None;
     for guest in guests.intersection(&members) {
         // The guest that joined gets everybody; the others only the newcomer.
-        let visible = if joiner == *guest {
+        let whole_room = joiner == *guest || joiner == EVERYBODY;
+        let visible = if whole_room {
             crate::guest_visibility::guest_visible_user_ids(app, *guest).await
         } else {
             crate::guest_visibility::guest_sees(app, *guest, joiner).await
@@ -104,10 +124,18 @@ async fn send_new_shared_members(state: &SioState, io: &SocketIo, guests: HashSe
             views = Some(member_views_with_presence(state, &members).await);
         }
         let shown: Vec<&Value> = views.iter().flatten()
-            .filter(|(id, _)| visible.contains(id) && if joiner == *guest { *id != guest } else { **id == joiner })
+            .filter(|(id, _)| visible.contains(id) && if whole_room { *id != guest } else { **id == joiner })
             .map(|(_, view)| view).collect();
         if !shown.is_empty() {
             let _ = io.to(format!("user-{guest}")).emit("members-visible", &json!({ "members": shown })).await;
+        }
+        // Who is in a voice room is told only to guests who joined it: this one just did.
+        if joiner == *guest {
+            let talking: Vec<Value> = state.voice_channels.read().await.get(channel_id).into_iter().flatten()
+                .map(voice_participant_to_view).collect();
+            if !talking.is_empty() {
+                let _ = io.to(format!("user-{guest}")).emit("voice-channel-state", &json!({ "channelId": channel_id, "members": talking })).await;
+            }
         }
     }
 }
@@ -196,31 +224,40 @@ pub(crate) fn announce_hidden_after_loss(app: &AppState, channel_ids: Vec<String
 /// Names for what a guest is about to be shown: a reaction, a post or a work
 /// carries only a number, and its author may be somebody the guest shares no
 /// room with (staff who never joined, or a person banned since). The guest is
-/// sent that person's name and nothing else, as a message already carries it.
-/// `authors` must come from something this guest was just allowed to read.
+/// sent the names and nothing else, as a message already carries one; the app
+/// ignores those it knows. `authors` must come from something this guest was
+/// just allowed to read.
 pub async fn name_authors_for_guest(app: &AppState, guest: i64, authors: impl IntoIterator<Item = i64>) {
     let authors: HashSet<i64> = authors.into_iter().filter(|id| *id > 0 && *id != guest).collect();
     let Some(io) = app.socket_io().filter(|_| !authors.is_empty()) else { return };
-    let visible = crate::guest_visibility::guest_visible_user_ids(app, guest).await.unwrap_or_default();
-    let mut people = Vec::new();
-    for id in authors.difference(&visible) {
-        if let Ok(Some(user)) = app.wdb.get_user(*id as u64).await {
-            people.push(json!({ "dbUserId": id, "username": user.username }));
+    let Some(named) = names_of(app, authors).await else { return };
+    // By account, not by the room `join` enters: a list can be asked for first.
+    for socket in io.within(GUEST_SOCKETS).sockets() {
+        if socket.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == guest) {
+            let _ = socket.emit("people-named", &named);
         }
-    }
-    if !people.is_empty() {
-        let _ = io.to(format!("user-{guest}")).emit("people-named", &json!({ "people": people })).await;
     }
 }
 
-/// `name_authors_for_guest` for every guest who has this room open.
+async fn names_of(app: &AppState, people: HashSet<i64>) -> Option<Value> {
+    let mut named = Vec::new();
+    for id in people {
+        if let Ok(Some(user)) = app.wdb.get_user(id as u64).await {
+            named.push(json!({ "dbUserId": id, "username": user.username }));
+        }
+    }
+    (!named.is_empty()).then(|| json!({ "people": named }))
+}
+
+/// The same for one author, to every guest who has this room open. One lookup,
+/// so a member who reacts does not wait for the guests.
 async fn name_author_in_room(app: &AppState, io: &SocketIo, channel_id: &str, author: i64) {
-    let guests: HashSet<i64> = io.within(channel_id.to_string()).sockets().iter()
-        .filter(|socket| socket.extensions.get::<GuestViewer>().is_some())
-        .filter_map(|socket| socket.extensions.get::<SioIdentity>().map(|identity| identity.user_id))
-        .collect();
+    let guests: Vec<SocketRef> = io.within(channel_id.to_string()).sockets().into_iter()
+        .filter(|socket| socket.extensions.get::<GuestViewer>().is_some()).collect();
+    if guests.is_empty() { return; }
+    let Some(named) = names_of(app, HashSet::from([author])).await else { return };
     for guest in guests {
-        name_authors_for_guest(app, guest, [author]).await;
+        let _ = guest.emit("people-named", &named);
     }
 }
 

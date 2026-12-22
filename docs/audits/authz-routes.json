@@ -2588,7 +2588,7 @@
   {
    "method": "GET",
    "path": "/wiki/{channel_id}/pages",
-   "handler": "list_pages",
+   "handler": "list_pages_with_names",
    "source": "core/crates/wabi-server/src/api/wiki.rs",
    "gate": null
   },

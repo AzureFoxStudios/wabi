@@ -172,8 +172,18 @@ export async function getAdminPolicy<T>(token: string, key: AdminPolicyKey): Pro
 	}
 }
 
+/**
+ * Save who can join, closing the server to guests, with what the admin chose for the guests inside.
+ * The answer says what really happened to them: nothing if guests were shut out already.
+ */
+export async function closeToGuests<T>(token: string, config: T, query: string): Promise<{ config: T; guests: 'signed_out' | 'notice' | 'none' }> {
+	let mode: unknown;
+	const saved = await saveAdminPolicy<T>(token, 'auth_policy', config, undefined, query, (answer) => { mode = answer.guestDeparture?.mode; });
+	return { config: saved, guests: mode === 'notice' ? 'notice' : mode === 'sign_out_now' ? 'signed_out' : 'none' };
+}
+
 /** `query` carries what belongs to this one save and is not stored with the setting (guestDeparture.ts). */
-export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string, query = ''): Promise<T> {
+export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, config: T, stepupToken?: string, query = '', onAnswer?: (answer: any) => void): Promise<T> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 8000);
 	try {
@@ -195,6 +205,7 @@ export async function saveAdminPolicy<T>(token: string, key: AdminPolicyKey, con
 		}
 		try {
 			const data = await res.json();
+			onAnswer?.(data);
 			return data.config;
 		} catch {
 			throw new Error(`Invalid response from server while saving policy: ${key}`);
