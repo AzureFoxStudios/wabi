@@ -953,8 +953,10 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
                 for secret in (A_URL, A_HEX, A_ROOM_ID):
                     self.assertNotIn(secret, error.lower())
                 self.assertLess(len(error), 500, "handle_job cuts the text at 500 characters")
-                self.assertEqual(len([line for line in self.lines if A_URL in line]), 1,
-                                 "the node log does not say who holds the community")
+                # Both addresses: the operator needs them for --clear-community.
+                self.assertEqual(
+                    len([line for line in self.lines if A_URL in line and B_URL in line]), 1,
+                    "the node log does not name both servers")
                 self.assertFalse([line for line in self.lines if A_HEX in line.lower()])
                 self.assertNotIn("tenantNamespace", store.get(B_URL))
                 # The refused pairing stays free for its own community.

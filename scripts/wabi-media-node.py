@@ -880,8 +880,9 @@ class AuthoritySession:
             if self.store is not None:
                 holder, failure = self.store.bind_tenant(self.url, self.pairing, tenant)
                 if holder is not None:
-                    log(f"{self.label}: refused: the pairing for {holder} already holds the community "
-                        "this job names; see docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a")
+                    log(f"{self.label}: refused: {self.url} named a community that the pairing for "
+                        f"{holder} already holds; see docs/deployment/SHARED_MEDIA_NODE_SETUP.md, "
+                        "section 4a")
                     raise RoomOwnershipError(f"{self.label}: {SHARED_COMMUNITY_REFUSAL}")
                 if failure is None:
                     log(f"{self.label}: this pairing's community is saved in pairings.json")
