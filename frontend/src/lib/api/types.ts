@@ -178,6 +178,8 @@ export type AdminPolicyKey =
 	| 'community_node_announcements'
 	| 'community_node_access'
 	| 'frontend_app_metadata'
+	| 'guest_profile_images'
+	| 'guest_default_media'
 	| 'auth_policy'
 	| 'translator_assist'
 	| 'staff_peer_actions'

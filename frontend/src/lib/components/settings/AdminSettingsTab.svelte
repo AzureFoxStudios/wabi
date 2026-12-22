@@ -13,6 +13,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
+	import GuestProfileImages from './GuestProfileImages.svelte';
 	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
@@ -187,6 +188,7 @@
 						/>
 					</div>
 				</div>
+				<GuestProfileImages role={$currentUser?.highestRole} />
 			</div>
 		{:else if policyState === 'loading'}
 			<p class="admin-join__note" role="status">{$t('ast.checking_join')}</p>

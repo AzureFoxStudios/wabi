@@ -7247,7 +7247,20 @@
     "offline": "Offline. Counts are from the last connection.",
     "online_roster": "Online in your roster",
     "channels_visible": "Channels you can see",
-    "your_role": "Your role"
+    "your_role": "Your role",
+    "guest_images_label": "Guests may use their own picture and banner",
+    "guest_images_hint": "When this is off, nobody sees a guest's own picture or banner. Members are not affected.",
+    "guest_images_owner_only": "Only the server owner can change this.",
+    "guest_images_saved_on": "Saved. Guests can show their own picture and banner.",
+    "guest_images_saved_off": "Saved. Guests' own pictures are no longer shown.",
+    "guest_media_hint": "A guest without a picture is shown with these. Leave a field empty for none. Use a full https address, or the path of a file uploaded here (/uploads/…).",
+    "guest_avatar_url": "Picture for guests",
+    "guest_banner_url": "Banner for guests",
+    "guest_media_saved": "Saved. Guests without a picture now look like this.",
+    "guest_media_not_saved": "That change wasn't saved. Guests look as they did before.",
+    "guest_media_invalid": "Use an address that starts with https://, or a path that starts with /uploads/.",
+    "guest_media_loading": "Checking guest pictures…",
+    "guest_media_failed": "The guest picture settings didn't load."
   },
   "us": {
     "saved": "✓ Settings saved successfully",

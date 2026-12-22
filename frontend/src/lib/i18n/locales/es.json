@@ -7247,7 +7247,20 @@
     "offline": "Sin conexión. Los recuentos son de la última conexión.",
     "online_roster": "En línea en tu lista",
     "channels_visible": "Canales que puedes ver",
-    "your_role": "Tu rol"
+    "your_role": "Tu rol",
+    "guest_images_label": "Los invitados pueden usar su propia imagen y su propio banner",
+    "guest_images_hint": "Si está desactivado, nadie ve la imagen ni el banner propios de un invitado. A los miembros no les afecta.",
+    "guest_images_owner_only": "Solo el propietario del servidor puede cambiarlo.",
+    "guest_images_saved_on": "Guardado. Los invitados pueden mostrar su propia imagen y su propio banner.",
+    "guest_images_saved_off": "Guardado. Las imágenes propias de los invitados ya no se muestran.",
+    "guest_media_hint": "Un invitado sin imagen se muestra con estas. Deja un campo vacío para no usar ninguna. Usa una dirección https completa o la ruta de un archivo subido aquí (/uploads/…).",
+    "guest_avatar_url": "Imagen para invitados",
+    "guest_banner_url": "Banner para invitados",
+    "guest_media_saved": "Guardado. Los invitados sin imagen se ven ahora así.",
+    "guest_media_not_saved": "Ese cambio no se guardó. Los invitados se ven como antes.",
+    "guest_media_invalid": "Usa una dirección que empiece por https://, o una ruta que empiece por /uploads/.",
+    "guest_media_loading": "Comprobando las imágenes de invitados…",
+    "guest_media_failed": "No se cargaron los ajustes de imágenes de invitados."
   },
   "us": {
     "saved": "✓ Ajustes guardados correctamente",
