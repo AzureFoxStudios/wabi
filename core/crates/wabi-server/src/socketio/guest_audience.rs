@@ -160,25 +160,37 @@ async fn member_views_with_presence(state: &SioState, members: &HashSet<i64>) ->
     }).collect()
 }
 
-/// What each connected guest sees now, kept to compare with later.
-pub(crate) async fn guests_view(app: &AppState) -> HashMap<i64, HashSet<i64>> {
-    let mut seen = HashMap::new();
-    let Some(io) = app.socket_io() else { return seen };
-    for guest in connected_guests(&io) {
-        if let Ok(visible) = crate::guest_visibility::guest_visible_user_ids(app, guest).await {
-            seen.insert(guest, visible);
+/// Whom each connected guest shares these rooms with. Before they lose a room,
+/// or right after; `announce_hidden_since` then looks who is still shared.
+pub(crate) async fn guests_sharing(app: &AppState, channel_ids: &[String], lost_by: Option<i64>) -> HashMap<i64, HashSet<i64>> {
+    let mut sharing: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let (Some(io), Some(blacklist)) = (app.socket_io(), app.get_blacklist().await) else { return sharing };
+    let guests = connected_guests(&io);
+    if guests.is_empty() { return sharing; }
+    for channel_id in channel_ids {
+        let Ok(members) = app.wdb.list_channel_members(channel_id).await else { continue };
+        let mut people: HashSet<i64> = members.iter().map(|member| member.user_id as i64).collect();
+        people.extend(lost_by);
+        for guest in guests.intersection(&people) {
+            // A guest banned from the room earlier learns nothing new about it.
+            if lost_by != Some(*guest) && blacklist.is_channel_banned(channel_id, *guest).await.is_some() { continue; }
+            sharing.entry(*guest).or_default().extend(&people);
         }
     }
-    seen
+    sharing
 }
 
-/// Tell each guest whom of the people it saw `before` it no longer shares a
-/// room with. Ids only.
-pub(crate) async fn announce_hidden_since(app: &AppState, before: HashMap<i64, HashSet<i64>>) {
-    let Some(io) = app.socket_io() else { return };
-    for (guest, seen) in before {
-        send_hidden(app, &io, guest, seen).await;
-    }
+/// Tell each guest whom of these people it no longer shares a room with. Ids
+/// only. Runs on its own: it reads every room of every guest.
+pub(crate) fn announce_hidden_since(app: &AppState, before: HashMap<i64, HashSet<i64>>) {
+    let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
+    if before.is_empty() { return; }
+    let operations = state.app.instance_operations.clone();
+    operations.spawn(async move {
+        for (guest, people) in before {
+            send_hidden(&state.app, &io, guest, people).await;
+        }
+    });
 }
 
 async fn send_hidden(app: &AppState, io: &SocketIo, guest: i64, candidates: HashSet<i64>) {
@@ -198,25 +210,11 @@ async fn send_hidden(app: &AppState, io: &SocketIo, guest: i64, candidates: Hash
 /// everyone who lacks the role.
 pub(crate) fn announce_hidden_after_loss(app: &AppState, channel_ids: Vec<String>, lost_by: Option<i64>) {
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
-    let guests = connected_guests(&io);
-    if guests.is_empty() { return; }
+    if connected_guests(&io).is_empty() { return; }
     let operations = state.app.instance_operations.clone();
     operations.spawn(async move {
-        let app = &state.app;
-        let mut candidates: HashMap<i64, HashSet<i64>> = HashMap::new();
-        for channel_id in &channel_ids {
-            let Ok(members) = app.wdb.list_channel_members(channel_id).await else { continue };
-            let mut people: HashSet<i64> = members.iter().map(|member| member.user_id as i64).collect();
-            people.extend(lost_by);
-            let Some(blacklist) = app.get_blacklist().await else { return };
-            for guest in guests.intersection(&people) {
-                // A guest banned from the room earlier learns nothing new about it.
-                if lost_by != Some(*guest) && blacklist.is_channel_banned(channel_id, *guest).await.is_some() { continue; }
-                candidates.entry(*guest).or_default().extend(&people);
-            }
-        }
-        for (guest, people) in candidates {
-            send_hidden(app, &io, guest, people).await;
+        for (guest, people) in guests_sharing(&state.app, &channel_ids, lost_by).await {
+            send_hidden(&state.app, &io, guest, people).await;
         }
     });
 }

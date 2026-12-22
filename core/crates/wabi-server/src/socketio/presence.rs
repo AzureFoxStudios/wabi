@@ -52,6 +52,9 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
     // sees this socket or is seen by it.
     {
         let mut connected = state.connected_users.write().await;
+        // Closed meanwhile: its disconnect may already have looked for this entry,
+        // and nothing would ever take it away again.
+        if !socket.connected() { return; }
         let inherited_presence = connected
             .values()
             .find(|u| u.db_user_id == Some(user_id_num))
@@ -741,7 +744,8 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // Guest reaping (hard-temporary guests): when the LAST socket of a
     // guest account disconnects, tombstone-delete the user from WabiDB so
     // no `Guest_*` row lingers in the roster. Registered users are never
-    // touched — the password-hash check below is the guard.
+    // touched — the password-hash check below is the guard. While guests are
+    // given notice they are kept; the sweep takes those who stayed away.
     if let Some(db_user_id) = departed.as_ref().and_then(|u| u.db_user_id) {
         let username = departed.as_ref().map(|u| u.username.clone()).unwrap_or_default();
         let still_connected = state
@@ -750,7 +754,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
             .await
             .values()
             .any(|u| u.db_user_id == Some(db_user_id));
-        if !still_connected {
+        if !still_connected && !crate::guest_departure::keeps_absent_guests(&state.app, now_micros()).await {
             match state.app.wdb.get_user(db_user_id as u64).await {
                 Ok(Some(row)) if row.password_hash.is_empty() => {
                     match delete_user_announcing_groups(&state, &io, db_user_id as u64).await {

@@ -7283,7 +7283,7 @@
     "departure_minutes": "{minutes} minutes",
     "departure_minutes_label": "How long before they are signed out",
     "departure_confirm": "Close to guests",
-    "policy_saved_guests_notice": "Saved. No new guests can join. Guests who are inside have been told when they will be signed out."
+    "policy_saved_guests_notice": "Saved. No new guests can join. Guests who are inside have been told that they will be signed out at {time}."
   },
   "us": {
     "saved": "✓ Settings saved successfully",

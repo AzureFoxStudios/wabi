@@ -7283,7 +7283,7 @@
     "departure_minutes": "{minutes} min de aviso",
     "departure_minutes_label": "Cuánto tiempo antes de cerrar su sesión",
     "departure_confirm": "Cerrar a invitados",
-    "policy_saved_guests_notice": "Guardado. No pueden entrar nuevos invitados. Se ha avisado a los que están dentro de cuándo se cerrará su sesión."
+    "policy_saved_guests_notice": "Guardado. No pueden entrar nuevos invitados. Se ha avisado a los que están dentro de que su sesión se cerrará a las {time}."
   },
   "us": {
     "saved": "✓ Ajustes guardados correctamente",

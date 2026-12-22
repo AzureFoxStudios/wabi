@@ -9,14 +9,15 @@
 //!
 //! Whoever closes guest access may give guests notice instead: with that one
 //! action they choose 1 to 60 minutes, guests are told when they will be signed
-//! out ("guest-access-closing"), and keep their session until then. The choice
-//! is not stored. A closing nobody chose for (a hand-edited file, a restart)
-//! signs out at once.
+//! out ("guest-access-closing"), and keep their session until then, also while
+//! they are away: a new one would be refused. The choice is not stored. A closing
+//! nobody chose for (a hand-edited file, a restart) signs out at once.
 //!
 //! The clock below lives in memory only. After a restart it is `Unknown`, so a
 //! server that comes back while closed signs its guests out at once.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use wabidb::engine::wabi_store::WabiStore;
@@ -35,11 +36,21 @@ pub enum DepartureClock {
     /// first (a refresh, the sweep) starts the notice instead of ending it.
     Closing { minutes: u32 },
     /// Closed with a grace time: guests are told and keep their session until
-    /// `deadline_micros`.
-    Notice { deadline_micros: i64 },
+    /// `deadline_micros`. `ends` is the same moment on a clock nobody can set
+    /// back; whichever comes first counts.
+    Notice { deadline_micros: i64, ends: Instant },
     /// Closed and past any grace time. `rows_revoked` records that this
     /// process already revoked every guest account for this closing.
     Expired { rows_revoked: bool },
+}
+
+impl DepartureClock {
+    fn notice(now_micros: i64, minutes: u32) -> Self {
+        Self::Notice {
+            deadline_micros: now_micros + i64::from(minutes) * 60_000_000,
+            ends: Instant::now() + Duration::from_secs(u64::from(minutes) * 60),
+        }
+    }
 }
 
 impl Default for DepartureClock {
@@ -63,11 +74,23 @@ pub(crate) enum Departure {
     Notice { minutes: u32 },
 }
 
-impl Departure {
+/// What a save did to the guests inside. Not always what was chosen: guests who
+/// were given an earlier time already keep that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Applied {
+    SignedOut,
+    Notice { deadline_micros: i64 },
+}
+
+impl Applied {
     pub(crate) fn as_json(self) -> Value {
         match self {
-            Self::SignOutNow => json!({ "mode": "sign_out_now" }),
-            Self::Notice { minutes } => json!({ "mode": "notice", "graceMinutes": minutes }),
+            Self::SignedOut => json!({ "mode": "sign_out_now" }),
+            Self::Notice { deadline_micros } => json!({
+                "mode": "notice",
+                "graceMinutes": ((deadline_micros - now_micros()).max(0) as u64).div_ceil(60_000_000),
+                "signOutAt": sign_out_at(deadline_micros),
+            }),
         }
     }
 }
@@ -90,17 +113,19 @@ pub(crate) fn parse_departure(mode: Option<&Value>, grace: Option<&Value>) -> Op
 }
 
 /// What `after_closing` needs to know about the moment before the save.
-#[derive(Clone, Copy)]
 pub(crate) struct BeforeClosing {
     /// Guests were admitted until now.
     was_open: bool,
     /// This save put its notice on the clock, so it also takes it off.
     armed: bool,
     choice: Option<Departure>,
+    /// One save at a time, so that none takes another's choice off the clock.
+    turn: tokio::sync::OwnedMutexGuard<()>,
 }
 
 /// Call before saving a setting that may close guest access.
 pub(crate) async fn before_closing(app: &AppState, choice: Option<Departure>) -> BeforeClosing {
+    let turn = app.guest_closing_turn.clone().lock_owned().await;
     let was_open = evaluate_at(app, now_micros()).await == GuestStanding::Open;
     let mut armed = false;
     if let (true, Some(Departure::Notice { minutes })) = (was_open, choice) {
@@ -110,37 +135,61 @@ pub(crate) async fn before_closing(app: &AppState, choice: Option<Departure>) ->
             armed = true;
         }
     }
-    BeforeClosing { was_open, armed, choice }
+    BeforeClosing { was_open, armed, choice, turn }
 }
 
 /// Call after that save, or after it failed: act on where guest access stands
-/// now. Returns what was applied to the guests inside, if this save closed
-/// guest access.
-pub(crate) async fn after_closing(app: &Arc<AppState>, before: BeforeClosing, saved: bool) -> Option<Departure> {
-    let BeforeClosing { was_open, armed, choice } = before;
-    let standing = evaluate_at(app, now_micros()).await;
-    {
+/// now. Returns what it did to the guests inside, if anything.
+pub(crate) async fn after_closing(app: &Arc<AppState>, before: BeforeClosing, saved: bool) -> Option<Applied> {
+    let BeforeClosing { was_open, armed, choice, turn } = before;
+    let now = now_micros();
+    evaluate_at(app, now).await;
+    let applied = {
         let mut clock = app.guest_departure_clock.lock().await;
-        match *clock {
+        match (*clock, choice) {
             // Nothing closed after all: the choice ends with this action.
-            DepartureClock::Closing { .. } if armed => *clock = DepartureClock::Open,
-            // Somebody asks for "now" while a notice runs.
-            DepartureClock::Notice { .. } if saved && choice == Some(Departure::SignOutNow) => {
-                *clock = DepartureClock::Expired { rows_revoked: false };
+            (DepartureClock::Closing { .. }, _) if armed => {
+                *clock = DepartureClock::Open;
+                None
             }
-            _ => {}
+            // Somebody asks for "now" while a notice runs.
+            (DepartureClock::Notice { .. }, Some(Departure::SignOutNow)) if saved => {
+                *clock = DepartureClock::Expired { rows_revoked: false };
+                Some(Applied::SignedOut)
+            }
+            // Of two times the guests keep the earlier one.
+            (DepartureClock::Notice { deadline_micros, .. }, Some(Departure::Notice { minutes })) if saved => {
+                let chosen = now + i64::from(minutes) * 60_000_000;
+                if chosen < deadline_micros {
+                    *clock = DepartureClock::notice(now, minutes);
+                }
+                Some(Applied::Notice { deadline_micros: deadline_micros.min(chosen) })
+            }
+            (DepartureClock::Expired { .. }, _) if was_open => Some(Applied::SignedOut),
+            _ => None,
         }
-    }
+    };
+    drop(turn);
     enforce_guest_admission(app).await;
-    (was_open && standing != GuestStanding::Open).then(|| match (standing, choice) {
-        (GuestStanding::Notice { .. }, Some(notice @ Departure::Notice { .. })) => notice,
-        _ => Departure::SignOutNow,
-    })
+    applied
+}
+
+/// While a notice runs, a guest who reloads or loses its connection keeps its
+/// account: nobody could let it in again.
+pub(crate) async fn keeps_absent_guests(app: &AppState, now_micros: i64) -> bool {
+    match *app.guest_departure_clock.lock().await {
+        DepartureClock::Closing { .. } => true,
+        DepartureClock::Notice { deadline_micros, ends } => now_micros < deadline_micros && Instant::now() < ends,
+        _ => false,
+    }
+}
+
+fn sign_out_at(deadline_micros: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp_micros(deadline_micros).map(|at| at.to_rfc3339())
 }
 
 fn notice_payload(app: &AppState, deadline_micros: i64) -> Value {
-    let sign_out_at = chrono::DateTime::from_timestamp_micros(deadline_micros).map(|at| at.to_rfc3339());
-    json!({ "signOutAt": sign_out_at, "registration": registration_now(app) })
+    json!({ "signOutAt": sign_out_at(deadline_micros), "registration": registration_now(app) })
 }
 
 /// The "guest-access-closing" event for a guest who connects while a notice
@@ -148,7 +197,7 @@ fn notice_payload(app: &AppState, deadline_micros: i64) -> Value {
 pub(crate) async fn running_notice(app: &AppState) -> Option<Value> {
     let clock = *app.guest_departure_clock.lock().await;
     match clock {
-        DepartureClock::Notice { deadline_micros } => Some(notice_payload(app, deadline_micros)),
+        DepartureClock::Notice { deadline_micros, .. } => Some(notice_payload(app, deadline_micros)),
         _ => None,
     }
 }
@@ -199,14 +248,13 @@ pub(crate) async fn evaluate_at(app: &AppState, now_micros: i64) -> GuestStandin
         return GuestStanding::Open;
     }
     match *clock {
-        DepartureClock::Notice { deadline_micros } if now_micros < deadline_micros => {
+        DepartureClock::Notice { deadline_micros, ends } if now_micros < deadline_micros && Instant::now() < ends => {
             GuestStanding::Notice { deadline_micros }
         }
         DepartureClock::Expired { .. } => GuestStanding::Closed,
         DepartureClock::Closing { minutes } => {
-            let deadline_micros = now_micros + i64::from(minutes) * 60_000_000;
-            *clock = DepartureClock::Notice { deadline_micros };
-            GuestStanding::Notice { deadline_micros }
+            *clock = DepartureClock::notice(now_micros, minutes);
+            GuestStanding::Notice { deadline_micros: now_micros + i64::from(minutes) * 60_000_000 }
         }
         DepartureClock::Unknown | DepartureClock::Open | DepartureClock::Notice { .. } => {
             *clock = DepartureClock::Expired { rows_revoked: false };
@@ -313,16 +361,18 @@ pub async fn enforce_guest_admission_at(app: &Arc<AppState>, now_micros: i64) ->
 /// also makes sure guests leave at the stated time, not at the next sweep.
 pub async fn enforce_guest_admission(app: &Arc<AppState>) -> usize {
     let revoked = enforce_guest_admission_at(app, now_micros()).await;
-    let deadline = match *app.guest_departure_clock.lock().await {
-        DepartureClock::Notice { deadline_micros } => deadline_micros,
+    let wait = match *app.guest_departure_clock.lock().await {
+        DepartureClock::Notice { deadline_micros, ends } => {
+            let by_the_clock = Duration::from_micros((deadline_micros - now_micros()).max(0) as u64);
+            by_the_clock.min(ends.saturating_duration_since(Instant::now()))
+        }
         _ => return revoked,
     };
     // The sweep passes every minute; the last wait before the deadline is ours.
-    let wait = deadline - now_micros();
-    if wait <= 60_000_000 {
+    if wait <= Duration::from_secs(60) {
         let app = Arc::downgrade(app);
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_micros(wait.max(0) as u64)).await;
+            tokio::time::sleep(wait).await;
             if let Some(app) = app.upgrade() {
                 let operations = app.instance_operations.clone();
                 operations.run(async { enforce_guest_admission_at(&app, now_micros()).await; }).await;

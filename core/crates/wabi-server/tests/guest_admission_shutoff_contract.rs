@@ -575,10 +575,10 @@ fn minutes_left(told: &Value) -> f64 {
 async fn notice_choice_warns_then_signs_out_after_grace() {
     let mut v = visit().await;
     let body = v.close("?guestDeparture=notice&graceMinutes=15").await;
-    assert_eq!(body["guestDeparture"], json!({"mode": "notice", "graceMinutes": 15}));
+    assert_eq!((&body["guestDeparture"]["mode"], &body["guestDeparture"]["graceMinutes"]), (&json!("notice"), &json!(15)));
     assert!(body["config"].get("guestDeparture").is_none(), "the choice is not stored: {body}");
     let told = v.guest.event("guest-access-closing").await;
-    assert_eq!(told["registration"], "open");
+    assert_eq!((&told["registration"], &told["signOutAt"]), (&json!("open"), &body["guestDeparture"]["signOutAt"]));
     assert!((14.5..=15.0).contains(&minutes_left(&told)), "{told}");
     // It stays signed in, but nobody new comes in as a guest.
     assert!(socket_live(&v.state, &v.guest));
@@ -599,13 +599,96 @@ async fn raid_start_takes_its_own_choice() {
 
     let mut v = visit().await;
     let body = v.raid(json!({"minutes": 30, "guestDeparture": {"mode": "notice", "graceMinutes": 5}})).await;
-    assert_eq!(body["guestDeparture"], json!({"mode": "notice", "graceMinutes": 5}));
+    assert_eq!((&body["guestDeparture"]["mode"], &body["guestDeparture"]["graceMinutes"]), (&json!("notice"), &json!(5)));
     let told = v.guest.event("guest-access-closing").await;
     assert_eq!(told["registration"], "invite");
     assert!((4.5..=5.0).contains(&minutes_left(&told)), "{told}");
     // Somebody asks for "now" while the notice runs.
-    v.close("?guestDeparture=sign_out_now").await;
+    assert_eq!(v.close("?guestDeparture=sign_out_now").await["guestDeparture"], json!({"mode": "sign_out_now"}));
     v.guest.event("auth-revoked").await;
+}
+
+/// Guests are welcome again when raid mode ends, so nobody is told of a later time.
+#[tokio::test(flavor = "current_thread")]
+async fn a_notice_ends_before_raid_mode_does() {
+    for (raid, told) in [(30, 29), (60, 30), (31, 30), (2, 1)] {
+        let mut v = visit().await;
+        let body = v.raid(json!({"minutes": raid, "guestDeparture": {"mode": "notice", "graceMinutes": 30}})).await;
+        assert_eq!(body["guestDeparture"]["graceMinutes"], json!(told), "{raid}");
+        let event = v.guest.event("guest-access-closing").await;
+        assert_eq!(event["signOutAt"], body["guestDeparture"]["signOutAt"]);
+        assert!(event["signOutAt"].as_str().map(chrono::DateTime::parse_from_rfc3339).unwrap().unwrap()
+            < chrono::DateTime::parse_from_rfc3339(body["until"].as_str().unwrap()).unwrap());
+    }
+    let mut v = visit().await;
+    assert_eq!(v.raid(json!({"minutes": 1, "guestDeparture": {"mode": "notice", "graceMinutes": 5}})).await["guestDeparture"], json!({"mode": "sign_out_now"}));
+    v.signed_out_at_once("one minute of raid mode").await;
+}
+
+/// A new visit would be refused, so a guest who reloads or loses its connection
+/// while the notice runs goes on with the old one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_who_is_away_during_a_notice_can_come_back() {
+    let mut v = visit().await;
+    v.close("?guestDeparture=notice&graceMinutes=60").await;
+    let first = v.guest.event("guest-access-closing").await;
+    let gone = v.guest.socket_id.clone();
+    SocketClient::transport(&v.app, Method::POST, &v.guest.path(), "41".into()).await;
+    while wabi_server::socketio::shared_connected_users().read().await.contains_key(&gone) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = wabi_server::socketio::SioState {
+        app: v.state.clone(),
+        connected_users: Default::default(),
+        voice_channels: Default::default(),
+        group_call_sessions: Default::default(),
+        breakout_rooms: Default::default(),
+        roster_cache: Default::default(),
+    };
+    let later = now_micros() + 10 * 60_000_000;
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&state, later).await, 0, "the sweep keeps it too");
+    let (status, body) = refresh(&v.app, &v.refresh).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut back = SocketClient::connect(&v.app, body["token"].as_str().unwrap()).await;
+    assert_eq!(back.event("guest-access-closing").await["signOutAt"], first["signOutAt"]);
+    // Whoever is away when it ends is gone for good.
+    SocketClient::transport(&v.app, Method::POST, &back.path(), "41".into()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let end = now_micros() + 61 * 60_000_000;
+    wabi_server::guest_departure::enforce_guest_admission_at(&v.state, end).await;
+    assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&state, end).await, 1);
+    assert_eq!(refresh(&v.app, &v.refresh).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn of_two_notices_the_earlier_time_counts_and_the_admin_is_told_which() {
+    let mut v = visit().await;
+    v.close("?guestDeparture=notice&graceMinutes=60").await;
+    v.guest.event("guest-access-closing").await;
+    let body = v.raid(json!({"minutes": 240, "guestDeparture": {"mode": "notice", "graceMinutes": 5}})).await;
+    let told = v.guest.event("guest-access-closing").await;
+    assert!((4.5..=5.0).contains(&minutes_left(&told)), "{told}");
+    assert_eq!(body["guestDeparture"]["signOutAt"], told["signOutAt"]);
+    let body = v.close("?guestDeparture=notice&graceMinutes=30").await;
+    assert_eq!(body["guestDeparture"]["signOutAt"], told["signOutAt"], "the later choice changes nothing, and says so");
+    // Only a longer raid mode: nobody was asked about guests, so nothing is said or done to them.
+    let body = v.raid(json!({"minutes": 1440})).await;
+    assert!(body.get("guestDeparture").is_none(), "{body}");
+    assert!(socket_live(&v.state, &v.guest));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_admins_closing_at_once_give_the_earlier_time() {
+    for _ in 0..20 {
+        let v = visit().await;
+        let choice = |minutes: u32| json!({"minutes": 240, "guestDeparture": {"mode": "notice", "graceMinutes": minutes}});
+        let (_, short, _) = tokio::join!(v.close("?guestDeparture=notice&graceMinutes=60"), v.raid(choice(15)), v.close("?guestDeparture=notice&graceMinutes=30"));
+        assert_eq!(short["guestDeparture"]["graceMinutes"], json!(15));
+        let clock = format!("{:?}", v.state.guest_departure_clock.lock().await);
+        let at = chrono::DateTime::parse_from_rfc3339(short["guestDeparture"]["signOutAt"].as_str().unwrap()).unwrap();
+        assert!(clock.contains(&at.timestamp_micros().to_string()), "{clock}, {short}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

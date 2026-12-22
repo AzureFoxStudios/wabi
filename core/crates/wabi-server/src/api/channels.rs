@@ -577,7 +577,7 @@ async fn delete_channel(
                 }
                 deleted_ids.truncate(1);
             }
-            let guests_saw = crate::socketio::guests_view(&state).await;
+            let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None).await;
             // Innermost first: should one fail, no room is left without its parent.
             for channel_id in deleted_ids.iter().rev() {
                 state
@@ -619,7 +619,7 @@ async fn delete_channel(
                     )
                     .await;
             }
-            crate::socketio::announce_hidden_since(&state, guests_saw).await;
+            crate::socketio::announce_hidden_since(&state, guests_saw);
             Ok(Json(
                 serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }),
             ))

@@ -3,6 +3,7 @@
 	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser, socket } from '$lib/socket';
+	import { setGuestStaysUntil } from '$lib/authSession';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { readGuestClosing, requestRegister, type GuestClosing } from '$lib/guestClosing';
 	import Notice from './ui/Notice.svelte';
@@ -24,7 +25,10 @@
 	$effect(() => {
 		const connection = $socket;
 		if (!connection || !guest) return;
-		const told = (payload: unknown) => { closing = readGuestClosing(payload); };
+		const told = (payload: unknown) => {
+			closing = readGuestClosing(payload);
+			setGuestStaysUntil(closing?.signOutAt ?? null);
+		};
 		connection.on('guest-access-closing', told);
 		return () => connection.off('guest-access-closing', told);
 	});
