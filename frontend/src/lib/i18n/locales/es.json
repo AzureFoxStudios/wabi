@@ -2580,7 +2580,7 @@
   },
   "profile_card": {
     "trigger": "{name}, {presence}. Cambiar presencia",
-    "your_profile": "Tu perfil: {name}, @{handle}",
+    "your_profile": "Tu perfil: {name}, {handle}",
     "mute_mic": "Silenciar micrófono",
     "view_profile": "Ver perfil",
     "end_call": "Terminar llamada"

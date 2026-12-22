@@ -2580,7 +2580,7 @@
   },
   "profile_card": {
     "trigger": "{name}, {presence}. เปลี่ยนสถานะ",
-    "your_profile": "โปรไฟล์ของคุณ: {name}, @{handle}",
+    "your_profile": "โปรไฟล์ของคุณ: {name}, {handle}",
     "mute_mic": "ปิดไมโครโฟน",
     "view_profile": "ดูโปรไฟล์",
     "end_call": "วางสาย"

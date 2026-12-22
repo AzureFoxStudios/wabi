@@ -2,8 +2,9 @@
 	import { listedRoles, roleHolders, rolesHeldBy } from '$lib/serverRoles';
 	import { createEventDispatcher } from 'svelte';
 	import { showToast } from '$lib/toast';
+	import { handleLabel, knownHandle, loadHandle, userHandles } from '$lib/userHandles';
 	async function copyHandle() {
-		try { await navigator.clipboard.writeText(`@${liveUser?.handle || liveUser?.username}`); showToast($_('upop.handle_copied'), 'info', 1200); }
+		try { await navigator.clipboard.writeText(handleLabel(liveUser, $userHandles)); showToast($_('upop.handle_copied'), 'info', 1200); }
 		catch { showToast($_('upop.handle_copy_failed'), 'error', 3000); }
 	}
 	import {
@@ -149,6 +150,7 @@
 		(user && sameProfileIdentity($currentUser, user) ? $currentUser : null) ||
 		(user && $users.find((candidate) => sameProfileIdentity(candidate, user))) ||
 		(user && $serverMembers.find((candidate) => sameProfileIdentity(candidate, user))) || user || null;
+	$: if (isOpen && liveUser) void loadHandle(liveUser);
 	$: popoutStatus = liveUser?.status || user?.status || 'offline';
 	$: presence = presenceOf(popoutStatus);
 	$: presenceWord = $_(presenceLabelKey(presence));
@@ -667,7 +669,11 @@
 						<ProfileName username={popoutDisplayName} font={liveUser?.usernameFont} color={identityColor} />
 					</h3>
 					<p class="pop-meta">
-						<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>@{liveUser?.handle || liveUser?.username}</button>
+						{#if knownHandle(liveUser, $userHandles)}
+							<button type="button" class="pop-handle" title={$_('upop.copy_handle')} on:click={copyHandle}>{handleLabel(liveUser, $userHandles)}</button>
+						{:else}
+							<span>{liveUser?.username ?? ''}</span>
+						{/if}
 						{#if roleWord}<span class="w-role" title={getUserTopRoleLabel(liveUser ?? user)}>{roleWord}</span>{/if}
 					</p>
 					<p class="pop-presence">
