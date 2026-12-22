@@ -32,8 +32,12 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
     // validated below; never interpret that legacy hint as channel authority.
     let access = if let Some(channel_id) = channel_id.as_ref().filter(|_| !session_id.starts_with("dm:")) {
         match resolve_identity(&socket, &state).await {
-            Some(identity) => matches!(crate::channel_access::require_access(&state.app, identity.user_id, channel_id).await,
-                Ok(channel) if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Voice | wabidb::domain::ChannelKind::GroupDm))
+            Some(identity) => (match crate::channel_access::require_access(&state.app, identity.user_id, channel_id).await {
+                Ok(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice =>
+                    matches!(voice_timeout(&state, channel_id, identity.user_id).await, Ok(None)),
+                Ok(channel) => channel.channel_kind == wabidb::domain::ChannelKind::GroupDm,
+                Err(_) => false,
+            })
                 && matches!(state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await, Ok(false))
                 && state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await.is_ok(),
             None => false,
@@ -169,8 +173,8 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         // Corrupt restriction reads refuse relay and replay-cache publication.
         if !matches!(state.app.wdb.is_user_muted_in_lineage(&lineage, identity.user_id as u64), Ok(false))
             || state.app.wdb.is_user_deafened_in_lineage(&lineage, identity.user_id as u64).is_err() { return; }
-        // A channel timeout stops speaking, including for a member admitted before it.
-        if !matches!(voice_timed_out(&state, channel_id, identity.user_id).await, Some(false)) { return; }
+        // A timeout stops speaking at once, before the person is taken out of the room.
+        if !matches!(voice_timeout(&state, channel_id, identity.user_id).await, Ok(None)) { return; }
     }
 
     let room_id = format!("wabidb-call-{}", session_id);
@@ -245,6 +249,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
                 || !can_access_channel(&state, target.user_id, channel_id).await
                 || !matches!(state.app.wdb.is_user_deafened_in_lineage(&lineage, target.user_id as u64), Ok(false))
                 || state.app.wdb.is_user_muted_in_lineage(&lineage, target.user_id as u64).is_err()
+                || !matches!(voice_timeout(&state, channel_id, target.user_id).await, Ok(None))
                 || authorize_wabidb_session_join(&format!("user-{}", target.user_id),
                     &receiver.id.to_string(), &session_id, Some(channel_id), &voice, &groups).is_err() {
                 continue;
@@ -625,7 +630,7 @@ async fn voice_share_refusal(state: &SioState, user_id: i64, socket_id: &str, da
     if !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false)) {
         return Some("You are muted in this voice room, so you cannot share your screen here");
     }
-    if !matches!(voice_timed_out(state, channel_id, user_id).await, Some(false)) {
+    if !matches!(voice_timeout(state, channel_id, user_id).await, Ok(None)) {
         return Some("You are timed out in this voice room, so you cannot share your screen here");
     }
     let listens = crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id, socket_id)

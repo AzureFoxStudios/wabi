@@ -369,6 +369,13 @@ impl ActiveTimeout {
         format!("You are timed out in this channel{reach} until {until}.")
     }
 
+    /// For somebody who is taken out of, or asks to enter, a voice room.
+    pub fn voice_text(&self) -> String {
+        let text = self.text();
+        let until = text.rfind(" until ").map_or("", |at| &text[at..]);
+        format!("You are timed out, so you cannot be in a voice room{until}")
+    }
+
     pub fn refusal(&self) -> AppError {
         AppError::Restricted { code: "timed_out", message: self.text(), until: self.until_rfc3339() }
     }

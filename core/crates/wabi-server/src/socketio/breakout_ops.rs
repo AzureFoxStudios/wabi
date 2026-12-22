@@ -67,7 +67,7 @@ async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &
     let can_moderate = !actor.is_guest && (state.app.is_admin(actor.user_id).await
         || state.app.has_role(actor.user_id, "Moderator").await);
     let source_channels: Vec<_> = state.voice_channels.read().await.iter()
-        .filter(|(_, members)| members.iter().any(|member| member.stable_id == target && (!member.is_listening_only || member.timeout_listener)))
+        .filter(|(_, members)| members.iter().any(|member| member.stable_id == target && !member.is_listening_only))
         .map(|(id, _)| id.clone()).collect();
     let mut allowed = (self_move || can_moderate)
         && crate::auth_extractor::ensure_active_principal(&state.app, target_uid).await.is_ok()
@@ -94,14 +94,12 @@ async fn voice_relocation_allowed(socket: &SocketRef, state: &SioState, actor: &
 /// app that never joins the room itself would speak in a listen-only room.
 struct RoomEntry {
     user_id: i64,
-    /// Moved by staff: the user limit does not apply, and a held listener is
+    /// Moved by staff: the user limit does not apply, and a listener is
     /// not turned into a speaker.
     by_staff: bool,
     user_limit: Option<u32>,
     policy_listen_only: bool,
     muted_on_entry: bool,
-    /// Timed out in the destination: held as a listener while it lasts.
-    timed_out: bool,
     server_muted: bool,
     server_deafened: bool,
 }
@@ -111,15 +109,13 @@ impl RoomEntry {
     /// themselves. Returns their own state for the destination.
     fn admit(&self, p: &mut VoiceParticipant, own: crate::api::voice_self_state::SelfVoiceState) -> crate::api::voice_self_state::SelfVoiceState {
         // Somebody who chose to listen in the background keeps doing that.
-        let chose_to_listen = p.is_listening_only && !p.timeout_listener;
-        let held = self.timed_out || (self.by_staff && p.timeout_listener);
-        if held || self.policy_listen_only {
+        let chose_to_listen = p.is_listening_only;
+        if self.policy_listen_only {
             p.transmit_mode = "listening".into();
         } else if !chose_to_listen && (!self.by_staff || p.transmit_mode == "listening") {
             p.transmit_mode = "primary".into();
         }
-        p.is_listening_only = chose_to_listen || held || self.policy_listen_only;
-        p.timeout_listener = held && !self.policy_listen_only && !chose_to_listen;
+        p.is_listening_only = chose_to_listen || self.policy_listen_only;
         let own = own.entering(self.muted_on_entry);
         p.is_muted = self.server_muted || own.muted;
         p.is_deafened = self.server_deafened || own.deafened;
@@ -144,8 +140,9 @@ impl RoomEntry {
     }
 }
 
-/// The destination's rules for `target`, moved by `actor`, or why they cannot be read.
-async fn room_entry(state: &SioState, actor: &SocketIdentity, target: &str, destination: &str) -> Result<RoomEntry, &'static str> {
+/// The destination's rules for `target`, moved by `actor`, or why there is no
+/// entry: they cannot be read, or the person is timed out.
+async fn room_entry(state: &SioState, actor: &SocketIdentity, target: &str, destination: &str) -> Result<RoomEntry, String> {
     let user_id = target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok()).filter(|id| *id > 0)
         .ok_or("Channel restrictions could not be checked")?;
     let by_staff = user_id != actor.user_id;
@@ -154,19 +151,22 @@ async fn room_entry(state: &SioState, actor: &SocketIdentity, target: &str, dest
     } else { actor.is_guest };
     let policy = crate::api::voice_policy::get(&state.app.config.data_dir, destination)
         .map_err(|_| "Channel voice policy unavailable")?;
-    let timed_out = voice_timed_out(state, destination, user_id).await
-        .ok_or("Channel restrictions could not be checked")?;
+    match voice_timeout(state, destination, user_id).await {
+        Ok(None) => {}
+        Ok(Some(timeout)) if !by_staff => return Err(timeout.voice_text()),
+        Ok(Some(_)) => return Err("This person is timed out and cannot be in a voice room".into()),
+        Err(()) => return Err("Channel restrictions could not be checked".into()),
+    }
     let (Ok(server_muted), Ok(server_deafened)) = (
         state.app.wdb.is_user_muted(destination, user_id as u64).await,
         state.app.wdb.is_user_deafened(destination, user_id as u64).await,
-    ) else { return Err("Channel moderation state unavailable"); };
+    ) else { return Err("Channel moderation state unavailable".into()); };
     Ok(RoomEntry {
         user_id,
         by_staff,
         user_limit: policy.user_limit.filter(|_| !by_staff),
         policy_listen_only: crate::api::voice_policy::listens_by_policy(&state.app, &policy, user_id, is_guest).await,
         muted_on_entry: matches!(policy.entry_mode, crate::api::voice_policy::VoiceEntryMode::Muted),
-        timed_out,
         server_muted,
         server_deafened,
     })
@@ -230,7 +230,7 @@ async fn move_voice_participant(
             let before = members.len();
             let mut removed: Option<VoiceParticipant> = None;
             members.retain(|p| {
-                if p.stable_id == target_user_id && (!p.is_listening_only || p.timeout_listener) && removed.is_none() {
+                if p.stable_id == target_user_id && !p.is_listening_only && removed.is_none() {
                     removed = Some(p.clone());
                     false
                 } else {
@@ -476,7 +476,7 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
             .map(|members| {
                 members
                     .iter()
-                    .filter(|p| !p.is_listening_only || p.timeout_listener)
+                    .filter(|p| !p.is_listening_only)
                     .map(|p| p.stable_id.clone())
                     .collect()
             })
@@ -588,7 +588,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
                         // Somebody who only listened in here from the main room keeps their
                         // place there, with their own mute.
                         let main_place = parent_members.iter().find(|m| m.socket_id == p.socket_id);
-                        if p.is_listening_only && !p.timeout_listener {
+                        if p.is_listening_only {
                             if let Some(place) = main_place {
                                 crate::api::voice_policy::remove_admission(&state.app.config.data_dir, &room.id, &p.socket_id);
                                 crate::api::voice_self_state::remove(&room.id, &p.socket_id);

@@ -184,6 +184,39 @@ pub fn record_admission(data_dir: &str, channel_id: &str, mut admission: VoiceAd
         .insert(admission.socket_id.clone(), admission);
 }
 
+/// What staff did, on an admission that is still there. One step, so an
+/// admission that was just taken away does not come back.
+pub fn update_admission(data_dir: &str, channel_id: &str, user_id: i64, socket_id: &str, server_muted: bool, server_deafened: bool) {
+    let mut guard = admissions().write().expect("voice admission registry");
+    if let Some(admission) = guard
+        .get_mut(&(data_dir.to_string(), channel_id.to_string()))
+        .and_then(|channel| channel.get_mut(socket_id))
+        .filter(|admission| admission.user_id == user_id)
+    {
+        admission.server_muted = server_muted;
+        admission.server_deafened = server_deafened;
+    }
+}
+
+/// Take away every admission of an account, in all voice rooms. Returns the
+/// room and the socket of each.
+pub fn remove_account_admissions(data_dir: &str, user_id: i64) -> Vec<(String, String)> {
+    let mut removed = Vec::new();
+    admissions().write().expect("voice admission registry").retain(|(scope, channel_id), devices| {
+        if scope == data_dir {
+            devices.retain(|socket_id, device| {
+                let keep = device.user_id != user_id;
+                if !keep {
+                    removed.push((channel_id.clone(), socket_id.clone()));
+                }
+                keep
+            });
+        }
+        !devices.is_empty()
+    });
+    removed
+}
+
 pub fn remove_admission(data_dir: &str, channel_id: &str, socket_id: &str) {
     let mut guard = admissions().write().expect("voice admission registry");
     if let Some(channel) = guard.get_mut(&(data_dir.to_string(), channel_id.to_string())) {

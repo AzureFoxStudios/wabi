@@ -159,7 +159,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel restrictions could not be checked." }));
             return;
         };
-        match apply_safety_rules(&state, &io, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation).await {
+        match apply_safety_rules(&state, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation, owns_message).await {
             Ok(rule) => safety_flag = rule,
             Err((code, error)) => {
                 let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": error }));

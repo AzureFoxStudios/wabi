@@ -4137,7 +4137,7 @@ fn roster_entries(events: &[Value], channel: &str, uid: u64) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn timed_out_member_is_admitted_to_voice_only_as_a_listener() {
+async fn a_timed_out_member_is_refused_by_a_voice_room_and_hears_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -4156,32 +4156,17 @@ async fn timed_out_member_is_admitted_to_voice_only_as_a_listener() {
     speaker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "s"})).await;
     speaker.event("wabidb-call-joined").await;
 
+    // Owner's answer V1: not even to listen.
     let mut joined = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
     let mut subscribed = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
-    joined.emit("voice-channel-join", json!({"channelId": room})).await;
-    assert_eq!(joined.event("voice-channel-admitted").await["listeningOnly"], true);
-    subscribed.emit("voice-channel-subscribe", json!({"channelId": room})).await;
-    assert_eq!(subscribed.event("voice-channel-admitted").await["listeningOnly"], true);
-    for (device, mode) in [(&mut joined, "primary"), (&mut subscribed, "all-listening")] {
-        device.barrier().await;
-        device.events.clear();
-        device.emit("set-voice-transmit-mode", json!({"mode": mode})).await;
-        device.event("voice-transmit-mode-updated").await;
-        device.event("voice-channel-state").await;
-        device.barrier().await;
-    }
-    speaker.barrier().await;
-    let entries = roster_entries(&speaker.events, &room, member);
-    assert_eq!(entries.len(), 2, "{entries:?}");
-    for entry in &entries {
-        assert_eq!(entry["isListeningOnly"], true, "{entry}");
-        assert_eq!(entry["transmitMode"], "listening", "{entry}");
-    }
-
-    for device in [&mut joined, &mut subscribed] {
+    for (device, event) in [(&mut joined, "voice-channel-join"), (&mut subscribed, "voice-channel-subscribe")] {
+        device.emit(event, json!({"channelId": room})).await;
+        assert_eq!(device.event("voice-channel-error").await["code"], "timed_out");
+        device.emit("set-voice-transmit-mode", json!({"mode": "primary"})).await;
         device.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
-        device.event("wabidb-call-joined").await;
+        device.event("wabidb-call-denied").await;
         device.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "timed-out-speech"})).await;
+        device.barrier().await;
     }
     speaker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "allowed-speech"})).await;
     speaker.barrier().await;
@@ -4190,12 +4175,15 @@ async fn timed_out_member_is_admitted_to_voice_only_as_a_listener() {
         "a timed-out member's voice was relayed: {:?}",
         speaker.events
     );
-    // The timed-out member still hears the room.
-    assert_eq!(joined.event("wabidb-media").await["data"], "allowed-speech");
+    assert!(roster_entries(&speaker.events, &room, member).is_empty());
+    for device in [&mut joined, &mut subscribed] {
+        device.barrier().await;
+        assert!(!device.events.iter().any(|event| event[0] == "wabidb-media" || event[0] == "voice-channel-admitted"), "{:?}", device.events);
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_listener() {
+async fn timeout_stops_a_member_already_speaking_and_refuses_a_self_move() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -4233,25 +4221,23 @@ async fn timeout_stops_a_member_already_speaking_and_a_self_move_lands_as_a_list
         listener.events
     );
 
-    // A second device of the timed-out member self-moves in from another room.
-    let mut mover = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
-    talker.emit("voice-channel-leave", json!({"channelId": room})).await;
-    talker.barrier().await;
-    mover.emit("voice-channel-join", json!({"channelId": open})).await;
-    assert_eq!(mover.event("voice-channel-admitted").await["listeningOnly"], false);
-    listener.events.clear();
-    mover.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": room})).await;
-    mover.event("breakout-user-moved").await;
-    mover.barrier().await;
+    // Whoever is still on the list hears nothing either, before being taken out.
+    talker.events.clear();
+    listener.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 1, "data": "said-to-the-room"})).await;
     listener.barrier().await;
-    let entries = roster_entries(&listener.events, &room, member);
-    assert_eq!(entries.len(), 1, "{:?}", listener.events);
-    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
-    assert_eq!(entries[0]["transmitMode"], "listening", "{}", entries[0]);
+    talker.barrier().await;
+    assert!(!talker.events.iter().any(|event| event[0] == "wabidb-media"), "a timed-out member heard the room: {:?}", talker.events);
+
+    // They cannot move themselves into another room.
+    talker.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": open})).await;
+    let refused = talker.event("move-user-to-voice-channel-error").await;
+    assert!(refused["error"].as_str().unwrap().starts_with("You are timed out, so you cannot be in a voice room until "), "{refused}");
+    listener.barrier().await;
+    assert!(roster_entries(&listener.events, &open, member).is_empty(), "{:?}", listener.events);
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_member_who_joined_while_timed_out_speaks_again_once_the_timeout_is_lifted() {
+async fn a_member_refused_while_timed_out_joins_and_speaks_once_the_timeout_is_lifted() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -4270,21 +4256,19 @@ async fn a_member_who_joined_while_timed_out_speaks_again_once_the_timeout_is_li
     time_out_in_channel(&state, &room, member).await;
     let mut talker = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
     talker.emit("voice-channel-join", json!({"channelId": room})).await;
-    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], true);
-    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
-    talker.event("wabidb-call-joined").await;
+    talker.event("voice-channel-error").await;
 
     state.get_blacklist().await.unwrap().remove_channel_restriction(&room, member as i64, true).await.unwrap();
     talker.barrier().await;
     talker.events.clear();
-    talker.emit("set-voice-transmit-mode", json!({"mode": "primary"})).await;
-    talker.event("voice-transmit-mode-updated").await;
-    talker.event("voice-channel-state").await;
+    talker.emit("voice-channel-join", json!({"channelId": room})).await;
+    assert_eq!(talker.event("voice-channel-admitted").await["listeningOnly"], false);
+    talker.emit("join-wabidb-call", json!({"channelId": room, "sessionId": session, "requestId": "t"})).await;
+    talker.event("wabidb-call-joined").await;
     listener.barrier().await;
-    let entries = roster_entries(&listener.events, &room, member);
-    assert_eq!(entries.len(), 1, "{entries:?}");
-    assert_eq!(entries[0]["transmitMode"], "primary", "{entries:?}");
-    assert_eq!(entries[0]["isListeningOnly"], false, "{entries:?}");
+    let joined = listener.event("voice-channel-joined").await["user"].clone();
+    assert_eq!((&joined["userId"], &joined["transmitMode"], &joined["isListeningOnly"]),
+        (&json!(format!("user-{member}")), &json!("primary"), &json!(false)), "{joined}");
     talker.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": 0, "data": "after-lift"})).await;
     assert_eq!(listener.event("wabidb-media").await["data"], "after-lift");
 
@@ -4294,7 +4278,7 @@ async fn a_member_who_joined_while_timed_out_speaks_again_once_the_timeout_is_li
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn moderator_move_of_a_timed_out_listener_moves_them_and_a_move_of_nobody_is_an_error() {
+async fn moderator_move_of_a_timed_out_member_and_a_move_of_nobody_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -4308,20 +4292,18 @@ async fn moderator_move_of_a_timed_out_listener_moves_them_and_a_move_of_nobody_
         }
     }
     let app = app(&state);
-    time_out_in_channel(&state, &room, member).await;
     let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
     let mut mod_c = SocketClient::connect(&app, &jwt(&state, &claims(moderator, false))).await;
     member_c.emit("voice-channel-join", json!({"channelId": room})).await;
-    assert_eq!(member_c.event("voice-channel-admitted").await["listeningOnly"], true);
-
+    member_c.event("voice-channel-admitted").await;
+    // The timeout is saved and the person is not taken out yet: a move by staff
+    // does not carry them into another room meanwhile.
+    time_out_in_channel(&state, &room, member).await;
     mod_c.emit("move-user-to-voice-channel", json!({"targetUserId": format!("user-{member}"), "toChannelId": other})).await;
-    assert_eq!(member_c.event("voice-self-moved").await["toChannelId"], other);
-    mod_c.event("breakout-user-moved").await;
+    let error = mod_c.event("move-user-to-voice-channel-error").await;
+    assert_eq!(error["error"], "This person is timed out and cannot be in a voice room", "{error}");
     mod_c.barrier().await;
-    let entries = roster_entries(&mod_c.events, &other, member);
-    assert_eq!(entries.len(), 1, "{:?}", mod_c.events);
-    // The relocation does not turn the held listener into a speaker.
-    assert_eq!(entries[0]["isListeningOnly"], true, "{}", entries[0]);
+    assert!(roster_entries(&mod_c.events, &other, member).is_empty(), "{:?}", mod_c.events);
 
     // A move of an account with no voice presence is refused, not reported.
     mod_c.events.clear();
@@ -6893,8 +6875,8 @@ async fn listen_only_room_speakers_follow_the_room_setting() {
     assert_eq!(listed(&mut admin_c, &stage, admin).await["isListeningOnly"], false);
     admin_c.emit("voice-channel-leave", json!({"channelId": stage})).await;
     time_out_in_channel(&state, &stage, admin).await;
-    let admitted = enter_voice(&mut admin_c, &stage).await;
-    assert_eq!((admitted["listeningOnly"].clone(), admitted["listenOnlyReason"].clone()), (json!(true), json!("timeout")), "{admitted}");
+    admin_c.emit("voice-channel-join", json!({"channelId": stage})).await;
+    assert_eq!(admin_c.event("voice-channel-error").await["code"], "timed_out");
 }
 
 #[tokio::test(flavor = "current_thread")]

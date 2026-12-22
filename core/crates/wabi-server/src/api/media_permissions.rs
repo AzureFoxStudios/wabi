@@ -99,11 +99,10 @@ pub(crate) async fn refresh_room_permissions(
 
     let server_muted = state.wdb.is_user_muted(channel_id, user_id as u64).await;
     let server_deafened = state.wdb.is_user_deafened(channel_id, user_id as u64).await;
-    // A channel timeout stops speaking in voice for as long as it lasts.
-    let timed_out = match state.get_blacklist().await {
-        Some(blacklist) => Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some()),
-        None => None,
-    };
+    // Somebody who is timed out is not in the call at all; should a device
+    // still be there, it neither speaks nor hears.
+    let timed_out = crate::channel_access::active_timeout(state, channel_id, user_id).await
+        .ok().map(|timeout| timeout.is_some());
 
     // A corrupt read must not reuse a formerly permissive cached grant.
     // Queue a deny-all update for the current account identity, then report
@@ -155,7 +154,7 @@ pub(crate) async fn refresh_room_permissions(
             "identity": identity,
             "grants": {
                 "canPublish": device_publish,
-                "canSubscribe": !unavailable && !server_deafened,
+                "canSubscribe": !unavailable && !server_deafened && !timed_out,
                 "canPublishData": !unavailable,
                 "canPublishSources": if device_publish { sources.clone() } else { serde_json::json!([]) },
             }

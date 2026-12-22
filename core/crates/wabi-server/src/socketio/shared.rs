@@ -186,6 +186,125 @@ async fn evict_voice_roster_slots(
     removed
 }
 
+/// Take a timed-out person out of every community voice room and breakout room,
+/// on every device: the live list, the built-in relay, LiveKit, browser-to-
+/// browser shares and the stored call list. DM and group calls are not touched.
+/// Call it after the timeout was saved. Nobody is put back when it ends.
+///
+/// The caller must hold no publication gate, no roster lock and not the
+/// retention lock (saving a board takes a gate and then that lock).
+pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
+    // Joining, the relay and the LiveKit token ask about the timeout while they
+    // hold their channel's gate. Once every gate was free, whoever got past
+    // that question before the timeout is on the list below, and nobody else
+    // gets on it.
+    for gate in &state.channel_publication_gates {
+        drop(gate.lock().await);
+    }
+    let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
+    // Lifted while waiting: leave them alone. Unreadable: they are refused
+    // everywhere, so they go.
+    let timeout = match crate::channel_access::community_timeout(state, user_id).await {
+        Ok(None) => return,
+        Ok(Some(timeout)) => Some(timeout),
+        Err(error) => { warn!("[sio] timeout of user {user_id} could not be read: {error}"); None }
+    };
+    let stable = format!("user-{user_id}");
+    let data_dir = &state.config.data_dir;
+    let io = state.socket_io();
+    let devices: Vec<SocketRef> = io.iter().flat_map(|io| io.sockets())
+        .filter(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id))
+        .collect();
+
+    // All rooms in one step: a move by staff changes two rooms under this lock.
+    let mut left: Vec<(String, Vec<VoiceParticipant>)> = Vec::new();
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    if let Some(roster) = roster {
+        for (channel_id, members) in roster.write().await.iter_mut() {
+            let gone: Vec<VoiceParticipant> = members.iter().filter(|p| p.stable_id == stable).cloned().collect();
+            if gone.is_empty() { continue; }
+            members.retain(|p| p.stable_id != stable);
+            left.push((channel_id.clone(), gone));
+        }
+    }
+    // A staff mute can have taken a device off the list and left its admission.
+    let mut places: HashSet<(String, String)> = crate::api::voice_policy::remove_account_admissions(data_dir, user_id).into_iter().collect();
+    places.extend(left.iter().flat_map(|(channel, gone)| gone.iter().map(|p| (channel.clone(), p.socket_id.clone()))));
+
+    for device in &devices {
+        let socket_id = device.id.to_string();
+        // Relay rooms the lists did not name, if they belong to a voice room.
+        for room in device.rooms() {
+            let Some(channel) = room.strip_prefix("wabidb-call-channel:") else { continue };
+            if places.contains(&(channel.to_string(), socket_id.clone())) { continue; }
+            if matches!(state.wdb.get_channel(channel).await, Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice) {
+                places.insert((channel.to_string(), socket_id.clone()));
+            }
+        }
+        for (channel, _) in places.iter().filter(|(_, socket)| *socket == socket_id) {
+            advance_voice_intent(device, channel, false);
+            advance_voice_intent(device, channel, true);
+            device.leave(format!("wabidb-call-channel:{channel}"));
+            // Without `userId`: an app from before this would say that a
+            // moderator removed them.
+            let _ = device.emit("voice-self-kicked", &json!({
+                "channelId": channel,
+                "reason": "timeout",
+                "until": timeout.as_ref().and_then(|timeout| timeout.until_rfc3339()),
+            }));
+        }
+    }
+    for (channel, socket_id) in &places {
+        crate::api::voice_self_state::remove(channel, socket_id);
+        wabidb_header_cache_forget_session_socket(&format!("channel:{channel}"), socket_id);
+    }
+
+    crate::api::livekit_removal::timed_out(state, user_id, cutoff_at_ms).await;
+    if let Err(error) = crate::api::calls::leave_voice_calls(state, user_id).await {
+        warn!("[sio] user {user_id} is timed out, but the stored call list could not be updated: {error}");
+    }
+    let Some(io) = io else { return };
+    for (channel, gone) in &left {
+        announce_voice_roster_evictions(&io, state, channel, gone).await;
+        stop_shares_of(&io, state, channel, &stable).await;
+    }
+}
+
+/// `remove_timed_out_from_voice` on its own, for a caller that holds locks it
+/// must not hold: a safety rule places a timeout under the retention lock. The
+/// relay refuses the person from the moment the timeout is saved.
+pub fn spawn_timed_out_removal(state: &Arc<AppState>, user_id: i64) {
+    let app = state.clone();
+    state.instance_operations.spawn(async move { remove_timed_out_from_voice(&app, user_id).await });
+}
+
+/// `evict_channel_user` on its own, for the same reason.
+pub fn spawn_channel_eviction(state: &Arc<AppState>, channel_id: &str, user_id: i64) {
+    let Some(io) = state.socket_io() else { return };
+    let (app, channel_id) = (state.clone(), channel_id.to_string());
+    state.instance_operations.spawn(async move { evict_channel_user(&io, &app, &channel_id, user_id).await });
+}
+
+/// Tell the others in this voice room that `target` no longer shares a screen.
+/// The server is not in the path of a browser-to-browser share; their apps
+/// close it. Only people who can open the room are told.
+async fn stop_shares_of(io: &SocketIo, state: &AppState, channel_id: &str, target: &str) {
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    let Some(roster) = roster else { return };
+    let others: Vec<(String, i64)> = roster.read().await.get(channel_id).into_iter().flatten()
+        .filter(|p| p.stable_id != target)
+        .filter_map(|p| Some((p.socket_id.clone(), p.stable_id.strip_prefix("user-")?.parse().ok()?))).collect();
+    let mut told = Vec::new();
+    for (socket_id, user_id) in others {
+        if crate::channel_access::require_access(state, user_id, channel_id).await.is_ok() { told.push(socket_id); }
+    }
+    let _ = emit_to_rooms_nonempty(io, told, "screen-share-stopped", &json!({
+        "senderId": target, "userId": target, "channelId": channel_id,
+    })).await;
+}
+
 /// Tell the room's viewers each evicted roster slot is gone, as disconnect does,
 /// and withdraw a channel recording the slot announced in the room so its REC
 /// badge does not outlive the eviction.
@@ -576,10 +695,6 @@ pub struct VoiceParticipant {
     /// / TeamSpeak-style) without transmitting. A socket can be `primary` in one
     /// channel and `listening` in several others.
     pub is_listening_only: bool,
-    /// A joined (primary) presence held as a listener only by a channel
-    /// timeout. It is still the member's primary presence for leave and
-    /// moderator moves, and speaks again once the timeout has ended.
-    pub timeout_listener: bool,
     pub profile_picture: Option<String>,
 }
 
@@ -2603,7 +2718,6 @@ mod tests {
                 is_deafened: false,
                 transmit_mode: "primary".to_string(),
                 is_listening_only: false,
-                timeout_listener: false,
                 profile_picture: None,
             }],
         );

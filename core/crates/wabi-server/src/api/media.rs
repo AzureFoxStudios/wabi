@@ -534,6 +534,15 @@ async fn get_endpoint(
     }))
 }
 
+/// A timed-out person gets no way into a call of a voice room, not even to listen.
+async fn refuse_timed_out(state: &AppState, channel_id: &str, user_id: i64) -> Result<(), MediaApiError> {
+    match crate::channel_access::active_timeout(state, channel_id, user_id).await {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(MediaApiError::Forbidden),
+        Err(_) => Err(MediaApiError::Internal),
+    }
+}
+
 async fn create_livekit_token(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -561,6 +570,8 @@ async fn create_livekit_token(
     if channel.channel_kind != ChannelKind::Voice {
         return Err(MediaApiError::Forbidden);
     }
+    // Under the gate, as in voice-channel-join.
+    refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
 
     // Bind HTTP media credentials to the exact live Socket.IO device that won
     // voice admission. An account's speaker tab cannot lend its permission to
@@ -619,15 +630,7 @@ async fn create_livekit_token(
         .is_user_deafened(&req.channel_id, auth.user_id as u64)
         .await
         .map_err(|_| MediaApiError::Internal)?;
-    // A channel timeout stops speaking, including for a device admitted before it.
-    let timed_out = state
-        .get_blacklist()
-        .await
-        .ok_or(MediaApiError::Internal)?
-        .is_channel_timed_out(&req.channel_id, auth.user_id)
-        .await
-        .is_some();
-    let can_publish = !server_muted && !timed_out && !voice_admission.listening_only;
+    let can_publish = !server_muted && !voice_admission.listening_only;
     let can_publish_microphone = can_publish;
     let can_subscribe = !server_deafened;
     let publish_sources = if !can_publish {
@@ -714,14 +717,8 @@ async fn create_livekit_token(
                 if current_admission != voice_admission {
                     return Err(MediaApiError::Forbidden);
                 }
-                let timed_out = state
-                    .get_blacklist()
-                    .await
-                    .ok_or(MediaApiError::Internal)?
-                    .is_channel_timed_out(&req.channel_id, auth.user_id)
-                    .await
-                    .is_some();
-                if (can_publish && (muted || timed_out)) || (can_subscribe && deafened) {
+                refuse_timed_out(&state, &req.channel_id, auth.user_id).await?;
+                if (can_publish && muted) || (can_subscribe && deafened) {
                     return Err(MediaApiError::Forbidden);
                 }
                 let object = result.as_object_mut().ok_or(MediaApiError::Internal)?;

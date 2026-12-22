@@ -13,11 +13,19 @@ pub async fn channel_is_live(app: &AppState, channel_id: &str) -> bool {
 /// Apply the server safety rules to plaintext a member is about to publish,
 /// as a new message or as an edit. Timeout and Ban take effect here. `Err`
 /// carries the refusal code and text; `Ok(Some(rule))` is a Flag match the
-/// caller records once the write has landed.
+/// caller records once the write has landed. An admin is treated as the owner
+/// chose (`safety_treatment`); `own_message` is false for an edit of somebody
+/// else's.
+///
+/// Runs under the retention lock, so what a Timeout or Ban does to open rooms
+/// happens in a task of its own.
 async fn apply_safety_rules(
-    state: &SioState, io: &SocketIo, blacklist: &crate::blacklist::BlacklistManager,
-    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool,
+    state: &SioState, blacklist: &crate::blacklist::BlacklistManager,
+    channel_id: &str, user_id_num: i64, text: &str, is_private_conversation: bool, own_message: bool,
 ) -> Result<Option<crate::api::server_center::SafetyRule>, (&'static str, String)> {
+    use crate::api::server_center::SafetyTreatment;
+    let treatment = crate::api::server_center::safety_treatment(&state.app, user_id_num, own_message).await;
+    if treatment == SafetyTreatment::Skip { return Ok(None); }
     let safety_rule = match crate::api::server_center::evaluate_safety_rules(
         &state.app.config.data_dir, text, is_private_conversation,
     ) {
@@ -35,15 +43,17 @@ async fn apply_safety_rules(
             Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
         }
         crate::api::server_center::SafetyAction::Warn => Err(("safety_warning", reason)),
+        crate::api::server_center::SafetyAction::Timeout | crate::api::server_center::SafetyAction::Ban
+            if treatment == SafetyTreatment::BlockOnly =>
+        {
+            Err(("safety_rule", format!("Message blocked by server safety rule: {}", rule.name)))
+        }
         crate::api::server_center::SafetyAction::Timeout => {
-            let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-            let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
+            let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
+            let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
             match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
                 Ok(()) => {
-                    // A timeout also stops a member already speaking in the room's SFU call.
-                    if crate::api::media_permissions::refresh_participant_permissions(&state.app, channel_id, user_id_num).await.is_err() {
-                        warn!("[safety] timeout rule '{}' saved, but media permission refresh failed for user {}", rule.name, user_id_num);
-                    }
+                    if !is_private_conversation { spawn_timed_out_removal(&state.app, user_id_num); }
                     Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}")))
                 }
                 Err(error) => {
@@ -56,7 +66,7 @@ async fn apply_safety_rules(
             match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
                 Ok(()) => {
                     crate::api::livekit_removal::channel_banned(&state.app, user_id_num, channel_id);
-                    evict_channel_user(io, &state.app, channel_id, user_id_num).await;
+                    spawn_channel_eviction(&state.app, channel_id, user_id_num);
                     Err(("safety_ban", format!("Banned from this channel: {reason}")))
                 }
                 Err(error) => {
@@ -233,7 +243,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let mut safety_flag = None;
     if !e2ee && !state.app.is_owner(user_id_num).await {
         let is_private_conversation = matches!(channel_kind.as_deref(), Some("dm" | "group"));
-        match apply_safety_rules(&state, &io, &blacklist, &channel_id, user_id_num, &text, is_private_conversation).await {
+        match apply_safety_rules(&state, &blacklist, &channel_id, user_id_num, &text, is_private_conversation, true).await {
             Ok(rule) => safety_flag = rule,
             Err((code, error)) => { fail(code, "rejected", &error); return; }
         }
@@ -244,7 +254,6 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         let connected = state.connected_users.read().await;
         connected.get(&socket.id.to_string()).map(|u| u.color.clone()).unwrap_or_else(|| "#98D8C8".to_string())
     };
-    // Do not acquire before the safety-ban path, which evicts under this gate.
     // Recheck current access after waiting and retain it through publication.
     let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
     if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }

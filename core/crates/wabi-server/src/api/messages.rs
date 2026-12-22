@@ -204,7 +204,9 @@ async fn send_message(
                 .map_err(|error| AppError::Internal(format!("Server rules could not be checked; message refused: {error}")))?;
             if needs_ack { return Err(AppError::Forbidden("Read and acknowledge this server's current rules before posting".into())); }
         }
-        if !e2ee && !state.is_owner(auth.user_id).await {
+        use crate::api::server_center::SafetyTreatment;
+        let treatment = crate::api::server_center::safety_treatment(&state, auth.user_id, true).await;
+        if !e2ee && treatment != SafetyTreatment::Skip {
             if let Some(rule) = crate::api::server_center::evaluate_safety_rules(
                 &state.config.data_dir, &req.content, is_private_conversation,
             ).map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
@@ -215,30 +217,32 @@ async fn send_message(
                     }
                     crate::api::server_center::SafetyAction::Delete => return Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name))),
                     crate::api::server_center::SafetyAction::Warn => return Err(AppError::Forbidden(reason)),
+                    crate::api::server_center::SafetyAction::Timeout | crate::api::server_center::SafetyAction::Ban
+                        if treatment == SafetyTreatment::BlockOnly =>
+                    {
+                        return Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name)));
+                    }
                     crate::api::server_center::SafetyAction::Timeout => {
-                        let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-                        let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
+                        let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
+                        let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
                         blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
                             .map_err(|error| AppError::Internal(format!("safety timeout could not be saved: {error}")))?;
-                        // A timeout also stops a member already speaking in the room's SFU call.
-                        if crate::api::media_permissions::refresh_participant_permissions(&state, &req.channel_id, auth.user_id).await.is_err() {
-                            tracing::warn!(channel_id = %req.channel_id, user_id = auth.user_id, "safety timeout saved, but media permission refresh failed");
-                        }
+                        // On their own: this runs under the retention lock.
+                        if !is_private_conversation { crate::socketio::spawn_timed_out_removal(&state, auth.user_id); }
                         return Err(AppError::Forbidden(format!("Timed out for {minutes} minute(s): {reason}")));
                     }
                     crate::api::server_center::SafetyAction::Ban => {
                         blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, None).await
                             .map_err(|error| AppError::Internal(format!("safety ban could not be saved: {error}")))?;
                         crate::api::livekit_removal::channel_banned(&state, auth.user_id, &req.channel_id);
-                        if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &req.channel_id, auth.user_id).await; }
+                        crate::socketio::spawn_channel_eviction(&state, &req.channel_id, auth.user_id);
                         return Err(AppError::Forbidden(format!("Banned from this channel: {reason}")));
                     }
                 }
             }
         }
 
-        // Safety bans above take this same gate during eviction. Acquire only
-        // after that path, then recheck admission through write and publication.
+        // Recheck admission after waiting, and keep it through write and publication.
         let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;

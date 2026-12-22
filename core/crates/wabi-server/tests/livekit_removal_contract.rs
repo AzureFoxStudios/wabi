@@ -1013,6 +1013,54 @@ async fn a_word_filter_ban_in_a_voice_room_queues_the_removal_too() {
     assert_eq!(named_rooms(&jobs[1]), rooms_of(&f, &[&f.channels[1]]).await);
 }
 
+/// A timeout given anywhere in the community empties every voice room.
+#[tokio::test]
+async fn a_timeout_from_a_text_channel_asks_for_every_voice_room() {
+    let f = Fixture::new().await;
+    let text = f.state.wdb.create_channel("text", ChannelKind::Text, f.owner, false).await.unwrap();
+    for user in [f.member, f.owner] {
+        f.state.wdb.add_channel_member(&text, user, MemberRole::Member).await.unwrap();
+    }
+    let device = f.joined(f.member, &new_sign_in(), &f.channels[1], 5).await;
+    f.joined(f.owner, &new_sign_in(), &f.channels[1], 5).await; // somebody else
+    let action = report_action(&f, &text, f.member).await;
+    act(&f, &action, "channel_timeout").await;
+    let job = f.only_removal().await;
+    assert_eq!(job["mode"], "kick", "a ban would need somebody to release it");
+    assert_eq!(named_rooms(&job), f.room_ids().await);
+    assert_eq!(job["accountPrefix"], format!("user:{}:", f.member));
+    assert_eq!(job["identities"], json!([device]));
+
+    // The node forgets a kick after an hour, so it is asked again while it lasts.
+    let before = chrono::Utc::now().timestamp_millis();
+    wabi_server::api::livekit_removal::repeat_for_timed_out(&f.state).await;
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), 2, "{jobs:#?}");
+    assert!(jobs.iter().any(|job| job["cutoffAtMs"].as_i64().unwrap() >= before));
+    act(&f, &action, "lift_channel_timeout").await;
+    wabi_server::api::livekit_removal::repeat_for_timed_out(&f.state).await;
+    assert_eq!(f.removals().await.len(), 2, "asked for somebody who is no longer timed out");
+}
+
+#[tokio::test]
+#[cfg(feature = "experimental-livekit-broker")]
+async fn after_a_timeout_only_a_new_admission_lets_the_person_back_into_the_call() {
+    let (f, livekit, node) = call_on_the_real_node().await;
+    let access = token(&f.state, f.member, &new_sign_in());
+    let mut member = SocketClient::connect(&f.app, &access).await;
+    let (room, device) = join_call(&f, &mut member, &access, &livekit).await;
+    let action = report_action(&f, &f.channels[0], f.member).await;
+    act(&f, &action, "channel_timeout").await;
+    livekit.gone(&room, &device, Duration::from_secs(10)).await;
+    let body = json!({"channelId": f.channels[0], "socketId": member.socket_id});
+    let (status, _) = request(&f.app, "POST", "/media/livekit/token", Some(&access), body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    act(&f, &action, "lift_channel_timeout").await;
+    join_call(&f, &mut member, &access, &livekit).await;
+    tokio::time::sleep(NEXT_LOOK).await;
+    assert!(livekit.has(&room, &device), "thrown out after the timeout ended: {}", node.log());
+}
+
 #[tokio::test]
 async fn a_word_filter_ban_in_a_group_chat_queues_nothing() {
     let f = Fixture::new().await;

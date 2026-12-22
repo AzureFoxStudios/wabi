@@ -786,7 +786,9 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
 /// it unless the owner switched them on for private chats.
 async fn require_unfiltered(state: &AppState, member: i64, content: &str, private: bool) -> Result<()> {
     use super::server_center::SafetyAction;
-    if state.is_owner(member).await {
+    if state.is_owner(member).await
+        || super::server_center::safety_treatment(state, member, true).await == super::server_center::SafetyTreatment::Skip
+    {
         return Ok(());
     }
     let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, private)
