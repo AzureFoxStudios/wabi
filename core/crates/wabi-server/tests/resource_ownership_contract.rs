@@ -1035,6 +1035,11 @@ async fn channel_deletion_waits_for_admitted_content_operations() {
     let (author, _, staff) = users(&state).await;
     let ch = channel(&state, &[author], ChannelKind::Forum).await;
     role(&state, staff, "Admin").await;
+    // This is about waiting, not about who: the owner lets admins delete.
+    let policies = dir.path().join("admin_policies.json");
+    let mut stored: Value = std::fs::read(&policies).map(|bytes| serde_json::from_slice(&bytes).unwrap()).unwrap_or(json!({}));
+    stored["channel_deletion"] = json!({"adminsMayDelete": true});
+    std::fs::write(&policies, stored.to_string()).unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
     let admitted = state.membership_gate.read().await;
     let token = jwt(&state, staff);

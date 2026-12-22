@@ -58,7 +58,7 @@ An AI reviewer tried to break the first version. Repaired:
 
 - **Closing breakout rooms could close another channel for everyone.** An admin who may not delete could place a voice channel under a breakout room and then close the breakouts. That close is now refused.
 - **A member could delete other people's Lore files** in an Announcement channel, with a message of their own. The task record left Lore removals to the Lore role; the owner's rule says members remove their own things only, so staff alone remove there now.
-- **Some names read like the owner's:** `RON1N` and `RONlN` for `Ronin`, a second dot on an i, small capitals, and characters that draw nothing. The first two are refused only near the owner's and the service bot's names, because `lena` and `iena` are two people. The others count for every name.
+- **Some names read like the owner's:** `RON1N` and `RONlN` for `Ronin`, a second dot on an i, small capitals, and characters that draw nothing. The first two are refused only near the owner's and the service bot's names, and only that way round, because `lena` and `iena` are two people. The others count for every name.
 - **A board said "you may draw" to a member** in an Announcement channel. It now says read-only.
 - A member could label an uploaded file with the channel, and a timed-out presenter could still point. Both are refused.
 

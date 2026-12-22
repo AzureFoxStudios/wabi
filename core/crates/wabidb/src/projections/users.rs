@@ -246,12 +246,12 @@ fn undoubled_dots(key: &str) -> String {
     out
 }
 
-/// The key of a name nobody may come near: also without the difference
-/// between i, l, I and 1, which are drawn alike in capitals (`RON1N`, `RONlN`).
-/// Too strict for every name (`lena` and `iena` are two people).
-fn guarded_key(name: &str) -> String {
-    let [_, lower] = name_keys(name);
-    lower.replace(['i', '1', '|', '\u{0131}'], "l")
+/// How a name nobody may come near is drawn in capitals, where i becomes I and
+/// passes for l or 1. A new name that is typed like it (`RON1N`, `RONlN` for
+/// `ronin`) is refused. One way only: `iena` beside `lena` is another name.
+fn capitals_key(guarded: &str) -> String {
+    let [typed, _] = name_keys(&guarded.to_uppercase());
+    typed
 }
 
 /// Whether new name `a` clashes with existing name `b`. Exact copies always
@@ -296,7 +296,7 @@ impl NameRule {
         let protected = self.owner == Some(holder)
             || holder_username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
         names_clash(new, existing, self.refuse_lookalikes || protected)
-            .or_else(|| (protected && guarded_key(new) == guarded_key(existing)).then_some(Clash::LookAlike))
+            .or_else(|| (protected && name_keys(new)[0] == capitals_key(existing)).then_some(Clash::LookAlike))
     }
 }
 
@@ -322,7 +322,7 @@ pub fn group_name_clashes<'a>(
         .iter()
         .filter(|(id, username, _)| owner == Some(*id) || username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME))
         .flat_map(|(_, username, handle)| std::iter::once(*username).chain(*handle))
-        .map(guarded_key)
+        .map(capitals_key)
         .collect();
     let mut parent = BTreeMap::new();
     let mut first_with: HashMap<String, u64> = HashMap::new();
@@ -331,7 +331,9 @@ pub fn group_name_clashes<'a>(
         for name in std::iter::once(username).chain(handle) {
             // Two names clash exactly when they share one of these keys.
             let [typed, lower] = name_keys(name);
-            let near = Some(guarded_key(name)).filter(|key| guarded.contains(key)).map(|key| format!("g{key}"));
+            let own = owner == Some(id) || username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
+            let near = if own { Some(capitals_key(name)) } else { Some(typed.clone()).filter(|key| guarded.contains(key)) }
+                .map(|key| format!("g{key}"));
             for key in [format!("x{}", exact_key(name)), format!("k{typed}"), format!("k{lower}")].into_iter().chain(near) {
                 let other = *first_with.entry(key).or_insert(id);
                 let (a, b) = (root(&mut parent, id), root(&mut parent, other));
@@ -935,6 +937,8 @@ mod tests {
             refused(preflight_command(&[write("user_updated", &rename)], &state));
         }
         preflight_command(&[write("user_registered", &user("a1ice", None))], &state).unwrap();
+        // Two people: i and l differ except in capitals.
+        assert_eq!(NameRule { refuse_lookalikes: true, owner: Some(1) }.clash("iena", 1, "lena", "lena"), None);
         let mut own = user("R0nin", None);
         own.user_id = 1;
         preflight_command(&[write("user_updated", &own)], &state).unwrap();

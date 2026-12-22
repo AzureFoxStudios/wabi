@@ -412,8 +412,8 @@ gives no power inside a DM or group.
 - A new name that is drawn like an existing username or handle is refused unless
   `account_names` says `refuseLookAlikes: false`. Then only exact copies are
   refused, except against the server owner's name and the service bot's, which
-  stay closed to look-alikes; near those two, i, l, I and 1 count as one letter
-  in either mode (`NameRule::clash`). That refusal reads like the one for a copy, and no
+  stay closed to look-alikes; against those two a new name is also compared
+  with how they are drawn in capitals, where i passes for l or 1, in either mode (`NameRule::clash`). That refusal reads like the one for a copy, and no
   refusal says whose name it was. Known limit: somebody who tries names one by
   one still learns which are free, as on any server where names are unique, and
   members can see each other's names anyway.
