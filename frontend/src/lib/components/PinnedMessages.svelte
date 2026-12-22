@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Message, User } from '$lib/socket';
 	import { users, currentChannel, togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
+	import { canPinIn } from '$lib/messagePinAccess';
 	import { _ } from '$lib/i18n';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 
@@ -41,9 +42,11 @@
 						<span class="pinned-text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{message.text.substring(0, 100)}{message.text.length > 100 ? '...' : ''}{/if}</span>
 						<span class="pinned-time">{formatTime(message.timestamp)}</span>
 					</div>
+					{#if $canPinIn($currentChannel, message)}
 					<button class="unpin-btn" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')}>
 						<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 3l14 9-4 1-3 7-3-7-4-1z"></path><line x1="4" y1="4" x2="20" y2="20"></line></svg>
 					</button>
+					{/if}
 				</div>
 			{/each}
 		</div>

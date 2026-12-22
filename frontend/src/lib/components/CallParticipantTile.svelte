@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import type { RenderTile } from '$lib/callRenderModel';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
@@ -24,18 +25,6 @@
 	export let presenterOverlayElements: PresenterOverlayElement[] = [];
 	export let onPresenterOverlayChange: (elements: PresenterOverlayElement[]) => void = () => {};
 	export let onPresenterOverlayActivate: () => void = () => {};
-
-	function bindMediaStream(node: HTMLMediaElement, stream: MediaStream | null) {
-		node.srcObject = stream ?? null;
-		return {
-			update(nextStream: MediaStream | null) {
-				node.srcObject = nextStream ?? null;
-			},
-			destroy() {
-				node.srcObject = null;
-			}
-		};
-	}
 
 	function hashString(value: string): number {
 		let hash = 0;

@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { registerCallSocketOwner } from './callSocketLifecycle';
+import { directCallName } from './callSessionTypes';
 import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
@@ -2393,7 +2394,7 @@ export async function answerCall(
 				id: directCallSessionKey(callerId),
 				channelId: null,
 				kind: 'direct',
-				name: callerId,
+				name: directCallName(ringing, callerId) ?? 'Direct call',
 				direction: 'transmit'
 			});
 			connectionState.set('signaling');

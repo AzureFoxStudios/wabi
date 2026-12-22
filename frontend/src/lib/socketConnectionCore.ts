@@ -9,8 +9,9 @@ import { browser } from '$app/environment';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { getAuthToken, getGuestSessionId, authSessionGeneration, onAuthSessionCleared } from './authSession';
-import { tryRefresh } from './api/authRefresh';
+import { getAuthToken, getGuestSessionId, authSessionGeneration, isTemporaryGuestSession, onAuthSessionCleared } from './authSession';
+import { authRejectionOutcome } from './authRejection';
+import { getRefreshToken, tryRefresh } from './api/authRefresh';
 import { VALID_TRANSITIONS, type ConnectionState, socket, connected, connectionState } from './socketConnectionState';
 import { callSessionManager, backfillCallSessionChannelNames } from './callSessionManager';
 import { callSocketDisconnected, callSocketInitialized } from './callSocketLifecycle';
@@ -640,15 +641,31 @@ export class SocketManager {
 		// The socket token is dead even if the TCP layer is fine: try one silent refresh (which rotates the
 		// access token), then reconnect with the fresh credential. If refresh
 		// fails there is no valid session left — surface session-expired so
-		// the app routes to login instead of retry-looping.
+		// the app routes to login instead of retry-looping. A guest cannot refresh:
+		// the visit is over (authRejection.ts).
 		const handleAuthRejection = async (event: string, payload?: { reason?: string } | null) => {
 			console.warn(`[SocketManager] ${event}:`, payload?.reason || 'unknown reason');
 			try { sock.disconnect(); } catch { /* already down */ }
+			const server = getServerUrl();
+			const generation = authSessionGeneration(server);
 			const refreshed = await tryRefresh();
-			if (refreshed) {
+			// Signed out, or in as someone else, while that was running: not this session's business.
+			if (this.socketInstance !== sock || getServerUrl() !== server || authSessionGeneration(server) !== generation) return;
+			const outcome = authRejectionOutcome({
+				refreshed,
+				hasAccessToken: Boolean(getAuthToken()),
+				hasRefreshToken: Boolean(getRefreshToken()),
+				temporaryGuest: isTemporaryGuestSession()
+			});
+			if (outcome === 'reconnect') {
 				this.authToken = getAuthToken() || this.authToken;
+				// Our own disconnect() above moved a live connection to 'disconnected', and nothing
+				// reconnects from there: the member would sit in a dead app with a good token.
+				if (this.state === 'disconnected') this.transition('connecting');
 				if (this.canTransition('reconnecting')) this.scheduleReconnect();
-			} else if (!getAuthToken()) {
+			} else if (outcome === 'guest_ended') {
+				authStore.setAuthError('Your guest visit has ended.', 'guest_ended');
+			} else if (outcome === 'session_expired') {
 				authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 			}
 		};

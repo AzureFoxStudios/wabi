@@ -18,7 +18,7 @@
 	export let visible = false;
 	export let onEdit: () => void;
 	export let onDelete: () => void;
-	export let onPin: () => void;
+	export let onPin: (() => void) | undefined = undefined;
 	export let onReply: () => void;
 	export let onDownload: (() => void) | undefined = undefined;
 	export let onAddToAlbum: (() => void) | undefined = undefined;

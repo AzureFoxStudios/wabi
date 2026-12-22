@@ -7,7 +7,7 @@ import { writable } from 'svelte/store';
 
 export interface AuthError {
 	message: string;
-	type: 'session_expired' | 'invalid_token' | 'auth_failed' | 'connection_lost';
+	type: 'session_expired' | 'guest_ended' | 'invalid_token' | 'auth_failed' | 'connection_lost';
 	timestamp: number;
 }
 

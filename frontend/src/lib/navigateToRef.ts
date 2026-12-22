@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
-import { switchChannel, channels } from './channelStore';
+import { channels } from './channelStore';
+import { openChannel } from './channelNavigation';
 import { objectRefStore } from './objectRefRegistry';
 import { openPreferredMapSurface } from './mapWorkspace';
 import { setPendingNav, type NavRef } from './pendingNav';
@@ -35,13 +36,13 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 	switch (ref.kind) {
 		case 'lore_file':
 			if (!get(channels).some(channel => channel.id === ref.channelId && channel.type === 'lore')) throw new Error('Lore project unavailable');
-			setPendingNav(ref); switchChannel(ref.channelId); break;
+			setPendingNav(ref); openChannel(ref.channelId); break;
 		case 'user':
 			console.info(`[navigateToRef] User profile not yet implemented for userId: ${ref.userId}`);
 			break;
 		case 'channel': {
 			const id = resolveChannelId(ref.channelId);
-			if (id) switchChannel(id);
+			if (id) openChannel(id);
 			break;
 		}
 		case 'place':
@@ -53,19 +54,19 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 		case 'forum_post': {
 			const channelId = ref.channelId || resolveObjectRefChannelId('forum_post', ref.postId);
 			setPendingNav({ ...ref, channelId });
-			if (channelId) switchChannel(channelId);
+			if (channelId) openChannel(channelId);
 			break;
 		}
 		case 'wiki_page': {
 			const channelId = ref.channelId || resolveObjectRefChannelId('wiki_page', ref.pageId);
 			setPendingNav({ ...ref, channelId });
-			if (channelId) switchChannel(channelId);
+			if (channelId) openChannel(channelId);
 			break;
 		}
 		case 'gallery_work': {
 			const channelId = ref.channelId || resolveObjectRefChannelId('gallery_work', ref.workId);
 			setPendingNav({ ...ref, channelId });
-			if (channelId) switchChannel(channelId);
+			if (channelId) openChannel(channelId);
 			break;
 		}
 	}

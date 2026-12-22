@@ -27,6 +27,8 @@
 	export let myVote: 'up' | 'down' | undefined = undefined;
 	export let voting = false;
 	export let canVote = true;
+	/** False for a guest, whose votes the server refuses: the score shows without buttons. */
+	export let votesOffered = true;
 	/** Offered to the thread's author on other people's replies, and to moderators (forumCanMarkSolution). */
 	export let canMarkSolution = true;
 	/** The solution request for this reply is running. */
@@ -113,30 +115,34 @@
 			{/if}
 		{/if}
 		<div class="forum-actions" bind:this={actionsEl}>
-			<div class="forum-vote" role="group" aria-label={`Votes on ${authorName}'s reply`} aria-busy={voting}>
-				<button
-					type="button"
-					class="forum-vote-btn"
-					aria-pressed={up.pressed}
-					aria-label={forumVoteLabel('up', score)}
-					aria-disabled={up.locked ? 'true' : undefined}
-					aria-describedby={myVote ? noteId : undefined}
-					disabled={!canVote}
-					on:click={() => onVote('up')}
-				><Icon name="chevUp" size={16} /></button>
-				<span class="forum-vote-score" aria-hidden="true">{score}</span>
-				<button
-					type="button"
-					class="forum-vote-btn"
-					aria-pressed={down.pressed}
-					aria-label={forumVoteLabel('down', score)}
-					aria-disabled={down.locked ? 'true' : undefined}
-					aria-describedby={myVote ? noteId : undefined}
-					disabled={!canVote}
-					on:click={() => onVote('down')}
-				><Icon name="chevDown" size={16} /></button>
-				{#if myVote}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
-			</div>
+			{#if votesOffered}
+				<div class="forum-vote" role="group" aria-label={`Votes on ${authorName}'s reply`} aria-busy={voting}>
+					<button
+						type="button"
+						class="forum-vote-btn"
+						aria-pressed={up.pressed}
+						aria-label={forumVoteLabel('up', score)}
+						aria-disabled={up.locked ? 'true' : undefined}
+						aria-describedby={myVote ? noteId : undefined}
+						disabled={!canVote}
+						on:click={() => onVote('up')}
+					><Icon name="chevUp" size={16} /></button>
+					<span class="forum-vote-score" aria-hidden="true">{score}</span>
+					<button
+						type="button"
+						class="forum-vote-btn"
+						aria-pressed={down.pressed}
+						aria-label={forumVoteLabel('down', score)}
+						aria-disabled={down.locked ? 'true' : undefined}
+						aria-describedby={myVote ? noteId : undefined}
+						disabled={!canVote}
+						on:click={() => onVote('down')}
+					><Icon name="chevDown" size={16} /></button>
+					{#if myVote}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
+				</div>
+			{:else}
+				<p class="forum-score">{$_('forum.score', { values: { count: score } })}</p>
+			{/if}
 			{#if canMarkSolution && !isSolution}
 				<button type="button" class="w-btn w-btn--quiet forum-mark-solution" aria-busy={marking} aria-disabled={marking ? 'true' : undefined} on:click={() => { if (!marking) onMarkSolution(); }}>
 					<Icon name="check" size={14} />

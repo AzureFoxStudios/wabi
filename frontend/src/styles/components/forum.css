@@ -610,6 +610,13 @@
 .forum-vote[aria-busy='true'] .forum-vote-btn {
 	cursor: progress;
 }
+/* The score alone, for a guest who cannot vote. */
+.forum-score {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	font-variant-numeric: tabular-nums;
+}
 .forum-vote-score {
 	min-width: 2ch;
 	padding: 0 4px;

@@ -239,6 +239,7 @@
     "field_username": "Username or handle",
     "registration_closed": "Registration is closed on this server.",
     "have_account": "Already have an account?",
+    "guest_visit_ended": "The server has ended your guest visit, so you are signed out.",
     "field_guest_name": "Guest display name",
     "footer_note": "Each server is an independent community.",
     "personal_title": "A calendar, tasks and journal that stay on this device. No account needed.",
@@ -1026,6 +1027,7 @@
     "choose_thread_title": "Choose a thread",
     "choose_thread_text": "Threads open here, beside the list. Replies and votes stay with each thread.",
     "votes_label": "Votes on this thread",
+    "score": "Score: {count}",
     "write_reply_placeholder": "Write a reply"
   },
   "wiki": {
@@ -7160,6 +7162,9 @@
   },
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
+    "policy_saved_guests_out": "Saved. Guests who were inside have been signed out, and no new guests can join.",
+    "guest_off_hint": "Turning this off signs out guests who are inside.",
+    "raid_desc": "During a raid, new accounts need an invitation and guests cannot join. Guests who are inside are signed out. Members stay signed in. This ends by itself and does not keep extra message content.",
     "policy_not_saved": "That change wasn't saved. Joining works as it did before.",
     "office_saved": "Saved. It applies to new shares on this server.",
     "office_not_saved": "That change wasn't saved. Sharing works as it did before.",

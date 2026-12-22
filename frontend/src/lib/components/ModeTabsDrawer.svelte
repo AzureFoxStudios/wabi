@@ -6,7 +6,8 @@
 	The floating toggle-and-popover mode is gone: the switcher embeds this list, the only caller.
 -->
 <script lang="ts">
-	import { channelUnreadCounts, channels, currentChannel, joinVoiceChannel, switchChannel } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, joinVoiceChannel } from '$lib/socket';
+	import { openChannel } from '$lib/channelNavigation';
 	import { mobileTabQueue, type MobileQueueTab } from '$lib/mobileTabQueue';
 	import { currentSavedServer, savedServers, switchToSavedServerChannel } from '$lib/savedServers';
 	import { allServerFollowedChannels, getCurrentFollowServerUrl, unfollowChannel } from '$lib/following';
@@ -54,7 +55,7 @@
 	async function selectChannel(item: DrawerChannelItem): Promise<void> {
 		if (item.serverUrl !== activeFollowServerUrl) { switchToSavedServerChannel(item.serverUrl, item.channelId); return; }
 		if (item.channelType === 'voice') { try { await joinVoiceChannel(item.channelId); } catch (error) { console.error('Failed to join voice channel from server shortcuts:', error); } return; }
-		switchChannel(item.channelId);
+		openChannel(item.channelId);
 	}
 	function removeSavedChannel(item: DrawerChannelItem): void { unfollowChannel(item.channelId, item.serverUrl); }
 	function setFollowedServerGroupCollapsed(serverUrl: string, collapsed: boolean): void { collapsedFollowedServerUrls = { ...collapsedFollowedServerUrls, [serverUrl]: collapsed }; }

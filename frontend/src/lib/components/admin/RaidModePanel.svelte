@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { _ } from '$lib/i18n';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	let active = $state(false);
@@ -33,7 +34,7 @@
 </script>
 
 <section class="join-controls">
-	<div><h2>Temporary join controls</h2><p>During a raid, require invitations for new accounts and pause guest joins. Existing members stay signed in. This expires automatically and does not keep extra message content.</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
+	<div><h2>Temporary join controls</h2><p>{$_('ast.raid_desc')}</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
 	<div class="buttons"><button onclick={() => setMinutes(30)} disabled={busy || loading}>30 min</button><button onclick={() => setMinutes(60)} disabled={busy || loading}>1 hour</button><button onclick={() => setMinutes(240)} disabled={busy || loading}>4 hours</button>{#if active}<button onclick={() => setMinutes(0)} disabled={busy || loading}>Turn off</button>{/if}</div>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>

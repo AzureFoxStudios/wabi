@@ -35,6 +35,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { confirmAction } from '$lib/confirm';
 	import { inkFor } from '$lib/theme/identity';
+	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import { roleBadgeLabel } from '$lib/badges';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
 	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
@@ -512,7 +513,8 @@
 	// Live role list for the moderation buttons: lore roles from the catalog
 	// plus mod. Kept compact — the member list shows the full set.
 	$: popoutAssignableRoles = canManageRoles
-		? selectAssignableRoles($roleDefinitions).filter((role) => $currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+		? selectAssignableRoles($roleDefinitions).filter((role) => ($currentUser?.highestRole === 'owner' || role.roleName !== 'admin')
+			&& rolesOfferedTo(liveUser ?? user, [role.roleName]).length > 0)
 		: [];
 	$: popoutRoles = popoutAssignableRoles.slice(0, 6);
 	$: hiddenRoleCount = Math.max(0, popoutAssignableRoles.length - popoutRoles.length);
