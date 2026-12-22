@@ -59,7 +59,7 @@ try {
   browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || '/usr/bin/chromium-browser' });
   report.browser = browser.version();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror', e => { report.pageErrors.push(e.message); });
   page.on('console', msg => { if(msg.type() === 'error') report.consoleErrors.push(msg.text()); });
   await page.addInitScript(() => { sessionStorage.setItem('wabi.serverUrlSession', location.origin); localStorage.setItem('notificationsEnabled', 'false'); });

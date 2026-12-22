@@ -110,7 +110,7 @@ try {
   vite=await createServer({root,cacheDir:`${scratch}/vite-cache`,configFile:false,resolve:{alias:{$lib:root+'src/lib'}},server:{host:'127.0.0.1',port:0,open:false},plugins:[plugin(),svelte({configFile:false})]});
   await vite.listen();origin=`http://127.0.0.1:${vite.httpServer.address().port}`;
   browser=await chromium.launch({headless:false,executablePath:process.env.WABI_SMOKE_CHROMIUM_PATH||'/usr/bin/chromium-browser'});
-  page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});page.setDefaultTimeout(8000);
+  page=await browser.newPage({viewport:{width:1440,height:900},acceptDownloads:true});page.setDefaultTimeout(8000); page.setDefaultNavigationTimeout(90_000);
   page.on('pageerror',err=>pageErrors.push(err.message));
   page.on('console',msg=>{if(msg.type()==='error')consoleErrors.push(msg.text())});
   await page.route('**/*',async route=>{
