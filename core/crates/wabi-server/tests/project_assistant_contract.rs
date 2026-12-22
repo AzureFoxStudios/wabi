@@ -1701,7 +1701,7 @@ async fn cancelled_worker_step_retains_admission_through_tool_and_checkpoint() {
     let mut rotation = tokio::spawn(async move { rotation_state.bot_registry.rotate(bot).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let reader = state.bot_registry.is_bot(bot);
+            let reader = state.bot_registry.authenticate("wbt_queue_probe");
             tokio::pin!(reader);
             if futures::poll!(reader.as_mut()).is_pending() {
                 break;

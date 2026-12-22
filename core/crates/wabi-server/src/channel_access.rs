@@ -319,17 +319,16 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
 /// as a chat send does. Fails closed when the mute cannot be read.
 /// Announcement channels also stop anyone below moderator (answer 14).
 ///
-/// Reads the bot registry in an Announcement channel, so a path that holds a
-/// bot credential uses `require_admitted_chat_participation` instead.
+/// Reads bot status through `BotRegistry::is_bot`, so it may run under a held
+/// bot credential. `require_admitted_chat_participation` spares that path the
+/// rank read.
 pub async fn require_chat_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     chat_participation(state, user_id, false, channel_id).await
 }
 
 /// `require_chat_participation` for work admitted with `admit_mutation`.
-/// A caller holding a bot credential holds a bot registry reader; a second
-/// read would wait for ever behind a rotation or disable queued on it. Such a
-/// caller ranks 0 (answer 14) without reading the registry again. An account
-/// credential holds no registry reader, so its rank is read as usual.
+/// A held bot credential already proves the caller is a bot, which ranks 0
+/// (answer 14) without a rank read. An account's rank is read as usual.
 pub(crate) async fn require_admitted_chat_participation(
     state: &AppState,
     auth: &AuthUser,
@@ -361,8 +360,8 @@ async fn chat_participation(
 /// bots and accounts without a staff role rank 0, and the admins-on-admins
 /// switch is not read. Fails closed when the rank cannot be read.
 ///
-/// Reads the bot registry (through `staff_rank`), so a bot path must call it
-/// before it holds its bot credential.
+/// Reads bot status through `BotRegistry::is_bot`, which never waits on the
+/// registry lock, so a bot path may call it while it holds its bot credential.
 pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: ChannelKind) -> Result<()> {
     announcement_poster(state, user_id, false, kind).await
 }
@@ -376,8 +375,7 @@ async fn announcement_poster(
     if kind != ChannelKind::Announcement {
         return Ok(());
     }
-    // A held bot credential proves the caller is a bot: rank 0, and no
-    // second registry read under the held reader.
+    // A held bot credential proves the caller is a bot: rank 0.
     let rank = if holds_bot_credential {
         Some(0)
     } else {

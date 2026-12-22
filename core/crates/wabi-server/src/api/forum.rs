@@ -499,7 +499,7 @@ mod announcement_bot_tests {
             let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
-                    let reader = state.bot_registry.is_bot(bot);
+                    let reader = state.bot_registry.authenticate("wbt_queue_probe");
                     tokio::pin!(reader);
                     if futures::poll!(reader.as_mut()).is_pending() {
                         break;
