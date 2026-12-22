@@ -255,9 +255,9 @@ impl BotRegistry {
         Arc::strong_count(&self.inner)
     }
 
-    /// Test probe: true while a held bot credential (a reader) or a writer
-    /// holds the registry. Read-only; changes no admission.
-    #[doc(hidden)]
+    /// True while a held bot credential (a reader) or a writer holds the
+    /// registry. Never waits and changes no admission. A pause looks at it to
+    /// see whether an admitted bot write is still running.
     pub fn credential_write_blocked(&self) -> bool {
         self.inner.try_write().is_err()
     }

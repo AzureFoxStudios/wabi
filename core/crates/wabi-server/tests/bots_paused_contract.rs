@@ -7,7 +7,7 @@ use axum::{
     Router,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 use tower::ServiceExt;
 use wabi_server::{
     api::routes::create_api_router,
@@ -282,6 +282,144 @@ async fn nothing_is_deleted_and_the_owner_keeps_control_of_every_bot() {
     assert_eq!(call(&s.app, Method::GET, &read, &key, json!({})).await.0, StatusCode::OK);
     assert_eq!(call(&s.app, Method::GET, &access, &s.bearer(s.owner), json!({})).await, rooms);
     assert_eq!(policy(), posts);
+}
+
+/// An upload chunk carries only its upload token, so the bot key's refusal does
+/// not reach it; the pause must.
+#[tokio::test]
+async fn a_paused_bot_cannot_go_on_with_an_upload_and_a_person_can() {
+    let s = Fixture::new().await;
+    let mut uploads = Vec::new();
+    for credential in [s.bot_key.clone(), s.bearer(s.member)] {
+        let (status, session) = call(
+            &s.app, Method::POST, "/upload/resumable/init", &credential,
+            json!({ "fileName": "a.txt", "fileSize": 4, "mimeType": "text/plain", "channelId": s.text }),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{session}");
+        uploads.push((session["uploadId"].as_str().unwrap().to_owned(), session["uploadToken"].as_str().unwrap().to_owned()));
+    }
+    let chunk = |upload: usize, offset: u64| {
+        let (id, token) = uploads[upload].clone();
+        let app = s.app.clone();
+        async move {
+            send(
+                &app, Method::PUT, &format!("/upload/resumable/chunk?uploadId={id}&offset={offset}"),
+                &[("x-upload-token", &token), ("content-type", "application/octet-stream")], b"ab".to_vec(),
+            ).await
+        }
+    };
+    let (status, reply) = chunk(0, 0).await;
+    assert_eq!(status, StatusCode::OK, "running: {reply}");
+    s.set_paused(true).await;
+    assert_paused("bot chunk", chunk(0, 2).await);
+    let (status, reply) = chunk(1, 0).await;
+    assert_eq!(status, StatusCode::OK, "a person's upload goes on: {reply}");
+    s.set_paused(false).await;
+    let (status, reply) = chunk(0, 2).await;
+    assert_eq!(status, StatusCode::OK, "the bot goes on where it stopped: {reply}");
+}
+
+/// A bot's request that signed in before the pause and is still sending its
+/// body: the pause waits for it, and it writes nothing.
+#[tokio::test]
+async fn a_bot_request_caught_by_the_pause_is_waited_for_and_writes_nothing() {
+    let s = Fixture::new().await;
+    let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    let head = b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n\r\n".to_vec();
+    let mut tail = png.to_vec();
+    tail.extend_from_slice(b"\r\n--x--\r\n");
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    let body = Body::from_stream(futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|item| (item, receiver))
+    }));
+    let request = Request::post("/upload-profile-media")
+        .header("authorization", &s.bot_key)
+        .header("content-type", "multipart/form-data; boundary=x")
+        .body(body)
+        .unwrap();
+    sender.send(Ok(head)).await.unwrap();
+    let app = s.app.clone();
+    let upload = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let bearer = s.bearer(s.owner);
+    let app = s.app.clone();
+    let pause = tokio::spawn(async move {
+        send(&app, Method::POST, PAUSE, &[("authorization", &bearer)], br#"{"paused":true}"#.to_vec()).await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.state.bots_paused().await, "the pause holds at once");
+    assert!(!pause.is_finished(), "the owner's answer waits for the bot's request");
+    sender.send(Ok(tail)).await.unwrap();
+    drop(sender);
+    let response = upload.await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["error"], BOTS_PAUSED_MESSAGE);
+    let (status, reply) = tokio::time::timeout(Duration::from_secs(5), pause).await.unwrap().unwrap();
+    assert_eq!((status, &reply["inFlightSettled"]), (StatusCode::OK, &json!(true)), "{reply}");
+    let stored = std::fs::read_dir(s.dir.path().join("uploads")).map(|files| files.count()).unwrap_or(0);
+    assert_eq!(stored, 0, "nothing was published");
+}
+
+/// An outside program that is sent every new message hears nothing while bots
+/// are paused, and is not sent the missed messages afterwards.
+#[tokio::test]
+async fn webhooks_are_silent_while_bots_are_paused() {
+    let s = Fixture::new().await;
+    let (sender, mut heard) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    let hook = Router::new().route("/hook", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let _ = sender.send(body["content"].as_str().unwrap_or_default().to_owned());
+        async { StatusCode::OK }
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+    s.state.wdb.upsert_webhook(&s.text, "hook", &url).await.unwrap();
+    let say = |text: &'static str| {
+        let (app, bearer, room) = (s.app.clone(), s.bearer(s.member), s.text.clone());
+        async move {
+            let (status, reply) = call(&app, Method::POST, "/messages", &bearer, json!({ "channel_id": room, "content": text })).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+        }
+    };
+    say("before").await;
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().as_deref(), Some("before"));
+    s.set_paused(true).await;
+    say("during").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.set_paused(false).await;
+    say("after").await;
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), heard.recv()).await.unwrap().as_deref(), Some("after"));
+    server.abort();
+}
+
+/// A signed Lore link needs no sign-in, so it must stop with the bot that made
+/// it. The answer comes before Lore is asked, so no Lore program is needed.
+#[cfg(feature = "wabi-lore")]
+#[tokio::test]
+async fn a_lore_link_a_bot_made_stops_with_the_bot() {
+    let s = Fixture::new().await;
+    let room = s.state.wdb.create_channel("files", ChannelKind::Lore, s.owner, false).await.unwrap();
+    for uid in [s.member, s.bot] {
+        s.state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
+    }
+    let id = i64::from_str_radix(room.strip_prefix("ch_").unwrap(), 16).unwrap();
+    let mut links = Vec::new();
+    for credential in [s.bot_key.clone(), s.bearer(s.member)] {
+        let (status, link) = call(
+            &s.app, Method::GET, &format!("/addons/lore/repos/{id}/signed-url?path=docs/a.txt"), &credential, json!({}),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{link}");
+        links.push(link["url"].as_str().unwrap().strip_prefix("/api").unwrap().to_owned());
+    }
+    let open = |link: usize| send(&s.app, Method::GET, &links[link], &[], vec![]);
+    assert_ne!(open(0).await.1["error"], BOTS_PAUSED_MESSAGE, "running");
+    s.set_paused(true).await;
+    assert_paused("the bot's link", open(0).await);
+    assert_ne!(open(1).await.1["error"], BOTS_PAUSED_MESSAGE, "a person's link is judged as before");
+    s.set_paused(false).await;
+    assert_ne!(open(0).await.1["error"], BOTS_PAUSED_MESSAGE);
 }
 
 /// The text of a source file without its test-only items.

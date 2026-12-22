@@ -1471,6 +1471,12 @@ async fn save_policy(
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bots-paused-updated", &json!({})).await;
         }
+        // Not stored: whether every bot request that got in before the pause has
+        // ended. The settings lock is already released.
+        if requested {
+            let settled = state.wait_for_admitted_bot_work(std::time::Duration::from_secs(10)).await;
+            return Json(json!({ "key": key, "config": value, "inFlightSettled": settled })).into_response();
+        }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {

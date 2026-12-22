@@ -135,6 +135,7 @@ pub struct AppState {
     /// once and not once per bot request: one of the `BOTS_*` values. In
     /// memory only; nothing decides anything from it.
     bots_paused_last: std::sync::atomic::AtomicU8,
+    pub(crate) bot_requests: crate::auth_extractor::BotRequests,
     /// Where bots may post without a trigger, and the bot audit log.
     pub bot_policy: crate::bot_policy::BotPolicy,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
@@ -799,6 +800,7 @@ impl AppState {
             blob_registry,
             bot_registry,
             bots_paused_last: std::sync::atomic::AtomicU8::new(BOTS_UNKNOWN),
+            bot_requests: Default::default(),
             bot_policy,
             upload_registry,
             media_registry,
@@ -1194,6 +1196,36 @@ impl AppState {
             tracing::info!("bots_paused: admin_policies.json can be read again");
         }
         outcome != BOTS_RUNNING
+    }
+
+    /// The refusal for something `user_id` opened or signed earlier that is now
+    /// used without its bot key (an upload in progress, a signed link). Only a
+    /// bot account can be refused.
+    pub(crate) async fn refuse_paused_bot_account(&self, user_id: i64) -> Result<(), crate::error::AppError> {
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await && self.bots_paused().await {
+            return Err(crate::auth_extractor::bots_paused_refusal());
+        }
+        Ok(())
+    }
+
+    /// After a pause is saved: wait until no bot request that got in before it
+    /// is still running and no admitted bot write still holds its credential.
+    /// False when that took longer than `limit`; the pause holds either way.
+    ///
+    /// It looks again and again instead of queueing for the registry writer. A
+    /// queued writer would make every later bot reader wait, with whatever
+    /// other lock that request holds, and people behind that lock with it.
+    pub(crate) async fn wait_for_admitted_bot_work(&self, limit: std::time::Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            if self.bot_requests.running() == 0 && !self.bot_registry.credential_write_blocked() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     /// An owner setting in `admin_policies.json` that is on until the owner
