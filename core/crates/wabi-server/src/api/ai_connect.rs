@@ -105,6 +105,16 @@ fn return_place(uri: &str) -> Option<&'static str> {
     (port_ok && path_ok).then_some("this_computer")
 }
 
+/// A web return only for its own app, so a page that says Codex cannot send
+/// the approval to Claude's site.
+fn place_for(app: AiApp, uri: &str) -> Option<&'static str> {
+    return_place(uri).filter(|place| match *place {
+        "claude.ai" => matches!(app, AiApp::Claude | AiApp::Other),
+        "chatgpt.com" => matches!(app, AiApp::Chatgpt | AiApp::Other),
+        _ => true,
+    })
+}
+
 fn mac(state: &AppState, connection: &str, body: &str) -> Hmac<Sha256> {
     let mut mac = Hmac::<Sha256>::new_from_slice(state.config.jwt_secret.as_bytes()).expect("any key length");
     mac.update(format!("wabi-ai-client\n{connection}\n{body}").as_bytes());
@@ -328,7 +338,7 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
         .ok_or_else(|| AppError::NotFound("This AI connection was removed. Ask for a new invitation".into()))?;
     let stale = || AppError::BadRequest("This sign-in is not complete. Start it again in your AI app".into());
     let (client, uris) = open_client(state, id, &request.client_id).ok_or_else(stale)?;
-    let place = return_place(&request.redirect_uri).ok_or_else(stale)?;
+    let place = place_for(connection.app, &request.redirect_uri).ok_or_else(stale)?;
     let challenge_ok = request.code_challenge.len() == 43
         && request.code_challenge.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
     if !uris.contains(&request.redirect_uri)
@@ -452,15 +462,13 @@ pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id)
 }
 
 pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
-    if live_connection(&state, &id).await?.is_none() {
-        return Ok(gone());
-    }
+    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
     let uris: Vec<String> = request["redirect_uris"].as_array().into_iter().flatten()
         .filter_map(|v| v.as_str().map(str::to_owned)).collect();
     let all_known = request["redirect_uris"].as_array().is_some_and(|given| given.len() == uris.len());
-    if uris.is_empty() || uris.len() > 8 || !all_known || uris.iter().any(|uri| return_place(uri).is_none()) {
+    if uris.is_empty() || uris.len() > 8 || !all_known || uris.iter().any(|uri| place_for(connection.app, uri).is_none()) {
         return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri",
-            "Only an app on your own computer, claude.ai or chatgpt.com can connect"));
+            "This connection is for another AI app. Use an invitation made for yours"));
     }
     if request.get("token_endpoint_auth_method").is_some_and(|v| v != "none") {
         return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_client_metadata", "Use a public client with PKCE"));
@@ -604,6 +612,19 @@ mod tests {
             "javascript:alert(1)",
         ] {
             assert_eq!(return_place(uri), None, "{uri}");
+        }
+    }
+
+    #[test]
+    fn a_web_return_belongs_to_its_own_app() {
+        let (claude, chatgpt) = (WEB_RETURNS[0].0, WEB_RETURNS[1].0);
+        for (app, uri, allowed) in [
+            (AiApp::Claude, claude, true), (AiApp::Chatgpt, chatgpt, true), (AiApp::Other, claude, true),
+            (AiApp::Other, chatgpt, true), (AiApp::Codex, claude, false), (AiApp::Codex, chatgpt, false),
+            (AiApp::Claude, chatgpt, false), (AiApp::Chatgpt, claude, false),
+            (AiApp::Codex, "http://127.0.0.1:36085/callback", true), (AiApp::Claude, "http://localhost:36085/callback", true),
+        ] {
+            assert_eq!(place_for(app, uri).is_some(), allowed, "{} {uri}", app.slug());
         }
     }
 

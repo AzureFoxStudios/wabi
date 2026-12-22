@@ -32,7 +32,9 @@ pub const REFRESH_SECONDS: i64 = 60 * 24 * 60 * 60;
 pub const CODE_SECONDS: i64 = 60;
 const MAX_CONNECTIONS: usize = 512;
 const MAX_SESSIONS_PER_MEMBER: usize = 16;
-const MAX_CODES: usize = 256;
+const MAX_CODES: usize = 1024;
+/// One member cannot use up the room for everybody's sign-ins.
+const MAX_CODES_PER_MEMBER: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -218,6 +220,12 @@ impl AiConnections {
         let now = now();
         let mut codes = self.codes.lock().unwrap_or_else(|e| e.into_inner());
         codes.retain(|_, (expires, _)| *expires > now);
+        while codes.values().filter(|(_, a)| a.user_id == approval.user_id).count() >= MAX_CODES_PER_MEMBER {
+            let oldest = codes.iter().filter(|(_, (_, a))| a.user_id == approval.user_id)
+                .min_by_key(|(_, (expires, _))| *expires).map(|(code, _)| code.clone());
+            let Some(oldest) = oldest else { break };
+            codes.remove(&oldest);
+        }
         if codes.len() >= MAX_CODES {
             bail!("too many sign-ins are waiting");
         }
