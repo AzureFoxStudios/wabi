@@ -7882,6 +7882,8 @@
     "signin_check": "Vuelve a iniciar sesión para comprobarlo. No cambia nada hasta que se compruebe.",
     "unknown_lifetime": "El servidor envió una duración que Wabi no reconoce. No cambia nada hasta que se compruebe.",
     "until_confirmed": "No cambia nada hasta que el servidor lo confirme.",
+    "unopened_title": "Abre esta sala primero",
+    "unopened_text": "Una sala muestra cuánto duran sus mensajes después de que la abres.",
     "live_title": "¿Convertir #{name} en una sala en vivo?",
     "live_body": "Los mensajes nuevos no se guardan y se pierden al reiniciar el servidor, y los mensajes anteriores pueden quedar ocultos mientras la sala esté en vivo. No guardar los mensajes no los oculta del operador del servidor.",
     "live_confirm": "Hacer en vivo",

@@ -7882,6 +7882,8 @@
     "signin_check": "Sign in again to check it. Nothing changes until it is checked.",
     "unknown_lifetime": "The server sent a lifetime Wabi does not recognise. Nothing changes until it is checked.",
     "until_confirmed": "Nothing changes until the server confirms it.",
+    "unopened_title": "Open this room first",
+    "unopened_text": "A room shows its message lifetime once you have opened it.",
     "live_title": "Make #{name} a live room?",
     "live_body": "New messages are not saved and are lost when the server restarts, and earlier messages may be hidden while the room is live. Not saving messages does not hide them from the server operator.",
     "live_confirm": "Make it live",
