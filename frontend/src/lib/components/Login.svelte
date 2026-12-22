@@ -1,4 +1,5 @@
 	<script lang="ts">
+	import { takeRegisterRequest } from '$lib/guestClosing';
 	import HostLink from './HostLink.svelte';
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -293,8 +294,11 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		} else {
 			void getLaunchPageConfig().then((config) => { launchPageConfig = config; }).catch((err) => { console.warn('[Login] Failed to load launch page config:', err); });
 		}
+		// A guest who chose "Create an account" when the server closed to guests lands on the form.
+		const openOnRegister = takeRegisterRequest();
 		void getPublicAuthPolicy().then((policy) => {
 			authPolicy = policy;
+			if (openOnRegister && policy.allowRegister) authMode = 'register';
 			if (!policy.allowRegister && !wizardMode) authMode = 'login';
 		});
 		void getSetupStatus().then((status) => { if (status.setupRequired) { wizardMode = true; authMode = 'register'; } });

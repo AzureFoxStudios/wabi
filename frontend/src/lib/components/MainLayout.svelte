@@ -24,6 +24,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import ServerSwitcherPanel from '$lib/components/ServerSwitcherPanel.svelte';
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
+	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
 	import FollowingFeed from '$lib/components/FollowingFeed.svelte';
@@ -1771,6 +1772,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- Floating sub-window layer inside the app webview. This is the Odysseus-style panel system for Tauri/browser. -->
 	<FloatingPanelHost />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
+	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button
