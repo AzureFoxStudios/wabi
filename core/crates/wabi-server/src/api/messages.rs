@@ -56,7 +56,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 #[derive(Debug, Serialize)]
-struct MessageListResponse { messages: Vec<MessageResponse>, has_more: bool }
+pub(super) struct MessageListResponse { messages: Vec<MessageResponse>, has_more: bool }
 
 #[derive(Debug, Serialize)]
 struct MessageResponse {
@@ -107,7 +107,7 @@ fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageR
     }
 }
 
-async fn get_messages(
+pub(super) async fn get_messages(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,

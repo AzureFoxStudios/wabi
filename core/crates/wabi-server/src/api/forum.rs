@@ -93,7 +93,7 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
         .with_state(state)
 }
 
-async fn list_threads(
+pub(super) async fn list_threads(
     State(state): State<Arc<AppState>>,
     axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
@@ -106,14 +106,14 @@ async fn list_threads(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateThreadPayload {
+pub(super) struct CreateThreadPayload {
     body: String,
     title: Option<String>,
     tags: Option<Vec<String>>,
     category: Option<String>,
 }
 
-async fn create_thread(
+pub(super) async fn create_thread(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
@@ -149,7 +149,7 @@ async fn create_thread(
         .await
 }
 
-async fn list_posts(
+pub(super) async fn list_posts(
     State(state): State<Arc<AppState>>,
     axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, thread_id)): Path<(String, String)>,
@@ -162,12 +162,12 @@ async fn list_posts(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreatePostPayload {
+pub(super) struct CreatePostPayload {
     body: String,
     tags: Option<Vec<String>>,
 }
 
-async fn create_post(
+pub(super) async fn create_post(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path((channel_id, thread_id)): Path<(String, String)>,

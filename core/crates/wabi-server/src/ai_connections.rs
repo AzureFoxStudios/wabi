@@ -1,11 +1,13 @@
-//! AI connections: which Projects an AI app may use, and who allowed it.
+//! AI connections: what an AI app may use, and who allowed it.
 //!
-//! The owner makes one connection for one Project and one AI app (with a
-//! password step-up). It has its own bot, whose key is thrown away when it is
-//! made: nobody ever holds it. A member of that Project then signs an AI app in
-//! by pressing Allow in Wabi. Each Allow is one session, recorded under the
-//! member who pressed it, and it stops working when that member loses the
-//! Project, is banned, or signs out everywhere.
+//! The owner makes one connection for one AI app (with a password step-up), for
+//! one Project or for the whole server (`Reach`). It has its own bot, whose key
+//! is thrown away when it is made: nobody ever holds it. A member then signs an
+//! AI app in by pressing Allow in Wabi. Each Allow is one session, recorded
+//! under the member who pressed it, and it stops working when that member loses
+//! the Project, is banned, or signs out everywhere. A connection for the whole
+//! server reaches the rooms its bot was let into, and of those only the ones the
+//! member can open; `api/ai_tools.rs` asks that again at every call.
 //!
 //! `<data_dir>/ai_connections.json` holds SHA-256 hashes of session tokens, never
 //! a token. With no connection in it, every `/mcp` address answers 404.
@@ -56,12 +58,44 @@ impl AiApp {
     }
 }
 
+/// What a connection is for. Set when it is made and never changed after: a
+/// connection for one Project does not become one for the whole server.
+///
+/// In the file this is `channelId`, with `*` for the whole server. No room has
+/// that id, so a server from before this existed starts with the file and
+/// refuses the connection, as it does for a room that is gone. A new field or
+/// version would keep that server from starting at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Reach {
+    Project(String),
+    WholeServer,
+}
+
+const WHOLE_SERVER: &str = "*";
+
+impl From<String> for Reach {
+    fn from(stored: String) -> Self {
+        if stored == WHOLE_SERVER { Self::WholeServer } else { Self::Project(stored) }
+    }
+}
+
+impl From<Reach> for String {
+    fn from(reach: Reach) -> Self {
+        match reach {
+            Reach::Project(channel) => channel,
+            Reach::WholeServer => WHOLE_SERVER.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Connection {
     pub id: String,
     pub app: AiApp,
-    pub channel_id: String,
+    #[serde(rename = "channelId")]
+    pub reach: Reach,
     pub bot_user_id: u64,
     /// Fingerprint of the bot key this connection was made with. Rotating or
     /// disabling the bot therefore ends the connection too.
@@ -173,12 +207,12 @@ impl AiConnections {
         self.data.read().await.connections.iter().find(|c| c.id == id).cloned()
     }
 
-    pub async fn in_channel(&self, channel_id: &str) -> Vec<(Connection, Vec<Session>)> {
+    pub async fn reaching(&self, reach: &Reach) -> Vec<(Connection, Vec<Session>)> {
         let data = self.data.read().await;
         let now = now();
         data.connections
             .iter()
-            .filter(|c| c.channel_id == channel_id)
+            .filter(|c| c.reach == *reach)
             .map(|c| {
                 let sessions = data.sessions.iter()
                     .filter(|s| s.connection_id == c.id && s.refresh_expires > now)
@@ -380,4 +414,49 @@ fn persist(path: &Path, data: &Data, healthy: &AtomicBool) -> Result<()> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn entry(id: &str, channel: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "app": "codex", "channelId": channel, "botUserId": 7, "botKey": HASH,
+            "origin": "https://wabi.example", "createdBy": 1, "createdAt": 1,
+        })
+    }
+
+    fn load(connections: serde_json::Value) -> Result<AiConnections> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = serde_json::json!({"version": 1, "connections": connections, "sessions": []});
+        std::fs::write(dir.path().join(FILE), file.to_string()).unwrap();
+        AiConnections::load(dir.path(), Default::default())
+    }
+
+    #[tokio::test]
+    async fn a_file_from_before_whole_server_connections_loads_as_projects_only() {
+        let old = load(serde_json::json!([entry("a", "ch_1"), entry("b", "ch_2")])).unwrap();
+        assert_eq!(old.connection("a").await.unwrap().reach, Reach::Project("ch_1".into()));
+        assert!(old.reaching(&Reach::WholeServer).await.is_empty());
+    }
+
+    /// What an older server knows of the file: these fields and no others.
+    #[test]
+    fn a_whole_server_connection_is_written_in_the_shape_an_older_server_reads() {
+        let connection: Connection = serde_json::from_value(entry("a", "*")).unwrap();
+        assert_eq!(connection.reach, Reach::WholeServer);
+        assert_eq!(serde_json::to_value(&connection).unwrap(), entry("a", "*"));
+        assert_eq!(serde_json::to_value(Data::default()).unwrap()["version"], 1);
+    }
+
+    #[test]
+    fn a_damaged_file_or_an_unknown_field_stops_the_start() {
+        let mut odd = entry("a", "ch_1");
+        odd["wholeServer"] = true.into();
+        assert!(load(serde_json::json!([odd])).is_err());
+        assert!(load(serde_json::json!("x")).is_err());
+    }
 }

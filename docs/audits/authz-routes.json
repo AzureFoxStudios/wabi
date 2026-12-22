@@ -549,6 +549,20 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/ai-connections/server",
+   "handler": "list_server",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/ai-connections/server",
+   "handler": "create_server",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/ai-connections/{id}/allow",
    "handler": "allow",
