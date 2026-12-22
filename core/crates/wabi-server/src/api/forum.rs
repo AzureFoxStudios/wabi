@@ -95,7 +95,7 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
 
 async fn list_threads(
     State(state): State<Arc<AppState>>,
-    auth: AuthUser,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path(channel_id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let cutoff = hidden_before(&state, &auth, &channel_id).await?;
@@ -151,7 +151,7 @@ async fn create_thread(
 
 async fn list_posts(
     State(state): State<Arc<AppState>>,
-    auth: AuthUser,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, thread_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
     let cutoff = hidden_before(&state, &auth, &channel_id).await?;

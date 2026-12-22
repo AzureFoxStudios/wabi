@@ -441,7 +441,7 @@ pub async fn require_channel(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(path): Path<ChannelPath>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response> {
     let channel = require_access(&state, auth.user_id, &path.channel_id).await?;
@@ -452,6 +452,10 @@ pub async fn require_channel(
     {
         require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await?;
     }
+    // For handlers behind `require_channel_with_read_gate`: it still holds the
+    // caller's credential, and checking a bot's key again would wait for ever
+    // behind a queued key change. They read `Extension<AuthUser>` instead.
+    request.extensions_mut().insert(auth);
     Ok(next.run(request).await)
 }
 
