@@ -216,7 +216,8 @@ PowerShell 7 on Linux only, never on Windows or under Windows PowerShell 5.1.
   copies hold your secrets, so delete them when you no longer need them. When it
   cannot write one of the files (read-only, open in another program, or no room
   on the disk), it puts all of them back as they were and stops. If a file cannot
-  be put back either, it names the copy to use.
+  be put back either, it names the copy to use. If it cannot delete a copy it made
+  before it stopped, it names that one too.
 - **The call relay.** It keeps any `WABI_TURN_ENABLED`, `WABI_TURN_URI` or
   `WABI_TURN_SECRET` line you set yourself, exactly as written, and lists the
   kept lines at the end. It records the values it wrote itself in

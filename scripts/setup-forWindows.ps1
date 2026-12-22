@@ -566,6 +566,19 @@ function Write-WabiOpenFile {
   $Stream.Flush($true)
 }
 
+# Deletes a file this run made. True when it is gone. A copy of a read-only file
+# is read-only too, and Windows does not delete such a file.
+function Remove-WabiOwnFile {
+  param([string]$Path)
+  try {
+    [System.IO.File]::SetAttributes($Path, [System.IO.FileAttributes]::Normal)
+    [System.IO.File]::Delete($Path)
+    return $true
+  } catch {
+    return (Get-WabiPathPresence $Path) -eq 'no'
+  }
+}
+
 # Writes every changed file, or leaves all of them as they were.
 #  1. A copy of each file that will change is saved. A copy is never overwritten.
 #  2. Every file is opened for writing before the first one is changed, so a file
@@ -582,6 +595,7 @@ function Save-WabiPlannedFiles {
   $changing = @(@($Plans) | Where-Object { $_.Differs })
   $openFiles = [System.Collections.Generic.List[object]]::new()
   $notRestored = [System.Collections.Generic.List[object]]::new()
+  $leftBehind = [System.Collections.Generic.List[string]]::new()
   $doing = ""
   $failure = $null
   $finished = $false
@@ -630,13 +644,13 @@ function Save-WabiPlannedFiles {
       }
       try { $file.Stream.Dispose() } catch { }
       if ($file.Fresh -and -not $finished) {
-        try { [System.IO.File]::Delete($file.Plan.Path) } catch { }
+        if (-not (Remove-WabiOwnFile $file.Plan.Path)) { $leftBehind.Add($file.Plan.Label) }
       }
     }
     if (-not $finished) {
       foreach ($plan in $changing) {
         if ($null -eq $plan.Copy -or $notRestored.Contains($plan)) { continue }
-        try { [System.IO.File]::Delete($plan.Copy) } catch { }
+        if (-not (Remove-WabiOwnFile $plan.Copy)) { $leftBehind.Add("$($plan.Label)$($plan.Copy.Substring($plan.Path.Length))") }
       }
     }
   }
@@ -647,6 +661,9 @@ function Save-WabiPlannedFiles {
       if ($null -eq $_.Copy) { "Delete $($_.Label)." }
       else { "The old text of $($_.Label) is in $($_.Label)$($_.Copy.Substring($_.Path.Length)): put it back from there before you start the server." }
     }) -join ' ')
+  }
+  if ($leftBehind.Count -gt 0) {
+    $after += " It made these and could not delete them: $($leftBehind -join ', '). Delete them yourself; a copy of .env holds your secrets."
   }
   throw "Could not ${doing}: $failure $after"
 }

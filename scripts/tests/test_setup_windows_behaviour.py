@@ -2402,6 +2402,42 @@ class WindowsFailedWriteTest(unittest.TestCase):
             self.assertIn(f'The old text of .env is in {copies[0].name}: put it back from there before you start', error)
             self.assertNotIn('No file was changed', error)
 
+    def run_with_delete(self, instead: str) -> tuple[dict, list[str], str]:
+        """A failing run on a read-only .env, with other code where the script deletes a file."""
+        delete = '    [System.IO.File]::Delete($Path)\n'
+        script = WINDOWS.read_text()
+        self.assertEqual(script.count(delete), 1)
+        with tempfile.TemporaryDirectory(prefix='wabi-win-failed-') as tmp:
+            changed = pathlib.Path(tmp) / 'setup-forWindows.ps1'
+            changed.write_text(script.replace(delete, f'    {instead}\n{delete}'))
+            root = make_root(pathlib.Path(tmp), self.ENV, SEGMENT)
+            (root / 'Caddyfile').mkdir()
+            (root / '.env').chmod(0o444)
+            out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, script=changed)
+            self.assertNotEqual(out['code'], 0, 'the script did not stop')
+            self.assertTrue((root / '.env').read_bytes() == self.ENV.encode(), '.env is not as it was')
+            self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o444)
+            copies = [copy.name for copy in root.glob('.env.bak-*')]
+        error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        self.assertIn('Could not write Caddyfile', error)
+        self.assertIn('No file was changed', error)
+        for text in (out['stdout'], error):
+            self.assertFalse(FAKE_ROOT_KEY in text or FAKE_RELAY_KEY in text, 'the output holds a secret value')
+        return out, copies, error
+
+    def test_the_copy_of_a_read_only_env_does_not_stay_behind(self):
+        # A stand-in for Windows, which does not delete a read-only file.
+        _, copies, error = self.run_with_delete(
+            "if ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReadOnly) { throw 'denied' }")
+        self.assertEqual(copies, [])
+        self.assertNotIn('could not delete', error)
+
+    def test_a_copy_that_cannot_be_deleted_is_named(self):
+        _, copies, error = self.run_with_delete("throw 'denied'")
+        self.assertEqual(len(copies), 1)
+        self.assertIn(f'It made these and could not delete them: frontend/.env, {copies[0]}. Delete them yourself; a '
+                      'copy of .env holds your secrets.', error)
+
     def test_a_linked_env_stays_a_link_and_keeps_its_permissions(self):
         with tempfile.TemporaryDirectory(prefix='wabi-win-link-') as tmp:
             root = make_root(pathlib.Path(tmp), None)
