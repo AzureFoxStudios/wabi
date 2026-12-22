@@ -736,6 +736,9 @@ async fn create_livekit_token(
                 );
                 object.insert("serverMuted".into(), serde_json::json!(server_muted));
                 object.insert("serverDeafened".into(), serde_json::json!(server_deafened));
+                // While the guards above are held: a sign-out or a kick is either
+                // before this check or finds the device in the list.
+                crate::api::livekit_removal::remember_device(&state.config.data_dir, &identity, &room);
                 return Ok(Json(result));
             }
             JobStatus::DeadLettered | JobStatus::Failed | JobStatus::Cancelled => {

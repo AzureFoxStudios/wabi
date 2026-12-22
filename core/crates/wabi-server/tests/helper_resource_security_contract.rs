@@ -745,6 +745,20 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             assert_eq!(body["canPublish"], true);
             assert_eq!(body["canPublishMicrophone"], true);
             assert_eq!(body["canSubscribe"], true);
+            // The device is remembered, so a later sign-out names it.
+            state.revoke_user(user as i64).await.unwrap();
+            let named = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let jobs = state.job_queue.list_jobs(None).await;
+                    if let Some(job) = jobs.iter().find(|job| job.payload["operation"] == "remove_participants") {
+                        break job.payload["identities"].clone();
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("a sign-out queued no removal");
+            assert_eq!(named, json!([format!("user:{user}"), expected_identity]));
         } else if change == "timeout_before_mint" {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body["token"], "fixture-media-token");

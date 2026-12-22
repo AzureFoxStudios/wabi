@@ -11,7 +11,7 @@
 //! moment of the sign-out loses the job.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -35,6 +35,15 @@ use crate::{
 /// (MAX_REMOVAL_ROOMS, MAX_REMOVAL_TAGS and MAX_REMOVAL_IDENTITIES there).
 const ROOMS_PER_JOB: usize = 64;
 const NAMES_PER_JOB: usize = 8;
+const DEVICES_PER_JOB: usize = 256;
+
+/// How long a device is remembered after it was handed a join token. LiveKit hands
+/// a connected device tokens of its own, so it can come back long after Wabi's
+/// token has ended; a day covers all but the longest calls.
+const DEVICE_KNOWN_SECONDS: i64 = 24 * 60 * 60;
+/// At most this many, the oldest go first. One account cannot push the others out.
+const DEVICES_KNOWN: usize = 4096;
+const DEVICES_KNOWN_PER_ACCOUNT: usize = 64;
 
 /// How long sign-outs are collected before they are queued. Closing guest access
 /// signs guests out one by one; together they need an eighth of the jobs.
@@ -110,6 +119,10 @@ impl Room {
             && self.external_room_name == tenant_room_name(&self.tenant_namespace, &self.room_id)
     }
 
+    fn is(&self, other: &Self) -> bool {
+        self.node_id == other.node_id && self.room_id == other.room_id
+    }
+
     fn payload(&self) -> Value {
         json!({
             "tenantNamespace": self.tenant_namespace,
@@ -174,6 +187,83 @@ fn people_per_job(signed_out: Vec<(i64, RemovalScope)>) -> Vec<People> {
     jobs
 }
 
+impl People {
+    /// Whether the job may name this device outright. The Media Node removes a
+    /// device named in a job without asking when it joined.
+    fn include(&self, identity: &str) -> bool {
+        let of = |tag: &String| identity.contains(&format!(":signin:{tag}:"));
+        if !self.keep_tags.is_empty()
+            && (self.keep_tags.iter().any(of) || identity.contains(":signin:none:"))
+        {
+            return false; // the sign-in to keep, or one that cannot be told from it
+        }
+        self.everyone
+            || self.tags.iter().any(of)
+            || self.accounts.iter().any(|id| identity.starts_with(&livekit_account_prefix(*id)))
+    }
+}
+
+/// A device this server handed a join token. The node looks for people in LiveKit's
+/// list of a room, and a device whose connection just dropped is not on it. Named
+/// in the job, it is kept out all the same.
+#[derive(Clone, Debug)]
+struct Device {
+    identity: String,
+    room: Room,
+    handed_out_at: i64,
+}
+
+impl Device {
+    /// `user:<id>:`, the account it belongs to.
+    fn account(&self) -> &str {
+        let end = self.identity.match_indices(':').nth(1).map_or(self.identity.len(), |(at, _)| at + 1);
+        &self.identity[..end]
+    }
+}
+
+fn devices() -> &'static Mutex<HashMap<String, VecDeque<Device>>> {
+    static DEVICES: OnceLock<Mutex<HashMap<String, VecDeque<Device>>>> = OnceLock::new();
+    DEVICES.get_or_init(Mutex::default)
+}
+
+/// Remember a device whose join token is about to be handed out. In memory only:
+/// after a restart the node still finds devices by their account.
+pub fn remember_device(data_dir: &str, identity: &str, room: &MediaRoom) {
+    remember_device_at(data_dir, identity, room, chrono::Utc::now().timestamp());
+}
+
+/// [`remember_device`] with the time given, for tests.
+#[doc(hidden)]
+pub fn remember_device_at(data_dir: &str, identity: &str, room: &MediaRoom, now: i64) {
+    let Some(room) = Room::of(room) else { return };
+    let device = Device { identity: identity.to_owned(), room, handed_out_at: now };
+    let mut all = devices().lock().expect("LiveKit devices");
+    let known = all.entry(data_dir.to_owned()).or_default();
+    known.retain(|old| {
+        now - old.handed_out_at < DEVICE_KNOWN_SECONDS
+            && !(old.identity == device.identity && old.room.is(&device.room))
+    });
+    let own = known.iter().filter(|old| old.account() == device.account()).count();
+    if own >= DEVICES_KNOWN_PER_ACCOUNT {
+        if let Some(oldest) = known.iter().position(|old| old.account() == device.account()) {
+            known.remove(oldest);
+        }
+    }
+    if known.len() >= DEVICES_KNOWN {
+        known.pop_front();
+    }
+    known.push_back(device);
+}
+
+/// The devices still remembered, the newest first.
+fn known_devices(data_dir: &str) -> Vec<Device> {
+    let now = chrono::Utc::now().timestamp();
+    let mut all = devices().lock().expect("LiveKit devices");
+    let Some(known) = all.get_mut(data_dir) else { return Vec::new() };
+    known.retain(|old| now - old.handed_out_at < DEVICE_KNOWN_SECONDS);
+    known.iter().rev().cloned().collect()
+}
+
 fn waiting() -> &'static Mutex<HashMap<String, Vec<(i64, RemovalScope)>>> {
     static WAITING: OnceLock<Mutex<HashMap<String, Vec<(i64, RemovalScope)>>>> = OnceLock::new();
     WAITING.get_or_init(Mutex::default)
@@ -232,56 +322,61 @@ impl LivekitRemovals {
     }
 
     async fn queue(&self, people: Vec<People>) {
-        let rooms = self.livekit_rooms().await;
+        let devices = known_devices(&self.data_dir);
+        let open = self.open_rooms().await;
         let mut payloads = Vec::new();
+        let mut lost = 0;
         for people in &people {
-            for (node_id, rooms) in &rooms {
+            let theirs: Vec<&Device> =
+                devices.iter().filter(|device| people.include(&device.identity)).collect();
+            // A room that was closed or moved to another node since may still hold a
+            // call. Nobody can join it through Wabi, so only those known to be there.
+            let mut rooms = open.clone();
+            for device in &theirs {
+                if !rooms.iter().any(|room| room.is(&device.room)) {
+                    rooms.push(device.room.clone());
+                }
+            }
+            let (reachable, unreachable) = self.reachable(rooms).await;
+            lost = lost.max(unreachable);
+            for (node_id, rooms) in reachable {
                 for rooms in rooms.chunks(ROOMS_PER_JOB) {
-                    payloads.push(sign_out_payload(node_id, rooms, people));
+                    payloads.push(sign_out_payload(&node_id, rooms, people, &named_in(&theirs, rooms)));
                 }
             }
         }
+        warn_about(lost);
         self.submit(payloads).await;
     }
 
-    /// This server's open rooms on LiveKit nodes, by node, the newest first.
-    async fn livekit_rooms(&self) -> BTreeMap<String, Vec<Room>> {
+    /// This server's open rooms that have a node, the newest first.
+    async fn open_rooms(&self) -> Vec<Room> {
         let mut open = self.rooms.list_rooms().await;
         open.retain(|room| matches!(room.status, MediaRoomStatus::Assigned | MediaRoomStatus::Active));
         open.sort_by(|a, b| b.assigned_at.cmp(&a.assigned_at).then_with(|| a.room_id.cmp(&b.room_id)));
-        self.reachable(open.iter().filter_map(Room::of).collect()).await
+        open.iter().filter_map(Room::of).collect()
     }
 
-    /// Group rooms by node, and leave out what no job can reach.
-    async fn reachable(&self, rooms: Vec<Room>) -> BTreeMap<String, Vec<Room>> {
+    /// Group LiveKit rooms by node. The number says how many no job can reach.
+    async fn reachable(&self, rooms: Vec<Room>) -> (BTreeMap<String, Vec<Room>>, usize) {
         let nodes = self.nodes.list_nodes().await;
         let catalog = media_node_catalog::global(&self.data_dir);
         let mut by_node: BTreeMap<String, Vec<Room>> = BTreeMap::new();
         let mut lost = 0;
         for room in rooms {
-            let livekit = catalog
-                .get(&room.node_id)
-                .await
-                .is_some_and(|record| record.advertisement.provider == "livekit");
-            if !livekit {
-                continue;
-            }
-            let paired = nodes
-                .iter()
-                .any(|node| node.node_id == room.node_id && node.status != NodeStatus::Revoked);
-            if paired && room.acceptable() {
-                by_node.entry(room.node_id.clone()).or_default().push(room);
-            } else {
-                lost += 1;
+            let status = nodes.iter().find(|node| node.node_id == room.node_id).map(|node| &node.status);
+            let provider = catalog.get(&room.node_id).await.map(|record| record.advertisement.provider);
+            match (status, provider.as_deref()) {
+                // Revoking a node also forgets what kind of node it was.
+                (Some(NodeStatus::Revoked), Some("livekit") | None) => lost += 1,
+                (Some(_), Some("livekit")) if room.acceptable() => {
+                    by_node.entry(room.node_id.clone()).or_default().push(room);
+                }
+                (Some(_), Some("livekit")) => lost += 1,
+                _ => {}
             }
         }
-        if lost > 0 {
-            tracing::warn!(
-                "{lost} LiveKit room(s) are on a Media Node that was revoked, or have an old name \
-                 the node refuses; no removal could be queued for them, and {MAY_STILL_BE_IN_CALL}"
-            );
-        }
-        by_node
+        (by_node, lost)
     }
 
     async fn submit(&self, payloads: Vec<Value>) {
@@ -299,16 +394,40 @@ impl LivekitRemovals {
     }
 }
 
+fn warn_about(unreachable_rooms: usize) {
+    if unreachable_rooms > 0 {
+        tracing::warn!(
+            "{unreachable_rooms} media room(s) are on a Media Node that was revoked, or have an old \
+             name that the node refuses; no LiveKit removal could be queued for them, and \
+             {MAY_STILL_BE_IN_CALL}"
+        );
+    }
+}
+
+/// The devices to name in a job about these rooms, each once and the newest first.
+/// Those that do not fit are still found by their account or their sign-in.
+fn named_in<'a>(devices: &[&'a Device], rooms: &[Room]) -> Vec<&'a str> {
+    let mut named: Vec<&str> = Vec::new();
+    for device in devices {
+        if !named.contains(&device.identity.as_str()) && rooms.iter().any(|room| room.is(&device.room)) {
+            named.push(&device.identity);
+        }
+    }
+    named
+}
+
 /// The job as `validate_removal_payload` in scripts/wabi-media-node.py reads it.
 /// The node refuses a field it does not know.
-fn sign_out_payload(node_id: &str, rooms: &[Room], people: &People) -> Value {
+fn sign_out_payload(node_id: &str, rooms: &[Room], people: &People, devices: &[&str]) -> Value {
     // Servers before this one signed the bare account name. With a sign-in to
     // keep, it may be that one's own device, and a name in a job always counts.
-    let identities: Vec<String> = if people.keep_tags.is_empty() {
+    let mut identities: Vec<String> = if people.keep_tags.is_empty() {
         people.accounts.iter().map(|id| format!("user:{id}")).collect()
     } else {
         Vec::new()
     };
+    identities.extend(devices.iter().map(|identity| identity.to_string()));
+    identities.truncate(DEVICES_PER_JOB);
     json!({
         "operation": "remove_participants",
         "assignedNodeId": node_id,
@@ -376,6 +495,40 @@ mod tests {
         assert_eq!(jobs.len(), 63);
         assert!(jobs.iter().all(|job| job.accounts.len() <= NAMES_PER_JOB));
         assert_eq!(jobs.iter().map(|job| job.accounts.len()).sum::<usize>(), 500);
+    }
+
+    #[test]
+    fn one_account_cannot_push_other_devices_out_of_memory() {
+        let dir = "one_account_cannot_push_other_devices_out_of_memory";
+        let room = MediaRoom {
+            room_id: "room-1".into(),
+            channel_id: "c".into(),
+            tenant_namespace: "t".into(),
+            external_room_name: "wabi-t-room-1".into(),
+            created_at: chrono::Utc::now(),
+            assigned_node_id: Some("n".into()),
+            assigned_at: None,
+            status: MediaRoomStatus::Active,
+            sfu_endpoint: None,
+            max_participants: 1,
+            current_participants: 0,
+        };
+        let now = chrono::Utc::now().timestamp();
+        remember_device_at(dir, "user:4:signin:none:device:a", &room, now);
+        for number in 0..5000 {
+            remember_device_at(dir, &format!("user:42:signin:none:device:{number}"), &room, now);
+        }
+        let known = known_devices(dir);
+        assert_eq!(known.len(), 1 + DEVICES_KNOWN_PER_ACCOUNT);
+        assert_eq!(known[0].identity, "user:42:signin:none:device:4999");
+        assert_eq!(known.last().unwrap().identity, "user:4:signin:none:device:a");
+        // The same device again takes no second place.
+        remember_device_at(dir, "user:4:signin:none:device:a", &room, now);
+        assert_eq!(known_devices(dir).len(), known.len());
+        for account in 100..5000 {
+            remember_device_at(dir, &format!("user:{account}:signin:none:device:a"), &room, now);
+        }
+        assert_eq!(known_devices(dir).len(), DEVICES_KNOWN);
     }
 
     #[test]

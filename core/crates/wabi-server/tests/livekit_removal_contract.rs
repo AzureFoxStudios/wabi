@@ -11,6 +11,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tower::ServiceExt;
 use wabi_server::{
     api::{
+        livekit_removal::remember_device_at,
         media_permissions::{
             livekit_account_prefix, livekit_device_identity, livekit_sign_in_prefix,
             livekit_sign_in_tag,
@@ -376,6 +377,15 @@ impl Fixture {
         rooms.mark_active(&room.room_id, &self.node_id, "wss://media.example".into()).await.unwrap()
     }
 
+    /// As if this server had handed the device a join token `seconds_ago`.
+    async fn joined(&self, user: u64, sign_in: &str, channel: &str, seconds_ago: i64) -> String {
+        let room = self.state.media_registry.find_by_channel(channel).await.unwrap();
+        let identity = livekit_device_identity(user as i64, Some(sign_in), &format!("{channel}-{seconds_ago}"));
+        let at = chrono::Utc::now().timestamp() - seconds_ago;
+        remember_device_at(&self.state.config.data_dir, &identity, &room, at);
+        identity
+    }
+
     async fn room_ids(&self) -> std::collections::BTreeSet<String> {
         self.state.media_registry.list_rooms().await.into_iter().map(|room| room.room_id).collect()
     }
@@ -657,4 +667,70 @@ async fn more_rooms_than_one_job_may_name_are_spread_over_jobs() {
     assert_eq!(sizes, [64, 1]);
     let named: std::collections::BTreeSet<_> = jobs.iter().flat_map(named_rooms).collect();
     assert_eq!(named, f.room_ids().await);
+}
+
+fn names(job: &Value) -> std::collections::BTreeSet<String> {
+    job["identities"].as_array().unwrap().iter().map(|one| one.as_str().unwrap().into()).collect()
+}
+
+/// The node cannot see a device whose connection just dropped, so the job names it.
+#[tokio::test]
+async fn a_removal_names_the_devices_that_were_handed_a_join_token() {
+    let f = Fixture::new().await;
+    let (phone, laptop) = (new_sign_in(), new_sign_in());
+    let on_phone = f.joined(f.member, &phone, &f.channels[0], 1).await;
+    let hours_ago = f.joined(f.member, &phone, &f.channels[1], 5 * 3600).await;
+    let on_laptop = f.joined(f.member, &laptop, &f.channels[0], 1).await;
+    f.joined(f.member, &phone, &f.channels[2], 25 * 3600).await; // too long ago
+    f.joined(f.owner, &new_sign_in(), &f.channels[0], 1).await; // somebody else
+    f.state.end_sign_in(phone).await.unwrap();
+    assert_eq!(names(&f.only_removal().await), [on_phone.clone(), hours_ago.clone()].into());
+
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    let jobs = f.removals().await;
+    assert_eq!(jobs.len(), 2, "{jobs:#?}");
+    let account = format!("user:{}", f.member);
+    assert_eq!(names(&jobs[1]), [account, on_phone, hours_ago, on_laptop].into());
+}
+
+#[tokio::test]
+async fn signing_other_devices_out_never_names_the_kept_one() {
+    let f = Fixture::new().await;
+    let (kept, other) = (new_sign_in(), new_sign_in());
+    f.joined(f.member, &kept, &f.channels[0], 1).await;
+    let gone = f.joined(f.member, &other, &f.channels[0], 1).await;
+    // A socket from before sign-in ids may belong to the kept sign-in.
+    let room = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    let unknown = livekit_device_identity(f.member as i64, None, "old");
+    remember_device_at(&f.state.config.data_dir, &unknown, &room, chrono::Utc::now().timestamp());
+    f.state.revoke_user_other_sessions(f.member as i64, &format!("{kept}.token")).await.unwrap();
+    let job = f.only_removal().await;
+    assert_eq!(job["keepSignInTags"], json!([livekit_sign_in_tag(Some(&kept))]));
+    assert_eq!(names(&job), [gone].into());
+}
+
+/// Closing a room in Wabi does not end the call that runs in LiveKit.
+#[tokio::test]
+async fn somebody_still_in_a_closed_rooms_call_is_removed_too() {
+    let f = Fixture::new().await;
+    let device = f.joined(f.member, &new_sign_in(), &f.channels[0], 60).await;
+    let closed = f.state.media_registry.find_by_channel(&f.channels[0]).await.unwrap();
+    f.state.media_registry.close_room(&closed.room_id).await.unwrap();
+    f.state.revoke_user(f.member as i64).await.unwrap();
+    let job = f.only_removal().await;
+    assert!(named_rooms(&job).contains(&closed.room_id));
+    assert!(names(&job).contains(&device));
+    // Nobody else is known to be there, so nobody else's job names it.
+    f.state.revoke_user(f.owner as i64).await.unwrap();
+    assert!(!named_rooms(&f.removals().await[1]).contains(&closed.room_id));
+}
+
+#[tokio::test]
+async fn a_job_never_names_more_devices_than_the_node_accepts() {
+    let f = Fixture::new().await;
+    for user in 1000..1300 {
+        f.joined(user, &new_sign_in(), &f.channels[0], 1).await;
+    }
+    f.state.revoke_all_tokens().await.unwrap();
+    assert_eq!(f.only_removal().await["identities"].as_array().unwrap().len(), 256);
 }
