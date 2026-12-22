@@ -675,7 +675,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Queued and held: 4 tasks; 2 queued (8e), 2 held. Tasks are in the build order; nothing built is named.
 - **Bot activity log (fourth reply): promoting into Lore.** Can promoting a message into Lore name a private chat to someone outside it?
   - Decided (the agent's choice, open to your correction): One refusal the owner did not ask for: promoting a message into Lore no longer names a private chat to a person outside it.
-  - Stands: Queued. Planned with the bot activity log tasks; nothing built is named.
+  - Stands: Built: 1 task (22 December, `dce4d5a`, merged at `3021627`). On the branch only: not in `main`, not live.
 - **Lore role settings (9).** Who receives the Lore role settings when they change?
   - Decided (the agent's choice, open to your correction): The full settings go to whoever may open the Lore role editor today: the owner, admins and Admin-role holders. Other registered members get an empty 'changed' signal. Guests get nothing.
   - Stands: Queued. Planned; nothing built is named.
@@ -702,14 +702,14 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Bot activity log and private chat ids.** Should the bot activity log show the ids of private chats, or hide them?
   - You said: "setting for privacy vs record"
   - Decided (your decision): A setting the owner changes: private chat ids in the bot activity log are masked, or kept as a record. Agent's reading of the default: masked, because the owner called private chats private in answer 28 and a DM's id contains both people's account numbers. If the settings file cannot be read, the ids are masked.
-  - Stands: Queued. Planned on 2026-12-11 and placed in the build order. The file names nothing built for this setting.
+  - Stands: Built (22 December, `a30247c`, `2ebac98`, `a60b3e1`, merged at `3021627`; the switch is in Admin, Privacy). On the branch only: not in `main`, not live. Still open: whether the server should also stop writing the ids to its log file.
 - **Fifth reply, question 1.** What guardrails apply to assistant work (the design for question 32)?
   - You said: "1a"
   - Decided (your decision): (a): only the member who asked for assistant work, or staff above them, moves it to another bot. A bot can be marked as paid for by one member; after that it works only for that member and for projects they share it with. There is no per-member daily limit.
   - Stands: Queued: 6 tasks; 6 queued (8e, 8f). This released the held question-32 tasks. They are in the build order and stay there after the AI direction was mapped. The file names nothing built.
 - **Bot activity log (fourth reply).** How does hiding private chat ids in the bot activity log work?
   - Decided (the agent's choice, open to your correction): Masked is the default. Groups are masked as well as DMs. A masked entry also drops its message ids, which could be turned back into a chat id. Masking happens when the log is read; the server's log file keeps every id, so the choice can be undone and whoever runs the machine can still read it. Only the owner changes the setting, with no second password.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (22 December, `a30247c`, `2ebac98`, `a60b3e1`, merged at `3021627`; the switch is in Admin, Privacy). On the branch only: not in `main`, not live. Still open: whether the server should also stop writing the ids to its log file.
 - **Assistant guardrails (fifth reply, 1): staff above them.** Who counts as 'staff above them' for moving someone's assistant run?
   - Decided (the agent's choice, open to your correction): 'Staff above them' uses the strict rank rule. So an equal rank cannot move someone's run, and the admins switch does not apply.
   - Stands: Queued. Planned; nothing built is named.
@@ -755,7 +755,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Pausing needs one confirm. Resuming needs the owner's password. Nothing is deleted. A settings file that cannot be read means bots are paused.
   - Then (the agent's choice, open to your correction): A Project run that was in progress needs a member to press resume afterwards. The switch does not stop a bot's own program from running or spending elsewhere. Messages already posted stay.
   - Then (the agent's choice, open to your correction): Taken as recommended, open to correction: only the owner presses "Pause all bots". The owner's "a bit nuclear?" is read as a worry about destroying things, so it is one switch that deletes nothing.
-  - Stands: Queued: 4 tasks; 4 queued (8e, 8f). Belongs to the P4 plan (seven p4- tasks). Not built.
+  - Stands: Partly built: the switch, the refusals and the owner's screen are built (22 December, merged at `3021627`; the switch is in Admin, Channels, not in Admin, Users). Queued: the row in the planned rules list (`p4-dash-bots-paused-row`). On the branch only: not in `main`, not live. Not tried with a real AI app.
 - **AI direction: design before building.** When may building start on the AI direction?
   - Decided (the agent's choice, open to your correction): Nothing is built for the AI direction until the owner has seen a design and said yes. A read-only round designs it against the code: three independent designs, attacked and judged.
   - Stands: Planned, not queued. Design round described; no design or build is reported in these lines.
@@ -767,7 +767,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Resuming runs the queue. There is no extra "hold" button.
   - Then (the agent's choice, open to your correction): No. Waiting requests do not expire.
   - Then (the agent's choice, open to your correction): In the file's words, a run that was half-done at the pause still needs a member. I read it as: it does not carry on by itself after a resume.
-  - Stands: Queued: 7 tasks; 7 queued (8e, 8f). Part of the F2 plan (p4- tasks, rounds 8d to 8f). Not built.
+  - Stands: Partly built: requests wait, can be cancelled, and the owner sees how many wait before resuming (22 December, merged at `3021627`). Queued: the sentence in the members' Assistant panel (`p4-assistant-ui-waiting-says-bots-paused`). On the branch only: not in `main`, not live.
 - **AI design.** How does an AI take part in a server, and who is responsible for it?
   - Decided (the agent's choice, open to your correction): Each AI has its own account and works under the same room rules as a person. A member asks for one. The owner approves it once, with a password. That member is its keeper: they hold its key, choose its rooms, decide who may wake it, and can pause it.
   - Then (the agent's choice, open to your correction): An AI never reaches further than its keeper. It is refused wherever the keeper is refused (not in the room, banned, timed out, muted). Only the keeper can put it in a room or bring it into a private chat. A keeper who is banned takes their AI with them.

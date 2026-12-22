@@ -31,6 +31,7 @@ need a Wabi with a public https address. Codex also works with a private one.
 | Each write also needs that member to be able to write: not timed out, rules accepted, and not changing a page that outranks them. | `api/ai_tools.rs` |
 | Rotating or disabling the bot ends the connection. | `live_connection` |
 | A Project marked as a human space takes no new connection and no new Allow. A connection made earlier is refused every card and wiki page until the Project is an AI space again. | `refuse_human_space`, `channel_access.rs` |
+| While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
 
@@ -67,8 +68,8 @@ lasts a minute. Other sites cannot show the page in a frame.
 Codex 0.177.4 signed in for real against a disposable server on 2026-12-22. Claude
 and ChatGPT have not been tried: their return addresses are the ones the owner's
 separate connectors already use, and the sign-in steps are the same. Merged into `main` and
-live since 2026-12-22; no human security review has been done. The rule about human
-spaces in the table is newer: it is on the branch
+live since 2026-12-22; no human security review has been done. The rules about human
+spaces and about the pause of all bots are newer: they are on the branch
 `claude/bold-pasteur-gfch5s` only.
 
 ## Tests
