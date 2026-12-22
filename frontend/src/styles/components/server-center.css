@@ -248,11 +248,11 @@
 	border-color: transparent;
 	color: var(--w-mute);
 }
-.admin-workbench :is(.ui-btn-danger, .ui-btn-danger-ghost, .admin-btn.danger) {
+.admin-workbench :is(.ui-btn-danger-ghost, .admin-btn.danger) {
 	border-color: color-mix(in srgb, var(--w-danger) 50%, transparent);
 	color: var(--w-danger);
 }
-.admin-workbench :is(.ui-btn-danger, .ui-btn-danger-ghost, .admin-btn.danger):hover:not(:disabled) {
+.admin-workbench :is(.ui-btn-danger-ghost, .admin-btn.danger):hover:not(:disabled) {
 	background: color-mix(in srgb, var(--w-danger) 12%, transparent);
 }
 .admin-workbench :is(.admin-select, .admin-search, .runtime-form-grid input:not([type='checkbox'])) {
@@ -319,15 +319,14 @@
 }
 
 /* ---------- section headings ---------- */
-.admin-workbench :is(.admin-section-label, .card-kicker) {
+.admin-workbench :is(.card-kicker) {
 	display: block;
 	color: var(--w-faint);
 	font: var(--w-t-kicker);
 	letter-spacing: 0.12em;
 	text-transform: uppercase;
 }
-.admin-workbench :is(
-	.admin-home-card h2,
+.admin-workbench :is(.admin-home-card h2,
 	.admin-section > h4,
 	.compression-header > h4,
 	.admin-title-row h3,
@@ -337,8 +336,7 @@
 	.bots-paused h3,
 	.bot-rooms > details > summary strong,
 	.bot-rooms > summary strong,
-	.community-roles > summary strong
-) {
+	.community-roles > summary strong) {
 	margin: 0;
 	color: var(--w-text);
 	font: var(--w-t-heading);

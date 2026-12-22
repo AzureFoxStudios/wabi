@@ -82,7 +82,11 @@
 	let profileImportPromptTargetKey = '';
 	let profileImportPromptMessage = '';
 	let perfToastVisible = false;
-	let perfToastDismissed = false;
+	const PERF_NOTE_SEEN = 'wabi_perf_note_seen';
+	function closePerfNote() {
+		perfToastVisible = false;
+		try { localStorage.setItem(PERF_NOTE_SEEN, '1'); } catch { /* storage unavailable: it shows again next time */ }
+	}
 
 	// Phase 3 boot optimization: LayoutRouter (and the ~2.4 MB app world it
 	// drags in) is loaded via dynamic import, taken only when a session exists
@@ -195,7 +199,7 @@
 			}
 
 			// One-time performance toast when weak GPU was auto-detected
-			if (!$animationQuality.userOverride && $animationQuality.cssOnly) {
+			if (!$animationQuality.userOverride && $animationQuality.cssOnly && !localStorage.getItem(PERF_NOTE_SEEN)) {
 				scheduleNonCritical(() => {
 					if (!disposed) {
 						perfToastVisible = true;
@@ -578,16 +582,16 @@
 
 {#if !isBootstrapping}
 	<!-- Performance auto-detect toast -->
-	{#if perfToastVisible}
+	{#if perfToastVisible && loggedIn}
 		<div class="perf-toast">
 			<Notice
 				tone="info"
 				title={$_('app_page.perf_title')}
 				text={$_('app_page.perf_desc')}
 				retryLabel={$_('app_page.perf_settings_path')}
-				onretry={() => { perfToastDismissed = true; window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}
+				onretry={() => { closePerfNote(); window.dispatchEvent(new CustomEvent('wabi:open-settings', { detail: { tab: 'accessibility' } })); }}
 				dismissLabel={$_('common.dismiss')}
-				ondismiss={() => { perfToastVisible = false; perfToastDismissed = true; }}
+				ondismiss={closePerfNote}
 			/>
 		</div>
 	{/if}

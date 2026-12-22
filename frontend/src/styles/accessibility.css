@@ -28,11 +28,7 @@
 
 [data-ambient='true']:where(:not([data-char='contrast'])) .channel-sidebar,
 [data-ambient='true']:where(:not([data-char='contrast'])) .dm-panel,
-[data-ambient='true']:where(:not([data-char='contrast'])) .user-panel,
-[data-ambient='true']:where(:not([data-char='contrast'])) .right-panel-content,
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .panel-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .call-shell .active-call-container {
+[data-ambient='true']:where(:not([data-char='contrast'])) .user-panel {
 	/* The `background` shorthand (not background-color) also clears the component's own
 	   gradient layers, which would otherwise paint over the canvas. */
 	background: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;
@@ -41,20 +37,13 @@
 	backdrop-filter: blur(var(--surface-frost-blur, 0px));
 }
 
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-header,
-[data-ambient='true']:where(:not([data-char='contrast'])) .panel-header {
-	background: rgba(var(--surface-raised-rgb), var(--surface-frost-opacity, 1)) !important;
-}
-
-[data-ambient='true']:where(:not([data-char='contrast'])) .input-wrapper,
 [data-ambient='true']:where(:not([data-char='contrast'])) .input-container {
 	background: transparent !important;
 	box-shadow: none !important;
 }
 
 [data-ambient='true']:where(:not([data-char='contrast'])) .chat-container,
-[data-ambient='true']:where(:not([data-char='contrast'])) .main-content,
-[data-ambient='true']:where(:not([data-char='contrast'])) .chat-content {
+[data-ambient='true']:where(:not([data-char='contrast'])) .main-content {
 	/* Surface colour only — the background image lives on .chat-container::before
 	   (chat-core.css) so blur can apply to it; painting it here too would double it. */
 	background-color: rgba(var(--surface-base-rgb), var(--surface-frost-opacity, 1)) !important;

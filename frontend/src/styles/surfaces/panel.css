@@ -37,7 +37,6 @@
    living background, like the peek (main-layout-part1.css). The old translucent fills and the
    forced-transparent layers inside the panel that let the effect through are gone. */
 
-
 /* HELD FOR w1-dialogs-popouts (the dialogs surface) — WhiteboardBoardSettings.svelte is a
    BaseModal dialog over the whiteboard on center stage, not a panel; the component itself has no
    wave-1 owner, so its body is put on the kit grammar from here (§7.5, §7.1, §7.25):
@@ -68,46 +67,6 @@
 	margin: 0;
 	color: var(--w-mute);
 	font: var(--w-t-small);
-}
-:root .board-settings-body .wb-settings-segmented {
-	display: inline-flex;
-	flex-wrap: nowrap;
-	align-self: flex-start;
-	gap: 2px;
-	padding: 2px;
-	overflow: visible;
-	border: var(--w-bw, 1px) solid var(--w-line);
-	border-radius: calc(var(--radius-md) + 2px);
-	background: var(--w-bg2);
-}
-:root .board-settings-body .wb-settings-seg-btn {
-	flex: 0 0 auto;
-	min-height: 26px;
-	padding: 0 12px;
-	border: 0;
-	border-radius: var(--radius-inner);
-	background: transparent;
-	color: var(--w-mute);
-	font: var(--w-t-label-sm);
-	transition: background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease), box-shadow var(--w-dur-1) var(--w-ease);
-}
-:root .board-settings-body .wb-settings-seg-btn + .wb-settings-seg-btn {
-	border-left: 0;
-}
-:root .board-settings-body .wb-settings-seg-btn:hover {
-	color: var(--w-text);
-}
-:root .board-settings-body .wb-settings-seg-btn:is(.active, [aria-checked='true']) {
-	background: var(--w-bg);
-	color: var(--w-text);
-	box-shadow: 0 0 0 var(--w-bw, 1px) var(--w-line-strong), var(--w-shadow-1);
-}
-:root[data-mode='light'] .board-settings-body .wb-settings-seg-btn:is(.active, [aria-checked='true']) {
-	background: var(--w-lift);
-}
-:root .board-settings-body .wb-settings-seg-btn:focus-visible {
-	outline: 2px solid var(--w-accent);
-	outline-offset: -2px;
 }
 :root .board-settings-body select,
 :root .board-settings-body .custom-roles input[type='search'] {
@@ -142,43 +101,6 @@
 	gap: 8px;
 	padding-top: 16px;
 	border-top: var(--w-bw, 1px) solid var(--w-line);
-}
-/* Ink Save and a quiet Cancel, drawn in the component's DOM order so what you see is what Tab
-   reaches (WCAG 2.4.3, 1.3.2). §7.13 puts Cancel first; that is a markup change in
-   WhiteboardBoardSettings.svelte (handed off), never a CSS reorder. */
-:root .board-settings-body .wb-settings-cancel {
-	min-height: 32px;
-	padding: 0 12px;
-	border: 0;
-	border-radius: var(--radius-md);
-	background: transparent;
-	color: var(--w-mute);
-	font: var(--w-t-label);
-}
-:root .board-settings-body .wb-settings-cancel:hover {
-	border-color: transparent;
-	background: var(--w-raise);
-	color: var(--w-text);
-}
-:root .board-settings-body .wb-settings-save {
-	min-height: 32px;
-	padding: 0 12px;
-	border: var(--w-bw, 1px) solid var(--w-text);
-	border-radius: var(--radius-md);
-	background: var(--w-text);
-	color: var(--w-bg);
-	font: var(--w-t-label);
-}
-:root .board-settings-body .wb-settings-save:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--w-text) 86%, var(--w-bg));
-}
-:root .board-settings-body .wb-settings-save:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
-}
-:root .board-settings-body :is(.wb-settings-save, .wb-settings-cancel):focus-visible {
-	outline: 2px solid var(--w-accent);
-	outline-offset: 2px;
 }
 
 /* (The DM protection pills and the left-barred encryption gate that sat here are gone: the

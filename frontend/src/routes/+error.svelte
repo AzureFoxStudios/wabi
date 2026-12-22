@@ -41,8 +41,8 @@
 				: $_('error_page.workspace_yours')}
 		</p>
 		<div class="public-actions">
-			<a class="public-action public-action-primary" href="/">{$_('error_page.back_to_wabi')}</a>
-			<button class="public-action" type="button" on:click={() => history.back()}>{$_('error_page.go_back')}</button>
+			<a class="w-btn w-btn--lg w-btn--primary" href="/">{$_('error_page.back_to_wabi')}</a>
+			<button class="w-btn w-btn--lg" type="button" on:click={() => history.back()}>{$_('error_page.go_back')}</button>
 		</div>
 	</main>
 </div>

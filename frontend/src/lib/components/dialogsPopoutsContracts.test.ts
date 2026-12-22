@@ -56,7 +56,7 @@ describe('dialogs on the kit frame', () => {
 	test('Board settings draws its buttons in DOM order (no CSS reorder)', () => {
 		const panel = read('../../styles/surfaces/panel.css');
 		const block = panel.slice(panel.indexOf('HELD FOR w1-dialogs-popouts'), panel.indexOf('w1-switcher-dms, wave 1b'));
-		expect(block).toContain('.wb-settings-save');
+		expect(block).toContain('.wb-settings-actions');
 		expect(block).not.toMatch(/\border:\s*\d/);
 	});
 

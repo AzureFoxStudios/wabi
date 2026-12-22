@@ -3,8 +3,6 @@
    Extracted from messagelist.css
    ========================================================================== */
 
-
-
 	@media (max-width: 640px) {
 		.album-message-card {
 			grid-template-columns: 1fr;
@@ -14,7 +12,6 @@
 			justify-content: flex-start;
 		}
 	}
-
 
 	/* ========== MOBILE STYLES ========== */
 	@media (max-width: 768px) {
@@ -117,11 +114,6 @@
 			height: 20px;
 		}
 
-		.timestamp-action {
-			font-size: 0.65rem;
-			padding: 0 3px;
-		}
-
 		/* Compact reply preview */
 		.reply-preview {
 			padding: 0.25rem;
@@ -219,10 +211,6 @@
 			padding: 0.375rem;
 		}
 
-		.file-icon {
-			font-size: 1.25rem;
-		}
-
 		.file-name {
 			font-size: 0.75rem;
 		}
@@ -282,36 +270,20 @@
 			height: 12px;
 		}
 
-		.edited-badge {
-			font-size: 0.65rem;
-		}
-
-		/* Load more - mobile */
-		.load-more-container {
-			padding: 0.5rem;
-		}
-
 		.load-more-btn {
 			width: 100%;
 			min-height: 44px;
 			justify-content: center;
 			font-size: var(--text-sm);
 			border-radius: var(--radius-md);
-			background: var(--surface-raised);
-			color: var(--text-secondary);
+			background: var(--w-bg2);
+			color: var(--w-mute);
 		}
 
 		.load-more-btn:active:not(:disabled) {
-			background: var(--surface-hover);
-		}
-
-		.no-more-messages {
-			font-size: var(--text-xs);
-			color: var(--text-muted);
-			padding: 0.5rem;
+			background: var(--w-raise);
 		}
 	}
-
 
 	/* Extra small screens */
 	@media (max-width: 400px) {

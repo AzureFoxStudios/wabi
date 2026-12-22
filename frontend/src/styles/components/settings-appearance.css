@@ -264,18 +264,3 @@
 .backdrop-file {
 	display: none;
 }
-
-/* Add-ons › Appearance: timed theme fields. */
-.timed-theme-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-	gap: 8px;
-	margin-bottom: 8px;
-}
-.timed-theme-field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	color: var(--w-mute);
-	font: var(--w-t-caption);
-}

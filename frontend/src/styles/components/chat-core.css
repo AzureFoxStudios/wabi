@@ -17,22 +17,6 @@
 		overflow: hidden;
 		}
 
-
-		.debug-version-footer {
-			position: absolute;
-			left: 50%;
-			bottom: 4px;
-			transform: translateX(-50%);
-			font-size: var(--text-xs);
-			letter-spacing: 0.03em;
-			color: var(--text-secondary);
-			opacity: 0.5;
-			pointer-events: none;
-			z-index: var(--z-sticky);
-			white-space: nowrap;
-		}
-
-
 	.chat-container::before {
 		content: '';
 		position: absolute;
@@ -51,7 +35,6 @@
 		z-index: var(--z-base);
 	}
 
-
 	.messages,
 	.whiteboard-surface,
 	.lore-channel-surface {
@@ -59,7 +42,6 @@
 		z-index: var(--z-base);
 		height: 100%;
 	}
-
 
 	.messages {
 		flex: 1;
@@ -72,7 +54,6 @@
 	}
 	.lore-channel-surface.discussion-mode { flex: none; height: auto; }
 
-
 	.whiteboard-surface {
 		flex: 1;
 		height: 100%;
@@ -81,7 +62,6 @@
 		padding: 0;
 		background: transparent;
 	}
-
 
 	/* Project (lore) channel default view: the repo workspace fills the
 	   center stage exactly like the whiteboard surface does. */
@@ -100,7 +80,6 @@
 		min-width: 0;
 	}
 
-
 	.whiteboard-surface .whiteboard-shell {
 		flex: 1;
 		min-height: 0;
@@ -109,19 +88,15 @@
 		box-shadow: none;
 	}
 
-
 	.surface-hidden {
 		display: none !important;
 	}
-
 
 	.emoji-picker-loading {
 		padding: 0.75rem;
 		color: var(--text-secondary);
 		font-size: var(--text-sm);
 	}
-
-
 
 	.messages {
 		flex: 1;
@@ -134,7 +109,6 @@
 		position: relative;
 	}
 
-
 	.messages-pane {
 		display: flex;
 		flex-direction: column;
@@ -142,98 +116,6 @@
 		min-height: 100%;
 		padding: 0;
 	}
-
-
-	.typing-indicator {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		color: var(--text-secondary);
-		font-size: var(--text-sm, 0.8125rem);
-		font-style: italic;
-		padding: 0.25rem var(--space-3, 0.75rem);
-		opacity: 0.85;
-	}
-
-
-	.typing-dots {
-		display: inline-block;
-		width: 6px;
-		height: 6px;
-		background: var(--accent-primary-color);
-		border-radius: 50%;
-		animation: typing 1.4s infinite;
-		position: relative;
-	}
-
-
-	.typing-dots::before,
-	.typing-dots::after {
-		content: '';
-		position: absolute;
-		top: 0;
-		width: 6px;
-		height: 6px;
-		background: var(--accent-primary-color);
-		border-radius: 50%;
-		animation: typing 1.4s infinite;
-	}
-
-
-	.typing-dots::before {
-		left: -10px;
-		animation-delay: 0.2s;
-	}
-
-
-	.typing-dots::after {
-		left: 10px;
-		animation-delay: 0.4s;
-	}
-
-
-	.composer-rate-limit-notice {
-		width: 100%;
-		padding: 0.25rem var(--space-3, 0.75rem);
-		border-radius: var(--radius-md, 8px);
-		border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
-		background: color-mix(in srgb, var(--color-danger) 14%, transparent);
-		color: color-mix(in srgb, var(--color-danger) 88%, var(--text-heading) 12%);
-		font-size: var(--text-sm, 0.8125rem);
-		font-weight: 600;
-		letter-spacing: 0.01em;
-	}
-
-	/* E2EE composer status: muted warning when plaintext, green lock when encrypted. */
-	.composer-e2ee-status {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		width: 100%;
-		padding: 0.2rem var(--space-3, 0.75rem);
-		font-size: var(--text-xs, 0.75rem);
-		color: var(--text-muted, #9999ff);
-	}
-
-	.composer-e2ee-status .composer-e2ee-icon {
-		display: inline-flex;
-		font-size: 0.7rem;
-		line-height: 1;
-	}
-
-	.composer-e2ee-status .composer-e2ee-label {
-		font-weight: 500;
-		letter-spacing: 0.01em;
-	}
-
-	.composer-e2ee-status.locked {
-		color: color-mix(in srgb, #34d399 88%, var(--text-heading) 12%);
-	}
-
-	.composer-e2ee-status.locked .composer-e2ee-icon {
-		color: #34d399;
-	}
-
 
 	:where(.input-container) > textarea {
 		flex: 1;
@@ -261,30 +143,18 @@
 		border-radius: var(--radius-sm, 4px);
 	}
 
-
 	:where(.input-container) > textarea::-webkit-scrollbar {
 		width: 8px;
 	}
-
 
 	:where(.input-container) > textarea::-webkit-scrollbar-track {
 		background: transparent;
 	}
 
-
 	:where(.input-container) > textarea::-webkit-scrollbar-thumb {
 		background: color-mix(in srgb, var(--accent-primary-color) 24%, var(--border-subtle) 76%);
 		border-radius: var(--radius-full);
 	}
-
-
-	.gif-caption-hint {
-		width: 100%;
-		padding: 0 0.22rem;
-		font-size: var(--text-xs);
-		color: var(--text-secondary);
-	}
-
 
 	.file-gallery, .upload-progress-bar {
 		width: 100%;
@@ -295,7 +165,6 @@
 		border-radius: var(--radius-lg) var(--radius-lg) var(--radius-none) var(--radius-none);
 	}
 
-
 	@keyframes typing {
 		0%, 60%, 100% {
 			opacity: 0.3;
@@ -304,7 +173,6 @@
 			opacity: 1;
 		}
 	}
-
 
 	@keyframes fadeIn {
 		from {
@@ -317,7 +185,6 @@
 		}
 	}
 
-
 	@keyframes fadeOut {
 		from {
 			background-color: var(--surface-modal-overlay, var(--surface-modal-overlay, rgba(0, 0, 0, 0.5)));
@@ -328,7 +195,6 @@
 			opacity: 0;
 		}
 	}
-
 
 	@keyframes pulse {
 		0%, 100% {

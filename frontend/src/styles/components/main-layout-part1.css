@@ -33,7 +33,6 @@
 	min-height: 0;
 }
 
-
 .chat-stack {
 	height: 100%;
 	width: 100%;
@@ -473,6 +472,5 @@
 /* --- Mobile Styles --- */
 .mobile-bottom-nav { display: none; }
 .mobile-right-overlay { display: none; }
-.mobile-nav-grabber { display: none; }
 .mobile-panel-backdrop { display: none; }
 

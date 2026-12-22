@@ -34,7 +34,6 @@
 	font: var(--w-t-ui);
 }
 :root .modal[role='dialog'] input:focus { outline: none; border-color: var(--w-accent); box-shadow: var(--w-ring); }
-:root .modal[role='dialog'] .modal-footer { border-top: var(--w-bw, 1px) solid var(--w-line); }
 
 /* HELD FOR w1-wiki-notes (WikiChannel.svelte): the wiki's titles and prose headings.
    surfaces/headings.css sizes every h1 in center stage at 28px / 1.15 at (0,3,1) and sets serif

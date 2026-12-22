@@ -344,10 +344,6 @@ describe('settings styles', () => {
 		expect(appearanceCss).toMatch(/\.theme-option__name \{[^}]*flex-wrap: wrap/);
 	});
 
-	test('stacked legacy rows align to the top, so grid neighbours line up', () => {
-		expect(skin).toMatch(/\.setting-item-stack \{[^}]*justify-content: flex-start/);
-	});
-
 	test('kit rules are not restyled app-wide from this sheet', () => {
 		expect(skin).not.toMatch(/(^|[\s,}])\.w-range:focus-visible/);
 	});

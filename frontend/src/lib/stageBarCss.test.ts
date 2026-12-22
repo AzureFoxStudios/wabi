@@ -14,7 +14,6 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const skin = read('../styles/surfaces/stagebar.css');
-const chatHeaderCss = read('../styles/components/chat-header.css');
 const chatSearchCss = read('../styles/components/chat-search.css');
 const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
@@ -278,11 +277,7 @@ describe('stagebar.css: role-only skin', () => {
 		}
 	});
 
-	test('the legacy header and search sheets keep only what other surfaces still use', () => {
-		for (const retired of ['.chat-header', '.channel-title', '.dm-badge', '.spoiler-channel-badge', '.retention-channel-badge', '.header-action-group']) {
-			expect(withoutComments(chatHeaderCss)).not.toContain(retired);
-		}
-		expect(withoutComments(chatHeaderCss)).toContain('.header-actions');
+	test('the legacy search sheet keeps only what other surfaces still use', () => {
 		for (const retired of ['.search-container', '.search-input', '.search-icon', '.search-history-btn', 'ease-bounce']) {
 			expect(withoutComments(chatSearchCss)).not.toContain(retired);
 		}

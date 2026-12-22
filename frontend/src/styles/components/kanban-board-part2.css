@@ -63,16 +63,6 @@
 	margin-top: 8px;
 }
 
-:root[data-char='contrast'] .planner-task-dialog .ptd-signatures .sig-toggle:hover {
-	background: transparent;
-	box-shadow: inset 0 0 0 1px var(--w-line-strong);
-}
-@media (pointer: coarse) {
-	.planner-task-dialog .ptd-signatures .sig-toggle {
-		height: 44px;
-	}
-}
-
 .planner-task-dialog .ptd-foot {
 	padding-top: 16px;
 }

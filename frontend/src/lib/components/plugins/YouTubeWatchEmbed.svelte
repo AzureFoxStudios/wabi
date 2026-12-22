@@ -4,6 +4,8 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { getSocket } from '$lib/socket';
 	import ArtAssetsOverlay from './ArtAssetsOverlay.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import './YouTubeWatchEmbed.css';
 
 	interface QueueItem { id: string; videoId: string; title?: string; requestedBy?: string; }
@@ -162,10 +164,10 @@
 </script>
 
 <div class="watch-embed">
-	<div class="watch-topbar">
-		<button type="button" class="primary" on:click={() => (expanded = !expanded)}>{expanded ? $_('yt.hide_panel') : $_('yt.open_panel')}</button>
-		<button type="button" on:click={queueThisVideo} disabled={!initialVideoId || queued}>{queued ? $_('yt.queued_btn') : $_('yt.queue_this')}</button>
-		<button type="button" on:click={requestState}>{$_('yt.refresh')}</button>
+	<div class="watch-row">
+		<button type="button" class="w-btn w-btn--sm" aria-expanded={expanded} on:click={() => (expanded = !expanded)}><Icon name="screen" />{expanded ? $_('yt.hide_panel') : $_('yt.open_panel')}</button>
+		<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={queueThisVideo} disabled={!initialVideoId || queued}><Icon name={queued ? 'check' : 'plus'} />{queued ? $_('yt.queued_btn') : $_('yt.queue_this')}</button>
+		<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={requestState}><Icon name="refresh" />{$_('yt.refresh')}</button>
 	</div>
 
 	{#if expanded}
@@ -174,79 +176,86 @@
 			<ArtAssetsOverlay channelId={channelId} enabled={overlayEnabled} />
 		</div>
 
-		<div class="watch-controls">
-			<button type="button" on:click={play} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('yt.play')}</button>
-			<button type="button" on:click={pause} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('yt.pause')}</button>
-			<button type="button" on:click={skip} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('login.wizard.skip')}</button>
-			<input type="number" min="0" step="1" bind:value={seekInput} placeholder={$_('yt.seek_placeholder')} />
-			<button type="button" on:click={seek} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('yt.seek')}</button>
-			<label class="overlay-toggle"><input type="checkbox" bind:checked={overlayEnabled} /><span>{$_('yt.art_overlay')}</span></label>
+		<div class="watch-row">
+			<button type="button" class="w-btn w-btn--sm" on:click={play} disabled={!canPresent && room?.controlMode !== 'vote'}><Icon name="play" />{$_('yt.play')}</button>
+			<button type="button" class="w-btn w-btn--sm" on:click={pause} disabled={!canPresent && room?.controlMode !== 'vote'}><Icon name="pause" />{$_('yt.pause')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={skip} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('login.wizard.skip')}</button>
+			<span class="watch-seek">
+				<input class="w-field" type="number" min="0" step="1" bind:value={seekInput} placeholder={$_('yt.seek_placeholder')} aria-label={$_('yt.seek_placeholder')} />
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={seek} disabled={!canPresent && room?.controlMode !== 'vote'}>{$_('yt.seek')}</button>
+			</span>
+			<label class="w-choice"><input type="checkbox" class="w-check" bind:checked={overlayEnabled} /><span>{$_('yt.art_overlay')}</span></label>
 		</div>
 
-		<div class="watch-meta">
-			<span>{$_('yt.mode_value', { values: { mode: modeWord(room?.controlMode || 'presenter') } })}</span>
-			<span>{$_('yt.playing_value', { values: { value: room?.isPlaying ? $_('yt.yes') : $_('yt.no') } })}</span>
-			<span>{$_('yt.time_value', { values: { seconds: Math.round(room?.positionSec || 0) } })}</span>
-			<span>{$_('yt.queue_value', { values: { count: room?.queue?.length || 0 } })}</span>
-			<span>{$_('yt.moderation_value', { values: { value: room?.queueModerated ? $_('yt.on') : $_('yt.off') } })}</span>
+		<div class="watch-row">
+			<Segmented
+				label={$_('yt.who_controls')}
+				options={(['open', 'presenter', 'vote'] as const).map((value) => ({ value, label: modeWord(value) }))}
+				value={room?.controlMode || 'presenter'}
+				onchange={(value) => setMode(value as 'open' | 'presenter' | 'vote')}
+			/>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={claimPresenter}>{$_('yt.claim_presenter')}</button>
+			{#if canModerateQueue}<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => setQueueModeration(!(room?.queueModerated || false))}>{room?.queueModerated ? $_('yt.disable_mod') : $_('yt.enable_mod')}</button>{/if}
+			{#if room?.pendingVote}<button type="button" class="w-btn w-btn--sm" on:click={() => castVote(true)}><Icon name="check" />{$_('yt.vote_yes')}</button><button type="button" class="w-btn w-btn--sm" on:click={() => castVote(false)}><Icon name="x" />{$_('yt.vote_no')}</button>{/if}
 		</div>
 
-		<div class="watch-queue-panel">
-			<div class="queue-section-head"><div class="queue-section-title">{$_('yt.now_playing')}</div></div>
-			{#if nowPlayingItem}<article class="queue-card current"><img src={thumbFor(nowPlayingItem.videoId)} alt={$_('yt.now_thumb_alt')} loading="lazy" /><div class="queue-card-meta"><div class="queue-card-title">{titleFor(nowPlayingItem)}</div><div class="queue-card-sub">{$_('yt.id_value', { values: { id: displayId(nowPlayingItem.videoId) } })}</div>{#if requestCountFor(nowPlayingItem.videoId) > 1}<div class="queue-card-trend">{$_('yt.requested_times', { values: { count: requestCountFor(nowPlayingItem.videoId) } })}</div>{/if}</div></article>{:else}<div class="queue-empty">{$_('yt.nothing_playing')}</div>{/if}
+		<section class="watch-queue">
+			<h5>{$_('yt.now_playing')}</h5>
+			{#if nowPlayingItem}
+				<article class="queue-card">
+					<img src={thumbFor(nowPlayingItem.videoId)} alt={$_('yt.now_thumb_alt')} loading="lazy" />
+					<div class="queue-words">
+						<strong>{titleFor(nowPlayingItem)}</strong>
+						<span>{$_('yt.id_value', { values: { id: displayId(nowPlayingItem.videoId) } })} · {$_('yt.time_value', { values: { seconds: Math.round(room?.positionSec || 0) } })}</span>
+						{#if requestCountFor(nowPlayingItem.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(nowPlayingItem.videoId) } })}</span>{/if}
+					</div>
+				</article>
+			{:else}<p>{$_('yt.nothing_playing')}</p>{/if}
 
-			<div class="queue-section-head"><div class="queue-section-title">{$_('yt.up_next')}</div><button type="button" class="queue-clear-btn" on:click={queueClear} disabled={!canManageQueue || !room?.queue?.length}>{$_('yt.clear_queue')}</button></div>
+			<div class="queue-head">
+				<h5>{$_('yt.up_next')}<span class="w-count">{room?.queue?.length || 0}</span></h5>
+				{#if room?.queue?.length}<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={queueClear} disabled={!canManageQueue}>{$_('yt.clear_queue')}</button>{/if}
+			</div>
 			{#if room?.queue?.length}
-				<div class="queue-list">
-					{#each room.queue as item, idx (item.id)}
-						<article class="queue-card">
-							<img src={thumbFor(item.videoId)} alt={$_('yt.queue_thumb_alt')} loading="lazy" />
-							<div class="queue-card-meta">
-								<div class="queue-card-title">{titleFor(item)}</div>
-								<div class="queue-card-sub">{#if item.requestedBy}{$_('yt.added_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.added_unknown')}{/if}</div>
-								{#if requestCountFor(item.videoId) > 1}<div class="queue-card-trend">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</div>{/if}
-								<div class="queue-card-actions">
-									<button type="button" on:click={() => queuePlayNow(item.id)} disabled={!canManageQueue}>{$_('yt.now_btn')}</button>
-									<button type="button" on:click={() => queuePlayNext(item.id)} disabled={!canManageQueue}>{$_('messages.viewer.next')}</button>
-									<button type="button" on:click={() => queueMove(item.id, 'up')} disabled={!canManageQueue || idx === 0}>{$_('yt.up_btn')}</button>
-									<button type="button" on:click={() => queueMove(item.id, 'down')} disabled={!canManageQueue || idx === (room?.queue?.length || 0) - 1}>{$_('yt.down_btn')}</button>
-									<button type="button" on:click={() => queueRemove(item.id)} disabled={!canManageQueue}>{$_('yt.remove_btn')}</button>
-								</div>
+				{#each room.queue as item, idx (item.id)}
+					<article class="queue-card">
+						<img src={thumbFor(item.videoId)} alt={$_('yt.queue_thumb_alt')} loading="lazy" />
+						<div class="queue-words">
+							<strong>{titleFor(item)}</strong>
+							<span>{#if item.requestedBy}{$_('yt.added_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.added_unknown')}{/if}</span>
+							{#if requestCountFor(item.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</span>{/if}
+						</div>
+						{#if canManageQueue}
+							<div class="queue-acts">
+								<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => queuePlayNow(item.id)}>{$_('yt.now_btn')}</button>
+								<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => queuePlayNext(item.id)} disabled={idx === 0}>{$_('messages.viewer.next')}</button>
+								<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => queueMove(item.id, 'up')} disabled={idx === 0} aria-label={$_('yt.up_btn')} title={$_('yt.up_btn')}><Icon name="chevUp" /></button>
+								<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => queueMove(item.id, 'down')} disabled={idx === (room?.queue?.length || 0) - 1} aria-label={$_('yt.down_btn')} title={$_('yt.down_btn')}><Icon name="chevDown" /></button>
+								<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => queueRemove(item.id)} aria-label={$_('yt.remove_btn')} title={$_('yt.remove_btn')}><Icon name="x" /></button>
 							</div>
-						</article>
-					{/each}
-				</div>
-			{:else}<div class="queue-empty">{$_('yt.queue_empty')}</div>{/if}
+						{/if}
+					</article>
+				{/each}
+			{:else}<p>{$_('yt.queue_empty')}</p>{/if}
 
 			{#if room?.queueModerated}
-				<div class="queue-section-head"><div class="queue-section-title">{$_('yt.pending_approval')}</div><div class="queue-pending-count">{$_('yt.pending_count', { values: { count: room?.pendingQueue?.length || 0 } })}</div></div>
+				<h5>{$_('yt.pending_approval')}<span class="w-count">{room?.pendingQueue?.length || 0}</span></h5>
 				{#if room?.pendingQueue?.length}
-					<div class="queue-list">
-						{#each room.pendingQueue as item (item.id)}
-							<article class="queue-card pending">
-								<img src={thumbFor(item.videoId)} alt={$_('yt.pending_thumb_alt')} loading="lazy" />
-								<div class="queue-card-meta">
-									<div class="queue-card-title">{titleFor(item)}</div>
-									<div class="queue-card-sub">{#if item.requestedBy}{$_('yt.requested_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.requested_unknown')}{/if}</div>
-									{#if requestCountFor(item.videoId) > 1}<div class="queue-card-trend">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</div>{/if}
-									{#if canModerateQueue}<div class="queue-card-actions"><button type="button" on:click={() => queueApprove(item.id)}>{$_('yt.approve')}</button><button type="button" on:click={() => queueReject(item.id)}>{$_('yt.reject')}</button></div>{/if}
-								</div>
-							</article>
-						{/each}
-					</div>
-				{:else}<div class="queue-empty">{$_('yt.no_pending')}</div>{/if}
+					{#each room.pendingQueue as item (item.id)}
+						<article class="queue-card">
+							<img src={thumbFor(item.videoId)} alt={$_('yt.pending_thumb_alt')} loading="lazy" />
+							<div class="queue-words">
+								<strong>{titleFor(item)}</strong>
+								<span>{#if item.requestedBy}{$_('yt.requested_by', { values: { name: item.requestedBy } })}{:else}{$_('yt.requested_unknown')}{/if}</span>
+								{#if requestCountFor(item.videoId) > 1}<span class="queue-hot">{$_('yt.requested_times', { values: { count: requestCountFor(item.videoId) } })}</span>{/if}
+							</div>
+							{#if canModerateQueue}<div class="queue-acts"><button type="button" class="w-btn w-btn--sm" on:click={() => queueApprove(item.id)}>{$_('yt.approve')}</button><button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={() => queueReject(item.id)}>{$_('yt.reject')}</button></div>{/if}
+						</article>
+					{/each}
+				{:else}<p>{$_('yt.no_pending')}</p>{/if}
 			{/if}
-		</div>
-
-		<div class="watch-mode-controls">
-			<button type="button" on:click={claimPresenter}>{$_('yt.claim_presenter')}</button>
-			<button type="button" on:click={() => setMode('open')}>{$_('yt.open_mode')}</button>
-			<button type="button" on:click={() => setMode('presenter')}>{$_('yt.presenter_mode')}</button>
-			<button type="button" on:click={() => setMode('vote')}>{$_('yt.vote_mode')}</button>
-			<button type="button" on:click={() => setQueueModeration(!(room?.queueModerated || false))} disabled={!canModerateQueue}>{room?.queueModerated ? $_('yt.disable_mod') : $_('yt.enable_mod')}</button>
-			{#if room?.pendingVote}<button type="button" on:click={() => castVote(true)}>{$_('yt.vote_yes')}</button><button type="button" on:click={() => castVote(false)}>{$_('yt.vote_no')}</button>{/if}
-		</div>
+		</section>
 	{/if}
 
-	{#if infoMessage}<div class="watch-info">{infoMessage}</div>{/if}
+	{#if infoMessage}<p role="status">{infoMessage}</p>{/if}
 </div>

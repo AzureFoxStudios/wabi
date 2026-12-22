@@ -48,7 +48,6 @@ html[data-neutral-branding] .login-title {
 	display: none;
 }
 
-html[data-neutral-branding] .login-kicker,
-html[data-neutral-branding] .auth-eyebrow {
+html[data-neutral-branding] .login-kicker {
 	color: var(--neutral-text-secondary) !important;
 }
