@@ -493,7 +493,7 @@ async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pat
 // ── For the AI app ──────────────────────────────────────────────────────────
 
 /// The bot exists, is enabled and still has the key the connection began with.
-async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
+pub(super) async fn bot_works(state: &AppState, connection: &Connection) -> Result<bool> {
     Ok(state.bot_registry.admit_fingerprint(connection.bot_user_id, &connection.bot_key).await.is_some())
 }
 

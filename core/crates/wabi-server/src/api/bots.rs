@@ -454,7 +454,7 @@ pub(super) async fn let_connected_ais_in(state: &Arc<AppState>, auth: &AuthUser,
         let mut any = false;
         for (connection, _) in state.ai_connections.reaching(&crate::ai_connections::Reach::WholeServer).await {
             let bot = connection.bot_user_id;
-            if state.bot_registry.admit_fingerprint(bot, &connection.bot_key).await.is_none() {
+            if !super::ai_connect::bot_works(&state, &connection).await? {
                 continue;
             }
             any = true;
