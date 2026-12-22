@@ -10,7 +10,7 @@ import th from './locales/th.json';
  * shown to people raw ("cch.kind_gallery"). This walks the source for quoted
  * keys under the sections named below and requires each one in every locale.
  */
-const SECTIONS = ['cch', 'dm', 'ulist', 'upop', 'wb', 'crt', 'bot_rooms'];
+const SECTIONS = ['cch', 'dm', 'ulist', 'upop', 'wb', 'crt', 'bot_rooms', 'bots_paused'];
 const SRC = join(import.meta.dir, '..', '..');
 
 function sourceFiles(dir: string): string[] {

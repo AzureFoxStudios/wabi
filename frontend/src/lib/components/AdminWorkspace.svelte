@@ -49,6 +49,7 @@
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
+	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
@@ -917,6 +918,7 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
+		<BotsPausedRow />
 		<AiSpacesServerRow />
 		<BotRoomsPanel />
 		<ChannelAccessPanel
