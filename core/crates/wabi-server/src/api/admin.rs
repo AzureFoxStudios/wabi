@@ -772,6 +772,8 @@ fn policy_default(key: &str) -> Value {
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
         "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
+        "report_handling" => json!({ "moderatorsHandle": true }),
+        "reference_desk_visibility" => json!({ "beforeSignIn": true }),
         _ => json!({}),
     }
 }
@@ -853,6 +855,8 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "guest_profile_images"
             | "guest_default_media"
             | "call_helper_machines"
+            | "report_handling"
+            | "reference_desk_visibility"
     )
 }
 
@@ -924,6 +928,11 @@ struct GuestDefaultMediaInput {
     banner_url: Value,
 }
 
+/// The body `{<field>: true|false}` and nothing else.
+fn only_switch(body: &Value, field: &str) -> Option<bool> {
+    body.as_object().filter(|fields| fields.len() == 1)?.get(field)?.as_bool()
+}
+
 /// Turning a sensitive owner setting on needs a password step-up the owner
 /// made in the last two minutes.
 async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState, actor: i64) -> Result<(), Response> {
@@ -965,6 +974,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/runtime-guardrails", get(get_runtime_guardrails))
         .route("/network-health", get(super::network_health::get))
+        .route("/server-rules", get(super::server_rules::get))
         .route(
             "/payments/blocks",
             get(list_payment_blocks).post(create_payment_block),
@@ -1445,7 +1455,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "report_handling");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1698,6 +1708,24 @@ async fn save_policy(
         }
         tracing::info!(actor, %key, "guest picture setting saved");
         crate::socketio::republish_guest_views(&state).await;
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "report_handling" || key == "reference_desk_visibility" {
+        let field = if key == "report_handling" { "moderatorsHandle" } else { "beforeSignIn" };
+        let Some(requested) = only_switch(&input.config, field) else {
+            return json_error(StatusCode::BAD_REQUEST, &format!(r#"Send {{"{field}": true|false}}"#));
+        };
+        let value = json!({ field: requested, "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, requested, "setting saved");
+        if key == "report_handling" {
+            // Open inboxes ask again what they may do; the signal carries no value.
+            if let Some(io) = state.socket_io() {
+                let _ = io.broadcast().emit("report-handling-updated", &json!({})).await;
+            }
+        }
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {

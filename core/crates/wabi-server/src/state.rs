@@ -1176,6 +1176,18 @@ impl AppState {
         self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
     }
 
+    /// The owner's `report_handling` setting ("Moderators can handle reports").
+    /// Never ask it about the owner or an admin: they always may.
+    pub async fn moderators_handle_reports(&self) -> bool {
+        self.owner_switch_on_when_unset("report_handling", "moderatorsHandle").await
+    }
+
+    /// `reference_desk_visibility`: may somebody who is not signed in read the
+    /// Reference Desk? Off when the setting or its file cannot be read.
+    pub async fn desk_shown_before_sign_in(&self) -> bool {
+        self.owner_switch_on_when_unset("reference_desk_visibility", "beforeSignIn").await
+    }
+
     /// The owner's `bot_blob_downloads` setting ("Bots can download files by
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {

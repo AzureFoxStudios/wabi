@@ -1670,12 +1670,24 @@ async fn list_reports(
     }
     let mut reports = guard.data.reports.clone();
     drop(guard);
+    let may_handle = may_handle_reports(&state, user_id).await;
     // A staff member sees nothing of a report (or safety flag) about their
     // own message: not that it exists, nor its room, reason or reporter. The
     // owner is exempt. Status and comment routes refuse such a case by id.
     reports.retain(|report| !is_own_case(report, user_id, is_owner));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Json(json!({ "reports": reports })).into_response()
+    // The app goes by this and not by the caller's role word, which says
+    // nothing of an admin named in the server's configuration.
+    Json(json!({ "reports": reports, "youMayHandleReports": may_handle })).into_response()
+}
+
+const ADMINS_HANDLE_REPORTS: &str = "On this server, reports are handled by admins";
+
+/// May this member of staff take, resolve, dismiss and act on reports? Admins
+/// and the owner always; moderators unless the owner says "admins only".
+/// Reading reports and commenting never depend on it.
+async fn may_handle_reports(state: &AppState, user_id: i64) -> bool {
+    state.is_admin(user_id).await || state.moderators_handle_reports().await
 }
 
 fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> bool {
@@ -1724,7 +1736,8 @@ async fn add_staff_comment(
     if subject > 0 && subject == user_id && !subject_is_owner {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
     }
-    let may_move = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
+    let may_move = may_handle_reports(&state, user_id).await
+        && (subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await);
     let mut guard = store.write().await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
@@ -1757,6 +1770,9 @@ async fn update_report_status(
     };
     if subject > 0 && subject == user_id && !state.is_owner(user_id).await {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
+    }
+    if !may_handle_reports(&state, user_id).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
     }
     if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
         return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
@@ -1794,6 +1810,9 @@ async fn apply_report_action(
         Some(report) => report,
         None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
     };
+    if !may_handle_reports(&state, actor_user_id).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
     let target_user_id = match i64::try_from(report.author_user_id) {
         Ok(id) => id,
         Err(_) => return json_error(StatusCode::BAD_REQUEST, "This report has no eligible target account"),
@@ -2113,6 +2132,48 @@ pub fn privacy_default_retention(data_dir: &str) -> anyhow::Result<String> {
         Err(_) => anyhow::bail!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"),
     };
     super::retention_policy::canonical_label(&label)
+}
+
+/// What Admin › Rules overview says of `server_center.json`, read from the
+/// disk like the checks above. Counts and choices only: never a filter's name
+/// or words, the rules text, or anything about a person.
+pub(crate) struct RulesOverview {
+    pub private_content_automation: bool,
+    pub analytics_mode: String,
+    pub external_processing: String,
+    pub filters_on: bool,
+    /// Filters that can match something.
+    pub filters: usize,
+    pub acknowledgement_required: bool,
+    pub has_rules_text: bool,
+    pub raid_until: Option<String>,
+}
+
+pub(crate) fn rules_overview(data_dir: &str) -> anyhow::Result<RulesOverview> {
+    let data = read_server_center_data(data_dir)?;
+    Ok(RulesOverview {
+        private_content_automation: data.privacy.private_content_automation,
+        analytics_mode: data.privacy.analytics_mode,
+        external_processing: data.privacy.external_processing,
+        filters_on: data.safety.enabled,
+        filters: data.safety.rules.iter().filter(|rule| rule.enabled && !rule.pattern.is_empty()).count(),
+        acknowledgement_required: data.community_rules.require_ack_before_posting,
+        has_rules_text: !data.community_rules.text.trim().is_empty(),
+        raid_until: data.raid_mode.until,
+    })
+}
+
+/// Days a new report keeps its copy of the message; `None` is "until somebody
+/// removes it". New reports go by this copy in memory, not by the file.
+pub(crate) async fn report_evidence_days(state: &AppState) -> Option<u32> {
+    state.server_center.read().await.data.privacy.report_evidence_days
+}
+
+/// Every field this file can hold, for the check that no setting is missing
+/// from the Rules overview.
+#[cfg(test)]
+pub(crate) fn every_field() -> Value {
+    serde_json::to_value(ServerCenterData::default()).unwrap()
 }
 
 pub fn evaluate_safety_rules(data_dir: &str, content: &str, private_conversation: bool) -> anyhow::Result<Option<SafetyRule>> {

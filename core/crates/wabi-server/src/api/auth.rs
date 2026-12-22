@@ -64,6 +64,26 @@ pub(crate) fn load_auth_policy(state: &AppState) -> Result<Value> {
     Ok(policy)
 }
 
+/// What the saved join setting asks of somebody who registers. Raid mode asks
+/// for an invitation on top of it (`server_center::raid_mode_active`).
+pub(crate) struct SignUpRule {
+    pub closed: bool,
+    /// The setting asks for an invitation.
+    pub invite: bool,
+    /// So does a server hosted by the desktop app, whatever is saved.
+    pub desktop: bool,
+}
+
+pub(crate) fn sign_up_rule(state: &AppState) -> Result<SignUpRule> {
+    let policy = load_auth_policy(state)?;
+    let mode = policy.get("mode").and_then(Value::as_str);
+    Ok(SignUpRule {
+        closed: mode == Some("closed") || policy.get("allowRegister").and_then(Value::as_bool) == Some(false),
+        invite: mode == Some("invite"),
+        desktop: state.desktop_bootstrap_token.is_some(),
+    })
+}
+
 fn authorize_bootstrap(state: &AppState, headers: &axum::http::HeaderMap) -> Result<()> {
     if let Some(expected) = &state.desktop_bootstrap_token {
         let actual = headers
@@ -244,21 +264,16 @@ async fn handle_register(
         }
         Some(guard)
     } else {
-        let auth_policy = load_auth_policy(&state)?;
+        let rule = sign_up_rule(&state)?;
         if crate::api::server_center::raid_mode_active(&state.config.data_dir)? && req.invite_token.is_none() {
             return Err(AppError::Forbidden("New registrations temporarily require an invitation while raid mode is active".into()));
         }
-        if auth_policy.get("allowRegister").and_then(Value::as_bool) == Some(false)
-            || auth_policy.get("mode").and_then(Value::as_str) == Some("closed")
-        {
+        if rule.closed {
             return Err(AppError::Forbidden(
                 "Registration is closed on this server".into(),
             ));
         }
-        if (state.desktop_bootstrap_token.is_some()
-            || auth_policy.get("mode").and_then(Value::as_str) == Some("invite"))
-            && req.invite_token.is_none()
-        {
+        if (rule.desktop || rule.invite) && req.invite_token.is_none() {
             return Err(AppError::Forbidden(
                 "An invite is required to register on this server".into(),
             ));

@@ -480,6 +480,13 @@
   },
   {
    "method": "GET",
+   "path": "/admin/server-rules",
+   "handler": "super::server_rules::get",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/admin/service-access",
    "handler": "admin_get",
    "source": "core/crates/wabi-server/src/api/service_access.rs",
