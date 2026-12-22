@@ -2178,6 +2178,45 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertIn(f'Call relay: off. {wrong} is not written as a plain IP address', out['text'])
         self.assertIn(f'Call relay: on at {self.URI}.', self.ok(outs[f'{self.PUBLIC}/192.168.1.10'])['text'])
 
+    def test_the_relay_is_not_switched_on_when_coturn_gets_another_address(self):
+        # Coturn reads the last TURN_EXTERNAL_IP line, which this script leaves alone.
+        words = 'TURN_EXTERNAL_IP is on 2 lines in .env. The last one, which coturn uses, does not have the address of'
+        lines = {'old': 'TURN_EXTERNAL_IP=192.0.2.9\n', 'empty': 'TURN_EXTERNAL_IP=\n', 'same': f'TURN_EXTERNAL_IP={self.PUBLIC}\n',
+                 'pair': f'TURN_EXTERNAL_IP={self.PUBLIC}/192.168.1.10\n'}
+        outs = self.run_all({f'{name}, {"on" if own else "not set"}': {
+            'env': f'{self.KEYS}TURN_EXTERNAL_IP={self.PUBLIC}\n{line}{own}'}
+            for name, line in lines.items() for own in ('', self.OWN_RELAY)})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assert_kept(out)
+                on = name.endswith('on') or name.startswith(('same', 'pair'))
+                self.assertEqual(out['result']['RelayOn'], on)
+                self.assertEqual(env_lines(out['env']).get('WABI_TURN_ENABLED'), ['true'] if on else None)
+                self.assertEqual(words in out['text'], name.startswith(('old', 'empty')))
+        # A relay that is on keeps its address: the old one may be the right one.
+        out = self.ok(self.run_all({'moved': {'public_ip': '198.51.100.4', 'env': (
+            f'{self.KEYS}TURN_EXTERNAL_IP=192.0.2.9\nTURN_EXTERNAL_IP={self.PUBLIC}\n{self.OWN_RELAY}')}})['moved'])
+        self.assert_no_relay_line_changed(out)
+        self.assertIn(f'WABI_TURN_URI in .env still has the address an earlier run wrote ({self.URI}).', out['text'])
+
+    def test_the_relay_is_not_switched_on_beside_a_realm_coturn_refuses(self):
+        words = 'TURN_REALM in .env has a blank or another character coturn refuses'
+        cases = {'over two lines': ('TURN_REALM="calls.example\nmore"\n', False), 'kept': ('TURN_REALM="our calls"\n', True),
+                 'last of two': ("TURN_REALM=calls.example\nTURN_REALM='a\\b'\n", False)}
+        fine = {'empty last': ('TURN_REALM=calls.example\nTURN_REALM=\n', False), 'plain': ('TURN_REALM=calls.example\n', True),
+                'replaced': ('TURN_REALM="our calls"\n', False)}
+        outs = self.run_all({f'{name}, {"on" if own else "not set"}': {'env': self.KEYS + line + own, 'no_domain_answer': unanswered}
+                             for name, (line, unanswered) in {**cases, **fine}.items() for own in ('', self.OWN_RELAY)})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                bad = name.rpartition(', ')[0] in cases
+                self.assertEqual(out['result']['RelayOn'], name.endswith('on') or not bad)
+                self.assertEqual(words in out['text'], bad)
+                if name.endswith('on'):
+                    self.assert_no_relay_line_changed(out)
+
     # Where the server answers
 
     def test_every_address_is_the_one_compose_publishes(self):

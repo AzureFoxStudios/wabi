@@ -787,6 +787,7 @@ function Get-WabiEnvKeyLines {
     ManyLines = $manyLines
     Sure = ($plain -and -not $otherForm)
     Why = $why
+    Text = ""
   }
 }
 
@@ -1303,6 +1304,19 @@ function Write-WabiEnvFiles {
   }
   # Any other TURN_EXTERNAL_IP line is replaced by this run's plain address.
   if ($ipUnknown -or $externalIpLines.OtherForm -or $externalIpLines.ManyLines) { $relayUnsure += $externalIpLines }
+  # Two settings only coturn reads, on lines that stay as written: with a value it
+  # would not start with, or another address, the relay is not switched on either.
+  elseif ($relayUsable -and $externalIpLines.Count -gt 1 -and
+    -not (Test-WabiSameText (($externalIpLines.Value -split '/', 2)[0].Trim()) $relayHostText)) {
+    $relayUnsure += [pscustomobject]@{ Name = 'TURN_EXTERNAL_IP'; Why = ""
+      Text = "TURN_EXTERNAL_IP is on $($externalIpLines.Count) lines in .env. The last one, which coturn uses, does not have the address of this run ($relayHostText). Keep one TURN_EXTERNAL_IP line and run this script again." }
+  }
+  $realmLines = Get-WabiEnvKeyLines $envEntries 'TURN_REALM'
+  $realmStays = $realmLines.Count -gt 1 -or $realmLines.ManyLines -or ($null -ne $site -and $site.Kept -ccontains 'TURN_REALM')
+  if ($relayUsable -and $realmStays -and (-not $realmLines.OtherForm) -and $realmLines.Value -cmatch '[^\x21-\x7E]|[#\\"]') {
+    $relayUnsure += [pscustomobject]@{ Name = 'TURN_REALM'; Why = ""
+      Text = "TURN_REALM in .env has a blank or another character coturn refuses, so coturn does not start. Write your domain or public IP there, on one line, and run this script again." }
+  }
 
   # Nobody gave an address and .env has none this script would use: a relay that
   # is on, with an address of its own, stays on.
@@ -1613,7 +1627,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayKeyFault = $keyPlan.TurnKeyFault
     # A new key beside a relay the operator set: another machine may need it too.
     RelayNewKey = $relayMayBeOwn -and $keyPlan.Answers.Contains('TURN_HMAC_KEY')
-    RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why } })
+    RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why; Text = $_.Text } })
     # The script's own address, left behind by a run that changed no relay line.
     RelayOldUri = $(if ($relayReason -eq "unsure" -and $relayOn -and (-not $uriByHand) -and -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
     RelaySwitch = $(if (-not $enabledLines.Sure) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
@@ -1689,6 +1703,10 @@ function Get-WabiNextSteps {
   }
   if ($Result.RelayReason -eq "unsure" -or $Result.RelayReason -eq "hand-on") {
     foreach ($unsure in @($Result.RelayUnsure)) {
+      if ($unsure.Text) {
+        $lines.Add([pscustomobject]@{ Text = "  $($unsure.Text)"; Color = 'Yellow' })
+        continue
+      }
       $lines.Add([pscustomobject]@{ Text = "  This script is not certain what Compose makes of the $($unsure.Name) line in .env: $($unsure.Why). If the server does not start or calls do not use the relay, write the value itself there, as $($unsure.Name)=value, and run this script again. Put a value that has a `$ of its own in single quotes."; Color = 'Yellow' })
     }
     if ($Result.RelayOldUri) {

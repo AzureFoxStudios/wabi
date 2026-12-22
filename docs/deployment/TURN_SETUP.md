@@ -245,7 +245,9 @@ What it leaves to you:
   `WABI_TURN_ENABLED`, `WABI_TURN_URI`, `WABI_TURN_SECRET` or `TURN_HMAC_KEY`,
   for these reasons or the ones in the item above, it changes no relay line. The
   same goes for a `TURN_EXTERNAL_IP` that has no `=` or runs over several lines,
-  and for any one it cannot read in a run without an answer. A relay that is on
+  and for any one it cannot read in a run without an answer. It also does so when
+  coturn would get another address from a second `TURN_EXTERNAL_IP` line, or a
+  `TURN_REALM` it refuses from a line the script leaves alone. A relay that is on
   stays on, one that is off stays off, and it names the line so that you can
   rewrite it; the server decides when it starts. `-DisableTurn` still switches
   off the relay the script switched on, as long as it can read
