@@ -841,6 +841,7 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         if let Some(name) = body_name {
             body["displayName"] = json!(name);
         }
+        let asked_at = chrono::Utc::now().timestamp_millis();
         let pending = tokio::spawn(async move {
             request(&app, "POST", "/media/livekit/token", Some(&access), body).await
         });
@@ -862,6 +863,10 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         })
         .await
         .unwrap();
+        // When Wabi let the device in. Without it the Media Node cannot tell somebody
+        // who came back through Wabi from somebody who came back on their own.
+        let admitted_at = job.payload["admittedAtMs"].as_i64().expect("an admission time");
+        assert!((asked_at..=chrono::Utc::now().timestamp_millis()).contains(&admitted_at));
         // The name other callers see comes from the caller's own account,
         // never from the request body.
         assert_eq!(

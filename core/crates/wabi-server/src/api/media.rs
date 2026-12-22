@@ -584,6 +584,10 @@ async fn create_livekit_token(
         &req.socket_id,
     )
     .ok_or(MediaApiError::Forbidden)?;
+    // Taken while the credential and the channel gate are held, so it is clearly
+    // before or after any sign-out or kick. The Media Node takes a device with a
+    // later admission for one Wabi let back in.
+    let admitted_at_ms = chrono::Utc::now().timestamp_millis();
 
     let room =
         ensure_media_room(&state, req.channel_id.clone(), default_max_participants()).await?;
@@ -648,6 +652,7 @@ async fn create_livekit_token(
             "identity": identity.clone(),
             "displayName": display_name,
             "ttlSeconds": 60,
+            "admittedAtMs": admitted_at_ms,
             "grants": {
                 "canPublish": can_publish,
                 "canSubscribe": can_subscribe,
