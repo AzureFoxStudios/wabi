@@ -1,10 +1,14 @@
 # Authorization build: where it stands, every decision, and what is left
 
-**Date:** 12 December 2026. The work was paused at about 14:25 UTC.
+**Date:** 12 December 2026, corrected on 22 December 2026. The work was paused on 12 December at about 14:25 UTC; what was built since then is named below.
 
-**Branch:** `claude/bold-pasteur-gfch5s`. Nothing here is merged, deployed or in a pull request.
+**Branch:** `claude/bold-pasteur-gfch5s`.
 
-**State: paused at the owner's request.** Nothing is running and nothing restarts by itself.
+**Merged and live:** the branch up to `f07d419` was merged into `main` in pull request 436 (`cbada74`) on 22 December 2026 and was put on the owner's live server the same day. Most of it was already running there since 16 December. It holds build parts 8a to 8c8, the three first tasks of 8d as they were first built, the repair of the bot list lock, and the invite that connects an AI to a Project.
+
+**On the branch only, not in `main` and not live:** human spaces, the repairs of what the browser walkthrough found (one of them keeps pins, quotes and attachments on a message after a restart), the repairs of the set-up scripts and of the Media Node, the server's half of the LiveKit removal, the screen where the owner ticks the rooms of a bot, and the option to let one AI connection work in every room of a server.
+
+**State on 12 December: paused at the owner's request.** Build parts 8c8 and 8d, parts 1 to 3, followed on 13 December, and the work named above on 22 December.
 
 ## In one page
 
@@ -13,25 +17,27 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a quarter done: **107 tasks built, 280 queued, 24 held.**
-- The last 9 built tasks, across build parts 8c7 and 8c8, have **not been read by an independent reviewer yet**: the pause came in the middle of 8c7, and the session that continued it had no second reader either. The 8c8 session also had no Rust toolchain, so it built only scripts and documents and ran no server test. See [What is built](#4-what-is-built) for the commits to review.
+- Building the owner's answers is about a third done: **129 tasks built, 258 queued, 24 held.** Eight more are partly built and stay queued with a note.
+- Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
 
-**Do not deploy this branch.** AI agents did the work and AI second readers checked it. No human security reviewer has read it, nothing has been tried in a real browser, on a phone or on a second device, and GitHub CI has never run on the branch.
+**Before the newer part of this branch is deployed, it needs checks on real devices.** AI agents did all of this work and AI reviewers checked it. No human security reviewer has read any of it, neither the part that is live nor the newer part. The checks on real devices in [section 8](#8-what-only-you-can-check) have not been done for either part.
+
+**GitHub's checks** ran twice. On 13 December, on pull request 435's head `4573741`: 31 checks, 25 passed (the whole Rust test suite among them), 3 were skipped and 3 failed, none because of that pull request (see [its review](../audits/2026-12-13-pr-435-review.md)); one of the three, the office browser test, failed because of this branch and was repaired in `d06ae5b`. On 22 December, on pull request 436's head `adff8ad`: 36 checks, 31 passed (the Rust tests, and the Windows, macOS, Linux and Android builds among them), 3 were skipped, one macOS check had not started when the pull request was merged, and one failed: GitHub's code scan, whose findings were not read for this document. No checks are recorded for the newer part of the branch.
 
 **To continue**, open a session on this branch and say: *"continue the authorization build from the handover document"*. The steps are under [How to continue](#9-how-to-continue).
 
 **What needs the owner.**
 
-- 51 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
+- 58 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
 - The checks only you can do, on real devices, before any deploy. See [What only you can check](#8-what-only-you-can-check).
 
 ## How to read this document
 
 | Word | What it means here |
 |---|---|
-| Built | On the branch, with a test that failed before the change, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server's tests in the sandbox. It does **not** mean merged, deployed or tried on a real device. |
+| Built | On the branch, with a test that failed before the change, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server's tests in the sandbox. It does **not** mean merged, deployed or tried on a real device. The reviewers were AI agents. For the work of 22 December no full run on the finished branch is recorded yet. |
 | Built, not yet reviewed | On the branch with its test, but the independent review and the full test run have not happened. |
 | Queued | A task with a plan that a second reader has attacked, waiting its turn in the build order. |
 | Held | A task that must not be built until something outside the work changes: an answer from you, or a real device or set-up to try it on. |
@@ -75,27 +81,27 @@ Six readers drew these out of the working record. A second reader corrected the 
 |---|---|---|---|---|---|---|---|---|
 | Rank and staff powers | 16 | 10 | 1 | 0 | 0 | 0 | 2 | 3 |
 | The "admins can act on other admins" switch | 17 | 11 | 1 | 5 | 0 | 0 | 0 | 0 |
-| Guests | 20 | 6 | 2 | 10 | 0 | 0 | 1 | 1 |
+| Guests | 20 | 7 | 2 | 9 | 0 | 0 | 1 | 1 |
 | Accounts and sign-in | 21 | 10 | 4 | 6 | 0 | 0 | 1 | 0 |
 | Moderation, safety and reports | 13 | 1 | 1 | 10 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 8 | 1 | 3 | 0 | 0 | 0 | 1 |
-| LiveKit (experimental) | 3 | 0 | 0 | 2 | 0 | 1 | 0 | 0 |
+| LiveKit (experimental) | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | The call relay | 14 | 6 | 2 | 3 | 0 | 0 | 2 | 1 |
 | DMs and groups | 6 | 2 | 2 | 2 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
 | Content and files | 16 | 3 | 2 | 7 | 1 | 0 | 1 | 2 |
 | Lore and projects | 8 | 1 | 1 | 3 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 1 | 0 | 20 | 0 | 17 | 0 | 2 |
+| Bots and AIs | 40 | 3 | 6 | 12 | 0 | 17 | 0 | 2 |
 | Public pages | 4 | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
 | Hosting, backups and restore | 11 | 2 | 1 | 6 | 0 | 0 | 2 | 0 |
-| Set-up scripts | 8 | 2 | 0 | 3 | 0 | 1 | 0 | 2 |
+| Set-up scripts | 8 | 3 | 1 | 2 | 0 | 1 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 1 | 4 | 3 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 0 | 0 | 9 | 1 | 0 | 0 | 0 |
 | Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
-| How the work is run | 21 | 3 | 0 | 3 | 2 | 1 | 12 | 0 |
+| How the work is run | 21 | 4 | 0 | 2 | 2 | 1 | 12 | 0 |
 | Other | 6 | 0 | 1 | 3 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **89** | **24** | **107** | **4** | **23** | **28** | **14** |
+| **All** | **289** | **97** | **32** | **92** | **4** | **23** | **28** | **13** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -104,20 +110,20 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **The owner is the top of the ladder, and power only goes downward.** A lower rank never acts on a higher one, undoing counts as acting, and server rank gives no power inside DMs and groups. *Built.*
 - **Equals act on each other only if the owner switches it on.** "Admins can act on other admins" is off by default. With it on, admins still never edit each other's content, and a restriction the owner placed is lifted only by the owner. *Built.*
 - **Private means private.** Staff outside a private call do not see it and cannot end it. What is stored on the server is within the owner's reach; what goes directly between two people is not. *Built.*
-- **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built; no ringing, the gentler notice and the guest settings are queued.*
-- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access part built. Removal from a LiveKit call is queued. The shorter life of the relay password is held for a real relay.*
+- **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built. That guests cannot ring anybody is built on the server, on the branch only; the last call buttons, the gentler notice and the guest settings are queued.*
+- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access part built. Removal from a LiveKit call is built on both sides, on the branch only; LiveKit is experimental and no real LiveKit server was tried. The shorter life of the relay password is held for a real relay.*
 - **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Queued: the settings round and the screens round.*
 - **The owner is never locked out by a safety feature.** The emergency commands have their own local-only door and need only the secret kept on the server machine; a weak secret warns but still opens. *Built.*
 - **Restoring a backup signs everyone out.** *Built for ordinary restores; a live checkpoint is queued.*
-- **The call relay must work and must not reach private addresses.** *Built on the relay itself. The set-up script repairs are part built (the last four not yet reviewed) and part queued.*
+- **The call relay must work and must not reach private addresses.** *Built on the relay itself. The set-up script repairs are part built and part queued.*
 - **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *The first half is queued; the voice half has a first plan only.*
 - **An admin dashboard and a one-time set-up walkthrough** show every control in one place. *Queued, in the screens round.*
-- **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Queued as the last four rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no before any of it is built. Six design questions, A1 to A6, are open.*
-- **Running without Cloudflare** is planned, and nothing touches your live server. *Queued.*
+- **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Human spaces are built (22 December), on the branch only. The rest is queued as the last four rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no to what is not built. Six design questions, A1 to A6, are open.*
+- **Running without Cloudflare** is planned. *Queued.*
 
 ## 3. Questions still open
 
-Nothing is built for an open question. The cautious side is in place until you answer. A reply like "N1 a, E2 b" is enough.
+Nothing is built for an open question, except where its "Today" line says so. The cautious side is in place until you answer. The last seven were added on 22 December; "on the branch" there means not in `main` and not live. A reply like "N1 a, E2 b" is enough.
 
 - **N7.** Should the relay refuse the local NAT64 prefix, one translator address range on an IPv6-only network?
   - You said: "N7greek, isn't v6 great for CGNAT? shouldn't we support v6?"
@@ -141,8 +147,8 @@ Nothing is built for an open question. The cautious side is in place until you a
 - **uncertain entry points.** Six entry points the unit review could not judge: are they acceptable as they are?
   - Today: In place today: unchanged. Of 9 entry points judged 'uncertain', 3 were later judged sufficient and 6 wait for the owner. They are listed in results/uncertain.json.
   - Recommended: none is recorded.
-- **Merging the branch.** Should the branch be merged?
-  - Today: In place today: nothing is merged or deployed. Everything is on the branch only.
+- **Merging the branch.** Should the newer part of the branch be merged?
+  - Today: You merged the branch up to `f07d419` into `main` on 22 December (pull request 436), and it is live since that day. What was built after it is on the branch only.
   - Recommended: The file's order: owner answers built, real-device checks, CI, a human security review, then decide about merging. No alternative is given.
 - **R5.** Should the Docker image ship wabi-instance-snapshot, so an operator who restores by copying files can run rotate-signing-key without building the tool?
   - Today: Open. Today the image holds only the server program, and the docs say how to build the tool (repair c89f490).
@@ -261,7 +267,7 @@ Nothing is built for an open question. The cautious side is in place until you a
   - Recommended: Recommended: yes. The alternative: the links keep working.
   - Tasks that belong to it: `g3-upload-in-use-check-can-leave-out-rooms`, `g3-room-delete-stops-its-files`
 - **A1 (AI design question).** In an AI space, may an AI post without being called?
-  - Today: Not answered. The plan follows the recommended answer: in the design AIs talk by @-mention. None of it is built yet.
+  - Today: Not answered. The plan follows the recommended answer: in the design AIs talk by @-mention. AIs talking to each other is not built yet.
   - Recommended: Recommended: no; every AI post answers an @-mention, and AIs can call each other. The alternative: an AI may post without being called.
 - **A2 (AI design question).** Who else may wake a member's AI by default?
   - Today: Not answered. In the design the keeper and the keeper's own AIs may call it by default. The plan follows the recommended answer. None of it is built yet.
@@ -280,6 +286,27 @@ Nothing is built for an open question. The cautious side is in place until you a
 - **A6 (AI design question).** Who may time out or ban the bots the owner made?
   - Today: Not answered. Today moderators and admins time them out or ban them.
   - Recommended: Recommended: only the owner, which is the rank rule with the owner as keeper. The alternative: moderators and admins keep doing so as today.
+- **Media Node 1: two servers that name one community.** When a second paired Wabi server names a community id that another server on the same Media Node already holds, should the node refuse it?
+  - Today: On the branch: the second one is refused, and the node's log names both server addresses. This also refuses an honest server whose address changed while its old entry is still on the node; the guide gives the way out.
+  - Recommended: Recommended: (a) refuse the second one, as built. (b) As (a), but an entry the operator has taken out of the node's config no longer counts. (c) Refuse nothing and only write a warning.
+- **Media Node 2: a server whose community id changed.** When a paired Wabi server loses its media room file and comes back with a new community id, should the Media Node keep refusing it until the node's operator steps in?
+  - Today: On the branch: yes. The operator stops the node, runs it once with `--clear-community` and starts it again. Until then people on that server cannot join a LiveKit call through the node.
+  - Recommended: Recommended: (a) keep refusing, as built. (b) Accept the new id when no other server on the node holds it. (c) As (a), and later also make the Wabi server refuse to start when that file cannot be read.
+- **Media Node 3: who decides which community a pairing serves.** Should a shared Media Node keep trusting the first job a paired server sends, or should the node's operator write the community down when pairing?
+  - Today: On the branch: the first job decides. A hostile paired server that names another community's id before that community's own first job is saved with it, until the operator clears it.
+  - Recommended: Recommended: (a) keep first use, and the guide says what it does not prove. (b) The operator writes each community's id into the node's config. (c) The node chooses the room prefix itself, which needs a server change.
+- **Kick from a LiveKit call: after one hour.** An altered app may keep coming back to a LiveKit call after a voice kick without asking Wabi. Should the Media Node stop removing it one hour after the kick, even if it is still trying?
+  - Today: On the branch: a kick stops after one hour. You were told one hour for channel bans and sign-outs too; those now go on until a device has stayed away for 12 minutes. Say so if you want one hour there as well.
+  - Recommended: Recommended: (a) stop after one hour, as built. (b) Go on until the app has stayed away for 12 minutes or Wabi lets it back in.
+- **Relay address and public address differ.** In `.env`, the relay's address and this machine's public address can be two different public addresses. It may be a relay on another machine, or this machine may have two addresses. What should `scripts/deploy-clean.sh` do?
+  - Today: On the branch: it does not start the relay here, says that it takes the relay to be on another machine, and names `--turn-profile` as the way to start it anyway.
+  - Recommended: Recommended: (a) keep it so, as built. (b) Start it and warn that the server may not use it.
+- **Windows script: a run that says nothing about the relay.** Someone said no to the call relay in an earlier run of `scripts/setup-forWindows.ps1`. A later run is told nothing about the relay. Should it keep that no?
+  - Today: On the branch: it switches the relay on, as the guide says. A no has to be given again each time.
+  - Recommended: A suggestion of the builder, not decided: with no answer, use what `.env` says.
+- **Windows script: a Caddyfile you edited.** When a domain is given in a rerun of the Windows script, should it go on replacing a Caddyfile that you edited by hand?
+  - Today: On the branch: it replaces the file, keeps a dated copy and says so.
+  - Recommended: none is recorded.
 
 ### What the held tasks wait for
 
@@ -315,31 +342,38 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | 8c4 | 10 | The bundled call relay refuses private and internal addresses, and the set-up scripts write the relay's key (F3). Private access is for registered members only (13). | 1606 / 12 |
 | 8c5 | 10 | The restore guide's steps work in a fresh checkout. The emergency door's limits and warnings. The relay's address is hidden until sign-in (14). A guest joins a media room only in a channel they can open (16). | 1617 / 13 (one timeout under load that passed alone, fixed in the next part) |
 | 8c6 | 14 | The relay's refusals also cover the IPv6 spellings of the same addresses. Calls where both people need the relay are allowed when the relay is alone in its network (N2 a). Repairs to `launch.sh`. | 1625 / 12 |
-| 8c7 | 4 | The Windows set-up script: its tests run under PowerShell 7, it reads `.env` the way Compose does, and a rerun keeps every other line, the sign-in key and the relay key. **Not yet reviewed; no full run.** | not run |
-| 8c8 | 5 | The `scripts/deploy-clean.sh` repair of F3: it recreates `wabi-server`, reads the `.env` beside the first compose file through a shared verdict, and by default starts coturn only when the server will use it (N5 a). The `lore:file-changed` record corrected. The relay's rules moved into `scripts/lib/call-relay.sh`, shared by both scripts, with a read-only `call_relay_verdict`. Twelve relay-document sentences corrected across eight files. | `scripts/tests` only: 251 OK, 56 skipped (the Windows tests). The server suite was not run: no Rust toolchain in this sandbox (see below). **Not yet reviewed.** |
-| 8d-part 1 | 1 | A shared Media Node acts only in the rooms of the community that paired it, so one Wabi server's people cannot be signed into another's room (`d99e3e1`). | `scripts/tests` only: 254 OK, 56 skipped. **Not yet reviewed.** |
-| 8d-part 2 | 1 | A Media Node takes people out of a LiveKit room on its own worker, so a slow call never delays a join token, and removes them again for an hour if they come back (`4d6fb16`). | `scripts/tests` only: 267 OK, 56 skipped. **Not yet reviewed. No real LiveKit server: the answer shapes are from memory.** |
-| 8d-part 3 | 1 | A voice kick or a channel ban now takes one account out of its named LiveKit rooms only, through the same worker, and a release lifts that ban without asking LiveKit (`812d2b3`). | `scripts/tests` only: 275 OK, 56 skipped. **Not yet reviewed. No real LiveKit server.** |
+| 8c7 | 4 | The Windows set-up script: its tests run under PowerShell 7, it reads `.env` the way Compose does, and a rerun keeps every other line, the sign-in key and the relay key. **Built without a review; read by AI reviewers on 22 December, with a second reader, and repaired the same day.** | not run after this part; GitHub's run on `4573741` holds it |
+| 8c8 | 5 | The `scripts/deploy-clean.sh` repair of F3: it recreates `wabi-server`, reads the `.env` beside the first compose file through a shared verdict, and starts coturn as [the relay guide](../deployment/TURN_SETUP.md) describes: when the server will use it, or when the script cannot be sure (N5 a). The `lore:file-changed` record corrected. The relay's rules moved into `scripts/lib/call-relay.sh`, shared by both scripts, with a read-only `call_relay_verdict`. Sentences in eight documents corrected. | `scripts/tests` only: 251 OK, 56 skipped (the Windows tests). The server suite was not run: no Rust toolchain in this sandbox (see below). **Read afterwards by the review of pull request 435; repaired on 22 December.** |
+| 8d-part 1 | 1 | A shared Media Node acts only in the rooms of the community that paired it, so one Wabi server's people cannot be signed into another's room (`d99e3e1`). | `scripts/tests` only: 254 OK, 56 skipped. **Read afterwards by the review of pull request 435; repaired on 22 December. LiveKit support is experimental.** |
+| 8d-part 2 | 1 | A Media Node can carry out a job that takes people out of a LiveKit room, on its own worker, and removes them again for at least an hour if they come back (`4d6fb16`). The server sends this job since 22 December. | `scripts/tests` only: 267 OK, 56 skipped. **Read afterwards by the review of pull request 435; repaired on 22 December. LiveKit support is experimental. No real LiveKit server.** |
+| 8d-part 3 | 1 | A Media Node can carry out a job that takes one account out of the LiveKit rooms the job names, for a voice kick or a channel ban, and one that ends the ban (`812d2b3`). The server sends these jobs since 22 December. | `scripts/tests` only: 275 OK, 56 skipped. **Read afterwards by the review of pull request 435; repaired on 22 December. LiveKit support is experimental. No real LiveKit server.** |
+| Bot list lock (22 December) | 1 | Asking "is this a bot" no longer waits on the bot list's lock, so a key change in the middle of a bot's request cannot freeze the server (`169afca`, `f07d419`). Merged and live. | 1466 / 12 on the merged code (`bb13802`). No independent review is recorded. |
+| Repairs of the set-up scripts and the Media Node (22 December) | 0 | What the review of pull request 435 and the review of 8c7 found, repaired in `b522dc1` to `32bd800` (scripts, merged at `e49173e`) and `0c4cad0` to `d6d768c` (Media Node, merged at `67da8f6`). No queued task was built. On the branch only. | `scripts/tests` only, with PowerShell 7: 403 OK for the scripts, 404 OK for the Media Node, each on its own branch. Read again by AI reviewers. |
+| Human spaces (22 December) | 8 | The owner can mark a room as a human space, and admins can if the owner allows it. The server then refuses AI accounts there (K1, K4). Three more tasks are partly built. Merged into the branch at `87c6791`. On the branch only. | No full run is recorded here. Read three times by AI reviewers. |
+| LiveKit removal on the server (22 December) | 12 | A server ban, a sign-out that reaches the server, a voice kick and a channel ban ask the experimental LiveKit node to end that person's call (S1, L1). Merged into the branch at `ab3a377`. On the branch only. | No full run is recorded here. Read once by an AI reviewer. Tried only against a stand-in, never against a real LiveKit server. |
+| Forum votes on the screen (22 December) | 1 | Guests see the score without vote buttons (`0e906c8`), one of the repairs of the browser walkthrough, merged at `3116aaf`. On the branch only. | No full run is recorded here. |
 
-None of it has been tried in a real browser, on a phone, on a real desktop, in Docker, against a real relay or LiveKit server, on Windows, or on a second device.
+For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
-**The 8c7 and 8c8 parts have not been reviewed, and 8c8 ran no server test.** Two sessions built them one after another, directly before the pause and after it, and neither had a second AI reader. That is the one rule of section 11 they break, and it is written here rather than hidden: whoever continues should have a reviewer read build part 8c7's commits (`b757558`, `4a42491`, `ef54ac3`, `bca85a6`) and build part 8c8's single commit `7fd1833` before the work counts as done. 8c8's work was first written as several commits, but the working environment reset the branch to its base between turns and the work was committed again as one; the files, not the hash, are what a reviewer should read. The 8c8 session also had no Rust toolchain, so the server suite it would normally have run did not run at all; every task it built was a script or a document, checked by `scripts/tests`.
+None of it has been checked by a person on a phone, on a real desktop, in Docker, against a real relay or LiveKit server, on Windows, or on a second device. On 22 December AI agents walked through the web app in a browser; that is not a check on real devices.
+
+**Parts 8c7, 8c8 and 8d were built without a review.** Two sessions built them one after another, directly before the pause and after it, and neither had a second AI reader. That is the one rule of section 11 they break. AI reviewers read them afterwards: 8c8 (`7fd1833`) and 8d (`d99e3e1`, `4d6fb16`, `812d2b3`) in the review of pull request 435, and 8c7 (`b757558`, `4a42491`, `ef54ac3`, `bca85a6`) on 22 December. The commits that repaired what they confirmed are named per task in the build order. 8c8's work was first written as several commits, but the working environment reset the branch between turns and it was committed again as one. The 8c8 session had no Rust toolchain, so it ran no server test; GitHub's run on `4573741`, which holds all of these parts, passed the whole Rust test suite.
 
 ## 5. What is left to build
 
-280 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+258 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
-| 8c: Accounts, guests and hosting behaviour | 14 | 0 | 0 | The rest of the Windows set-up script repairs (4), private access when the owner's account cannot be read (2), the Windows rerun docs, guests never wake bots, one AI reply per trigger, and the single-token sign-out tool (S2). Built since this table was written: the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
-| 8d: Staff, voice and private-chat behaviour | 54 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts, LiveKit removal (S1, L1). Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
-| 8e: Settings on the server | 65 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all, downloads), call ringing, Lore rights. |
-| 8f: Controls on the screens | 84 | 58 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
+| 8c: Accounts, guests and hosting behaviour | 14 | 0 | 0 | The rest of the Windows set-up script repairs (4), private access when the owner's account cannot be read (3), the Windows rerun docs, guests never wake bots, one AI reply per trigger, and the single-token sign-out tool (S2). Built since this table was written: the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
+| 8d: Staff, voice and private-chat behaviour | 48 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts. Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
+| 8e: Settings on the server | 55 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all), call ringing, Lore rights. |
+| 8f: Controls on the screens | 78 | 57 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
 | 8g: Stored-record changes, each alone | 4 | 1 | 2 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
 | 8h: Hosting without Cloudflare and the setup scripts | 13 | 0 | 0 | Running well without Cloudflare: the front door, the tunnel, STUN defaults, and the docs. |
 | 8i: Signed file links (W1) | 12 | 4 | 0 | File links that are signed and expire (W1), with the lifetime as a setting. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 12 | 1 | 0 | A member can ask to connect their own AI; the owner approves once; the refusals that bound it. |
-| 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 9 | 7 | 0 | Labels that say who is an AI, human-space and AI-space notices, and the owner's request panel. |
+| 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 6 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
 | 8l: Keepers get the key and choose rooms | 7 | 2 | 0 | The member who keeps an AI gets its key and chooses its rooms. |
 | 8m: AIs talk to each other | 9 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
@@ -355,7 +389,7 @@ These are decided, but the work to plan them was paused. None is in the build or
 | **V2.** A LiveKit room follows Wabi's own list of who is in the call. | Not planned. | Plan, attack, revise, merge. It must not end a call on a short network drop. |
 | **"Follow the same protocol as comparable services"** (your rider on T2 and T3). | Not started. | A check with sources of what comparable services do. Something changes only if the check shows a clear difference, and you are told first. |
 | **N7.** The relay and the local NAT64 address range. You asked back whether IPv6 should be supported. | IPv6 stays supported either way. Left as built (not refused). The task stays held. | The same sourced check looks at what the standard hardening lists for the relay software do, then you get one recommended answer. |
-| **N6, the second half.** A new sign-in key only as an explicit choice that first says everyone gets signed out. | Not planned. The first half (stop and explain) is built in the Windows script, not yet reviewed. | Plan, attack, revise, merge. |
+| **N6, the second half.** A new sign-in key only as an explicit choice that first says everyone gets signed out. | Not planned. The first half (stop and explain) is built in the Windows script. | Plan, attack, revise, merge. |
 | **O2, O3.** The documented emergency commands show the refusal text and keep the secret off the command line. | Not planned. | Plan (it must first check which `wget` the server image ships), then you get the exact before and after of each command. |
 | **The notes of build parts 8c5 and 8c6.** | 160 notes sorted. 13 small tasks planned (ids starting `n8c-`). An independent reader checked each plan and all four checks came back "needs changes" (48 findings, 6 rated high). | Apply the findings to the plans, then merge. Three of the tasks wait for your answers to E1, E2 and R5. |
 | **A view that gathers each member's AI output for a big project.** | Parked as the next design round after the AI rounds. | A design round, then your yes. |
@@ -413,7 +447,7 @@ Recorded so they are not lost. None is being built.
 
 ## 8. What only you can check
 
-None of these has been done. They need real devices or a real set-up, never the live server while it serves people.
+None of these is recorded as done, neither for the part that is live nor for the newer part. They need real devices or a real set-up, never the live server while it serves people.
 
 - A call between two devices on two different networks, including one where both sides need the relay, and one on phones using mobile data.
 - Every new or changed screen in a real browser: the admins switch, the password prompt when making an admin, the login and first-run screens with guests off, Admin > Storage, the forum and report screens.
@@ -425,7 +459,9 @@ None of these has been done. They need real devices or a real set-up, never the 
 - The call relay with a real coturn: that it starts with the new refusals, refuses a private address, and still carries a call.
 - The set-up scripts on a test machine: `launch.sh` with and without the relay, and the Windows script on a real Windows PC with Windows PowerShell 5.1.
 - The desktop app's private access and tunnel on each desktop system.
-- LiveKit removal on a real LiveKit set-up, once it is built.
+- LiveKit removal on a real LiveKit set-up: that a banned, kicked or signed-out person really disappears from the call, and how fast.
+- Human spaces with a real AI connection, and their screens on a phone.
+- After the branch is put on a server: that pins, quotes, attachments and GIFs stay on their messages after a restart. The first start builds the read model again; `docs/deployment/BACKUP_AND_RECOVERY.md` says how to try it on a copy first.
 - The admins switch's Spanish and Thai text, by a native speaker.
 
 The working record names about 90 separate hands-on checks, one or more for each build part. The full list is at the end of [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md).
@@ -439,15 +475,17 @@ Everything needed is in the repository. The session that did this work kept its 
 - Latest commit on the branch: see `git log -1`. The working tree was clean and everything was pushed.
 - The scheduled check-in that used to restart the work is switched off.
 - The script tests (`python3 -m unittest discover -s scripts/tests`) were run once at the pause with PowerShell 7 present: 215 ran, none skipped, all passed. The server's full test suite was **not** run after the four tasks of the stopped part; its last full run was after build part 8c6 (1625 passed, 12 failed, all twelve on the sandbox-only list).
-- Build part 8c7 was stopped between tasks. It had built four of its twelve tasks (`b757558`, `4a42491`, `ef54ac3`, `bca85a6`: the Windows set-up script). Those four have their tests but no independent review. A fifth task had just started and was discarded; nothing of it is in the tree.
+- Build part 8c7 was stopped between tasks. It had built four of its twelve tasks (`b757558`, `4a42491`, `ef54ac3`, `bca85a6`: the Windows set-up script). A fifth task had just started and was discarded; nothing of it is in the tree.
+
+**Since the pause:** GitHub's run on `4573741` passed the whole Rust test suite with those four tasks in it. The four were reviewed and repaired on 22 December.
 
 **Order of work from here**
 
-1. **Review the four unreviewed commits** with independent reviewers and a second reader for each problem, and repair what is confirmed. Then build the other eight tasks of that part (five more for the Windows script, three for private access).
+1. **Build the other eight tasks of build part 8c7**: five more for the Windows script and three for private access. The review of its first four is done.
 2. **Finish the paused planning**: the items in [section 6](#6-answered-not-yet-turned-into-tasks). Each gets a plan, a second reader's attack and a revised plan before it joins the build order.
 3. **Build the rounds in order**, 8c to 8m, in parts of about ten to fourteen tasks. Each part: build one task at a time with a failing test first, independent review, a second reader per problem, repairs, one full run of the server's tests, then record the part in the build order, the working record and `docs/PROJECT_STATUS.md`.
 4. **Before the four AI rounds** (8j to 8m): put the open design questions A1 to A6 to the owner. The owner answered K1 to K4 and raised no objection to the design, which the agent read as the go-ahead; the owner can still say no before any of it is built.
-5. **At the very end**: an independent review of the whole branch's diff (never done so far), the final report update, GitHub CI on the branch, your real-device checks, a human security review, and only then a decision about merging.
+5. **Before the newer part goes live**: one full run of the server's tests on the finished branch, GitHub's checks on it, your real-device checks, and a human security review, which has never been done. An independent review of the whole branch's diff has never been done either.
 
 **How a session does it.** `docs/audits/evidence/2026-12-authz/method/README.md` explains the scripts. In short: one agent at a time may edit source or run cargo; read-only planning can run alongside; a task is built only from a plan a second reader has attacked.
 
@@ -457,13 +495,13 @@ Everything needed is in the repository. The session that did this work kept its 
 - Twelve server tests fail only in the sandbox. The list is in `.agents/skills/wabi-run-tests/SKILL.md`. Any other failure is real until shown otherwise.
 - Held tasks stay held until their reason is gone. An answer the owner has not given is never built.
 - Records the database keeps are not changed without the versioned path (`AGENTS.md` rule 5). "All wabi servers are down, there is no migration to do" does not lift that rule.
-- Nothing is deployed, restarted or reconfigured on the owner's live server, and `Caddyfile.tunnel` is never edited.
+- A build session deploys, restarts and reconfigures nothing on the owner's live server, and never edits `Caddyfile.tunnel`.
 
 ## 10. How long the rest takes
 
-These are estimates from the pace measured so far, counted from the day work starts again.
+These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 288 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 258 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.
