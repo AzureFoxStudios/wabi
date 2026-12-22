@@ -1686,8 +1686,18 @@ const ADMINS_HANDLE_REPORTS: &str = "On this server, reports are handled by admi
 /// May this member of staff take, resolve, dismiss and act on reports? Admins
 /// and the owner always; moderators unless the owner says "admins only".
 /// Reading reports and commenting never depend on it.
+///
+/// Saving the setting takes the reports lock, so a handler asks
+/// `still_may_handle` once it holds that lock itself: nothing a moderator sent
+/// before "admins only" lands after the owner was told it is saved.
 async fn may_handle_reports(state: &AppState, user_id: i64) -> bool {
-    state.is_admin(user_id).await || state.moderators_handle_reports().await
+    still_may_handle(state, state.is_admin(user_id).await).await
+}
+
+/// The same with the caller's rank already read. It reads one file and waits
+/// for no lock, so it may be asked while the reports lock is held.
+async fn still_may_handle(state: &AppState, is_admin: bool) -> bool {
+    is_admin || state.moderators_handle_reports().await
 }
 
 fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> bool {
@@ -1736,9 +1746,10 @@ async fn add_staff_comment(
     if subject > 0 && subject == user_id && !subject_is_owner {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
     }
-    let may_move = may_handle_reports(&state, user_id).await
-        && (subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await);
+    let is_admin = state.is_admin(user_id).await;
+    let outranks = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
     let mut guard = store.write().await;
+    let may_move = outranks && still_may_handle(&state, is_admin).await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
         return json_error(StatusCode::NOT_FOUND, "Report not found");
@@ -1777,7 +1788,11 @@ async fn update_report_status(
     if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
         return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
     }
+    let is_admin = state.is_admin(user_id).await;
     let mut guard = store.write().await;
+    if !still_may_handle(&state, is_admin).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
         return json_error(StatusCode::NOT_FOUND, "Report not found");
@@ -1854,8 +1869,12 @@ async fn apply_report_action(
 
     // The pending journal is durable before applying the restriction. If a
     // crash lands between the two files, staff see an unresolved action.
+    let is_admin = state.is_admin(actor_user_id).await;
     {
         let mut guard = store.write().await;
+        if !still_may_handle(&state, is_admin).await {
+            return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+        }
         let before = guard.data.clone();
         let Some(current) = guard.data.reports.iter_mut().find(|item| item.id == report_id) else {
             return json_error(StatusCode::NOT_FOUND, "Report not found");

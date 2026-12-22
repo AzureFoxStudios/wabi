@@ -297,3 +297,29 @@ async fn moderators_still_read_every_report() {
     let seen = list(&state, &app, r.mod_m).await.to_string();
     assert!(seen.contains("gated canary") && seen.contains("group canary"));
 }
+
+/// Once the owner's "admins only" is answered, nothing a moderator sent
+/// before it still lands, however many requests were waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_a_moderator_sent_lands_after_admins_only_is_confirmed() {
+    let (dir, state, app, r) = start().await;
+    let handled = |dir: &Path| {
+        let saved: Value = serde_json::from_slice(&std::fs::read(dir.join("server_center.json")).unwrap()).unwrap();
+        saved["reports"].as_array().unwrap().iter().filter(|case| case["status"] != "open").count()
+    };
+    for (round, what) in ["status", "comment", "action", "status", "comment"].into_iter().enumerate() {
+        assert_eq!(set(&state, &app, r.owner, json!({"moderatorsHandle": true})).await.0, StatusCode::OK);
+        let mut waiting = Vec::new();
+        for n in 0..24 {
+            let id = report_about(&state, &app, &r, r.member_u, &format!("{round} {n}")).await;
+            let (state, app, moderator) = (state.clone(), app.clone(), r.mod_m);
+            waiting.push(async move { handle(&state, &app, moderator, &id, what).await });
+        }
+        let waiting: Vec<_> = waiting.into_iter().map(tokio::spawn).collect();
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        assert_eq!(set(&state, &app, r.owner, json!({"moderatorsHandle": false})).await.0, StatusCode::OK);
+        let confirmed = handled(dir.path());
+        for request in waiting { request.await.unwrap(); }
+        assert_eq!(handled(dir.path()), confirmed, "round {round}, {what}");
+    }
+}

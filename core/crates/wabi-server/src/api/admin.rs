@@ -1716,9 +1716,12 @@ async fn save_policy(
             return json_error(StatusCode::BAD_REQUEST, &format!(r#"Send {{"{field}": true|false}}"#));
         };
         let value = json!({ field: requested, "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        // Report changes wait while this is saved, and then ask again.
+        let reports = if key == "report_handling" { Some(state.server_center.write().await) } else { None };
         if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
             return policy_unavailable(&error);
         }
+        drop(reports);
         tracing::info!(actor, %key, requested, "setting saved");
         if key == "report_handling" {
             // Open inboxes ask again what they may do; the signal carries no value.

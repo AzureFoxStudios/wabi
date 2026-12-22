@@ -42,6 +42,8 @@ const BLOCKED_BY: &[&str] = &[
     "set_on_server_machine",
     "not_in_this_build",
     "applies_after_restart",
+    // The switch is on, but the filters themselves are off.
+    "word_filters_off",
     // Members are told this; nothing in the server acts on it.
     "statement_only",
 ];
@@ -314,7 +316,11 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     // server refuses those messages as well.
     rows.push(Rule::new("safety", "private_chat_word_filters", "server_center.json#privacy.privateContentAutomation", "admin:privacy")
         .words(&["on", "off", "refusing"], "off", refusing_or(center.as_ref().ok().map(|center| word(center.private_content_automation))))
-        .read_as(center_reading));
+        .read_as(center_reading)
+        .blocked_by(match &center {
+            Ok(center) if center.private_content_automation && !center.filters_on => vec!["word_filters_off"],
+            _ => vec![],
+        }));
     rows.push(Rule::new("safety", "report_snapshot_days", "server_center.json#privacy.reportEvidenceDays", "admin:privacy")
         .words(&["until_removed", "1", "7", "30", "90"], "until_removed", match server_center::report_evidence_days(state).await {
             Some(1) => "1",
@@ -368,7 +374,7 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .owner_only());
 
     // ── Features ────────────────────────────────────────────────────────────
-    rows.push(payments_access(state).await);
+    rows.push(payments_access(state, &policies).await);
     let office = Rule::new("features", "office_tools", "workspace settings", "settings:admin");
     rows.push(match workspace::office_tools(state) {
         Ok((sheets, present)) => office.words(OFFICE, "off", match (sheets, present) {
@@ -423,7 +429,8 @@ fn joining(state: &AppState, policies: &Policies) -> [Rule; 2] {
         Ok(false) => {}
     }
     if rule.desktop { why.push("desktop_host"); }
-    join.blocked_by = why.clone();
+    // Closed is closed, for people with an invitation too.
+    if !rule.closed { join.blocked_by = why.clone(); }
     guest.value = Shown::Word(word(guests_on));
     // The guest route's own answer decides; the reasons only explain it.
     if guests_on && !matches!(auth::guest_admission_refusal(state), Ok(None)) {
@@ -479,11 +486,12 @@ const OFFICE: &[&str] = &["off", "sheets", "present", "both", "refusing"];
 const PAYMENTS: &[&str] = &["on", "on_with_guests", "on_restricted", "on_restricted_with_guests", "off", "refusing"];
 
 /// Reads without copying an older saved value into the database.
-async fn payments_access(state: &AppState) -> Rule {
+async fn payments_access(state: &AppState, policies: &Policies) -> Rule {
     let rule = Rule::new("features", "payments", "admin_policies.json#payments_access", "admin:payments");
     match payments::load_access_policy(state, false).await {
         Ok(policy) => rule.words(PAYMENTS, "on", payments_word(&policy)),
-        Err(_) => rule.words(PAYMENTS, "on", "refusing").read_as(Reading::Unreadable),
+        Err(_) => rule.words(PAYMENTS, "on", "refusing")
+            .read_as(if policies.0.is_none() { Reading::Unreadable } else { Reading::Malformed }),
     }
 }
 

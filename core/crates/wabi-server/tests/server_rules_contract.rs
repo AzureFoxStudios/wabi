@@ -377,6 +377,7 @@ async fn the_join_rows_agree_with_the_sign_up_and_guest_routes() {
                 assert_eq!(at(&rules, "join_mode"), ("ok", &json!(value)), "{case}");
                 assert_eq!(at(&rules, "guest_access"), ("ok", &json!(if guest { "on" } else { "off" })), "{case}");
                 assert_eq!(at(&rules, "raid_mode"), ("ok", &json!(if raid { "on" } else { "off" })), "{case}");
+                assert!(value != "closed" || blocked(&rules, "join_mode").is_empty(), "{case}: an invitation does not help");
                 let open = value == "open" && blocked(&rules, "join_mode").is_empty();
                 assert_eq!(open, s.can_register().await, "{case}: {}", rules["join_mode"]);
                 let guests = guest && blocked(&rules, "guest_access").is_empty();
@@ -575,6 +576,12 @@ async fn the_server_center_rows_follow_saves_and_name_no_filter() {
     assert!(wabi_server::api::server_center::raid_mode_active(data).unwrap());
     assert_eq!(wabi_server::api::server_center::privacy_default_retention(data).unwrap(), "7d");
 
+    // Filters switched off check nothing, in private chats either.
+    assert!(blocked(&rules, "private_chat_word_filters").is_empty());
+    s.save("PUT", "/server-center/safety", &s.admin, json!({"enabled": false, "defaultFlagChannelId": null, "rules": [filter("a", "word", true)]})).await;
+    assert!(wabi_server::api::server_center::evaluate_safety_rules(data, "word", true).unwrap().is_none());
+    assert_eq!(blocked(&s.rules().await, "private_chat_word_filters"), ["word_filters_off"]);
+
     // Raid mode that has run out is off, also before anybody ends it.
     let mut saved: Value = serde_json::from_slice(&std::fs::read(s.file("server_center.json")).unwrap()).unwrap();
     saved["raidMode"]["until"] = json!("2020-01-01T00:00:00Z");
@@ -644,6 +651,21 @@ async fn the_feature_rows_follow_saves_and_reading_imports_nothing() {
         assert_eq!(at(&s.rules().await, "office_tools"), ("ok", &json!(value)));
     }
     assert_eq!(at(&s.rules().await, "volunteer_boosting"), ("ok", &json!("on")));
+}
+
+/// One damaged value is not a damaged file, and saving repairs it.
+#[tokio::test]
+async fn a_damaged_payments_value_says_so() {
+    let s = Server::start().await;
+    s.write("admin_policies.json", r#"{"payments_access":{"enabled":"yes"}}"#);
+    assert_eq!(at(&s.rules().await, "payments"), ("malformed", &json!("refusing")));
+    s.policy("payments_access", json!({"enabled": true})).await;
+    assert_eq!(at(&s.rules().await, "payments"), ("ok", &json!("on")));
+    s.write("admin_policies.json", "not json");
+    assert_eq!(at(&s.rules().await, "payments"), ("ok", &json!("on")), "saved in the database by now");
+    let s = Server::start().await;
+    s.write("admin_policies.json", "not json");
+    assert_eq!(at(&s.rules().await, "payments"), ("unreadable", &json!("refusing")));
 }
 
 /// The payments row against the route that answers "may I".

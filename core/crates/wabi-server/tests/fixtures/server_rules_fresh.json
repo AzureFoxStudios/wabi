@@ -7,6 +7,7 @@
     "set_on_server_machine",
     "not_in_this_build",
     "applies_after_restart",
+    "word_filters_off",
     "statement_only"
   ],
   "elsewhere": [
