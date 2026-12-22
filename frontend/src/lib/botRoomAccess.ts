@@ -23,17 +23,22 @@ export type BotRoomDeps = ProjectAISetupDeps & {
 export type SavedBotRoom = { id: string; name: string; type: string; unprompted: boolean };
 export type BotRoomAccess = { rooms: Map<string, SavedBotRoom>; privateChatCount: number };
 
-/** Why a room was not changed, or why nothing was sent. */
-export type BotRoomReason =
-	| 'password' // the owner's password was refused
-	| 'passwordExpired' // the two minutes after the password ran out during a long save
-	| 'signIn'
-	| 'owner'
-	| 'missing' // the room or the bot is gone
-	| 'busy' // the server's request limit
-	| 'network' // no answer
-	| 'refused' // any other answer, or a yes that the server's own list does not show
-	| 'notTried'; // the save stopped before this room
+/** Why a room was not changed, or why the rooms could not be read. Shown as `bot_rooms.r_<reason>`. */
+export const BOT_ROOM_REASONS = [
+	'passwordExpired', // the two minutes after the password ran out during a long save
+	'signIn',
+	'owner',
+	'missing', // the room or the bot is gone
+	'busy', // the server's request limit
+	'network', // no answer
+	'refused', // any other answer, or a yes that the server's own list does not show
+	'notTried' // the save stopped before this room
+] as const;
+export type BotRoomReason = (typeof BOT_ROOM_REASONS)[number];
+
+/** Why nothing was sent at all. Shown as `bot_rooms.ns_<reason>`. */
+export const NOT_SENT_REASONS = ['password', 'signIn', 'busy', 'network', 'refused'] as const;
+export type NotSentReason = (typeof NOT_SENT_REASONS)[number];
 
 export type BotRoomFailure = { id: string; wanted: boolean; reason: BotRoomReason };
 
@@ -48,7 +53,7 @@ export type BotRoomSave =
 	/** Read back from the server; `failed` names every room that is not as chosen. */
 	| { kind: 'done'; access: BotRoomAccess; failed: BotRoomFailure[] }
 	/** Nothing was changed. */
-	| { kind: 'notSent'; reason: BotRoomReason }
+	| { kind: 'notSent'; reason: NotSentReason }
 	/** Changes were sent, but what is saved now could not be read. */
 	| { kind: 'unread'; reason: BotRoomReason }
 	/** The server, account or bot changed under the save; nothing more was sent. */
@@ -138,7 +143,7 @@ export async function saveBotRooms(
 			if (!isCurrent() || (cause instanceof OwnerProofError && cause.reason === 'changed')) return { kind: 'stopped' };
 			if (cause instanceof OwnerProofError) return { kind: 'notSent', reason: cause.reason === 'password' ? 'password' : 'signIn' };
 			const status = (cause as { status?: unknown })?.status;
-			return { kind: 'notSent', reason: typeof status === 'number' ? reasonFor(status) : 'network' };
+			return { kind: 'notSent', reason: status === 429 ? 'busy' : typeof status === 'number' ? 'refused' : 'network' };
 		}
 	} else if (isCurrent() && !deps.token(origin)) {
 		return { kind: 'notSent', reason: 'signIn' };
@@ -206,6 +211,14 @@ export function botRoomList(channels: readonly ChannelSource[], access: BotRoomA
 export type BotRoomGroup = { labelKey: string; rooms: BotRoom[] };
 
 const PROJECTS = 'bot_rooms.kind_projects';
+/** Planning and Lore channels are both Projects: cards and a wiki. */
+const kindKey = (room: SavedBotRoom) => (room.type === 'planning' || room.type === 'lore' ? PROJECTS : getChannelTypeLabelKey(room.type));
+
+/** A room's name outside its group; a text and a voice room may share one, and then the kind is added. */
+export function botRoomLabel(room: SavedBotRoom, rooms: readonly SavedBotRoom[], say: (key: string) => string): string {
+	const shared = rooms.some((other) => other.id !== room.id && other.name === room.name);
+	return shared ? `#${room.name} (${say(kindKey(room))})` : `#${room.name}`;
+}
 const GROUP_ORDER = [PROJECTS, 'channel_type.text', 'channel_type.forum', 'channel_type.wiki', 'channel_type.gallery', 'channel_type.voice', 'channel_type.stage'];
 
 export function botRoomGroups(rooms: readonly BotRoom[], search: string): BotRoomGroup[] {
@@ -213,8 +226,7 @@ export function botRoomGroups(rooms: readonly BotRoom[], search: string): BotRoo
 	const groups = new Map<string, BotRoom[]>();
 	for (const room of rooms) {
 		if (wanted && !room.name.toLowerCase().includes(wanted)) continue;
-		// Planning and Lore channels are both Projects: cards and a wiki.
-		const labelKey = room.type === 'planning' || room.type === 'lore' ? PROJECTS : getChannelTypeLabelKey(room.type);
+		const labelKey = kindKey(room);
 		groups.set(labelKey, [...(groups.get(labelKey) ?? []), room]);
 	}
 	const place = (key: string) => { const at = GROUP_ORDER.indexOf(key); return at < 0 ? GROUP_ORDER.length : at; };

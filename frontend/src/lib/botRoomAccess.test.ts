@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import en from './i18n/locales/en.json';
+import es from './i18n/locales/es.json';
+import th from './i18n/locales/th.json';
 import {
+	BOT_ROOM_REASONS,
+	NOT_SENT_REASONS,
 	botAccounts,
 	botRoomGroups,
+	botRoomLabel,
 	botRoomList,
 	chooseRoom,
 	loadBotRooms,
@@ -331,4 +337,19 @@ describe('the bot list', () => {
 			{ id: 7, name: 'codex' }, { id: 12, name: 'fresh' }, { id: 9, name: 'zeta' }
 		]);
 	});
+});
+
+test('every reason has a sentence in every language', () => {
+	for (const locale of [en, es, th]) {
+		const words = locale.bot_rooms as Record<string, string>;
+		for (const reason of BOT_ROOM_REASONS) expect(words[`r_${reason}`]).toBeTruthy();
+		for (const reason of NOT_SENT_REASONS) expect(words[`ns_${reason}`]).toBeTruthy();
+	}
+});
+
+test('a room is named with its kind only when another room has the same name', () => {
+	const room = (id: string, name: string, type: string) => ({ id, name, type, unprompted: false, granted: false });
+	const rooms = [room('a', 'general', 'text'), room('b', 'general', 'voice'), room('c', 'plans', 'planning')];
+	const say = (key: string) => key.split('.').at(-1)!;
+	expect(rooms.map((one) => botRoomLabel(one, rooms, say))).toEqual(['#general (text)', '#general (voice)', '#plans']);
 });
