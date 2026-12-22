@@ -4,13 +4,15 @@ The plugin connects an assistant directly to a shared Wabi Project’s cards and
 wiki. It reuses the permission-checked Project API rather than asking Codex to
 perform bookkeeping. It adds no model, provider call or terminal execution.
 The gateway is optional and separate from the Authority binary. Core Wabi works
-without it. Any self-hosted HTTPS Wabi origin can be configured.
+without it. It works with any Wabi server: the server address, the Project and the
+bot come only from your own connection file. The address must use HTTPS, or plain
+HTTP on the same machine (`http://127.0.0.1:PORT`). A Wabi that your home network
+reaches over plain HTTP can be used by a connector that runs on the server itself.
 
 **September 30 status:** source and local HTTP tests pass; a direct MCP client
-completed a disposable live card/wiki workflow on wabi.chat. The consent screen
-was rendered in a real browser. The user’s personal endpoint at
-`https://wabi.chat/mcp` is deployed and passed public OAuth/standard-client
-acceptance. Installation in the user’s ChatGPT account and an actual Dot tool
+completed a disposable live card/wiki workflow on the maintainers' own server. The consent screen
+was rendered in a real browser. One personal endpoint, on that same server, is
+deployed and passed public OAuth/standard-client acceptance. Installation in the user’s ChatGPT account and an actual Dot tool
 call remain pending. Other operators use their own endpoint and Wabi server. This is
 not a published directory plugin or a production multi-user OAuth service.
 See [acceptance evidence](../testing/PROJECT_PLUGIN_ACCEPTANCE_2026-09-30.md).

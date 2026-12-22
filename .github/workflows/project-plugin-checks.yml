@@ -5,6 +5,7 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
+      - 'frontend/src/lib/components/ProjectAIConnection.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/package-wabi-project-plugin.mjs'
@@ -15,6 +16,7 @@ on:
     paths:
       - 'helpers/wabi-project/**'
       - 'integrations/wabi-project-plugin/**'
+      - 'frontend/src/lib/components/ProjectAIConnection.svelte'
       - 'scripts/wabi-project-plugin.mjs'
       - 'scripts/wabi-project-mcp.mjs'
       - 'scripts/package-wabi-project-plugin.mjs'

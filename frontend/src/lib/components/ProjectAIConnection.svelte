@@ -101,8 +101,8 @@
    <div class="connection-actions"><button type="button" disabled={busy} onclick={() => void testAccess()}>{$_('pai.check_access')}</button><button type="button" disabled={busy} onclick={() => void disconnect()}>{$_('pai.revoke')}</button></div>
    <p class="connection-note">{$_('pai.access_note')}</p>
   {:else if $currentUser?.highestRole === 'owner'}
-   <label>{$_('pai.conn_name')}<input bind:value={name} maxlength="80" placeholder="ronin-codex-design" /></label>
-   <details><summary>{$_('pai.computer_opt')}</summary><label>{$_('project_assistant.computer')}<input bind:value={computer} maxlength="120" placeholder="Ronin" /></label><label>{$_('pai.local_ws')}<input bind:value={workspace} maxlength="500" placeholder="/home/operator/wabi" /></label></details>
+   <label>{$_('pai.conn_name')}<input bind:value={name} maxlength="80" placeholder="codex-my-project" /></label>
+   <details><summary>{$_('pai.computer_opt')}</summary><label>{$_('project_assistant.computer')}<input bind:value={computer} maxlength="120" placeholder="My laptop" /></label><label>{$_('pai.local_ws')}<input bind:value={workspace} maxlength="500" placeholder="/home/operator/wabi" /></label></details>
    <label class="grant"><input type="checkbox" bind:checked={consent} />{$_('pai.consent')}</label>
    <label>{$_('pai.password')}<input type="password" bind:value={password} autocomplete="current-password" disabled={busy} /></label>
    <button type="button" disabled={busy || !consent || !password || !name.trim()} onclick={() => void connect()}>{busy ? $_('tail.connecting') : $_('pai.create')}</button>

@@ -24,7 +24,7 @@ The September 28 Assistant acceptance used `field-embed` without the optional Lo
 
 ## Optional worker setup
 
-The Authority remains the only owner of Project state. The worker can run on Ronin or another machine that can reach the Authority. An Anchor/proxy is not another state Authority. Stopping this process does not remove the recorded run.
+The Authority remains the only owner of Project state. The worker can run on any machine that can reach the Authority. An Anchor/proxy is not another state Authority. Stopping this process does not remove the recorded run.
 
 Use an owner-created bot with an explicit grant for this Project, as described in [Project workspace](PROJECT_WORKSPACE.md). Keep its token and the provider key in a protected operator environment; do not place them in wiki pages, prompts, browser storage, or command-line arguments. No provider key is stored on Wabi by this worker.
 

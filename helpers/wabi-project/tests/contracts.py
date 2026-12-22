@@ -433,6 +433,15 @@ class StopTests(unittest.TestCase):
    window,inside=pty.openpty();g,sock=self.one(d,*spare_ports(1),stdin=inside);os.close(inside);self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP);self.assertEqual(g.wait(timeout=20),0);os.close(window);self.assertFalse(sock.exists())
    g,sock=self.one(d,*spare_ports(1),preexec_fn=lambda:signal.signal(signal.SIGHUP,signal.SIG_IGN));self.assertIn('listening on',g.stderr.readline());g.send_signal(signal.SIGHUP)
    with self.assertRaises(subprocess.TimeoutExpired):g.wait(timeout=1)
+class AnyServerTests(unittest.TestCase):
+ def test_67_the_connector_names_no_particular_server(self):
+  # It serves any Wabi: the server, Project and bot come only from the operator's own files.
+  root=pathlib.Path(__file__).resolve().parents[3];files=[root/'frontend/src/lib/components/ProjectAIConnection.svelte',*root.glob('scripts/*wabi-project*.mjs')]
+  for folder in ('helpers/wabi-project/src','helpers/wabi-project/assets','helpers/wabi-project/service','helpers/wabi-project/scripts','integrations/wabi-project-plugin'):files+=[p for p in (root/folder).rglob('*') if p.is_file()]
+  self.assertGreater(len(files),20)
+  for p in files:
+   text=p.read_text().replace('no required wabi.chat account','')
+   for name in ('wabi.chat','ronin','ch_460'):self.assertNotIn(name,text.lower(),f'{p.relative_to(root)} names one particular server')
 class TypedTextTests(unittest.TestCase):
  def test_65_a_gateway_never_runs_under_an_altered_name_or_path(self):
   for name in ['--name','--control-socket','--auth-path']:self.assertEqual(refused_start([name,b'/tmp/TYPED-TEXT\xff']),(1,GENERIC),name)
