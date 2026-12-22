@@ -418,6 +418,99 @@ class DeployCleanCallRelayTest(unittest.TestCase):
         self.assertEqual(self.coturn_calls(calls), [], calls)
         self.assertIn('TURN_HMAC_KEY', output)
 
+    def test_an_empty_secret_is_not_said_to_be_started(self):
+        for name, shell_env in (('in .env', {}), ('in the shell', {'TURN_HMAC_KEY': ''})):
+            text = self.BASE if shell_env else 'TURN_HMAC_KEY=\nTURN_EXTERNAL_IP=203.0.113.7\n'
+            for arguments in ((), ('--turn-profile',)):
+                with self.subTest(empty=name, arguments=arguments):
+                    code, output, calls, _ = self.run_deploy(text, arguments, shell_env=shell_env)
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual(self.coturn_calls(calls), [], calls)
+                    self.assertEqual(output.count('Not starting coturn'), 1, output)
+                    self.assertIn('coturn exits at once without a secret', output)
+                    self.assertNotIn('is being started', output)
+                    # Neither would help while the secret is empty.
+                    self.assertNotIn('run again with --turn-profile', output)
+                    self.assertNotIn('stop coturn', output)
+
+    def test_no_turn_profile_says_nothing_about_an_empty_secret(self):
+        for shell_env in ({}, {'TURN_HMAC_KEY': ''}):
+            with self.subTest(shell_env=shell_env):
+                code, output, calls, _ = self.run_deploy(
+                    'TURN_HMAC_KEY=\nTURN_EXTERNAL_IP=203.0.113.7\n', ['--no-turn-profile'], shell_env=shell_env)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.coturn_calls(calls), [], calls)
+                self.assertNotIn('Not starting coturn', output)
+
+    def test_an_odd_use_turn_profile_still_updates_the_server(self):
+        # (USE_TURN_PROFILE, .env, coturn is started, the script warns)
+        for value, text, starts, warns in (
+                ('0', self.BASE + self.ON, False, False), ('no', self.BASE + self.ON, False, False),
+                ('Off', self.BASE + self.ON, False, False),
+                ('1', self.BASE, True, False), ('yes', self.BASE, True, False), ('ON', self.BASE, True, False),
+                ('zq-odd-value', self.BASE, False, True), ('zq-odd-value', self.BASE + self.ON, True, True)):
+            with self.subTest(value=value, starts=starts):
+                code, output, calls, _ = self.run_deploy(text, shell_env={'USE_TURN_PROFILE': value})
+                self.assertEqual(code, 0, output)
+                self.assertTrue([c for c in calls if ' up ' in c and 'wabi-server' in c], calls)
+                self.assertEqual(bool(self.coturn_calls(calls)), starts, calls)
+                self.assertEqual('USE_TURN_PROFILE is not auto, true or false' in output, warns, output)
+                self.assertNotIn('zq-odd-value', output)
+
+    def test_the_stop_command_names_the_compose_files(self):
+        for shell_env, command in (
+                ({}, 'docker compose -f docker-compose.yml --profile turn stop coturn'),
+                ({'COMPOSE_FILE': 'sub/one.yml:two.yml'},
+                 'docker compose -f sub/one.yml -f two.yml --profile turn stop coturn')):
+            with self.subTest(command=command):
+                files = {name: COMPOSE.read_text() for name in ('sub/one.yml', 'two.yml')}
+                code, output, calls, _ = self.run_deploy(self.BASE, shell_env=shell_env, files=files)
+                self.assertEqual(code, 0, output)
+                self.assertIn(f'If nothing uses it, stop it with: {command}\n', output)
+
+    def test_the_not_starting_line_names_turn_profile(self):
+        elsewhere = 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turns:198.51.100.4:443\n'
+        for name, text in (('off', self.BASE), ('another machine', self.BASE + elsewhere)):
+            with self.subTest(relay=name):
+                code, output, calls, _ = self.run_deploy(text)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.coturn_calls(calls), [], calls)
+                self.assertIn("Not starting coturn: going by .env, the server's call relay will not use it. "
+                              'To start or update it anyway, run again with --turn-profile.', output)
+                self.assertEqual('coturn on this machine is not started for it' in output, name != 'off', output)
+
+    def test_a_warning_says_what_starting_coturn_goes_against(self):
+        for name, text, arguments, words in (
+                ('sure', self.BASE, ['--turn-profile'],
+                 "but going by .env the server's call relay will not use it: WABI_TURN_ENABLED is off in .env."),
+                ('unsure', self.BASE + self.ON + f'WABI_TURN_SECRET={self.KEY} # same\n', [],
+                 "but deploy-clean.sh cannot be sure that the server's call relay will use it: "
+                 'WABI_TURN_SECRET and TURN_HMAC_KEY in .env may differ')):
+            with self.subTest(name=name):
+                code, output, calls, _ = self.run_deploy(text, arguments)
+                self.assertEqual(code, 0, output)
+                self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
+                self.assertIn('[deploy] Warning: coturn is being started or updated, ' + words, output)
+
+    def test_a_missing_key_line_warns_when_coturn_is_started(self):
+        # Another compose file may set it, so the script only says so.
+        text = 'TURN_EXTERNAL_IP=203.0.113.7\n'
+        words = 'TURN_HMAC_KEY is neither in .env nor in the environment this script runs in'
+        code, output, calls, _ = self.run_deploy(text, ['--turn-profile'])
+        self.assertEqual(code, 0, output)
+        self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
+        self.assertIn(words, output)
+        for arguments, shell_env in (([], {}), (['--turn-profile'], {'TURN_HMAC_KEY': 'zq-from-the-shell'})):
+            with self.subTest(arguments=arguments):
+                self.assertNotIn(words, self.run_deploy(text, arguments, shell_env=shell_env)[1])
+
+    def test_the_help_text_says_when_coturn_is_not_started(self):
+        code, output, calls, _ = self.run_deploy(self.BASE, ['--help'])
+        self.assertEqual((code, calls), (0, []))
+        words = ' '.join(output.split())
+        self.assertIn('Not when TURN_HMAC_KEY is empty: coturn exits at once without a secret.', words)
+        self.assertIn('1/yes/on and 0/no/off are accepted too, and anything else counts as auto', words)
+
     def test_a_coturn_left_from_an_earlier_run_gets_a_stop_command(self):
         code, output, calls, _ = self.run_deploy(self.BASE)
         self.assertEqual(code, 0, output)

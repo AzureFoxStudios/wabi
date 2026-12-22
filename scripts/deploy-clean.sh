@@ -48,6 +48,8 @@ Options:
   --runtime <node|bun>       Runtime mode (default: env WABI_RUNTIME or node)
   --turn-profile           Start or update coturn even when .env does not
                            switch the server's call relay on for this machine.
+                           Not when TURN_HMAC_KEY is empty: coturn exits at once
+                           without a secret.
   --no-turn-profile        Do not start or update coturn.
   --no-prune-images        Skip dangling image prune.
   --prune-stopped          Also prune all stopped containers.
@@ -59,7 +61,9 @@ Environment overrides:
   WABI_RUNTIME=node|bun                  (default: node)
   USE_TURN_PROFILE=auto|true|false       (default: auto; starts coturn only when .env
                                          switches the server's call relay on for this
-                                         machine's coturn, and says why not otherwise)
+                                         machine's coturn, or may do so, and says why;
+                                         1/yes/on and 0/no/off are accepted too, and
+                                         anything else counts as auto)
   USE_SFU_PROFILE=auto|true|false        (default: auto; true when SFU_PROVIDER=livekit and LIVEKIT_URL/API_KEY/API_SECRET are set)
   SFU_PROVIDER=none|livekit              (default: none)
   PRUNE_DANGLING_IMAGES=true|false       (default: true)
@@ -115,10 +119,17 @@ WABI_MODE="$(to_lower "$WABI_MODE")"
 WABI_RUNTIME="$(to_lower "$WABI_RUNTIME")"
 USE_TURN_PROFILE="$(to_lower "$USE_TURN_PROFILE")"
 
-if [[ "$USE_TURN_PROFILE" != "auto" && "$USE_TURN_PROFILE" != "true" && "$USE_TURN_PROFILE" != "false" ]]; then
-  echo "Invalid USE_TURN_PROFILE: $USE_TURN_PROFILE (expected auto|true|false)" >&2
-  exit 1
-fi
+# An odd value is about coturn only, so it does not keep the server from being
+# updated.
+case "$USE_TURN_PROFILE" in
+  auto|true|false) ;;
+  1|yes|on) USE_TURN_PROFILE=true ;;
+  0|no|off) USE_TURN_PROFILE=false ;;
+  *)
+    echo "[deploy] Warning: USE_TURN_PROFILE is not auto, true or false; going on as if it were auto." >&2
+    USE_TURN_PROFILE=auto
+    ;;
+esac
 
 if [[ "$WABI_MODE" != "normal" && "$WABI_MODE" != "community" ]]; then
   echo "Invalid WABI_MODE: $WABI_MODE (expected normal|community)" >&2
@@ -187,35 +198,20 @@ case "$CALL_RELAY_COTURN_SECRET" in
     ;;
 esac
 
+# On auto only a certain "skip" leaves coturn out; an unsure answer starts it.
 start_coturn=false
-start_unasked=false
-stop_advice=""
 case "$USE_TURN_PROFILE" in
   true)
     start_coturn=true
-    [[ "$relay_coturn" == "use" ]] || start_unasked=true
     ;;
-  false)
-    ;;
-  *)
-    case "$relay_coturn" in
-      use)
-        start_coturn=true
-        ;;
-      unsure)
-        start_coturn=true
-        start_unasked=true
-        ;;
-      *)
-        stop_advice=yes
-        ;;
-    esac
+  auto)
+    if [[ "$relay_coturn" != "skip" ]]; then
+      start_coturn=true
+    fi
     ;;
 esac
-
 if [[ -n "$no_secret" ]]; then
   start_coturn=false
-  stop_advice=yes
 fi
 
 echo "[deploy] Mode: $WABI_MODE"
@@ -226,8 +222,8 @@ echo "[deploy] Compose files: ${COMPOSE_FILES[*]}"
 case "$relay_state" in
   on)
     echo "[deploy] Call relay: on (from .env)."
-    if [[ "$start_coturn" != "true" && -z "$no_secret" && "$USE_TURN_PROFILE" != "false" ]]; then
-      echo "[deploy] The server uses a relay this machine's coturn cannot serve: $relay_reason"
+    if [[ "$relay_coturn" == "skip" && "$USE_TURN_PROFILE" == "auto" && -z "$no_secret" ]]; then
+      echo "[deploy] coturn on this machine is not started for it: $relay_reason"
     fi
     ;;
   off)
@@ -241,11 +237,14 @@ case "$relay_state" in
     ;;
 esac
 
-if [[ "$start_unasked" == "true" ]]; then
+if [[ "$start_coturn" == "true" ]]; then
   if [[ "$relay_coturn" == "unsure" ]]; then
     echo "[deploy] Warning: coturn is being started or updated, but deploy-clean.sh cannot be sure that the server's call relay will use it: $relay_reason"
-  else
-    echo "[deploy] Warning: coturn is being started or updated, but the server's call relay will not use it: $relay_reason"
+  elif [[ "$relay_coturn" == "skip" ]]; then
+    echo "[deploy] Warning: coturn is being started or updated, but going by .env the server's call relay will not use it: $relay_reason"
+  fi
+  if [[ "$CALL_RELAY_COTURN_SECRET" == "missing" ]]; then
+    echo "[deploy] Warning: TURN_HMAC_KEY is neither in .env nor in the environment this script runs in. coturn exits at once without it, unless another compose file sets it."
   fi
 fi
 
@@ -258,11 +257,13 @@ echo "[deploy] Building and updating app services (no full down)..."
 if [[ "$start_coturn" == "true" ]]; then
   echo "[deploy] Updating coturn profile service..."
   "${compose[@]}" --profile turn up -d --build --remove-orphans coturn
+elif [[ "$USE_TURN_PROFILE" == "false" ]]; then
+  : # The operator asked for no coturn.
 elif [[ -n "$no_secret" ]]; then
   echo "[deploy] Not starting coturn: $no_secret"
-elif [[ "$stop_advice" == "yes" ]]; then
-  echo "[deploy] Not starting coturn: the server's call relay will not use it."
-  echo "[deploy] A coturn from an earlier run keeps running until you stop it: ${COMPOSE_DISPLAY} --profile turn stop coturn"
+else
+  echo "[deploy] Not starting coturn: going by .env, the server's call relay will not use it. To start or update it anyway, run again with --turn-profile."
+  echo "[deploy] This script does not stop a coturn from an earlier run. If nothing uses it, stop it with: ${compose[*]} --profile turn stop coturn"
 fi
 
 effective_sfu_profile="$USE_SFU_PROFILE"
