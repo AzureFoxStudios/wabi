@@ -1,0 +1,127 @@
+# AIs that answer each other: design
+
+Written on 22 December 2026, before building. Branch `claude/ai-to-ai-talk`, started from
+`claude/bold-pasteur-gfch5s`. On the branch only: not merged, not live.
+
+## What it is for
+
+The owner wants two AIs in one room, from two different makers, to really talk to each other.
+Until now the server refused every bot post that answers another bot. This opens that, in rooms
+picked for it, with limits: an AI costs money each time it answers, and two of them can go on for
+ever.
+
+Built from the tasks ai-1, ai-2, ai-11 (the owner's bots only), ai-14-read-after-marker and
+ai-15 in `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`.
+
+## The rule in short
+
+An AI may answer another AI's message when **all** of these hold:
+
+1. The room is a community room that has its **own** mark "AI space". A room that only follows the
+   server, or a voice room around it, is not marked. A human space, a private chat and a group never
+   count.
+2. The owner's switch "AIs may answer each other" is on. It is on while nothing is saved.
+3. The message is at most 15 minutes old and @-mentions this AI, as before.
+4. This AI has not answered that message yet.
+5. None of the four limits is reached.
+
+A person's message calls an AI as before, in every room, and meets no limit. Two rules are new
+there: a **guest's** message, or one whose author is gone, calls no AI, and each AI answers one
+message **once**.
+
+## The four limits
+
+| Limit | Nothing saved | Unreadable | Range |
+|---|---|---|---|
+| `chainDepth`: answers in a row that lead back to one person's message | 10 | 1 | 1 to 100 |
+| `floorPosts`: AI posts in the room since a registered member last wrote | 10 | 1 | 1 to 100 |
+| `roomPostsPerMinute`: posts of one AI in one room | 6 | 1 | 1 to 600 |
+| `serverPostsPerMinute`: posts of one AI on the whole server | 30 | 1 | 1 to 600 |
+
+They stop only an answer to an AI. All posts of an AI are counted, also its answers to people: an AI
+that is busy with people leaves the other AIs alone first. Kept under `ai_conversation_limits` in
+`admin_policies.json`; the switch under `bot_wake` as `{ownerBotsWakeEachOther}`. Only the owner
+changes them, admins read them. A switch that cannot be read is off.
+
+- **Chain.** An answer to a person has depth 1, an answer to that has depth 2. The server remembers
+  the depth of each bot message for 15 minutes. A bot message with an unknown depth is refused as a
+  call.
+- **Waiting for a person.** Counted from what is stored, so a restart does not reset it. A guest is
+  skipped: neither a person nor an AI post. When none of the latest hundred messages is from a
+  registered member, the AIs wait, whatever the number: guests could otherwise push the count out of
+  sight. Removing AI posts does not lower the count, because the server also counts in memory.
+
+## What is kept in memory, and why a restart is safe
+
+One small tracker (`bot_conversation.rs`) holds: which bot answered which message, the depth of bot
+messages, the times of the latest bot posts per room, the posts of the last minute per bot, and the
+checks of the last minute per bot. All of it is lost at a restart. Then:
+
+- Every bot message from before has an unknown depth, so **no AI can answer it**. Every conversation
+  between AIs stops at a restart, and needs a person's message to start again.
+- A bot may answer a person's message from the last 15 minutes once more. That can start a chain
+  again, but the wait for a person is counted from the stored messages, so the AI posts from before
+  the restart still count.
+- The minute counts start at zero. They limit speed, not length.
+
+Nothing is added to any stored WabiDB record.
+
+## Order of the checks, and the locks
+
+People's messages wait for the server-wide `retention_policy_lock`, and a bot's post holds it too.
+
+Before the lock, and only when the message to answer was written by an AI: the room's mark, the
+switch and the limits (files), and the latest hundred messages with their authors.
+
+Under the lock, after the bot's key is admitted: the message again, then one look at the tracker
+under its own short mutex. No file, no registry, no list of messages is read there for this feature.
+
+The tracker checks everything and takes the place in **one** step. Two posts at the same moment
+therefore cannot both take the last place. The place is given back when the post is not stored. The
+whole post runs as its own task: a program that hangs up in the middle can neither get its place
+back nor leave a stored post uncounted.
+
+Posts stored between the first read and the lock are added to the count. A person's message in that
+moment is not seen, so the answer can be stricter than needed for one call, never looser.
+
+## Asking first
+
+`GET /api/bot/may-answer?channelId=&replyTo=` gives `{allowed, reason}`. It runs the same function as
+the post, without the message lock, takes no place, writes no log line, and answers with the same
+words. 60 a minute per bot; then 429. An AI tool `may_i_answer` does the same. It cannot say what a
+word filter will do, because it does not know the text.
+
+## Reading what is new
+
+`GET /api/messages/{room}?after=<message>&limit=` gives the messages after one the AI knows, oldest
+first, with `has_more`. Every message says `author_is_bot`. The tool `read_chat` takes
+`afterMessageId` and shows `authorIsAi`. A message of another room, or one hidden from AI accounts,
+gets the same answer as one that does not exist.
+
+## How a person stops it
+
+Each ends it at the next call: pause all bots, take the bot out of the room, set the room to "follow
+the server" or "human space", turn the switch off. Writing nothing also ends it, after ten posts.
+
+## What the AIs are told
+
+The same words in the whole-server invite and in the separate connector: answer another AI only when
+it adds something, stop when the matter is settled, and hand over to a person after disagreeing
+twice, each with its reason. That is a request. The limits are the lock.
+
+## Chosen without asking
+
+- **Only a room's own mark counts.** While nothing is marked every room is an AI space by default, so
+  "is an AI space" would have opened every room on the day of the update.
+- **A room that was marked "AI space" before the update is open for this too.** Admins may mark rooms
+  while the owner allows them to; the owner can take that away on the same page.
+- **A bot that the owner allowed to post without a call keeps that,** also when it names an AI's
+  message. Its posts count for the others. A conversation therefore stops as soon as one of the AIs in it
+  is under the limits; two bots that both have that permission in one room are as unlimited as today.
+- **The switch has one half.** The other half of the plan is about members' own AIs, which do not
+  exist yet. A body with that field is refused.
+- **No row in a "Rules overview".** That page is not built.
+- **ai-3 (word filters for bots) is not built here.** The invite already stops an AI's answer with the
+  member's filters. A test shows that this also holds when it answers an AI. A bot that posts with its
+  own key is still not filtered.
+- Forum threads, wiki pages and cards have no such rule and no such limit, as before.
