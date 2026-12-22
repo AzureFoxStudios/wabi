@@ -2978,8 +2978,7 @@
   "call_tile": {
     "pin_tile": "Pin tile",
     "unpin_tile": "Unpin tile",
-    "screen_sharing": "Screen sharing",
-    "disconnected": "Disconnected"
+    "speaking": "Speaking"
   },
   "lore_diff": {
     "unified": "Unified",
@@ -6764,14 +6763,14 @@
     "roles_failed": "The roles could not be saved."
   },
   "brm": {
-    "title": "Create Breakout Rooms",
+    "title": "Create breakout rooms",
     "split_named": "Split {channel} into temporary voice rooms.",
     "split_this": "Split this channel into temporary voice rooms.",
     "rooms_label": "Number of rooms (2–20)",
     "in_channel_one": "{count} person in channel",
     "in_channel_other": "{count} people in channel",
     "auto": "Automatically distribute members across rooms",
-    "create": "Create Rooms"
+    "create": "Create rooms"
   },
   "as": {
     "name_styles": "Name styles",
@@ -8971,5 +8970,14 @@
     "unavailable": "{format} preview unavailable",
     "preparing": "Preparing {format} preview…",
     "reading": "Turning the solid geometry into a mesh. Large parts take a while."
+  },
+  "video_sink": {
+    "available": "Screen share available",
+    "connecting": "Connecting to the screen…",
+    "waiting": "Waiting for the first picture.",
+    "not_downloaded": "Nothing is downloaded until you open it.",
+    "view": "View",
+    "stop": "Stop viewing",
+    "stop_title": "Stop receiving this screen"
   }
 }

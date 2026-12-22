@@ -2978,8 +2978,7 @@
   "call_tile": {
     "pin_tile": "Fijar mosaico",
     "unpin_tile": "Desfijar mosaico",
-    "screen_sharing": "Compartiendo pantalla",
-    "disconnected": "Desconectado"
+    "speaking": "Hablando"
   },
   "lore_diff": {
     "unified": "Unificada",
@@ -8971,5 +8970,14 @@
     "unavailable": "Vista previa de {format} no disponible",
     "preparing": "Preparando vista previa de {format}…",
     "reading": "Convirtiendo la geometría sólida en una malla. Las piezas grandes tardan."
+  },
+  "video_sink": {
+    "available": "Pantalla compartida disponible",
+    "connecting": "Conectando con la pantalla…",
+    "waiting": "Esperando la primera imagen.",
+    "not_downloaded": "No se descarga nada hasta que la abras.",
+    "view": "Ver",
+    "stop": "Dejar de ver",
+    "stop_title": "Dejar de recibir esta pantalla"
   }
 }
