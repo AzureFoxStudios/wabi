@@ -20,6 +20,7 @@ TASK_LIST = PLANS / "2026-12-12-authorization-build-task-list.md"
 DECISIONS = PLANS / "2026-12-12-authorization-build-decisions.md"
 PLAN = PLANS / "2026-12-08-authorization-adjudication.md"
 REPORT = ROOT / "docs/audits/2026-12-authorization-adjudication.md"
+PR_REVIEW = ROOT / "docs/audits/2026-12-13-pr-435-review.md"
 
 UNREVIEWED = "NOT YET INDEPENDENTLY REVIEWED"
 
@@ -169,6 +170,10 @@ class ReportAndPlanTest(unittest.TestCase):
         for n in range(start, len(lines)):
             if lines[n].startswith("|") and not lines[n - 1].startswith("|"):
                 self.assertRegex(lines[n + 1], r"^\|[-|: ]+$", f"line {n + 1}: a row without a table head")
+
+    def test_the_review_of_pull_request_435_says_it_was_merged(self):
+        self.assertNotIn("The pull request is not merged.", read(PR_REVIEW))
+        self.assertIn("1e2ad66", read(PR_REVIEW))
 
 
 if __name__ == "__main__":
