@@ -20,6 +20,7 @@
 	import { WritingController } from '$lib/editor/writingController.svelte';
 	import type { ArtifactSession } from './session';
 	import { textAnchor, textPosition } from './anchors';
+	import { styleNonce } from '$lib/styleNonce';
 
 	let {
 		session,
@@ -64,6 +65,7 @@
 			state: EditorState.create({
 				doc: session.body.toString(),
 				extensions: [
+					EditorView.cspNonce.of(styleNonce()),
 					prose ? [controller.extension] : [lineNumbers(), highlightActiveLineGutter()],
 					drawSelection(),
 					EditorView.lineWrapping,

@@ -26,6 +26,7 @@
 
 import { get } from 'svelte/store';
 import type { PanelColorOverride, PanelColors } from '../../types/theme';
+import { styleSheet } from '../styleNonce';
 import { appliedTheme, deriveRoles, luminance, mixHex, readableOn, toHex } from './roles';
 import type { Theme } from './themeTypes';
 
@@ -278,12 +279,6 @@ export function panelColorCss(panelColors: PanelColors | null | undefined, theme
 export function applyPanelColors(panelColors?: PanelColors | null): void {
 	if (typeof document === 'undefined') return;
 	const css = panelColorCss(panelColors, get(appliedTheme));
-	let styleEl = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null;
-	if (!css && !styleEl) return;
-	if (!styleEl) {
-		styleEl = document.createElement('style');
-		styleEl.id = STYLE_ELEMENT_ID;
-		document.head.appendChild(styleEl);
-	}
-	styleEl.textContent = css;
+	if (!css && !document.getElementById(STYLE_ELEMENT_ID)) return;
+	styleSheet(STYLE_ELEMENT_ID).textContent = css;
 }

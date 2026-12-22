@@ -25,6 +25,7 @@
 	import { cpp } from '@codemirror/lang-cpp';
 	import { go } from '@codemirror/lang-go';
 	import { java } from '@codemirror/lang-java';
+	import { styleNonce } from '../styleNonce';
 
 	let { code = $bindable(''), language = 'javascript', readonly = false, onupdate, prose = false, gutters, wrap, ariaLabel = prose ? 'Note text' : 'Code editor', customExtensions = [] }: {
 		code?: string;
@@ -110,6 +111,7 @@
 		return EditorState.create({
 			doc: code,
 			extensions: [
+				EditorView.cspNonce.of(styleNonce()),
 				configuration.of(editorConfiguration()),
 				additions.of(customExtensions),
 				highlightSpecialChars(),
