@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -291,13 +292,14 @@ async function commandLine(t) {
   const probe = createNetServer().listen(0, '127.0.0.1'); await once(probe, 'listening');
   const port = String(probe.address().port); probe.close(); await once(probe, 'close');
   // A gateway that starts is stopped again as soon as it says so; the result is then [null, its messages].
-  async function run(extra, { callbackUrls = [callback], publicUrl = issuer, file: path = good } = {}) {
-    const child = spawn(process.execPath, [script, '--connection', path, '--public-url', publicUrl, '--name', 'T', '--port', port, ...callbackUrls.flatMap(url => ['--callback', url]), ...extra], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const start = (extra, { callbackUrls = [callback], publicUrl = issuer, file: path = good } = {}) => spawn(process.execPath, [script, '--connection', path, '--public-url', publicUrl, '--name', 'T', '--port', port, ...callbackUrls.flatMap(url => ['--callback', url]), ...extra], { stdio: ['ignore', 'ignore', 'pipe'] });
+  async function run(extra, { signal = 'SIGTERM', ...rest } = {}) {
+    const child = start(extra, rest);
     let text = '', started = false; const limit = setTimeout(() => child.kill('SIGKILL'), 10000);
-    child.stderr.on('data', data => { text += data; if (!started && text.includes('listening on ')) { started = true; child.kill('SIGTERM'); } });
+    child.stderr.on('data', data => { text += data; if (!started && text.includes('listening on ')) { started = true; child.kill(signal); } });
     const [code] = await once(child, 'close'); clearTimeout(limit); return [started ? null : code, text];
   }
-  return { run, file, listening: `Wabi Project plugin listening on 127.0.0.1:${port}. Connect ${resource}\n` };
+  return { run, start, file, directory, port: Number(port), listening: `Wabi Project plugin listening on 127.0.0.1:${port}. Connect ${resource}\n` };
 }
 const option = values => values.flatMap(value => ['--loopback-callback', value]);
 
@@ -485,4 +487,24 @@ test('a signed-in loopback client keeps its place while it can refresh', async t
   // An operator revocation frees the places of signed-in clients too, once their sign-in time is over.
   f.advance(900000); for (let n = 0; n < 32; n++) await f.signIn(portAddress(n));
   f.advance(900000); assert.deepEqual(await f.add(codex(back)), full); f.plugin.revoke(); assert.equal((await f.add(codex(back)))[0], 201);
+});
+
+// A control socket left behind makes the next start fail, so no way to stop or to fail may leave one.
+const unix = { skip: process.platform === 'win32' && 'control sockets need Unix' };
+test('a stop removes the control socket, also at the moment the socket appears', unix, async t => {
+  const { run, start, directory, listening } = await commandLine(t), socket = join(directory, 'control.sock'), extra = ['--control-socket', socket];
+  for (const signal of ['SIGTERM', 'SIGINT']) { assert.deepEqual(await run(extra, { signal }), [null, listening], signal); assert.equal(existsSync(socket), false, signal); }
+  for (let n = 0; n < 12; n++) {
+    const child = start(extra), closed = once(child, 'close'), limit = Date.now() + 10000; child.stderr.resume();
+    while (!existsSync(socket) && child.exitCode === null && Date.now() < limit) await new Promise(setImmediate);
+    child.kill('SIGTERM'); assert.deepEqual(await closed, [0, null], `stop ${n}`); assert.equal(existsSync(socket), false, `stop ${n}`);
+  }
+});
+test('a refused start leaves no control socket: busy port, or an empty value', unix, async t => {
+  const { run, directory, port, listening } = await commandLine(t), socket = join(directory, 'control.sock'), extra = ['--control-socket', socket];
+  const busy = createNetServer().listen(port, '127.0.0.1'); t.after(() => busy.close()); await once(busy, 'listening');
+  assert.deepEqual(await run(extra), [1, generic]); assert.equal(existsSync(socket), false);
+  busy.close(); await once(busy, 'close');
+  assert.deepEqual(await run([...extra, '--registered-clients', '']), [1, generic]); assert.equal(existsSync(socket), false);
+  assert.deepEqual(await run(extra), [null, listening]);
 });

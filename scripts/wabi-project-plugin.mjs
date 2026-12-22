@@ -360,8 +360,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const listen = options.listen ?? '127.0.0.1'; if (!['127.0.0.1', '0.0.0.0'].includes(listen)) throw Error();
     const plugin = createProjectPlugin({ connection, publicUrl: options['public-url'], callbackUrls: options.callbackUrls, loopbackCallbackUrls: options.loopbackCallbackUrls, connectionName: options.name, authPath: options['auth-path'] ?? '', registeredClients });
     if (empty) throw Error();
-    const control = options['control-socket'] ? await startControl(plugin, options['control-socket']) : null;
-    plugin.server.listen(port, listen, () => {
+    // Stop handlers first, then the port, then the control socket. A socket file left behind makes the next
+    // start fail; in this order neither an early stop nor a busy port leaves one.
+    let control = null, stopped = false;
+    const stop = () => { stopped = true; plugin.revoke(); control?.close(); plugin.server.close(); plugin.server.closeAllConnections(); };
+    process.once('SIGINT', stop); process.once('SIGTERM', stop);
+    await new Promise((resolve, reject) => {
+      plugin.server.once('error', reject);
+      plugin.server.listen(port, listen, () => { plugin.server.off('error', reject); resolve(); });
+    });
+    try { if (options['control-socket'] && !stopped) control = await startControl(plugin, options['control-socket']); }
+    catch (error) { stop(); throw error; }
+    if (stopped) stop(); else {
       process.stderr.write(`Wabi Project plugin listening on ${listen}:${port}. Connect ${plugin.resource}\n`);
       for (const entry of plugin.loopbackCallbackUrls) process.stderr.write(`Native loopback sign-in is on: any port at ${entry}\n`);
       // Only print credentials to an interactive terminal, never a service log.
@@ -370,9 +380,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const input = createInterface({ input: process.stdin });
         input.on('line', line => { if (line.trim() === 'link') process.stderr.write(`Private connection code: ${plugin.rotateLink()}\n`); else if (line.trim() === 'revoke') { plugin.revoke(); process.stderr.write('All links revoked.\n'); } });
       }
-    });
-    const stop = () => { plugin.revoke(); control?.close(); plugin.server.close(); plugin.server.closeAllConnections(); };
-    process.once('SIGINT', stop); process.once('SIGTERM', stop);
+    }
     }
   } catch (error) {
     // Only the two fixed loopback hints are ever shown before the generic sentence; no other reason and no typed text is.

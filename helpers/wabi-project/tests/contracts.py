@@ -1,10 +1,20 @@
 """Native executable contracts; fixtures never contact live Wabi or paid providers."""
-import base64, hashlib, http.client, http.server, json, os, pathlib, re, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
+import base64, hashlib, http.client, http.server, itertools, json, os, pathlib, re, signal, socket, subprocess, tempfile, threading, time, unittest, urllib.parse, uuid
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BIN=pathlib.Path(os.environ.get('WABI_HELPER_TEST_BINARY',ROOT/'target/debug/wabi-project-helper'))
 BOT='disposable-bot-secret'; KEY='disposable-provider-secret'
 def encoded(v): return json.dumps(v).encode()
 def now(): return time.time_ns()//1000
+PORTS=itertools.cycle(range(20000+os.getpid()%120*100,20100+os.getpid()%120*100))
+def spare_ports(count):
+ # Below the range from which the system hands out ports by itself, and a block of its own for each test run,
+ # so nobody else is likely to take a port before the gateway does.
+ held=[]
+ while len(held)<count:
+  s=socket.socket()
+  try:s.bind(('127.0.0.1',next(PORTS)));held.append(s)
+  except OSError:s.close()
+ ports=[s.getsockname()[1] for s in held];[s.close() for s in held];return ports
 class Mock:
  def __init__(self,fn):
   self.calls=[]; self.fn=fn
@@ -77,7 +87,7 @@ class GatewayFixture:
  def __init__(self,fn=None,auth_path='',registered=None,listen='127.0.0.1',issuer=None,callbacks=None,loopback=()):
   self.mock=Mock(fn or (lambda *a:(200,{'tasks':[],'pages':[]})));self.temp=tempfile.TemporaryDirectory();self.dir=pathlib.Path(self.temp.name);self.dir.chmod(0o700)
   self.file=self.dir/'connection.json';self.file.write_text(json.dumps({'version':1,'serverUrl':self.mock.url,'channelId':'project_one','botToken':BOT}));self.file.chmod(0o600)
-  s=socket.socket();s.bind(('127.0.0.1',0));self.port=s.getsockname()[1];s.close();self.issuer=issuer or f'http://127.0.0.1:{self.port}';self.resource=self.issuer+'/mcp';self.callbacks=['http://127.0.0.1:8999/callback'] if callbacks is None else list(callbacks);self.callback=self.callbacks[0] if self.callbacks else None;self.auth_path=auth_path;self.connect_host=listen;self.sock=self.dir/'control.sock';self.verifier='v'*43
+  self.port,=spare_ports(1);self.issuer=issuer or f'http://127.0.0.1:{self.port}';self.resource=self.issuer+'/mcp';self.callbacks=['http://127.0.0.1:8999/callback'] if callbacks is None else list(callbacks);self.callback=self.callbacks[0] if self.callbacks else None;self.auth_path=auth_path;self.connect_host=listen;self.sock=self.dir/'control.sock';self.verifier='v'*43
   self.challenge=base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).decode().rstrip('=')
   args=[BIN,'gateway','--connection',self.file,'--public-url',self.issuer,'--name','Disposable Project']
   for value in self.callbacks:args+=['--callback',value]
@@ -270,7 +280,7 @@ def refused_start(extra,issuer='https://plugin.example',callbacks=('https://chat
  # A gateway command line that must not start. A spare port keeps a wrong acceptance off the default one.
  with tempfile.TemporaryDirectory() as d:
   p=pathlib.Path(d)/'connection.json';p.write_text(connection or json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600)
-  s=socket.socket();s.bind(('127.0.0.1',0));port=s.getsockname()[1];s.close()
+  port,=spare_ports(1)
   args=[BIN,'gateway','--connection',p,'--public-url',issuer,'--name','T','--port',str(port)]
   for value in callbacks:args+=['--callback',value]
   if registered:
@@ -388,7 +398,7 @@ class StopTests(unittest.TestCase):
   for early in [False]*8+[True]*4:
    with tempfile.TemporaryDirectory() as d:
     p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600)
-    probes=[socket.socket() for _ in range(40)];[s.bind(('127.0.0.1',0)) for s in probes];ports=[s.getsockname()[1] for s in probes];[s.close() for s in probes]
+    ports=spare_ports(40)
     running={pathlib.Path(d)/f'{n}.sock':subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(n),'--control-socket',f'{d}/{n}.sock'],stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) for n in ports}
     try:
      if not early:
@@ -402,4 +412,28 @@ class StopTests(unittest.TestCase):
      for g in running.values():
       if g.poll() is None:g.kill();g.wait()
       g.stderr.close()
+ def one(self,d,port):
+  p=pathlib.Path(d)/'connection.json';p.write_text(json.dumps({'version':1,'serverUrl':'https://wabi.example','channelId':'project_one','botToken':BOT}));p.chmod(0o600);sock=pathlib.Path(d)/'control.sock'
+  g=subprocess.Popen([BIN,'gateway','--connection',p,'--public-url','https://plugin.example','--name','T','--callback','https://chatgpt.com/cb','--port',str(port),'--control-socket',sock],stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+  self.addCleanup(lambda:(g.poll() is None and g.kill(),g.wait(),g.stderr.close()));return g,sock
+ def test_60_ctrl_c_stops_as_cleanly_as_a_service_stop(self):
+  with tempfile.TemporaryDirectory() as d:
+   g,sock=self.one(d,*spare_ports(1));self.assertIn('listening on',g.stderr.readline());self.assertTrue(sock.exists());g.send_signal(signal.SIGINT);self.assertEqual(g.wait(timeout=20),0);self.assertFalse(sock.exists())
+ def test_61_a_stop_leaves_a_socket_that_is_not_its_own(self):
+  with tempfile.TemporaryDirectory() as d:
+   g,sock=self.one(d,*spare_ports(1));self.assertIn('listening on',g.stderr.readline());other=socket.socket(socket.AF_UNIX);self.addCleanup(other.close);other.bind(f'{d}/other');os.rename(f'{d}/other',sock)
+   g.terminate();self.assertEqual(g.wait(timeout=20),0);self.assertTrue(sock.exists())
+ def test_62_a_busy_port_leaves_no_control_socket(self):
+  with tempfile.TemporaryDirectory() as d:
+   port,=spare_ports(1);busy=socket.socket();self.addCleanup(busy.close);busy.bind(('127.0.0.1',port));busy.listen()
+   g,sock=self.one(d,port);self.assertEqual((g.wait(timeout=20),g.stderr.read()),(1,GENERIC));self.assertFalse(sock.exists())
+   busy.close();g,sock=self.one(d,port);self.assertIn('listening on',g.stderr.readline())
+class TypedTextTests(unittest.TestCase):
+ def test_63_no_command_sends_or_creates_altered_text(self):
+  writes=[];mock=Mock(lambda *a:(writes.append(a),(200,{'tasks':[],'pages':[]}))[1]);self.addCleanup(mock.close);odd=b'TYPED-TEXT\xff'
+  with tempfile.TemporaryDirectory() as d:
+   env={**os.environ,'WABI_PROJECT_URL':mock.url,'WABI_PROJECT_CHANNEL_ID':'project_one','WABI_BOT_TOKEN':BOT}
+   for args in [['agent','create-card',odd],['agent','create-page',odd,odd],['agent','ping',odd],['package','https://mcp.example/mcp',os.path.join(d.encode(),odd)],['mcp','--connection',os.path.join(d.encode(),odd)],['control',odd,'status'],['health',odd],['worker',odd],[odd]]:
+    r=subprocess.run([BIN,*args],env=env,capture_output=True,text=True,timeout=20);self.assertEqual((r.returncode,r.stdout,r.stderr),(1,'','Type the command again in plain text: part of it cannot be read as UTF-8. Nothing was done.\n'),args)
+   self.assertEqual(os.listdir(d),[]);self.assertEqual(writes,[])
 if __name__=='__main__':unittest.main(verbosity=2)

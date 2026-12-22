@@ -32,8 +32,9 @@ services:
       # gateway scripts first: an older gateway exits on this option, and the restart policy
       # above then starts it again without end. Any restart ends every existing sign-in, so
       # prefer a separate copy of this service with its own bot, host name and
-      # WABI_PROJECT_PLUGIN_CONTAINER (two containers cannot share one name); that copy may
-      # leave out the two --callback lines. See "Connect a native client" in docs/features/PROJECT_PLUGIN.md.
+      # WABI_PROJECT_PLUGIN_CONTAINER (two containers cannot share one name). Put that copy in a
+      # folder with another name: from this folder, a second env file replaces the running
+      # gateway instead of adding one. That copy may leave out the two --callback lines. See "Connect a native client" in docs/features/PROJECT_PLUGIN.md.
       # - --loopback-callback
       # - http://127.0.0.1/callback
       - --auth-path

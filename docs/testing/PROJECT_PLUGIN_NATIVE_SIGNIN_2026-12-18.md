@@ -51,7 +51,30 @@ Local versions: Linux, Rust 1.93, Node 22.23.5. CI pins Node 22.23.4.
   computer, how sign-ins fill the 32 places, and what `codex mcp remove` leaves
   behind.
 
-One limit stays. If a sign-in is approved in the last minute of its 15 minutes, and
+## Corrected after the second review
+
+A second review, also on 22 December, found no way around the sign-in rules. It found
+four older faults around starting and stopping, corrected in the change after it:
+
+- **Both, busy port:** a start on a port in use failed but left the control socket, so
+  the next start failed too. The Node gateway also printed a crash report. Both now
+  take the port first.
+- **Node, early stop:** a gateway stopped as its control socket appeared left the socket
+  behind, 32 times in 40. The stop handlers are now in place before it.
+- **Rust, other helper commands:** text that is not UTF-8 was sent or used with a
+  replacement character. For example, `agent create-card` saved an altered card. Every
+  command except `gateway` now refuses such text and does nothing.
+- **Compose example:** it advised a second copy without saying that the copy needs a
+  folder with another name. From the same folder, a second env file replaces the
+  running gateway. This was read from the names Compose gives; no container was run.
+
+With that change 63 contract tests, 32 Node tests and 24 Rust tests pass. Nine of the
+corrected or newly tested rules were broken on purpose, and the tests noticed each. The
+runs with real Codex below were made before this second change.
+
+## One limit stays
+
+If a sign-in is approved in the last minute of its 15 minutes, and
 another client registers before the token is fetched, the sign-in fails and must
 be started again. Codex itself gives up after five minutes.
 

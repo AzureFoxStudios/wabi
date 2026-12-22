@@ -35,8 +35,12 @@ fn env_connection() -> Value {
 #[tokio::main]
 async fn main() {
     // Text that is not UTF-8 is read with replacement characters, as the Node scripts read it.
-    // It then meets the ordinary refusals; `env::args` would stop with a crash that repeats it.
-    let mut typed = env::args_os().map(|s| s.to_string_lossy().into_owned());
+    // `env::args` would stop with a crash that repeats it.
+    let mut readable = true;
+    let mut typed = env::args_os().map(|s| {
+        readable &= s.to_str().is_some();
+        s.to_string_lossy().into_owned()
+    });
     let executable = typed.next().unwrap_or_default();
     let mut args = typed.collect::<Vec<_>>();
     let name = Path::new(&executable)
@@ -58,6 +62,14 @@ async fn main() {
         } else {
             args.insert(0, command.into());
         }
+    }
+    // The gateway's own start-up checks answer such text. Every other command would send or
+    // create something under a changed name, so it stops here.
+    if !readable && args.first().map(String::as_str) != Some("gateway") {
+        eprintln!(
+            "Type the command again in plain text: part of it cannot be read as UTF-8. Nothing was done."
+        );
+        std::process::exit(1)
     }
     if let Err(e) = dispatch(&args).await {
         eprintln!("{e}");
@@ -279,6 +291,10 @@ async fn gateway_main(args: &[String]) -> Result<()> {
     )?;
     let cancel = CancellationToken::new();
     signals(cancel.clone());
+    // The port comes before the control socket: a busy port then leaves no socket file behind.
+    let listener = tokio::net::TcpListener::bind((listen, port))
+        .await
+        .map_err(|_| "Cannot bind gateway")?;
     let control = if get("--control-socket").is_empty() {
         None
     } else {
@@ -294,9 +310,6 @@ async fn gateway_main(args: &[String]) -> Result<()> {
             }
         });
     }
-    let listener = tokio::net::TcpListener::bind((listen, port))
-        .await
-        .map_err(|_| "Cannot bind gateway")?;
     eprintln!(
         "Wabi Project plugin listening on {listen}:{port}. Connect {}",
         g.resource
