@@ -231,7 +231,7 @@ pub(crate) async fn require_write(
     if user_id > 0 && state.is_bot_user(user_id as u64).await {
         let channel = state.wdb.get_channel(&channel_id(board_id)).await?
             .ok_or_else(|| AppError::Internal("The board's room could not be read".into()))?;
-        crate::conversation_bots::admit_write(state, user_id, &channel, "board_write").await?;
+        crate::api::conversation_bots::admit_write(state, user_id, &channel, "board_write").await?;
     }
     let current = match state.wdb.get_whiteboard_doc(board_id).await? {
         Some(raw) => serde_json::from_str::<Value>(&raw)

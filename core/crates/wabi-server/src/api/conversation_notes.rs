@@ -120,7 +120,7 @@ async fn require_conversation_write(state: &AppState, user_id: i64, channel_id: 
     if !crate::channel_access::is_conversation(channel.channel_kind) {
         return Err(AppError::BadRequest("Shared notes belong to a DM or group conversation".into()));
     }
-    crate::conversation_bots::admit_write(state, user_id, &channel, what).await
+    crate::api::conversation_bots::admit_write(state, user_id, &channel, what).await
 }
 
 /// Since when this person sees notes here, in the milliseconds notes are dated

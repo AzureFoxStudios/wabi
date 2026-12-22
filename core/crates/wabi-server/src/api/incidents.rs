@@ -60,7 +60,7 @@ async fn create_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_create").await?;
+            let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
             let incident_id = state
@@ -116,7 +116,7 @@ async fn update_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            let channel = crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_edit").await?;
+            let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_edit").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
             let existing = incident_for(&state, auth.user_id, &channel_id, &incident_id)
@@ -174,7 +174,7 @@ async fn resolve_incident(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_resolve").await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "incident_resolve").await?;
             let existing = incident_for(&state, auth.user_id, &channel_id, &incident_id)
                 .await?
                 .ok_or_else(|| AppError::NotFound("incident not found".into()))?;

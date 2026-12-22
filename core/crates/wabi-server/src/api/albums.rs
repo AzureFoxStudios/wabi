@@ -201,7 +201,7 @@ async fn create_album(
     admission
         .run(&operation_state, async move {
             require_scope(&state, &auth, &payload.scope_type, &payload.scope_id).await?;
-            let channel = crate::conversation_bots::require_write(&state, auth.user_id, &payload.scope_id, "album_create").await?;
+            let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &payload.scope_id, "album_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let album_id = state
@@ -249,7 +249,7 @@ async fn delete_album(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            crate::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_delete").await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_delete").await?;
             crate::api::gallery::require_author_or_moderator(
                 &state,
                 &auth,
@@ -307,7 +307,7 @@ async fn add_item(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            let channel = crate::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_add").await?;
+            let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
             let item_id = state
@@ -346,7 +346,7 @@ async fn delete_item(
     admission
         .run(&operation_state, async move {
             let album = authorized_album(&state, &auth, &album_id).await?;
-            crate::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_delete").await?;
+            crate::api::conversation_bots::require_write(&state, auth.user_id, &album.scope_id, "album_item_delete").await?;
             let item = state
                 .wdb
                 .list_items(&album_id)

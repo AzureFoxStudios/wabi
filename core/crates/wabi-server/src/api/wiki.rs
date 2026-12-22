@@ -125,7 +125,7 @@ pub(super) async fn create_page(
     Json(payload): Json<CreatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_create").await?;
+    let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_create").await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
@@ -201,7 +201,7 @@ pub(super) async fn update_page(
     Json(payload): Json<UpdatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_edit").await?;
+    let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_edit").await?;
     require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let operation_state = state.clone();
     authorization
@@ -257,7 +257,7 @@ async fn delete_page(
     Query(query): Query<DeletePageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_delete").await?;
+    let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_delete").await?;
     require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let operation_state = state.clone();
     authorization

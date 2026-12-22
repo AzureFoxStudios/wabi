@@ -81,9 +81,6 @@ ENV_GATES = {
 MODULE_FILES = {
     # api/workspace.rs: `#[path = "workspace_conversion.rs"] mod conversion;`
     "conversion": API / "workspace_conversion.rs",
-    # Stores that keep their two routes beside them, outside api/.
-    "conversation_bots": API.parent / "conversation_bots.rs",
-    "file_offers": API.parent / "file_offers.rs",
 }
 
 GUARD_TOKENS = [

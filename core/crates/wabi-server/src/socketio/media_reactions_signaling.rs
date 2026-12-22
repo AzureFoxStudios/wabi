@@ -1013,7 +1013,7 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
         let _ = socket.emit("p2p-error", &json!({ "transferId": transfer_id, "code": code, "error": error }));
     };
     let target = p2p_account_id(&target_id);
-    match crate::file_offers::may_offer(&state.app, identity.user_id, target.unwrap_or(0)).await {
+    match crate::api::file_offers::may_offer(&state.app, identity.user_id, target.unwrap_or(0)).await {
         Ok(true) if p2p_account_target(&state, target).await => {}
         Ok(_) => { refuse("recipient_not_accepting", OFFER_REFUSED); return; }
         Err(error) => {
@@ -1050,8 +1050,8 @@ async fn relay_p2p(socket: SocketRef, data: Value, state: SioState, io: SocketIo
     let (Some(transfer_id), Some(target_id), Some(content)) = (text("transferId"), text("targetId"), data.get(field).cloned()) else { return; };
     let Some(target) = p2p_account_id(&target_id) else { return; };
     let sender = identity.user_id;
-    if !matches!(crate::file_offers::may_offer(&state.app, sender, target).await, Ok(true))
-        && !matches!(crate::file_offers::may_offer(&state.app, target, sender).await, Ok(true))
+    if !matches!(crate::api::file_offers::may_offer(&state.app, sender, target).await, Ok(true))
+        && !matches!(crate::api::file_offers::may_offer(&state.app, target, sender).await, Ok(true))
     {
         return;
     }

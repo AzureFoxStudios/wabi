@@ -1049,14 +1049,14 @@
    "method": "GET",
    "path": "/conversation-bot-workspace/{channel_id}",
    "handler": "read",
-   "source": "core/crates/wabi-server/src/conversation_bots.rs",
+   "source": "core/crates/wabi-server/src/api/conversation_bots.rs",
    "gate": null
   },
   {
    "method": "PUT",
    "path": "/conversation-bot-workspace/{channel_id}",
    "handler": "change",
-   "source": "core/crates/wabi-server/src/conversation_bots.rs",
+   "source": "core/crates/wabi-server/src/api/conversation_bots.rs",
    "gate": null
   },
   {
@@ -1231,14 +1231,14 @@
    "method": "GET",
    "path": "/file-offers/me",
    "handler": "read",
-   "source": "core/crates/wabi-server/src/file_offers.rs",
+   "source": "core/crates/wabi-server/src/api/file_offers.rs",
    "gate": null
   },
   {
    "method": "PUT",
    "path": "/file-offers/me",
    "handler": "change",
-   "source": "core/crates/wabi-server/src/file_offers.rs",
+   "source": "core/crates/wabi-server/src/api/file_offers.rs",
    "gate": null
   },
   {

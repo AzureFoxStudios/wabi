@@ -181,9 +181,9 @@ pub struct AppState {
     /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
     pub conversation_hidden: crate::conversation_hidden::ConversationHidden,
     /// DMs and groups that let bots change notes, whiteboards and albums.
-    pub conversation_bots: crate::conversation_bots::ConversationBots,
+    pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Who may send a person direct file offers.
-    pub file_offers: crate::file_offers::FileOffers,
+    pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
     /// its write, so two opposing moves cannot each pass against the tree the
     /// other has not written yet. Taken after membership_gate.
@@ -568,8 +568,8 @@ impl AppState {
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         )?;
         let conversation_hidden = crate::conversation_hidden::ConversationHidden::open(&config.data_dir);
-        let conversation_bots = crate::conversation_bots::ConversationBots::open(&config.data_dir);
-        let file_offers = crate::file_offers::FileOffers::open(&config.data_dir);
+        let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
+        let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
