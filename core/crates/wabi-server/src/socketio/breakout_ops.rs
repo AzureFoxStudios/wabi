@@ -410,6 +410,8 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     if prepared {
         for room in &created {
             for member in &parent_members {
+                // Only the owner lets an AI account into a room, one room at a time.
+                if state.app.bot_registry.is_bot(member.user_id).await { continue; }
                 if state.app.wdb.add_channel_member(&room.id, member.user_id, member.role).await.is_err() { prepared = false; break; }
             }
             if !prepared { break; }

@@ -39,6 +39,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .with_state(state)
 }
 
+pub(super) const NOT_A_PROJECT: &str = "Tasks require a Planning or Project channel";
+
 pub(crate) async fn require_project(state: &AppState, channel_id: &str) -> Result<()> {
     let channel = state
         .wdb
@@ -50,7 +52,7 @@ pub(crate) async fn require_project(state: &AppState, channel_id: &str) -> Resul
         ChannelKind::Planning | ChannelKind::Lore
     ) {
         return Err(AppError::BadRequest(
-            "Tasks require a Planning or Project channel".into(),
+            NOT_A_PROJECT.into(),
         ));
     }
     Ok(())

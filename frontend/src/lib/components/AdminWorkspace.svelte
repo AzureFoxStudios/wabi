@@ -49,6 +49,7 @@
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
+	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
@@ -920,6 +921,7 @@
 	{#if canManageRoles}
 		<BotsPausedRow />
 		<AiSpacesServerRow />
+		<ServerAiPanel />
 		<BotRoomsPanel />
 		<ChannelAccessPanel
 			{customChannels}

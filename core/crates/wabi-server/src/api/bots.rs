@@ -288,10 +288,56 @@ async fn handle_list_channel_access(
     })))
 }
 
-/// The community rooms the calling bot can open right now, so an AI connector
-/// can offer a choice without guessing ids. Each room passes the same decision
-/// as the content routes (`channel_access::require_access`: channel ban, role
-/// gate, membership). DMs and groups are left out without a count or a hint.
+/// The community rooms a bot can open right now, as (id, name, kind). Each room
+/// passes the same decision as the content routes (`channel_access::require_access`:
+/// channel ban, role gate, membership, human space). DMs and groups are left out
+/// without a count or a hint. Call it under the membership gate.
+async fn rooms_open_to(state: &AppState, bot: i64) -> Result<Vec<(String, String, String)>> {
+    let mut rooms = Vec::new();
+    for channel in state.wdb.list_channels(Some(bot as u64)).await? {
+        if crate::channel_access::is_conversation(channel.channel_kind) {
+            continue;
+        }
+        match crate::channel_access::require_access(state, bot, &channel.channel_id).await {
+            Ok(room) => {
+                let kind = super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage);
+                rooms.push((room.channel_id, room.name, kind));
+            }
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(rooms)
+}
+
+/// The rooms an AI connection for the whole server reaches for one member: those
+/// open to its bot that the member can open too. Nothing here is remembered.
+/// Says nothing about the bot's key or a pause; `rooms_shared_with` does.
+pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> Result<Vec<serde_json::Value>> {
+    let _membership = state.membership_gate.read().await;
+    let mut rooms = rooms_open_to(state, bot).await?;
+    // A fixed order: people read this list, and an AI reads it in pages.
+    rooms.sort_by_cached_key(|(id, name, _)| (name.to_lowercase(), id.clone()));
+    let mut shared = Vec::new();
+    for (id, name, kind) in rooms {
+        match crate::channel_access::require_access(state, member, &id).await {
+            Ok(_) => shared.push(json!({ "id": id, "name": name, "kind": kind })),
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(shared)
+}
+
+/// `rooms_shared_by` for a tool call: the bot's key must still be good and bots
+/// not paused, asked last as in `handle_list_own_rooms`.
+pub(super) async fn rooms_shared_with(state: &AppState, bot: &AuthUser, member: i64) -> Result<Vec<serde_json::Value>> {
+    let rooms = rooms_shared_by(state, bot.user_id, member).await?;
+    let _current = bot.admit_current(state).await?;
+    Ok(rooms)
+}
+
+/// GET /api/bot/rooms, so an AI connector can offer a choice without guessing ids.
 async fn handle_list_own_rooms(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -300,21 +346,9 @@ async fn handle_list_own_rooms(
         return Err(AppError::Forbidden("Only bot accounts can use /api/bot/rooms".into()));
     }
     let _membership = state.membership_gate.read().await;
-    let mut rooms = Vec::new();
-    for channel in state.wdb.list_channels(Some(auth.user_id as u64)).await? {
-        if crate::channel_access::is_conversation(channel.channel_kind) {
-            continue;
-        }
-        match crate::channel_access::require_access(&state, auth.user_id, &channel.channel_id).await {
-            Ok(room) => rooms.push(json!({
-                "id": room.channel_id,
-                "name": room.name,
-                "kind": super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage),
-            })),
-            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    let rooms: Vec<_> = rooms_open_to(&state, auth.user_id).await?.into_iter()
+        .map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind }))
+        .collect();
     // Last, so a key the owner replaced meanwhile gets no list, and a rotation
     // waits for none of the room decisions above.
     let _current = auth.admit_current(&state).await?;
@@ -513,10 +547,26 @@ async fn handle_audit(
 /// over the live Socket.IO layer so connected clients receive it in real
 /// time, and fires webhook delivery (H1b).
 async fn handle_send_message(
-    state: State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Json(req): Json<BotSendMessageRequest>,
 ) -> Result<Json<BotSendMessageResponse>> {
+    send_message(state, auth, req, None).await
+}
+
+/// `handle_send_message`, also for an AI invite: then `member` is the person
+/// whose sign-in the AI works with. The post needs their right to write there
+/// as well, checked under the same lock, and the bot log names them.
+pub(super) async fn send_message(
+    state: Arc<AppState>,
+    auth: AuthUser,
+    req: BotSendMessageRequest,
+    member: Option<i64>,
+) -> Result<Json<BotSendMessageResponse>> {
+    let by_member = |event: AuditEvent| match member {
+        Some(member) => event.actor(member),
+        None => event,
+    };
     if !auth.is_bot {
         return Err(AppError::Forbidden(
             "Only bot accounts can use /api/bot/send-message".into(),
@@ -535,18 +585,18 @@ async fn handle_send_message(
     // retention -> credential, so a rotation or disable never waits on a post
     // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
-    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
+    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req, member).await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
             state
                 .bot_policy
-                .record(
+                .record(by_member(
                     AuditEvent::new(sender_id, "post_refused")
                         .channel(&req.channel_id)
                         .reply_to(req.reply_to.as_deref())
                         .reason(&error.to_string()),
-                )
+                ))
                 .await;
             return Err(error);
         }
@@ -575,12 +625,12 @@ async fn handle_send_message(
     drop(membership);
     state
         .bot_policy
-        .record(
+        .record(by_member(
             AuditEvent::new(sender_id, "post")
                 .channel(&req.channel_id)
                 .message(&message_id)
                 .reply_to(req.reply_to.as_deref()),
-        )
+        ))
         .await;
 
     let message_view = json!({
@@ -671,6 +721,25 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
     Ok(format!("user-{}", user_id))
 }
 
+/// A member's AI does not say what the server's word filters stop the member
+/// from saying. The text is only refused: the member is not timed out or banned
+/// for words an AI chose. A filter that only flags lets it through, unflagged.
+/// The owner is not filtered in chat either.
+async fn require_unfiltered(state: &AppState, member: i64, content: &str) -> Result<()> {
+    use super::server_center::SafetyAction;
+    if state.is_owner(member).await {
+        return Ok(());
+    }
+    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, false)
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
+    match rule {
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
+            Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name)))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
@@ -685,10 +754,15 @@ async fn authorize_bot_post<'a>(
     state: &'a AppState,
     auth: &AuthUser,
     req: &BotSendMessageRequest,
+    member: Option<i64>,
 ) -> Result<(
     crate::auth_extractor::CurrentAuthorizationGuard,
     tokio::sync::MutexGuard<'a, ()>,
 )> {
+    if let Some(member) = member {
+        crate::channel_access::require_chat_participation(state, member, &req.channel_id).await?;
+        require_unfiltered(state, member, &req.content).await?;
+    }
     let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
         .get_blacklist()
@@ -799,7 +873,7 @@ async fn require_trigger(
 }
 
 #[derive(Debug, Deserialize)]
-struct BotSendMessageRequest {
+pub(super) struct BotSendMessageRequest {
     channel_id: String,
     content: String,
     message_type: Option<String>,
@@ -813,8 +887,8 @@ struct BotSendMessageRequest {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BotSendMessageResponse {
-    message_id: String,
+pub(super) struct BotSendMessageResponse {
+    pub(super) message_id: String,
     channel_id: String,
     content: String,
     username: String,

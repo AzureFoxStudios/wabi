@@ -343,6 +343,15 @@ Codex sign-ins for a while. That gives them no access to the Project.
 
 ## One connection for a whole server (off unless you add it)
 
+**Most people do not need this.** Since 22 December 2026 the app can make an invite for
+the whole server itself, without a key file or a program
+([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); on the branch
+`claude/ai-invite-whole-server` only). The option here is for an AI that has to work
+without a person signing it in. Two differences: here the bot's rooms count, whoever
+uses it, while an invite also asks what the member who pressed Allow may open and write;
+and here the bot's key lies in a file. The tool texts are the same, and a test compares
+them.
+
 Without this option a connection stays in one Project. With `--whole-server`, one
 connection covers every room its bot has been let into on one Wabi server, and the
 AI can move between those rooms. This works with any Wabi server that has the
@@ -381,8 +390,8 @@ this: Server Center > Channels > "Rooms a bot may use". It has three limits:
 - A disabled bot looks the same as an active one.
 - A bot you ticked is still refused in a room that is limited to moderators.
 
-**Connect AI** in a Project is another way in. It makes its own bot for that one Project
-and gives no connection file. Without the screen, use the server's routes:
+**Connect AI** in a Project, and the same for the whole server in Server Center, are other
+ways in. They make their own bot and give no connection file. Without the screen, use the server's routes:
 
 1. `POST /api/auth/stepup` with the owner's sign-in and `{"password": "..."}` gives a
    `stepupToken`. It is good for two minutes here.

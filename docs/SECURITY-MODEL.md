@@ -330,9 +330,16 @@ password; while the whole file cannot be read the owner cannot resume until it i
 repaired. Such a file stops other owner settings too: that is older than this
 switch and not part of it.
 
-**AI connections.** A Project member can sign an AI app in to a connection the owner
-made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
-access to the Project. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
+**AI connections.** A member can sign an AI app in to a connection the owner made
+(`/mcp/<id>`). It acts as that connection's bot. A connection is for one Project, and then
+works only while that member keeps access to the Project; or it is for the whole server
+(on the branch `claude/ai-invite-whole-server` only). For the whole server every call asks
+three things again: is the room open to the bot, can the member open it, and, for a write,
+may the member write there now. The AI gets the overlap. Any other room, private chats and
+human spaces included, answers like one that does not exist. A connection never changes
+from one kind to the other. What this does not stop: an AI that is talked into something
+by a message it reads can do it in every room of that overlap, and what it has read, the
+AI's own service has. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
 Contract: `tests/ai_connections_contract.rs`.
 
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
