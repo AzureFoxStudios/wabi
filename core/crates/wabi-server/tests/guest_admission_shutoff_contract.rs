@@ -86,7 +86,7 @@ fn token(state: &AppState, uid: u64, kind: &str) -> String {
         sub: uid.to_string(),
         username: format!("account-{uid}"),
         is_guest: false,
-        exp: now + 3600,
+        exp: now + if kind == "refresh" { 30 * 86_400 } else { 3600 },
         iat: now,
         jti: uuid::Uuid::new_v4().to_string(),
         stepup: false,

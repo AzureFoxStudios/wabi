@@ -864,6 +864,14 @@ async fn handle_refresh(
         }
     }
 
+    // Checked before the single-use record: this token is not one of this
+    // database's, so its return says nothing about a stolen one.
+    if claims.iat >= 0 && state.revocations.read().await
+        .from_before_a_restore(user_id, claims.iat, claims.exp, claims.known_lifetime())
+    {
+        return Err(AppError::Unauthorized("Refresh token is no longer valid. Sign in again.".into()));
+    }
+
     // A refresh stays in the sign-in it came from; an older token without
     // one starts a new sign-in.
     let sign_in = crate::state::RevocationStore::sign_in_of(&claims.jti).map(str::to_owned);
@@ -1171,13 +1179,13 @@ async fn generate_account_jwts(
             &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
         )?)
     };
-    let access = mint("access", Duration::minutes(15))?;
+    let access = mint("access", Duration::seconds(crate::auth_extractor::ACCESS_TTL_SECONDS))?;
     let refresh = mint(
         "refresh",
         if is_guest {
-            Duration::hours(24)
+            Duration::seconds(crate::auth_extractor::GUEST_REFRESH_TTL_SECONDS)
         } else {
-            Duration::days(30)
+            Duration::seconds(crate::auth_extractor::REFRESH_TTL_SECONDS)
         },
     )?;
     Ok((access, refresh))
@@ -2135,7 +2143,7 @@ mod tests {
                 sub: uid.to_string(),
                 username: "oldstyle".into(),
                 is_guest: false,
-                exp: now + 86_400,
+                exp: now + 30 * 86_400,
                 iat: now,
                 jti: uuid::Uuid::new_v4().to_string(),
                 stepup: false,

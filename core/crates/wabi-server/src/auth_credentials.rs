@@ -137,7 +137,8 @@ impl AppState {
                             "step-up token has been revoked; re-authenticate".into(),
                         ));
                     }
-                    if chrono::Utc::now().timestamp() - stepup.iat > 120 {
+                    let made_at = crate::auth_extractor::stepup_made_at(stepup.iat, stepup.exp);
+                    if chrono::Utc::now().timestamp() - made_at > 120 {
                         return Err(AppError::Unauthorized(
                             "Confirm your password again: the step-up is older than two minutes".into(),
                         ));
@@ -639,6 +640,44 @@ mod tests {
         })
         .unwrap();
         (directory, state, actor)
+    }
+
+    /// After a restore a confirmation's sign-in time can lie ahead of the
+    /// clock; its two minutes still count from when it was really made.
+    #[tokio::test]
+    async fn a_step_up_raised_to_a_later_sign_out_time_is_still_too_old_after_two_minutes() {
+        let (_directory, state, mut actor) = fixture().await;
+        let now = chrono::Utc::now().timestamp();
+        state.revocations.write().await.epoch = now as u64 + 3600;
+        actor.iat = now + 3600;
+        for (age, accepted) in [(200, false), (30, true)] {
+            let stepup = jsonwebtoken::encode(
+                &jsonwebtoken::Header::default(),
+                &JwtClaims {
+                    sub: actor.user_id.to_string(),
+                    username: actor.username.clone(),
+                    is_guest: false,
+                    iat: now + 3600,
+                    exp: now - age + crate::auth_extractor::STEPUP_TTL_SECONDS,
+                    jti: format!("raised-stepup-{age}"),
+                    stepup: true,
+                    token_type: "access".into(),
+                },
+                &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+            )
+            .unwrap();
+            let result = state
+                .owner_bot_operation_stepped_up(actor.clone(), stepup, |_| async { Ok(()) })
+                .await;
+            if accepted {
+                result.expect("a confirmation made 30 seconds ago");
+            } else {
+                assert!(
+                    matches!(&result, Err(AppError::Unauthorized(text)) if text.contains("older than two minutes")),
+                    "a confirmation made {age} seconds ago was accepted"
+                );
+            }
+        }
     }
 
     #[tokio::test]
