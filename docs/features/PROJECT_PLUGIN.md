@@ -222,16 +222,22 @@ gateway needs no `--callback`.
    `Native loopback sign-in is on: any port at http://127.0.0.1/callback`.
    Two mistakes print a line that says what to type instead: a
    `--loopback-callback` value in the wrong form, and a `http://127.0.0.1` or
-   `localhost` address given to `--callback`. Stop the gateway with Ctrl+C. Do this
-   by hand because the example service file discards the gateway's messages
-   (`StandardOutput=null`).
+   `localhost` address given to `--callback`. To stop the gateway, press Ctrl+C and
+   then Enter; the Node gateway needs Ctrl+C twice. Do this by hand because the
+   example service file discards the gateway's messages (`StandardOutput=null`).
 5. **Set up the service** with the same command, its own port and its own
    `--control-socket`. Copy the example service file under a new name and give the
-   copy its own `RuntimeDirectory`. Publish the new host name through your reverse
-   proxy with the same routes as before: `/mcp`, discovery and `/project-plugin/*`.
+   copy its own `RuntimeDirectory`. Change the port in its `ExecStartPost` line too:
+   that line checks that the gateway answers. With the old port it checks the other
+   gateway, or fails your new service when nothing answers there. Publish the new
+   host name through your reverse proxy with the same routes as before: `/mcp`,
+   discovery and `/project-plugin/*`.
 
 To allow Codex on the gateway you already have instead, do steps 1, 2 and 4, then
-add the option next to its `--callback` lines and restart it.
+add the option next to its `--callback` lines and restart it. If you try that
+gateway's own full command in step 4, leave out its `--control-socket`. The running
+gateway holds that socket, so the trial would stop with only the general
+"Cannot start" message.
 
 ### Sign in with Codex
 
@@ -254,6 +260,10 @@ codex mcp add wabi-hosted --url https://YOUR-MCP-HOST/mcp
 5. The browser shows `Authentication complete. You may close this window.` and
    Codex prints `Successfully logged in.`
 
+Codex waits five minutes for you to finish. After that it stops with
+`timed out waiting for OAuth callback`, and the open page no longer helps: run
+`codex mcp login wabi-hosted` and start again.
+
 To sign in again later, for example after a gateway restart, run
 `codex mcp login wabi-hosted`. Every sign-in needs a new code.
 
@@ -263,6 +273,10 @@ program asks. The private code is what protects the Project. If a page appears
 that you did not ask for, close it.
 
 ### When the browser is on another computer
+
+The page says to continue only if you started the sign-in "on this computer". Here
+that means the computer that runs Codex. Continue only if you started the sign-in
+there yourself just now.
 
 - **Paste the address.** Run `codex mcp login wabi-hosted --no-browser` and open
   the printed address in your browser. After **Connect Project** the browser
@@ -278,16 +292,17 @@ that you did not ask for, close it.
   callback_port = 24319
   ```
 
-  The port must be free on both computers when you sign in. The fixed port was
-  tested; the forwarding was not.
+  The port must be free on both computers before you start `ssh` and Codex. The
+  fixed port was tested; the forwarding was not.
 
 ### Limits
 
-At most 32 native clients can be signing in or signed in at one time. Each new
-sign-in holds a place for 15 minutes. After that, the client keeps the place only
-while it has a live refresh token. That token ends 24 hours after its last use, or
-when the operator runs `revoke`. When all places are taken, Codex gets
-`Too many pending connections.`
+There are 32 places for sign-ins by native clients. Every sign-in takes its own
+place, also when the same person signs in again, because Codex registers anew each
+time. The place is held for 15 minutes; the sign-in must be finished in that time.
+After that, the place is kept only while that sign-in has a live refresh token. The
+token ends 24 hours after its last use, or when the operator runs `revoke`. When
+all places are taken, Codex gets `Too many pending connections.`
 
 These places are separate from the 128 registrations for web connectors, so Codex
 sign-ins never take a web connector's place. Registration itself needs no code.
@@ -302,7 +317,12 @@ Codex sign-ins for a while. That gives them no access to the Project.
   sign-in, the web connectors included. Without the option the gateway answers as
   it did before, so you need not go back to the older program. If you do go back,
   remove the option first.
-- **In Codex:** `codex mcp remove wabi-hosted`.
+- **In Codex:** `codex mcp remove wabi-hosted`. This removes the entry, but it does
+  not end the sign-in. In our test, on a computer without a system keyring, Codex
+  kept the stored token and the gateway still accepted it. The sign-in ends by
+  itself 24 hours after its last use. To end it at once, the operator runs
+  `wabi-project-helper control CONTROL_SOCKET revoke`, which ends every sign-in on
+  that gateway.
 
 ## Install the personal plugin
 

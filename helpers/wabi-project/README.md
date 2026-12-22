@@ -76,7 +76,8 @@ Every other refused start prints the general sentence only. Neither line repeats
 what you typed.
 
 These sign-ins have their own 32 places, apart from the 128 registrations for web
-connectors. A place is held for 15 minutes, and after that only while the client
+connectors. Every sign-in takes its own place, also a repeated one by the same
+person. A place is held for 15 minutes, and after that only while that sign-in
 holds a live refresh token. A `--registered-clients` file cannot hold a loopback
 address. Read [the setup steps](../../docs/features/PROJECT_PLUGIN.md#connect-a-native-client-codex-to-the-hosted-gateway)
 before you add the option to a running gateway: a gateway program from before this

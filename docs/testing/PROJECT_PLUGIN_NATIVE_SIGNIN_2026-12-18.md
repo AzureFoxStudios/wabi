@@ -2,9 +2,10 @@
 
 This records the opt-in `--loopback-callback` option of the Wabi Project gateway:
 what was run, and what was not. The Rust gateway was changed on 18 December 2026
-(commit `dcca11b`), the Node gateway on 22 December, in the change that adds this
-file. Both are candidates in source. Nothing was deployed, and no real Wabi server,
-account or credential was used.
+(commit `dcca11b`), the Node gateway on 22 December (commit `f944532`). A first
+review that day found faults; the next change corrected them, and the results below
+are for the corrected version. Both gateways are candidates in source. Nothing was
+deployed, and no real Wabi server, account or credential was used.
 
 Setup and limits: [Connect a native client](../features/PROJECT_PLUGIN.md#connect-a-native-client-codex-to-the-hosted-gateway).
 
@@ -17,26 +18,47 @@ did not start, and it did not say why.
 
 ## Automated tests
 
-| Tests | Earlier gateway | This change |
+| Tests | Gateway before the option | Corrected version |
 |---|---|---|
 | Rust, `cargo test` | 12 passed (before the new tests) | 24 passed |
-| Rust, `tests/contracts.py` | 45 of 54 passed; the 9 new-behaviour tests failed | 54 passed |
-| Node, `wabi-project-plugin.test.mjs` | 16 of 27 passed; the 11 new-behaviour tests failed | 27 passed |
+| Rust, `tests/contracts.py` | 45 of 59 passed; the 14 newer tests failed | 59 passed |
+| Node, `wabi-project-plugin.test.mjs` | 16 of 30 passed; the 14 newer tests failed | 30 passed |
 
-- Both gateways read one shared list: 6 return addresses to accept and 70 to
-  refuse, 5 option values to accept and 45 to refuse.
-- Both gateways were sent the same requests and the same start commands, 1,470
+- Both gateways read one shared list: 6 return addresses to accept and 74 to
+  refuse, 5 option values to accept and 50 to refuse.
+- Both gateways were sent the same requests and the same start commands, 1,571
   comparisons in all. Status, headers, bodies and start-up messages agreed. This
   includes each gateway against its earlier version without the option.
-- Node only: 28 rules were broken on purpose in a copy, one at a time. The tests
-  noticed each one.
+- Node only: a copy of the gateway was broken on purpose in 63 ways, one at a time.
+  The tests noticed each one.
 
 Local versions: Linux, Rust 1.93, Node 22.23.5. CI pins Node 22.23.4.
+
+## Corrected after the first review
+
+- **Rust, text that is not UTF-8:** such a start option crashed the gateway, and the
+  crash message repeated the typed text. Such text is now read with a replacement
+  character, as in Node, and meets the ordinary checks.
+- **Rust, control socket left behind:** a stopped gateway sometimes left its control
+  socket, about one stop in fifty here, and more often when stopped while starting.
+  The next start then failed. The gateway before the option did the same.
+- **Node, missing hint line:** an empty value of another option hid the line that
+  says what to type instead. Rust already printed it.
+- **Tests:** four rules that both gateways followed had no test that would notice a
+  break. They have one now.
+- **Setup guide:** how to stop a gateway started by hand, the health check line of a
+  copied service file, the five minutes that Codex waits, a browser on another
+  computer, how sign-ins fill the 32 places, and what `codex mcp remove` leaves
+  behind.
+
+One limit stays. If a sign-in is approved in the last minute of its 15 minutes, and
+another client registers before the token is fetched, the sign-in fails and must
+be started again. Codex itself gives up after five minutes.
 
 ## Real Codex, on 22 December
 
 Codex command-line client 0.179.0, against the Rust and the Node gateway of this
-change. Each gateway stood behind a local https pass-through with a throwaway
+corrected version. Each gateway stood behind a local https pass-through with a throwaway
 certificate and used a stand-in Wabi server. `curl` took the place of the browser.
 
 | Step | Rust | Node |
@@ -47,6 +69,12 @@ certificate and used a stand-in Wabi server. `curl` took the place of the browse
 | Codex with a fixed `callback_port`: signed in | yes | yes |
 | Sign-in requested through `codex app-server`: signed in | yes | yes |
 | Codex then listed eleven tools | yes | yes |
+| All 32 places taken: `codex mcp login` refused with `Too many pending connections.` | yes | yes |
+| After `codex mcp remove`, the token Codex had stored still worked | yes | yes |
+
+With nobody opening the page, `codex mcp login` stopped after 300 seconds with
+`timed out waiting for OAuth callback`. This was run against the Rust gateway of
+commit `dcca11b`.
 
 ## Real browser engine
 
@@ -58,13 +86,20 @@ A Node prototype of 18 December had shown why the page needs its own policy head
 With only the web callback in `form-action`, the same browser stopped the return and
 showed no message.
 
+## Example service file
+
+The example unit and a copy changed as the setup guide says ran side by side under a
+throwaway systemd 255 user manager, cut off from the network. The copy answered on
+its own port and survived 25 restarts. With a mistake in its option, systemd
+reported the start as failed, and the first service kept running.
+
 ## Not run
 
 - The Codex desktop app and the Codex extension for code editors.
 - Codex and a browser together, or a person doing the whole sign-in.
 - Firefox and Safari. They may treat an IP address in `form-action` differently.
-- A real deployment: a public host name, a reverse proxy or tunnel, the systemd
-  service and the container.
+- A real deployment: a public host name, a reverse proxy or tunnel, a service on a
+  real machine, and the container.
 - A forwarded port between two computers.
 - macOS and Windows.
 - A real client that stays signed in for hours. The tests move the clock instead.
