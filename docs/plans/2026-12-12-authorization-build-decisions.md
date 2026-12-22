@@ -10,7 +10,7 @@ This file belongs to the handover document, [`2026-12-12-authorization-build-han
 - **You said** gives your words as the working record holds them. Where the record holds none, the line is left out.
 - **Decided** says what was decided and by whom: *your decision*, *you left it to the agent*, or *the agent's choice, open to your correction*. A second line starting "Then" is a later choice or reading on the same question.
 - **Stands** is worked out from the build order as of the pause: how many of the decision's tasks are built, queued or held, and in which build part or round. The sentence after it is what the working record says. "Built" never means merged, deployed or tried on a real device.
-- **Corrected by hand on 22 December 2026**, because the program that made this file is not in the repository: the "Stands" lines of Guests 3 and 6, S1, L1, F3, N5, N6, the sixth reply's questions 13 and 15, P1, K1 to K4, the AI design, the bot list lock, the Windows rerun, lore:file-changed and the pause.
+- **Corrected by hand on 22 December 2026**, because the program that made this file is not in the repository: the "Stands" lines of Guests 3 and 6, S1, S2, L1, where the tasks went, F3, N5, N6, the sixth reply's questions 13 and 15, P1, K1 to K4, the AI design, the bot list lock, the Windows rerun, lore:file-changed and the pause.
 - **"Not merged, not deployed"** in a "Stands" line is as of 12 December. What build parts 8a to 8d-part 3 built is now merged and live, as the first line says. A line that names 22 December says itself where the work is.
 - Questions that are still open are not here. They are in section 3 of the handover document.
 
@@ -265,7 +265,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (the agent's choice, open to your correction): When it was asked: it ends that one token, so the device signs straight back in by refreshing, and only a push device registered with that exact token is removed. Recommended then: yes. The reply is in the tenth reply, outside these lines.
   - Then (your decision): The owner was unsure and set one condition: whoever uses the tool must pass a password screen. So POST /api/admin/revoke/token asks for the owner's password again (a step-up token), as "sign out this account" and "sign out everyone" do, and stays owner-only. Today it is owner-only but does not ask again, and no screen calls it.
   - Then (the agent's choice, open to your correction): Agent's choice where the owner was unsure, which the owner may reverse: when the token carries a sign-in id, the tool ends that whole sign-in (its refresh token, live connections and push devices) through the code logout already uses. A token made before sign-in ids existed is still signed out on its own. The owner cannot lock themselves out: signing in with the password still works.
-  - Stands: Queued: 2 tasks; 2 queued (8c). Second of two s2- tasks, at the end of round 8c, as its own commit. Nothing built yet. Reason given: a sign-out the device undoes a moment later does not do what its name says.
+  - Stands: Built: 2 tasks; 2 built (22 December, not in round 8c). The password check in `9bc9138`, the end of the whole sign-in in `6e9ce43`, each as its own commit. On the branch only: not in `main`, not live. Not yet independently reviewed. No screen uses this tool. Reason given: a sign-out the device undoes a moment later does not do what its name says.
 - **sign-out from any tab.** If a password change in another tab kept a sign-in going, does signing out from any tab of that sign-in still end it?
   - Decided (the agent's choice, open to your correction): Yes. Signing out from any tab of a sign-in ends it, even after a password change from another tab of that sign-in kept it going. Settled in the round on the recommended side.
   - Stands: Built. Built in 4d7b528 (build round 8c2). Raised by the round's sweep and settled in the round, open to correction.
@@ -502,7 +502,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Rounds 8d, 8e and 8f take the AI tasks that only add a refusal, a limit or a record (4, 3 and 12), as early as their dependencies allow, with the paused-bot queue, the voice room delete, the guest-access switch and the walkthrough tabs. The server refuses AI accounts in a human space from 8f, before any screen can mark a room; a missing marks file means today's behaviour.
   - Then (the agent's choice, open to your correction): Five new rounds: 8i signed file links (12 tasks), 8j members' own AIs with every refusal that bounds them (12), 8k labels, notices and controls (9), 8l keepers get the key and choose rooms (7), 8m AIs talk to each other (9). A member's AI can act only from 8l, after every refusal in 8j and every label in 8k.
   - Then (the agent's choice, open to your correction): They keep their places at the ends of rounds 8c to 8f.
-  - Stands: Queued. Seventeen tasks, at the ends of rounds 8c to 8f. These lines do not say what they build.
+  - Stands: Built. The seventeen `s1-`, `s2-` and `l1-` tasks (S1, S2, L1) were built between 13 and 22 December, out of the order named here.
 
 ### DMs and groups
 
