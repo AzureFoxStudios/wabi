@@ -8,7 +8,7 @@
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import '../../../styles/components/desktop-hosting.css';
 
-	type Review = { project: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
+	type Review = { project: string | null; wholeServer?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
 	let step: 'loading' | 'sign-in' | 'review' | 'done' | 'stopped' = $state('loading');
 	let review: Review | null = $state(null);
 	let username = $state(''), password = $state(''), error = $state(''), busy = $state(false);
@@ -85,8 +85,19 @@
 			<div class="actions"><button disabled={busy}>{$_('connect_ai.sign_in')}</button></div>
 		</form>
 	{:else if step === 'review' && review}
-		<h1>{$_('connect_ai.heading', { values: { app: name, project: review.project } })}</h1>
-		<p>{$_('connect_ai.can', { values: { app: name } })}</p>
+		{#if review.wholeServer}
+			<h1>{$_('connect_ai.server_heading', { values: { app: name, server: location.host } })}</h1>
+			<p>{$_('connect_ai.server_can', { values: { app: name } })}</p>
+			{#if review.rooms?.length}
+				<p>{$_('connect_ai.server_rooms')}</p>
+				<ul class="rooms">{#each review.rooms as room}<li>#{room}</li>{/each}</ul>
+			{:else}<p>{$_('connect_ai.server_no_rooms')}</p>{/if}
+			<p>{$_('connect_ai.server_never')}</p>
+			<p>{$_('connect_ai.server_seen', { values: { name: `@${review.botName}` } })}</p>
+		{:else}
+			<h1>{$_('connect_ai.heading', { values: { app: name, project: review.project ?? '' } })}</h1>
+			<p>{$_('connect_ai.can', { values: { app: name } })}</p>
+		{/if}
 		<p class="notice warning"><strong>{review.place === 'this_computer' ? $_('connect_ai.only_here') : $_('connect_ai.only_site', { values: { site: review.place } })}</strong></p>
 		<div class="row actions"><button disabled={busy} onclick={allow}>{$_('connect_ai.allow')}</button><button class="secondary" disabled={busy} onclick={() => { step = 'done'; location.assign(review!.refuseUrl); }}>{$_('connect_ai.refuse')}</button></div>
 		<p class="small">{$_('connect_ai.signed_in_as', { values: { name: review.account } })} <button class="link" onclick={() => { review = null; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>
@@ -99,5 +110,7 @@
 <style>
 	.connect-ai { max-width: 560px; }
 	.connect-ai .actions + p { margin-top: var(--space-5); }
+	.connect-ai h1, .connect-ai .rooms { overflow-wrap: anywhere; }
+	.connect-ai .rooms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-height: 11rem; overflow-y: auto; margin: 0; padding: 0; list-style: none; color: var(--text-heading); font-weight: 600; }
 	.connect-ai button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-secondary); font-weight: 400; text-decoration: underline; }
 </style>

@@ -8933,7 +8933,13 @@
     "back": "Volviendo a tu aplicación de IA…",
     "stopped": "No se puede continuar",
     "failed": "Algo salió mal. Empieza de nuevo en tu aplicación de IA.",
-    "framed": "Abre esta página en su propia pestaña."
+    "framed": "Abre esta página en su propia pestaña.",
+    "server_heading": "¿Conectar {app} a todo el servidor de Wabi en {server}?",
+    "server_can": "{app} podrá leer y escribir en todas las salas que el propietario del servidor eligió para ella y que tú también puedes abrir. Si el propietario elige otras salas más adelante, eso vale sin volver a preguntarte.",
+    "server_rooms": "Ahora mismo son:",
+    "server_no_rooms": "Ahora mismo no es ninguna sala. El propietario del servidor aún tiene que elegir salas que tú puedas abrir.",
+    "server_never": "Nunca llega a chats privados, grupos ni espacios humanos.",
+    "server_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí va a la aplicación de IA."
   },
   "bots_paused": {
     "label": "Pausar todos los bots",
@@ -8971,5 +8977,26 @@
     "wrong_password": "La contraseña no es correcta. Los bots siguen en pausa.",
     "refused": "El servidor no lo aceptó. No se cambió nada.",
     "unsure": "El servidor no respondió, así que puede que se haya guardado o no. Mira el estado de arriba antes de volver a intentarlo."
+  },
+  "server_ai": {
+    "title": "Conectar una IA a todo el servidor",
+    "owner_only": "Solo el propietario del servidor puede conectar una IA a todo el servidor.",
+    "loading": "Cargando…",
+    "load_failed": "No se pudo cargar.",
+    "what": "Una sola invitación para todas las salas que marques aquí. {app} puede pasar de una sala a otra, leer todo lo que hay en ellas y escribir tarjetas, páginas de wiki e hilos del foro. En el chat solo responde cuando alguien la llama.",
+    "limits": "Cada persona que la conecta le da solo las salas que ella misma puede abrir. Nunca llega a chats privados, grupos ni espacios humanos. Las salas nuevas nunca se añaden solas.",
+    "rooms_label": "Salas que {app} puede usar",
+    "none_ticked": "No hay ninguna sala marcada. Puedes crear la invitación ahora y elegir salas después; hasta entonces la IA no puede hacer nada.",
+    "invite_codex": "Conecta Codex a nuestro servidor de Wabi. Ejecuta esto en una terminal:",
+    "invite_claude": "Conecta Claude a nuestro servidor de Wabi. En los ajustes de Claude, añade un conector personalizado con esta dirección:",
+    "invite_chatgpt": "Conecta ChatGPT a nuestro servidor de Wabi. En los ajustes de ChatGPT, añade un conector personalizado con esta dirección:",
+    "invite_other": "Conecta tu aplicación de IA a nuestro servidor de Wabi. En sus ajustes de MCP, añade un servidor con esta dirección:",
+    "called": "En el chat, la gente la llama con @{name}.",
+    "rooms_now": "Salas que puede usar: {rooms}",
+    "no_rooms": "Todavía no puede usar ninguna sala, así que no puede hacer nada.",
+    "rooms_unread": "No se pudieron cargar sus salas.",
+    "change_rooms": "Elegir sus salas",
+    "not_added": "La invitación está lista, pero estas salas no se añadieron:",
+    "rooms_not_sent": "La invitación está lista, pero sus salas no se guardaron. Elígelas abajo."
   }
 }
