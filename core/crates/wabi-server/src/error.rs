@@ -20,6 +20,10 @@ pub enum AppError {
     #[allow(dead_code)]
     TooManyRequests(String),
 
+    /// Too many wrong passwords (or codes); seconds until the next try.
+    #[error("Too many wrong {what}; {seconds}s to wait")]
+    TooManyAttempts { what: &'static str, seconds: u64 },
+
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
@@ -56,6 +60,16 @@ pub enum AppError {
     Wdb(#[from] wabidb::error::WabiError),
 }
 
+/// "1 second", "45 seconds", "2 minutes": rounded up, never down.
+fn plain_wait(seconds: u64) -> String {
+    let (count, unit) = if seconds > 90 {
+        (seconds.div_ceil(60), "minute")
+    } else {
+        (seconds.max(1), "second")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         // Internal errors may carry host paths, database records or upstream
@@ -86,10 +100,26 @@ impl IntoResponse for AppError {
                     .into_response();
             }
         }
+        if let Self::TooManyAttempts { what, seconds } = self {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, seconds.to_string())],
+                Json(json!({
+                    "error": format!(
+                        "Too many wrong {what} were tried here. Wait {}, then try again.",
+                        plain_wait(seconds)
+                    ),
+                    "type": "TooManyAttempts",
+                    "retryAfter": seconds,
+                })),
+            )
+                .into_response();
+        }
         let error_type = match &self {
             Self::BadRequest(_) => "BadRequest",
             Self::Unauthorized(_) => "Unauthorized",
             Self::TooManyRequests(_) => "TooManyRequests",
+            Self::TooManyAttempts { .. } => "TooManyAttempts",
             Self::Forbidden(_) => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",

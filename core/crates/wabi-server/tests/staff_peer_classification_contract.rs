@@ -51,7 +51,7 @@ const TOKENS: &[&str] = &[
 const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/admin.rs", "clear_payment_block", "may_lift_block(", Strict),
     ("api/admin.rs", "create_payment_block", "may_act_on(", Strict),
-    ("api/admin.rs", "reset_user_password", ".outranks(", Strict),
+    ("api/admin.rs", "may_reset_password_of", ".outranks(", Strict),
     ("api/admin.rs", "revoke_upload", ".outranks(", Strict),
     ("api/admin.rs", "revoke_user", ".outranks(", Strict),
     ("api/ai_tools.rs", "member_may_write", "require_bypass_rank(", Strict),

@@ -1073,6 +1073,44 @@ struct ResetUserPasswordRequest {
     temporary: Option<bool>,
 }
 
+/// Whose password a staff member may reset, and so whose wrong-password counts
+/// they may clear: not their own, never the owner's, and only somebody they
+/// outrank.
+async fn may_reset_password_of(state: &AppState, actor: i64, target: i64) -> Result<(), Response> {
+    if target == actor {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Use your account password settings to change your own password",
+        ));
+    }
+    if state.is_owner(target).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "The server owner's password cannot be reset here",
+        ));
+    }
+    if !state.is_owner(actor).await && !state.outranks(actor, target).await {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "Only the server owner can reset another administrator's password",
+        ));
+    }
+    match state.wdb.get_user_role("default-workspace", target as u64).await {
+        Ok(Some(role)) if role == "Owner" => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "The server owner's password cannot be reset here",
+        )),
+        Err(error) => {
+            tracing::error!("Cannot authorize password reset target: {error}");
+            Err(json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Account permissions are unavailable; password was not changed",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// POST /api/admin/users/reset-password — admin forcibly sets a new password
 /// for a registered user. Revokes all existing tokens for the target so stale
 /// sessions cannot linger. Requires the caller's own step-up token
@@ -1090,43 +1128,8 @@ async fn reset_user_password(
     if req.target_user_id <= 0 {
         return json_error(StatusCode::BAD_REQUEST, "A valid target user is required");
     }
-    if req.target_user_id == actor_id {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "Use your account password settings to change your own password",
-        );
-    }
-    if state.is_owner(req.target_user_id).await {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "The server owner's password cannot be reset here",
-        );
-    }
-    if !state.is_owner(actor_id).await && !state.outranks(actor_id, req.target_user_id).await {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "Only the server owner can reset another administrator's password",
-        );
-    }
-    match state
-        .wdb
-        .get_user_role("default-workspace", req.target_user_id as u64)
-        .await
-    {
-        Ok(Some(role)) if role == "Owner" => {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "The server owner's password cannot be reset here",
-            )
-        }
-        Err(error) => {
-            tracing::error!("Cannot authorize password reset target: {error}");
-            return json_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Account permissions are unavailable; password was not changed",
-            );
-        }
-        _ => {}
+    if let Err(refused) = may_reset_password_of(&state, actor_id, req.target_user_id).await {
+        return refused;
     }
     if req.temporary == Some(true) {
         return json_error(
@@ -1185,7 +1188,14 @@ async fn reset_user_password(
             return error.into_response();
         }
     }
+    // The member may have been typing the password they forgot.
+    forget_wrong_passwords(&state, &user_row);
     Json(json!({ "success": true })).into_response()
+}
+
+fn forget_wrong_passwords(state: &AppState, user: &wabidb::domain::User) {
+    let names: Vec<&str> = std::iter::once(user.username.as_str()).chain(user.handle.as_deref()).collect();
+    state.login_guard.clear_account(user.user_id as i64, &names);
 }
 
 #[derive(Debug, Deserialize)]
@@ -1209,17 +1219,46 @@ struct ListUploadsQuery {
     channel_id: Option<String>,
 }
 
-/// POST /api/admin/users/clear-login-lockout — the frontend admin UI calls
-/// this after a password reset. No login-lockout store exists server-side, so
-/// this is an honest no-op that returns success instead of 404.
+/// POST /api/admin/users/clear-login-lockout — forget the wrong passwords
+/// counted for one account, from every address and on every sign-in. The same
+/// rank rule as a password reset. Nobody clears their own: a stolen admin
+/// session could otherwise guess at the step-up password for ever.
 async fn clear_login_lockout(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
-    Json(_req): Json<ClearLoginLockoutRequest>,
+    Json(req): Json<ClearLoginLockoutRequest>,
 ) -> Response {
-    if let Err(resp) = admin_auth(&headers, &state).await {
-        return resp;
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if req.target_user_id <= 0 {
+        return json_error(StatusCode::BAD_REQUEST, "A valid target user is required");
     }
+    if let Err(refused) = may_reset_password_of(&state, actor, req.target_user_id).await {
+        return refused;
+    }
+    let user = match state.wdb.get_user(req.target_user_id as u64).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return json_error(StatusCode::NOT_FOUND, "User not found"),
+        Err(error) => {
+            tracing::error!("Cannot read the account to clear its login counts: {error}");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "The account could not be read");
+        }
+    };
+    let guard = &state.login_guard;
+    match guard.admit(guard.clearing(actor, req.target_user_id)) {
+        Ok(cleared) => cleared.wrong(),
+        Err(wait) => {
+            let mut refused = json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "You cleared this account's wrong passwords several times already. Wait a while, then try again.",
+            );
+            refused.headers_mut().insert(axum::http::header::RETRY_AFTER, wait.0.into());
+            return refused;
+        }
+    }
+    forget_wrong_passwords(&state, &user);
     Json(json!({ "success": true, "cleared": true })).into_response()
 }
 

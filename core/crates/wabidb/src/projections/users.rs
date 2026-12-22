@@ -199,6 +199,21 @@ fn exact_key(name: &str) -> String {
     nfkc_trimmed(name).to_lowercase()
 }
 
+/// Longer than this (in bytes) nobody's name is; comparing a typed text of
+/// megabytes with every account would cost seconds.
+pub const MAX_TYPED_NAME: usize = 1024;
+
+/// One key for every way of typing a name or `@handle` that can lead to the
+/// same account at sign-in. For counting tries only, never for identity.
+pub fn login_name_key(typed: &str) -> String {
+    // Far longer than any name: one key for all, without the work.
+    if typed.len() > MAX_TYPED_NAME {
+        return String::new();
+    }
+    let key = exact_key(&typed.to_lowercase());
+    exact_key(key.strip_prefix('@').unwrap_or(&key))
+}
+
 /// Two TR39 skeleton keys of a name. Both are needed: the skeleton of the
 /// name as typed catches `Iris`/`lris`, the skeleton of its lowercase form
 /// catches `R\u{043e}NIN`/`ronin`.

@@ -363,6 +363,7 @@ fn build_cors_layer() -> CorsLayer {
             // app's tauri://localhost page) has the request refused before it is sent. Chat
             // uploads send each chunk with x-upload-token; Lore saves send If-Match.
             axum::http::header::HeaderName::from_static(UPLOAD_TOKEN_HEADER),
+            axum::http::header::HeaderName::from_static(crate::device_proof::DEVICE_PROOF_HEADER),
             axum::http::header::IF_MATCH,
             axum::http::header::IF_NONE_MATCH,
         ])
@@ -1098,7 +1099,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         .max_body_size
         .unwrap_or(50 * 1024 * 1024 * 1024);
 
-    let rate_limit_state = rate_limit_state_from_env();
+    let rate_limit_state = rate_limit_state_from_env().with_device_proofs(&state.config.jwt_secret);
 
     Router::new()
         // Health checks (no rate limit)

@@ -39,7 +39,19 @@ pub struct RateLimitState {
     limiter: Arc<DefaultKeyedRateLimiter<(IpAddr, String)>>,
     last_cleanup: Arc<Mutex<Instant>>,
     trusted_proxies: TrustedProxyConfig,
+    /// The key this server signs sessions and device proofs with.
+    signing_key: Option<Arc<str>>,
 }
+
+/// Where strangers behind a shared address could use up everybody's requests
+/// just by guessing passwords.
+const SIGN_IN_ROUTE: &str = "/api/auth/login";
+const STEP_UP_ROUTE: &str = "/api/auth/stepup";
+const CHANGE_PASSWORD_ROUTE: &str = "/api/auth/change-password";
+/// Never limited here: the owner's way back in. A code is 122 random bits,
+/// checking one costs next to nothing, and wrong ones are slowed by
+/// `login_guard`.
+const RECOVERY_ROUTE: &str = "/api/auth/recover";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TrustedProxyConfig {
@@ -61,6 +73,17 @@ impl TrustedProxyConfig {
     #[cfg(test)]
     pub(crate) fn from_trusted_proxies(proxies: Vec<ipnet::IpNet>) -> Self {
         Self { proxies }
+    }
+
+    /// Forwarding headers from this machine or a private network that nobody
+    /// configured: almost certainly the operator's own proxy.
+    fn is_hidden_proxy(&self, headers: &HeaderMap, peer: SocketAddr) -> bool {
+        let near = match peer.ip().to_canonical() {
+            IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+            IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+        };
+        near && (headers.contains_key("x-forwarded-for") || headers.contains_key(FORWARDED))
+            && !self.proxies.iter().any(|net| net.contains(&peer.ip()))
     }
 
     /// Extract the client IP, respecting trusted proxies.
@@ -156,7 +179,16 @@ impl RateLimitState {
             limiter: Arc::new(RateLimiter::keyed(quota)),
             last_cleanup: Arc::new(Mutex::new(Instant::now())),
             trusted_proxies: TrustedProxyConfig::default(),
+            signing_key: None,
         }
+    }
+
+    /// A device that proves it has signed in before gets its own share of
+    /// sign-in requests, and a session its own share of step-up requests,
+    /// whatever others behind the same address do.
+    pub fn with_device_proofs(mut self, key: &str) -> Self {
+        self.signing_key = Some(key.into());
+        self
     }
 
     pub fn with_trusted_proxies(mut self) -> Self {
@@ -170,6 +202,31 @@ impl RateLimitState {
         self
     }
 
+    /// Where a password is typed, strangers behind a shared address must not
+    /// use up the requests of a known device or a signed-in person.
+    fn own_shares(&self, headers: &HeaderMap, route: &str) -> Vec<RateLimitKey> {
+        let Some(secret) = self.signing_key.as_deref() else { return vec![] };
+        let share = |user_id: &str, sign_in: &str| {
+            (
+                IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                format!("{route}#{user_id}#{sign_in}"),
+            )
+        };
+        match route {
+            SIGN_IN_ROUTE => crate::device_proof::read(secret, headers)
+                .iter()
+                .map(|proof| share(&proof.user_id.to_string(), &proof.sign_in))
+                .collect(),
+            STEP_UP_ROUTE | CHANGE_PASSWORD_ROUTE => {
+                crate::device_proof::session_of(secret, headers)
+                    .map(|(user_id, sign_in)| share(&user_id, &sign_in))
+                    .into_iter()
+                    .collect()
+            }
+            _ => vec![],
+        }
+    }
+
     fn cleanup_if_due(&self) {
         cleanup_if_due(self.limiter.as_ref(), &self.last_cleanup);
     }
@@ -180,9 +237,21 @@ impl RateLimitState {
         peer: SocketAddr,
         route: &str,
     ) -> Result<(), Response> {
-        let ip = self.trusted_proxies.client_ip(headers, peer);
-        let key = (ip, route.to_owned());
+        if route == RECOVERY_ROUTE {
+            return Ok(());
+        }
         self.cleanup_if_due();
+        // Its own share first. When that is used up, by a copied proof or token
+        // perhaps, the address share still serves.
+        for own in self.own_shares(headers, route) {
+            if self.limiter.check_key(&own).is_ok() {
+                return Ok(());
+            }
+        }
+        let key = (
+            address_group(self.trusted_proxies.client_ip(headers, peer)),
+            route.to_owned(),
+        );
 
         if self.limiter.check_key(&key).is_err() {
             return Err((
@@ -205,6 +274,32 @@ pub fn trusted_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
     TrustedProxyConfig::from_env()
         .client_ip(headers, peer)
         .to_string()
+}
+
+/// The visitor's address, with the same trust rules as the rate limiter.
+pub(crate) fn trusted_client_address(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    let policy = TrustedProxyConfig::from_env();
+    if policy.is_hidden_proxy(headers, peer) {
+        WARNED.call_once(|| {
+            tracing::warn!(
+                "Sign-ins arrive through a proxy or tunnel at {}, so every visitor has the same address here and one attacker can make others wait. If that proxy is yours, set WABI_TRUSTED_PROXIES to its address (docs/NETWORKING.md) and restart.",
+                peer.ip()
+            )
+        });
+    }
+    policy.client_ip(headers, peer)
+}
+
+/// One IPv6 customer owns at least a whole /64, so that counts as one address.
+pub(crate) fn address_group(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
 }
 
 pub async fn rate_limit_middleware(
@@ -412,6 +507,19 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_nobody_configured_is_noticed() {
+        let mut headers = HeaderMap::new();
+        let near: SocketAddr = "172.18.0.5:1234".parse().unwrap();
+        let none = TrustedProxyConfig::default();
+        assert!(!none.is_hidden_proxy(&headers, near));
+        headers.insert("x-forwarded-for", "198.51.100.20".parse().unwrap());
+        assert!(none.is_hidden_proxy(&headers, near));
+        assert!(!none.is_hidden_proxy(&headers, "198.51.100.1:1234".parse().unwrap()));
+        let set = TrustedProxyConfig::from_trusted_proxies(vec!["172.16.0.0/12".parse().unwrap()]);
+        assert!(!set.is_hidden_proxy(&headers, near));
+    }
+
+    #[test]
     fn direct_or_untrusted_peers_cannot_supply_a_forwarded_identity() {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "198.51.100.20".parse().unwrap());
@@ -422,6 +530,23 @@ mod tests {
         state.trusted_proxies =
             TrustedProxyConfig::from_trusted_proxies(vec!["10.0.0.0/8".parse().unwrap()]);
         assert_eq!(state.trusted_proxies.client_ip(&headers, peer), peer.ip());
+    }
+
+    /// One IPv6 customer owns a whole /64 and could take a new address for
+    /// every request.
+    #[tokio::test]
+    async fn addresses_of_one_ipv6_network_share_one_allowance() {
+        let app = test_router(RateLimitState::new(1, 1));
+        for (peer, expected) in [
+            ("[2001:db8:1:1::1]:1234", StatusCode::OK),
+            ("[2001:db8:1:1:ffff::2]:1234", StatusCode::TOO_MANY_REQUESTS),
+            ("[2001:db8:1:2::1]:1234", StatusCode::OK),
+            ("[::ffff:192.0.2.1]:1234", StatusCode::OK),
+            ("192.0.2.1:1234", StatusCode::TOO_MANY_REQUESTS),
+            ("192.0.2.2:1234", StatusCode::OK),
+        ] {
+            assert_eq!(request(&app, "/api/users/one", peer).await, expected, "{peer}");
+        }
     }
 
     #[test]
