@@ -21,7 +21,9 @@ import json
 import os
 import pathlib
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -152,11 +154,19 @@ Write-Output ("WABI-SYNTAX-JSON:" + ($out | ConvertTo-Json -Depth 3 -Compress))
 '''
 
 
-def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None,
+def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None, file_limit: int = 0,
              **more_env: str) -> subprocess.CompletedProcess:
+    """file_limit: no file may grow past this many bytes, as on a disk that fills up."""
     env = dict(os.environ, POWERSHELL_TELEMETRY_OPTOUT='1', POWERSHELL_UPDATECHECK='Off', **more_env)
+    before = None
+    if file_limit:
+        env['DOTNET_EnableWriteXorExecute'] = '0'   # .NET itself needs a large memory file otherwise.
+
+        def before():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
     return subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(script), *args],
-                          capture_output=True, text=True, timeout=120, env=env, cwd=cwd)
+                          capture_output=True, text=True, timeout=120, env=env, cwd=cwd, preexec_fn=before)
 
 
 def marked_json(stdout: str, mark: str):
@@ -167,7 +177,8 @@ def marked_json(stdout: str, mark: str):
 
 
 def run_in_root(tmp_path: pathlib.Path, root: pathlib.Path, public_ip: str, enable_turn: bool,
-                giphy: str = '', script: pathlib.Path | None = None, relative_root: bool = False) -> dict:
+                giphy: str = '', script: pathlib.Path | None = None, relative_root: bool = False,
+                file_limit: int = 0) -> dict:
     """Run Write-WabiEnvFiles once against root, which may already hold files.
 
     relative_root passes Root as the path of root relative to tmp_path, set as
@@ -187,7 +198,7 @@ def run_in_root(tmp_path: pathlib.Path, root: pathlib.Path, public_ip: str, enab
         cwd = tmp_path / 'elsewhere'
         cwd.mkdir(exist_ok=True)
         args += ['-Location', str(tmp_path)]
-    done = run_pwsh(runner, *args, cwd=cwd)
+    done = run_pwsh(runner, *args, cwd=cwd, file_limit=file_limit)
 
     def read(name: str) -> bytes | None:
         path = root / name
@@ -1797,6 +1808,101 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertEqual(named in out['text'], name not in ('a good key', 'own relay'))
                 self.assertEqual('this script left the relay lines as they were.' in out['text'], name == 'a good key')
                 self.assertNotIn('this script changed no relay line in .env.', out['text'])
+
+
+@unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
+class WindowsFailedWriteTest(unittest.TestCase):
+    """A run that cannot write one of its files leaves all of them as they were.
+
+    The failures are real: a folder where a file belongs, and a limit on the
+    size of a file, which stops a write halfway as a full disk does. What these
+    cannot prove: how Windows reports a file another program has open.
+    """
+    PUBLIC = '203.0.113.5'
+    # The server accepts this public example, so replacing it signs everyone out.
+    ENV = (f'JWT_SECRET=replace_with_a_long_random_value_of_32_or_more\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'
+           f'WABIDB_ROOT_KEY={FAKE_ROOT_KEY}\n')
+    FRONTEND = 'VITE_TURN_SERVER=192.0.2.1\n'
+    CADDYFILE = 'old.example {\n    reverse_proxy localhost:1\n}\n'
+    ALL_SIGN_IN = 'JWT_SECRET in .env was a public example value. Made a new one; everyone signs in again.'
+
+    def setUp(self):
+        if PWSH_ERROR:
+            self.fail(PWSH_ERROR)
+
+    def run_failing(self, folder: str = '', file_limit: int = 0, env: str = ENV) -> dict:
+        """One run on a server with data. folder: this file's place is taken by a folder."""
+        old = {'.env': env, 'frontend/.env': self.FRONTEND, 'Caddyfile': self.CADDYFILE}
+        old.pop(folder, None)
+        with tempfile.TemporaryDirectory(prefix='wabi-win-failed-') as tmp:
+            root = make_root(pathlib.Path(tmp), None, {**SEGMENT, **old})
+            if folder:
+                (root / folder).mkdir()
+            out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, file_limit=file_limit)
+            self.assertNotEqual(out['code'], 0, 'the script did not stop')
+            self.assertIsNone(out['json'], 'the script returned a result')
+            for name, text in old.items():
+                self.assertTrue((root / name).read_bytes() == text.encode(), f'{name} is not as it was')
+            self.assertEqual([name for name in out['files'] if '.bak-' in name], [])
+        # PowerShell breaks long error lines, so compare the words only.
+        out['error'] = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        self.assertIn('No file was changed', out['error'])
+        for text in (out['stdout'], out['error']):
+            self.assertFalse(FAKE_ROOT_KEY in text or FAKE_RELAY_KEY in text, 'the output holds a secret value')
+        return out
+
+    def test_a_file_that_cannot_be_opened_stops_the_run_with_nothing_changed(self):
+        for name in ('Caddyfile', 'frontend/.env'):
+            with self.subTest(name=name):
+                out = self.run_failing(folder=name)
+                self.assertIn(f'Could not write {name}', out['error'])
+                self.assertNotIn('signs in again', out['stdout'])
+
+    def test_a_disk_that_fills_up_leaves_the_old_files(self):
+        # The copies and the two small files fit; the new .env does not.
+        out = self.run_failing(file_limit=1500)
+        self.assertIn('Could not write .env', out['error'])
+        # Said before the first write, so also when the write then fails.
+        self.assertIn(self.ALL_SIGN_IN, out['stdout'])
+
+    def test_a_copy_that_does_not_fit_is_not_left_half_written(self):
+        out = self.run_failing(file_limit=1500, env=self.ENV + f'# {"x" * 2000}\n')
+        self.assertIn('Could not save a copy of .env', out['error'])
+        self.assertNotIn('signs in again', out['stdout'])
+
+    def test_an_old_text_that_cannot_be_put_back_is_named_and_its_copy_stays(self):
+        # A stand-in for a disk that also refuses the old text.
+        put_back = 'Write-WabiOpenFile $file.Stream $file.Old'
+        script = WINDOWS.read_text()
+        self.assertEqual(script.count(put_back), 1)
+        with tempfile.TemporaryDirectory(prefix='wabi-win-failed-') as tmp:
+            broken = pathlib.Path(tmp) / 'setup-forWindows.ps1'
+            broken.write_text(script.replace(put_back, "throw 'no room'"))
+            root = make_root(pathlib.Path(tmp), self.ENV, SEGMENT)
+            out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, script=broken, file_limit=1500)
+            self.assertNotEqual(out['code'], 0, 'the script did not stop')
+            copies = list(root.glob('.env.bak-*'))
+            self.assertEqual(len(copies), 1)
+            self.assertTrue(copies[0].read_bytes() == self.ENV.encode(), 'the copy is not the old .env')
+            error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+            self.assertIn(f'The old text of .env is in {copies[0].name}: put it back from there before you start', error)
+            self.assertNotIn('No file was changed', error)
+
+    def test_a_linked_env_stays_a_link_and_keeps_its_permissions(self):
+        with tempfile.TemporaryDirectory(prefix='wabi-win-link-') as tmp:
+            root = make_root(pathlib.Path(tmp), None)
+            real = pathlib.Path(tmp) / 'kept-elsewhere.env'
+            real.write_text('FOO=bar\n')
+            real.chmod(0o600)
+            (root / '.env').symlink_to(real)
+            out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True)
+            self.assertEqual(out['code'], 0, out['stderr'][-2000:])
+            self.assertTrue((root / '.env').is_symlink(), '.env is no longer a link')
+            self.assertEqual(real.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(env_lines(real.read_bytes())['TURN_EXTERNAL_IP'], [self.PUBLIC])
+            copies = list(root.glob('.env.bak-*'))
+            self.assertEqual([copy.read_text() for copy in copies], ['FOO=bar\n'])
+            self.assertEqual([copy.stat().st_mode & 0o777 for copy in copies], [0o600])
 
 
 if __name__ == '__main__':

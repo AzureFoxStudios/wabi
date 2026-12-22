@@ -460,34 +460,102 @@ function Test-WabiSameLines {
   return $true
 }
 
-# Saves a copy of every file that will change, then writes every changed file.
-# Nothing is written unless every copy was saved. A copy is never overwritten.
+# Puts these bytes in an open file in place of what it holds, and waits until
+# the disk has them.
+function Write-WabiOpenFile {
+  param([System.IO.FileStream]$Stream, [byte[]]$Bytes)
+  $Stream.Position = 0
+  $Stream.Write($Bytes, 0, $Bytes.Length)
+  $Stream.SetLength($Bytes.Length)
+  $Stream.Flush($true)
+}
+
+# Writes every changed file, or leaves all of them as they were.
+#  1. A copy of each file that will change is saved. A copy is never overwritten.
+#  2. Every file is opened for writing before the first one is changed, so a file
+#     that is read-only, or that another program has open, stops the run early.
+#  3. $BeforeWrite runs: what the operator must know before anything changes.
+#  4. The files are written, in the order given. When that fails (a full disk),
+#     the old text goes back into each file.
+# When nothing changed after all, this run's copies are deleted again. The files
+# are written in place, not swapped for new ones: a link stays a link, and the
+# owner and the permissions stay.
 function Save-WabiPlannedFiles {
   param([object[]]$Plans, [scriptblock]$BeforeWrite)
   $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
-  foreach ($plan in @($Plans)) {
-    if (-not ($plan.Exists -and $plan.Differs)) { continue }
-    $copy = "$($plan.Path).bak-$stamp"
-    $next = 2
-    while (Test-Path -LiteralPath $copy) {
-      $copy = "$($plan.Path).bak-$stamp-$next"
-      $next += 1
-    }
-    try {
-      [System.IO.File]::Copy($plan.Path, $copy, $false)
-    } catch {
-      throw "Could not save a copy of $($plan.Label) as $($plan.Label)$($copy.Substring($plan.Path.Length)): $($_.Exception.Message) No file was changed."
-    }
-    $plan.Copy = $copy
-  }
-  if ($null -ne $BeforeWrite) { & $BeforeWrite }
   $utf8 = New-Object System.Text.UTF8Encoding $false
-  foreach ($plan in @($Plans)) {
-    if (-not $plan.Differs) { continue }
-    $text = (@($plan.Lines) -join $plan.NewLine)
-    if ($plan.EndsWithNewLine -and @($plan.Lines).Count -gt 0) { $text += $plan.NewLine }
-    [System.IO.File]::WriteAllText($plan.Path, $text, $utf8)
+  $changing = @(@($Plans) | Where-Object { $_.Differs })
+  $openFiles = [System.Collections.Generic.List[object]]::new()
+  $notRestored = [System.Collections.Generic.List[object]]::new()
+  $doing = ""
+  $failure = $null
+  $finished = $false
+  try {
+    foreach ($plan in $changing) {
+      if (-not $plan.Exists) { continue }
+      $copy = "$($plan.Path).bak-$stamp"
+      $next = 2
+      while (Test-Path -LiteralPath $copy) {
+        $copy = "$($plan.Path).bak-$stamp-$next"
+        $next += 1
+      }
+      $doing = "save a copy of $($plan.Label) as $($plan.Label)$($copy.Substring($plan.Path.Length))"
+      $plan.Copy = $copy
+      [System.IO.File]::Copy($plan.Path, $copy, $false)
+    }
+    foreach ($plan in $changing) {
+      $doing = "write $($plan.Label)"
+      $file = [pscustomobject]@{
+        Plan = $plan; Stream = $null; Old = [byte[]]@(); Touched = $false
+        Fresh = (Get-WabiPathPresence $plan.Path) -eq 'no'
+      }
+      if ($plan.Exists) { $file.Old = [System.IO.File]::ReadAllBytes($plan.Copy) }
+      # The 1 turns the stream's own buffer off, so a failed write is not tried again later.
+      $file.Stream = [System.IO.FileStream]::new($plan.Path, [System.IO.FileMode]::OpenOrCreate,
+        [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read, 1)
+      $openFiles.Add($file)
+    }
+    if ($null -ne $BeforeWrite) {
+      $doing = "prepare the folders the server uses"
+      & $BeforeWrite
+    }
+    foreach ($file in $openFiles) {
+      $doing = "write $($file.Plan.Label)"
+      $text = (@($file.Plan.Lines) -join $file.Plan.NewLine)
+      if ($file.Plan.EndsWithNewLine -and @($file.Plan.Lines).Count -gt 0) { $text += $file.Plan.NewLine }
+      $file.Touched = $true
+      Write-WabiOpenFile $file.Stream $utf8.GetBytes($text)
+    }
+    $finished = $true
+  } catch {
+    $failure = $_.Exception.GetBaseException().Message
+  } finally {
+    # Also when the operator stops the script with Ctrl+C.
+    foreach ($file in $openFiles) {
+      if ($file.Touched -and -not $finished) {
+        try { Write-WabiOpenFile $file.Stream $file.Old } catch { $notRestored.Add($file.Plan) }
+      }
+      try { $file.Stream.Dispose() } catch { }
+      if ($file.Fresh -and -not $finished) {
+        try { [System.IO.File]::Delete($file.Plan.Path) } catch { }
+      }
+    }
+    if (-not $finished) {
+      foreach ($plan in $changing) {
+        if ($null -eq $plan.Copy -or $notRestored.Contains($plan)) { continue }
+        try { [System.IO.File]::Delete($plan.Copy) } catch { }
+      }
+    }
   }
+  if ($finished) { return }
+  $after = "No file was changed. Check that the file is not read-only or open in another program and that the disk has room, and run this script again."
+  if ($notRestored.Count -gt 0) {
+    $after = "This script could not put every file back as it was. " + (@($notRestored | ForEach-Object {
+      if ($null -eq $_.Copy) { "Delete $($_.Label)." }
+      else { "The old text of $($_.Label) is in $($_.Label)$($_.Copy.Substring($_.Path.Length)): put it back from there before you start the server." }
+    }) -join ' ')
+  }
+  throw "Could not ${doing}: $failure $after"
 }
 
 # What a run did to one file, for the operator. Never prints a secret: values
@@ -711,7 +779,8 @@ function Get-WabiServerDataState {
 #   TurnSecret  the TURN_HMAC_KEY in force after this run (kept or new)
 #   JwtSecret   a new JWT_SECRET, or "" when this run writes none
 #   Answers     the keys this run writes: replaced in place, or added
-#   Notes       what to tell the operator once the files are written
+#   Notes       what to tell the operator once the files are written; Kind
+#               'first' is a warning that must come before: everyone signs in again
 #   TurnKeyLines  what Get-WabiEnvKeyLines says of the TURN_HMAC_KEY lines
 #   TurnKeyFault  why the key that stays in force is not one for the relay, as
 #                 words that follow "the last one is"; '' when nothing is wrong
@@ -761,10 +830,10 @@ function Get-WabiKeyPlan {
       }
     } elseif ($jwtCheck.Example) {
       $jwtNew = New-SecretBase64
-      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "JWT_SECRET in .env was a public example value. Made a new one; everyone signs in again." })
+      $notes.Add([pscustomobject]@{ Kind = 'first'; Text = "JWT_SECRET in .env was a public example value. Made a new one; everyone signs in again." })
     } elseif (-not $jwtCheck.Accepted) {
       $jwtNew = New-SecretBase64
-      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "JWT_SECRET in .env was not one the server accepts ($($jwtCheck.Reason)), so the server could not start with it. Made a new one; everyone signs in again." })
+      $notes.Add([pscustomobject]@{ Kind = 'first'; Text = "JWT_SECRET in .env was not one the server accepts ($($jwtCheck.Reason)), so the server could not start with it. Made a new one; everyone signs in again." })
     }
   } else {
     $state = Get-WabiServerDataState $Root
@@ -784,7 +853,7 @@ function Get-WabiKeyPlan {
       $notes.Add([pscustomobject]@{ Kind = 'ok'; Text = "Made a new sign-in key (JWT_SECRET)." })
     } else {
       $jwtNew = New-SecretBase64
-      $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "Made a new sign-in key (JWT_SECRET). This script could not look inside data/wabi-server/wabidb: if the server already has accounts, everyone signs in again." })
+      $notes.Add([pscustomobject]@{ Kind = 'first'; Text = "Made a new sign-in key (JWT_SECRET). This script could not look inside data/wabi-server/wabidb: if the server already has accounts, everyone signs in again." })
     }
   }
   if ($jwtNew.Length -gt 0) { $answers['JWT_SECRET'] = $jwtNew }
@@ -1249,17 +1318,19 @@ gateway.$ResolvedDomain {
     else { $frontendDefaults[$entry.Name] = $entry.Value }
   }
 
-  # Every new text first, then every copy, then the writes.
+  # Every new text first, then every copy, then the writes: .env last, because it
+  # holds the keys.
   $envPlan = Get-WabiEnvKeysPlan -Path $envPath -Label ".env" -Layout $envLayout.ToArray() `
     -Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop -Retired $envRetired
   $frontendPlan = Get-WabiEnvKeysPlan -Path $frontendEnvPath -Label "frontend/.env" -Layout $frontendLayout `
     -Answers $frontendAnswers -Defaults $frontendDefaults
   $caddyPlan = Get-WabiWholeFilePlan -Path $caddyPath -Label "Caddyfile" -Text $caddyContent
 
-  Save-WabiPlannedFiles -Plans @($envPlan, $frontendPlan, $caddyPlan) -BeforeWrite {
+  Save-WabiPlannedFiles -Plans @($frontendPlan, $caddyPlan, $envPlan) -BeforeWrite {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root "data") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $Root "uploads") | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $Root "plugins") | Out-Null
+    foreach ($note in @($keyPlan.Notes)) { if ($note.Kind -eq 'first') { Write-Warn $note.Text } }
   }
 
   $shownValues = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM', 'ENABLE_TURN_PROFILE')
@@ -1270,7 +1341,7 @@ gateway.$ResolvedDomain {
   foreach ($note in @($keyPlan.Notes)) {
     if ($note.Kind -eq 'warn') { Write-Warn $note.Text }
     elseif ($note.Kind -eq 'ok') { Write-Ok $note.Text }
-    else { Write-Host "  $($note.Text)" }
+    elseif ($note.Kind -ne 'first') { Write-Host "  $($note.Text)" }
   }
 
   return @{
