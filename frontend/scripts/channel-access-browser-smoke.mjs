@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -45,7 +45,7 @@ const server = await createServer({
 let browser;
 try {
 	await server.listen();
-	browser = await chromium.launch({ headless: false });
+	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	const page = await browser.newPage();
 	const errors = [], requests = [];
 	page.on('pageerror', error => errors.push(error.message));
