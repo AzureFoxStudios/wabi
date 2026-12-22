@@ -939,6 +939,162 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
             self.assertNotIn(secret, error)
         self.assertLess(len(error), 500, "handle_job cuts the text at 500 characters")
 
+    def test_a_community_another_pairing_holds_is_refused(self):
+        for namespace in (A_NS, A_NS.upper(), f"  {A_NS}  "):
+            with self.subTest(namespace=namespace):
+                store = self.store()
+                self.paired(store, A_URL, "node-a").mint_token(
+                    self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+                other = self.paired(store, B_URL, "node-b", name="B" * 40)
+                self.lines.clear()
+                success, _result, error = self.report_of(
+                    other, self.server_mint(namespace, A_ROOM_ID, A_ROOM, "node-b"))
+                self.assertFalse(success, "a second pairing took a community that is held")
+                for secret in (A_URL, A_HEX, A_ROOM_ID):
+                    self.assertNotIn(secret, error.lower())
+                self.assertLess(len(error), 500, "handle_job cuts the text at 500 characters")
+                self.assertEqual(len([line for line in self.lines if A_URL in line]), 1,
+                                 "the node log does not say who holds the community")
+                self.assertFalse([line for line in self.lines if A_HEX in line.lower()])
+                self.assertNotIn("tenantNamespace", store.get(B_URL))
+                # The refused pairing stays free for its own community.
+                other.mint_token(self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-b"))
+                saved = media_node.PairingStore(store.path)
+                self.assertEqual(saved.get(A_URL)["tenantNamespace"], A_NS)
+                self.assertEqual(saved.get(B_URL)["tenantNamespace"], B_NS)
+
+    def test_a_community_held_in_memory_only_is_held_too(self):
+        store = self.store()
+        first = self.paired(store, A_URL, "node-a")
+        second = self.paired(store, B_URL, "node-b", name="Beta")
+        with mock.patch.object(media_node, "atomic_write_private_json",
+                               side_effect=OSError(28, "No space left on device")):
+            first.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+            with self.assertRaises(media_node.ControllerError):
+                second.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-b"))
+        first.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.assertEqual(
+            media_node.PairingStore(store.path).get(A_URL)["tenantNamespace"], A_NS)
+
+    def test_two_pairings_binding_at_once_cannot_both_hold_one_community(self):
+        store = self.store()
+        sessions = [self.paired(store, f"https://s{number}.example.test", f"node-{number}")
+                    for number in range(8)]
+
+        class SlowToWrite(dict):
+            """Holds the gap between the check and the write open for everyone."""
+
+            def __setitem__(self, url, entry):
+                time.sleep(0.05)
+                super().__setitem__(url, entry)
+
+        store.data["pairings"] = SlowToWrite(store.data["pairings"])
+        together, accepted = threading.Barrier(len(sessions)), []
+
+        def first_job(session):
+            together.wait(timeout=10)
+            with suppress(media_node.ControllerError):
+                session.mint_token(
+                    self.server_mint(A_NS, A_ROOM_ID, A_ROOM, session.node_id))
+                accepted.append(session.node_id)
+
+        threads = [threading.Thread(target=first_job, args=(session,)) for session in sessions]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        self.assertEqual(len(accepted), 1, accepted)
+        self.assertEqual(store.path.read_text(encoding="utf-8").count(A_NS), 1)
+
+    def test_a_cleared_entry_no_longer_holds_its_community(self):
+        """One honest server whose address changed: the old entry is cleared."""
+        store = self.store()
+        self.paired(store, "https://old.example.test", "node-old").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-old"))
+        job = self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-new")
+        with self.assertRaises(media_node.ControllerError):
+            self.paired(store, "https://new.example.test", "node-new").mint_token(job)
+
+        self.assertEqual(
+            media_node.clear_community(store.path, "https://old.example.test"), 0)
+        restarted = media_node.PairingStore(store.path)
+        self.session(restarted, "https://new.example.test").mint_token(job)
+        self.assertEqual(media_node.PairingStore(store.path).get(
+            "https://new.example.test")["tenantNamespace"], A_NS)
+
+    def test_the_rightful_server_recovers_when_the_wrong_one_spoke_first(self):
+        """The refused server can be the rightful one. The guide's way out works."""
+        store = self.store()
+        rightful = self.paired(store, A_URL, "node-a")
+        self.paired(store, B_URL, "node-b", name="Beta").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-b"))
+        with self.assertRaises(media_node.ControllerError):
+            rightful.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.assertTrue([line for line in self.lines if B_URL in line])
+
+        # Stop, take the wrong server out of the config, clear it, start.
+        self.assertEqual(media_node.clear_community(store.path, B_URL), 0)
+        restarted = media_node.PairingStore(store.path)
+        self.lines.clear()
+        self.session(restarted, A_URL).mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.assertTrue([line for line in self.lines if "is saved in pairings.json" in line])
+
+        # Only then may the other one come back, and it cannot take it again.
+        returned = self.session(restarted, B_URL, name="Beta")
+        with self.assertRaises(media_node.ControllerError):
+            returned.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-b"))
+        returned.mint_token(self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-b"))
+
+    def test_a_file_that_already_holds_two_pairings_of_one_community_loads_and_warns(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a")
+        self.paired(store, B_URL, "node-b", name="Beta")
+        self.paired(store, "https://c.example.test", "node-c", name="Gamma")
+        content = json.loads(store.path.read_text(encoding="utf-8"))
+        content["pairings"][A_URL]["tenantNamespace"] = A_NS
+        content["pairings"][B_URL]["tenantNamespace"] = A_NS.upper()
+        content["pairings"]["https://odd.example.test"] = 5
+        # An emptied value is no community, also not the fallback name "tenant".
+        for number in (1, 2):
+            content["pairings"][f"https://empty{number}.example.test"] = {"tenantNamespace": ""}
+        store.path.write_text(json.dumps(content), encoding="utf-8")
+
+        restarted = media_node.PairingStore(store.path)
+        media_node.warn_shared_communities(restarted)
+        self.assertEqual(len(self.lines), 1, self.lines)
+        self.assertIn(A_URL, self.lines[0])
+        self.assertIn(B_URL, self.lines[0])
+        self.assertNotIn(A_HEX, self.lines[0].lower())
+
+        self.session(restarted, A_URL).mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.session(restarted, B_URL).mint_token(
+            self.server_mint(A_NS.upper(), A_ROOM_ID, A_ROOM, "node-b"))
+        self.session(restarted, "https://c.example.test").mint_token(
+            self.server_mint("tenant", B_ROOM_ID, f"wabi-tenant-{B_ROOM_ID}", "node-c"))
+
+    def test_main_warns_about_two_pairings_of_one_community(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a")
+        self.paired(store, B_URL, "node-b", name="Beta")
+        self.write_saved_community(store.path, A_URL, A_NS)
+        self.write_saved_community(store.path, B_URL, A_NS)
+        folder = store.path.parent
+        config = folder / "wabi.media-node.json"
+        config.write_text(json.dumps({
+            "provider": "livekit", "sfuEndpoint": "wss://calls.example.test",
+            "authorities": [{"url": A_URL}, {"url": B_URL}]}), encoding="utf-8")
+        served = []
+        with mock.patch.dict(os.environ, {
+            "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
+        }), mock.patch.object(media_node.signal, "signal"), mock.patch.object(
+                media_node.AuthoritySession, "run", lambda session: served.append(session.url)):
+            self.run_main("--config", config, "--state-dir", folder)
+        self.assertEqual(
+            len([line for line in self.lines if "are saved with the same community" in line]), 1)
+        self.assertEqual(sorted(served), [A_URL, B_URL], "the warning must stop nobody")
+
 
 class MediaNodeRemovalTests(unittest.TestCase):
     """s1-node-removes-livekit-participants.

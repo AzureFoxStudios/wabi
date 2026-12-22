@@ -622,6 +622,13 @@ OTHER_COMMUNITY_REFUSAL = (
     "--clear-community and this Authority's address, and starts it again "
     "(docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a)"
 )
+# Does not say which server is the wrong one: the node cannot know. The holder's
+# address goes to the node's own log only.
+SHARED_COMMUNITY_REFUSAL = (
+    "another pairing on this Media Node already holds the community this job names, so the job "
+    "is refused. The node operator can see which pairing in the node log "
+    "(docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a)"
+)
 
 
 def saved_tenant(pairing: Any) -> str | None:
@@ -671,19 +678,43 @@ class PairingStore:
             self.data["pairings"][authority_url] = pairing
             atomic_write_private_json(self.path, self.data)
 
-    def bind_tenant(self, authority_url: str, pairing: dict[str, Any], tenant: str) -> str | None:
-        """Save the community one pairing serves; None means it is on disk.
+    def bind_tenant(self, authority_url: str, pairing: dict[str, Any],
+                    tenant: str) -> tuple[str | None, str | None]:
+        """Save the community one pairing serves, as (holder, failure).
 
-        A failed write returns the error's class name, never its text, which
-        holds the path. The entry stays in memory, so a later write saves it.
+        holder is the Authority URL of another pairing that already has this
+        community; nothing changes then. The check and the write share one lock,
+        so two pairings binding at once cannot both win. failure is the class
+        name of a failed write, never its text, which holds the path. The entry
+        then stays in memory, so a later write saves it.
         """
+        wanted = normalize_tenant_namespace(tenant)
         with self._lock:
+            for other_url, other in self.data["pairings"].items():
+                held = saved_tenant(other)
+                if other_url != authority_url and held is not None \
+                        and normalize_tenant_namespace(held) == wanted:
+                    return other_url, None
             self.data["pairings"][authority_url] = dict(pairing, tenantNamespace=tenant)
             try:
                 atomic_write_private_json(self.path, self.data)
             except OSError as exc:
-                return type(exc).__name__
-            return None
+                return None, type(exc).__name__
+            return None, None
+
+    def shared_tenants(self) -> list[tuple[str, str]]:
+        """Pairs of Authority URLs that are saved with the same community."""
+        first_with: dict[str, str] = {}
+        pairs: list[tuple[str, str]] = []
+        with self._lock:
+            for url in sorted(self.data["pairings"]):
+                held = saved_tenant(self.data["pairings"][url])
+                if held is None:
+                    continue
+                first = first_with.setdefault(normalize_tenant_namespace(held), url)
+                if first != url:
+                    pairs.append((first, url))
+        return pairs
 
     def clear_tenant(self, authority_url: str) -> bool:
         """Forget one pairing's community and nothing else; False if none was saved."""
@@ -835,6 +866,8 @@ class AuthoritySession:
     def _bind_tenant(self, tenant: str) -> None:
         """Save the community on first use; refuse a different one afterwards.
 
+        A community that another pairing on this node holds is refused too, and
+        this pairing then stays unbound, so its own community can still bind.
         A save that fails does not fail the job, or a full disk would refuse
         every call. The community is held in memory and the next job saves again.
         """
@@ -845,7 +878,11 @@ class AuthoritySession:
             if saved is not None and not self._binding_unsaved:
                 return
             if self.store is not None:
-                failure = self.store.bind_tenant(self.url, self.pairing, tenant)
+                holder, failure = self.store.bind_tenant(self.url, self.pairing, tenant)
+                if holder is not None:
+                    log(f"{self.label}: refused: the pairing for {holder} already holds the community "
+                        "this job names; see docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a")
+                    raise RoomOwnershipError(f"{self.label}: {SHARED_COMMUNITY_REFUSAL}")
                 if failure is None:
                     log(f"{self.label}: this pairing's community is saved in pairings.json")
                 elif not self._binding_unsaved:
@@ -1411,6 +1448,13 @@ def validate_config(config: dict[str, Any]) -> tuple[MediaProfile, list[dict[str
     return profile, normalized
 
 
+def warn_shared_communities(store: PairingStore) -> None:
+    """Name pairings already saved with one community. Both keep being served."""
+    for first, second in store.shared_tenants():
+        log(f"pairings.json: {first} and {second} are saved with the same community, so each can "
+            "act in the other's rooms. See docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a")
+
+
 def keep_owner(path: Path, before: os.stat_result) -> None:
     """Give a rewritten file back to the user and group that owned it.
 
@@ -1498,6 +1542,7 @@ def main() -> int:
         return 2
     if not store.path.exists():
         atomic_write_private_json(store.path, store.data)
+    warn_shared_communities(store)
 
     pairings: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for authority in authorities:
