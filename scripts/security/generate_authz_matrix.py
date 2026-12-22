@@ -50,7 +50,9 @@ UNREACHED_API_FILES = {
 # Routes outside `src/api/` are not under create_api_router and are therefore
 # not in the table: `app_router.rs` (/health, /livez, /readyz, /metrics,
 # /uploads, /ws; covered by tests/metrics_access_contract.rs and
-# tests/upload_range_contract.rs), `checkpoint_jobs.rs` (operator checkpoint
+# tests/upload_range_contract.rs; the AI app routes /mcp/{id}* and their
+# /.well-known discovery, covered by tests/ai_connections_contract.rs),
+# `checkpoint_jobs.rs` (operator checkpoint
 # routes merged in app_router after the /api nest; covered by
 # tests/checkpoint_operator_contract.rs), `websocket.rs` (/ws), the helper,
 # inbox and replica binaries (their own listeners), `socket.rs` (not compiled:

@@ -508,6 +508,24 @@ mod cors_tests {
     }
 }
 
+/// What an AI app calls: OAuth discovery, registration, tokens, and MCP itself.
+/// Not under `/api`, so not in `docs/audits/authz-routes.json`; the refusals are
+/// covered by `tests/ai_connections_contract.rs`.
+fn ai_app_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    use crate::api::ai_connect as ai;
+    use axum::routing::post;
+    Router::new()
+        .route("/.well-known/oauth-protected-resource/mcp/{id}", get(ai::resource_metadata))
+        .route("/.well-known/oauth-authorization-server/mcp/{id}", get(ai::server_metadata))
+        .route("/mcp/{id}", post(ai::mcp))
+        .route("/mcp/{id}/register", post(ai::register))
+        .route("/mcp/{id}/token", post(ai::token))
+        .route("/mcp/{id}/revoke", post(ai::revoke))
+        .layer(axum::middleware::map_response(ai::no_store))
+        .layer(axum::extract::DefaultBodyLimit::max(ai::MAX_BODY))
+        .with_state(state)
+}
+
 /// Health check endpoint
 async fn health_check(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
@@ -1094,7 +1112,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
                 .layer(api_timeout_layer()),
         )
         // AI connections: 404 until the owner makes one.
-        .merge(crate::api::ai_connect::public_routes(state.clone()).layer(api_timeout_layer()))
+        .merge(ai_app_routes(state.clone()).layer(api_timeout_layer()))
         // WebSocket endpoint (plain WS, kept for future use)
         .nest("/ws", crate::websocket::ws_router(state.clone()))
         // Uploaded media files

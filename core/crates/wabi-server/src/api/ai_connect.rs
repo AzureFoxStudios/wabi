@@ -3,7 +3,7 @@
 //!
 //! Two routers:
 //! - `routes()` under `/api/ai-connections`, for people signed in to Wabi;
-//! - `public_routes()` at the root, for the AI app: OAuth discovery,
+//! - `ai_app_routes` in `app_router.rs`, at the root, for the AI app: OAuth discovery,
 //!   registration, tokens, and MCP itself at `/mcp/<connection>`.
 //!
 //! Allow gives access to the program that started the sign-in, not to the
@@ -40,7 +40,7 @@ const WEB_RETURNS: [(&str, &str); 2] = [
     ("https://claude.ai/api/mcp/auth_callback", "claude.ai"),
     ("https://chatgpt.com/connector_platform_oauth_redirect", "chatgpt.com"),
 ];
-const MAX_BODY: usize = 256 * 1024;
+pub(crate) const MAX_BODY: usize = 256 * 1024;
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -53,20 +53,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .with_state(state)
 }
 
-pub fn public_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/.well-known/oauth-protected-resource/mcp/{id}", get(resource_metadata))
-        .route("/.well-known/oauth-authorization-server/mcp/{id}", get(server_metadata))
-        .route("/mcp/{id}", post(mcp))
-        .route("/mcp/{id}/register", post(register))
-        .route("/mcp/{id}/token", post(token))
-        .route("/mcp/{id}/revoke", post(revoke))
-        .layer(axum::middleware::map_response(no_store))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
-        .with_state(state)
-}
-
-async fn no_store(mut response: Response) -> Response {
+pub(crate) async fn no_store(mut response: Response) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -426,7 +413,7 @@ fn gone() -> Response {
     oauth_error(StatusCode::NOT_FOUND, "not_found", "This AI connection does not exist")
 }
 
-async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
+pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
     let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
@@ -438,7 +425,7 @@ async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<St
     })).into_response())
 }
 
-async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
+pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
     let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
@@ -457,7 +444,7 @@ async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<Stri
     })).into_response())
 }
 
-async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
+pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
     if live_connection(&state, &id).await?.is_none() {
         return Ok(gone());
     }
@@ -496,7 +483,7 @@ fn token_reply(tokens: Tokens) -> Response {
     })).into_response()
 }
 
-async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
     let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or("");
     let refused = || oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "Sign in again");
@@ -541,14 +528,14 @@ async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(
     }
 }
 
-async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+pub(crate) async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
     if let Some(token) = form.get("token") {
         state.ai_connections.close(&id, token).await.map_err(internal)?;
     }
     Ok(Json(json!({})).into_response())
 }
 
-async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
+pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
     let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
     let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
     let session = match token {
