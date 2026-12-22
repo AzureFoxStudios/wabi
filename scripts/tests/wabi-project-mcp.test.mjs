@@ -273,7 +273,7 @@ test('a write that may be stored is reported as uncertain, with and without the 
  // A proxy can pass a write on and answer 504 itself, and an answer can be cut off half-way: the write may be there.
  const failing = error => new Response(new ReadableStream({ start: body => body.enqueue(Buffer.from('{"taskId":')), pull: body => body.error(error) }));
  const cut = () => failing(new TypeError('terminated')), stalled = () => failing(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
- const answers = [() => response({ error: config.botToken }, 500), () => new Response('<html>', { status: 502 }), () => response({}, 503), () => response({}, 504), () => response({}, 408), cut, stalled,
+ const answers = [() => response({ error: config.botToken }, 500), () => new Response('<html>', { status: 502 }), () => response({}, 503), () => response({}, 504), () => response({}, 408), () => response({}, 302), cut, stalled,
   () => new Response('{"taskId":'), () => new Response(''), () => new Response(`"${'x'.repeat(4 * 1024 * 1024)}"`)];
  for (const [options, offered, words] of [[{}, cardTools, 'card or wiki'], [{ wholeServer: true }, [...cardTools, ...roomTools], 'card, page, thread or chat']]) {
   let answer; const { call, used } = wabi({ options, answer: method => method === 'GET' ? undefined : answer() });
