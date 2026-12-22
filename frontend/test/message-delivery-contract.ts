@@ -35,7 +35,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     const wait = new Promise<void>(resolve => { release = resolve; });
     return { wait, release };
   };
-  const emitCount = (id: string) => controls.socket().sent.filter(([event, payload]: [string, any]) =>
+  const emitCount = (id: string, transport = controls.socket()) => transport.sent.filter(([event, payload]: [string, any]) =>
     event === 'message' && payload?.clientMessageId === id).length;
   try {
     currentUser.set(controls.owner); channelMessages.set({ general: [] });
@@ -191,8 +191,9 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
       }
     }
 
-    // A real atomic claim can finish while logout/re-login restores the same
-    // realm and leaves the same socket alive. Its old epoch must still retire.
+    // A real atomic claim can finish after logout/re-login restored the same realm
+    // with a live connection again. Logout closes the old transport, and the claim
+    // from the old epoch must not go out on the new one either.
     {
       await drainOutboundQueue();
       const clientId = `claim-aba-${crypto.randomUUID()}`;
@@ -209,12 +210,17 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
         pendingDrain = drainOutboundQueue();
         await until(async () => paused);
         assert((await queueRow(storedId)).attemptedAt !== undefined, 'ABA fixture did not perform its actual IndexedDB claim');
-        const sameSocket = controls.socket();
-        clearAuthSession(); setAuthToken(previous.token);
-        assert(controls.socket() === sameSocket && sameSocket.connected, 'ABA fixture accidentally replaced its transport');
+        const oldSocket = controls.socket();
+        clearAuthSession();
+        assert(!oldSocket.connected, 'logout left its transport open');
+        setAuthToken(previous.token); controls.install(); controls.init(); currentUser.set(controls.owner);
+        const newSocket = controls.socket();
+        assert(newSocket !== oldSocket && newSocket.connected && get(connected), 'ABA fixture did not reconnect after re-login');
         claimGate.release(); await pendingDrain;
-        assert(emitCount(clientId) === 0, 'claimed intent crossed explicit logout/re-login epoch');
-        assert(!messageDeliveries.has(sameSocket, { channelId: 'general', clientMessageId: clientId }), 'retired claim registered a new deadline');
+        for (const transport of [oldSocket, newSocket]) {
+          assert(emitCount(clientId, transport) === 0, 'claimed intent crossed explicit logout/re-login epoch');
+          assert(!messageDeliveries.has(transport, { channelId: 'general', clientMessageId: clientId }), 'retired claim registered a new deadline');
+        }
         assert((await queueRow(storedId)).status === 'failed' && (await queueRow(storedId)).retryable === false,
           'retired claimed intent remained eligible for replay');
       } finally {
