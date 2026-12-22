@@ -61,6 +61,14 @@ describe('the Scratchpad out of its tray', () => {
 		expect(floatingPanel(ID)?.rect).toEqual(place);
 	});
 
+	// Regression: from a narrow dock near the edge of the window it hung off the side.
+	test('lifted from the tray it is wholly on the page', () => {
+		pad.floatScratchpad({ x: 1300, y: 860 });
+		const { x, y, width, height } = floatingPanel(ID)!.rect;
+		expect(x + width).toBeLessThanOrEqual(1400);
+		expect(y + height).toBeLessThanOrEqual(900);
+	});
+
 	test('pinned or peeked counts as out, so the tray never opens a second editor of the note', () => {
 		dock.pinPanel(ID);
 		expect(get(pad.scratchpadOut)).toBe(true);

@@ -71,8 +71,8 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 	window.addEventListener('pagehide', () => { if (link) link.send({ type: 'bye', id: link.id }); });
 	// Center stage is in the main window, so what opens there is passed on.
 	window.addEventListener('wabi:navigate', (event) => {
-		const { view, channelId } = (event as CustomEvent<{ view?: string; channelId?: string }>).detail ?? {};
-		if (link && view) link.send({ type: 'navigate', id: link.id, detail: { view, channelId } });
+		const { view, channelId, scopeId, noteId } = (event as CustomEvent<{ view?: string; channelId?: string; scopeId?: string; noteId?: string }>).detail ?? {};
+		if (link && view) link.send({ type: 'navigate', id: link.id, detail: { view, channelId, scopeId, noteId } });
 	});
 	const elsewhere = (): void => { if (normalizeServerUrl(getServerUrl()) !== base) detachedEnded.set('other_server'); };
 	window.addEventListener('storage', elsewhere);

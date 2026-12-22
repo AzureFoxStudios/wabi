@@ -9,8 +9,8 @@ export type ToMain =
 	| { type: 'hello'; id: string; panelId: string; server: string }
 	| { type: 'token'; id: string; request: number; server: string; refused: string }
 	| { type: 'dock'; id: string }
-	/** Something in the window opens in center stage (a conversation, a channel), which is here. */
-	| { type: 'navigate'; id: string; detail: { view: string; channelId?: string } }
+	/** Something in the window opens in center stage (a conversation, a channel, a note), which is here. */
+	| { type: 'navigate'; id: string; detail: { view: string; channelId?: string; scopeId?: string; noteId?: string } }
 	| { type: 'bye'; id: string };
 export type ToWindow =
 	| { type: 'token'; request: number; token: string | null; ended: boolean; guest: boolean }

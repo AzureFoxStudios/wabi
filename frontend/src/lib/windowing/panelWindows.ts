@@ -70,8 +70,11 @@ async function lend(server: string, refused: string): Promise<{ token: string | 
 	return { token: token && tokenMark(token) !== refused ? token : null, ended: !token || (guest && wasCurrent && !renewed), guest };
 }
 
-/** Answer the windows opened from here for as long as the app runs. `dock` puts a panel back beside the page. */
-export function startPanelWindows(dock: (panelId: string) => void): () => void {
+/**
+ * Answer the windows opened from here for as long as the app runs. `dock` puts a panel back beside
+ * the page; `openNotes` shows the notes page, at one note when it is named.
+ */
+export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (note?: { scopeId: string; noteId: string }) => void): () => void {
 	let stop: (() => void) | null = null;
 	let stopped = false;
 	void listenAsMain((message, reply, source) => {
@@ -84,7 +87,12 @@ export function startPanelWindows(dock: (panelId: string) => void): () => void {
 			return;
 		}
 		if (message.type === 'navigate') {
-			const { view, channelId } = message.detail ?? {};
+			const { view, channelId, scopeId, noteId } = message.detail ?? {};
+			if (view === 'notes' && openNotes) {
+				openNotes(typeof scopeId === 'string' && typeof noteId === 'string' ? { scopeId, noteId } : undefined);
+				void showMain();
+				return;
+			}
 			if (view !== 'dm' && view !== 'chat') return;
 			window.dispatchEvent(new CustomEvent('wabi:navigate', { detail: { view, ...(typeof channelId === 'string' ? { channelId } : {}), preserveRightPanel: true } }));
 			void showMain();

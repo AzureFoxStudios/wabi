@@ -180,8 +180,19 @@ try {
 	const lifted = await pad.boundingBox();
 	assert.ok(lifted.y + lifted.height <= 900 - 80, `it lands above the footer band: ${JSON.stringify(lifted)}`);
 	await page.screenshot({ path: `${scratch}/scratchpad.png` });
-	await page.keyboard.press('Control+Shift+N');
-	await pad.waitFor({ state: 'detached' });
+	assert.ok(lifted.x + lifted.width <= 1440, `and inside the window: ${JSON.stringify(lifted)}`);
+
+	// In a window of its own it still opens the whole note, in the main window.
+	const [padWindow] = await Promise.all([
+		page.waitForEvent('popup'),
+		pad.getByRole('button', { name: /own window|window of its own/i }).click()
+	]);
+	padWindow.setDefaultTimeout(20_000);
+	await padWindow.locator('textarea').waitFor();
+	assert.equal(await padWindow.locator('textarea').inputValue(), 'Cone 9 on Thursday');
+	await padWindow.getByRole('button', { name: 'Open full note' }).click();
+	await page.locator('.note-heading').waitFor();
+	await padWindow.close();
 
 	assert.deepEqual(errors, [], 'no uncaught errors');
 	console.log('PASS: floating panels drag, cancel, snap, nudge, persist, dock and open in a window of their own; the Scratchpad floats and goes back with its words');

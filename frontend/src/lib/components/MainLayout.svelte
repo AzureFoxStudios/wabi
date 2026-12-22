@@ -58,7 +58,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
 	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
-	import { NOTES_ADDON_ID } from '$lib/notesWorkspace';
+	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
 	import {
 		getServerScopedUserKey,
@@ -460,7 +460,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let friendPresenceObserverServerUrl = '';
 	let unsubscribeFriendPresence: (() => void) | null = null;
 	
-	const { activeTabId } = mobileTabQueue;
+	const { activeTabId, addonAsked } = mobileTabQueue;
 	const MODEL_VIEWPORT_TAB_TOKEN = mobileTabQueue.toAddonTabId(MODEL_VIEWPORT_ADDON_ID);
 	const READER_TAB_TOKEN = mobileTabQueue.toAddonTabId(READER_ADDON_ID);
 	const MAP_TAB_TOKEN = mobileTabQueue.toAddonTabId(MAP_ADDON_ID);
@@ -619,7 +619,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startChannelDockSync);
 	// Floating panels come back where they were left, each server with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl()));
-	onMount(() => startPanelWindows(dockPanel));
+	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
 	onMount(() => {
 		const target = sessionStorage.getItem('wabi.pendingActivityServer');
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
@@ -939,6 +939,17 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}).then(response => {
 			if (!response.ok) showToast($_('main_layout.welcome_save_failed'), 'error');
 		}).catch(() => showToast($_('main_layout.welcome_save_failed'), 'error'));
+	}
+
+	// Server home covers the stage: asking for Notes, Planner or the Reader from a panel, a window or
+	// the palette puts it away. Otherwise the workspace opens behind it and nothing seems to happen.
+	let addonSeen = $addonAsked;
+	$: if ($addonAsked !== addonSeen) {
+		addonSeen = $addonAsked;
+		if (activeView === 'server') {
+			serverHubWelcome = false;
+			activeView = 'chat';
+		}
 	}
 
 	function returnFromServerHub(): void {

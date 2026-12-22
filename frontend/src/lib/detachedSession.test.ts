@@ -47,6 +47,7 @@ describe('the main window lends', () => {
 	const popup = new FakeWindow();
 	const replies: Array<Record<string, unknown>> = [];
 	const docked: string[] = [];
+	const notes: unknown[] = [];
 	let stop = () => {};
 	const say = async (message: Record<string, unknown>, origin = 'https://app.example') => {
 		win.fire('message', { data: { 'wabi-window': message }, origin, source: popup });
@@ -56,11 +57,12 @@ describe('the main window lends', () => {
 		calls = [];
 		replies.length = 0;
 		docked.length = 0;
+		notes.length = 0;
 		popup.closed = false;
 		popup.postMessage = (data: unknown) => { replies.push((data as Record<string, Record<string, unknown>>)['wabi-window']); };
 		auth.setAuthToken(jwt('first', 900), SERVER);
 		refresh.setRefreshToken('refresh-1', SERVER);
-		stop = startPanelWindows((id) => docked.push(id));
+		stop = startPanelWindows((id) => docked.push(id), (note) => notes.push(note ?? 'all'));
 		await settle();
 	});
 	afterEach(() => stop());
@@ -97,6 +99,14 @@ describe('the main window lends', () => {
 		answer = () => new Response('{}', { status: 401 });
 		await say({ type: 'token', id: 'detached-1', request: 2, server: SERVER, refused });
 		expect(replies[1]).toMatchObject({ token: null, ended: true });
+	});
+
+	// Regression: "Open full note" in the Scratchpad's own window did nothing, there is no notes page there.
+	test('a note asked for in a window opens here, and nothing it did not name', async () => {
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'notes', scopeId: 'a', noteId: 'n1' } });
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'notes', noteId: 7 } });
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'admin' } });
+		expect(notes).toEqual([{ scopeId: 'a', noteId: 'n1' }, 'all']);
 	});
 
 	test('signing out ends the windows of that server only', async () => {
