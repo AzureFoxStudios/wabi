@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { withTouchPointer } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
@@ -134,11 +135,8 @@ try {
   await page.screenshot({ path: '/tmp/wabi-group-hub-desktop.png', fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  // A phone also has a coarse pointer, which the kit answers with larger targets.
-  await (await page.context().newCDPSession(page)).send('Emulation.setTouchEmulationEnabled', { enabled: true });
-  await page.waitForFunction(() => matchMedia('(pointer: coarse)').matches);
   const more = hub.getByRole('button', { name: 'More ways to start a conversation', exact: true });
-  const box = await more.boundingBox();
+  const box = await withTouchPointer(page, () => more.boundingBox()); // a phone has a coarse pointer, too
   assert.ok(box && box.width >= 40 && box.height >= 40 && box.x >= 0 && box.x + box.width <= 390, `the control that starts a group is a touch target inside the phone: ${JSON.stringify(box)}`);
   await page.screenshot({ path: '/tmp/wabi-group-hub-mobile.png', fullPage: true });
   assert.deepEqual(errors, []);

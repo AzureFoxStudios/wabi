@@ -1,6 +1,7 @@
 // Full application, real isolated WabiDB + HTTP/socket server, headful Chromium.
 // No live account, host service restart, microphone acquisition or Lore binary.
-// Run AFTER checks/builds: node scripts/workspace-browser-smoke.mjs
+// Run AFTER checks/builds: node scripts/workspace-browser-smoke.mjs [part …]
+// Parts: pins, settings, delivery, composer, admin, admin-actions, navigation, panels (default: all).
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
@@ -8,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { probePanelPersistence, runPanelPolishChecks } from './panel-polish-checks.mjs';
 import { runComposerSettingsChecks } from './composer-settings-polish-checks.mjs';
@@ -16,6 +17,7 @@ import { runAdminPolishChecks } from './admin-polish-checks.mjs';
 import { runAdminActionsChecks } from './admin-actions-browser-checks.mjs';
 import { runComposerSendChecks } from './composer-send-polish-checks.mjs';
 import { runMessageDeliveryAppChecks } from './message-delivery-app-checks.mjs';
+import { openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-workspace-smoke-');
@@ -53,173 +55,209 @@ try {
 	assert.equal(memberResponse.status, 200);
 	const member = await memberResponse.json();
 	member.password = 'Local-member-only-9825!';
-	const adminChannels = [];
 	process.env.VITE_SOCKET_URL = backend;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
 	vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
-	browser = await chromium.launch({ headless: false });
+	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
-	await page.addInitScript(({ backend, account }) => {
+	const signIn = ({ backend, account }) => {
 		const scope = encodeURIComponent(backend);
 		sessionStorage.setItem(`wabi_auth_token:${scope}`, account.accessToken);
 		localStorage.setItem(`wabi_username:${scope}`, account.user.username);
 		localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
-	}, { backend, account });
+	};
+	await page.addInitScript(signIn, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
-	const trigger = page.locator('.workspace-trigger');
-	await trigger.waitFor({ state: 'visible', timeout: 60000 });
-	console.log('PIN PERSISTENCE PROBE', await probePanelPersistence(page));
-	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
-	await runComposerSettingsChecks(page);
-	await runMessageDeliveryAppChecks(page);
-	await runComposerSendChecks(page);
-	// Add navigation fixtures only after the initial text-composer scenarios;
-	// otherwise a newly sorted forum could become their first-login destination.
-	for (const channelType of ['text', 'forum', 'wiki', 'voice']) {
-		const created = await fetch(backend + '/api/channels', {
-			method: 'POST', headers: { Authorization: 'Bearer ' + account.accessToken, 'Content-Type': 'application/json' },
-			body: JSON.stringify({ name: 'admin_' + channelType + '_fixture', channel_type: channelType })
-		});
-		assert.equal(created.status, 200);
-		adminChannels.push({ ...await created.json(), type: channelType });
-	}
-	// The composer fixtures deliberately retire the account generation while
-	// replacing transports. Start the next scenario with a real fresh SocketManager
-	// rather than expecting retired channel listeners to accept new DM events.
-	await page.reload({ waitUntil: 'networkidle' });
-	await trigger.waitFor({ state: 'visible', timeout: 60000 });
-	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
-	await runAdminPolishChecks(page, scratch);
-	await runAdminActionsChecks(page, scratch, { backend, account, member, adminChannels });
-	const anchor = await trigger.boundingBox();
-	const originalTrigger = await trigger.elementHandle();
-	async function choose(label) {
-		await trigger.click();
-		await page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: label }).click();
-		await page.waitForFunction(label => document.querySelector('.workspace-current')?.textContent === label, label);
-		assert.ok(await originalTrigger.evaluate(node => node === document.activeElement), `${label}: focus retained on persistent trigger`);
-		const box = await trigger.boundingBox();
-		assert.equal(box.x, anchor.x, `${label}: stable x`);
-		assert.equal(box.y, anchor.y, `${label}: stable y`);
-	}
-	await choose('Planner');
-	await page.locator('.planner-surface').waitFor();
-	await choose('Files');
-	await page.locator('.files-workspace').waitFor();
-	await choose('Whiteboard');
-	await page.locator('.whiteboard-surface').waitFor();
-	await choose('Project');
-	await page.locator('.lore-workspace').waitFor();
-	await choose('Notes');
-	await page.locator('.notes-workspace').waitFor();
-	const notes = await page.locator('.notes-workspace').boundingBox();
-	assert.ok(notes.y + notes.height <= 900, 'Notes fits remaining viewport height');
-	await page.screenshot({ path: `${scratch}/notes-desktop.png` });
-	await choose('Calls');
-	await page.locator('.vv').waitFor();
-	await choose('Messages');
-	for (const label of ['Reader', '3D viewer', 'Map', 'Media']) await choose(label);
-	await choose('Messages');
-	await trigger.focus();
-	await page.keyboard.press('Enter');
-	await page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Notes' }).focus();
-	await page.keyboard.press('Enter');
-	assert.ok(await trigger.evaluate(node => node === document.activeElement), 'keyboard selection retains focus');
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('Escape');
-	assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
-	assert.ok(await trigger.evaluate(node => node === document.activeElement), 'Escape restores focus');
-	await trigger.click();
-	await page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Map', exact: true }).focus();
-	await page.keyboard.press('Tab');
-	assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'Tab can leave the nonmodal picker');
-	await trigger.click();
-	await page.locator('.notes-editor').click({ position: { x: 600, y: 300 } });
-	assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'outside press dismisses picker');
-	await trigger.click();
-	await page.screenshot({ path: `${scratch}/picker-desktop.png` });
-	const hoverOption = page.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Files', exact: true });
-	const hoverBounds = await hoverOption.boundingBox();
-	await hoverOption.hover();
-	await hoverOption.evaluate(node => node.getAnimations().forEach(animation => animation.updatePlaybackRate(0.1)));
-	await page.screenshot({ path: `${scratch}/picker-hover-slow.png` });
-	assert.deepEqual(await hoverOption.boundingBox(), hoverBounds, 'hover does not move or resize targets at 10% playback');
-	await page.keyboard.press('Escape');
-	// Docking consumes center-pane width; test the actual pinned People panel.
-	await page.setViewportSize({ width: 1000, height: 800 });
-	await page.getByRole('button', { name: 'People', exact: true }).click();
-	await page.locator('.right-panel.is-pinned').waitFor();
-	for (const label of ['Files', 'Whiteboard', 'Notes']) {
-		await choose(label);
-		assert.equal(await page.locator('.right-panel.is-pinned').count(), 1, 'switching workspaces preserves the pinned panel');
-	}
-	for (const viewport of [{ width: 1000, height: 800 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
-		if (viewport.width === 390) {
-			// Reset the fixture between docking and mobile scenarios. Mobile
-			// panels intentionally overlay the center; this is not an unpin test.
-			await page.mouse.move(10, 10);
-			await trigger.focus();
-			await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
+	await waitForAppShell(page);
+	const closeRightPanel = () => page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel());
+	const startAgain = async () => { await page.reload({ waitUntil: 'networkidle' }); await waitForAppShell(page); await closeRightPanel(); };
+	const parts = {
+		async pins() {
+			console.log('PIN PERSISTENCE PROBE', await probePanelPersistence(page));
+			await closeRightPanel();
+		},
+		settings: () => runComposerSettingsChecks(page),
+		delivery: () => runMessageDeliveryAppChecks(page),
+		async composer() {
+			await runComposerSendChecks(page);
+			// Its fixtures retire the account generation while replacing transports: go on with a real
+			// fresh SocketManager rather than expect retired channel listeners to take new DM events.
+			await startAgain();
+		},
+		admin: () => runAdminPolishChecks(page, scratch),
+		async 'admin-actions'() {
+			// Only now: a new forum sorted first would become the first room the composer parts open.
+			const adminChannels = [];
+			for (const channelType of ['text', 'forum', 'wiki', 'voice']) {
+				const created = await fetch(backend + '/api/channels', {
+					method: 'POST', headers: { Authorization: 'Bearer ' + account.accessToken, 'Content-Type': 'application/json' },
+					body: JSON.stringify({ name: 'admin_' + channelType + '_fixture', channel_type: channelType })
+				});
+				assert.equal(created.status, 200);
+				adminChannels.push({ ...await created.json(), type: channelType });
+			}
+			await startAgain();
+			await openWorkspace(page, WORKSPACES.chat);
+			await runAdminActionsChecks(page, scratch, { backend, account, member, adminChannels });
+		},
+		navigation: () => runNavigationChecks(),
+		panels: () => runPanelPolishChecks(page, scratch)
+	};
+
+	async function runNavigationChecks() {
+		const folio = page.locator('.stage-bar .w-folio');
+		const more = folio.locator('.w-folio__more-wrap button').first();
+		const moreMenu = page.getByRole('menu', { name: 'More' });
+		const focused = locator => locator.evaluate(node => node === document.activeElement);
+		await openWorkspace(page, WORKSPACES.chat);
+		const anchor = await folio.boundingBox();
+		async function choose(name) {
+			const target = WORKSPACES[name];
+			const onBar = await folio.locator(`[role="tab"][data-view="${target.view}"]`).isVisible();
+			await openWorkspace(page, target);
+			const control = onBar ? folio.locator(`[role="tab"][data-view="${target.view}"]`) : more;
+			assert.ok(await focused(control), `${name}: focus stays on the control that opened it`);
+			const box = await folio.boundingBox();
+			assert.equal(box.x, anchor.x, `${name}: stable x`);
+			assert.equal(box.y, anchor.y, `${name}: stable y`);
 		}
-		await page.setViewportSize(viewport);
-		await trigger.click();
-		const picker = page.getByRole('dialog', { name: 'Choose workspace' });
-		const box = await picker.boundingBox();
-		const main = await page.locator('.main-content').boundingBox();
-		assert.ok(box.x >= main.x && box.x + box.width <= main.x + main.width, 'picker stays inside center pane');
-		assert.ok(box.y + box.height <= viewport.height, 'picker stays within viewport');
-		const options = picker.getByRole('button');
-		assert.equal(await options.count(), 11);
-		for (const option of await options.all()) {
-			await option.scrollIntoViewIfNeeded();
-			const rect = await option.boundingBox();
-			assert.ok(rect.height >= 44 && rect.width >= 44, 'touch targets >=44px');
-			assert.ok(await option.evaluate(node => { const b=node.getBoundingClientRect(); return node.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)); }), 'option receives pointer hits');
+		for (const [name, surface] of [['planner', '.planner-surface'], ['files', '.files-workspace'], ['whiteboard', '.whiteboard-surface'],
+			['project', '.project-workspace, .lore-workspace'], ['notes', '.notes-workspace']]) {
+			await choose(name);
+			await page.locator(surface).filter({ visible: true }).first().waitFor();
 		}
-		await picker.evaluate(node => node.scrollTop = 0);
-		await page.screenshot({ path: `${scratch}/picker-${viewport.width}.png` });
+		const notes = await page.locator('.notes-workspace').boundingBox();
+		assert.ok(notes.y + notes.height <= 900, 'Notes fits remaining viewport height');
+		await page.screenshot({ path: `${scratch}/notes-desktop.png` });
+		await choose('calls');
+		await page.locator('.chat-surface .calls').waitFor();
+		await choose('chat');
+		for (const name of ['reader', 'model', 'map', 'media', 'chat']) await choose(name);
+
+		// Keyboard: one tab stop, arrows move along the bar, Enter opens, and More gives focus back.
+		const chatTab = folio.locator('[role="tab"][data-view="messages"]');
+		await chatTab.focus();
+		await page.keyboard.press('ArrowLeft');
+		const last = folio.locator('[role="tab"]').filter({ visible: true }).last();
+		assert.ok(await focused(last), 'ArrowLeft wraps to the last tab');
+		await page.keyboard.press('Home');
+		assert.ok(await focused(chatTab), 'Home returns to the first tab');
+		assert.equal(await folio.locator('[role="tab"][tabindex="0"]').count(), 1, 'the bar is one tab stop');
+		const notesTab = folio.locator('[role="tab"][data-view="notes"]');
+		await notesTab.focus();
+		await page.keyboard.press('Enter');
+		await page.locator('.notes-workspace').waitFor();
+		assert.ok(await focused(notesTab), 'keyboard selection retains focus');
+		await more.focus();
+		await page.keyboard.press('ArrowDown');
+		await moreMenu.waitFor();
+		await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]')); // the menu takes focus
+		await page.waitForFunction(() => !document.querySelector('.w-tip:not([hidden])')); // the Notes tab's tooltip would take the Escape
 		await page.keyboard.press('Escape');
+		await moreMenu.waitFor({ state: 'hidden' });
+		assert.equal(await more.getAttribute('aria-expanded'), 'false');
+		assert.ok(await focused(more), 'Escape restores focus');
+		await more.click();
+		await moreMenu.waitFor();
+		await page.mouse.click(700, 600);
+		await moreMenu.waitFor({ state: 'hidden' });
+		assert.equal(await more.getAttribute('aria-expanded'), 'false', 'outside press dismisses More');
+		await more.click();
+		await page.screenshot({ path: `${scratch}/more-desktop.png` });
+		await page.keyboard.press('Escape');
+		const callsTab = folio.locator('[role="tab"][data-view="voice"]');
+		const hoverBounds = await callsTab.boundingBox();
+		await callsTab.hover();
+		await callsTab.evaluate(node => node.getAnimations().forEach(animation => animation.updatePlaybackRate(0.1)));
+		await page.screenshot({ path: `${scratch}/folio-hover-slow.png` });
+		assert.deepEqual(await callsTab.boundingBox(), hoverBounds, 'hover does not move or resize targets at 10% playback');
+
+		// Docking consumes center-pane width; test the actual pinned People panel.
+		await page.setViewportSize({ width: 1000, height: 800 });
+		const people = page.getByRole('group', { name: 'Panel rail' }).getByRole('button', { name: 'People', exact: true });
+		if (await people.getAttribute('aria-pressed') !== 'true') await people.click();
+		const pinned = page.locator('.right-panel.is-pinned');
+		await pinned.waitFor();
+		// The panel takes its width from the bar, which then moves the tabs that no longer fit into More.
+		let tabs;
+		do {
+			tabs = await folio.locator('[role="tab"]').filter({ visible: true }).count();
+			await page.waitForTimeout(300);
+		} while (tabs !== await folio.locator('[role="tab"]').filter({ visible: true }).count());
+		for (const name of ['files', 'whiteboard', 'notes']) {
+			await openWorkspace(page, WORKSPACES[name]);
+			assert.equal(await pinned.count(), 1, 'switching workspaces preserves the pinned panel');
+		}
+		for (const viewport of [{ width: 1000, height: 800 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
+			// Reset the fixture between docking and phone sizes. Phone panels intentionally overlay the
+			// center; this is not an unpin test.
+			if (viewport.width === 390) { await page.mouse.move(10, 10); await closeRightPanel(); }
+			await page.setViewportSize(viewport);
+			const phone = viewport.width < 769;
+			const opener = phone ? page.locator('.stage-bar .w-folio-trigger') : more;
+			const list = phone ? page.getByRole('dialog', { name: 'Workspaces' }) : moreMenu;
+			await opener.click();
+			await list.waitFor();
+			await list.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished.catch(() => {}))));
+			const box = await list.boundingBox();
+			assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the list stays inside the window');
+			assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, 'the list stays within the viewport');
+			const options = list.getByRole(phone ? 'button' : 'menuitemradio');
+			// The phone lists all 15 workspaces, its three side panels and the sheet's own close button.
+			if (phone) assert.equal(await list.locator('.w-folio-sheet__row').count(), 18);
+			else assert.ok(await options.count() > 0);
+			for (const option of phone ? await list.locator('.w-folio-sheet__row').all() : await options.all()) {
+				await option.scrollIntoViewIfNeeded();
+				const rect = await option.boundingBox();
+				if (phone) assert.ok(rect.height >= 44 && rect.width >= 44, 'touch targets >=44px');
+				assert.ok(await option.evaluate(node => { const b = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), 'option receives pointer hits');
+			}
+			await page.screenshot({ path: `${scratch}/workspaces-${viewport.width}.png` });
+			await page.keyboard.press('Escape');
+			await list.waitFor({ state: 'hidden' });
+		}
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.evaluate(async () => (await import('/src/lib/theme/themeStore.ts')).themeStore.setThemeId('light'));
+		await more.click();
+		await page.screenshot({ path: `${scratch}/more-light.png` });
+		assert.ok(await more.evaluate(node => getComputedStyle(node).transitionDuration.split(',').every(duration => parseFloat(duration) <= 0.001)), 'reduced motion honored (including the global near-zero override)');
+		await page.keyboard.press('Escape');
+		await runTouchChecks();
 	}
-	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await page.evaluate(async () => {
-		const { themeStore } = await import('/src/lib/theme/themeStore.ts');
-		themeStore.setThemeId('light');
-	});
-	await trigger.click();
-	await page.screenshot({ path: `${scratch}/picker-light.png` });
-	assert.ok(await trigger.evaluate(node => getComputedStyle(node).transitionDuration.split(',').every(duration => parseFloat(duration) <= 0.001)), 'reduced motion honored (including the global near-zero override)');
-	await page.keyboard.press('Escape');
-	const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-	touch.setDefaultTimeout(15000);
-	touch.on('pageerror', error => errors.push(error.message));
-	await touch.addInitScript(({ backend, account }) => {
-		const scope = encodeURIComponent(backend);
-		sessionStorage.setItem(`wabi_auth_token:${scope}`, account.accessToken);
-		localStorage.setItem(`wabi_username:${scope}`, account.user.username);
-		localStorage.setItem(`wabi_db_user_id:${scope}`, String(account.user.id));
-	}, { backend, account });
-	// Exercise the new lazy-load error boundary in a fresh module realm.
-	await touch.route('**/LoreWorkspace.svelte*', route => route.abort());
-	await touch.goto(origin, { waitUntil: 'networkidle' });
-	await touch.locator('.workspace-trigger').waitFor({ timeout: 60000 });
-	await touch.locator('.workspace-trigger').tap();
-	await touch.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Notes', exact: true }).tap();
-	await touch.locator('.notes-workspace').waitFor();
-	await touch.locator('.workspace-trigger').tap();
-	await touch.getByRole('dialog', { name: 'Choose workspace' }).getByRole('button', { name: 'Project', exact: true }).tap();
-	await touch.getByRole('alert').filter({ hasText: "Couldn't load Project" }).waitFor();
-	await touch.getByRole('button', { name: 'Return to messages', exact: true }).tap();
-	assert.equal(await touch.locator('.workspace-current').textContent(), 'Messages', 'touch return works even when a workspace module fails');
-	await touch.close();
-	await runPanelPolishChecks(page, scratch);
+
+	async function runTouchChecks() {
+		const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+		touch.setDefaultTimeout(15000); touch.setDefaultNavigationTimeout(90_000);
+		touch.on('pageerror', error => errors.push(error.message));
+		await touch.addInitScript(signIn, { backend, account });
+		// Exercise the lazy-load error boundary in a fresh module realm.
+		await touch.route('**/ProjectWorkspace.svelte*', route => route.abort());
+		await touch.goto(origin, { waitUntil: 'networkidle' });
+		await openWorkspace(touch, WORKSPACES.notes);
+		await touch.locator('.notes-workspace').waitFor();
+		await openWorkspace(touch, WORKSPACES.project);
+		await touch.getByRole('alert').filter({ hasText: "Couldn't load Project" }).waitFor();
+		// The way out is the same as everywhere: the workspace list still works.
+		await openWorkspace(touch, WORKSPACES.chat);
+		await touch.locator('.chat-container').waitFor();
+		await touch.close();
+	}
+
+	const requested = process.argv.slice(2);
+	for (const name of requested) assert.ok(name in parts, `Unknown part ${name}; there are ${Object.keys(parts).join(', ')}`);
+	for (const [name, run] of Object.entries(parts)) {
+		if (requested.length && !requested.includes(name)) continue;
+		await run();
+		console.log(`PART PASSED: ${name}`);
+	}
 	assert.deepEqual(errors, [], 'no uncaught application errors');
-	console.log(JSON.stringify({ status: 'passed', evidence: scratch, checks: ['actual workspace transitions', 'persistent keyboard focus', 'stable anchor', 'Notes height', 'pinned panel + responsive picker', 'touch taps + hit targets', 'lazy-load failure escape', 'light theme + reduced/slow motion'] }));
+	console.log(JSON.stringify({ status: 'passed', evidence: scratch, parts: requested.length ? requested : Object.keys(parts) }));
 } catch (error) {
 	await page?.screenshot({ path: `${scratch}/failure.png` }).catch(() => {});
 	console.error(`Evidence: ${scratch}`);

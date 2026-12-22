@@ -20,6 +20,21 @@ export async function waitForAppShell(page, { timeout = 60000 } = {}) {
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
 
+/** The workspaces by the names the checks use: view id and the label people see. */
+export const WORKSPACES = {
+	chat: { view: 'messages', label: 'Chat' },
+	files: { view: 'files', label: 'Files' },
+	whiteboard: { view: 'whiteboard', label: 'Whiteboard' },
+	media: { view: 'media', label: 'Media' },
+	calls: { view: 'voice', label: 'Calls' },
+	project: { view: 'lore', label: 'Project' },
+	map: { view: 'map', label: 'Map' },
+	planner: { view: 'planner', label: 'My Planner' },
+	notes: { view: 'notes', label: 'Notes' },
+	reader: { view: 'reader', label: 'Reader' },
+	model: { view: 'model', label: '3D viewer' }
+};
+
 /** The control that opens workspace navigation in the current viewport. */
 export function workspaceNavigation(page) {
 	return page.locator('.stage-bar .w-folio-trigger:visible, .stage-bar .w-folio:visible').first();
@@ -87,4 +102,18 @@ export async function openDmHub(page) {
 	if (await sidebar.count()) await sidebar.click();
 	else await page.locator('.mobile-bottom-nav .mnav-tab[data-nav="dms"]').click();
 	await page.locator('.center-dm-layout').waitFor({ state: 'visible' });
+}
+
+/**
+ * Run `check` with the page's pointer coarse, as on a phone or tablet: the kit's controls are 32–38px
+ * for a mouse and 44px for a finger, and only the pointer type tells them apart.
+ */
+export async function withTouchPointer(page, check) {
+	const session = await page.context().newCDPSession(page);
+	const touch = async enabled => {
+		await session.send('Emulation.setTouchEmulationEnabled', { enabled });
+		await page.waitForFunction(enabled => matchMedia('(pointer: coarse)').matches === enabled, enabled);
+	};
+	await touch(true);
+	try { return await check(); } finally { await touch(false); await session.detach(); }
 }
