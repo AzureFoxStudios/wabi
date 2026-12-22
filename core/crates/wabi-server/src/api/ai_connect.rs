@@ -366,6 +366,10 @@ async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
 }
 
 async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    // The sign-in was checked before the body arrived. Check it again and hold it
+    // until the approval has its time, or a sign-out in between would look older
+    // than the approval and leave it alive.
+    let _credential = auth.admit_current(&state).await?;
     let checked = check(&state, &auth, &id, &request).await?;
     let code = state.ai_connections.approve(Approval {
         connection_id: id,

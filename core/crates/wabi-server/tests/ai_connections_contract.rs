@@ -375,6 +375,28 @@ async fn a_member_who_may_not_write_cannot_write_through_their_ai() {
 }
 
 #[tokio::test]
+async fn signing_out_everywhere_while_allow_is_still_arriving_stops_it() {
+    let w = world().await;
+    let id = w.connection().await;
+    let client = w.client(&id, BACK).await;
+    let (state, member, body) = (w.state.clone(), w.member as i64, w.ask(&id, &client).to_string());
+    // The body arrives only after the member has signed out everywhere.
+    let late = futures::stream::once(async move {
+        state.revoke_user(member).await.unwrap();
+        Ok::<_, std::io::Error>(axum::body::Bytes::from(body))
+    });
+    let mut request = Request::builder().method(Method::POST).uri(format!("/api/ai-connections/{id}/allow"))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", token(&w.state, w.member, false, false)))
+        .body(Body::from_stream(late)).unwrap();
+    request.extensions_mut().insert(ConnectInfo("127.0.0.1:9".parse::<SocketAddr>().unwrap()));
+    let response = w.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let answer = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(!String::from_utf8_lossy(&answer).contains("code="));
+}
+
+#[tokio::test]
 async fn no_other_site_can_frame_the_allow_page() {
     let w = world().await;
     let (_, headers, _) = w.send(Method::GET, "/connect-ai/abc", &[], "text/plain", String::new()).await;
