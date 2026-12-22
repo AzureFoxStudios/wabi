@@ -454,17 +454,18 @@ try {
 		if (row.channelId === dm.channelId && row.message?.text === offlineReply) offlineArrivals.push(row);
 	};
 	reloadedAlice.socket.on('message', observeOfflineReply);
-	const openTransports = () => pwaTransports.filter((transport) => !transport.isClosed()).length;
-	assert.ok(openTransports() > 0, 'PWA has a Socket.IO transport to lose');
+	// The page's own connection: one from an earlier page load never reports that it closed.
+	const transport = pwaTransports.at(-1);
+	assert.equal(transport?.isClosed(), false, 'PWA has a Socket.IO transport to lose');
 	await pwaContext.setOffline(true);
 	for (const connection of phoneConnections) connection.destroy();
 	await pwaPhone.locator('.badge--offline').waitFor({ state: 'visible' });
 	assert.equal(await pwaPhone.evaluate(() => navigator.onLine), false, 'PWA browser reports offline');
 	const transportDeadline = Date.now() + 15000;
-	while (openTransports() > 0 && Date.now() < transportDeadline) {
+	while (!transport.isClosed() && Date.now() < transportDeadline) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
-	assert.equal(openTransports(), 0, 'PWA Socket.IO transport closed before offline send');
+	assert.equal(transport.isClosed(), true, 'PWA Socket.IO transport closed before offline send');
 	const pwaTextarea = pwaPhone.locator('.dm-conversation .composer__input');
 	await pwaTextarea.fill(offlineReply);
 	await pwaPhone.locator('.dm-conversation .composer__send').click();
