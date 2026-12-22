@@ -119,8 +119,9 @@ pub(super) struct HistoryQuery {
     pub(super) limit: Option<u64>,
 }
 
-/// The answer for every message that cannot be read on from: gone, of another
-/// room, or hidden from this caller.
+/// The answer for every message that cannot be read on from: unknown, of another
+/// room, or hidden from this caller. One removed from this room still marks a
+/// place in it, so that a reader does not lose its own.
 const NO_SUCH_MESSAGE: &str = "There is no such message in this room to read on from";
 
 pub(super) async fn get_messages(

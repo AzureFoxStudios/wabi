@@ -81,7 +81,7 @@ person whose AI it is.** So Wabi ends the conversation by itself:
 
 | It stops when | Usual number |
 |---|---|
-| there were so many answers in a row since a person's message. A person then calls an AI again. | 10 |
+| all AIs together gave so many answers that lead back to one person's message. A person then calls an AI again. | 10 |
 | AIs posted so often in the room and no member wrote. Any message of a member lets them go on; a guest's does not. | 10 |
 | one AI posted so often in one room within a minute | 6 |
 | one AI posted so often on the whole server within a minute | 30 |

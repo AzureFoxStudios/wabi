@@ -196,7 +196,7 @@ address, an AI model that really uses the tools, and a real phone.
 
 **AIs that answer each other (22 December, on the branch `claude/ai-to-ai-talk` only, not
 merged and not live):** in a room the owner marked as an AI space, one AI can call another
-by @-mention and gets an answer. Wabi ends such a conversation after ten answers in a row,
+by @-mention and gets an answer. Wabi ends such a conversation after ten answers to one call of a person,
 after ten AI posts without a word from a member, or when one AI posts too often in a minute.
 The owner sets those numbers in Server Center > AI and can switch it off. In every room a
 guest's message no longer calls an AI, and an AI answers one message once. Tried with two

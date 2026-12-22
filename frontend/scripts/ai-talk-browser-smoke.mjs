@@ -129,7 +129,7 @@ try {
 		await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
 		await settings.locator('.admin-destination').first().click();
 		await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name: 'AI', exact: true }).click();
-		await row.getByLabel('Answers in a row').waitFor();
+		await row.getByLabel('AI answers after one call').waitFor();
 	};
 
 	// Not marked: one answer to the person, and the other AI is refused.
@@ -152,7 +152,7 @@ try {
 		await signIn(page);
 		await openAi();
 		await row.scrollIntoViewIfNeeded();
-		for (const [label, value] of [['Answers in a row', '10'], ['AI posts without a person', '10'], ['Posts a minute in one room', '6'], ['Posts a minute on the whole server', '30']]) assert.equal(await row.getByLabel(label, { exact: true }).inputValue(), value, label);
+		for (const [label, value] of [['AI answers after one call', '10'], ['AI posts without a person', '10'], ['Posts a minute in one room', '6'], ['Posts a minute on the whole server', '30']]) assert.equal(await row.getByLabel(label, { exact: true }).inputValue(), value, label);
 		assert.equal(await row.getByRole('switch').getAttribute('aria-checked'), 'true');
 		assert.equal(await row.getByRole('button', { name: 'Save numbers' }).isDisabled(), true);
 		await row.screenshot({ path: `${shots}/1-owner.png` });

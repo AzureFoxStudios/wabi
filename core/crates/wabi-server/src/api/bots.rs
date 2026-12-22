@@ -632,7 +632,7 @@ pub(super) async fn may_answer(
     let answer = Answer { channel_id, reply_to: Some(reply_to), text: None };
     match authorize_bot_post(state, auth, answer, member).await {
         Ok(_) => Ok(None),
-        Err(AppError::Forbidden(why) | AppError::BadRequest(why) | AppError::NotFound(why)) => Ok(Some(why)),
+        Err(AppError::Forbidden(why) | AppError::BadRequest(why) | AppError::NotFound(why) | AppError::Conflict(why)) => Ok(Some(why)),
         Err(error) => Err(error),
     }
 }
@@ -937,7 +937,7 @@ async fn authorize_bot_post<'a>(
     // Read before the retention lock: these may read files and many messages.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
     let ai_talk = match answer.reply_to {
-        Some(message) if !own_chat => ai_talk(state, &channel, message).await?,
+        Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message).await?,
         _ => Err(ONLY_A_PERSON),
     };
     let retention = match answer.text {
@@ -976,12 +976,26 @@ async fn authorize_bot_post<'a>(
             None
         }
     };
+    // Checked again when the message is stored; asked here so that a question
+    // gets the same answer.
+    match state.wdb.require_local_room_owner(channel_id, "send_message") {
+        Ok(()) => {}
+        Err(wabidb::error::WabiError::Validation { .. }) => {
+            return Err(AppError::Conflict("This room is assigned to another node and cannot accept a write here".into()));
+        }
+        Err(error) => return Err(AppError::Wdb(error)),
+    }
     Ok(Admitted { credential, retention, place })
 }
 
 const ONLY_A_PERSON: &str = "Only a person's message can trigger a bot post";
 const NOT_MARKED: &str = "Only a person's message can trigger a bot post here: AIs answer each other only in a room that is marked as an AI space";
 const SWITCHED_OFF: &str = "Only a person's message can trigger a bot post: the server owner has turned off that AIs answer each other";
+
+/// Whether the text @-mentions this bot.
+fn is_called(bot: &wabidb::domain::User, text: &str) -> bool {
+    std::iter::once(bot.username.as_str()).chain(bot.handle.as_deref()).any(|name| crate::bot_policy::mentions(text, name))
+}
 
 /// What an answer to an AI's message is held to, or why no AI's message may be
 /// answered here.
@@ -991,13 +1005,12 @@ type AiTalk = std::result::Result<(Limits, Floor), &'static str>;
 /// say about whose turn it is. Reads files and up to a hundred messages with
 /// their authors, so call it before the retention lock. A message of a person
 /// needs none of that.
-async fn ai_talk(state: &AppState, channel: &wabidb::domain::Channel, message: &str) -> Result<AiTalk> {
+async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, message: &str) -> Result<AiTalk> {
     const READ: usize = 100;
-    let by_bot = match state.wdb.get_message_typed(message).await? {
-        Some(found) if found.channel_id == channel.channel_id => state.bot_registry.is_bot(found.author_user_id).await,
-        _ => false,
+    let Some(call) = state.wdb.get_message_typed(message).await?.filter(|found| found.channel_id == channel.channel_id) else {
+        return Ok(Err(ONLY_A_PERSON));
     };
-    if !by_bot || crate::channel_access::is_conversation(channel.channel_kind) {
+    if !state.bot_registry.is_bot(call.author_user_id).await || crate::channel_access::is_conversation(channel.channel_kind) {
         return Ok(Err(ONLY_A_PERSON));
     }
     if !crate::ai_spaces::is_marked_ai_space(state, channel) {
@@ -1007,6 +1020,18 @@ async fn ai_talk(state: &AppState, channel: &wabidb::domain::Channel, message: &
     let (allowed, limits) = state.ai_talk_policy().await;
     if !allowed {
         return Ok(Err(SWITCHED_OFF));
+    }
+    // Reading the room is the costly part. A bot that tries again and again what
+    // is refused anyway does not cause it: the later checks say why, and with an
+    // unknown floor nothing gets past them.
+    let now = crate::bot_policy::now_micros();
+    let at = call.created_at_micros;
+    let calls = !call.is_deleted
+        && now - at <= crate::bot_policy::TRIGGER_MAX_AGE_MICROS
+        && state.wdb.get_user(bot).await?.is_some_and(|bot| is_called(&bot, &call.content));
+    let first = Call::Ai { message, at, limits, floor: &Floor::default() };
+    if !calls || !matches!(state.bot_conversations.look(bot, &channel.channel_id, first, now), Ok(()) | Err(crate::bot_conversation::WAIT_FOR_PERSON)) {
+        return Ok(Ok((limits, Floor::unknown())));
     }
     let posts_so_far = state.bot_conversations.posts_so_far(&channel.channel_id);
     let messages = state.wdb.list_messages_typed(&channel.channel_id, READ as u64).await?;
@@ -1094,12 +1119,7 @@ async fn require_trigger<'a>(
         .get_user(bot_user_id)
         .await?
         .ok_or_else(|| AppError::Forbidden("Bot account is unavailable".into()))?;
-    let mentioned = crate::bot_policy::mentions(&trigger.content, &bot.username)
-        || bot
-            .handle
-            .as_deref()
-            .is_some_and(|handle| crate::bot_policy::mentions(&trigger.content, handle));
-    if !mentioned {
+    if !is_called(&bot, &trigger.content) {
         return refuse("The trigger message does not @-mention this bot");
     }
     Ok(match limited {

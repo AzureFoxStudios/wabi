@@ -25,7 +25,7 @@ pub const MAX_PER_MINUTE: u32 = 600;
 /// How many times a minute one bot may ask whether it may answer.
 pub const CHECKS_PER_MINUTE: usize = 60;
 const MINUTE_MICROS: i64 = 60 * 1_000_000;
-const MAX_DEPTHS: usize = 100_000;
+const MAX_KNOWN_POSTS: usize = 100_000;
 
 pub const ANSWERED: &str = "This bot already answered that message";
 pub const TOO_LONG: &str = "This AI conversation has gone on long enough; a person has to call an AI again";
@@ -37,7 +37,7 @@ pub const SERVER_BUDGET: &str = "This AI has posted too often; wait a minute";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
-    /// Answers in a row that lead back to one person's message.
+    /// Answers of all bots together that lead back to one person's message.
     pub chain_depth: u32,
     /// Bot posts in a room since a registered member last wrote there.
     pub floor_posts: u32,
@@ -74,6 +74,13 @@ pub struct Floor {
     pub older_than: Option<i64>,
 }
 
+impl Floor {
+    /// Says nothing about whose turn it is, so AIs wait.
+    pub fn unknown() -> Self {
+        Self { older_than: Some(i64::MAX), ..Self::default() }
+    }
+}
+
 /// What a bot's post answers.
 #[derive(Clone, Copy, Debug)]
 pub enum Call<'a> {
@@ -105,9 +112,13 @@ struct Data {
     /// (bot, message) -> the place that answers it.
     answers: HashMap<(u64, String), u64>,
     answers_end: VecDeque<(i64, (u64, String), u64)>,
-    /// Bot message -> how many answers lead from a person's message to it.
-    depths: HashMap<String, u32>,
-    depths_end: VecDeque<(i64, String)>,
+    /// Bot message -> the conversation it belongs to, named after the person's message
+    /// that began it. An answer can call several AIs, so a conversation can branch.
+    talk_of: HashMap<String, String>,
+    talk_of_end: VecDeque<(i64, String)>,
+    /// Conversation -> bot posts in it, over all branches, and until when it is kept.
+    talks: HashMap<String, (u32, i64)>,
+    talks_end: VecDeque<(i64, String)>,
     rooms: HashMap<String, Room>,
     /// Bot -> its posts of the last minute: (place, time, room).
     minute: HashMap<u64, VecDeque<(u64, i64, String)>>,
@@ -122,32 +133,45 @@ impl Data {
                 self.answers.remove(&key);
             }
         }
-        while self.depths_end.len() > MAX_DEPTHS || self.depths_end.front().is_some_and(|(end, _)| *end < now) {
-            let (_, message) = self.depths_end.pop_front().expect("just seen");
-            self.depths.remove(&message);
+        while self.talk_of_end.len() > MAX_KNOWN_POSTS || self.talk_of_end.front().is_some_and(|(end, _)| *end < now) {
+            let (_, message) = self.talk_of_end.pop_front().expect("just seen");
+            self.talk_of.remove(&message);
+        }
+        while self.talks_end.front().is_some_and(|(end, _)| *end < now) {
+            let (_, talk) = self.talks_end.pop_front().expect("just seen");
+            // Every post in it kept it longer.
+            if self.talks.get(&talk).is_some_and(|(_, end)| *end < now) {
+                self.talks.remove(&talk);
+            }
         }
     }
 
-    /// The depth the post would have (`None`: not known), or why it is refused.
-    fn look(&mut self, bot: u64, room: &str, call: Call<'_>, now: i64) -> Result<Option<u32>, &'static str> {
+    /// The conversation a post with this call belongs to; `None` when that is not known.
+    fn talk(&self, call: Call<'_>) -> Option<String> {
+        match call {
+            // It begins one of its own. No message id has a space in it.
+            Call::None => Some(format!("post {}", self.next_place)),
+            Call::Person { message, .. } => Some(message.to_owned()),
+            Call::UnlimitedAnswerToAi(message) | Call::Ai { message, .. } => self.talk_of.get(message).cloned(),
+        }
+    }
+
+    /// Why the post is refused, if it is.
+    fn look(&mut self, bot: u64, room: &str, call: Call<'_>, now: i64) -> Result<(), &'static str> {
         let (message, limits, floor) = match call {
-            Call::None => return Ok(Some(1)),
-            Call::UnlimitedAnswerToAi(message) => return Ok(self.depths.get(message).map(|depth| depth.saturating_add(1))),
+            Call::None | Call::UnlimitedAnswerToAi(_) => return Ok(()),
             Call::Person { message, .. } => {
                 let answered = self.answers.contains_key(&(bot, message.to_owned()));
-                return if answered { Err(ANSWERED) } else { Ok(Some(1)) };
+                return if answered { Err(ANSWERED) } else { Ok(()) };
             }
             Call::Ai { message, limits, floor, .. } => (message, limits, floor),
         };
         if self.answers.contains_key(&(bot, message.to_owned())) {
             return Err(ANSWERED);
         }
-        let depth = self.depths.get(message).map_or(u32::MAX, |depth| depth.saturating_add(1));
-        if depth > limits.chain_depth {
+        let posts = self.talk(call).and_then(|talk| self.talks.get(&talk)).map_or(u32::MAX, |(posts, _)| *posts);
+        if posts >= limits.chain_depth {
             return Err(TOO_LONG);
-        }
-        if self.in_a_row(room, floor) >= u64::from(limits.floor_posts) {
-            return Err(WAIT_FOR_PERSON);
         }
         let recent = self.minute.get(&bot);
         let recent = || recent.into_iter().flatten().filter(|(_, at, _)| *at > now - MINUTE_MICROS);
@@ -157,16 +181,21 @@ impl Data {
         if recent().count() >= limits.server_posts_per_minute as usize {
             return Err(SERVER_BUDGET);
         }
-        Ok(Some(depth))
+        // Last, because `ai_talk` does not read the messages for an answer refused above.
+        if self.in_a_row(room, floor, now) >= u64::from(limits.floor_posts) {
+            return Err(WAIT_FOR_PERSON);
+        }
+        Ok(())
     }
 
     /// Bot posts in the room since a registered member last wrote.
-    fn in_a_row(&mut self, room: &str, floor: &Floor) -> u64 {
+    fn in_a_row(&mut self, room: &str, floor: &Floor, now: i64) -> u64 {
         let room = self.rooms.entry(room.to_owned()).or_default();
         room.person_at = room.person_at.max(floor.person_at);
         let person_at = room.person_at.unwrap_or(i64::MIN);
         // Not seen among the messages read: guests may have pushed out any number of bot posts.
-        if floor.older_than.is_some_and(|oldest| person_at < oldest) {
+        // Nor can be told what came after a message from the future: the clock went back.
+        if person_at > now || floor.older_than.is_some_and(|oldest| person_at < oldest) {
             return u64::MAX;
         }
         let stored = floor.bot_posts.iter().filter(|at| **at > person_at).count() as u64;
@@ -196,7 +225,7 @@ impl BotConversations {
     pub fn look(&self, bot: u64, room: &str, call: Call<'_>, now: i64) -> Result<(), &'static str> {
         let mut data = self.data();
         data.forget_old(now);
-        data.look(bot, room, call, now).map(|_| ())
+        data.look(bot, room, call, now)
     }
 
     /// Check and take a place in one step, so that two posts cannot share the last one. The
@@ -204,9 +233,20 @@ impl BotConversations {
     pub fn take(&self, bot: u64, room: &str, call: Call<'_>, now: i64) -> Result<Place<'_>, &'static str> {
         let mut data = self.data();
         data.forget_old(now);
-        let depth = data.look(bot, room, call, now)?;
+        data.look(bot, room, call, now)?;
         data.next_place += 1;
         let id = data.next_place;
+        let talk = data.talk(call);
+        if let Some(talk) = &talk {
+            let at = match call {
+                Call::Person { at, .. } => at,
+                _ => now,
+            };
+            let end = now.max(at).saturating_add(TRIGGER_MAX_AGE_MICROS);
+            let entry = data.talks.entry(talk.clone()).or_insert((0, end));
+            *entry = (entry.0.saturating_add(1), entry.1.max(end));
+            data.talks_end.push_back((end, talk.clone()));
+        }
         let answers = match call {
             Call::Person { message, at } | Call::Ai { message, at, .. } => {
                 let key = (bot, message.to_owned());
@@ -220,13 +260,10 @@ impl BotConversations {
         let here = data.rooms.entry(room.to_owned()).or_default();
         here.pending += 1;
         here.posts.push_back((id, now));
-        if here.posts.len() > MAX_IN_A_ROW as usize {
-            here.posts.pop_front();
-        }
         let minute = data.minute.entry(bot).or_default();
         minute.retain(|(_, at, _)| *at > now - MINUTE_MICROS);
         minute.push_back((id, now, room.to_owned()));
-        Ok(Place { of: self, id, bot, room: room.to_owned(), answers, depth, now, posted: false })
+        Ok(Place { of: self, id, bot, room: room.to_owned(), answers, talk, now, posted: false })
     }
 
     /// Whether this bot may ask once more; counts the question.
@@ -250,23 +287,26 @@ pub struct Place<'a> {
     bot: u64,
     room: String,
     answers: Option<(u64, String)>,
-    depth: Option<u32>,
+    talk: Option<String>,
     now: i64,
     posted: bool,
 }
 
 impl Place<'_> {
-    /// The post is stored under this id. With an unknown depth no AI may answer it.
+    /// The post is stored under this id. With an unknown conversation no AI may answer it.
     pub fn posted(mut self, message: &str) {
         self.posted = true;
         let mut data = self.of.data();
         if let Some(room) = data.rooms.get_mut(&self.room) {
             room.pending -= 1;
             room.stored += 1;
+            while room.posts.len() > MAX_IN_A_ROW as usize {
+                room.posts.pop_front();
+            }
         }
-        if let Some(depth) = self.depth {
-            data.depths.insert(message.to_owned(), depth);
-            data.depths_end.push_back((self.now.saturating_add(TRIGGER_MAX_AGE_MICROS), message.to_owned()));
+        if let Some(talk) = self.talk.take() {
+            data.talk_of.insert(message.to_owned(), talk);
+            data.talk_of_end.push_back((self.now.saturating_add(TRIGGER_MAX_AGE_MICROS), message.to_owned()));
         }
     }
 }
@@ -281,6 +321,9 @@ impl Drop for Place<'_> {
             if data.answers.get(key) == Some(&self.id) {
                 data.answers.remove(key);
             }
+        }
+        if let Some((posts, _)) = self.talk.as_ref().and_then(|talk| data.talks.get_mut(talk)) {
+            *posts -= 1;
         }
         if let Some(room) = data.rooms.get_mut(&self.room) {
             room.pending -= 1;
@@ -324,6 +367,13 @@ mod tests {
         Call::Ai { message, at: 0, limits, floor }
     }
 
+    /// "m" is a bot's message in a conversation that has only just begun.
+    fn known(talk: &BotConversations) {
+        let mut data = talk.data();
+        data.talk_of.insert("m".into(), "t".into());
+        data.talks.insert("t".into(), (1, i64::MAX));
+    }
+
     #[test]
     fn a_message_is_answered_once_and_a_failed_post_gives_its_place_back() {
         let talk = BotConversations::default();
@@ -356,10 +406,52 @@ mod tests {
         assert_eq!(talk.look(1, "r", ai("d4", three, &floor), 0), Err(TOO_LONG));
         talk.take(3, "r", Call::UnlimitedAnswerToAi("unknown"), 0).unwrap().posted("x");
         assert_eq!(talk.look(1, "r", ai("x", WIDE, &floor), 0), Err(TOO_LONG));
-        talk.data().depths.insert("deepest".into(), u32::MAX);
-        assert_eq!(talk.look(1, "r", ai("deepest", WIDE, &floor), 0), Err(TOO_LONG));
         *talk.data() = Data::default();
         assert_eq!(talk.look(2, "r", ai("d1", WIDE, &floor), 0), Err(TOO_LONG), "after a restart");
+    }
+
+    /// An answer can call several AIs, and each of those answers again.
+    #[test]
+    fn all_branches_of_a_conversation_count_together() {
+        let talk = BotConversations::default();
+        let (floor, ten) = (Floor::default(), Limits { chain_depth: 10, ..WIDE });
+        talk.take(1, "r", person("m"), 0).unwrap().posted("0");
+        let (mut posts, mut open) = (1, VecDeque::from(["0".to_owned()]));
+        while let Some(message) = open.pop_front() {
+            for bot in 1..=5 {
+                if let Ok(place) = talk.take(bot, "r", ai(&message, ten, &floor), 0) {
+                    place.posted(&posts.to_string());
+                    open.push_back(posts.to_string());
+                    posts += 1;
+                }
+            }
+        }
+        assert_eq!(posts, 10);
+        // A person is still answered, and another message begins another conversation.
+        talk.take(9, "r", person("m"), 0).unwrap().posted("late");
+        assert_eq!(talk.look(1, "r", ai("late", ten, &floor), 0), Err(TOO_LONG));
+        talk.take(9, "r", person("n"), 0).unwrap().posted("new");
+        assert_eq!(talk.look(1, "r", ai("new", ten, &floor), 0), Ok(()));
+        // It is remembered for as long as its last post can be answered, and no longer.
+        let (later, end) = (TRIGGER_MAX_AGE_MICROS, 2 * TRIGGER_MAX_AGE_MICROS);
+        talk.take(1, "r", ai("new", ten, &floor), later).unwrap().posted("newer");
+        assert_eq!(talk.look(2, "r", ai("newer", Limits { chain_depth: 2, ..WIDE }, &floor), end), Err(TOO_LONG));
+        assert_eq!(talk.look(2, "r", ai("newer", ten, &floor), end), Ok(()));
+        assert_eq!(talk.look(2, "r", ai("newer", ten, &floor), end + 1), Err(TOO_LONG));
+        assert!(talk.data().talks.is_empty() && talk.data().talk_of.is_empty());
+    }
+
+    #[test]
+    fn a_failed_post_leaves_every_count_as_it_was() {
+        let talk = BotConversations::default();
+        for at in 1..=100 {
+            talk.take(1, "r", Call::None, at).unwrap().posted("p");
+        }
+        for _ in 0..5 {
+            drop(talk.take(1, "r", person("m"), 101).unwrap());
+        }
+        let data = talk.data();
+        assert_eq!((data.rooms["r"].posts.len(), data.rooms["r"].pending, data.talks["m"].0), (100, 0, 0));
     }
 
     #[test]
@@ -367,7 +459,7 @@ mod tests {
         let talk = BotConversations::default();
         let floor = Floor::default();
         let limits = Limits { room_posts_per_minute: 6, server_posts_per_minute: 30, ..WIDE };
-        talk.data().depths.insert("m".into(), 1);
+        known(&talk);
         for room in 0..5 {
             for _ in 0..6 {
                 talk.take(1, &format!("r{room}"), Call::None, 0).unwrap().posted("p");
@@ -387,7 +479,7 @@ mod tests {
     fn ais_wait_for_a_person_whatever_is_removed_or_pushed_out_of_sight() {
         let talk = BotConversations::default();
         let four = Limits { floor_posts: 4, ..WIDE };
-        talk.data().depths.insert("m".into(), 1);
+        known(&talk);
         let look = |floor: &Floor| talk.look(1, "r", ai("m", four, floor), 100);
         let stored = |bot_posts: Vec<i64>| Floor { person_at: Some(10), bot_posts, ..Default::default() };
         assert_eq!(look(&stored(vec![5, 11, 12, 13])), Ok(()));
@@ -413,6 +505,9 @@ mod tests {
         drop(storing);
         assert_eq!(look(&three), Ok(()));
         assert_eq!(talk.posts_so_far("elsewhere"), 0);
+        // The clock went back behind the person's message: nothing tells what came after it.
+        assert_eq!(talk.look(1, "r", ai("m", four, &Floor { posts_so_far: 4, person_at: Some(200), ..Default::default() }), 100), Err(WAIT_FOR_PERSON));
+        assert_eq!(talk.look(1, "new", ai("m", four, &Floor::unknown()), 100), Err(WAIT_FOR_PERSON));
     }
 
     #[test]
@@ -438,12 +533,12 @@ mod tests {
     #[test]
     fn what_is_remembered_stays_small() {
         let mut data = Data::default();
-        for n in 0..MAX_DEPTHS + 5 {
-            data.depths.insert(n.to_string(), 1);
-            data.depths_end.push_back((i64::MAX, n.to_string()));
+        for n in 0..MAX_KNOWN_POSTS + 5 {
+            data.talk_of.insert(n.to_string(), "t".into());
+            data.talk_of_end.push_back((i64::MAX, n.to_string()));
         }
         data.forget_old(0);
-        assert_eq!(data.depths.len(), MAX_DEPTHS);
-        assert!(!data.depths.contains_key("4") && data.depths.contains_key("5"));
+        assert_eq!(data.talk_of.len(), MAX_KNOWN_POSTS);
+        assert!(!data.talk_of.contains_key("4") && data.talk_of.contains_key("5"));
     }
 }

@@ -255,8 +255,8 @@ bounded by channel grants only.
 **AIs that answer each other** (on the branch `claude/ai-to-ai-talk` only: not
 merged, not live). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
-within four limits (`ai_conversation_limits`): answers in a row since a person's
-message (10), bot posts in the room since a registered member wrote (10), posts of
+within four limits (`ai_conversation_limits`): answers of all bots together that
+lead back to one person's message (10), bot posts in the room since a registered member wrote (10), posts of
 one bot in one room (6) and on the whole server (30) in a minute. Only the owner
 changes them. An unreadable switch is off and an unreadable limit is 1. In every
 other room, private chats and groups included, a bot's message calls nobody.

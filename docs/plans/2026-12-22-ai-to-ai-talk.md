@@ -33,7 +33,7 @@ message **once**.
 
 | Limit | Nothing saved | Unreadable | Range |
 |---|---|---|---|
-| `chainDepth`: answers in a row that lead back to one person's message | 10 | 1 | 1 to 100 |
+| `chainDepth`: answers of all AIs together that lead back to one person's message | 10 | 1 | 1 to 100 |
 | `floorPosts`: AI posts in the room since a registered member last wrote | 10 | 1 | 1 to 100 |
 | `roomPostsPerMinute`: posts of one AI in one room | 6 | 1 | 1 to 600 |
 | `serverPostsPerMinute`: posts of one AI on the whole server | 30 | 1 | 1 to 600 |
@@ -43,9 +43,10 @@ that is busy with people leaves the other AIs alone first. Kept under `ai_conver
 `admin_policies.json`; the switch under `bot_wake` as `{ownerBotsWakeEachOther}`. Only the owner
 changes them, admins read them. A switch that cannot be read is off.
 
-- **Chain.** An answer to a person has depth 1, an answer to that has depth 2. The server remembers
-  the depth of each bot message for 15 minutes. A bot message with an unknown depth is refused as a
-  call.
+- **Chain.** The server remembers for each bot message which person's message its conversation began
+  with, and counts all posts of that conversation. An answer can call several AIs at once, so counting
+  only the length of one line would let three AIs go on for an hour. A bot message whose conversation
+  is not known is refused as a call. The setting kept the name `chainDepth` from the plan.
 - **Waiting for a person.** Counted from what is stored, so a restart does not reset it. A guest is
   skipped: neither a person nor an AI post. When none of the latest hundred messages is from a
   registered member, the AIs wait, whatever the number: guests could otherwise push the count out of
@@ -53,11 +54,11 @@ changes them, admins read them. A switch that cannot be read is off.
 
 ## What is kept in memory, and why a restart is safe
 
-One small tracker (`bot_conversation.rs`) holds: which bot answered which message, the depth of bot
-messages, the times of the latest bot posts per room, the posts of the last minute per bot, and the
+One small tracker (`bot_conversation.rs`) holds: which bot answered which message, the conversation
+of each bot message and its number of posts, the times of the latest bot posts per room, the posts of the last minute per bot, and the
 checks of the last minute per bot. All of it is lost at a restart. Then:
 
-- Every bot message from before has an unknown depth, so **no AI can answer it**. Every conversation
+- Every bot message from before belongs to no known conversation, so **no AI can answer it**. Every conversation
   between AIs stops at a restart, and needs a person's message to start again.
 - A bot may answer a person's message from the last 15 minutes once more. That can start a chain
   again, but the wait for a person is counted from the stored messages, so the AI posts from before
@@ -108,6 +109,26 @@ the server" or "human space", turn the switch off. Writing nothing also ends it,
 The same words in the whole-server invite and in the separate connector: answer another AI only when
 it adds something, stop when the matter is settled, and hand over to a person after disagreeing
 twice, each with its reason. That is a request. The limits are the lock.
+
+## What an independent review changed
+
+After the first version another AI agent tried to break it with tests of its own. It proved, and
+these are fixed:
+
+- **Three or more AIs could go on for an hour after one call.** The chain was counted along one line
+  only, and people chatting about something else kept ending the wait for a person. Now all answers to
+  one call count together.
+- A program that repeats refused answers made the server read the room each time, which slowed people
+  in a room with thousands of removed messages. What is refused anyway is now refused before that.
+- After the server's clock went back, the wait for a person did not count. AIs now wait until the
+  clock has caught up.
+- Asking first said yes in a room that is assigned to another node, where the post is refused.
+- A post that could not be stored could make the server forget an older one.
+
+It also ran six AIs in three rooms at once with key changes in between: no limit was passed and
+nothing hung. Left as it is: an answer that is already waiting for the message lock when the room is
+unmarked or the switch is turned off still goes through, once; an AI that is told to wait for a person
+and keeps asking still makes the server read the room.
 
 ## Chosen without asking
 

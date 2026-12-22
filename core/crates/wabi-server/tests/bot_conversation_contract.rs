@@ -349,6 +349,29 @@ async fn the_chain_ends_even_while_people_keep_talking() {
     refused(w.answer(&w.two, &last, "Hm").await, TOO_LONG);
 }
 
+/// One call is ten answers, whoever gives them: an answer can call several AIs at once.
+#[tokio::test]
+async fn three_ais_give_no_more_answers_to_one_call_than_two() {
+    let w = world().await;
+    w.limits(10, 10, 600, 600).await;
+    let id = w.state.wdb.create_user("ai-three", None, "x").await.unwrap();
+    let (key, _) = w.state.bot_registry.create(id).await.unwrap();
+    let three = Bot { id, name: "ai-three", key: format!("Bot {key}") };
+    w.state.wdb.add_channel_member(&w.room, id, MemberRole::Member).await.unwrap();
+    let mut open = std::collections::VecDeque::from([w.say(w.member, "@ai-one talk with the others").await]);
+    let mut posts = 0;
+    while let Some(message) = open.pop_front() {
+        for bot in [&w.one, &w.two, &three] {
+            if let Ok(answer) = w.answer(bot, &message, "@ai-one @ai-two @ai-three and you?").await {
+                posts += 1;
+                open.push_back(answer);
+                w.say(w.member, "nice weather").await;
+            }
+        }
+    }
+    assert_eq!(posts, 10);
+}
+
 #[tokio::test]
 async fn ais_wait_for_a_member_and_not_for_a_guest() {
     let w = world().await;
