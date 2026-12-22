@@ -764,6 +764,8 @@ fn policy_default(key: &str) -> Value {
         "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
         "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
         "ai_space_marking" => json!({ "adminsMayMark": true }),
+        "channel_deletion" => json!({ "adminsMayDelete": false }),
+        "account_names" => json!({ "refuseLookAlikes": true }),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
@@ -842,6 +844,8 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "translator_assist"
             | "staff_peer_actions"
             | "ai_space_marking"
+            | "channel_deletion"
+            | "account_names"
             | "bot_blob_downloads"
             | "bots_paused"
             | "bot_activity_log"
@@ -863,6 +867,20 @@ struct StaffPeerActionsInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct AiSpaceMarkingInput {
     admins_may_mark: bool,
+}
+
+/// The only body the owner may send for `channel_deletion`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ChannelDeletionInput {
+    admins_may_delete: bool,
+}
+
+/// The only body the owner may send for `account_names`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AccountNamesInput {
+    refuse_look_alikes: bool,
 }
 
 /// The only body the owner may send for `bot_blob_downloads`.
@@ -959,6 +977,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/users/reset-password", post(reset_user_password))
         .route("/users/password-resets", get(super::staff_resets::list))
         .route("/users/clear-login-lockout", post(clear_login_lockout))
+        .route("/users/name-clashes", get(list_name_clashes))
         .route("/uploads/revoke", post(revoke_upload))
         .route("/uploads", get(list_uploads))
         .route("/jobs/dead-lettered", get(list_dead_lettered))
@@ -1406,6 +1425,38 @@ fn departure_from_query(query: &str) -> Option<crate::guest_departure::Departure
     crate::guest_departure::parse_departure(mode.as_ref(), grace.as_ref())
 }
 
+/// GET /api/admin/users/name-clashes: existing accounts whose names look
+/// alike, for the owner alone. It changes nothing: old names stay.
+async fn list_name_clashes(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can see look-alike account names");
+    }
+    let users = match state.wdb.list_users().await {
+        Ok(users) => users,
+        Err(error) => return crate::error::AppError::from(error).into_response(),
+    };
+    let names = users.iter().map(|user| (user.user_id, user.username.as_str(), user.handle.as_deref()));
+    let groups: Vec<Value> = wabidb::projections::users::group_name_clashes(names)
+        .into_iter()
+        .map(|ids| {
+            let accounts: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| users.iter().find(|user| user.user_id == *id))
+                .map(|user| json!({
+                    "userId": user.user_id, "username": user.username,
+                    "handle": user.handle, "isActive": user.is_active,
+                }))
+                .collect();
+            json!({ "accounts": accounts })
+        })
+        .collect();
+    Json(json!({ "groups": groups })).into_response()
+}
+
 async fn save_policy(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -1425,7 +1476,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "guest_profile_images");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "channel_deletion" | "account_names" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "guest_profile_images");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1502,6 +1553,49 @@ async fn save_policy(
         tracing::info!(actor, admins_may_mark = requested, "ai_space_marking setting saved");
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("ai-space-marking-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "channel_deletion" {
+        let requested = match serde_json::from_value::<ChannelDeletionInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_delete,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayDelete": true|false}"#),
+        };
+        let value = json!({
+            "adminsMayDelete": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        // A delete reads the setting while it holds the membership writer.
+        // Waiting for it here means no admin's delete lands after the owner is
+        // told this is off.
+        drop(state.membership_gate.read().await);
+        tracing::info!(actor, admins_may_delete = requested, "channel_deletion setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("channel-deletion-policy-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "account_names" {
+        let requested = match serde_json::from_value::<AccountNamesInput>(input.config.clone()) {
+            Ok(input) => input.refuse_look_alikes,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"refuseLookAlikes": true|false}"#),
+        };
+        let value = json!({
+            "refuseLookAlikes": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        state.sync_name_rule().await;
+        tracing::info!(actor, refuse_look_alikes = requested, "account_names setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("account-names-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }

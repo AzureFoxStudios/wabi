@@ -481,6 +481,9 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
     let has_user_patch = updates.username.is_some() || updates.color.is_some() || updates.profile_picture.is_some()
         || updates.username_font.is_some() || updates.bio.is_some() || updates.status_message.is_some();
     if has_user_patch {
+        if updates.username.is_some() {
+            state.app.sync_name_rule().await;
+        }
         if let Err(error) = state.app.wdb.update_user(db_user_id as u64, updates).await {
             warn!("[sio] update-profile failed: {}", error);
             if matches!(&error, wabidb::error::WabiError::Validation { command, .. } if command == "user_identity") {

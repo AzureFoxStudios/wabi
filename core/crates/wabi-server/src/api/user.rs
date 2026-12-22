@@ -586,6 +586,9 @@ async fn update_settings(
         None
     };
     if !data.is_empty() {
+        if patch.username.is_some() {
+            state.sync_name_rule().await;
+        }
         state.wdb.update_user(auth.user_id as u64, patch).await?;
     }
     if let Some(root) = theme_patch {

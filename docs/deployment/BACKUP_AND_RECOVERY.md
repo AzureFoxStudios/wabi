@@ -50,6 +50,20 @@ The same `admin_policies.json` holds the owner's "Pause all bots" switch under t
 
 The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch and not in `main` yet: whether the bot activity log the owner reads keeps the ids of private chats. A missing or unreadable value means they are left out, also after an upgrade. Nothing is removed from `bot_audit.jsonl`. Restoring an older copy can bring the ids back: check Admin › Privacy after a restore.
 
+## Deleting channels, and look-alike names
+
+On the branch `claude/staff-rooms-and-names` only. The same `admin_policies.json` holds two more settings that only the owner changes:
+
+| Key | Value that relaxes it | Missing, unreadable or damaged |
+|---|---|---|
+| `channel_deletion` | `{"adminsMayDelete": true}`: admins delete channels too | Only the owner deletes channels |
+| `account_names` | `{"refuseLookAlikes": false}`: only exact copies of a name are refused | A name that looks like another account's is refused |
+
+- **After a restore.** An older copy, or an experimental standby you promote, can bring a relaxed answer back. Check Admin, Channels and Admin, Users. The server logs `channel_deletion: admins may delete channels (owner setting)` or `account_names: look-alike names allowed, exact copies refused (owner setting)` at startup while one is relaxed.
+- **A file that cannot be read.** Both strict rules apply, the owner can still delete channels, and the switches cannot be changed until the file is repaired. The server never writes over a file it cannot read.
+- **An older Wabi version** ignores both keys. There every admin can delete channels again, whatever the switch said, and look-alike names are refused. The keys stay in the file, so a newer version finds them again.
+- **After an upgrade**, admins (the accounts in the operator's `admin_user_ids` list included) can no longer delete channels until the owner turns the switch on. A server with no owner account cannot delete channels until ownership is given to somebody, or until the operator writes `channel_deletion` into the file while the server is stopped.
+
 ## AI connections
 
 `ai_connections.json` in the data directory holds the AI invites and hashes of their sign-ins. A missing file means no AI connections. A damaged one stops the start: restore it, or remove it, which ends every AI connection. An older copy can bring back an invite you removed since, but not its access if `bots.json` is newer: the bot of a removed invite is switched off there. Restore the two files together, and check Server Center › AI afterwards.

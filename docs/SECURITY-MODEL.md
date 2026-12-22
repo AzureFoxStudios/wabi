@@ -396,6 +396,30 @@ feedback and albums, and ending presentations in community channels
 (`AppState::outranks_or_peer`). The DM and group fences are unchanged: the switch
 gives no power inside a DM or group.
 
+**Announcement channels, deleting channels and account names** (on the branch
+`claude/staff-rooms-and-names` only, not live).
+
+- A handler that adds or changes content in a room calls
+  `channel_access::require_contribution`: the ordinary write check (human space,
+  role room, timeout, rules) and then, in an Announcement channel, staff rank.
+  Handlers that only remove something keep `require_participation`. A bot ranks 0
+  there. `tests/announcement_write_sites_contract.rs` lists every call; it does
+  not see a writer that uses `require_access` alone.
+- Deleting a community channel is the owner's alone unless `channel_deletion`
+  says `adminsMayDelete: true`. The owner is asked about before the file is read.
+  The delete reads the setting while it holds the membership writer, and the save
+  waits for that lock, so no admin's delete lands after the owner has the answer.
+- A new name that is drawn like an existing username or handle is refused unless
+  `account_names` says `refuseLookAlikes: false`. Then only exact copies are
+  refused, except against the server owner's name and the service bot's, which
+  stay closed to look-alikes. That refusal reads like the one for a copy, and no
+  refusal says whose name it was. Known limit: somebody who tries names one by
+  one still learns which are free, as on any server where names are unique, and
+  members can see each other's names anyway.
+- Both settings read as strict when the file, the key or the value is missing,
+  unreadable or malformed. Existing accounts are never renamed or locked out;
+  `GET /api/admin/users/name-clashes` shows the owner which look alike.
+
 **Who may speak in a voice room** (on the branch `claude/bold-pasteur-gfch5s` only, not live). Every
 path asks the same questions: the built-in relay on each packet, LiveKit when it
 gives out or refreshes a permission, and browser-to-browser shares when one is
@@ -805,6 +829,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
 | GET/POST | `/api/admin/policies/bots_paused` | admin read; owner write; **step-up** (minted within 120 s) only to resume | `{paused}` stored with `changedBy`/`changedAt` in `admin_policies.json`; an unreadable file or value means paused; the answer to a pause adds `inFlightSettled` |
+| GET/POST | `/api/admin/policies/channel_deletion` | admin read; owner write; no step-up | `{adminsMayDelete}` stored with `changedBy`/`changedAt`; anything but a stored `true` means only the owner deletes channels |
+| GET/POST | `/api/admin/policies/account_names` | admin read; owner write; no step-up | `{refuseLookAlikes}` stored with `changedBy`/`changedAt`; anything but a stored `false` refuses look-alike names |
+| GET | `/api/admin/users/name-clashes` | owner only | groups of existing accounts whose names look alike: id, username, handle, open or closed |
 | GET | `/api/admin/bots-paused/waiting` | owner only | totals of waiting Project assistant requests; never a prompt, person, bot or Project |
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |

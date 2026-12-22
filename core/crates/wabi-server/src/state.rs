@@ -1203,6 +1203,54 @@ impl AppState {
         }
     }
 
+    /// The owner's `channel_deletion` setting ("Admins may delete channels").
+    /// Read again for every delete.
+    pub async fn admins_may_delete_channels(&self) -> bool {
+        self.owner_relaxed_to("channel_deletion", "adminsMayDelete", true).await
+    }
+
+    /// Read the owner's `account_names` setting and apply it to the names
+    /// WabiDB admits. True when look-alike names are refused. Call before
+    /// every write that gives an account a name; a hand edit or a restored
+    /// file then counts from the next one.
+    pub async fn sync_name_rule(&self) -> bool {
+        // Read and applied as one step, so an older answer never lands last.
+        static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _order = ORDER.lock().await;
+        let refuse = !self.owner_relaxed_to("account_names", "refuseLookAlikes", false).await;
+        self.wdb.set_lookalike_names_refused(refuse);
+        refuse
+    }
+
+    /// Whether `admin_policies.json` holds exactly `relaxed` for a setting
+    /// whose strict side is the default. A missing file or key, an unreadable
+    /// file, bad JSON and any other value read as strict. No lock, no cache.
+    async fn owner_relaxed_to(&self, key: &str, field: &str, relaxed: bool) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file unreadable; the strict rule applies");
+                return false;
+            }
+        };
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(policies) => match &policies[key][field] {
+                serde_json::Value::Bool(value) => *value == relaxed,
+                serde_json::Value::Null if policies.is_object() && policies.get(key).is_none() => false,
+                _ => {
+                    tracing::warn!(key, "stored value is malformed; the strict rule applies");
+                    false
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, key, "policy file is not valid JSON; the strict rule applies");
+                false
+            }
+        }
+    }
+
     /// The owner's `bots_paused` switch ("Pause all bots"), read from
     /// `admin_policies.json` on every call. False when the file or the key is
     /// missing; true when the file cannot be read, is not a JSON object, or

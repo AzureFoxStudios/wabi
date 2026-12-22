@@ -139,6 +139,7 @@ async fn handle_create(
     let _grants_guard = super::invites::GRANTS.lock().await;
     state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+            state.sync_name_rule().await;
             let user_id = state
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
@@ -759,6 +760,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .map_err(|e| AppError::Internal(format!("bcrypt error: {e}")))?;
     // Claiming a name waits for GRANTS, as registration does.
     let grants_guard = super::invites::GRANTS.lock().await;
+    state.sync_name_rule().await;
     let user_id = state
         .wdb
         .create_user(
