@@ -1014,6 +1014,33 @@ async fn a_word_filter_ban_in_a_voice_room_queues_the_removal_too() {
 }
 
 #[tokio::test]
+async fn a_word_filter_ban_in_a_group_chat_queues_nothing() {
+    let f = Fixture::new().await;
+    let staff = token(&f.state, f.owner, &new_sign_in());
+    for (path, body) in [
+        ("/server-center/safety",
+            json!({"enabled": true, "rules": [{"id": "x", "enabled": true, "name": "ban", "pattern": "canary",
+                "match": "contains", "caseSensitive": false, "action": "ban"}]})),
+        ("/server-center/privacy",
+            json!({"defaultRetention": "forever", "privateContentAutomation": true, "analyticsMode": "off",
+                "externalProcessing": "none", "reportEvidencePreservation": "explicit_report"})),
+    ] {
+        let (status, body) = request(&f.app, "PUT", path, Some(&staff), body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+    let group = "group-filtered";
+    f.state.wdb.create_group(group, "friends", f.member, &[f.member, f.owner]).await.unwrap();
+    // A room record on the LiveKit node, so only the kind of chat can stop a removal.
+    f.open_room(group).await;
+    let member = token(&f.state, f.member, &new_sign_in());
+    let message = json!({"channel_id": group, "content": "canary"});
+    let (status, body) = request(&f.app, "POST", "/messages", Some(&member), message).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("Banned from this channel"), "the filter did not ban: {body}");
+    assert!(f.removals().await.is_empty());
+}
+
+#[tokio::test]
 async fn lifting_a_ban_releases_the_rooms_and_calls_the_removal_back() {
     use wabi_server::jobs::JobStatus::*;
     let f = Fixture::new().await;
