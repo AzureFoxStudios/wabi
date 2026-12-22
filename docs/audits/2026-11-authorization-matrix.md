@@ -97,15 +97,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/boosters.rs:175` | API | `/boosters` | `/tickets/{id}` | GET | `ticket` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:176` | API | `/boosters` | `/tickets/{id}/answer` | POST | `answer` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:177` | API | `/boosters` | `/tickets/{id}/receipt` | POST | `receipt` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/bots.rs:44` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner, gate |
-| `core/crates/wabi-server/src/api/bots.rs:45` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:46` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:47` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/bots.rs:51` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/bots.rs:55` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:56` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/bots.rs:57` | API | `/bot` | `/rooms` | GET | `handle_list_own_rooms` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:58` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/bots.rs:45` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner, gate |
+| `core/crates/wabi-server/src/api/bots.rs:46` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:47` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:48` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/bots.rs:52` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/bots.rs:56` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:57` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/bots.rs:58` | API | `/bot` | `/rooms` | GET | `handle_list_own_rooms` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:59` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:63` | API | `/cad` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:64` | API | `/cad` | `/dwg-to-dxf` | POST | `convert_dwg_to_dxf` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/calls.rs:20` | API | `/calls` | `/sessions` | POST | `create_session` | AuthUser bearer |
@@ -218,7 +218,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/mesh.rs:59` | API | `(nested)` | `/config` | GET | `get_mesh_config` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/mesh.rs:60` | API | `(nested)` | `/heartbeat` | POST | `post_heartbeat` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/messages.rs:53` | API | `/messages` | `/{channel_id}` | GET | `get_messages` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/messages.rs:54` | API | `/messages` | `/` | POST | `send_message` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/messages.rs:54` | API | `/messages` | `/` | POST | `send_message` | AuthUser bearer, channel policy, channel_access module, owner, gate |
 | `core/crates/wabi-server/src/api/nodes.rs:31` | API | `/nodes` | `/` | GET | `list_nodes` | admin |
 | `core/crates/wabi-server/src/api/nodes.rs:32` | API | `/nodes` | `/pairing-tokens` | GET/POST | `list_pairing_tokens, create_pairing_token` | admin |
 | `core/crates/wabi-server/src/api/nodes.rs:36` | API | `/nodes` | `/join` | POST | `join_node` | no handler-level token — REVIEW |

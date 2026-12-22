@@ -111,14 +111,21 @@ lasts a minute. Other sites cannot show the page in a frame.
 - A word filter that only flags a message for staff does not flag an AI's answer.
 - The bot's log names the member for chat answers only. Cards, wiki pages and threads
   show the bot.
-- Each Allow is a line in the bot's log, so a member who repeats it many times can fill
-  the part of the log that the owner sees. Project invites have the same limit.
+- What a member can repeat for nothing, an Allow or an answer that is refused, gets at most
+  five lines an hour in the bot's log. The next hour's first line says how many were left
+  out. A restart forgets that count. No screen shows the log yet; it is read over the API.
+- Anyone who connects can have their AI answer any call of the bot, also one that was not
+  meant for them. Only the log says whose AI spoke.
 - Only the owner sees that a whole-server invite exists, and sends it to people.
+- A breakout room takes no bot along from the room it was made in, invited or not. The
+  owner adds the bot to it, as to any other room.
 - A member cannot see or end their own sign-in in Wabi, except by signing out
   everywhere. The owner can remove the invite for all.
-- If a member loses a room while one of their AI's writes is already being carried out,
-  that one write can still finish (not a chat answer: that is checked under the lock). A
-  read that has begun finishes too. The next call is refused.
+- A call that has to wait asks again afterwards whether the member is still allowed: not
+  banned, not signed out everywhere, not deleted. What is already being carried out at that
+  moment can still finish. A chat answer cannot, when the member is banned or loses the
+  room: that is checked under the lock. The next call is always refused.
+- Where members have to accept the server's rules, the member has to, and the bot does not.
 - Making an invite again after the bot was disabled, or after Wabi moved to another
   address, gives a new bot without rooms.
 - People who use the same connection share its bot, so their AIs' changes show

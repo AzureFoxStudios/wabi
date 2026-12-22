@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
+use super::ai_connect::Member;
 use crate::auth_extractor::{AuthUser, STEPUP_HEADER};
 use crate::bot_policy::AuditEvent;
 use crate::error::{AppError, Result};
@@ -330,9 +331,11 @@ pub(super) async fn rooms_shared_by(state: &AppState, bot: i64, member: i64) -> 
 }
 
 /// `rooms_shared_by` for a tool call: the bot's key must still be good and bots
-/// not paused, asked last as in `handle_list_own_rooms`.
-pub(super) async fn rooms_shared_with(state: &AppState, bot: &AuthUser, member: i64) -> Result<Vec<serde_json::Value>> {
-    let rooms = rooms_shared_by(state, bot.user_id, member).await?;
+/// not paused, asked last as in `handle_list_own_rooms`. The member must still
+/// be allowed after the wait for the gate.
+pub(super) async fn rooms_shared_with(state: &AppState, bot: &AuthUser, member: &Member) -> Result<Vec<serde_json::Value>> {
+    let rooms = rooms_shared_by(state, bot.user_id, member.id).await?;
+    member.require_allowed(state).await?;
     let _current = bot.admit_current(state).await?;
     Ok(rooms)
 }
@@ -552,20 +555,20 @@ async fn handle_send_message(
     auth: AuthUser,
     Json(req): Json<BotSendMessageRequest>,
 ) -> Result<Json<BotSendMessageResponse>> {
-    send_message(state, auth, req, None).await
+    post_as_bot(state, auth, req, None).await
 }
 
 /// `handle_send_message`, also for an AI invite: then `member` is the person
 /// whose sign-in the AI works with. The post needs their right to write there
 /// as well, checked under the same lock, and the bot log names them.
-pub(super) async fn send_message(
+pub(super) async fn post_as_bot(
     state: Arc<AppState>,
     auth: AuthUser,
     req: BotSendMessageRequest,
-    member: Option<i64>,
+    member: Option<Member>,
 ) -> Result<Json<BotSendMessageResponse>> {
     let by_member = |event: AuditEvent| match member {
-        Some(member) => event.actor(member),
+        Some(member) => event.actor(member.id),
         None => event,
     };
     if !auth.is_bot {
@@ -592,7 +595,7 @@ pub(super) async fn send_message(
             drop(membership);
             state
                 .bot_policy
-                .record(by_member(
+                .record_repeatable(by_member(
                     AuditEvent::new(sender_id, "post_refused")
                         .channel(&req.channel_id)
                         .reply_to(req.reply_to.as_deref())
@@ -735,7 +738,13 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str) -> Res
         .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
     match rule {
         Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
-            Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name)))
+            // In the words the member would get (`messages::send_message`): the
+            // name of a rule may be a note for staff.
+            Err(AppError::Forbidden(match rule.reason {
+                Some(reason) if !matches!(rule.action, SafetyAction::Delete) => reason,
+                None if !matches!(rule.action, SafetyAction::Delete) => format!("Safety rule: {}", rule.name),
+                _ => format!("Message blocked by server safety rule: {}", rule.name),
+            }))
         }
         _ => Ok(()),
     }
@@ -755,14 +764,14 @@ async fn authorize_bot_post<'a>(
     state: &'a AppState,
     auth: &AuthUser,
     req: &BotSendMessageRequest,
-    member: Option<i64>,
+    member: Option<Member>,
 ) -> Result<(
     crate::auth_extractor::CurrentAuthorizationGuard,
     tokio::sync::MutexGuard<'a, ()>,
 )> {
     if let Some(member) = member {
-        crate::channel_access::require_chat_participation(state, member, &req.channel_id).await?;
-        require_unfiltered(state, member, &req.content).await?;
+        crate::channel_access::require_chat_participation(state, member.id, &req.channel_id).await?;
+        require_unfiltered(state, member.id, &req.content).await?;
     }
     let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
@@ -784,6 +793,10 @@ async fn authorize_bot_post<'a>(
     // Read before the retention lock: it may read a file.
     let hidden_before = crate::ai_spaces::hidden_before(state, &channel).await;
     let retention_guard = state.retention_policy_lock.lock().await;
+    // After the last long wait, and before the bot's credential is held.
+    if let Some(member) = member {
+        member.require_allowed(state).await?;
+    }
     let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
     if state

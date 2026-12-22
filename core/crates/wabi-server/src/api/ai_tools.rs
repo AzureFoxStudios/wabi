@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{bots, forum, messages, project_tasks, wiki};
+use super::{ai_connect::Member, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -58,7 +58,7 @@ fn tools(reach: &Reach) -> Vec<Value> {
 }
 
 /// Answer one JSON-RPC message. `None` is a notification.
-pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: i64, connection: &Connection, message: Value) -> Option<Value> {
+pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, message: Value) -> Option<Value> {
     let id = message.get("id").cloned();
     let fail = |id: Value, code: i64, words: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":words}});
     let method = match message["method"].as_str() {
@@ -111,10 +111,13 @@ fn words(error: AppError) -> String {
 /// the rules, or change a page that outranks them.
 ///
 /// Each kind of write asks the gate the member's own request would meet.
-async fn member_may_write(state: &AppState, member: i64, channel: &str, name: &str, args: &Value) -> Result<()> {
+async fn member_may_write(state: &AppState, member: Member, channel: &str, name: &str, args: &Value) -> Result<()> {
     if name == "reply_in_chat" {
-        return Ok(()); // `bots::send_message` asks, and logs a refusal.
+        return Ok(()); // `bots::post_as_bot` asks, and logs a refusal.
     }
+    let _membership = state.membership_gate.read().await;
+    member.require_allowed(state).await?;
+    let member = member.id;
     if matches!(name, "create_thread" | "post_in_thread") {
         crate::channel_access::require_chat_participation(state, member, channel).await?;
         return Ok(());
@@ -126,12 +129,12 @@ async fn member_may_write(state: &AppState, member: i64, channel: &str, name: &s
     Ok(())
 }
 
-async fn call(state: Arc<AppState>, bot: AuthUser, member: i64, connection: &Connection, name: &str, mut args: Value) -> std::result::Result<Value, String> {
+async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &Connection, name: &str, mut args: Value) -> std::result::Result<Value, String> {
     // For the whole server before anything else: this also asks about a pause,
     // which is then the answer whatever was sent.
     let rooms = match connection.reach {
         Reach::Project(_) => vec![],
-        Reach::WholeServer => bots::rooms_shared_with(&state, &bot, member).await.map_err(words)?,
+        Reach::WholeServer => bots::rooms_shared_with(&state, &bot, &member).await.map_err(words)?,
     };
     let tools = tools(&connection.reach);
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
@@ -226,7 +229,7 @@ fn body<T: serde::de::DeserializeOwned>(value: Value) -> Result<Json<T>> {
     serde_json::from_value(value).map(Json).map_err(|_| AppError::BadRequest("Invalid tool arguments".into()))
 }
 
-async fn run(state: Arc<AppState>, bot: AuthUser, member: i64, tools: &[Value], channel: &str, name: &str, args: Value) -> Result<Value> {
+async fn run(state: Arc<AppState>, bot: AuthUser, member: Member, tools: &[Value], channel: &str, name: &str, args: Value) -> Result<Value> {
     let id = |key: &str| args[key].as_str().unwrap_or("").to_owned();
     let here = || Path(channel.to_owned());
     let this = |key: &str| Path((channel.to_owned(), id(key)));
@@ -317,7 +320,7 @@ async fn run(state: Arc<AppState>, bot: AuthUser, member: i64, tools: &[Value], 
         }
         "reply_in_chat" => {
             let answer = json!({"channel_id": channel, "content": args["text"], "reply_to": args["messageId"]});
-            let Json(sent) = bots::send_message(state, bot, body(answer)?.0, Some(member)).await?;
+            let Json(sent) = bots::post_as_bot(state, bot, body(answer)?.0, Some(member)).await?;
             json!({"messageId": sent.message_id})
         }
         "list_threads" => {

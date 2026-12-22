@@ -55,3 +55,22 @@ it, ticks rooms, and a member connects their AI app by pressing Allow.
 - Choosing rooms on the Allow page. The owner chooses; the member says yes or no.
 - Different rights per room. A bot that is let in can both read and write there.
 - Showing the invite to all members. The owner sends it to whom they want.
+
+## What a second review changed
+
+After the merge into the branch another AI agent tried to break it, with tests of its
+own. It found no way into a room that is closed to the bot or to the member, and no call
+that hangs. It proved, and these are fixed:
+
+- Where members have to accept the server's rules, no invited AI could write at all,
+  because the bot had to accept them too, and nobody can do that for it. Now the member
+  has to, and only the bot of an AI invite is let off.
+- A call that was waiting while its member was banned or signed out everywhere still went
+  through. It is now asked again after the wait.
+- A member could fill the bot's log with refused answers until the lines that name them
+  were out of the owner's sight.
+- An AI was told the internal name of a word filter where a person gets the filter's own
+  message.
+
+What it proved and is not fixed is written under Limits in
+[AI_CONNECTIONS.md](../features/AI_CONNECTIONS.md). No person has reviewed this.

@@ -113,7 +113,7 @@ try {
 		await panel.screenshot({ path: `${shots}/2-rooms.png` });
 		await panel.getByRole('button', { name: 'Create invite' }).click();
 		await panel.getByRole('alert').filter({ hasText: 'It is a human space' }).waitFor();
-		await panel.getByText('Rooms it may use: #Cellar, #Garden club, #Kitchen table, #Recipes').waitFor();
+		await panel.getByText('Rooms you ticked: #Cellar, #Garden club, #Kitchen table, #Recipes').waitFor();
 		await panel.getByRole('button', { name: 'Copy invite' }).click();
 		await panel.getByRole('button', { name: 'Copied' }).waitFor();
 		await panel.screenshot({ path: `${shots}/3-invite.png` });
@@ -209,7 +209,7 @@ try {
 		await page.screenshot({ path: `${shots}/6-change-rooms.png` });
 		await rooms.getByRole('button', { name: 'Save', exact: true }).click();
 		await rooms.getByText('Saved.').waitFor();
-		await panel.getByText('Rooms it may use: #Cellar, #Garden club, #Recipes').waitFor();
+		await panel.getByText('Rooms you ticked: #Cellar, #Garden club, #Recipes').waitFor();
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
 	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
 	ok('a room the owner takes away is closed at the next call');

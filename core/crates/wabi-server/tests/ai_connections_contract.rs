@@ -1133,3 +1133,126 @@ async fn a_word_filter_stops_the_answer_of_a_members_ai() {
     let log = r.w.json(Method::GET, &format!("/api/bot/audit?botUserId={}", r.bot), &owner, json!(null)).await.1;
     assert!(log.to_string().contains("No turnips"), "{log}");
 }
+
+/// The rules are for people: once the member has accepted them, their AI works.
+#[tokio::test]
+async fn an_ai_works_once_its_member_has_accepted_the_rules() {
+    let r = rooms().await;
+    let w = &r.w;
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let (owner, member) = (token(&w.state, w.owner, false, false), token(&w.state, w.member, false, false));
+    let (status, rules) = w.json(Method::PUT, "/api/server-center/rules", &owner, json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true})).await;
+    assert_eq!(status, StatusCode::OK, "{rules}");
+    let card = || json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Water the beans"});
+    assert!(w.refused(&project, access, "create_card", card()).await.contains("acknowledge"));
+    assert!(r.refused("reply_in_chat", &json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await.contains("acknowledge"));
+
+    let seen = w.json(Method::GET, "/api/server-center/rules", &member, json!(null)).await.1;
+    let (status, said) = w.json(Method::POST, "/api/server-center/rules/ack", &member, json!({"revision": seen["rules"]["revision"]})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    for (name, mut args) in r.covered().await {
+        if name == "update_card" {
+            // It was claimed just before.
+            let now = r.tool("read_card", json!({"roomId": w.project, "taskId": args["taskId"]})).await;
+            args["expectedRevision"] = now["revision"].clone();
+        }
+        r.tool(name, args).await;
+    }
+    w.tool(&project, access, "create_card", card()).await;
+
+    // Another bot of the owner still has to accept them itself.
+    let other = w.state.wdb.create_user("other-bot", None, "x").await.unwrap();
+    let (key, _) = w.state.bot_registry.create(other).await.unwrap();
+    w.state.wdb.add_channel_member(&w.project, other, MemberRole::Member).await.unwrap();
+    let headers = [("authorization", format!("Bot {key}"))];
+    let headers: Vec<_> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let (status, _, said) = w.send(Method::POST, &format!("/api/projects/{}/tasks", w.project), &headers, "application/json", json!({"title": "x", "status": "todo", "priority": "medium"}).to_string()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+    assert!(said.to_string().contains("acknowledge"), "{said}");
+}
+
+/// A call can wait for a ban or a sign-out that is just being carried out. It
+/// is asked again afterwards whether its member is still allowed.
+#[tokio::test]
+async fn a_waiting_call_does_not_outlive_its_members_access() {
+    use std::time::Duration;
+    for ending in ["ban", "sign out everywhere", "delete", "leaves", "invite removed", "bot out of room"] {
+        let r = rooms().await;
+        let w = &r.w;
+        let project = w.connection().await;
+        let (_, tokens) = w.sign_in(&project).await;
+        let access = tokens["access_token"].as_str().unwrap();
+        let project_bot = w.state.ai_connections.connection(&project).await.unwrap().bot_user_id;
+        let card = |room: Option<&str>| {
+            let mut args = json!({"operationId": uuid::Uuid::new_v4().to_string(), "title": "Too late"});
+            if let Some(room) = room { args["roomId"] = json!(room); }
+            json!({"name": "create_card", "arguments": args})
+        };
+        // A ban holds this gate itself.
+        let held = w.state.membership_gate.clone().write_owned().await;
+        let answer = json!({"name": "reply_in_chat", "arguments": {"roomId": r.chat, "messageId": r.called, "text": "Too late"}});
+        let read = json!({"name": "read_chat", "arguments": {"roomId": r.chat}});
+        let calls = futures::future::join_all([
+            w.rpc(&r.id, &r.access, "tools/call", answer),
+            w.rpc(&r.id, &r.access, "tools/call", read),
+            w.rpc(&r.id, &r.access, "tools/call", card(Some(&w.project))),
+            w.rpc(&project, access, "tools/call", card(None)),
+        ]);
+        tokio::pin!(calls);
+        assert!(tokio::time::timeout(Duration::from_millis(400), calls.as_mut()).await.is_err(), "the calls were not held up");
+        match ending {
+            "ban" => w.state.get_blacklist().await.unwrap().add_user(w.member as i64, "out", None).await.unwrap(),
+            "sign out everywhere" => w.state.revoke_user(w.member as i64).await.unwrap(),
+            "delete" => { w.state.wdb.delete_user(w.member).await.unwrap(); }
+            "leaves" => for room in [&r.chat, &w.project] { w.state.wdb.remove_channel_member(room, w.member).await.unwrap(); },
+            "invite removed" => for (id, bot) in [(&r.id, r.bot), (&project, project_bot)] {
+                w.state.bot_registry.disable(bot).await.unwrap();
+                w.state.ai_connections.remove(id).await.unwrap();
+            },
+            _ => for (room, bot) in [(&r.chat, r.bot), (&w.project, r.bot), (&w.project, project_bot)] { w.state.wdb.remove_channel_member(room, bot).await.unwrap(); },
+        }
+        drop(held);
+        for (status, reply) in calls.await {
+            assert_eq!((status, &reply["result"]["isError"]), (StatusCode::OK, &json!(true)), "{ending}: {reply}");
+        }
+        let chat = w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap();
+        assert!(!chat.iter().any(|message| message.content == "Too late"), "{ending}");
+    }
+}
+
+/// Repeating what is refused does not push the lines that name a member out of
+/// what the owner can read.
+#[tokio::test]
+async fn refused_answers_do_not_fill_the_bot_log() {
+    let r = rooms().await;
+    let w = &r.w;
+    let owner = token(&w.state, w.owner, false, false);
+    let sent = r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
+    for _ in 0..40 {
+        r.refused("reply_in_chat", &json!({"roomId": r.chat, "messageId": "none", "text": "x"})).await;
+        assert_eq!(w.allow(&r.id, w.member, w.ask(&r.id, &r.client)).await.0, StatusCode::OK);
+    }
+    let log = w.json(Method::GET, &format!("/api/bot/audit?botUserId={}&limit=1000", r.bot), &owner, json!(null)).await.1;
+    let entries = log["entries"].as_array().unwrap();
+    let lines = |event: &str| entries.iter().filter(|entry| entry["event"] == event && entry["actorUserId"] == w.member).count();
+    assert!(entries.iter().any(|entry| entry["messageId"] == sent["messageId"]), "{log}");
+    // A few are written, so that the owner sees what is refused; the rest are counted.
+    assert_eq!((lines("post"), lines("post_refused"), lines("ai_allowed")), (1, 5, 5), "{log}");
+}
+
+/// The AI is told what the member would be told, not what staff call the rule.
+#[tokio::test]
+async fn a_word_filter_tells_an_ai_what_it_tells_a_person() {
+    let r = rooms().await;
+    let (owner, member) = (token(&r.w.state, r.w.owner, false, false), token(&r.w.state, r.w.member, false, false));
+    for action in ["warn", "delete"] {
+        let rule = json!({"id": "r1", "enabled": true, "name": "Watch the new people", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": action, "reason": "Please talk about something else"});
+        let (status, saved) = r.w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (_, person) = r.w.json(Method::POST, "/api/messages", &member, json!({"channel_id": r.chat, "content": "turnip"})).await;
+        let ai = r.refused("reply_in_chat", &json!({"roomId": r.chat, "messageId": r.called, "text": "turnip"})).await;
+        assert_eq!(ai, format!("Access refused. {}", person["error"].as_str().unwrap()), "{action}");
+    }
+}
