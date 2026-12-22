@@ -22,11 +22,16 @@ FRONT_DOOR_PROBLEM=""
 # Puts the value of KEY in FILE in FRONT_DOOR_VALUE; empty when it is missing.
 # Returns 1 when readers of .env may not agree what the line says.
 front_door_value() {
+  local LC_ALL=C line="" plain='^[A-Z_]+=([A-Za-z0-9._/:;,-]*)'$'\r''$'
   call_relay_read "$2" "$1"
   FRONT_DOOR_VALUE=""
   [[ "$RELAY_PRESENT" != "no" ]] || return 0
   FRONT_DOOR_VALUE="$(call_relay_first_reading)"
-  [[ "$RELAY_PRESENT" == "yes" && "$RELAY_OPAQUE" == "false" ]]
+  [[ "$RELAY_PRESENT" == "yes" ]] || return 1
+  [[ "$RELAY_OPAQUE" != "false" ]] || return 0
+  # A plain line that is only in doubt because the file has Windows line endings.
+  line="$(LC_ALL=C grep -aE "^$1=" -- "$2" | tail -n 1)" || return 1
+  [[ "$line" =~ $plain && "${BASH_REMATCH[1]}" == "$FRONT_DOOR_VALUE" ]]
 }
 
 # Reads the front door from FILE. Sets FRONT_DOOR_SAVED (proxy, direct, or empty

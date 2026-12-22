@@ -22,7 +22,9 @@
 # Let's Encrypt / ACME — no manual cert management needed.
 #
 # If you don't have a domain, use ":80" instead of the domain name
-# to listen on plain HTTP (no TLS is possible without a domain).
+# to listen on plain HTTP (no TLS is possible without a domain). Then also take
+# "; upgrade-insecure-requests" out of the Content-Security-Policy line: with it,
+# browsers ask for the app's files over https and get nothing.
 #
 # Usage:
 #   sudo cp Caddyfile.example /etc/caddy/Caddyfile   (this replaces what is there)

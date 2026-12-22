@@ -204,6 +204,47 @@ class ProxyTest(Install):
         self.assertEqual(self.run_script(root, '--reconfigure', '--no-turn-profile')[0], 0)
         self.assertNotIn('WABI_PORT_OUT', self.values(root))
 
+    def test_a_rewrite_keeps_the_key_the_database_needs(self):
+        # Without it the server refuses to start. A Docker-only install has no
+        # frontend/.env, so its first launch.sh run writes .env from scratch.
+        root_key = 'ab' * 32
+        old = f'WABIDB_ROOT_KEY={root_key}\nWABI_JWT_KEY={SECRET}\n' + PROXY
+        root = self.install(old, frontend=None)
+        code, output, _ = self.run_script(root, '--no-turn-profile')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.values(root)['WABIDB_ROOT_KEY'], root_key)
+        self.assertEqual(self.values(root)['WABI_JWT_KEY'], SECRET)
+        self.assertNotIn(root_key, output)
+        self.stops(self.install('WABIDB_ROOT_KEY="ab$X"\n'), '--reconfigure', says='WABIDB_ROOT_KEY')
+
+    def test_a_rewrite_keeps_the_rented_relays_call_relay(self):
+        relay = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.10:3478\nWABI_TURN_SECRET={SECRET}\n'
+        root = self.install(READY + 'WABI_PORT_OUT=192.0.2.2:3001\n' + relay, 'CALLS=external_turn\n')
+        code, output, _ = self.run_script(root, '--reconfigure')
+        self.assertEqual(code, 0, output)
+        for line in relay.splitlines():
+            self.assertIn(line, (root / '.env').read_text().splitlines())
+
+    def test_a_shut_port_stays_shut_however_the_line_is_written(self):
+        for line in ('WABI_PORT_OUT=127.0.0.1:${WPORT:-3001}', 'export WABI_PORT_OUT=127.0.0.1:3001',
+                     'WABI_PORT_OUT="127.0.0.1:3001" # mine'):
+            with self.subTest(line):
+                root = self.install(READY + line + '\n')
+                code, output, _ = self.run_script(root, '--reconfigure', '--no-turn-profile')
+                self.assertEqual(code, 0, output)
+                self.assertRegex((root / '.env').read_text(), r'WABI_PORT_OUT=127\.0\.0\.1:')
+
+    def test_windows_line_endings(self):
+        text = (READY + PROXY + 'WABI_EDGE_PREFIX=192.0.2\nWABI_PORT_OUT=127.0.0.1:3001\n').replace('\n', '\r\n')
+        for script, args in (('launch.sh', ('--no-turn-profile',)), ('launch.sh', ('--reconfigure', '--no-turn-profile')),
+                             ('deploy-clean.sh', ('--no-prune-images',))):
+            with self.subTest(script, args=args):
+                root = self.install(None)
+                (root / '.env').write_bytes(text.encode())
+                code, output, ups = self.run_script(root, *args, script=script)
+                self.assertEqual(code, 0, output)
+                self.assertIn('-f docker-compose.proxy.yml', ups[0])
+
     def test_what_stops_the_script_before_it_writes(self):
         for name, env_text, config, shell, says in (
                 ('no domain', 'WABI_FRONT_DOOR=proxy\n', None, {}, 'Set WABI_PROXY_DOMAIN in .env'),

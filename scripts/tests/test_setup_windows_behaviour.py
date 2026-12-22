@@ -630,7 +630,7 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         fresh = self.run_ok(make_root(self.tmp, None), self.PUBLIC)
         self.assertEqual(env_lines(fresh['frontend_env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
         self.assertEqual(env_lines(fresh['env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
-        self.assertNotIn('Google', json.dumps(fresh['json']))
+        self.assertNotIn(notice, json.dumps(fresh['json']))
 
     def test_a_replaced_giphy_key_is_named_but_not_shown(self):
         root = make_root(self.tmp, None, {'frontend/.env': 'VITE_GIPHY_API_KEY=test-giphy-old\n'})

@@ -34,8 +34,9 @@ services:
       - WABI_TRUSTED_PROXIES=${WABI_TRUSTED_PROXIES:-${WABI_TUNNEL_EDGE_PREFIX:-10.213.48}.2/32}
 
   caddy-tunnel:
-    # Only the containers on wabi-tunnel-edge reach it. A port on this machine
-    # would let any program here pretend to be any visitor.
+    # No port on this machine: other computers and other containers cannot reach
+    # this Caddy. A program running on this machine itself still can, at its
+    # container address, and could then pretend to be any visitor.
     ports: !reset []
     volumes: !override
       - ./Caddyfile.tunnel-edge:/etc/caddy/Caddyfile:ro,z

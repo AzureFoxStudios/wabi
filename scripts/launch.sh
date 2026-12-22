@@ -1068,7 +1068,7 @@ keep_copy() {
 # The lines that keep the server's port shut, for the .env that
 # configure_defaults writes from scratch. They go to FRONT_DOOR_LINES.
 front_door_lines_to_keep() {
-  local key value named="" shut_port='^(\[[0-9A-Fa-f:]+\]|[0-9.]+):[0-9]+$'
+  local key value line named="" shut_port='^(\[[0-9A-Fa-f:]+\]|[0-9]+\.[0-9.]+):.+$'
   local -a keys=()
   FRONT_DOOR_LINES=""
   if [[ "$FRONT_DOOR" == "proxy" ]]; then
@@ -1084,9 +1084,24 @@ front_door_lines_to_keep() {
   if [[ "$FRONT_DOOR_VALUE" =~ $shut_port ]]; then
     keys+=(WABI_PORT_OUT)
     [[ " ${keys[*]} " == *" WABI_TRUSTED_PROXIES "* ]] || keys+=(WABI_TRUSTED_PROXIES)
+    # A home server behind a rented relay: the call relay there has its own key.
+    front_door_value WABI_TURN_SECRET "$ENV_FILE" || true
+    [[ -z "$FRONT_DOOR_VALUE" ]] || keys+=(WABI_TURN_ENABLED WABI_TURN_URI WABI_TURN_SECRET)
   fi
+  # The server refuses to start when its data was made with a key it no longer has.
+  keys+=(WABIDB_ROOT_KEY WABI_JWT_KEY)
   for key in "${keys[@]}"; do
-    if ! front_door_value "$key" "$ENV_FILE" || [[ "$FRONT_DOOR_VALUE" == *[!][A-Za-z0-9._/:\;,\ -]* ]]; then
+    if ! front_door_value "$key" "$ENV_FILE" || [[ "$FRONT_DOOR_VALUE" == *[!][A-Za-z0-9._/:\;,\ +=@-]* ]]; then
+      case "$key" in
+        WABI_PORT_OUT|WABI_TRUSTED_PROXIES|WABI_TURN_*|WABI_JWT_KEY)
+          # As it is written: whoever read the old line reads this one the same.
+          line="$(LC_ALL=C grep -aE "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=" "$ENV_FILE" | tail -n 1 || true)"
+          [[ -n "$line" ]] || continue
+          FRONT_DOOR_LINES+=$'\n'"${line%$'\r'}"
+          named+=" $key"
+          continue
+          ;;
+      esac
       front_door_stop "launch.sh would keep the $key line in the new .env, but it cannot be sure what the line says. Write it as $key=value with nothing before or behind it, and run again."
     fi
     value="${FRONT_DOOR_VALUE// /}"
@@ -1494,6 +1509,15 @@ if [[ -f "$ENV_FILE" ]]; then
   exec 2>&"$launch_stderr" {launch_stderr}>&-
   wait_for_env_messages
 fi
+
+# With Windows line endings bash leaves a CR behind these, and Compose would get
+# it from this script's environment.
+for front_door_key in COMPOSE_FILE COMPOSE_PROFILES WABI_PORT_OUT WABI_TRUSTED_PROXIES WABI_PROXY_LOCAL_PORT \
+  WABI_EDGE_PREFIX WABI_TUNNEL_EDGE_PREFIX WABI_FRONT_DOOR WABI_PROXY_DOMAIN; do
+  if [[ "${!front_door_key:-}" == *$'\r' ]]; then
+    printf -v "$front_door_key" '%s' "${!front_door_key%$'\r'}"
+  fi
+done
 
 if [[ -n "$CLI_WABI_MODE" ]]; then
   WABI_MODE="$CLI_WABI_MODE"

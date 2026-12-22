@@ -29,6 +29,12 @@ class RelayGuideTest(unittest.TestCase):
         for _, code in self.blocks:
             self.assertNotIn('docker-compose.proxy.yml', code)
 
+    def test_the_relay_reaches_one_port_at_home(self):
+        # INPUT alone would leave every port that Docker opens in reach.
+        self.assertEqual(self.text.count('iptables -t mangle -I PREROUTING -i %i'), 2)
+        for rule in re.findall(r'PostUp = (.+)', self.text):
+            self.assertIn('PostDown = ' + rule.replace(' -I ', ' -D '), self.text)
+
     def test_ssh_stays_open(self):
         self.assertLess(self.text.index('ufw allow OpenSSH'), self.text.index('ufw enable'))
 
