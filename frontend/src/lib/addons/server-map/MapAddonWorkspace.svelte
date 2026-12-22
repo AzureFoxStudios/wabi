@@ -53,21 +53,57 @@
 </div>
 
 <style>
-	.maps-addon-root { width:100%; min-width:0; display:flex; flex-direction:column; min-height:0; height:100%; }
-	.maps-views { display:flex; gap:.3rem; padding:.35rem .4rem; border-bottom:1px solid var(--color-border-primary, #464158); }
-	.maps-views button { border:0; border-radius:.45rem; padding:.45rem .8rem; background:transparent; color:var(--text-secondary, #b7b7c8); cursor:pointer; }
-	.maps-views button.active { background:var(--surface-raised, #302d3f); color:var(--text-primary, #fff); font-weight:700; }
-	.maps-views button:focus-visible { outline:2px solid var(--accent-primary, #a89cff); }
-	.maps-addon-shell { display:grid; flex:1; grid-template-columns:minmax(0,1fr); min-height:0; gap:.55rem; }
-	.maps-addon-shell.inactive { display:none; }
-	.field-view { flex:1; min-height:0; }
-	.map-surface { flex:1; min-width:0; min-height:0; }
-	.board-rail { min-width:0; overflow:auto; padding:.35rem; }
-	.maps-addon-shell.compact { display:flex; flex-direction:column; overflow:auto; }
-	.maps-addon-shell.compact .map-surface { min-height:320px; }
-	.maps-addon-shell.compact .board-rail { flex:0 0 auto; }
-	@media (max-width: 900px) {
-		.maps-addon-shell { display:flex; flex-direction:column; overflow:auto; }
-		.map-surface { min-height:420px; }
+	.maps-addon-root {
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+		min-width: 0;
+		height: 100%;
+		min-height: 0;
+	}
+	.maps-views {
+		display: flex;
+		gap: 20px;
+		padding-inline: 20px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.maps-views button {
+		height: 40px;
+		margin-bottom: calc(-1 * var(--w-bw));
+		padding: 0;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		background: none;
+		color: var(--w-mute);
+		font: var(--w-t-label);
+		cursor: pointer;
+	}
+	.maps-views button:hover,
+	.maps-views button.active {
+		color: var(--w-text);
+	}
+	.maps-views button.active {
+		border-bottom-color: var(--w-sig);
+	}
+	.maps-addon-shell {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.maps-addon-shell.inactive {
+		display: none;
+	}
+	.map-surface,
+	.field-view {
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+	.compact {
+		overflow: auto;
+	}
+	.compact .map-surface {
+		min-height: 320px;
 	}
 </style>

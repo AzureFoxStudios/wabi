@@ -8420,6 +8420,10 @@
     "opening_viewer": "Abriendo visor de modelos…"
   },
   "map_stage": {
+    "places_loading": "Cargando lugares guardados…",
+    "places_none": "Este servidor aún no tiene lugares guardados.",
+    "places_unavailable": "Los lugares guardados no están disponibles. Puedes explorar igual.",
+    "add_place": "Añadir un lugar",
     "waypoint": "Punto de referencia",
     "save_failed": "No se pudieron guardar los puntos de referencia en este dispositivo.",
     "slow_loading": "La carga del mapa tarda más de lo esperado. Puedes abrir el mapa estándar mientras se reconecta.",

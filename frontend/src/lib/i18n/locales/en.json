@@ -8420,6 +8420,10 @@
     "opening_viewer": "Opening model viewer…"
   },
   "map_stage": {
+    "places_loading": "Loading saved places…",
+    "places_none": "No saved places on this server yet.",
+    "places_unavailable": "Saved places are unavailable. You can still explore.",
+    "add_place": "Add a place",
     "waypoint": "Waypoint",
     "save_failed": "Could not save waypoints on this device.",
     "slow_loading": "Map loading is taking longer than expected. You can open the standard map while it reconnects.",
