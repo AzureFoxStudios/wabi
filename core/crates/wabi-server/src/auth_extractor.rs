@@ -813,6 +813,181 @@ mod tests {
         }
     }
 
+    /// A bot's request that is still open, with the owner's rotation of that
+    /// bot's key waiting for it. The rotation holds the revocations and owner
+    /// readers while it waits for the bot list.
+    async fn rotation_waiting_for_an_open_bot_request(secret: &str) -> (
+        tempfile::TempDir,
+        Arc<AppState>,
+        [i64; 2],
+        CurrentAuthorizationGuard,
+        tokio::task::JoinHandle<Result<Option<String>, AppError>>,
+    ) {
+        let (directory, state) = state(secret).await;
+        let state = Arc::new(state);
+        let owner = state.wdb.create_user("held-owner", None, "hash").await.unwrap();
+        assert!(state.claim_ownership(owner as i64, "held-owner").await.unwrap());
+        let bot = state.wdb.create_user("held-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let bot_auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let request = bot_auth.admit_current(&state).await.unwrap();
+        let owner_auth = authenticate_access_token(&state, &make_token(secret, &owner.to_string(), false))
+            .await
+            .unwrap();
+        let rotating = state.clone();
+        let rotation = tokio::spawn(async move {
+            rotating
+                .owner_bot_operation(owner_auth, move |state| async move { Ok(state.bot_registry.rotate(bot).await?) })
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                tokio::pin!(reader);
+                if futures::poll!(reader.as_mut()).is_pending() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the rotation never queued behind the held credential");
+        (directory, state, [owner as i64, bot as i64], request, rotation)
+    }
+
+    /// Every registration asks whether the server has an owner. It must not
+    /// queue for the owner record to do so: the waiting rotation holds that
+    /// record, the rotation waits for the bot's request, and the bot's request
+    /// would then wait behind the registration to ask who the owner is.
+    #[tokio::test]
+    async fn a_registration_never_blocks_a_bot_request_that_a_rotation_waits_for() {
+        use std::time::Duration;
+        let (_directory, state, [owner, bot], request, rotation) =
+            rotation_waiting_for_an_open_bot_request("registration-owner-queue").await;
+        let newcomer = state.wdb.create_user("held-newcomer", None, "hash").await.unwrap() as i64;
+        let registering = state.clone();
+        let registration = tokio::spawn(async move { registering.claim_ownership(newcomer, "held-newcomer").await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !registration.is_finished() && state.owner_user_id.try_read().is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the registration never reached the owner record");
+
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), state.is_owner(bot))
+                .await
+                .expect("a bot's request waited behind a registration to ask who the owner is"),
+        );
+        assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(5), registration)
+                .await
+                .expect("the registration waited for the bot's request")
+                .unwrap()
+                .unwrap(),
+            "a later registration claimed an owned server",
+        );
+        drop(request);
+        assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+            .await
+            .expect("the rotation never finished")
+            .unwrap()
+            .unwrap()
+            .is_some());
+        assert_eq!(*state.owner_user_id.read().await, Some(owner));
+        assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(owner as u64));
+    }
+
+    /// The operator's owner reset replaces the owner record, so it waits for
+    /// the rotation. It must wait where the bot's request cannot get stuck
+    /// behind it, and nobody may see the new owner before it is stored.
+    #[tokio::test]
+    async fn an_owner_reset_never_blocks_a_bot_request_that_a_rotation_waits_for() {
+        use std::time::Duration;
+        for change_owner in [false, true] {
+            let (_directory, state, [owner, bot], request, rotation) =
+                rotation_waiting_for_an_open_bot_request("reset-owner-queue").await;
+            let other = state.wdb.create_user("held-other", None, "hash").await.unwrap() as i64;
+            let target = if change_owner { other } else { owner };
+            let resetting = state.clone();
+            let reset = tokio::spawn(async move { resetting.set_owner_durably(target, None).await });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while state.owner_user_id.try_read().is_ok() && state.revocations.try_read().is_ok() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the reset never queued behind the rotation");
+
+            let seen = tokio::time::timeout(Duration::from_secs(2), async {
+                (state.is_owner(bot).await, state.is_owner(owner).await, state.needs_setup().await)
+            })
+            .await
+            .expect("a bot's request waited behind an owner reset to ask who the owner is");
+            assert_eq!(seen, (false, true, false), "the owner changed before the reset was stored");
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(owner as u64));
+            assert!(!rotation.is_finished(), "the rotation overtook the bot's open request");
+            assert!(!reset.is_finished(), "the reset overtook the rotation");
+            drop(request);
+            assert!(tokio::time::timeout(Duration::from_secs(5), rotation)
+                .await
+                .expect("the rotation never finished")
+                .unwrap()
+                .unwrap()
+                .is_some());
+            assert!(tokio::time::timeout(Duration::from_secs(5), reset)
+                .await
+                .expect("the reset never finished")
+                .unwrap()
+                .unwrap());
+            assert_eq!(*state.owner_user_id.read().await, Some(target));
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(target as u64));
+        }
+    }
+
+    /// Claims that all start before the server has an owner still give one
+    /// owner. The instance gate holds them back so they start together.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn owner_claims_that_start_together_give_exactly_one_owner() {
+        let (_directory, state) = state("together-owner-claims").await;
+        let state = Arc::new(state);
+        let mut accounts = Vec::new();
+        for index in 0..8 {
+            accounts.push(state.wdb.create_user(&format!("claimant-{index}"), None, "hash").await.unwrap() as i64);
+        }
+        for round in 0..600 {
+            *state.owner_user_id.write().await = None;
+            let paused = state.instance_operations.quiesce().await.unwrap();
+            let claims: Vec<_> = accounts
+                .iter()
+                .map(|&account| {
+                    let state = state.clone();
+                    tokio::spawn(async move { (account, state.claim_ownership(account, "claimant").await.unwrap()) })
+                })
+                .collect();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while state.instance_operations.waiting_operations() < accounts.len() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the claims never waited for the instance gate");
+            drop(paused);
+            let mut winners = Vec::new();
+            for claim in claims {
+                let (account, won) = claim.await.unwrap();
+                if won {
+                    winners.push(account);
+                }
+            }
+            assert_eq!(winners.len(), 1, "round {round}: {winners:?} all became the owner");
+            assert_eq!(*state.owner_user_id.read().await, Some(winners[0]));
+            assert_eq!(state.wdb.get_owner_user_id().await.unwrap(), Some(winners[0] as u64));
+        }
+    }
+
     #[tokio::test]
     async fn bot_admission_rechecks_original_fingerprint_without_applying_account_floors() {
         for action in ["rotate", "disable"] {
