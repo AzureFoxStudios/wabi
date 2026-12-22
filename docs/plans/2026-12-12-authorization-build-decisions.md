@@ -143,24 +143,24 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Both. Whoever closes guest access (or turns on invite-only, closed or raid mode) chooses between signing guests out at once and a gentler notice that tells guests the server is closing to them and asks them to register. Built so far: only 'sign guests out now'. Every guest is signed out whenever guest access is closed: on save, when raid mode starts, at startup and every 60 seconds.
   - Then (the agent's choice, open to your correction): Agent's reading, which the owner can correct: the gentler choice still ends guest logins after a stated grace time.
   - Then (the agent's choice, open to your correction): The gentler notice still ends guest logins when its grace time runs out. The choice "sign guests out now" is the one selected in advance.
-  - Stands: Partly built: 4 tasks; 1 built (8c2), 3 queued (8e, 8f). Sign-out part built in round 8c2 (eafd701). Not merged, not deployed.
+  - Stands: Built: 4 tasks; 1 built in round 8c2 (eafd701) and live, 3 built on 22 December (`c6953d9`, `7a01cd8`, `3993e7b`). Whoever closes guest access may give guests notice of 1 to 60 minutes; guests then see a banner with the time. A restart of the server during a notice ends the notice. Merged into the branch the same day. On the branch only, not live. Not tried on a real phone.
 - **Question 3.** May guests call a person directly?
   - Decided (your decision): Guests cannot ring a person directly. They can still join voice channels they are allowed into.
   - Then (the agent's choice, open to your correction): A guest may answer a call a member places to them. A guest may join a group call already running in a chat they belong to. A guest cannot place a call.
-  - Stands: Partly built: 1 task, its server half built on 22 December (`73cd684`). The server refuses a guest who rings a person or starts a group call, and a guest who joins a running group call rings nobody (test: `a_guest_rings_nobody_but_may_join_a_running_group_call`). Still to do: the call buttons of an open private chat, and a plain sentence when a guest tries to start a group call. On the branch only, not live.
+  - Stands: Built: 1 task. The server half (`73cd684`) is live since 22 December: a guest who rings a person or starts a group call is refused, and a guest who joins a running group call rings nobody (test: `a_guest_rings_nobody_but_may_join_a_running_group_call`). The call buttons and the plain sentence for a guest came with `ffbfb1b`; that half is on the branch only. Not tried on a real phone.
 - **Question 4.** May guests use a project assistant?
   - Decided (your decision): Registered members only: guests cannot start, pause, cancel or take over a project assistant's work (the owner's second reply on 10 December). As built, the server refuses a guest who asks for assistant work or tries to pause, cancel, take over or resume a run, and writes nothing. The web screen shows guests one line in place of the request form and hides the run controls.
   - Stands: Built: 1 task; 1 built (8b1). Round 8b1, 10 December; recorded as fixed. Not merged, not deployed. The guest view of the project assistant has not been seen on a real device.
 - **Question 5.** May guests change Lore files?
   - Decided (your decision): Default: guests cannot change Lore files, even when Lore is 'open'. A setting lets the owner or admins allow it.
-  - Stands: Queued: 3 tasks; 3 queued (8e, 8f).
+  - Stands: Built: 3 tasks, on 22 December (server `302313d`, switch `f471e4f`). Off until an admin or the owner turns it on. Seen against a stand-in Lore server only. Still possible for a guest who has Lore rights: creating an empty repo, branch, lock or chat link. Merged into the branch the same day. On the branch only, not live. Not tried on a real phone.
 - **Question 6.** May guests vote on forum posts?
   - Decided (your decision): Guest votes on forum posts are blocked. As built on the server, a guest's vote is refused and nothing is written. Votes guests cast before the change stay in the score, because the score keeps only totals. Guests still see posts and their vote counts. Since 22 December the forum screen shows guests the score without vote buttons.
-  - Stands: Built: 2 tasks; 2 built (8b1, and 22 December). The server part, built in round 8b1 on 10 December, is live. The forum shows guests the score without vote buttons since 22 December (`0e906c8`), on the branch only.
+  - Stands: Built: 2 tasks; 2 built (8b1, and 22 December). The server part, built in round 8b1 on 10 December, is live. The forum shows guests the score without vote buttons since 22 December (`0e906c8`), live since that day.
 - **Question 7.** May guests have a profile picture or banner?
   - Decided (your decision): Guests may link a picture or banner. It is removed when the guest leaves. The owner can switch guest pictures off. The owner or admins can set the generic guest picture and banner.
   - Then (the agent's choice, open to your correction): Yes. Until someone saves the setting, guests may link a picture.
-  - Stands: Queued: 4 tasks; 4 queued (8e, 8f, 8g). A default the build uses. No commit named in these lines.
+  - Stands: Built: 4 tasks, on 22 December (`241cd51`, `ecd71c2`, `bd3217f`). On until the owner turns it off, as decided; an unreadable settings file means off. There is no field yet where a guest types a picture address. Merged into the branch the same day. On the branch only, not live. Not tried on a real phone.
 - **Question 8.** Who may see the helper machines and their addresses?
   - Decided (your decision): Registered members only, not guests or bots. As built, the helper list and the local-network route pass refuse a guest or a bot. A bot is also refused on the four media room routes that carry a helper's id and address. The media set-up answer names the LiveKit or helper address only to a signed-in caller that is not a bot.
   - Then (the agent's choice, open to your correction): The agent's choice for 8: a guest still gets the address of the helper that carries a call they may join.
@@ -199,16 +199,16 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 7.** How much of the live member list does a guest receive?
   - You said: "7a"
   - Decided (your decision): (a): only members in rooms the guest shares.
-  - Stands: Queued: 11 tasks; 11 queued (8e, 8f). Tasks are in the build order; nothing built is named.
+  - Stands: Built: 11 tasks, on 22 December (server `1293bda`, `d6f4ca3`; app `9efb902`, `4706fd2`). A guest is told only about people in rooms the guest has joined: in the first list, live, over REST and in voice rooms. Still open: live events about a staff action on a named member still carry that member's id to guests (task `f6-staff-actions-on-named-members-skip-guests`). Merged into the branch the same day. On the branch only, not live. Not tried on a real phone.
 - **Guests and staff actions (6).** Which staff actions are kept from guests?
   - Decided (the agent's choice, open to your correction): Unbans count with bans, and voice deafen with voice mute. A guest still gets events about its own account. Staff-given badges are left as they are.
   - Stands: Queued. Planned; nothing built is named.
 - **Guests and the member list (7).** What does 'shares a room' mean for a guest's member list?
   - Decided (the agent's choice, open to your correction): 'Shares a room' means rooms the guest has joined, not rooms it could open. The rule covers the first list, live updates, voice rosters and the REST directory. Staff are not an exception.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built on 22 December (`1293bda`, `d6f4ca3`). On the branch only, not live.
 - **Where two plans disagreed: role changes and guests.** Is a role change sent to guests?
   - Decided (the agent's choice, open to your correction): Settled by the agent: a role change that staff make on a member is not sent to guests (answer 6). One a member makes themselves is sent to guests who share a joined room with them (answer 7).
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Partly built on 22 December (`1293bda`): a guest is told of a role change only for itself and for people in rooms it has joined. Still queued: leaving out changes that staff make (`f6-staff-actions-on-named-members-skip-guests`). On the branch only, not live.
 - **Where two plans disagreed: mutes inside a call.** Does a guest in a call see who is muted?
   - Decided (the agent's choice, open to your correction): Settled by the agent: inside a call a guest has joined, it still sees who is muted, because it hears that anyway.
   - Stands: Queued. Planned; nothing built is named.
@@ -1250,7 +1250,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 41.** Is a room behind a role hidden from people who cannot open it?
   - Decided (your decision): Both. A room behind a role is hidden from people who cannot open it, unless members can pick that role themselves; the role then says which rooms it opens.
-  - Stands: Queued: 3 tasks; 3 queued (8d, 8f).
+  - Stands: Partly built: 2 tasks; 1 built on 22 December (`4e3067a`): the Welcome board names a room behind a role only to people who can open it and to members who may pick that role themselves. Still queued: the words on the role card that say which rooms it opens (8d, 8f). The built part is on the branch only, not live.
 - **twelve follow-up questions.** What became of the twelve follow-up questions the owner answered in the fourth and fifth replies?
   - Decided (your decision): Settled by the owner's fourth and fifth replies, together with the guardrail design for question 32. These lines name as built, from those two replies: the fifth reply's answers 4 and 8 and the fourth reply's line on same-network routes for media rooms. The rest are not named here.
   - Stands: Partly built. Three items named as built in rounds 8c1 and 8c2. The others are not named in these lines.

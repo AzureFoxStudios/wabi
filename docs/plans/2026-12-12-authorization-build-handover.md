@@ -17,7 +17,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a third done: **145 tasks built, 242 queued, 24 held.** Eight more are partly built and stay queued with a note.
+- Building the owner's answers is about a third done: **168 tasks built, 219 queued, 24 held.** Eight more are partly built and stay queued with a note.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -81,7 +81,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 |---|---|---|---|---|---|---|---|---|
 | Rank and staff powers | 16 | 10 | 1 | 0 | 0 | 0 | 2 | 3 |
 | The "admins can act on other admins" switch | 17 | 11 | 1 | 5 | 0 | 0 | 0 | 0 |
-| Guests | 20 | 7 | 2 | 9 | 0 | 0 | 1 | 1 |
+| Guests | 20 | 13 | 1 | 4 | 0 | 0 | 1 | 1 |
 | Accounts and sign-in | 21 | 11 | 4 | 5 | 0 | 0 | 1 | 0 |
 | Moderation, safety and reports | 13 | 1 | 1 | 10 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 8 | 1 | 3 | 0 | 0 | 0 | 1 |
@@ -100,8 +100,8 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Set-up walkthrough and admin dashboard | 10 | 0 | 0 | 9 | 1 | 0 | 0 | 0 |
 | Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
 | How the work is run | 21 | 4 | 0 | 2 | 2 | 1 | 12 | 0 |
-| Other | 6 | 0 | 1 | 3 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **102** | **34** | **85** | **4** | **23** | **28** | **13** |
+| Other | 6 | 0 | 2 | 2 | 0 | 0 | 1 | 1 |
+| **All** | **289** | **108** | **34** | **79** | **4** | **23** | **28** | **13** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -354,6 +354,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Forum votes on the screen (22 December) | 1 | Guests see the score without vote buttons (`0e906c8`), one of the repairs of the browser walkthrough, merged at `3116aaf`. On the branch only. | No full run is recorded here. |
 | The owner ends one session by its id (22 December) | 2 | It needs the owner's password again (`9bc9138`), and it ends the whole sign-in, not one token that the device renews at once (`6e9ce43`) (S2). On the branch only. | Full server run on `5a1acf5`: 1,593 passed, 13 failed, the 13 known sandbox-only failures. Reviewed by another AI agent; what it found is repaired in `b21b74f`. |
 | Pause of all bots, and private chats in the bot log (22 December) | 14 | One switch for the owner refuses every bot and every AI invite until it is turned off again; members' requests wait (P4, F2). The bot log the owner reads no longer says which private chat a bot was in, unless the owner keeps the ids. Merged into the branch at `3021627`. On the branch only. | Full server run on `3021627`: 1,626 passed, 13 failed, the 13 known sandbox-only failures. Read by AI reviewers. Not tried with a real AI app. |
+| What guests see and do (22 December) | 23 | A guest is told only about people in rooms it has joined; guests' own pictures can be switched off; closing to guests can give notice first; guests do not change Lore files unless an admin allows it (answers 2, 3, 5, 7, 41 and fifth reply 7). Merged into the branch at `16c85fa`. On the branch only. | Full server run on the merged branch: 1717 passed, only the 3 known sandbox failures. Read by two AI reviewers. Not tried on a real phone or with a second person. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -363,15 +364,15 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-242 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+219 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
 | 8c: Accounts, guests and hosting behaviour | 12 | 0 | 0 | The rest of the Windows set-up script repairs (4), private access when the owner's account cannot be read (3), the Windows rerun docs, guests never wake bots, and one AI reply per trigger. Built since this table was written: the single-token sign-out tool (S2), the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
-| 8d: Staff, voice and private-chat behaviour | 46 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts. Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
-| 8e: Settings on the server | 47 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all), call ringing, Lore rights. |
-| 8f: Controls on the screens | 74 | 57 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
-| 8g: Stored-record changes, each alone | 4 | 1 | 2 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
+| 8d: Staff, voice and private-chat behaviour | 44 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts. Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
+| 8e: Settings on the server | 33 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all), call ringing, Lore rights. |
+| 8f: Controls on the screens | 68 | 57 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
+| 8g: Stored-record changes, each alone | 3 | 1 | 2 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
 | 8h: Hosting without Cloudflare and the setup scripts | 13 | 0 | 0 | Running well without Cloudflare: the front door, the tunnel, STUN defaults, and the docs. |
 | 8i: Signed file links (W1) | 12 | 4 | 0 | File links that are signed and expire (W1), with the lifetime as a setting. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 12 | 1 | 0 | A member can ask to connect their own AI; the owner approves once; the refusals that bound it. |
@@ -503,7 +504,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 242 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 219 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.
