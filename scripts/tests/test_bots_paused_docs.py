@@ -55,7 +55,7 @@ class BotsPausedDocs(unittest.TestCase):
 
     def test_status_says_it_has_not_shipped(self):
         status = " ".join((ROOT / "docs/PROJECT_STATUS.md").read_text(encoding="utf-8").split())
-        self.assertRegex(status, r"Pause all bots[^#]*`claude/pause-all-bots`[^#]*not merged")
+        self.assertRegex(status, r"Pause all bots[^#]*`claude/bold-pasteur-gfch5s` only[^#]*not in `main`, not live")
 
 
 if __name__ == "__main__":

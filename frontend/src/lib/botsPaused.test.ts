@@ -31,8 +31,10 @@ describe('reading the switch', () => {
 	});
 
 	test('a settings file that cannot be read is its own state; another failure is an error', async () => {
-		answer(503, { error: 'x' });
+		answer(503, { error: 'x', success: false });
 		expect(await loadBotsPaused(request)).toBeNull();
+		answer(503, '<html>the server is down</html>');
+		await expect(loadBotsPaused(request)).rejects.toMatchObject({ status: 503 });
 		answer(500, { error: 'x' });
 		await expect(loadBotsPaused(request)).rejects.toMatchObject({ status: 500 });
 		answer(200, { config: { paused: true, changedBy: 1, changedAt: '2026-12-22T10:00:00Z' } });

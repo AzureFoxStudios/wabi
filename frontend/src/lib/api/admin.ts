@@ -29,7 +29,8 @@ export type AdminPolicyKey =
 	| 'frontend_app_metadata'
 	| 'translator_assist'
 	| 'staff_peer_actions'
-	| 'ai_space_marking';
+	| 'ai_space_marking'
+	| 'bot_activity_log';
 
 export async function listAdminRelays(token: string | null | undefined): Promise<AdminRelayNode[]> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/relays/admin`, {

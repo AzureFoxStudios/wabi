@@ -230,4 +230,24 @@ async fn the_owner_alone_counts_waiting_work_and_sees_totals_only() {
     state.wdb.remove_channel_member(&projects[1], bot_b).await.unwrap();
     let (_, waiting) = count().await;
     assert_eq!((&waiting["queued"], &waiting["cannotStart"], &waiting["running"]), (&json!(0), &json!(2), &json!(1)), "{waiting}");
+
+    // Nor can a request for a computer that was removed, or one whose member left.
+    let other = state.wdb.create_user("leaver", None, "hash").await.unwrap();
+    state.wdb.add_channel_member(&projects[1], bot_b, MemberRole::Member).await.unwrap();
+    state.wdb.add_channel_member(&projects[1], other, MemberRole::Member).await.unwrap();
+    let computer = uuid::Uuid::new_v4().to_string();
+    let (status, reply) = request(&app, Method::POST, &format!("/projects/{}/workers", projects[1]), &key_b,
+        json!({ "workerId": computer, "name": "Computer", "harness": "api_worker", "provider": "test", "model": "test" })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let (status, reply) = request(&app, Method::POST, &format!("/projects/{}/runs", projects[1]), &member,
+        json!({ "operationId": uuid::Uuid::new_v4(), "botUserId": bot_b, "mode": "chat", "prompt": "There", "providerConsent": true, "workerId": computer })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    start(&app, &projects[1], &jwt(&state, other), bot_b, "chat").await;
+    let (_, waiting) = count().await;
+    assert_eq!((&waiting["queued"], &waiting["cannotStart"]), (&json!(3), &json!(1)), "{waiting}");
+    let (status, reply) = request(&app, Method::DELETE, &format!("/projects/{}/workers/{computer}", projects[1]), &key_b, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    state.wdb.remove_channel_member(&projects[1], other).await.unwrap();
+    let (_, waiting) = count().await;
+    assert_eq!((&waiting["queued"], &waiting["cannotStart"]), (&json!(1), &json!(3)), "{waiting}");
 }

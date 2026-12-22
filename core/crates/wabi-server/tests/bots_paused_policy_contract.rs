@@ -318,3 +318,30 @@ async fn a_pause_survives_a_restart() {
     };
     assert!(state.bots_paused().await);
 }
+
+/// Ownership is asked again once the body is there, so an owner who hands the
+/// server over in the meantime no longer presses this switch.
+#[tokio::test]
+async fn a_former_owner_cannot_pause_with_a_request_opened_earlier() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = server(tmp.path()).await;
+    let app = app(&state);
+    let (owner, admin, ..) = seed(&state).await;
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(2);
+    let body = Body::from_stream(futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|item| (item, receiver))
+    }));
+    let request = Request::post(PATH)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", token(&state, owner, "o", false)))
+        .body(body)
+        .unwrap();
+    let press = tokio::spawn(app.oneshot(request));
+    sender.send(Ok(br#"{"paused":"#.to_vec())).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    *state.owner_user_id.write().await = Some(admin as i64);
+    sender.send(Ok(b"true}".to_vec())).await.unwrap();
+    drop(sender);
+    assert_eq!(press.await.unwrap().unwrap().status(), StatusCode::FORBIDDEN);
+    assert!(!state.bots_paused().await);
+}

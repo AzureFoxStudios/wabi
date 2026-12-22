@@ -805,6 +805,8 @@ When a feature crosses one of these boundaries, update this file, the root `READ
 
 One switch for the server's owner that refuses every bot until it is turned off again (Admin › Channels). It is on branch `claude/bold-pasteur-gfch5s` only: not in `main`, not live, not tried with a real AI app. What it stops and what it does not is in the [security model](SECURITY-MODEL.md).
 
+The bot activity log the owner reads leaves out which private chat a bot was in, unless the owner chooses to keep the ids (Admin › Privacy). This is on the same branch only. The log file on the server holds them either way.
+
 ## Direct payments — in `main`, provider settlement not integrated
 
 The 2026-10-03 local payment candidate preserves direct user-bank/wallet transfers

@@ -289,12 +289,14 @@ deleted, and after the resume every bot has what it had: account, key, rooms.
 
 What a pause stops:
 
-- Every request with a valid bot key, on every route, reading or writing: 403
-  with one fixed sentence (`BOTS_PAUSED_MESSAGE`). An unknown, disabled or banned
+- Every request that uses a valid bot key to sign in, reading or writing: 403 with
+  one fixed sentence (`BOTS_PAUSED_MESSAGE`). A route that asks for no sign-in, or
+  that takes only a person's, answers a bot as it answers any visitor. An unknown, disabled or banned
   key still gets `invalid bot token`. The check sits in the one place where a bot
   key becomes an account (`bot_auth_user` in `auth_extractor.rs`) and is made
-  again when a bot's write is admitted, so a request that signed in just before
-  the pause is refused at its write.
+  again when a bot's write is admitted and when the body of its request has
+  arrived, so a request that signed in before the pause and is still sending
+  writes nothing.
 - Every tool of an AI invite (`/mcp/…`). Its app signs in with its own token, not a
   bot key, but its tools act as the invite's bot and are admitted the same way. The
   app is told that bots are paused. A member can still press Allow meanwhile.
@@ -323,7 +325,10 @@ What a pause does not stop:
 
 With nothing saved, bots run. When `admin_policies.json` cannot be read, or the
 saved value is malformed, bots are paused, and the sentence they get names both
-causes. The owner then cannot resume until the file is repaired.
+causes. A malformed value is replaced by the owner's next resume, with the
+password; while the whole file cannot be read the owner cannot resume until it is
+repaired. Such a file stops other owner settings too: that is older than this
+switch and not part of it.
 
 **AI connections.** A Project member can sign an AI app in to a connection the owner
 made (`/mcp/<id>`). It acts as that connection's bot and only while that member keeps
@@ -336,6 +341,30 @@ actions, and human-space marks on rooms the bot is in; the owner reads it with `
 Refused posts are the signal to watch. It is best-effort operator diagnostics,
 not tamper evidence, and rotates once at 8 MiB.
 Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.rs`.
+
+The log and private chats (on branch `claude/bold-pasteur-gfch5s`,
+not in `main`): the log
+the owner reads says only that something happened in a private chat. An entry of a
+DM or group has `privateChat: true` and no chat id or message id; an entry of
+another room that names a message of a private chat has `replyToPrivateChat` or
+`messagePrivateChat` instead of that id; a private chat's id inside a reason
+becomes the words "a private chat"; and the answer says `privateChatIds: "masked"`.
+The owner alone can switch this to keeping the ids (`keepPrivateChatIds` under
+`bot_activity_log` in `admin_policies.json`, Admin › Privacy, no password). A
+missing, unreadable or malformed value means the ids are left out. Admins can see
+which way it is set, not the log. What this does not hide:
+
+- `bot_audit.jsonl` and `bot_audit.jsonl.1` keep every private chat id, message id
+  and reason in both positions. Whoever runs the machine, or has a copy of the data
+  directory, can read them. Switching to keeping the ids shows earlier entries too.
+- The owner still sees the time, what happened and the refusal reason, and cannot
+  tell whether two entries are the same chat: a shared label would confirm a guess.
+- A message id whose message is gone for good stays, because nothing says any more
+  where it was.
+- The owner holds the bot's key and can act as the bot in every chat it is in.
+
+Promoting a message into Lore (`/api/addons/lore/promote/from-message`) no longer
+names a private chat to someone outside it: they hear "not found".
 
 **Owner protections** (cannot be bypassed by a normal admin):
 - Cannot be **banned** (`socketio/dm_moderation.rs:262`).

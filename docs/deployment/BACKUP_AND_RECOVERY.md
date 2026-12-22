@@ -44,7 +44,11 @@ The same `admin_policies.json` holds two more owner settings: `bot_blob_download
 
 ## Pause of all bots
 
-The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, on a branch that is not merged yet. Bots run when the file or the setting is missing. Restoring an older copy, or promoting an experimental standby, can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused until the file is repaired; people are not affected. The switch in Admin cannot be changed until then either, because the server never writes over a file it cannot read. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
+The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, on the audit branch and not in `main` yet. Bots run when the file or the setting is missing. Restoring an older copy, or promoting an experimental standby, can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused; the pause check never refuses a person. While the whole file cannot be read the switch in Admin cannot be changed, because the server never writes over a file it cannot read: repair the file first. A malformed value alone is replaced when the owner resumes with the password. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
+
+## Private chats in the bot log
+
+The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch and not in `main` yet: whether the bot activity log the owner reads keeps the ids of private chats. A missing or unreadable value means they are left out, also after an upgrade. Nothing is removed from `bot_audit.jsonl`. Restoring an older copy can bring the ids back: check Admin › Privacy after a restore.
 
 ## Human space marks
 

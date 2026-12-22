@@ -1125,6 +1125,11 @@ async fn promote_from_message(
         // A removed message stays readable by id until compaction.
         .filter(|m| !m.is_deleted)
         .ok_or_else(|| AppError::NotFound(format!("Message {} not found", payload.message_id)))?;
+    // The answer below names the chat. Someone outside a DM or group hears what
+    // they would hear for a message that does not exist.
+    if crate::channel_access::private_chat_hidden_from(&state, auth.user_id, &message.channel_id).await? {
+        return Err(AppError::NotFound(format!("Message {} not found", payload.message_id)));
+    }
     // Channel ids are "ch_{seq:x}" strings; lore addressing is numeric.
     let channel_id: i64 = message
         .channel_id

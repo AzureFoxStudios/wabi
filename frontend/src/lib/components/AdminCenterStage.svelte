@@ -21,6 +21,7 @@
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import SafetyRulesPanel from './admin/SafetyRulesPanel.svelte';
 	import PrivacyCenter from './admin/PrivacyCenter.svelte';
+	import BotActivityLogRow from './admin/BotActivityLogRow.svelte';
 	import StorageCenter from './admin/StorageCenter.svelte';
 	import InfrastructureCenter from './admin/InfrastructureCenter.svelte';
 	import AdminWorkspace from './AdminWorkspace.svelte';
@@ -147,7 +148,7 @@
 				{:else if section === 'safety'}
 					<SafetyRulesPanel />
 				{:else if section === 'privacy'}
-					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter />{/key}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<PrivacyCenter /><BotActivityLogRow />{/key}
 				{:else if section === 'storage'}
 					<StorageCenter />
 					{:else if section === 'infrastructure'}
