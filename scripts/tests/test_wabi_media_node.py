@@ -2435,6 +2435,8 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             now.at = cutoff + 1
             session.note_admitted(self.token(self.DEVICE, now.at * 1000))
             self.flood(session, now, self.A, cutoff + 2, cutoff + 30)
+            now.at = cutoff + 35  # old marks are swept now; what the room lost still counts
+            session.note_admitted(dict(self.token("user:7:device:b", now.at * 1000), externalRoomName=self.B))
             self.run_job(session, "kick", **self.cut("kick", cutoff))
             self.assertEqual(self.returns(session, now, people, attempts, cutoff + 40, self.DEVICE), [])
             now.at = cutoff + 60
