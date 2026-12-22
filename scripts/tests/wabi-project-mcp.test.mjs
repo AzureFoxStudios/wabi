@@ -283,6 +283,27 @@ test('a write that may be stored is reported as uncertain, with and without the 
   for (const [found, message] of [[() => response({}, 504), 'Wabi request failed (504).'], [cut, 'Invalid Wabi response. For a write, check its outcome before retrying.']]) { read = found; await assert.rejects(reader.call('list_cards'), { message }); }
  }
 });
+// The helper runs the same list, so both treat each broken answer alike.
+for (const [name, args, at, answer, wanted] of JSON.parse(await readFile(new URL('../../helpers/wabi-project/tests/broken-answers.json', import.meta.url), 'utf8')).cases) {
+ test(`whole server: a broken answer is one clear sentence or left out: ${name}, ${at}, ${JSON.stringify(answer).slice(0, 60)}`, async () => {
+  const { call, used } = wabi({ answer: (method, path) => `${method} ${path}` === at ? response(answer) : undefined });
+  if (typeof wanted === 'string') await assert.rejects(call(name, args), { message: wanted });
+  else { const found = JSON.parse(JSON.stringify(await call(name, args))); assert.deepEqual(Object.fromEntries(Object.keys(wanted).map(key => [key, found[key]])), wanted); }
+  if (at === 'GET /bot/rooms') assert.deepEqual(used(), [at]);
+ });
+}
+test('an answer that is not an object is no card, no page and no proof of a write', async () => {
+ for (const [options, offered, words] of [[{}, cardTools, 'card or wiki'], [{ wholeServer: true }, [...cardTools, ...roomTools], 'card, page, thread or chat']]) {
+  const uncertain = { message: `Write outcome is uncertain. Read the affected ${words} before retrying; no automatic retry was made.` };
+  for (const answer of [null, [], [{ taskId: 'task_one' }], 'text', 5]) {
+   const all = wabi({ options, answer: (_, path) => path === '/bot/rooms' ? undefined : response(answer) }), writes = wabi({ options, answer: method => method === 'GET' ? undefined : response(answer) });
+   for (const [name, args, wanted] of offered) {
+    await assert.rejects(all.call(name, args), wanted[0].startsWith('GET') ? { message: 'Invalid Wabi response.' } : uncertain, `${name} ${JSON.stringify(answer)}`);
+    if (!wanted.at(-1).startsWith('GET')) await assert.rejects(writes.call(name, args), uncertain, `${name} ${JSON.stringify(answer)}`);
+   }
+  }
+ }
+});
 test('whole server: a room without cards says so', async () => {
  const { call } = wabi({ answer: (_, path) => path.endsWith('/tasks') ? response({ error: 'Tasks require a Planning or Project channel' }, 400) : undefined });
  for (const [name, args] of cardTools.filter(([name]) => ['project_brief', 'list_cards', 'create_card'].includes(name))) await assert.rejects(call(name, { ...args, roomId: 'room_chat' }), { message: 'Wabi refused this card request (400). Cards live only in rooms of kind planning or lore; list_rooms gives each room’s kind.' }, name);
