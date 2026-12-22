@@ -428,7 +428,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `wiring.rs:122` | `message` | `on_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, channel_access module, socket identity, owner, gate |
 | `wiring.rs:130` | `load-history` | `on_load_history` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, socket identity |
 | `wiring.rs:138` | `delete-message` | `on_delete_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
-| `wiring.rs:146` | `typing` | `on_typing` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:146` | `typing` | `on_typing` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module |
 | `wiring.rs:154` | `clear-channel-messages` | `on_clear_channel_messages` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
 | `wiring.rs:162` | `voice-channel-join` | `on_voice_channel_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
 | `wiring.rs:170` | `voice-channel-subscribe` | `on_voice_channel_subscribe` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |

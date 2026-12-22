@@ -940,6 +940,8 @@ On the branch `claude/mutes-and-timeouts` only (not merged, not live). Answers 1
 | The app's side of V1 | `f1396bc` |
 | `q15-peer-switch-wording`, `f2-ui-timeout-scope-wording`, `d3-ui-member-timeouts-helper`, `d3-ui-profile-timeout-card` | `3e5bf21` |
 
+An independent AI reviewer then tried to break it. What it proved was repaired, each with a test; the list is at the end of the design. The worst was older than this work: saving a whiteboard in a private chat while sending messages could make the whole server hang.
+
 Agent's choices, open to correction:
 
 - "Every community channel" is every channel that is not a DM or a group. The timeout of a deleted channel counts until it expires.

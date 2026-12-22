@@ -414,6 +414,11 @@ then the room's rules.
 - A refusal is a 403 whose body has `code` (`timed_out` or `muted`) and `until` next to
   `message`. They go only to the person concerned. When a bot or a Project run is
   stopped because somebody else is restricted, the answer does not say so.
+- A message, an edit and a bot's post ask again after each wait, so a burst that is
+  already queued stops at the timeout. A safety rule never shortens a restriction
+  that ends later.
+- A channel ban, a voice mute or a voice deafen that somebody else placed never holds
+  the owner, also not one from before they became the owner.
 - `GET /api/server-center/members/{id}/timeouts` answers only staff who may end them,
   names no channel and no rule, and refuses everybody else the same way whether or not
   the member is timed out.

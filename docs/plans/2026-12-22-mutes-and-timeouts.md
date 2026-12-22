@@ -133,3 +133,25 @@ ignores the key and applies every rule to admins again.
   look at a timeout, as before. A pin does.
 - A file tagged with a channel through `/api/blobs/upload` counts as a write there.
 - Muting oneself as the owner still silences the owner's microphone, not their posts.
+
+## What the independent review found
+
+A reviewer who had not written the code tried to break it. Repaired, each with a test in
+`tests/mutes_timeouts_attacks_contract.rs`:
+
+- Saving a board in a DM or group while messages were sent could stop the whole server:
+  a send took the retention lock and then a room's gate, a board save the other way
+  round. This was older than this branch. **Everybody now takes the retention lock
+  before a gate.** Where this plan says "a gate and then the retention lock", it
+  describes the old order. A safety rule still starts the removal as its own task: the
+  message that sets it off holds the retention lock, and the removal waits for every gate.
+- Messages queued behind the one that got its sender timed out were still stored. Sends,
+  edits and bot posts ask again after each wait.
+- A one-minute safety rule could replace a seven-day timeout, the owner's included.
+- Somebody who became the owner stayed banned or muted by what an admin had placed.
+- Unread rules were named before the timeout; a timed-out person still showed as typing
+  and could move a presentation's pointer; the neutral sentence about another account
+  stood only for a mute or timeout, which gave it away.
+
+Not changed: after the ownership moves, an admin can lift what the previous owner placed
+on another admin. The rank rules of December say so (rule 3 of the adjudication plan).
