@@ -418,6 +418,14 @@ class DeployCleanCallRelayTest(unittest.TestCase):
         self.assertIn('cannot be sure', output)
         self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
 
+    def test_an_old_switch_inside_a_note_does_not_leave_coturn_out(self):
+        # Compose reads the relay as on: the other line is text of NOTE.
+        code, output, calls, _ = self.run_deploy(
+            self.BASE + self.ON + "NOTE='old settings:\nWABI_TURN_ENABLED=false\nend'\n")
+        self.assertEqual(code, 0, output)
+        self.assertIn('cannot be sure', output)
+        self.assertTrue([c for c in self.coturn_calls(calls) if ' up ' in c], calls)
+
     def test_a_secret_set_to_nothing_in_the_shell_starts_no_coturn(self):
         # Compose gives coturn the shell's empty value, and coturn exits at once.
         for arguments in ((), ('--turn-profile',)):

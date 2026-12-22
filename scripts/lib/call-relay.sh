@@ -334,6 +334,30 @@ call_relay_where() {
   fi
 }
 
+# Prints the lines of FILE without those that are text inside a quoted value
+# that began on an earlier line. Compose lets a quoted value run on until its
+# closing quote; a quote after a backslash does not close it. A quote that is
+# never closed counts as one line: Compose refuses such a file.
+_call_relay_outside_values() {
+  local LC_ALL=C quote="" rest="" closed="" index next
+  local opened='^[^[:graph:]]*(export[^[:graph:]]+)?[][A-Za-z0-9_.-]+[^[:graph:]]*[=:][[:space:]]*(["'\''])(.*)$'
+  local -a lines=()
+  mapfile -t lines < <(LC_ALL=C tr '\000' '\001' < "$1")
+  for (( index = 0; index < ${#lines[@]}; index++ )); do
+    printf '%s\n' "${lines[index]}"
+    [[ "${lines[index]}" =~ $opened ]] || continue
+    quote="${BASH_REMATCH[2]}"; rest="${BASH_REMATCH[3]}"
+    closed="^([^\\$quote]|\\\\.)*$quote"
+    for (( next = index; next < ${#lines[@]}; next++ )); do
+      [[ "$next" == "$index" ]] || rest="${lines[next]}"
+      if [[ "$rest" =~ $closed ]]; then
+        index="$next"
+        break
+      fi
+    done
+  done
+}
+
 # Reads the line in force for KEY (the last one) in FILE the ways an env-file
 # reader such as Docker Compose, docker-compose v1 or podman-compose may read
 # it. Compose also takes "KEY: value", and a byte-order mark or a no-break space
@@ -345,18 +369,22 @@ call_relay_where() {
 # character is not printable ASCII: the server's trim strips Unicode spaces such
 # as U+00A0, which the C-locale trim here keeps). Never prints a value.
 #
+# A matching line that is text inside another key's quoted value makes
+# RELAY_PRESENT maybe and RELAY_OPAQUE true. The readings are then those of the
+# last line outside such text, or of the last line there is.
+#
 # grep and tr are given LC_ALL=C themselves, because the local one does not
 # reach them: in a UTF-8 locale grep skips a line with a byte that is not UTF-8.
 # -a and tr keep a null byte in the file from hiding the lines.
 call_relay_read() {
   local LC_ALL=C file="$1" key="$2"
-  local found line value base variant quote inner rest prefix reading seen
+  local found outside line value base variant quote inner rest prefix reading seen
   local -a readings=()
-  local comment_pattern='[[:space:]]#*'
+  local comment_pattern='[[:space:]]#*' matches="^[^[:graph:]]*(export[^[:graph:]]+)?${key}[^[:graph:]]*[=:]"
   RELAY_PRESENT=no
   RELAY_READINGS=""
   RELAY_OPAQUE=false
-  found="$(LC_ALL=C grep -aE "^[^[:graph:]]*(export[^[:graph:]]+)?${key}[^[:graph:]]*[=:]" -- "$file" 2>/dev/null \
+  found="$(LC_ALL=C grep -aE "$matches" -- "$file" 2>/dev/null \
     | LC_ALL=C tr '\000' '\001' || true)"
   if [[ -z "$found" ]]; then
     return 0
@@ -365,6 +393,14 @@ call_relay_read() {
     RELAY_PRESENT=yes
   else
     RELAY_PRESENT=maybe
+  fi
+  if LC_ALL=C grep -aqE "[=:][[:space:]]*[\"']" -- "$file" 2>/dev/null; then
+    outside="$(_call_relay_outside_values "$file" | LC_ALL=C grep -aE "$matches" || true)"
+    if [[ "$outside" != "$found" ]]; then
+      RELAY_PRESENT=maybe
+      RELAY_OPAQUE=true
+      found="${outside:-$found}"
+    fi
   fi
   line="${found##*$'\n'}"
   if [[ "$line" =~ ^[^[:graph:]] ]]; then

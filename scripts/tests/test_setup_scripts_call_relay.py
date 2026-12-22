@@ -341,6 +341,25 @@ class LaunchShCallRelayTest(unittest.TestCase):
                     self.assertIn('Call relay: on at turn:203.0.113.7:3478', output)
                     self.assertNotIn('Warning', output)
 
+    def test_a_relay_line_inside_a_note_is_left_alone(self):
+        # Compose and bash both read it as text of the other key.
+        on = 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
+        for name, text, words in (
+                ('a placeholder key', 'NOTE="to fill in:\nTURN_HMAC_KEY=REPLACE_ME\nend"\n',
+                 'cannot read the relay secret in .env for sure'),
+                ('a placeholder key and a comment',
+                 "NOTE='to fill in:\nTURN_HMAC_KEY=REPLACE_ME # openssl rand\nend'\n",
+                 'cannot read the relay secret in .env for sure'),
+                ('an old switch', 'TURN_HMAC_KEY=k1\n' + on + 'NOTE="old:\nWABI_TURN_ENABLED=false\nend"\n',
+                 'WABI_TURN_ENABLED line in .env')):
+            with self.subTest(note=name):
+                text = 'TURN_EXTERNAL_IP=203.0.113.7\n' + text
+                env_file, code, output, _ = self.run_settle(text, profile=True)
+                self.assertEqual(code, 0, output)
+                self.assertTrue(env_file.read_text() == text, 'a line of .env changed')
+                self.assertNotIn('WABI_TURN_ENABLED=false in .env', output)
+                self.assertIn(words, output)
+
     # 9
     def test_values_the_server_refuses_stop_the_script(self):
         for value, profile in [('maybe', True), ('maybe', False), ('', False), ('', True)]:
@@ -1370,6 +1389,17 @@ class CallRelayLibraryTest(unittest.TestCase):
                 rest + 'WABI_TURN_ENABLED=false\t# x\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
             'off with a comment inside the quotes': (
                 rest + 'WABI_TURN_ENABLED="false # x"\r\n', {}, 'uncertain', 'unsure', 'set', switch_two_ways),
+            # A relay line inside another key's quoted value is text to Compose.
+            'on, and an old switch inside a note': (
+                on + "NOTE='old settings:\nWABI_TURN_ENABLED=false\nend'\n", {},
+                'uncertain', 'unsure', 'set', switch_two_ways),
+            'on, and another address of this machine inside a note': (
+                on + 'NOTE="before the move:\nTURN_EXTERNAL_IP=198.51.100.4\nend"\n', {}, 'on', 'use', 'set', ''),
+            'two equal secrets, and an old key inside a note': (
+                on + f'WABI_TURN_SECRET={key}\nNOTE="a\nTURN_HMAC_KEY={key2}\nb"\n', {},
+                'on', 'unsure', 'unsure', may_differ),
+            'off, and a note over several lines': (
+                rest + 'WABI_TURN_ENABLED=false\nNOTE="a\nb"\n', {}, 'off', 'skip', 'set', 'is off in .env'),
             # Coturn gets the shell's TURN_HMAC_KEY first; the server reads .env.
             'the server secret from the shell too': (
                 on.replace(secret, '') + f'WABI_TURN_SECRET={key}\n', {'TURN_HMAC_KEY': key}, 'on', 'use', 'set', ''),
