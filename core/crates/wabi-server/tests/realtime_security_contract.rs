@@ -6211,3 +6211,28 @@ async fn an_empty_recipient_room_list_reaches_no_socket() {
         outsider.events
     );
 }
+
+/// Only the owner lets an AI account into a room. A moderator who makes
+/// breakout rooms moves the people along, not the AI accounts.
+#[tokio::test]
+async fn breakout_rooms_do_not_take_ai_accounts_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let parent = state.wdb.create_channel("hall", ChannelKind::Voice, owner, false).await.unwrap();
+    let bot = state.wdb.create_user("hall helper", None, "x").await.unwrap();
+    state.bot_registry.create(bot).await.unwrap();
+    for account in [owner, member, bot] {
+        state.wdb.add_channel_member(&parent, account, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut client = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    client.emit("create-breakout-rooms", json!({"parentChannelId": parent, "roomCount": 2})).await;
+    let made = client.event("breakout-rooms-created").await;
+    let rooms = made["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 2);
+    for room in rooms {
+        let people: Vec<u64> = state.wdb.list_channel_members(room["id"].as_str().unwrap()).await.unwrap().iter().map(|m| m.user_id).collect();
+        assert!(people.contains(&member) && !people.contains(&bot), "{people:?}");
+    }
+}

@@ -102,13 +102,14 @@
 		if (busy || !password) return;
 		// Over the desktop app's private tunnel the address is this computer's own; no invite could use it.
 		if (isCurrentTailcatProxy()) { password = ''; error = $_('pai.err_tunnel'); return; }
-		const spent = password, wanted = ticked.map((room) => room.id), work = scope();
+		const place = realm, spent = password, wanted = ticked.map((room) => room.id), work = scope();
 		password = ''; busy = true; error = ''; missed = null;
 		try {
 			const made = await createServerAiConnection({ ...work, app, password: spent, rooms: wanted }, deps, { password: $_('pai.err_password'), signIn: $_('pai.err_signin'), setup: $_('pai.err_setup') });
 			if (!work.isCurrent()) return;
 			const saved = made.rooms;
 			await load();
+			if (place !== realm) return;
 			if (saved?.kind === 'done') missed = saved.failed.length ? saved.failed : null;
 			else if (saved) missed = [];
 			choices = {};

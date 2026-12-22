@@ -546,11 +546,27 @@ async fn handle_audit(
 /// message to WDB via the same path as REST /api/messages, then broadcasts it
 /// over the live Socket.IO layer so connected clients receive it in real
 /// time, and fires webhook delivery (H1b).
-pub(super) async fn handle_send_message(
-    state: State<Arc<AppState>>,
+async fn handle_send_message(
+    State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Json(req): Json<BotSendMessageRequest>,
 ) -> Result<Json<BotSendMessageResponse>> {
+    send_message(state, auth, req, None).await
+}
+
+/// `handle_send_message`, also for an AI invite: then `member` is the person
+/// whose sign-in the AI works with. The post needs their right to write there
+/// as well, checked under the same lock, and the bot log names them.
+pub(super) async fn send_message(
+    state: Arc<AppState>,
+    auth: AuthUser,
+    req: BotSendMessageRequest,
+    member: Option<i64>,
+) -> Result<Json<BotSendMessageResponse>> {
+    let by_member = |event: AuditEvent| match member {
+        Some(member) => event.actor(member),
+        None => event,
+    };
     if !auth.is_bot {
         return Err(AppError::Forbidden(
             "Only bot accounts can use /api/bot/send-message".into(),
@@ -569,18 +585,18 @@ pub(super) async fn handle_send_message(
     // retention -> credential, so a rotation or disable never waits on a post
     // that is itself waiting for retention.
     // Reuse the same WDB write path as REST /api/messages.
-    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req).await {
+    let (credential, retention_guard) = match authorize_bot_post(&state, &auth, &req, member).await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
             state
                 .bot_policy
-                .record(
+                .record(by_member(
                     AuditEvent::new(sender_id, "post_refused")
                         .channel(&req.channel_id)
                         .reply_to(req.reply_to.as_deref())
                         .reason(&error.to_string()),
-                )
+                ))
                 .await;
             return Err(error);
         }
@@ -609,12 +625,12 @@ pub(super) async fn handle_send_message(
     drop(membership);
     state
         .bot_policy
-        .record(
+        .record(by_member(
             AuditEvent::new(sender_id, "post")
                 .channel(&req.channel_id)
                 .message(&message_id)
                 .reply_to(req.reply_to.as_deref()),
-        )
+        ))
         .await;
 
     let message_view = json!({
@@ -705,6 +721,25 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
     Ok(format!("user-{}", user_id))
 }
 
+/// A member's AI does not say what the server's word filters stop the member
+/// from saying. The text is only refused: the member is not timed out or banned
+/// for words an AI chose. A filter that only flags lets it through, unflagged.
+/// The owner is not filtered in chat either.
+async fn require_unfiltered(state: &AppState, member: i64, content: &str) -> Result<()> {
+    use super::server_center::SafetyAction;
+    if state.is_owner(member).await {
+        return Ok(());
+    }
+    let rule = super::server_center::evaluate_safety_rules(&state.config.data_dir, content, false)
+        .map_err(|error| AppError::Internal(format!("Safety policy is unreadable; bot post refused: {error}")))?;
+    match rule {
+        Some(rule) if !matches!(rule.action, SafetyAction::Flag) => {
+            Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name)))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
@@ -719,10 +754,15 @@ async fn authorize_bot_post<'a>(
     state: &'a AppState,
     auth: &AuthUser,
     req: &BotSendMessageRequest,
+    member: Option<i64>,
 ) -> Result<(
     crate::auth_extractor::CurrentAuthorizationGuard,
     tokio::sync::MutexGuard<'a, ()>,
 )> {
+    if let Some(member) = member {
+        crate::channel_access::require_chat_participation(state, member, &req.channel_id).await?;
+        require_unfiltered(state, member, &req.content).await?;
+    }
     let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
     let blacklist = state
         .get_blacklist()

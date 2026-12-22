@@ -835,6 +835,9 @@ async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let count = |event: &str| entries.iter().filter(|entry| entry["event"] == event).count();
     assert_eq!((count("post"), count("post_refused"), count("ai_allowed")), (1, 4, 1), "{log}");
     assert!(entries.iter().any(|entry| entry["messageId"] == sent["messageId"]));
+    for entry in entries.iter().filter(|entry| entry["event"].as_str().unwrap().starts_with("post")) {
+        assert_eq!(entry["actorUserId"], r.w.member, "the log names whose AI it was: {entry}");
+    }
 
     // Where the owner allows posts without a call, it may answer any message of the room.
     let (status, _) = r.w.json(Method::POST, "/api/bot/unprompted", &owner, json!({"botUserId": r.bot, "channelId": r.chat, "allow": true})).await;
@@ -997,6 +1000,8 @@ async fn pausing_all_bots_stops_every_tool_of_a_whole_server_ai() {
     calls.push(("list_rooms", json!({})));
     calls.push(("list_cards", json!({})));
     calls.push(("list_cards", json!({"roomId": "ch_999999"})));
+    calls.push(("list_rooms", json!({"limit": 999})));
+    calls.push(("no_such_tool", json!({})));
     r.w.pause(true).await;
     for (name, args) in &calls {
         let said = r.refused(name, args).await;
@@ -1109,4 +1114,22 @@ async fn a_page_that_outranks_the_member_stays_as_it_is() {
     assert!(w.refused(&r.id, access, "update_wiki", edit(&page)).await.contains("your rank or above"));
     // For a member of the room it is an ordinary page.
     r.tool("update_wiki", edit(&page)).await;
+}
+
+/// The server's word filters stop a member's AI as they stop the member, and
+/// nobody is timed out or banned for what an AI wrote.
+#[tokio::test]
+async fn a_word_filter_stops_the_answer_of_a_members_ai() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let say = |text: &str| json!({"roomId": r.chat, "messageId": r.called, "text": text});
+    for action in ["delete", "warn", "timeout", "ban"] {
+        let rule = json!({"id": "r1", "enabled": true, "name": "No turnips", "pattern": "turnip", "match": "contains", "caseSensitive": false, "action": action});
+        let (status, saved) = r.w.json(Method::PUT, "/api/server-center/safety", &owner, json!({"enabled": true, "rules": [rule]})).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert!(r.refused("reply_in_chat", &say("Turnip soup")).await.contains("No turnips"), "{action}");
+        r.tool("reply_in_chat", say("Bean soup")).await;
+    }
+    let log = r.w.json(Method::GET, &format!("/api/bot/audit?botUserId={}", r.bot), &owner, json!(null)).await.1;
+    assert!(log.to_string().contains("No turnips"), "{log}");
 }
