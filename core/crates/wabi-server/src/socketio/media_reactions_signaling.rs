@@ -1022,6 +1022,8 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
             return;
         }
     }
+    if transfer_id.len() > 128 { return; }
+    state.app.file_offers.remember(identity.user_id, target.unwrap_or(0), &transfer_id);
     let file_name = text("fileName").unwrap_or_else(|| "unknown".into());
     let file_size = data.get("fileSize").and_then(|v| v.as_u64()).unwrap_or(0);
 
@@ -1041,20 +1043,16 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
         .await;
 }
 
-/// Pass on an answer or a network candidate of a transfer. It passes when one
-/// of the two may send the other an offer, and is dropped without a word
-/// otherwise: neither shows anything on a screen.
+/// Pass on an answer or a network candidate of a transfer. It passes only for
+/// an offer between these two that was passed on, and is dropped without a word
+/// otherwise.
 async fn relay_p2p(socket: SocketRef, data: Value, state: SioState, io: SocketIo, event: &'static str, field: &str) {
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let text = |field: &str| data.get(field).and_then(Value::as_str).map(String::from);
     let (Some(transfer_id), Some(target_id), Some(content)) = (text("transferId"), text("targetId"), data.get(field).cloned()) else { return; };
     let Some(target) = p2p_account_id(&target_id) else { return; };
     let sender = identity.user_id;
-    if !matches!(crate::api::file_offers::may_offer(&state.app, sender, target).await, Ok(true))
-        && !matches!(crate::api::file_offers::may_offer(&state.app, target, sender).await, Ok(true))
-    {
-        return;
-    }
+    if !state.app.file_offers.was_offered(sender, target, &transfer_id) { return; }
     if !p2p_account_target(&state, Some(target)).await { return; }
     let mut payload = json!({ "transferId": transfer_id, "senderId": format!("user-{sender}") });
     payload[field] = content;

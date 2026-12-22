@@ -15,7 +15,11 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use wabidb::projections::friends::FriendState;
 
 use crate::{
@@ -45,15 +49,51 @@ struct Choices {
     users: BTreeMap<u64, String>,
 }
 
-pub struct FileOffers(SidecarStore<Choices>);
+/// How long an answer to an offer that was passed on still gets through, and
+/// how many offers are remembered. A direct transfer is set up in seconds; a
+/// long one may look for a new network path while it runs.
+const REMEMBERED: Duration = Duration::from_secs(6 * 60 * 60);
+const MOST_REMEMBERED: usize = 10_000;
+
+/// The two accounts of a transfer, the smaller id first, and its id.
+type Transfer = (i64, i64, String);
+
+pub struct FileOffers {
+    choices: SidecarStore<Choices>,
+    /// Offers that were passed on. In memory only.
+    passed: Mutex<HashMap<Transfer, Instant>>,
+}
+
+fn transfer(one: i64, other: i64, id: &str) -> Transfer {
+    (one.min(other), one.max(other), id.to_owned())
+}
 
 impl FileOffers {
     pub fn open(data_dir: &str) -> Self {
-        Self(SidecarStore::open(data_dir, FILE))
+        Self { choices: SidecarStore::open(data_dir, FILE), passed: Mutex::default() }
+    }
+
+    /// An offer was passed on: the two may now set up this one transfer.
+    pub fn remember(&self, sender: i64, target: i64, id: &str) {
+        let mut passed = self.passed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if passed.len() >= MOST_REMEMBERED {
+            passed.retain(|_, since| since.elapsed() < REMEMBERED);
+            if passed.len() >= MOST_REMEMBERED {
+                if let Some(oldest) = passed.iter().min_by_key(|(_, since)| **since).map(|(key, _)| key.clone()) {
+                    passed.remove(&oldest);
+                }
+            }
+        }
+        passed.insert(transfer(sender, target, id), Instant::now());
+    }
+
+    pub fn was_offered(&self, one: i64, other: i64, id: &str) -> bool {
+        self.passed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&transfer(one, other, id)).is_some_and(|since| since.elapsed() < REMEMBERED)
     }
 
     pub fn allow_from(&self, user_id: u64) -> std::result::Result<AllowFrom, SidecarError> {
-        Ok(match self.0.get()?.users.get(&user_id).map(String::as_str) {
+        Ok(match self.choices.get()?.users.get(&user_id).map(String::as_str) {
             None => AllowFrom::default(),
             Some("anybody") => AllowFrom::Anybody,
             Some("friends") => AllowFrom::Friends,
@@ -71,7 +111,7 @@ impl FileOffers {
             AllowFrom::Friends => "friends",
             AllowFrom::Nobody => "nobody",
         };
-        self.0.update(|choices| {
+        self.choices.update(|choices| {
             choices.users.insert(user_id, word.to_owned());
         })
     }
