@@ -1248,6 +1248,7 @@ function Write-WabiEnvFiles {
   $relayPrivate = $false
   $relayIsIPv6 = $false
   $relayNotPlain = $false
+  $relayNamed = $relayHostText
   if ($relayParsed) {
     $relayIsIPv6 = $relayAddress.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6
     # ScopeId throws for IPv4 addresses, so it is read only for IPv6.
@@ -1260,6 +1261,8 @@ function Write-WabiEnvFiles {
       $relayPlain = [System.Net.IPAddress]::TryParse($relayInnerText, [ref]$relayInner) -and
         ($relayInner.ToString() -eq $relayInnerText) -and
         (($relayInner.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) -or ($relayInner.ScopeId -eq 0))
+      # The next steps name the part that is wrong.
+      if (-not $relayPlain) { $relayNamed = if ($relayInnerText) { $relayInnerText } else { "The part after '/'" } }
     }
     $relayNotPlain = -not $relayPlain
   }
@@ -1605,7 +1608,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayUriByHand = $uriHandText
     RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
-    RelayAddress = (Get-WabiShownText $relayHostText "TURN_EXTERNAL_IP in .env")
+    RelayAddress = (Get-WabiShownText $relayNamed "TURN_EXTERNAL_IP in .env")
     RelayRepeated = $relayRepeated
     RelayKeyFault = $keyPlan.TurnKeyFault
     # A new key beside a relay the operator set: another machine may need it too.
@@ -1670,7 +1673,7 @@ function Get-WabiNextSteps {
   } elseif ($Result.RelayOn) {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). Open UDP and TCP port 3478 and UDP ports 49160-49200 to this PC. A Cloudflare tunnel does not carry these ports. If calls get slower, set WABI_TURN_ENABLED=false in .env; later runs of this script keep a value you set by hand."; Color = 'White' })
   } elseif ($Result.TurnEnabled -and $Result.RelayNotPlain) {
-    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not written as a plain IP address, and the relay or the server would refuse it. Run this script again with -PublicIp <your public IP>, written the usual way (for example 203.0.113.5)."; Color = 'Yellow' })
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not written as a plain IP address, and the relay or the server would refuse it. Run this script again with -PublicIp <your public IP>, written the usual way (for example 203.0.113.5), also behind a '/'."; Color = 'Yellow' })
   } elseif ($Result.TurnEnabled -and $Result.RelayPrivate) {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is a private address, so only devices on this network could reach the relay. Run this script again with -PublicIp <your public IP>."; Color = 'Yellow' })
   } elseif ($Result.TurnEnabled) {

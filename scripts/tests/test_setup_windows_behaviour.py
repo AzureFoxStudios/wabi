@@ -2165,6 +2165,19 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertIn(':80 {', out['caddyfile'])
         self.assertIn('     http://192.0.2.10:8000', out['text'])
 
+    def test_the_half_of_the_address_that_is_wrong_is_named(self):
+        # Coturn reads "public/private" and refuses it when either is not plain.
+        cases = {f'{self.PUBLIC}/192.168.001.10': '192.168.001.10', f'{self.PUBLIC}/3232235777': '3232235777',
+                 f'{self.PUBLIC}/fe80::1%3': 'fe80::1%3', f'{self.PUBLIC}/a': 'a', '134744072/192.168.1.10': '134744072',
+                 '203.0.113.05': '203.0.113.05', '8.8.8/192.168.001.10': '8.8.8'}
+        outs = self.run_all({ip: {'env': self.KEYS, 'public_ip': ip} for ip in (*cases, f'{self.PUBLIC}/192.168.1.10')})
+        for ip, wrong in cases.items():
+            with self.subTest(address=ip):
+                out = self.ok(outs[ip])
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                self.assertIn(f'Call relay: off. {wrong} is not written as a plain IP address', out['text'])
+        self.assertIn(f'Call relay: on at {self.URI}.', self.ok(outs[f'{self.PUBLIC}/192.168.1.10'])['text'])
+
     # Where the server answers
 
     def test_every_address_is_the_one_compose_publishes(self):
