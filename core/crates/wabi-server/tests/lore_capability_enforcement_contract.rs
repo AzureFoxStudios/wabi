@@ -1499,3 +1499,96 @@ async fn promote_state_is_hidden_from_non_members_of_the_channel() {
         "a member must see the promote: {body}"
     );
 }
+
+/// A guest who is in both rooms, with Lore open to everybody.
+async fn with_guest(f: &mut Fixture) -> u64 {
+    let guest = f.state.wdb.create_user("Guest_visitor", None, "").await.unwrap();
+    for channel in f.state.wdb.list_channels(None).await.unwrap() {
+        f.state.wdb.add_channel_member(&channel.channel_id, guest, MemberRole::Member).await.unwrap();
+    }
+    let now = chrono::Utc::now().timestamp();
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: guest.to_string(), username: "Guest_visitor".into(), is_guest: true, exp: now + 3600, iat: now,
+            jti: uuid::Uuid::new_v4().to_string(), stepup: false, token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(f.state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    f.tokens.insert("guest", token);
+    f.state.lore_roles.set_default_policy("open").unwrap();
+    guest
+}
+
+async fn give_role(f: &Fixture, user: u64, role: &str) {
+    f.state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": user, "workspaceId": "default-workspace", "role": role, "assignedBy": 1,
+    })).await.unwrap();
+}
+
+fn commits(f: &Fixture) -> String {
+    std::fs::read_to_string(&f.commit_log).unwrap_or_default()
+}
+
+const GUEST_REFUSED: &str = "Guests cannot change Lore files";
+
+/// Owner's answer 5: off unless an admin turned "Guests may change files" on.
+#[tokio::test]
+async fn guests_cannot_change_lore_files_unless_the_setting_allows_it() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    let base = format!("/addons/lore/repos/{}/files/assets", f.repo);
+    let writes = |f: &Fixture| vec![
+        (Method::PUT, format!("{base}/g.txt"), Some(json!("bytes"))),
+        (Method::DELETE, format!("{base}/a.txt"), Some(json!({"message": "gone"}))),
+        (Method::POST, "/addons/lore/recordings?filename=r.webm".to_string(), Some(json!("bytes"))),
+        (Method::POST, "/addons/lore/promote/from-message".to_string(), Some(promote_body(f, "assets/art.png"))),
+    ];
+    for role in [None, Some("artist")] {
+        if let Some(role) = role { give_role(&f, guest, role).await; }
+        for (method, uri, body) in writes(&f) {
+            let before = commits(&f);
+            let (status, body) = call(&f, "guest", method, &uri, body).await;
+            assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {body}");
+            assert_eq!(commits(&f), before, "{uri} changed the repo");
+        }
+    }
+    assert_eq!(call(&f, "guest", Method::GET, "/addons/lore/guest-access", None).await.1, json!({"guestFileChanges": false}));
+    // A member without any role still may, because Lore is open.
+    let (status, body) = call(&f, "nobody", Method::PUT, &format!("{base}/m.txt"), Some(json!("bytes"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    let (status, body) = call(&f, "guest", Method::PUT, &format!("{base}/g.txt"), Some(json!("bytes"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(call(&f, "guest", Method::GET, "/addons/lore/guest-access", None).await.1, json!({"guestFileChanges": true}));
+}
+
+#[tokio::test]
+async fn guests_cannot_snapshot_merge_or_review_lore_while_guest_files_are_off() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    let base = format!("/addons/lore/repos/{}", f.repo);
+    let snapshot = (Method::POST, format!("{base}/snapshot"), Some(json!({"message": "m"})));
+    give_role(&f, guest, "admin").await;
+    for (method, uri, body) in [
+        snapshot.clone(),
+        (Method::POST, format!("{base}/branches/chat-u1/merge"), None),
+        (Method::POST, format!("{base}/review/chat-u1/approve"), None),
+        (Method::POST, format!("{base}/review/chat-u1/reject"), None),
+        (Method::POST, "/addons/lore/repos/import".to_string(), Some(json!({"channel_id": f.repo, "name": "repo", "upstream_url": "https://example.invalid/a.git"}))),
+        (Method::DELETE, base.clone(), None),
+    ] {
+        let before = commits(&f);
+        let (status, body) = call(&f, "guest", method, &uri, body).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {body}");
+        assert_eq!(commits(&f), before, "{uri} changed the repo");
+    }
+    assert!(f.state.wdb.lore_get_repo(f.repo).await.unwrap().is_some(), "the repo is still there");
+    let (status, body) = call(&f, "nobody", snapshot.0.clone(), &snapshot.1, snapshot.2.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    let (status, body) = call(&f, "guest", snapshot.0, &snapshot.1, snapshot.2).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

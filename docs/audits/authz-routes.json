@@ -32,6 +32,13 @@
   },
   {
    "method": "GET",
+   "path": "/addons/lore/guest-access",
+   "handler": "guest_access",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
    "path": "/addons/lore/health",
    "handler": "health_check",
    "source": "core/crates/wabi-server/src/api/lore.rs",

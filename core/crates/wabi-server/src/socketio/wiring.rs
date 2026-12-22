@@ -596,6 +596,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
+            socket.on("lore-roles-set-guest-files", {
+                let s = state.clone(); let io = io.clone();
+                move |socket: SocketRef, Data(data): Data<Value>| {
+                    let s = s.clone(); let io = io.clone();
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; handle_lore_roles_set_guest_files(socket, data, &s, &io).await })
+                }
+            });
+
             socket.on("get-badge-catalog", {
                 let s = state.clone();
                 move |socket: SocketRef| {

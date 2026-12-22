@@ -317,6 +317,25 @@ pub async fn handle_lore_roles_set_default(socket: SocketRef, data: Value, state
     }
 }
 
+/// "Guests may change files" (owner's answer 5).
+#[allow(dead_code)]
+pub async fn handle_lore_roles_set_guest_files(socket: SocketRef, data: Value, state: &SioState, _io: &SocketIo) {
+    let request_id = data.get("requestId").cloned().unwrap_or(Value::Null);
+    if require_lore_roles_admin(&socket, state, &request_id).await.is_none() {
+        return;
+    }
+    let outcome = match data.get("allowed").and_then(Value::as_bool) {
+        Some(allowed) => state.app.lore_roles.set_guest_file_changes(allowed).map(|_| ()),
+        None => Err("allowed must be true or false".to_string()),
+    };
+    match outcome {
+        Ok(()) => publish_lore_roles(&socket, state).await,
+        Err(error) => {
+            let _ = socket.emit("lore-roles-error", &json!({ "requestId": request_id, "error": error }));
+        }
+    }
+}
+
 fn parse_server_role(value: &str) -> Option<(MemberRole, &'static str)> {
     match value.trim().to_ascii_lowercase().as_str() {
         "owner" => Some((MemberRole::Owner, "Owner")),
