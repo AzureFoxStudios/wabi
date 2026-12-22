@@ -4,11 +4,13 @@
  */
 
 import { writable, derived, get } from 'svelte/store';
-import { DEFAULT_THEME, DEFAULT_THEME_ID, getThemeById, type Theme } from './themes';
+import { DEFAULT_THEME_ID, getThemeById, type Theme } from './themes';
+import { ambientFor } from './ambientOverride';
+import { buildCustomTheme } from './customTheme';
 import type { BackgroundImage, CustomTheme, ThemeAmbientOverride } from '../../types/theme';
 import { saveThemePreferences } from './themeApi';
 
-interface ThemeState {
+export interface ThemeState {
 	themeId: string;
 	customTheme: CustomTheme | null;
 	isLoading: boolean;
@@ -141,29 +143,41 @@ function createThemeStore() {
 
 export const themeStore = createThemeStore();
 
+// The same choices give the same object back: names on screen recolor when the theme object changes,
+// and every other preference change passes through here too.
+let builtFrom: CustomTheme | null = null;
+let builtTheme: Theme | null = null;
+function customThemeFor(custom: CustomTheme): Theme {
+	if (!builtTheme || builtFrom !== custom) {
+		builtFrom = custom;
+		builtTheme = buildCustomTheme(custom);
+	}
+	return builtTheme;
+}
+
+let dressed: { theme: Theme; saved: ThemeAmbientOverride | null; result: Theme } | null = null;
+function withAmbient(theme: Theme, saved: ThemeAmbientOverride | null): Theme {
+	const ambient = ambientFor(theme, saved);
+	if (ambient === theme.ambient) return theme;
+	if (dressed?.theme !== theme || dressed.saved !== saved) dressed = { theme, saved, result: { ...theme, ambient } };
+	return dressed.result;
+}
+
 // Derived store: current active theme
 export const currentTheme = derived(themeStore, ($themeStore) => {
-	if ($themeStore.themeId === 'custom' && $themeStore.customTheme) {
-		// Merge custom theme with default theme
-		const baseTheme = DEFAULT_THEME;
-		return {
-			...baseTheme,
-			id: 'custom',
-			name: 'Custom',
-			description: 'User-customized theme',
-			colors: {
-				...baseTheme.colors,
-				...$themeStore.customTheme.colors
-			},
-			gradients: {
-				...baseTheme.gradients,
-				...$themeStore.customTheme.gradients
-			}
-		};
-	}
-
-	return getThemeById($themeStore.themeId);
+	const theme =
+		$themeStore.themeId === 'custom' && $themeStore.customTheme
+			? customThemeFor($themeStore.customTheme)
+			: getThemeById($themeStore.themeId);
+	return withAmbient(theme, $themeStore.themeAmbient);
 });
+
+/** The one font every name is drawn in when that is switched on (Settings › Appearance), else null. */
+export const sharedNameFont = derived(themeStore, ($themeStore) =>
+	$themeStore.uniformFontEnabled
+		? { family: $themeStore.uniformFontFamily, size: $themeStore.uniformFontSize, weight: $themeStore.uniformFontWeight, style: $themeStore.uniformFontStyle }
+		: null
+);
 
 // Derived store: is custom theme active
 export const isCustomTheme = derived(themeStore, ($themeStore) => {

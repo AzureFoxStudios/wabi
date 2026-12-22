@@ -4,7 +4,6 @@
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
 	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
-	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
@@ -2323,7 +2322,6 @@
 			{gifCaptionStyleClass}
 			deletionCountdownMode={deletionCountdownMode}
 			currentChannel={activeChannelId}
-			themeStore={$themeStore}
 			displayEnhancementSettingsStore={$displayEnhancementSettingsStore}
 			chatFilterStore={$chatFilterStore}
 			quickReactionSettingsStore={$quickReactionSettingsStore}

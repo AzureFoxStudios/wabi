@@ -24,7 +24,10 @@
  * when ambient frosting is active.
  */
 
+import { get } from 'svelte/store';
 import type { PanelColorOverride, PanelColors } from '../../types/theme';
+import { appliedTheme, deriveRoles, luminance, mixHex, readableOn, toHex } from './roles';
+import type { Theme } from './themeTypes';
 
 const STYLE_ELEMENT_ID = 'wabi-panel-overrides';
 
@@ -34,7 +37,7 @@ interface PanelSpec {
 	key: keyof PanelColors;
 	/** Container the scoped variables are attached to. */
 	container: string;
-	/** Element that actually paints the panel background. */
+	/** Element inside it that paints the panel background; empty when the container paints itself. */
 	shell: string;
 	/** Center chat is solid-only (a gradient would hide behind opaque content). */
 	solidOnly?: boolean;
@@ -44,7 +47,7 @@ const PANELS: PanelSpec[] = [
 	{ key: 'serverRail', container: '.server-rail-container', shell: '.server-rail' },
 	{ key: 'leftSidebar', container: '.channel-sidebar-container', shell: '.channel-sidebar' },
 	{ key: 'center', container: '.main-content', shell: '.main-content', solidOnly: true },
-	{ key: 'rightPanel', container: '.right-panel-container', shell: '.right-panel' }
+	{ key: 'rightPanel', container: '.right-panel', shell: '' }
 ];
 
 /**
@@ -128,14 +131,58 @@ export function contrastText(bg: string): { base: string; secondary: string; mut
 	};
 }
 
+/** A color or a plain gradient. The value goes into a stylesheet, and themes can come from a file. */
+export function safePanelFill(bg: string): boolean {
+	return /^(#[0-9a-f]{3,8}|(rgba?|linear-gradient)\([-#%(),.\w\s]+\))$/i.test(bg.trim());
+}
+
+export interface PanelGradient {
+	angle: number;
+	from: string;
+	to: string;
+}
+
+/** The two ends and the angle of a panel fill; a solid color is a gradient that goes nowhere. */
+export function readGradient(bg: string | undefined): PanelGradient {
+	const stops = (bg ?? '').match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgba?\([^)]*\)/gi)?.map((stop) => toHex(stop)).filter((stop) => stop !== null) ?? [];
+	const from = stops[0] ?? '#101417';
+	return { angle: Number((bg ?? '').match(/(\d+)deg/)?.[1] ?? 180), from, to: stops[1] ?? from };
+}
+
+export const gradientOf = ({ angle, from, to }: PanelGradient): string => `linear-gradient(${angle}deg, ${from} 0%, ${to} 100%)`;
+
+/**
+ * The roles of a panel with its own color, derived like a theme's own: quiet text, lines and the
+ * accent stay readable on it. Null when the panel has no color of its own.
+ */
+export function panelRoles(override: PanelColorOverride, theme: Theme): Record<string, string> | null {
+	if (!isActive(override)) return null;
+	const page = readGradient(override.bg).from;
+	const text = (override.autoText === false && override.text && toHex(override.text.trim())) || readableOn(page);
+	const [toward, away] = luminance(page) > 0.4 ? ['#000000', '#ffffff'] : ['#ffffff', '#000000'];
+	const roles = deriveRoles({
+		...theme,
+		colors: {
+			...theme.colors,
+			bgSecondary: page,
+			bgTertiary: mixHex(page, toward, 0.08),
+			modalBg: mixHex(page, away, 0.2),
+			textPrimary: text,
+			textSecondary: mixHex(text, page, 0.25),
+			textTertiary: mixHex(text, page, 0.42)
+		}
+	});
+	return { ...roles, '--w-bg2': page };
+}
+
 function isActive(o: PanelColorOverride | undefined): o is PanelColorOverride {
-	return !!o && o.enabled === true && !!o.bg && o.bg.trim().length > 0;
+	return !!o && o.enabled === true && !!o.bg && safePanelFill(o.bg);
 }
 
 /**
  * Build the scoped CSS rules for a single active panel override.
  */
-function buildRules(spec: PanelSpec, override: PanelColorOverride): string {
+function buildRules(spec: PanelSpec, override: PanelColorOverride, theme: Theme | null): string {
 	const bg = override.bg!.trim();
 	const isGradient = override.mode === 'gradient' && !spec.solidOnly;
 	const rgb = extractRgb(bg);
@@ -174,6 +221,12 @@ function buildRules(spec: PanelSpec, override: PanelColorOverride): string {
 		);
 	}
 
+	// ── Roles: what the app is drawn with. The signature color follows the panel's accent too: the
+	// community's own was picked for the page, and can vanish on the color chosen here.
+	for (const [name, value] of Object.entries((theme && panelRoles(override, theme)) ?? {})) {
+		if (name !== '--w-scrim') containerDecls.push(`${name}: ${value};`);
+	}
+
 	// Keep the panel opaque so its color isn't washed out by ambient frosting.
 	containerDecls.push('--surface-frost-opacity: 1;');
 
@@ -204,9 +257,18 @@ function buildRules(spec: PanelSpec, override: PanelColorOverride): string {
 
 	// ── Shell background (explicit, wins over ambient `!important`) ──────────
 	// `.app-container` prefix raises specificity above `[data-ambient] .shell`.
-	const shellRule = `.app-container ${spec.container} ${spec.shell} {\n\tbackground: ${bg} !important;\n}`;
+	const shellRule = `.app-container ${`${spec.container} ${spec.shell}`.trim()} {\n\tbackground: ${bg} !important;\n}`;
 
 	return `${containerRule}\n\n${shellRule}`;
+}
+
+/** The scoped stylesheet for these panel colors over a theme; empty when no panel has one. */
+export function panelColorCss(panelColors: PanelColors | null | undefined, theme: Theme | null): string {
+	if (!panelColors || panelColors.enabled === false) return '';
+	return PANELS.flatMap((spec) => {
+		const override = panelColors[spec.key];
+		return typeof override === 'object' && isActive(override) ? [buildRules(spec, override, theme)] : [];
+	}).join('\n\n');
 }
 
 /**
@@ -215,28 +277,13 @@ function buildRules(spec: PanelSpec, override: PanelColorOverride): string {
  */
 export function applyPanelColors(panelColors?: PanelColors | null): void {
 	if (typeof document === 'undefined') return;
-
-	const rules: string[] = [];
-	if (panelColors && panelColors.enabled !== false) {
-		for (const spec of PANELS) {
-			const override = panelColors[spec.key] as PanelColorOverride | undefined;
-			if (isActive(override)) {
-				rules.push(buildRules(spec, override));
-			}
-		}
-	}
-
+	const css = panelColorCss(panelColors, get(appliedTheme));
 	let styleEl = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null;
-
-	if (rules.length === 0) {
-		if (styleEl) styleEl.textContent = '';
-		return;
-	}
-
+	if (!css && !styleEl) return;
 	if (!styleEl) {
 		styleEl = document.createElement('style');
 		styleEl.id = STYLE_ELEMENT_ID;
 		document.head.appendChild(styleEl);
 	}
-	styleEl.textContent = rules.join('\n\n');
+	styleEl.textContent = css;
 }

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { getAuthToken } from '$lib/authSession';
 	import { _ as t, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import ThemeCustomizer from '../ThemeCustomizer.svelte';
 	import UniformFontMode from '../UniformFontMode.svelte';
 	import EffectsTab from '$lib/effects/EffectsTab.svelte';
-	import PointerEffectsTab from '$lib/effects/PointerEffectsTab.svelte';
+	import CRTSettings from '$lib/effects/CRTSettings.svelte';
+	import MouseFeelerSettings from '$lib/effects/MouseFeelerSettings.svelte';
 	import ChatBackdropSettings from './ChatBackdropSettings.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Segmented from '../ui/Segmented.svelte';
@@ -14,8 +14,7 @@
 	import { profileAppearance, profileOsReducedMotion, setProfileAppearance, type ProfileAppearance } from '$lib/profileAppearance';
 	import { themeStore } from '$lib/theme/themeStore';
 	import { THEMES, getThemeById } from '$lib/theme/themes';
-	import { saveThemePreferences } from '$lib/theme/themeApi';
-	import { saveThemeToLocalStorage } from '$lib/theme/themeManager';
+	import { saveThemeRecord } from '$lib/theme/themeRecord';
 	import {
 		themeCharacterWord,
 		themeChoiceAction,
@@ -29,6 +28,13 @@
 		type MessageDensity
 	} from '$lib/accessibility';
 	import { APPEARANCE_TEXT_SIZES, textSizeOptions, textSizeValue } from './settingsFrame';
+
+	$: effectGroups = [
+		{ id: 'background', label: $t('et.title'), component: EffectsTab },
+		{ id: 'monitor', label: $t('crt.heading'), component: CRTSettings },
+		{ id: 'pointer', label: $t('feeler.heading'), component: MouseFeelerSettings }
+	];
+	let openEffects: Record<string, boolean> = {};
 
 	const themeGroups = themePickerGroups(THEMES);
 	const themeCount = Object.keys(THEMES).length;
@@ -138,8 +144,7 @@
 	async function persistTheme(themeId: string): Promise<boolean> {
 		const seq = ++themeSaveSeq;
 		try {
-			if (getAuthToken()) await saveThemePreferences({ theme_id: themeId });
-			else saveThemeToLocalStorage(themeId);
+			await saveThemeRecord();
 			// Once no error shows, the next failure is a first failure again.
 			if (seq === themeSaveSeq && !themeSaveError) themeSaveFailures = 0;
 			return true;
@@ -273,7 +278,7 @@
 		</div>
 	{/if}
 
-	<!-- The older theme editors, behind their own disclosure row under the picker (§7.25). -->
+	<!-- Your own theme, behind its own disclosure row under the picker (§7.25). -->
 	<button
 		type="button"
 		class="w-disclosure theme-tuning__toggle"
@@ -286,9 +291,7 @@
 	</button>
 	{#if showThemeTuning}
 		<div class="w-disclosure__body settings-disclosure__body" id="appearance-theme-tuning">
-			<div class="settings-embed"><ThemeCustomizer /></div>
-			<div class="settings-embed"><UniformFontMode /></div>
-			<div class="settings-embed"><EffectsTab /></div>
+			<ThemeCustomizer />
 		</div>
 	{/if}
 </section>
@@ -345,6 +348,7 @@
 				<Switch labelledby="appearance-own-right" checked={ownMessagesOnRight} onchange={setOwnMessagesOnRight} />
 			</div>
 		</div>
+		<UniformFontMode />
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label" id="appearance-language">{languageLabel}</p>
@@ -395,5 +399,23 @@
 	</div>
 </section>
 
-<!-- Pointer effects are device preferences, independent of theme tuning. -->
-<div class="settings-embed settings-embed--section"><PointerEffectsTab /></div>
+<!-- Effects: decoration that moves or bends the screen. All off until asked for; each saves as it changes. -->
+<section class="settings-block" aria-labelledby="appearance-effects-title">
+	<h3 class="settings-block__title" id="appearance-effects-title">{$t('appset.h_effects')}</h3>
+	<p class="settings-block__hint">{$t('appset.effects_hint')}</p>
+	{#each effectGroups as group (group.id)}
+		<button
+			type="button"
+			class="w-disclosure"
+			aria-expanded={openEffects[group.id]}
+			aria-controls={openEffects[group.id] ? `appearance-${group.id}` : undefined}
+			on:click={() => (openEffects[group.id] = !openEffects[group.id])}
+		>
+			<Icon name="chevRight" size={16} />
+			{group.label}
+		</button>
+		{#if openEffects[group.id]}
+			<div class="settings-disclosure__body" id="appearance-{group.id}"><svelte:component this={group.component} /></div>
+		{/if}
+	{/each}
+</section>

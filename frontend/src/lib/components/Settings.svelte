@@ -245,11 +245,11 @@
 		if (!root) return;
 		const wanted = label.trim().toLowerCase();
 		const candidates = root.querySelectorAll<HTMLElement>(
-			'.w-srow__label, .setting-label, h3, h4, legend, .settings-section-title'
+			'.w-srow__label, .w-disclosure, .setting-label, h3, h4, legend, .settings-section-title'
 		);
 		const match = Array.from(candidates).find((node) => (node.textContent ?? '').trim().toLowerCase().startsWith(wanted));
 		if (!match) return;
-		const row = match.closest<HTMLElement>('.w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
+		const row = match.closest<HTMLElement>('.w-disclosure, .w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
 		const scroller = root.getBoundingClientRect();
 		const target = row.getBoundingClientRect();
 		root.scrollTop = centeredScrollTop(
@@ -260,7 +260,7 @@
 		void row.offsetWidth;
 		row.classList.add('settings-found');
 		window.setTimeout(() => row.classList.remove('settings-found'), 1700);
-		rowFocusTarget<HTMLElement>(row)?.focus({ preventScroll: true });
+		(row.matches('button') ? row : rowFocusTarget<HTMLElement>(row))?.focus({ preventScroll: true });
 	}
 
 	/** "/" focuses the search field unless you are typing somewhere. */

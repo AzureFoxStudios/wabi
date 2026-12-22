@@ -100,7 +100,8 @@ describe('Search settings', () => {
 		const reveal = settings.slice(settings.indexOf('async function revealSetting'), settings.indexOf('function handleFrameKeydown'));
 		expect(reveal).not.toContain('scrollIntoView');
 		expect(reveal).toContain('root.scrollTop = centeredScrollTop(');
-		expect(reveal).toContain('rowFocusTarget<HTMLElement>(row)?.focus({ preventScroll: true })');
+		// A disclosure is its own tab stop; a row hands focus to the control inside it.
+		expect(reveal).toContain("(row.matches('button') ? row : rowFocusTarget<HTMLElement>(row))?.focus({ preventScroll: true })");
 	});
 
 	test('Escape is only kept from the dialog while there is a search to clear', () => {
@@ -118,7 +119,7 @@ describe('Search settings', () => {
 		profile: ['./ProfileSettingsTab.svelte'],
 		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
-		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../../effects/PointerEffectsTab.svelte'],
+		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte'],
 		chat: ['./ChatSettingsTab.svelte'],
 		layout: ['./LayoutSettingsTab.svelte'],
 		desktop: ['./DesktopSettingsTab.svelte'],

@@ -72,7 +72,7 @@ export function toHex(color: string): string | null {
 }
 
 /** Mix two colors in sRGB and return `#rrggbb`; `t` is the share of `b`. */
-function mixHex(a: string, b: string, t: number): string {
+export function mixHex(a: string, b: string, t: number): string {
 	const x = parseColor(a);
 	const y = parseColor(b);
 	if (!x || !y) return a;

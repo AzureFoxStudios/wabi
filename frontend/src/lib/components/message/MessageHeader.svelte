@@ -13,11 +13,9 @@
 	export let isPersonalPinned: boolean;
 	export let groupedWithPrevious: boolean;
 	export let displayEnhancementSettingsStore: any;
-	export let themeStore: any;
 	export let onUsernameClick: (event: MouseEvent, message: Message, author?: User) => void;
 	export let onUsernameContextMenu: (event: MouseEvent, message: Message, author?: User) => void = () => {};
 	export let getUserColor: (user: User | undefined, username: string) => string;
-	export let getUsernameStyle: (user: User | undefined, username: string, themeState: any) => string;
 	export let getTopRoleBadgeLabel: (user: User | undefined) => string | null;
 	export let getTopRoleBadgeTone: (user: User | undefined) => string;
 	export let shouldShowStaffTag: (user: User | undefined) => boolean;
@@ -53,11 +51,10 @@
 				<span
 					class="username"
 					class:clickable-username={displayEnhancementSettingsStore.clickableMentionsEnabled}
-					style={themeStore.uniformFontEnabled ? getUsernameStyle(author, displayUsername, themeStore) : ''}
 					on:click={(event) => onUsernameClick(event, message, author)}
 					on:contextmenu={(event) => onUsernameContextMenu(event, message, author)}
 				>
-					<ProfileName username={displayUsername} font={themeStore.uniformFontEnabled ? null : author.usernameFont} color={getUserColor(author, displayUsername)} />
+					<ProfileName username={displayUsername} font={author.usernameFont} color={getUserColor(author, displayUsername)} />
 				</span>
 			{:else}
 				<span class="username">{displayUsername}</span>

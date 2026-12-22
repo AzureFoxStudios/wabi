@@ -1,23 +1,10 @@
 /* ==========================================================================
    ACCESSIBILITY & THEME OVERRIDES
-   Uniform font mode and ambient frost. High Contrast has no rules of its own
+   Ambient frost. High Contrast has no rules of its own
    here: it is a theme whose roles (solid --w-line = --w-line-strong, amber
    accent, vermilion seal) are drawn by every surface, so it never brings in a
    second accent colour or glass effects.
    ========================================================================== */
-
-/* --- Uniform font mode --- */
-.user-name,
-.username,
-.dm-username,
-.message-author,
-.user-info-btn .user-name,
-.conversation-name {
-	font-family: var(--uniform-font-family, inherit);
-	font-size: var(--uniform-font-size, inherit);
-	font-weight: var(--uniform-font-weight, inherit);
-	font-style: var(--uniform-font-style, inherit);
-}
 
 /* ==========================================================================
    AMBIENT FROST
