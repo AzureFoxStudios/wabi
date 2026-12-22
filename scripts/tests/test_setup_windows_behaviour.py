@@ -1416,6 +1416,41 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assert_kept(out)
                 self.assertNotIn('everyone signs in again', out['text'])
 
+    def test_a_switch_the_server_refuses_is_named_without_its_value(self):
+        # Two settings that ended up on one line would show the relay secret.
+        start = 'The server refuses to start unless it is true or false.'
+        cases = {
+            'two settings on one line': ('true WABI_TURN_SECRET=q7-relay-secret', ' It holds more than one word: '),
+            'in quotes': ('"true WABI_TURN_SECRET=q7-relay-secret"', ' It holds more than one word: '),
+            'joined': ('trueWABI_TURN_SECRET=q7-relay-secret', ' It holds more than one word: '),
+            'the secret itself': ('q7relaysecret', ' Fix or delete that line'), 'a word': ('q7', ' Fix or delete that line'),
+            'nothing': ('', ' Fix or delete that line'), 'a tab before #': ('false\t# q7', ' It holds more than one word: '),
+        }
+        outs = self.run_all({name: {'env': f'{self.KEYS}WABI_TURN_ENABLED={value}\n'}
+                             for name, (value, _) in cases.items()})
+        for name, (_, hint) in cases.items():
+            with self.subTest(case=name):
+                self.assert_not_shown(outs[name], 'q7')
+                self.assert_stopped(outs[name], start + hint)
+                self.assertIn('WABI_TURN_ENABLED in .env ' + ('is empty' if name == 'nothing' else 'has a value'),
+                              outs[name]['error'])
+
+    def test_a_relay_address_is_shown_only_when_it_looks_like_one(self):
+        shown = ('turn:192.0.2.8:3478', 'turns:relay.example:5349?transport=tcp', 'turn:[2001:db8::8]:3478')
+        hidden = ('turn:192.0.2.8:3478 WABI_TURN_SECRET=q7-relay-secret', 'turn:192.0.2.8:3478WABI_TURN_SECRET=q7-relay',
+                  'turn:me:q7-relay-secret@relay.example', 'q7-relay-secret')
+        outs = self.run_all({f'{uri}, {switch}': {'env': f'{self.KEYS}WABI_TURN_URI={uri}\nWABI_TURN_ENABLED=true\n{mark}'}
+                             for uri in (*shown, *hidden)
+                             for switch, mark in (('by hand', ''), ('own switch', 'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\n'))})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_not_shown(out, 'q7')
+                self.ok(out)
+                self.assert_kept(out)
+                uri = name.rpartition(', ')[0]
+                self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. WABI_TURN_',
+                              out['text'])
+
     # Lines written without '='
 
     def test_a_line_without_equals_is_kept_and_nothing_is_added_over_it(self):

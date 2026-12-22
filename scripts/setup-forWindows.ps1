@@ -1300,8 +1300,12 @@ function Write-WabiEnvFiles {
 
   # Values the server refuses to start with stop the script before anything is written.
   if ($hasEnabled -and $enabledLines.Sure -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
-    $hidden = if ($enabledText -cmatch '[^\x20-\x7E\t]') { " It holds a character that may not show here, so type the value again." } else { "" }
-    throw "WABI_TURN_ENABLED in .env is '$($enabledLines.Value)'. The server refuses to start unless it is true or false.$hidden Fix or delete that line and run this script again."
+    # Never show the value: a line that ran into the next one may hold a key.
+    $what = if ($enabledText.Length -eq 0) { "is empty" } else { "has a value the server does not accept" }
+    $hint = ""
+    if ($enabledText -cmatch '[^\x20-\x7E\t]') { $hint = " It holds a character that may not show here, so type the value again." }
+    elseif ($enabledText -cmatch '[\s=#]') { $hint = " It holds more than one word: give each setting a line of its own, and put a space, not a tab, before a # comment." }
+    throw "WABI_TURN_ENABLED in .env $what. The server refuses to start unless it is true or false.$hint Fix or delete that line and run this script again."
   }
 
   # Relay values this run sets ($relayAnswers, in the order a new file has them)
@@ -1395,6 +1399,10 @@ function Write-WabiEnvFiles {
       throw "WABI_TURN_ENABLED is true in .env but TURN_HMAC_KEY is on $($keyPlan.TurnKeyLines.Count) lines and the last one, which counts, is empty. The server refuses to start like that. Keep one TURN_HMAC_KEY line (this script fills an empty one) or set WABI_TURN_ENABLED=false, and run this script again."
     }
   }
+  # The address in the next steps, only when it looks like one: a line that ran
+  # into the next one may hold a key.
+  $shownUri = $turnUri
+  if ($turnUri -and $turnUri -notmatch '^turns?:[^\s=@]+(?:\?transport=(?:udp|tcp))?\z') { $shownUri = "the address in WABI_TURN_URI" }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
   $relaySecretDiffers = $relayOn -and $hasSecret -and $secretLines.Sure -and $keyPlan.TurnKeyLines.Sure -and -not (Test-WabiSameText $secretText $turnSecret)
 
@@ -1581,7 +1589,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
     RelayOn = $relayOn
-    RelayUri = $turnUri
+    RelayUri = $shownUri
     RelayReason = $relayReason
     RelayKept = $relayKept
     RelaySecretDiffers = $relaySecretDiffers
