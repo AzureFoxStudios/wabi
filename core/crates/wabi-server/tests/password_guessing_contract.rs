@@ -358,6 +358,11 @@ async fn staff_clear_the_count_only_for_people_whose_password_they_may_reset() {
     assert_eq!(server_clear(&server.app, admin, member).await, StatusCode::OK);
     assert_eq!(server.login(HOME, "member", "member-pw").await.status, StatusCode::OK);
     assert_eq!(server.login(HOME, "Ronin", "owner-pw").await.status, StatusCode::TOO_MANY_REQUESTS);
+    // A stolen admin session cannot clear for ever to go on guessing.
+    for _ in 1..FREE_TRIES {
+        assert_eq!(server_clear(&server.app, admin, member).await, StatusCode::OK);
+    }
+    assert_eq!(server_clear(&server.app, admin, member).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 /// The general request limit must not undo it: a flood on the sign-in route

@@ -248,6 +248,20 @@ impl LoginGuard {
         }]
     }
 
+    /// One staff member clearing one account's counts. Counted like wrong
+    /// passwords: with a stolen admin session, clearing again and again would
+    /// otherwise buy endless tries at that account.
+    pub fn clearing(&self, actor: i64, target: i64) -> Vec<Lane> {
+        vec![Lane {
+            table: Table::SignIns,
+            key: self.fingerprint(&[b"clearing", &actor.to_le_bytes(), &target.to_le_bytes()]),
+            about: self.fingerprint(&[b"clearing"]),
+            free: FREE_TRIES,
+            max_wait: u64::MAX,
+            own: false,
+        }]
+    }
+
     /// Ask to check one password. The try is charged at once, so tries sent
     /// together cannot all slip through; a right password takes it back.
     pub fn admit(self: &Arc<Self>, lanes: Vec<Lane>) -> Result<Attempt, Wait> {

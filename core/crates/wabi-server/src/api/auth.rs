@@ -1367,6 +1367,10 @@ mod tests {
     use std::sync::Arc;
     use tempfile::tempdir;
 
+    fn caller() -> Caller {
+        Caller { headers: Default::default(), peer: ([192, 0, 2, 1], 4000).into() }
+    }
+
     async fn make_test_state() -> (tempfile::TempDir, Arc<AppState>) {
         // Keep the TempDir alive for the whole test: dropping it deletes the
         // data dir out from under AppState and the first engine write panics
@@ -1423,7 +1427,7 @@ mod tests {
         let legacy_hash = bcrypt::hash(&legacy_password, 4).unwrap();
         let uid = state.wdb.create_user("long-password-owner", None, &legacy_hash).await.unwrap() as i64;
         state.claim_ownership(uid, "long-password-owner").await.unwrap();
-        let response = handle_login(State(state.clone()), Json(LoginRequest {
+        let response = handle_login(State(state.clone()), caller(), Json(LoginRequest {
             username: "long-password-owner".into(), password: legacy_password.clone(),
         })).await.expect("existing overlong bcrypt credentials remain usable");
         let auth = AuthUser::from_claims(decode_token(&response.0.access_token, &state.config.jwt_secret).await.unwrap()).unwrap();
@@ -1454,7 +1458,7 @@ mod tests {
         let login = |password: &'static str| {
             let state = state.clone();
             async move {
-                handle_login(State(state), Json(LoginRequest {
+                handle_login(State(state), caller(), Json(LoginRequest {
                     username: "keepdevice".into(), password: password.into(),
                 })).await
             }
@@ -1608,7 +1612,7 @@ mod tests {
         let mut sign_ins = Vec::new();
         let mut first_refresh = None;
         for _ in 0..2 {
-            let response = handle_login(State(state.clone()), Json(LoginRequest {
+            let response = handle_login(State(state.clone()), caller(), Json(LoginRequest {
                 username: "sign-in-id-user".into(), password: "sign-in-id-password".into(),
             })).await.expect("login");
             let access = decode_token(&response.0.access_token, &state.config.jwt_secret).await.unwrap();
@@ -1640,7 +1644,7 @@ mod tests {
         let uid = state.wdb.create_user("registered-service-bot", None, &hash).await.unwrap() as i64;
         let (_, refresh) = generate_account_jwts(&state, uid, "registered-service-bot", false, None, None).await.unwrap();
         state.bot_registry.create(uid as u64).await.unwrap();
-        assert!(matches!(handle_login(State(state.clone()), Json(LoginRequest {
+        assert!(matches!(handle_login(State(state.clone()), caller(), Json(LoginRequest {
             username: "registered-service-bot".into(), password: password.into(),
         })).await, Err(AppError::Unauthorized(_))));
         assert!(matches!(handle_refresh(State(state.clone()), Json(RefreshRequest { refresh_token: refresh })).await,
@@ -1930,7 +1934,7 @@ mod tests {
             username: "theftuser".into(),
             password: "password123".into(),
         };
-        let resp = handle_login(State(state), Json(relogin))
+        let resp = handle_login(State(state), caller(), Json(relogin))
             .await
             .expect("login after family revocation must succeed (floor, not ban)");
         assert!(!resp.0.access_token.is_empty());
@@ -1959,6 +1963,7 @@ mod tests {
     async fn login_for_refresh(state: &Arc<AppState>, name: &str, password: &str) -> (String, String) {
         let resp = handle_login(
             State(state.clone()),
+            caller(),
             Json(LoginRequest { username: name.into(), password: password.into() }),
         )
         .await

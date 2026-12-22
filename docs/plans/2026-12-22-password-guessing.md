@@ -115,4 +115,6 @@ other through.
 - `POST /api/admin/users/clear-login-lockout` clears every count for that
   account, under the same rank rule as a staff password reset. Nobody can clear
   their own: a thief with a stolen admin session would otherwise reset the
-  step-up count for ever.
+  step-up count for ever. For the same reason one admin can clear one account five
+  times, then has to wait like after wrong passwords.
+- A staff password reset clears the member's counts too.

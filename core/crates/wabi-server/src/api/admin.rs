@@ -1227,6 +1227,18 @@ async fn clear_login_lockout(
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, "The account could not be read");
         }
     };
+    let guard = &state.login_guard;
+    match guard.admit(guard.clearing(actor, req.target_user_id)) {
+        Ok(cleared) => cleared.wrong(),
+        Err(wait) => {
+            let mut refused = json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "You cleared this account's wrong passwords several times already. Wait a while, then try again.",
+            );
+            refused.headers_mut().insert(axum::http::header::RETRY_AFTER, wait.0.into());
+            return refused;
+        }
+    }
     forget_wrong_passwords(&state, &user);
     Json(json!({ "success": true, "cleared": true })).into_response()
 }
