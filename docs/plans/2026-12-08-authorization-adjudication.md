@@ -942,3 +942,11 @@ Bot activity log and private chats (row 29, fourth reply), same branches: built 
 - The frontend. A check that exists only in the client is treated as absent.
 - Physical-device and live-server testing. Everything here is source review plus tests against a local build.
 - Independent verification of the experimental encryption. This audit asks who may call what; it does not review the cryptography.
+
+Rows 12 (the admin dashboard), 17 and 40 were built on 22 December on the branch `claude/rules-overview`
+only (not merged, not live). Row 17: `report_handling`, owner only, moderators and admins while nothing is
+saved, admins only when it cannot be read; whether "admins only" should also stop moderators ending a
+timeout from a profile is still an open question to the owner, answered with no until then. Row 40:
+`reference_desk_visibility`, changed by the owner and admins, shown before sign-in while nothing is saved,
+hidden when it cannot be read. The overview is `GET /api/admin/server-rules` and Admin › Rules overview.
+See [the design](2026-12-22-rules-overview.md).

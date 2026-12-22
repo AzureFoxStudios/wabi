@@ -36,6 +36,19 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 `admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
 
+## Who handles reports, and the Reference Desk before sign-in
+
+On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet. `admin_policies.json` can also hold two more settings, each with who changed it last and when:
+
+| Setting | Nothing saved | File or value cannot be read |
+|---|---|---|
+| `report_handling` (`moderatorsHandle`): who handles reports | moderators, admins and the owner | admins and the owner |
+| `reference_desk_visibility` (`beforeSignIn`): may people who are not signed in read the Reference Desk | yes | no |
+
+Restoring an older copy, or promoting an experimental standby, can bring an older choice back. No startup log line exists for them: look at Admin › Rules overview after a restore. It lists every rule as it holds now and names a settings file that cannot be read.
+
+**Going back to an older version:** nothing has to be changed first. The older server ignores both settings and keeps them in the file, and they count again after the next upgrade. Until then moderators can handle reports again, and **anybody can read the Reference Desk without signing in, also when you had switched that off**. Take text out of the desk first if that matters.
+
 ## Who may add a call helper machine
 
 On the audit branch only (22 December 2026), not in `main` yet. `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
