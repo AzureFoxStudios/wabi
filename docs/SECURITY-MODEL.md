@@ -910,7 +910,9 @@ them: the transfer spends them. After a transfer, only the new owner's codes rec
 that owns the data, then start it; all existing tokens become invalid and users
 re-auth. The command also leaves a marker, so the first start signs everyone
 out through the revocation list even when `WABI_JWT_KEY`/`JWT_SECRET` overrides
-the file (then also change that value if it may have leaked). Do not just
+the file (up to the latest of the command's time, the newest change in the data and
+the server's clock; when both clocks are behind, set a new key value before the
+first start). Also change that value if it may have leaked. Do not just
 delete the file: an existing community then refuses to start. See
 `docs/deployment/BACKUP_AND_RECOVERY.md`, "Restore onto a clean Authority".
 

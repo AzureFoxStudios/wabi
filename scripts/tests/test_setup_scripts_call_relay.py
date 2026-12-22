@@ -1918,9 +1918,19 @@ class CallRelayDocsTest(unittest.TestCase):
                       'a note behind the value stays',
                       'it puts all of them back as they were and stops',
                       'a value that runs over several lines',
-                      'does not check the shape of a `WABI_TURN_URI` you wrote by hand',
-                      'may have a secret of its own: it stays on, with a warning when the secret differs'):
+                      "it checks a `WABI_TURN_URI` you wrote by the server's own rule",
+                      'Any change you make to its own `WABI_TURN_ENABLED` line',
+                      'may have a secret of its own: it stays on, with a note when the secret differs',
+                      '`<file>.bak-<UTC time>`', 'The one exception to "your line stays"', 'owner question N3, still open',
+                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'b5edc54'):
             self.assertIn(words, text)
+        for words in ('writes the rest of `.env`', 'Unlike `launch.sh`, it does not check the shape'):
+            self.assertNotIn(words, doc)
+        # An empty or missing key on a server with data stops the run instead.
+        self.assertNotRegex(text, r'(?i)delet[^.]*JWT_SECRET[^.]*new')
+        status = (ROOT / 'docs' / 'PROJECT_STATUS.md').read_text().splitlines()
+        round_8c4 = next(line for line in status if line.startswith('- **Build round 8c4'))
+        self.assertRegex(round_8c4, 'one exception in each script is the same, on Windows too')
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())
@@ -1948,6 +1958,9 @@ class CallRelayDocsTest(unittest.TestCase):
         way_back = [p for p in paragraphs if p.startswith('The way back:')]
         self.assertEqual(len(way_back), 1)
         self.assertIn('LAUNCH_CALL_RELAY_SWITCH', way_back[0])
+        self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', way_back[0])
+        self.assertIn('`-DisableTurn`, or answering no to the TURN prompt, turns off only the switch the script turned '
+                      'on itself', way_back[0])
         self.assertIn('-DisableTurn', way_back[0])
         doc = ' '.join(self.doc().split())
         self.assertNotIn('It never changes a `WABI_TURN_ENABLED`', doc)

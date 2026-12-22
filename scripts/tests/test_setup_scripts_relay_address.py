@@ -165,5 +165,30 @@ class WindowsSetupRelayAddressTest(unittest.TestCase):
         self.assertIn("VITE_TURN_SERVER in frontend/.env is written without '='", out['stdout'])
 
 
+class TurnSetupDocsTest(unittest.TestCase):
+    def test_turn_setup_says_build_time_values_are_public(self):
+        doc = ' '.join(read('docs/deployment/TURN_SETUP.md').split())
+        for words in ('VITE_TURN_SERVER', '.dockerignore', 'frontend/.env', 'reconfigure',
+                      'It does not make it a secret'):
+            self.assertIn(words, doc)
+        self.assertNotIn('which the setup scripts write', doc)
+        for sentence in doc.split('. '):
+            with self.subTest(sentence=sentence[:80]):
+                self.assertNotRegex(sentence, 'setup scripts write[^.]*VITE_TURN|VITE_TURN[^.]*setup scripts write')
+                if 'setup scripts' in sentence and 'VITE_TURN_SERVER' in sentence:
+                    self.assertIn('before', sentence.lower())
+                self.assertFalse('setup-forWindows.ps1' in sentence and 'signs everyone out' in sentence)
+
+    def test_every_name_the_app_reads_is_listed(self):
+        used = set()
+        for path in (ROOT / 'frontend' / 'src').rglob('*'):
+            if path.suffix in ('.ts', '.svelte', '.js'):
+                used |= set(re.findall(r'import\.meta\.env\.(VITE_[A-Z0-9_]+)', path.read_text()))
+        doc = read('docs/deployment/TURN_SETUP.md')
+        part = doc[doc.index('## Values compiled into the app are public'):doc.index('**Which builds read')]
+        self.assertGreater(len(used), 5)
+        self.assertEqual(used - set(re.findall(r'VITE_[A-Z0-9_]+', part)), set())
+
+
 if __name__ == '__main__':
     unittest.main()
