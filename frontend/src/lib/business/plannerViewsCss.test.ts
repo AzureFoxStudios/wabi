@@ -310,7 +310,7 @@ describe('the Tasks companion and the avatars', () => {
 	test('the companion manifest exists for the Tasks panel', () => {
 		const panels = raw('lib/workspacePanels.ts');
 		expect(panels).toMatch(/id: 'planner-tasks',\s*label: 'Tasks'/);
-		expect(raw('lib/components/WorkspacePanelHost.svelte')).toContain('<TaskPanel compact />');
+		expect(raw('lib/panelLoaders.ts')).toMatch(/'planner-tasks': \{ load: \(\) => import\('\.\/components\/business\/TaskPanel\.svelte'\), props: \{ compact: true \} \}/);
 	});
 
 	test('PlannerAvatar draws an identity stamp, never the raw colour with a white letter', () => {

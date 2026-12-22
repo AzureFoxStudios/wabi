@@ -8958,5 +8958,22 @@
   },
   "color_field": {
     "hex": "{label}, valor hex"
+  },
+  "panel_host": {
+    "loading": "Cargando {panel}",
+    "failed": "No se pudo cargar este panel",
+    "failed_hint": "Revisa la conexión y vuelve a intentarlo.",
+    "wiki_all": "Todas las wikis",
+    "forum_all": "Todos los foros",
+    "wiki_choose": "Elige una wiki para leerla junto a la página.",
+    "forum_choose": "Elige un foro para leerlo junto a la página.",
+    "wiki_list": "Canales wiki",
+    "forum_list": "Canales de foro",
+    "wiki_about": "Lee un canal wiki junto a la página.",
+    "forum_about": "Lee un canal de foro junto a la página.",
+    "wiki_none": "Aún no hay canales wiki",
+    "forum_none": "Aún no hay canales de foro",
+    "wiki_none_hint": "Un canal wiki aparece aquí cuando alguien de esta comunidad crea uno.",
+    "forum_none_hint": "Un canal de foro aparece aquí cuando alguien de esta comunidad crea uno."
   }
 }
