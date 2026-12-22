@@ -11,11 +11,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) fn livekit_device_identity(user_id: i64, socket_id: &str) -> String {
-    let mut hasher = DefaultHasher::new();
-    socket_id.hash(&mut hasher);
-    format!("user:{user_id}:device:{:016x}", hasher.finish())
-}
+use sha2::{Digest, Sha256};
 use wabidb::engine::wabi_store::WabiStore;
 
 use crate::{
@@ -23,6 +19,36 @@ use crate::{
     jobs::{JobKind, SubmitJobRequest},
     state::AppState,
 };
+
+/// Names one sign-in inside a LiveKit identity without giving away its id: a
+/// one-way hash, 16 hex characters as the Media Node expects. "none" for a token
+/// older than sign-in ids; the node takes that for no tag.
+pub fn livekit_sign_in_tag(sign_in: Option<&str>) -> String {
+    let Some(sign_in) = sign_in else {
+        return "none".into();
+    };
+    let digest = Sha256::digest(format!("wabi-livekit-sign-in:{sign_in}"));
+    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Matches every device of one account. The last colon keeps user 4 away from 42.
+pub fn livekit_account_prefix(user_id: i64) -> String {
+    format!("user:{user_id}:")
+}
+
+/// Matches every device of one sign-in.
+pub fn livekit_sign_in_prefix(user_id: i64, sign_in: Option<&str>) -> String {
+    format!("{}signin:{}:", livekit_account_prefix(user_id), livekit_sign_in_tag(sign_in))
+}
+
+/// The name one device joins a LiveKit room with: its account, the sign-in it
+/// came from, and the socket. The sign-in stays the same when the connection to
+/// Wabi drops and comes back, so a sign-out still finds the device.
+pub fn livekit_device_identity(user_id: i64, sign_in: Option<&str>, socket_id: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    socket_id.hash(&mut hasher);
+    format!("{}device:{:016x}", livekit_sign_in_prefix(user_id, sign_in), hasher.finish())
+}
 
 /// Queue a permission refresh for the current broker's account identity.
 ///
@@ -82,28 +108,24 @@ pub async fn refresh_participant_permissions(
         .map(|io| {
             io.sockets()
                 .into_iter()
-                .filter(|socket| {
-                    socket
-                        .extensions
-                        .get::<crate::socketio::SioIdentity>()
-                        .is_some_and(|identity| identity.user_id == user_id)
+                .filter_map(|socket| {
+                    let identity = socket.extensions.get::<crate::socketio::SioIdentity>()?;
+                    (identity.user_id == user_id)
+                        .then(|| (socket.id.to_string(), identity.sign_in.clone()))
                 })
-                .map(|socket| socket.id.to_string())
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<std::collections::HashMap<_, _>>()
         })
         .unwrap_or_default();
     let devices =
         crate::api::voice_policy::account_admissions(&state.config.data_dir, channel_id, user_id)
             .into_iter()
-            .filter(|device| live_devices.contains(&device.socket_id))
+            .filter_map(|device| {
+                let sign_in = live_devices.get(&device.socket_id)?;
+                let identity = livekit_device_identity(user_id, sign_in.as_deref(), &device.socket_id);
+                Some((identity, device.listening_only))
+            })
             .collect::<Vec<_>>();
-    let identities =
-        std::iter::once((format!("user:{user_id}"), false)).chain(devices.iter().map(|device| {
-            (
-                livekit_device_identity(user_id, &device.socket_id),
-                device.listening_only,
-            )
-        }));
+    let identities = std::iter::once((format!("user:{user_id}"), false)).chain(devices);
     for (identity, listening_only) in identities {
         let device_publish = can_publish && !listening_only;
         let payload = serde_json::json!({
@@ -143,16 +165,16 @@ mod tests {
     #[test]
     fn device_identity_is_stable_and_separates_tabs() {
         assert_eq!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(7, "a")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(7, None, "a")
         );
         assert_ne!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(7, "b")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(7, None, "b")
         );
         assert_ne!(
-            livekit_device_identity(7, "a"),
-            livekit_device_identity(8, "a")
+            livekit_device_identity(7, None, "a"),
+            livekit_device_identity(8, None, "a")
         );
     }
 }

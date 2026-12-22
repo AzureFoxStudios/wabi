@@ -117,7 +117,7 @@ function requireDeps(): LivekitDeps {
 	return deps;
 }
 
-/** Media identities are per device (`user:<id>:device:<opaque>`), while Wabi's
+/** Media identities are per device (`user:<id>:signin:<tag>:device:<opaque>`), while Wabi's
  * social/roster identity is account-stable (`user-<id>`). Collapse the media
  * suffix at this boundary so two devices do not evict each other in LiveKit. */
 function normalizeLivekitIdentity(identity: string): string {

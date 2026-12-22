@@ -381,6 +381,8 @@ pub(crate) struct SioIdentity {
     pub user_id: i64,
     pub username: String,
     pub is_guest: bool,
+    /// The sign-in this socket's token belongs to; `None` for older tokens.
+    pub sign_in: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +410,8 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         token_type: String,
         #[serde(default)]
         stepup: bool,
+        #[serde(default)]
+        jti: String,
     }
 
     let key = DecodingKey::from_secret(secret.as_bytes());
@@ -439,6 +443,7 @@ pub(crate) fn validate_token_sync(token: &str, secret: &str) -> Result<SioIdenti
         user_id,
         username: data.claims.username,
         is_guest: data.claims.is_guest,
+        sign_in: crate::state::RevocationStore::sign_in_of(&data.claims.jti).map(str::to_owned),
     })
 }
 
