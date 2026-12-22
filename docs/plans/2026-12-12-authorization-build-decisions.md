@@ -354,15 +354,15 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 19.** What happens to mutes and deafens in breakout rooms?
   - Decided (your decision): A moderator's mute or deafen of one person carries into breakout rooms. A mute that comes only from the room's mode clears in a breakout. A person's own mute and deafen stay as they set them (second reply).
-  - Stands: Queued: 6 tasks; 6 queued (8d). Only named as settled.
+  - Stands: Built. On 22 December (9f77283, 8e66656, 7658db3, repaired in 1e51bd7), on the branch only, not live. A mute is lifted in the room where it was placed. Not tried with a real LiveKit server or on real devices.
 - **Question 20.** What can a server-muted person still send in a voice room?
   - Decided (your decision): Nothing: no microphone, screen share or camera, on both relays. Built so far: a server-muted member who starts a browser-to-browser screen share in a voice room is refused and their share offer is dropped; if the mute cannot be read, the share is refused too. The built-in relay and LiveKit already refused everything from a muted member.
-  - Stands: Partly built: 3 tasks; 2 built (8b1, 8b2), 1 queued (8d). Built in round 8b1 (0b8f9bc). It broke an older test, which round 8b2 fixed (5735d8c, test only). Not merged, not deployed.
+  - Stands: Built. The refusal in round 8b1 (0b8f9bc; an older test it broke was fixed in 5735d8c, test only) is live. A mute that also ends a running browser-to-browser share was built on 22 December (8e66656), on the branch only, not live; an altered app could keep watching such a share.
 - **Question 21.** Who may still speak when a room is listen-only?
   - Decided (your decision): The owner's answer: a setting on the room, for who may still speak when it is listen-only. The default is the agent's reading (next entry).
   - Then (the agent's choice, open to your correction): Agent's reading of the default: the owner and admins.
   - Then (the agent's choice, open to your correction): By rank for now: nobody, the owner and admins, or moderators and above. Naming particular roles or people as speakers is recorded as a later step.
-  - Stands: Queued: 2 tasks; 2 queued (8e, 8f). No commit named in these lines. Choosing speakers by role or by person is a later step, not built.
+  - Stands: Built. On 22 December (8e66656, 7658db3), on the branch only, not live. The three choices are: only the owner; the owner and admins; the owner, admins and moderators. The owner can always speak, and only the owner can pick or undo "only the owner". Rooms made listen-only before this setting let only the owner speak. Choosing speakers by role or by person is a later step, not built.
 - **L11.** Direct-call connection data reaches the person being called before they accept. Change it?
   - Decided (your decision): Fix now: only the ring gets through until the call is accepted. Server change and tests. The owner tries a real two-device call before deploying, because real audio cannot be tested in the sandbox.
   - Stands: Built. Fixed on the branch (all seven of these are). The real two-device call has not been done.

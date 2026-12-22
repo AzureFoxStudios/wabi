@@ -1464,6 +1464,13 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to handle voice move:', error));
 		});
 
+		// Staff muted, deafened or lifted something for this person while they are in the room.
+		on('voice-self-restrictions', (payload: Record<string, unknown>) => {
+			void import('./calling').then(({ handleVoiceRestrictions }) => {
+				if (currentConnection()) handleVoiceRestrictions(sock, payload ?? {});
+			}).catch((error) => console.warn('[Socket] Failed to apply voice restrictions:', error));
+		});
+
 		on('voice-self-kicked', (payload: { channelId?: string; userId?: string }) => {
 			if (!payload?.channelId) return;
 			// The shell tells the person; this module raises no toasts.

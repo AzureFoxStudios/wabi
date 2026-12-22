@@ -542,7 +542,15 @@ Socket.IO device (`socketId`) and mints a matching per-device identity.
 Moderation queues updates for those devices and legacy `user:n` identities.
 Voice entry defaults and unique-account capacity are Authority decisions in
 `voice_policies.json`; malformed stored policies refuse admission on load.
-Entry-policy edits affect subsequent admissions. The broker remains off by
+Entry-policy edits affect subsequent admissions. A listen-only room lets the
+owner and admins speak unless the room says otherwise (only the owner, or the
+owner, admins and moderators); a room made listen-only before that setting lets
+only the owner speak. The choice is in `voice_listen_only_speakers.json`. A
+timeout or a staff mute still applies (branch `claude/bold-pasteur-gfch5s` only). If
+either file is malformed, every voice room refuses joins and the settings screen
+cannot repair it: see [Voice room rules](BACKUP_AND_RECOVERY.md#voice-room-rules).
+A staff mute or deafen also queues a permission update for each room under the
+one it was put in. The broker remains off by
 default behind `experimental-livekit-broker`, and queued updates/old-token
 reconnects retain the revocation limits above. Durable mute/deafen enforcement
 has not been relaxed. See the [integration and pending acceptance
