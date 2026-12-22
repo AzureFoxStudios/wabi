@@ -102,6 +102,15 @@ screen could make a room listen-only, so without it the second would do nothing.
 Next to a person in a voice room, staff get a small menu with where a mute was put
 and the mute, deafen and lift actions the server already had.
 
+## After the independent review
+
+An AI reviewer tried to break the finished work. It found no way for an admin to
+silence the owner and no way for a muted person to be heard on the built-in relay.
+It proved three faults, each repaired with a test that failed first: a mute pressed
+while the app was changing rooms was undone; somebody who only listened to a
+breakout room lost their place in the main room when it closed; and linking a room
+missed a LiveKit device that a mute had taken off the list.
+
 ## Left as it is
 
 - A person who is a listener because of the room's rule cannot be moved out of it
@@ -109,5 +118,7 @@ and the mute, deafen and lift actions the server already had.
   chose to listen.
 - A mute still takes the person out of the list of the room it was put in; the app
   joins again and stays muted.
+- No screen lets a person move themselves; staff drag them. Leaving a room and
+  joining another by hand starts with the microphone on, as before.
 - LiveKit is experimental and off by default. It is tested against the repository's
   stand-in, not a real LiveKit server.
