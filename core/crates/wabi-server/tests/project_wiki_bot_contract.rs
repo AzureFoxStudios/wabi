@@ -2187,3 +2187,221 @@ async fn a_bot_refused_a_page_delete_does_not_wait_behind_a_queued_bot_rotation(
         .expect("the other bot is rotated");
     assert!(!state.wdb.get_wiki_page(&project, &page).await.unwrap().unwrap().is_deleted);
 }
+
+/// Every route a bot reads a room's content through. A room belongs in
+/// `GET /bot/rooms` exactly when these open for the bot.
+fn content_reads(room: &str) -> [String; 4] {
+    [
+        format!("/messages/{room}"),
+        format!("/projects/{room}/tasks"),
+        format!("/wiki/{room}/pages"),
+        format!("/forum/{room}/threads"),
+    ]
+}
+
+/// GET /bot/rooms gives a bot key the community rooms that key can open now,
+/// by the decision the content routes use, and says nothing about the DMs and
+/// groups the bot is in.
+#[tokio::test]
+async fn a_bot_key_lists_exactly_the_community_rooms_it_can_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("rooms-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let member = state.wdb.create_user("rooms-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("rooms-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let list = || request(&app, Method::GET, "/bot/rooms", &credential, json!(null));
+
+    // For bot keys only: a person, the owner included, is refused.
+    for person in [owner, member] {
+        let (status, body) = request(&app, Method::GET, "/bot/rooms", &jwt(&state, person), json!(null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.get("rooms").is_none(), "{body}");
+    }
+    assert_eq!(
+        request(&app, Method::GET, "/bot/rooms", "Bot wrong", json!(null)).await.0,
+        StatusCode::UNAUTHORIZED,
+    );
+
+    // The bot is in every room but `closed`. Two of its rooms refuse it all
+    // the same: one asks for a role it does not hold, one banned it.
+    let mut rooms = std::collections::BTreeMap::new();
+    for (name, kind) in [
+        ("cards", ChannelKind::Planning),
+        ("chat", ChannelKind::Text),
+        ("ideas", ChannelKind::Forum),
+        ("quiet", ChannelKind::Text),
+        ("closed", ChannelKind::Text),
+        ("staff", ChannelKind::Text),
+        ("banned", ChannelKind::Text),
+    ] {
+        let id = state.wdb.create_channel(name, kind, owner, false).await.unwrap();
+        if name != "closed" {
+            state.wdb.add_channel_member(&id, bot, MemberRole::Member).await.unwrap();
+        }
+        rooms.insert(name, id);
+    }
+    let (status, body) = request(
+        &app,
+        Method::PUT,
+        &format!("/server-center/channel-gates/{}", rooms["staff"]),
+        &owner_credential,
+        json!({"minRole": "moderator"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let restrictions = state.get_blacklist().await.unwrap();
+    restrictions.restrict_channel(&rooms["banned"], bot as i64, "contract ban", None).await.unwrap();
+    // A timeout stops posting, not reading: the room stays listed.
+    let until = chrono::Utc::now().timestamp() as u64 + 3600;
+    restrictions.restrict_channel(&rooms["quiet"], bot as i64, "contract timeout", Some(until)).await.unwrap();
+
+    let entry = |name: &str, kind: &str| json!({"id":rooms[name], "name":name, "kind":kind});
+    let (status, listed) = list().await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let mut expected = vec![
+        entry("cards", "planning"),
+        entry("chat", "text"),
+        entry("ideas", "forum"),
+        entry("quiet", "text"),
+    ];
+    expected.sort_by_key(|room| room["id"].as_str().unwrap().to_owned());
+    let mut found = listed["rooms"].as_array().unwrap().clone();
+    found.sort_by_key(|room| room["id"].as_str().unwrap().to_owned());
+    assert_eq!(found, expected);
+    assert_eq!(listed["bot"], json!({"id":bot, "username":"rooms-bot"}));
+
+    // The list and the content routes give one answer for every room.
+    for (name, id) in &rooms {
+        let shown = found.iter().any(|room| room["id"] == id.as_str());
+        for path in content_reads(id) {
+            let (status, body) = request(&app, Method::GET, &path, &credential, json!(null)).await;
+            // Only a Project room holds cards; elsewhere an admitted bot is told so.
+            let expected = match (shown, path.ends_with("/tasks") && *name != "cards") {
+                (false, _) => StatusCode::FORBIDDEN,
+                (true, true) => StatusCode::BAD_REQUEST,
+                (true, false) => StatusCode::OK,
+            };
+            assert_eq!(status, expected, "{name} {path}: {body}");
+        }
+    }
+
+    // A DM or group with the bot changes no byte of the answer.
+    for kind in [ChannelKind::Dm, ChannelKind::GroupDm] {
+        let private = state.wdb.create_channel("private", kind, member, false).await.unwrap();
+        for user in [member, bot] {
+            state.wdb.add_channel_member(&private, user, MemberRole::Member).await.unwrap();
+        }
+        assert_eq!(
+            request(&app, Method::GET, &format!("/messages/{private}"), &credential, json!(null)).await.0,
+            StatusCode::OK,
+            "the bot really is in this {kind:?}",
+        );
+        assert_eq!(list().await, (StatusCode::OK, listed.clone()), "{kind:?}");
+    }
+
+    // The owner takes the bot out of a room: it is gone from the next answer.
+    assert_eq!(
+        request(&app, Method::POST, "/bot/channel-access", &owner_credential,
+            json!({"botUserId":bot, "channelId":rooms["chat"], "allow":false})).await.0,
+        StatusCode::OK,
+    );
+    let (_, after) = list().await;
+    let ids: Vec<&str> = after["rooms"].as_array().unwrap().iter().map(|room| room["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 3, "{after}");
+    assert!(!ids.contains(&rooms["chat"].as_str()), "{after}");
+
+    assert!(state.bot_registry.disable(bot).await.unwrap());
+    assert_eq!(list().await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// The key is checked again after the wait for the membership gate, so a key
+/// the owner replaced meanwhile gets no list. The room decision may read the
+/// bot registry, so it must not run while the key is held: a rotation queued
+/// on the held key would stop both for ever.
+#[tokio::test]
+async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("wait-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("wait-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let room = state.wdb.create_channel("gated", ChannelKind::Text, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, bot, MemberRole::Member).await.unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    // A role rule makes the room decision read the bot registry.
+    let (status, body) = request(&app, Method::PUT, &format!("/server-center/channel-gates/{room}"),
+        &jwt(&state, owner), json!({"minRole": "member"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let send = |credential: String| {
+        let app = app.clone();
+        tokio::spawn(async move { request(&app, Method::GET, "/bot/rooms", &credential, json!(null)).await })
+    };
+
+    let membership = state.membership_gate.write().await;
+    let pending = send(format!("Bot {token}"));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!pending.is_finished(), "the list did not wait for the membership gate");
+    let token = state.bot_registry.rotate(bot).await.unwrap().unwrap();
+    drop(membership);
+    let (status, body) = pending.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    // Let the list take one blacklist read per step until it waits there while
+    // it holds the key, queue a rotation behind that key, then let go. A room
+    // decision made from here on would wait for the rotation, which waits for it.
+    let mut parked = state.blacklist.write().await;
+    let pending = send(format!("Bot {token}"));
+    let mut steps = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!pending.is_finished(), "the list finished before it could be parked");
+        if state.bot_registry.credential_write_blocked() {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 100, "the list never waited while holding its key");
+        let next = state.blacklist.write();
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        drop(parked);
+        parked = next.await;
+    }
+    let rotation = {
+        let state = state.clone();
+        tokio::spawn(async move { state.bot_registry.rotate(bot).await })
+    };
+    // A new reader queues only once the rotation waits behind the held key.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let reader = state.bot_registry.is_bot(bot);
+            tokio::pin!(reader);
+            if futures::poll!(reader.as_mut()).is_pending() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the rotation never queued behind the held key");
+    drop(parked);
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), pending)
+        .await
+        .expect("the room list hung behind a key rotation")
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rooms"][0]["id"], room.as_str(), "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), rotation)
+        .await
+        .expect("the rotation hung behind the room list")
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}

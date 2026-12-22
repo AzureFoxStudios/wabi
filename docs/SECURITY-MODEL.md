@@ -198,6 +198,11 @@ channels only; DMs and groups the bot was added to are given as a count
 The owner holds the bot's token (it is returned on create and on rotate), and
 with it can act as the bot and see every chat the bot is in; the list route
 does not hide that.
+A bot key can list its own rooms with `GET /api/bot/rooms` (people get 403):
+id, name and kind of the community rooms it can open at that moment, by the
+same decision as the content routes (channel ban, role gate, membership). DMs
+and groups are neither listed nor counted there. The answer grants nothing:
+every content route still decides for itself.
 This bounds what a prompt-injected agent can reach to the channels the owner
 chose; read vs. post scopes within a granted channel are not implemented yet.
 
@@ -593,6 +598,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET | `/api/bot/rooms` | bot key only | the bot's own open community rooms; no DMs or groups, no count of them |
 | GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |
 
 ---

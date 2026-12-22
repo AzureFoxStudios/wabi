@@ -8,6 +8,7 @@
 //! - GET  /api/bot/channel-access?botUserId= — owner-only, lists a bot's channels
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
 //! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
+//! - GET  /api/bot/rooms — bot keys only, the community rooms this key opens now
 //!
 //! Create, rotate and a grant (`allow: true`) also need the owner's password
 //! step-up from the last two minutes in `X-Stepup-Token` (question 11).
@@ -52,6 +53,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
+        .route("/rooms", axum::routing::get(handle_list_own_rooms))
         .route("/send-message", axum::routing::post(handle_send_message))
         .with_state(state)
 }
@@ -282,6 +284,42 @@ async fn handle_list_channel_access(
         "botUserId": query.bot_user_id,
         "channels": channels,
         "privateChatCount": conversations.len(),
+    })))
+}
+
+/// The community rooms the calling bot can open right now, so an AI connector
+/// can offer a choice without guessing ids. Each room passes the same decision
+/// as the content routes (`channel_access::require_access`: channel ban, role
+/// gate, membership). DMs and groups are left out without a count or a hint.
+async fn handle_list_own_rooms(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+) -> Result<Json<serde_json::Value>> {
+    if !auth.is_bot {
+        return Err(AppError::Forbidden("Only bot accounts can use /api/bot/rooms".into()));
+    }
+    let _membership = state.membership_gate.read().await;
+    let mut rooms = Vec::new();
+    for channel in state.wdb.list_channels(Some(auth.user_id as u64)).await? {
+        if crate::channel_access::is_conversation(channel.channel_kind) {
+            continue;
+        }
+        match crate::channel_access::require_access(&state, auth.user_id, &channel.channel_id).await {
+            Ok(room) => rooms.push(json!({
+                "id": room.channel_id,
+                "name": room.name,
+                "kind": super::channels::channel_kind_to_type(room.channel_kind, room.asset_storage),
+            })),
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    // Last, because the room decisions above can read the bot registry, which
+    // must not happen while this credential is held: see `handle_send_message`.
+    let _current = auth.admit_current(&state).await?;
+    Ok(Json(json!({
+        "bot": { "id": auth.user_id, "username": auth.username },
+        "rooms": rooms,
     })))
 }
 
