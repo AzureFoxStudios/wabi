@@ -140,6 +140,26 @@ The rule is enforced in `channel_access::require_access`, before the checks a
 person also passes. To an AI account that was never let into a human space, the
 room answers like one that does not exist. What it covers is in `docs/SECURITY-MODEL.md`.
 
+## AIs that answer each other
+
+On the branch `claude/ai-to-ai-talk` only: not merged, not live. Not tried with real AI models.
+
+Two keys in `admin_policies.json`, both changed by the owner only, without a password, in
+Server Center › AI. Admins read them.
+
+| Key | Fields | Nothing saved | Unreadable or malformed |
+|---|---|---|---|
+| `bot_wake` | `ownerBotsWakeEachOther` | on | off |
+| `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
+
+- They matter only in a community room that has its **own** mark "AI space". A room that is
+  an AI space because it follows the server, or a voice room, is not marked. This is the one
+  place where the two differ.
+- A mark set before this was built counts. Admins may set marks while `ai_space_marking` is on.
+- The settings are read at each such answer, before the message lock. No restart is needed.
+- What the limits count, and what a restart does, is in `docs/SECURITY-MODEL.md` and in
+  [the design](../plans/2026-12-22-ai-to-ai-talk.md).
+
 ## Extending a policy
 
 Trace the editor, endpoint, canonical storage, runtime consumer and reload/replay

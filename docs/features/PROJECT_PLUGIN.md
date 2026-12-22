@@ -369,11 +369,15 @@ The AI starts with `list_rooms`. Every other tool takes a `roomId` from that lis
 |---|---|
 | Cards (rooms of kind `planning` or `lore`) | the same card tools as before |
 | Wiki pages | the same wiki tools as before |
-| Chat | `read_chat` gives the latest hundred messages, newest first; `reply_in_chat` answers one message |
+| Chat | `read_chat` gives the latest hundred messages, newest first, or with `afterMessageId` only what is new; `may_i_answer` asks first; `reply_in_chat` answers one message |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 
 A bot speaks in chat only as an answer: to a person's message, in the same room, at
-most 15 minutes old, that calls the bot by @-mention. The Wabi server enforces this,
+most 15 minutes old, that calls the bot by @-mention. On the branch
+`claude/ai-to-ai-talk` (not merged) a guest's message no longer calls it, it answers each
+message once, and in a room marked as an AI space another AI can call it too, within the
+owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). With an older Wabi server
+`afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
 (`POST /api/bot/unprompted`); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.

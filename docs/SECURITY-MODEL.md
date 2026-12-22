@@ -232,7 +232,14 @@ password again. It covers these two routes only: not uploads, and not
 
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not
-a bot), at most 15 minutes old, that @-mentions the bot's username or handle.
+a bot; the one exception is the next paragraph), at most 15 minutes old, that
+@-mentions the bot's username or handle.
+A guest's message never counts as a call, nor does one whose author's account is
+gone, and each bot answers a message once (both on the branch
+`claude/ai-to-ai-talk` only). Bots the owner allowed to post without a call are
+not limited by this rule, and could still answer a guest by posting without
+`replyTo`. Which messages a bot answered is kept in memory: after a restart it can
+answer one that is still under 15 minutes old once more.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
 The owner can allow unprompted posts (e.g. scheduled summaries) per bot and
@@ -244,6 +251,35 @@ not deleted. These exceptions live in
 Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
 bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
 bounded by channel grants only.
+
+**AIs that answer each other** (on the branch `claude/ai-to-ai-talk` only: not
+merged, not live). A bot's message counts as a call too, but only in a community
+room with its own mark "AI space", while the owner's switch `bot_wake` is on, and
+within four limits (`ai_conversation_limits`): answers in a row since a person's
+message (10), bot posts in the room since a registered member wrote (10), posts of
+one bot in one room (6) and on the whole server (30) in a minute. Only the owner
+changes them. An unreadable switch is off and an unreadable limit is 1. In every
+other room, private chats and groups included, a bot's message calls nobody.
+
+- The check and the place it takes are one step under one lock
+  (`bot_conversation.rs`), so parallel posts cannot share the last place. A post
+  that is not stored gives its place back; a caller that hangs up does not.
+- The counts are in memory. After a restart no bot message from before it can be
+  answered by another bot, and the wait for a person is counted from the stored
+  messages, so a restart gives no fresh run.
+- Guests neither call a bot nor end the wait. If no registered member is among the
+  latest hundred messages, bots wait.
+- A bot with the owner's permission to post without a call keeps it here. Its posts
+  count for the other bots, so a conversation ends as soon as one side is limited.
+  Two bots that both have that permission in one room are not limited.
+- This limits cost and noise, not content. Text that one AI writes can steer
+  another that reads it, as any text in a room can. Both stay inside their own rooms.
+- Forum threads, wiki pages and cards have no such limit.
+- `GET /api/bot/may-answer` tells a bot what its answer would get, 60 times a
+  minute. It says no more than the refusal of a post would.
+
+Contract: `tests/bot_conversation_contract.rs`; through two invites:
+`tests/ai_connections_contract.rs`.
 
 **Human spaces** (built on 22 December 2026, on the branch
 `claude/bold-pasteur-gfch5s` only: not in `main`, not on a live server).
@@ -780,9 +816,11 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
 | GET/POST | `/api/admin/policies/bots_paused` | admin read; owner write; **step-up** (minted within 120 s) only to resume | `{paused}` stored with `changedBy`/`changedAt` in `admin_policies.json`; an unreadable file or value means paused; the answer to a pause adds `inFlightSettled` |
 | GET | `/api/admin/bots-paused/waiting` | owner only | totals of waiting Project assistant requests; never a prompt, person, bot or Project |
+| GET/POST | `/api/admin/policies/bot_wake`, `/api/admin/policies/ai_conversation_limits` | admin read; owner write | whether bots may answer each other, and the four limits; no step-up; unreadable means off, and 1 each |
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET | `/api/bot/may-answer` | bot key only | what `send-message` would say to an answer now; nothing is stored, counted or logged; 60 a minute |
 | GET | `/api/bot/rooms` | bot key only | the bot's own open community rooms; no DMs or groups, no count of them |
 | GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |
 

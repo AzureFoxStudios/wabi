@@ -50,6 +50,10 @@ The same `admin_policies.json` holds the owner's "Pause all bots" switch under t
 
 The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch and not in `main` yet: whether the bot activity log the owner reads keeps the ids of private chats. A missing or unreadable value means they are left out, also after an upgrade. Nothing is removed from `bot_audit.jsonl`. Restoring an older copy can bring the ids back: check Admin › Privacy after a restore.
 
+## AIs that answer each other
+
+On the branch `claude/ai-to-ai-talk` only. The same `admin_policies.json` can hold two more owner settings: `bot_wake` (may AIs answer each other in rooms marked as an AI space) and `ai_conversation_limits` (when they have to stop). With nothing saved AIs may, within the usual limits. When the file or a value cannot be read they may not, and each limit is 1. Restoring an older copy can bring back older numbers, or turn the switch on again: check Server Center › AI after a restore. An older version of Wabi ignores both keys and keeps them in the file; there no AI answers another. Its Admin screen does not show them. How far a conversation had come is never stored: after any restart a person has to call an AI again.
+
 ## AI connections
 
 `ai_connections.json` in the data directory holds the AI invites and hashes of their sign-ins. A missing file means no AI connections. A damaged one stops the start: restore it, or remove it, which ends every AI connection. An older copy can bring back an invite you removed since, but not its access if `bots.json` is newer: the bot of a removed invite is switched off there. Restore the two files together, and check Server Center › AI afterwards.
