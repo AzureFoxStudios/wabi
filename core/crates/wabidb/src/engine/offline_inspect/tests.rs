@@ -298,6 +298,7 @@ async fn fixture_with_message(root: &Path) -> (u64, String) {
         is_deleted: false,
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
     };
     for (stream, kind, event_type, plaintext) in [
         ("ch_inspect", 1, "message_created", encode_record(&message)),

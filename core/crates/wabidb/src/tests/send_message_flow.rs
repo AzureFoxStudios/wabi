@@ -19,6 +19,7 @@ fn message_payload(channel: &str, author: u64, device: &str, body: &str) -> Vec<
         is_deleted: false,
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
     })
 }
 

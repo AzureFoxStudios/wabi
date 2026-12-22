@@ -80,6 +80,7 @@ fn message(channel: &str, id: &str, author: u64, created_at_micros: i64) -> Mess
         is_deleted: false,
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
     }
 }
 

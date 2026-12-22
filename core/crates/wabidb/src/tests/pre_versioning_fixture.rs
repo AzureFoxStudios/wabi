@@ -67,7 +67,9 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "channel_members" => show(channel_members::decode_record(value)),
         // The three secondary indexes store the message event payload itself.
         "messages" | "messages_by_channel" | "messages_by_author" | "messages_by_channel_time" => {
-            show(messages::decode_record(value))
+            // The committed description predates version 2: a message without
+            // version-2 details must read exactly as it did then.
+            show(messages::decode_record(value)).replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
         }
         "reactions" => show(reactions::decode_reaction(value)),
         "emotes" => show(emotes::decode_record(value)),

@@ -1701,6 +1701,7 @@ mod tests {
                     is_deleted: false,
                     is_spoiler: false,
                     files: vec![],
+                    extras: Default::default(),
                 };
                 engine
                     .run_command(CommandCommit {

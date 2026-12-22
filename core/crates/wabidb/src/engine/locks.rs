@@ -1527,6 +1527,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: vec![],
+            extras: Default::default(),
         };
         let payload = encode_record(&msg);
         // Writer-stamped ids are kept as-is (only empty legacy ids fall back

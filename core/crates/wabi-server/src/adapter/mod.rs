@@ -576,6 +576,7 @@ impl WabiStore for WdbAdapter {
             is_deleted: false,
             is_spoiler,
             files: files.to_vec(),
+            extras: Default::default(),
         };
         let payload = encode_record(&record);
         let _seq = self

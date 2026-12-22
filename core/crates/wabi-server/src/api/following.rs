@@ -215,6 +215,7 @@ mod tests {
             is_deleted: false,
             is_spoiler: false,
             files: Vec::new(),
+            extras: Default::default(),
         }
     }
 

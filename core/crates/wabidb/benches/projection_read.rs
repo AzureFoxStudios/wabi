@@ -38,6 +38,7 @@ fn populate(state: &ProjectionState) {
                 is_deleted: (g * per_group + i) % 10 == 0,
                 is_spoiler: false,
                 files: vec![],
+                extras: Default::default(),
             };
             // Messages live in the SQLite read model (in memory for a bare
             // state), so they are stored through their handler.

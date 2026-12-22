@@ -52,7 +52,7 @@ use crate::projections::{
         self, LoreBindingRecord, LoreCommitRecord, LoreFileChangeRecord, LorePromoteRecord,
         LoreRepoRecord, LoreTokenRecord,
     },
-    messages::{self, FileAttachmentRecord, MessageRecord},
+    messages::{self, FileAttachmentRecord, MessageExtras, MessageRecord},
     payments::{
         PaymentAccountLinkRecord, PaymentDeleteKey, PaymentIntentRecord, PaymentPolicyRecord,
         PaymentUserBlockRecord,
@@ -451,6 +451,22 @@ pub(crate) fn message() -> MessageRecord {
             file_name: "a.pdf".into(),
             file_size: 98_765,
         }],
+        extras: Default::default(),
+    }
+}
+
+/// The same message using every version-2 detail.
+pub(crate) fn message_with_extras() -> MessageRecord {
+    MessageRecord {
+        extras: MessageExtras {
+            is_pinned: true,
+            reply_to: Some("msg_parent".into()),
+            gif_url: Some("https://media.example.com/a.gif".into()),
+            emoji_url: Some("/uploads/wave.png".into()),
+            emoji_name: Some("wave".into()),
+            entities_json: Some("[]".into()),
+        },
+        ..message()
     }
 }
 
@@ -459,6 +475,7 @@ pub(crate) fn message_v0_decoded() -> MessageRecord {
     MessageRecord {
         is_spoiler: false,
         files: vec![],
+        extras: Default::default(),
         ..message()
     }
 }
@@ -553,6 +570,13 @@ const PAYMENT_DELETE_KEY_LEGACY: &str =
     "0e010764656661756c7400";
 const MESSAGE_LEGACY: &str =
     "2430313932653363342d356236612d376338642d396530662d6131623263336434653566360a63685f67656e6572616c070a6465762d6c6170746f70ca80b1b7a0db92060f68656c6c6f2c207761626920e29cbf01066964656d2d3201c880b1b7a0db92060568656c6c6f01cc80b1b7a0db92060001010e2f75706c6f6164732f612e70646605612e706466cd8306";
+/// A version-1 `MessageRecord` with its header, exactly as the encoder wrote it
+/// before version 2 existed.
+const MESSAGE_V1: &str =
+    "ffffffffffffffffffff4d455347012430313932653363342d356236612d376338642d396530662d6131623263336434653566360a63685f67656e6572616c070a6465762d6c6170746f70ca80b1b7a0db92060f68656c6c6f2c207761626920e29cbf01066964656d2d3201c880b1b7a0db92060568656c6c6f01cc80b1b7a0db92060001010e2f75706c6f6164732f612e70646605612e706466cd8306";
+/// A version-2 `MessageRecord`: never change what these bytes decode to.
+const MESSAGE_V2: &str =
+    "ffffffffffffffffffff4d455347022430313932653363342d356236612d376338642d396530662d6131623263336434653566360a63685f67656e6572616c070a6465762d6c6170746f70ca80b1b7a0db92060f68656c6c6f2c207761626920e29cbf01066964656d2d3201c880b1b7a0db92060568656c6c6f01cc80b1b7a0db92060001010e2f75706c6f6164732f612e70646605612e706466cd830601010a6d73675f706172656e74011f68747470733a2f2f6d656469612e6578616d706c652e636f6d2f612e67696601112f75706c6f6164732f776176652e706e6701047761766501025b5d";
 const USER_LEGACY: &str =
     "07046d69726101096d697261233030303707236330666665652c246172676f6e32696424763d3139246d3d31393435362c743d322c703d3124633246736441246147467a61410101ce80b1b7a0db9206d080b1b7a0db920601112f75706c6f6164732f6d6972612e706e6700010b647261777320666f78657301086177617920e29cbf";
 /// `MessageRecord` before `is_spoiler` and `files` (decoded by the V0 fallback).
@@ -709,6 +733,23 @@ fn golden_payment_delete_key() {
 #[test]
 fn golden_message_record() {
     converted(MESSAGE_LEGACY, b"MESG", &message(), messages::encode_record, messages::decode_record);
+}
+
+/// A message without any version-2 detail keeps its version-1 bytes, both ways.
+#[test]
+fn golden_message_record_v1() {
+    assert_eq!(hex::encode(messages::encode_record(&message())), MESSAGE_V1);
+    assert_eq!(messages::decode_record(&bytes(MESSAGE_V1)).unwrap(), message());
+}
+
+/// Version 2 is version 1 with the details appended, under version byte 2.
+#[test]
+fn golden_message_record_v2() {
+    let encoded = messages::encode_record(&message_with_extras());
+    assert_eq!(hex::encode(&encoded), MESSAGE_V2);
+    assert_eq!(messages::decode_record(&encoded).unwrap(), message_with_extras());
+    let v1_payload = &MESSAGE_V1[crate::format::versioned::HEADER_LEN * 2..];
+    assert!(MESSAGE_V2[crate::format::versioned::HEADER_LEN * 2..].starts_with(v1_payload));
 }
 
 #[test]
