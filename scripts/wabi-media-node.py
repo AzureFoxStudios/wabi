@@ -565,19 +565,29 @@ def _sign_in_tag(identity: str) -> str:
     return tag.lower()
 
 
+# What Rust's str::trim() removes (Unicode White_Space). Python's strip() also
+# removes U+001C to U+001F; the server keeps those four and turns them into
+# dashes, which count toward the 48-character cut.
+RUST_WHITESPACE = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+    "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
 def normalize_tenant_namespace(value: str) -> str:
     """Keep backend-visible tenant identifiers opaque and safe for room names.
 
-    Ported from core/crates/wabi-server/src/media/mod.rs:318-337. ASCII letters
-    and digits become lowercase, a dash or underscore is kept, anything else
-    becomes a dash, the result is cut to 48 characters and stripped of dashes at
-    both ends, and an empty result becomes "tenant".
+    Ported by reading core/crates/wabi-server/src/media/mod.rs:318-337; nothing
+    here runs the Rust. Leading and trailing White_Space is trimmed as Rust's
+    trim() does. ASCII letters and digits become lowercase, a dash or underscore
+    is kept, anything else becomes a dash, the result is cut to 48 characters and
+    stripped of dashes at both ends, and an empty result becomes "tenant".
     """
     mapped = "".join(
         char.lower() if char.isascii() and char.isalnum()
         else char if char in "-_"
         else "-"
-        for char in value.strip()
+        for char in value.strip(RUST_WHITESPACE)
     )[:48]
     return mapped.strip("-") or "tenant"
 

@@ -385,6 +385,34 @@ class MediaNodeControllerTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(media_node.normalize_tenant_namespace(value), expected)
 
+    # The expected values of the next two tests are written by hand from reading
+    # media/mod.rs:318-337. Nothing in this repository runs the Rust rule.
+    def test_namespace_trims_only_what_the_server_trims(self):
+        normalize = media_node.normalize_tenant_namespace
+        only_python = {"\x1c", "\x1d", "\x1e", "\x1f"}
+        for char in sorted(only_python):
+            with self.subTest(kept=hex(ord(char))):
+                # The server keeps it, turns it into a dash and counts it.
+                self.assertEqual(normalize(char + "a" * 48), "a" * 47)
+        self.assertEqual(normalize("a\x1fb"), "a-b")
+        self.assertEqual(len(set(media_node.RUST_WHITESPACE)), 25)
+        for char in media_node.RUST_WHITESPACE:
+            with self.subTest(trimmed=hex(ord(char))):
+                self.assertEqual(normalize(char + "a" * 48), "a" * 48)
+                self.assertEqual(normalize("a" * 48 + char), "a" * 48)
+        python_whitespace = {chr(code) for code in range(0x110000) if chr(code).isspace()}
+        self.assertEqual(python_whitespace - set(media_node.RUST_WHITESPACE), only_python)
+
+    def test_namespace_rule_edge_cases(self):
+        for value, expected in (
+            ("a_b", "a_b"),
+            ("A-B_c", "a-b_c"),
+            (" " + "a" * 48, "a" * 48),  # trimmed before the cut
+            ("-" * 10 + "a" * 48, "a" * 38),  # cut before the dashes are stripped
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(media_node.normalize_tenant_namespace(value), expected)
+
     def permission_payload(self):
         # tenantNamespace and roomId are what the node checks the room name
         # against (s1-node-room-admin-stays-in-own-community); the name below is
