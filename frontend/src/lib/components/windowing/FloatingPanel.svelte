@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
+	import { canOpenInWindow, openPanelWindow } from '$lib/detachedPanels';
 	import { dockPanel } from '$lib/layoutStoreRightPanel';
 	import { canOpenInStage, panelCount, sendPanelToStage } from '$lib/panelStage';
 	import { closeFloating, focusRequest, raiseFloating, restoreFloating, snapFloating } from '$lib/windowing/floatingPanelStore';
@@ -85,6 +86,7 @@
 		{#if manifest.locality}<span class="w-tag w-panel__tag">{manifest.locality}</span>{/if}
 		<div class="w-panel__acts">
 			{#if $canOpenInStage(manifest)}{@render action($_('panels.open_in_stage'), 'expand', toStage)}{/if}
+			{#if canOpenInWindow(manifest)}{@render action($_('panels.window'), 'externalLink', () => void openPanelWindow(panel.id))}{/if}
 			{@render action($_('panels.dock'), 'sidebarRight', () => dockPanel(panel.id))}
 			{@render action($_('panels.close_named', { values: { label: manifest.label } }), 'x', () => closeFloating(panel.id))}
 		</div>

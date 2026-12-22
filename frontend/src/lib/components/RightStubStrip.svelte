@@ -14,6 +14,8 @@
 	import { dockCanPin, dockPanel, floatPanel, openPanelFromRail, peekHeld, peekPanelFromRail } from '$lib/layoutStoreRightPanel';
 	import { dropTarget, floatingPanels, getWorkArea } from '$lib/windowing/floatingPanelStore';
 	import { createDefaultRect, fitRect } from '$lib/windowing/snapMath';
+	import { windowedIds } from '$lib/windowing/panelWindows';
+	import { canOpenInWindow, openPanelWindow } from '$lib/detachedPanels';
 	import type { Rect } from '$lib/windowing/types';
 	import { portal } from '$lib/actions/portal';
 	import { railPeekKey, peekModifierHeld, peekKeyLabel, reorderIndexes } from '$lib/railPrefs';
@@ -248,6 +250,10 @@
 						},
 				{ id: 'float', label: $_('panels.float'), icon: 'float', onSelect: () => { floatPanel(panelId); } }
 			];
+		const panel = $workspacePanelList.find((entry) => entry.id === panelId);
+		if (panel && canOpenInWindow(panel) && !$windowedIds.includes(panelId)) {
+			place.push({ id: 'window', label: $_('panels.window'), icon: 'externalLink', onSelect: () => void openPanelWindow(panelId) });
+		}
 		return [
 			...place,
 			{ id: 'sep-move', type: 'separator' },
@@ -445,7 +451,7 @@
 
 	/** In a window of its own: the stub is how you find it, and its menu puts it back. */
 	function isFloating(panelId: string): boolean {
-		return $floatingPanels.some((panel) => panel.id === panelId);
+		return $floatingPanels.some((panel) => panel.id === panelId) || $windowedIds.includes(panelId);
 	}
 
 	function inPinnedSet(panelId: string): boolean {

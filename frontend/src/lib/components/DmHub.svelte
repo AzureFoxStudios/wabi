@@ -31,7 +31,7 @@
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
   import { livePresenceForUser } from '$lib/dmPresentation';
 
-  import { openDetachedPanel } from '$lib/detachedPanels';
+  import { openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
@@ -267,7 +267,7 @@
     ? [
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
-        { id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink', onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: contextMenuChannel!.id, channelName: conversationLabel(contextMenuChannel!) }) }
+        { id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink', onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel) }); } }
       ]
     : [];
 

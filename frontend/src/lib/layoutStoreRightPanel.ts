@@ -8,6 +8,7 @@ import { type WorkspacePanelId } from '$lib/docking/layoutSchema';
 import { rightPanelMode, pinnedPanelId, activeRightTab, stubStrip, stubSide, dockStack, dockStackLimit, clampDockStackLimit, DEFAULT_STUB_STRIP, isMobile } from './layoutStoreStates';
 import { normalizePanelIdForRuntime } from './layoutStoreUtils';
 import { closeFloating, focusFloating, isFloating, openFloating, startFloatingPanels } from './windowing/floatingPanelStore';
+import { closePanelWindow, focusPanelWindow, isWindowed } from './windowing/panelWindows';
 import type { Rect } from './windowing/types';
 
 function displayedTab(): WorkspacePanelId {
@@ -53,22 +54,34 @@ export function pinStowed(): boolean {
 }
 
 /**
- * A panel has one copy: docked, peeked or in a floating window, never two at once (two editors of
- * one note, two composers of one conversation). So asking for a floating panel by any route brings
- * its window forward instead of opening it again here. Phones have no floating windows.
+ * A panel has one copy: docked, peeked, floating over the page or in a window of its own, never two
+ * at once (two editors of one note, two composers of one conversation). So asking for one that is
+ * already in a window, by any route, brings that window forward instead of opening it again here.
  */
-function floatsHere(panelId: WorkspacePanelId): boolean {
-	return !get(isMobile) && isFloating(panelId);
+function broughtForward(panelId: WorkspacePanelId): boolean {
+	if (!get(isMobile) && isFloating(panelId)) {
+		focusFloating(panelId);
+		return true;
+	}
+	return focusPanelWindow(panelId);
 }
 
-/** Lift a panel out of the dock (or straight from the rail) into a window of its own over the page. */
-export function floatPanel(panelId: WorkspacePanelId, rect?: Rect): boolean {
-	if (get(isMobile)) return false;
+/** Take a panel off the page because it is going into a window of its own. Its stub stays on the rail. */
+export function liftPanel(panelId: WorkspacePanelId): void {
 	const id = normalizePanelIdForRuntime(panelId);
 	if (get(rightPanelMode) === 'pinned' && get(peekHeld) && get(activeRightTab) === id && !isPinnedTo(id)) endHeldPeek();
 	else if (get(rightPanelMode) === 'peek' && get(activeRightTab) === id) unpinPanel();
 	unpinOne(id);
+	closeFloating(id);
 	addStub(id);
+}
+
+/** Lift a panel out of the dock (or straight from the rail) into a floating window over the page. */
+export function floatPanel(panelId: WorkspacePanelId, rect?: Rect): boolean {
+	if (get(isMobile)) return false;
+	const id = normalizePanelIdForRuntime(panelId);
+	if (!isFloating(id)) liftPanel(id);
+	closePanelWindow(id);
 	openFloating(id, rect);
 	return true;
 }
@@ -77,6 +90,7 @@ export function floatPanel(panelId: WorkspacePanelId, rect?: Rect): boolean {
 export function dockPanel(panelId: WorkspacePanelId): void {
 	const id = normalizePanelIdForRuntime(panelId);
 	closeFloating(id);
+	closePanelWindow(id);
 	openRightPanel(id);
 }
 
@@ -112,10 +126,7 @@ function endHeldPeek(): void {
  */
 export function openPanelFromRail(panelId: WorkspacePanelId): void {
 	const normalized = normalizePanelIdForRuntime(panelId);
-	if (floatsHere(normalized)) {
-		focusFloating(normalized);
-		return;
-	}
+	if (broughtForward(normalized)) return;
 	if (get(dockCanPin) || get(isMobile)) {
 		pinPanel(normalized);
 		return;
@@ -153,7 +164,7 @@ rightPanelMode.subscribe((mode) => {
 // sheet) is the newer choice: that panel's window goes, so it is still only in one place.
 derived([rightPanelMode, pinnedPanelId, dockStack], ([$mode, $single, $stack]) =>
 	$mode !== 'pinned' ? [] : $stack.length > 0 ? $stack : $single ? [$single] : []
-).subscribe((pinned) => pinned.forEach(closeFloating));
+).subscribe((pinned) => pinned.forEach((id) => { closeFloating(id); closePanelWindow(id); }));
 
 /** Everything pinned in the dock, in pin order. */
 export function pinnedIds(): WorkspacePanelId[] {
@@ -179,7 +190,8 @@ function isPinnedTo(panelId: WorkspacePanelId): boolean {
 
 export function peekPanel(panelId: WorkspacePanelId): void {
 	const normalized = normalizePanelIdForRuntime(panelId);
-	if (floatsHere(normalized)) return;
+	// Resting on a stub never moves a window.
+	if ((!get(isMobile) && isFloating(normalized)) || isWindowed(normalized)) return;
 	activeRightTab.set(normalized);
 	if (get(rightPanelMode) === 'none') {
 		peekHeld.set(false);
@@ -215,10 +227,7 @@ export function dismissPeek(): void {
  */
 export function pinPanel(panelId: WorkspacePanelId): void {
 	const normalized = normalizePanelIdForRuntime(panelId);
-	if (floatsHere(normalized)) {
-		focusFloating(normalized);
-		return;
-	}
+	if (broughtForward(normalized)) return;
 	const current = pinnedIds();
 	if (current.includes(normalized)) {
 		const rest = current.filter((id) => id !== normalized);
@@ -292,10 +301,7 @@ export function togglePinPanel(): void {
 
 export function openRightPanel(panelId: WorkspacePanelId, opts?: { pin?: boolean }): void {
 	const normalized = normalizePanelIdForRuntime(panelId);
-	if (floatsHere(normalized)) {
-		focusFloating(normalized);
-		return;
-	}
+	if (broughtForward(normalized)) return;
 	if (opts?.pin === false) {
 		peekPanel(normalized);
 		return;
@@ -317,10 +323,7 @@ export function openRightPanel(panelId: WorkspacePanelId, opts?: { pin?: boolean
 
 export function setDisplayedPanel(panelId: WorkspacePanelId): void {
 	const normalized = normalizePanelIdForRuntime(panelId);
-	if (floatsHere(normalized)) {
-		focusFloating(normalized);
-		return;
-	}
+	if (broughtForward(normalized)) return;
 	// A stowed pin is off screen, so displaying one of its panels shows it as a held peek.
 	if (pinStowed()) {
 		holdPeek(normalized);
