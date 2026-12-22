@@ -18,6 +18,16 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
 
+/// The one answer every valid bot key gets while bots are paused. It names both
+/// causes, so it stays true when the settings file is damaged. The connectors
+/// (`helpers/wabi-project`, `scripts/wabi-project-*.mjs`) compare it word for
+/// word: change it there too.
+pub const BOTS_PAUSED_MESSAGE: &str = "Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.";
+
+pub(crate) fn bots_paused_refusal() -> AppError {
+    AppError::Forbidden(BOTS_PAUSED_MESSAGE.into())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
     pub sub: String,
@@ -155,6 +165,13 @@ impl AuthUser {
                 .await
                 .ok_or_else(denied)?;
             ensure_active_principal(state, self.user_id).await?;
+            // Asked after the guard is taken: a pause saved before this line is
+            // seen here, and one saved after it waits for this guard. It reads
+            // only the settings file, so it cannot hang behind a rotation
+            // queued on the guard.
+            if state.bots_paused().await {
+                return Err(bots_paused_refusal());
+            }
             CurrentCredentialGuard::Bot { _guard: guard }
         } else {
             let guard = state.revocations.clone().read_owned().await;
@@ -270,7 +287,13 @@ pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Re
 
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and
 /// build the corresponding `AuthUser`. Returns Ok(None) for unknown/disabled
-/// tokens, Err when the bot account row cannot be loaded.
+/// tokens, Err when the bot account row cannot be loaded or bots are paused.
+///
+/// The one place a bot key becomes an account. The owner's `bots_paused` switch
+/// is enforced here and again in `admit_current`. Do not parse "Bot " or call
+/// `BotRegistry::authenticate` anywhere else: a new way in for a bot key must
+/// come through here, or a pause does not stop it. The pause is asked last, so
+/// an unknown, disabled or banned key is told nothing about it.
 pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<Option<AuthUser>, AppError> {
     let Some(bot_user_id) = app_state.bot_registry.authenticate(token).await else {
         return Ok(None);
@@ -292,6 +315,9 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
             )));
         }
     };
+    if app_state.bots_paused().await {
+        return Err(bots_paused_refusal());
+    }
     Ok(Some(AuthUser {
         user_id: bot_user_id as i64,
         username,
@@ -375,9 +401,15 @@ where
         let Some(token) = auth_str.strip_prefix("Bearer ") else {
             // Also accept `Bot <opaque-token>` credentials.
             if let Some(bot_token) = auth_str.strip_prefix("Bot ") {
-                return Ok(OptionalAuthUser(
-                    bot_auth_user(&app_state, bot_token).await.unwrap_or(None),
-                ));
+                return match bot_auth_user(&app_state, bot_token).await {
+                    Ok(user) => Ok(OptionalAuthUser(user)),
+                    // A paused bot is told so, not treated as a visitor. Every
+                    // other failure stays "not signed in".
+                    Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE => {
+                        Err(bots_paused_refusal().into_response())
+                    }
+                    Err(_) => Ok(OptionalAuthUser(None)),
+                };
             }
             return Ok(OptionalAuthUser(None));
         };
@@ -658,6 +690,54 @@ mod tests {
         assert!(human_guard.is_bot_user(&state, bot).await);
         assert!(human_guard.is_bot_user(&state, disabled).await);
         assert!(!human_guard.is_bot_user(&state, human).await);
+    }
+
+    /// A request that signed in before the pause is refused at its write.
+    #[tokio::test]
+    async fn a_bot_signed_in_before_the_pause_is_refused_at_its_write() {
+        let (directory, state) = state("pause-admission-fixture").await;
+        let bot = state.wdb.create_user("late-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        drop(auth.admit_current(&state).await.unwrap());
+        std::fs::write(directory.path().join("admin_policies.json"), r#"{"bots_paused":{"paused":true}}"#).unwrap();
+        assert!(matches!(
+            auth.admit_current(&state).await,
+            Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE
+        ));
+        assert!(!state.bot_registry.credential_write_blocked(), "the refusal keeps no guard");
+    }
+
+    /// The pause is asked while a bot credential is held, so it must never wait
+    /// on the bot list: behind a queued rotation it would wait for ever.
+    #[tokio::test]
+    async fn asking_about_the_pause_never_waits_behind_a_queued_rotation() {
+        use std::time::Duration;
+        let (directory, state) = state("pause-queue-fixture").await;
+        let state = Arc::new(state);
+        let bot = state.wdb.create_user("held-bot", None, "dummy-bot-hash").await.unwrap();
+        let (opaque, _) = state.bot_registry.create(bot).await.unwrap();
+        let auth = bot_auth_user(&state, &opaque).await.unwrap().unwrap();
+        let admission = auth.admit_current(&state).await.unwrap();
+        let writer_state = state.clone();
+        let rotation = tokio::spawn(async move { writer_state.bot_registry.rotate(bot).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let reader = state.bot_registry.authenticate("wbt_queue_probe");
+                tokio::pin!(reader);
+                if futures::poll!(reader.as_mut()).is_pending() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the rotation never queued behind the held credential");
+        assert!(!tokio::time::timeout(Duration::from_secs(2), state.bots_paused()).await.unwrap());
+        std::fs::write(directory.path().join("admin_policies.json"), r#"{"bots_paused":{"paused":true}}"#).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(2), state.bots_paused()).await.unwrap());
+        drop(admission);
+        tokio::time::timeout(Duration::from_secs(5), rotation).await.unwrap().unwrap().unwrap().unwrap();
     }
 
     /// Every role and access check asks whether an account is a bot. A bot's
