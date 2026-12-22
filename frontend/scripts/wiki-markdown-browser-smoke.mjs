@@ -1,7 +1,12 @@
-// Run against a Vite development server. Uses real Markdown/sanitizer code in a
-// headful browser; no fixture auth, user content, or backend changes are needed.
+// Uses real Markdown/sanitizer code in a headful browser; no fixture auth, user content, or
+// backend changes are needed. Starts its own Vite server unless WABI_SMOKE_ORIGIN names one.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { createServer } from './browser-check-setup.mjs';
+
+const vite = process.env.WABI_SMOKE_ORIGIN ? null
+	: await createServer({ server: { host: '127.0.0.1', port: 0, open: false } });
+await vite?.listen();
 
 const browser = process.env.WABI_SMOKE_CDP_URL
 	? await chromium.connectOverCDP(process.env.WABI_SMOKE_CDP_URL)
@@ -9,7 +14,8 @@ const browser = process.env.WABI_SMOKE_CDP_URL
 const context = await browser.newContext();
 try {
 	const page = await context.newPage();
-	await page.goto(process.env.WABI_SMOKE_ORIGIN || 'http://127.0.0.1:5173');
+	page.setDefaultNavigationTimeout(90_000);
+	await page.goto(process.env.WABI_SMOKE_ORIGIN || `http://127.0.0.1:${vite.httpServer.address().port}`);
 	const result = await page.evaluate(async () => {
 		const { parseMessage } = await import('/src/lib/markdown.ts');
 		const source = '| Day | Gathering |\n| --- | --- |\n| Monday | Open studio |';
@@ -39,4 +45,5 @@ try {
 } finally {
 	await context.close();
 	await browser.close();
+	await vite?.close();
 }
