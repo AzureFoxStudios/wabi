@@ -65,10 +65,21 @@ async fn worker_addon(state: &AppState) -> Result<()> {
     }
 }
 async fn available_worker(state: &AppState, channel: &str, id: &str) -> Result<ProjectWorker> {
+    worker_seen_since(state, channel, id, now() - WORKER_CONTACT_WINDOW).await
+}
+/// The computer a member picks for a request. While bots are paused no computer
+/// can report, and the request only waits, so any registered one will do.
+async fn chosen_worker(state: &AppState, channel: &str, id: &str) -> Result<ProjectWorker> {
+    if state.bots_paused().await {
+        return worker_seen_since(state, channel, id, i64::MIN).await;
+    }
+    available_worker(state, channel, id).await
+}
+async fn worker_seen_since(state: &AppState, channel: &str, id: &str, since: i64) -> Result<ProjectWorker> {
     let worker = state
         .wdb
         .project_worker(channel, id)?
-        .filter(|w| w.enabled && w.last_seen_micros > now() - WORKER_CONTACT_WINDOW)
+        .filter(|w| w.enabled && w.last_seen_micros > since)
         .ok_or_else(|| {
             AppError::BadRequest(
                 "Computer has not reported recently. Start its worker and refresh".into(),
@@ -304,6 +315,9 @@ async fn save(state: &AppState, run: &mut ProjectRun, actor: u64) -> Result<()> 
     state.wdb.save_project_run(run, actor).await?;
     Ok(())
 }
+/// `botsPaused` is computed on every call from `admin_policies.json` and is
+/// never stored. An unreadable file counts as paused. A bot never gets here
+/// while it is true: its key is refused first.
 async fn list(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -338,7 +352,7 @@ async fn list(
         )
         .await;
     Ok(Json(
-        json!({"runs": runs,"serverNowMicros":now(),"workersEnabled":workers_enabled}),
+        json!({"runs": runs,"serverNowMicros":now(),"workersEnabled":workers_enabled,"botsPaused":state.bots_paused().await}),
     ))
 }
 #[derive(Deserialize)]
@@ -395,7 +409,7 @@ async fn create(
         crate::channel_access::require_participation(&state, p.bot_user_id as i64, &channel).await?;
         if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
-            let worker = available_worker(&state, &channel, id).await?;
+            let worker = chosen_worker(&state, &channel, id).await?;
             if worker.bot_user_id != p.bot_user_id {
                 return Err(AppError::BadRequest(
                     "Computer does not belong to the selected service".into(),
@@ -411,7 +425,7 @@ async fn create(
                     ));
                 }
                 for backup in &policy.backup_worker_ids {
-                    let candidate = available_worker(&state, &channel, backup).await?;
+                    let candidate = chosen_worker(&state, &channel, backup).await?;
                     if backup == id
                         || candidate.provider != worker.provider
                         || candidate.model != worker.model
@@ -646,7 +660,7 @@ async fn control(
         }
         let target = if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
-            Some(available_worker(&state, &channel, id).await?)
+            Some(chosen_worker(&state, &channel, id).await?)
         } else {
             None
         };
