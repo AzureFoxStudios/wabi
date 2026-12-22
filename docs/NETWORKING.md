@@ -90,21 +90,26 @@ No Wabi script does this for you.
    the relay, set it to the relay's one address with `/32`, as its guide says.
 3. Set up the proxy or the relay under a **second name**, such as `new.wabi.example`, while
    the tunnel keeps running. This makes the server's container again, so people are
-   disconnected for a moment. It is the ordinary procedure, with one server at a time;
-   never delete the WabiDB lock file
-   ([update runbook](deployment/TIM_IYOKU_UPDATE_RUNBOOK.md)).
-   The proxy set-up shuts port 3001 except on this machine. The tunnel's own Caddy still
-   reaches Wabi. If your tunnel points somewhere else, look first at where it points.
+   disconnected for a moment. Docker stops the old one before it starts the new one; never
+   delete the WabiDB lock file.
+   The proxy set-up shuts port 3001 except on this machine. The plain tunnel's own Caddy
+   still reaches Wabi. If your tunnel points somewhere else, look first at where it points.
+   - If you use `docker-compose.tunnel-edge.yml`, go back to the plain tunnel first, or the
+     site goes down here: remove its `COMPOSE_FILE` and `COMPOSE_PROFILES` lines and run
+     `docker compose --profile tunnel --profile tunnel-named up -d`.
+   - If you use `launch.sh` with `DOMAIN` in `wabi.config`, write the second name there too
+     while you test. It stops when the two names differ.
 4. Test the second name from another network: sign in, send a message, upload a file, call.
 5. Choose a quiet hour: people get errors for some minutes. Change the DNS record of the
    real name from the tunnel to your address or the relay's. When Cloudflare keeps your DNS,
    set the record to "DNS only". With their proxy left on, their servers stand in the middle
    again, and every visitor seems to come from them. When `nslookup wabi.example` shows the
-   new address, set the real name in `WABI_PROXY_DOMAIN` (or on the relay) and start it
+   new address, set the real name in `WABI_PROXY_DOMAIN` (and in `DOMAIN`, or on the relay) and start it
    again, so that Caddy gets the certificate.
 6. Give DNS a day. Then stop the tunnel and remove its token:
    `docker compose stop cloudflared-named caddy-tunnel`, delete the
-   `CLOUDFLARE_TUNNEL_TOKEN` line in `.env`, and delete the tunnel in Cloudflare.
+   `CLOUDFLARE_TUNNEL_TOKEN` line in `.env` and in `wabi.config`, set
+   `USE_TUNNEL_PROFILE=false` where that name stands, and delete the tunnel in Cloudflare.
 
 People stay signed in, because the name they open does not change.
 

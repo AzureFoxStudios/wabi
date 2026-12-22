@@ -73,9 +73,11 @@ AllowedIPs = 10.213.49.2/32
 [Interface]
 Address = 10.213.49.2/24
 PrivateKey = <what `sudo cat /etc/wireguard/private.key` prints at home>
-# The relay may reach Wabi in Docker, and nothing else on this machine.
-PostUp = iptables -I INPUT -i %i -m conntrack --ctstate NEW -j DROP
-PostDown = iptables -D INPUT -i %i -m conntrack --ctstate NEW -j DROP
+# The relay may open connections to Wabi's port, and to nothing else at home.
+PostUp = iptables -t mangle -I PREROUTING -i %i -m conntrack --ctstate NEW -j DROP
+PostUp = iptables -t mangle -I PREROUTING -i %i -d 10.213.49.2 -p tcp --dport 3001 -j ACCEPT
+PostDown = iptables -t mangle -D PREROUTING -i %i -d 10.213.49.2 -p tcp --dport 3001 -j ACCEPT
+PostDown = iptables -t mangle -D PREROUTING -i %i -m conntrack --ctstate NEW -j DROP
 
 [Peer]
 PublicKey = <the public key of the RELAY>
@@ -95,7 +97,7 @@ sudo systemctl enable --now wg-quick@wg0
 If the relay has a firewall, open UDP port 51820 now (step 3). Then check **at home** with
 `sudo wg show`: it must say `latest handshake`, a few seconds ago. If it does not, the
 firewall or one of the keys is wrong. (`ping` from the relay to home stays silent; the
-`PostUp` line above does that.)
+`PostUp` lines above do that.)
 
 ## 2. At home: open Wabi to the link only
 
@@ -107,8 +109,9 @@ WABI_PORT_OUT=10.213.49.2:3001
 WABI_TRUSTED_PROXIES=10.213.49.1/32
 ```
 
-The first opens Wabi's port on the private link and nowhere else, so
-`http://localhost:3001` no longer answers. The second says that only the relay may tell
+The first opens Wabi's port on the private link's address only, so it is shut on your
+internet address and `http://localhost:3001` no longer answers. (A computer on your own home
+network that is set up for it can still reach it. It cannot pretend to be another visitor.) The second says that only the relay may tell
 Wabi who a visitor is. Keep the `/32`: it means this one address. With a whole range there,
 anybody on the link could pretend to be any visitor.
 
@@ -132,7 +135,9 @@ The last command must answer `{"engine":"ready","status":"ok"}`.
 
 This set-up uses only `docker-compose.yml` at home. The compose file for a proxy on the
 same machine is not for this guide. If you use `scripts/launch.sh`, leave `FRONT_DOOR` out
-and put `CALLS=external_turn` in `wabi.config`, so that it starts no call relay at home.
+and put `CALLS=external_turn` in `wabi.config`, so that it starts no call relay at home. When
+the file `frontend/.env` does not exist yet, its first run writes `.env` again: it keeps the
+lines of this guide and the server's keys, and saves your old file as `.env.bak-<time>`.
 
 ## 3. On the relay: the firewall
 
@@ -177,7 +182,7 @@ sudo docker run -d --name wabi-relay-caddy --restart unless-stopped --network ho
 
 `--network host` lets Caddy see each visitor's own address, also over IPv6.
 
-**With the caddy package:**
+**With the caddy package** (Ubuntu 24.04 or newer; 22.04 has no such package):
 
 ```bash
 sudo apt install -y caddy

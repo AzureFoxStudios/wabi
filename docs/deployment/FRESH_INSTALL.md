@@ -142,7 +142,10 @@ and then, use a dynamic DNS service.
 With `scripts/launch.sh` instead: put `WABI_FRONT_DOOR=proxy` and `WABI_PROXY_DOMAIN` in
 `.env` (or `FRONT_DOOR=proxy` and `DOMAIN` in `wabi.config`) and run `bash scripts/launch.sh`.
 It keeps the choice, also with `--reconfigure`, and stops before starting anything if port
-3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines.
+3001 would be open to everybody. `scripts/deploy-clean.sh` follows the same lines. When
+`frontend/.env` does not exist yet, the first run of `launch.sh` writes `.env` again from
+scratch. It keeps the proxy lines, `WABIDB_ROOT_KEY` and `WABI_JWT_KEY`, and saves your old
+file as `.env.bak-<time>`; copy other lines of your own back from there.
 
 If step 4 fails, something hides the visitors before Caddy sees them. Docker does that when it
 runs without root rights, in Docker Desktop on Windows and Mac, and for visitors over IPv6 on

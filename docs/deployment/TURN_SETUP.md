@@ -144,8 +144,9 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
   `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
   `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
-  The front door lines, and a `WABI_PORT_OUT` that names an address, are carried
-  over. The copy holds your keys: delete it when you no longer need it.
+  The front door lines, `WABIDB_ROOT_KEY`, `WABI_JWT_KEY` and a `WABI_PORT_OUT` that
+  names an address are carried over; with such a `WABI_PORT_OUT` also the three
+  `WABI_TURN_*` lines, when `WABI_TURN_SECRET` is one of them. The copy holds your keys: delete it when you no longer need it.
   Copy `.env` first yourself if you run an earlier version.
 
 `scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the

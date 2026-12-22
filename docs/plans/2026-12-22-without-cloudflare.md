@@ -1,6 +1,6 @@
 # Running Wabi without Cloudflare
 
-Status: design, written before the code (22 December 2026). It covers the ten `cf-`
+Status: built, on the branch only (22 December 2026); written before the code and corrected after one review. It covers the ten `cf-`
 tasks in `docs/audits/evidence/2026-12-authz/results/round8-build-order.json` and the
 owner's answers C1 to C4. Nothing here touches the owner's live server, and
 `Caddyfile.tunnel` is never edited.
@@ -65,7 +65,9 @@ open again, and what is done:
 `--reconfigure` writes `.env` from scratch, as it does today. New: it first saves the old
 file as `.env.bak-<UTC time>` and says so, for `frontend/.env` too, and carries the front
 door lines over. It also carries over a `WABI_PORT_OUT` that names an address, with its
-`WABI_TRUSTED_PROXIES`; losing those would open a port the operator had shut.
+`WABI_TRUSTED_PROXIES`; losing those would open a port the operator had shut. And it carries
+over `WABIDB_ROOT_KEY` and `WABI_JWT_KEY`: without the first the server refuses to start on
+its own data (found by the independent review).
 
 ## 5. Google STUN
 
