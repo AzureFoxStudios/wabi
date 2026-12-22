@@ -98,7 +98,8 @@ in `private_chat_choices_contract.rs`.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
   read the data until it is erased, and the event log and backups keep the
   original records after that. An `/uploads/` address that somebody copied
-  works until the file is erased.
+  works until the file is erased. The record of the last direct call
+  between the two stays for them.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
@@ -107,6 +108,7 @@ in `private_chat_choices_contract.rs`.
   be read. Any person in the chat who is not timed out sets it; guests, bots
   and staff from outside cannot. Switching off waits for bot writes already let
   in. Attempts are in the bot activity log.
+  Uploading a file into the chat is not covered.
 
 Group creation/add/kick/leave now have a server-owned lifecycle: one durable
 membership/ownership command, then account-wide chat/whiteboard/relay eviction
@@ -1021,7 +1023,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Who may offer a file directly (Question 25), on the branch
   `claude/private-chat-choices` only: each person chooses anybody, accepted
   friends (the default) or nobody (`file_offers.rs`). The server checks it before an
-  offer is passed on. The refusal has one text for a person who refuses, one
+  offer is passed on, and passes an answer only for an offer it let through.
+  The refusal has one text for a person who refuses, one
   who does not exist, one who is switched off and a guest. It does say that the
   offer was not passed on; an offer that passes is silent whether the person is
   online or not. Wabi has no list of blocked people yet.

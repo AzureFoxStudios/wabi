@@ -35,7 +35,7 @@ In a DM or group every participant who is not timed out or muted there may pin a
 
 ### What is remembered
 
-For each DM and account: `hiddenBeforeMicros` (the mark), `deleted` (still gone, or opened again), and `closedBoards` (whiteboards that existed at that moment). The mark is the later of the clock, one step past the newest message, and the previous mark, so a clock that went back does not bring a message back.
+For each DM and account: `hiddenBeforeMicros` (the mark), `deleted` (still gone, or opened again), and `closedBoards` (whiteboards that existed at that moment). The mark is the later of the clock, one step past the newest message, and the previous mark, so a clock that went back does not bring a message back. If the mark then lies in the future, whatever is new in that DM is dated just after the mark until the clock has caught up. Otherwise it would count as deleted, and be erased.
 
 ### Two walls
 
@@ -52,17 +52,19 @@ For each DM and account: `hiddenBeforeMicros` (the mark), `deleted` (still gone,
 | `sync-newer` | filtered |
 | `GET /messages/{id}`, `POST /following/poll`, `GET /channels/{id}/reactions` | `channel_access::history_cutoff` |
 | Quotes: `replyTo` of a new message, live or loaded | removed for this person when it points at a hidden message or one the server does not know |
-| Live `message-edited`, `message-pinned`, `emoji-reaction-*` about an old message | sent only to people who can see that message |
+| Live `message-edited`, `message-pinned`, `message-deleted`, `emoji-reaction-*` about an old message, and changes of an old shared note | sent only to people who can see it |
+| The history of the chat's message timer | the choice that held at the mark is told as the first one |
+| A running game | the other person plays on; for this person there is no game |
 | Edit, delete, pin, react on an old message by its id | "Message not found in channel" |
 | Reporting an old message (the answer quotes it) | "no longer available", as for a deleted one |
 | Shared notes, forum threads and posts, wiki pages with their versions, albums with their items, gallery works with feedback, incidents | made before the mark: not listed, and by id "not found" |
-| Whiteboards and drawing reviews | a board that existed at the delete stays closed for this person, with its images and fonts. One board is one drawing, so an old and a new part cannot be told apart |
+| Whiteboards and drawing reviews | a board that existed at the delete stays closed for this person, with its images and fonts. One board is one drawing, so an old and a new part cannot be told apart. A board the other person has open at that moment counts too, because the drawing may not be saved yet |
 | Shared documents (`/workspace`) | a document made before the mark is not opened through the chat. A person's own documents, and ones shared with them by name, are not affected |
 | Notifications | they carry no text; none is sent while the DM is deleted |
 | Search | only on the device, over what the device was sent |
 | Lore | binds to community rooms only, never to a DM |
 | Exports | Wabi has no per-person export. The operator's backup holds everything, as before |
-| Admin lists | unchanged: no staff member, nor the owner, gains any view |
+| Admin lists | no staff member, nor the owner, gains any view. An admin who deleted a DM of their own does not see its old files there. A file that was erased with its DM leaves the lists, so staff are not told that both deleted it; who compares an older list can still notice that the file is gone |
 
 Not covered, and said plainly:
 
@@ -76,7 +78,7 @@ Hiding is housekeeping, not confidentiality. The operator of the machine still h
 
 "Everyone" means every person who is a participant now. A bot is not a person with a copy to keep, so **a DM with a bot or with your own AI is erased as soon as you delete it**. The bot is marked too, in the same save, so it cannot read in between.
 
-Erasing removes: messages, shared notes, forum threads and posts, wiki pages, albums, gallery works, incidents (emptied, there is no delete for them), whiteboards (emptied), files uploaded to this DM (the link stops and the bytes go), the link of shared documents to this DM (the documents stay with their owners), the retention choice, the bot switch, and last the DM itself and its marks. The encryption mode of the pair is kept on purpose: an encrypted chat never becomes readable because it was deleted, and an AI can tell that a person closed the chat. Reports to moderators keep the copy the reporter handed in, until the report's own time runs out.
+Erasing removes: messages, shared notes, forum threads and posts, wiki pages, albums, gallery works, incidents (emptied and shown nowhere, there is no delete for them), unfinished uploads, a running game, the agreement to readable albums, whiteboards (emptied; the board goes on counting its versions, so a new chat can show that it was saved before), files uploaded to this DM (the link stops and the bytes go), the link of shared documents to this DM (the documents stay with their owners), the retention choice, the bot switch, and last the DM itself and its marks. The encryption mode of the pair is kept on purpose: an encrypted chat never becomes readable because it was deleted, and an AI can tell that a person closed the chat. Reports to moderators keep the copy the reporter handed in, until the report's own time runs out.
 
 If one person deleted and reopened it, and the other deletes later, nothing is erased at once: the first still has the chat. The minute sweep then erases messages and notes that are before **both** marks, because nobody can see them any more.
 
@@ -88,11 +90,13 @@ If one person deleted and reopened it, and the other deletes later, nothing is e
 2. The person's devices leave the room and are told `dm-deleted`. The other person is told nothing.
 3. If everyone has deleted it: messages are cleared, then the other content, then the side files, then the DM row, then the marks.
 
+A big chat is erased in turns of 40 things. The membership gate is let go between two turns, so nobody else on the server waits for the whole erase.
+
 A crash or a failure
 
 - before 1: the DM is as it was;
 - after 1, not everyone deleted: complete;
-- anywhere in 3: the marks are still there and say "everyone deleted it". Nobody can open it. The erase is repeated from the start by the next server start, by the minute sweep, or by opening a new chat with that person, whichever comes first. Every step can be done twice;
+- anywhere in 3, also between two turns: the marks are still there and say "everyone deleted it". Nobody can open it. The erase is repeated from the start by the next server start, by the minute sweep, or by opening a new chat with that person, whichever comes first. Every step can be done twice;
 - after the DM row went, before the marks went: the same, the remaining steps run and the marks go.
 
 A new chat between the two is made only after an unfinished erase is finished. If that fails the person gets "Failed to open DM" and nothing is made.
@@ -109,7 +113,7 @@ A DM that was deleted by an older version has no marks. It keeps behaving as bef
 
 `GET` and `PUT /api/file-offers/me` with `{"allowFrom": "anybody" | "friends" | "nobody"}`. Only the person themself; guests and bots get 403. The middle choice means accepted friends and is the default. A request that is still waiting is not a friendship, and a DM somebody opened with you is not one either.
 
-The server checks `p2p-offer`. An answer or a network candidate passes when either of the two may offer to the other. Sending to your own other device always works.
+The server checks `p2p-offer`. An answer or a network candidate passes only for an offer between the same two people that was let through; the server remembers those in memory for six hours. After a restart of the server a running transfer cannot look for a new network path. Sending to your own other device always works.
 
 **What a refusal says.** One text for everything: "Direct file offers to this account are not possible right now." It is the same for a person who refuses, a person who does not exist, one who is switched off, and a guest. When the choices cannot be read, everybody gets one other text, whoever they asked for. An offer that is let through is silent whether the person is online or not, as before.
 
@@ -140,9 +144,13 @@ Tests that were already there and changed, because the owner changed what they d
 - Two transfer tests in `realtime_security_contract.rs` make the two people accepted friends first. Every assertion stayed.
 - `messagePermissions.test.ts` said a member never sees Pin in a DM. It now says everyone in the chat does, and that community channels keep the staff rule.
 
+`tests/private_chat_review_contract.rs` holds what an independent AI reviewer tried afterwards. It proved 16 gaps. None gave old text back. 13 are repaired; three are the call record and the two about bots below.
+
 ## 7. Not covered, on purpose
 
-- Direct calls go from account to account, not through the DM. Deleting a DM does not stop them, as before.
+- Direct calls go from account to account, not through the DM. Deleting a DM does not stop them, as before. The record of the last call between the two (when, how long, who) also stays, for the two of them.
+- With the switch off a bot can still upload a file into the chat, start a group call record and give its own agreement to readable albums. It could do so before, and files are part of how it answers. It cannot put such a file in an album.
+- A bot account cannot sign in to the live connection the app uses, because sign-in refuses bots. The switch is therefore not asked again there.
 - A file kept by its fingerprint (`/api/blobs`) can be shared by several rooms. Erasing a DM leaves such an entry alone.
 - The main DM list has no Delete in its menu; it is in the DMs side panel, on a phone too (hold the DM, Open in side panel, then ⋯). That was so before this work.
 - A new message after a delete gives the person who deleted the DM no sign at all. The owner may want to choose that again.
