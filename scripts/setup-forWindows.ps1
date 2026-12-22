@@ -685,6 +685,8 @@ function Get-WabiServerDataState {
 #   Answers     the keys this run writes: replaced in place, or added
 #   Notes       what to tell the operator once the files are written
 #   TurnKeyLines  what Get-WabiEnvKeyLines says of the TURN_HMAC_KEY lines
+#   TurnKeyFault  why the key that stays in force is not one for the relay, as
+#                 words that follow "the last one is"; '' when nothing is wrong
 # A name on more than one line is never changed or added to; the last line's
 # value counts, as for Compose. This throws, before anything is written, only
 # when the server itself would refuse to start for want of a sign-in key.
@@ -766,6 +768,7 @@ function Get-WabiKeyPlan {
 
   # The relay key coturn and the server share.
   $turnSecret = $relayLines.Value
+  $turnKeyFault = ''
   $relayProblem = Get-WabiRelayKeyProblem $relayLines.Value
   if (-not $relayLines.Sure) {
     # As for the sign-in key: never judge or replace a key on a reading that may
@@ -777,10 +780,19 @@ function Get-WabiKeyPlan {
     }
   } elseif ($relayLines.Count -gt 1) {
     $hint = ""
-    if ($relayProblem -eq 'empty') { $hint = " The last one is empty, so the relay has no key; keep one line and run this script again." }
-    elseif ($relayProblem -eq 'example') { $hint = " The last one is a public example value, so anyone could make relay passwords; replace it by hand." }
-    elseif ($relayProblem -eq 'placeholder') { $hint = " The last one is a placeholder; replace it by hand." }
-    elseif ($relayProblem -eq 'refused') { $hint = " The last one has a character the bundled relay refuses; replace it by hand." }
+    if ($relayProblem -eq 'empty') {
+      $turnKeyFault = "empty"
+      $hint = " The last one is empty, so the relay has no key; keep one line and run this script again."
+    } elseif ($relayProblem -eq 'example') {
+      $turnKeyFault = "a public example value"
+      $hint = " The last one is a public example value, so anyone could make relay passwords; replace it by hand."
+    } elseif ($relayProblem -eq 'placeholder') {
+      $turnKeyFault = "a placeholder"
+      $hint = " The last one is a placeholder; replace it by hand."
+    } elseif ($relayProblem -eq 'refused') {
+      $turnKeyFault = "a key with a character the bundled relay refuses"
+      $hint = " The last one has a character the bundled relay refuses; replace it by hand."
+    }
     $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "TURN_HMAC_KEY is on $($relayLines.Count) lines in .env; this script changed none of them.$hint" })
   } elseif ($relayProblem.Length -gt 0) {
     $turnSecret = New-SecretBase64
@@ -805,6 +817,7 @@ function Get-WabiKeyPlan {
     Answers = $answers
     Notes = $notes.ToArray()
     TurnKeyLines = $relayLines
+    TurnKeyFault = $turnKeyFault
   }
 }
 
@@ -1005,6 +1018,11 @@ function Write-WabiEnvFiles {
       # relay on and no relay key.
       $relayOn = $false
       $relayReason = "key-empty"
+    } elseif ($relayOn -and $keyPlan.TurnKeyFault.Length -gt 0 -and -not ($hasEnabled -and $markSwitch -eq 'true')) {
+      # Any other fault of a TURN_HMAC_KEY on several lines. A relay this script
+      # switched on earlier stays on: calls may work with a public example key.
+      $relayOn = $false
+      $relayReason = "key-fault"
     } elseif ($relayOn -and $uriByHand -and (($markSwitch -ne 'true') -or [string]::IsNullOrWhiteSpace($uriText))) {
       $relayOn = $false
       $relayReason = "uri-by-hand"
@@ -1037,6 +1055,9 @@ function Write-WabiEnvFiles {
     }
     if ($hasSecret -and $secretLines.Sure -and [string]::IsNullOrWhiteSpace($secretText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+    if ((-not $hasSecret) -and $secretLines.Sure -and $keyPlan.TurnKeyLines.Sure -and [string]::IsNullOrWhiteSpace($turnSecret)) {
+      throw "WABI_TURN_ENABLED is true in .env but TURN_HMAC_KEY is on $($keyPlan.TurnKeyLines.Count) lines and the last one, which counts, is empty. The server refuses to start like that. Keep one TURN_HMAC_KEY line (this script fills an empty one) or set WABI_TURN_ENABLED=false, and run this script again."
     }
   }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
@@ -1228,6 +1249,7 @@ gateway.$ResolvedDomain {
     RelayPrivate = $relayPrivate
     RelayAddress = $relayHostText
     RelayRepeated = $relayRepeated
+    RelayKeyFault = $keyPlan.TurnKeyFault
     RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why } })
     # The script's own address, left behind by a run that changed no relay line.
     RelayOldUri = $(if ($relayReason -eq "unsure" -and $relayOn -and (-not $uriByHand) -and -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
@@ -1277,6 +1299,8 @@ function Get-WabiNextSteps {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "key-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one is empty, so the server would have no relay key and would refuse to start with the relay on. Keep one TURN_HMAC_KEY line (this script fills an empty one) and run this script again."; Color = 'Yellow' })
+  } elseif ($Result.RelayReason -eq "key-fault") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one, which counts, is $($Result.RelayKeyFault). Keep one TURN_HMAC_KEY line, or make the last one a random value of at least 32 letters and digits, and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "uri-by-hand") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_URI in .env is set by you but WABI_TURN_ENABLED is not. If that address is right, set WABI_TURN_ENABLED=true in .env yourself; later runs of this script keep it."; Color = 'Yellow' })
   } elseif ($Result.RelayOn) {

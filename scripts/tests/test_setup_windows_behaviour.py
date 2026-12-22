@@ -1524,6 +1524,64 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.assertEqual(out['result']['RelayReason'], 'hand-on')
                 self.assert_key_named_once(out, name.split(', ', 1)[1])
 
+    # TURN_HMAC_KEY on several lines: this script changes none of them
+    FAULTY_KEYS = {'REPLACE_ME_openssl_rand_base64_32': 'a public example value',
+                   '<paste-a-key-here>': 'a placeholder',
+                   '"q7 words"': 'a key with a character the bundled relay refuses'}
+
+    def two_keys(self, last: str, rest: str = '') -> dict:
+        return {'env': f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY=q7-first-key\nTURN_HMAC_KEY={last}\n{rest}'}
+
+    def test_the_relay_is_not_switched_on_beside_a_faulty_key_on_several_lines(self):
+        own_off = 'WABI_TURN_ENABLED=false\nSETUP_WINDOWS_CALL_RELAY_SWITCH=false\n'
+        cases = {f'{last}, {"own switch off" if rest else "no switch"}': (words, self.two_keys(last, rest))
+                 for last, words in self.FAULTY_KEYS.items() for rest in ('', own_off)}
+        outs = self.run_all({name: case for name, (_, case) in cases.items()})
+        for name, (words, _) in cases.items():
+            with self.subTest(case=name):
+                out = self.ok(outs[name])
+                self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+                self.assertNotIn('WABI_TURN_URI', env_lines(out['env']))
+                self.assertEqual(len(env_lines(out['env'])['TURN_HMAC_KEY']), 2)
+                self.assertIn('Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one, '
+                              f'which counts, is {words}.', out['text'])
+                self.assert_not_shown(out, 'q7', 'REPLACE_ME', 'paste-a-key')
+
+    def test_a_relay_that_is_on_stays_on_beside_a_faulty_key_on_several_lines(self):
+        # coturn takes the public example key, so calls work today.
+        outs = self.run_all({last: self.two_keys(last, self.OWN_RELAY) for last in self.FAULTY_KEYS})
+        for last, out in outs.items():
+            with self.subTest(last=last):
+                self.ok(out)
+                self.assert_kept(out)
+                self.assert_no_relay_line_changed(out)
+                self.assertTrue(out['result']['RelayOn'])
+                self.assertIn(f'TURN_HMAC_KEY is on 2 lines in .env; this script changed none of them. '
+                              f'The last one ', out['text'])
+
+    def test_a_relay_that_is_on_with_no_key_stops_the_script(self):
+        by_hand = f'WABI_TURN_ENABLED=true\nWABI_TURN_URI={self.URI}\n'
+        outs = self.run_all({
+            'set by hand': self.two_keys('', by_hand),
+            'set by hand, blanks in quotes': self.two_keys('"  "', by_hand),
+            # The secret the server uses is there, so it starts.
+            'with a secret': self.two_keys('', by_hand + f'WABI_TURN_SECRET={FAKE_RELAY_KEY}\n'),
+            'with a secret that is not plain': self.two_keys('', by_hand + 'WABI_TURN_SECRET=${RELAY_KEY}\n'),
+            'off': self.two_keys('', by_hand.replace('=true', '=false')),
+            # The script's own switch: it can switch that off by itself.
+            'own relay': self.two_keys('', self.OWN_RELAY),
+        })
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                if name in ('set by hand', 'set by hand, blanks in quotes'):
+                    self.assert_stopped(out, 'WABI_TURN_ENABLED is true in .env but TURN_HMAC_KEY is on 2 lines and the '
+                                             'last one, which counts, is empty. The server refuses to start like that.')
+                    self.assert_not_shown(out, 'q7')
+                else:
+                    self.ok(out)
+        self.assertEqual(env_lines(outs['own relay']['env'])['WABI_TURN_ENABLED'], ['false'])
+        self.assertEqual(outs['own relay']['result']['RelayReason'], 'key-empty')
+
 
 if __name__ == '__main__':
     unittest.main()
