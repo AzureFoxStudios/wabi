@@ -2147,7 +2147,7 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     // The registry lock is write-preferring: once the rotation's writer is
     // queued behind the post's credential, a new reader blocks too.
     tokio::time::timeout(Duration::from_secs(5), async {
-        while tokio::time::timeout(Duration::from_millis(20), state.bot_registry.is_bot(bot)).await.is_ok() {}
+        while tokio::time::timeout(Duration::from_millis(20), state.bot_registry.authenticate("wbt_queue_probe")).await.is_ok() {}
     })
     .await
     .expect("the rotation never queued behind the admitted bot post");
@@ -2164,11 +2164,10 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     assert_eq!(contents, vec![call_text.to_string(), "bot answer".to_string()], "{contents:?}");
 }
 
-/// Holders of the retention lock read the bot registry (`is_admin` in a socket
-/// edit, `require_access` in a person's send). A bot post must therefore not
-/// wait on retention while it holds its credential: a rotation queued on that
-/// credential would block the holder's registry read, and the holder would
-/// never release retention to the post.
+/// Holders of the retention lock ask whether an account is a bot (`is_admin`
+/// in a socket edit, `require_access` in a person's send). Those reads must
+/// answer while a rotation waits, and a bot post must not wait on retention
+/// while it holds its credential: the rotation would then wait on it too.
 #[tokio::test]
 async fn a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bot_post_and_a_rotation() {
     let dir = tempfile::tempdir().unwrap();

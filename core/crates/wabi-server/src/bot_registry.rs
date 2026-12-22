@@ -13,12 +13,12 @@ use anyhow::{bail, Context, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, PoisonError,
 };
 use tokio::sync::RwLock;
 
@@ -46,6 +46,12 @@ struct BotRegistryData {
 pub struct BotRegistry {
     data_path: PathBuf,
     inner: Arc<RwLock<BotRegistryData>>,
+    /// Every registered bot id, enabled or disabled. Replaced under the
+    /// registry writer right after `inner` changes; ids are never removed.
+    /// `is_bot` reads only this, never the async lock, so a request that holds
+    /// its bot credential can classify accounts while a credential change
+    /// waits. Never hold this lock across an await.
+    bot_ids: Arc<std::sync::RwLock<HashSet<u64>>>,
     healthy: Arc<AtomicBool>,
     operations: crate::instance_operations::InstanceOperations,
 }
@@ -118,9 +124,11 @@ impl BotRegistry {
             }
             Err(error) => return Err(error).context("inspect bot registry"),
         };
+        let bot_ids: HashSet<u64> = data.bots.keys().copied().collect();
         Ok(Self {
             data_path,
             inner: Arc::new(RwLock::new(data)),
+            bot_ids: Arc::new(std::sync::RwLock::new(bot_ids)),
             healthy: Arc::new(AtomicBool::new(true)),
             operations,
         })
@@ -196,13 +204,20 @@ impl BotRegistry {
         .await
     }
 
-    /// True if `bot_user_id` has a bot account (enabled or disabled).
+    /// True if `bot_user_id` has a bot account (enabled or disabled). Never
+    /// waits on the registry lock, so it is safe under a held
+    /// `BotCredentialGuard`. A read that overlaps a create sees the list as it
+    /// was before that create, as a read just before it would.
     pub async fn is_bot(&self, bot_user_id: u64) -> bool {
-        self.inner.read().await.bots.contains_key(&bot_user_id)
+        self.bot_ids
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&bot_user_id)
     }
 
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
-    /// Returns None for unknown, rotated-out, or disabled tokens.
+    /// Returns None for unknown, rotated-out, or disabled tokens. Waits on the
+    /// registry lock: never call it under a held `BotCredentialGuard`.
     pub async fn authenticate(&self, token: &str) -> Option<u64> {
         let hash = Self::hash_token(token);
         let guard = self.inner.read().await;
@@ -217,6 +232,8 @@ impl BotRegistry {
         None
     }
 
+    /// Take the credential a request keeps for its whole write. Waits on the
+    /// registry lock, so a request that already holds one must not take another.
     pub(crate) async fn admit_fingerprint(
         &self,
         user_id: u64,
@@ -261,6 +278,8 @@ impl BotRegistry {
             let response = change(&mut candidate)?;
             registry.persist(&candidate)?;
             *guard = candidate;
+            let ids: HashSet<u64> = guard.bots.keys().copied().collect();
+            *registry.bot_ids.write().unwrap_or_else(PoisonError::into_inner) = ids;
             Ok(response)
         }).await.context("bot credential publication task failed")?
     }
@@ -351,6 +370,43 @@ mod tests {
             Some(7),
             "a failed durable revoke must leave the previous view intact and report failure"
         );
+    }
+
+    /// `is_bot` answers from its own id set. That set follows only changes
+    /// that were saved: a refused or failed change never shows, a finished
+    /// create always does, and a restart reads the ids back from the file.
+    #[tokio::test]
+    async fn bot_ids_follow_only_published_registry_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let reg = BotRegistry::new_persistent(directory.path()).unwrap();
+        assert!(!reg.is_bot(7).await);
+        reg.create(7).await.unwrap();
+        assert!(reg.is_bot(7).await, "a finished create must be visible at once");
+        reg.rotate(7).await.unwrap().unwrap();
+        assert!(reg.is_bot(7).await, "a rotated bot is still a bot");
+        assert!(reg.create(7).await.is_err());
+        assert!(reg.rotate(8).await.unwrap().is_none());
+        assert!(!reg.is_bot(8).await, "a refused change must not register an account");
+
+        let path = directory.path().join("bots.json");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(reg.create(8).await.is_err());
+        assert!(!reg.is_bot(8).await, "a create that was not saved must not be visible");
+        assert!(reg.disable(7).await.is_err());
+        assert!(reg.is_bot(7).await);
+
+        let other = tempfile::tempdir().unwrap();
+        let writer = BotRegistry::new_persistent(other.path()).unwrap();
+        writer.create(41).await.unwrap();
+        writer.create(42).await.unwrap();
+        writer.disable(42).await.unwrap();
+        assert!(writer.is_bot(42).await, "a disabled bot is still a bot");
+        drop(writer);
+        let reopened = BotRegistry::new_persistent(other.path()).unwrap();
+        assert!(reopened.is_bot(41).await);
+        assert!(reopened.is_bot(42).await);
+        assert!(!reopened.is_bot(7).await);
     }
 
     #[cfg(unix)]
