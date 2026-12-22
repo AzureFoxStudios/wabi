@@ -71,6 +71,15 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 
     // Keep edits ordered with encryption mode changes just like new sends.
     let encryption_policy_guard = state.app.retention_policy_lock.lock().await;
+    // Again after the wait: a timeout or mute may have come in between.
+    if let Err(error) = crate::channel_access::require_unrestricted(&state.app, my_user_id, &channel_id).await {
+        let _ = socket.emit("edit-error", &match error {
+            crate::error::AppError::Restricted { code, message, until } =>
+                json!({ "messageId": message_id, "code": code, "error": message, "until": until }),
+            _ => json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }),
+        });
+        return;
+    }
     // An E2EE edit is a fresh signed ciphertext envelope for the current room
     // epoch. Plaintext/stale epochs are rejected exactly like a new message.
     let e2ee = match crate::api::e2ee::validate_outbound_message(

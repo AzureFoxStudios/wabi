@@ -79,6 +79,8 @@ impl std::ops::Deref for Entries {
 pub struct BlacklistManager {
     entries: RwLock<Entries>,
     file_path: String,
+    /// Who the owner is, as the server knows it now. Unset only in unit tests.
+    owner: std::sync::OnceLock<Arc<RwLock<Option<i64>>>>,
 }
 
 #[allow(dead_code)]
@@ -87,7 +89,13 @@ impl BlacklistManager {
         Self {
             entries: RwLock::new(Entries::default()),
             file_path,
+            owner: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Share the server's owner with the ban check.
+    pub fn follow_owner(&self, owner: Arc<RwLock<Option<i64>>>) {
+        let _ = self.owner.set(owner);
     }
 
     /// Load blacklist from file (async, safe for concurrent access)
@@ -244,7 +252,13 @@ impl BlacklistManager {
     }
 
     pub async fn is_channel_banned(&self, channel_id: &str, user_id: i64) -> Option<BlacklistEntry> {
-        self.active_restriction("channel_ban", channel_id, user_id).await
+        let ban = self.active_restriction("channel_ban", channel_id, user_id).await?;
+        // The owner is never kept out of a room, also not by a ban from before
+        // they became the owner.
+        if let Some(owner) = self.owner.get() {
+            if *owner.read().await == Some(user_id) { return None; }
+        }
+        Some(ban)
     }
 
     pub async fn is_channel_timed_out(&self, channel_id: &str, user_id: i64) -> Option<BlacklistEntry> {
@@ -297,11 +311,26 @@ impl BlacklistManager {
         Ok(running)
     }
 
+    /// Staff place or replace a timeout (with an end) or a channel ban (without).
     pub async fn restrict_channel(&self, channel_id: &str, user_id: i64, reason: &str, expires_at: Option<u64>) -> anyhow::Result<()> {
+        self.restrict(channel_id, user_id, reason, expires_at, false).await
+    }
+
+    /// A safety rule places one. It never shortens or takes over what is there:
+    /// that may be the owner's, and only they may replace it.
+    pub async fn restrict_channel_by_rule(&self, channel_id: &str, user_id: i64, reason: &str, expires_at: Option<u64>) -> anyhow::Result<()> {
+        self.restrict(channel_id, user_id, reason, expires_at, true).await
+    }
+
+    async fn restrict(&self, channel_id: &str, user_id: i64, reason: &str, expires_at: Option<u64>, keep_longer: bool) -> anyhow::Result<()> {
         let entry_type = if expires_at.is_some() { BlacklistType::ChannelTimeout } else { BlacklistType::ChannelBan };
         let kind = if expires_at.is_some() { "channel_timeout" } else { "channel_ban" };
         let value = format!("{channel_id}:{user_id}");
         let mut guard = self.entries.write().await;
+        let ends = |until: Option<u64>| until.unwrap_or(u64::MAX);
+        if keep_longer && guard.get(&format!("{kind}:{value}")).is_some_and(|there| ends(there.expires_at) >= ends(expires_at)) {
+            return Ok(());
+        }
         let mut next = guard.by_key.clone();
         next.insert(format!("{kind}:{value}"), BlacklistEntry { entry_type, value, reason: reason.to_string(), expires_at });
         self.persist(&next)?;

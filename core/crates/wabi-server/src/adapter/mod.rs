@@ -4054,15 +4054,31 @@ impl WdbAdapter {
     pub fn muted_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
         let (state, now) = (self.engine.projection_state(), now_micros());
         Self::rooms_where(lineage, |room| {
-            wabidb::projections::voice_restrictions::is_muted(state, room, user_id, now)
+            use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
+                if own.is_none_or(|row| row.muted_by_user_id != user_id) { return Ok(false); }
+            }
+            is_muted(state, room, user_id, now)
         })
     }
 
     pub fn deafened_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
         let state = self.engine.projection_state();
         Self::rooms_where(lineage, |room| {
-            wabidb::projections::voice_restrictions::is_deafened(state, room, user_id)
+            use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
+                if own.is_none_or(|row| row.deafened_by_user_id != user_id) { return Ok(false); }
+            }
+            is_deafened(state, room, user_id)
         })
+    }
+
+    /// Only the owner themself mutes or deafens the owner. What somebody put on
+    /// them before they became the owner, or a damaged record, holds nothing.
+    fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
+        wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
     }
 
     fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {

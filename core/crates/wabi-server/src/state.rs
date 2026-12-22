@@ -566,6 +566,7 @@ impl AppState {
                 .into_iter()
                 .collect();
         let owner_user_id = Arc::new(RwLock::new(None));
+        blacklist.follow_owner(owner_user_id.clone());
         let addon_switches =
             RwLock::new(crate::addon_switches::AddonSwitches::load(&config.data_dir));
         let node_registry = NodeRegistry::new_persistent(
@@ -875,6 +876,7 @@ impl AppState {
     /// key owner check installed in `new` keeps the first manager, so a
     /// manager set here is not seen by it.
     pub async fn set_blacklist(&self, blacklist: BlacklistManager) {
+        blacklist.follow_owner(self.owner_user_id.clone());
         let mut guard = self.blacklist.write().await;
         *guard = Some(Arc::new(blacklist));
     }

@@ -166,6 +166,7 @@ async fn create_session(
     let scope = require_scope(&state, auth.user_id, &req.session_id, &req.channel_id).await?;
     require_membership_revision(&state, &scope, &epoch).await?;
     refuse_timed_out(&state, auth.user_id, &scope).await?;
+    let call_room = scope.clone();
     if !matches!(req.call_type.as_str(), "audio-call" | "video-call")
         || req.transport != "wabidb"
         || req.max_participants > 1000
@@ -219,7 +220,13 @@ async fn create_session(
             req.transport,
         )
         .await?;
+    // A timeout saved meanwhile may have looked for calls before this one was there.
+    let refused = refuse_timed_out(&state, auth.user_id, &call_room).await;
+    if refused.is_err() {
+        state.wdb.leave_call_session(req.session_id.clone(), auth.user_id as u64).await?;
+    }
     push_session(&state, &req.session_id).await?;
+    refused?;
     Ok(committed(seq))
 }
 

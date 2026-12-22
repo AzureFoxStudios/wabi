@@ -51,7 +51,7 @@ async fn apply_safety_rules(
         crate::api::server_center::SafetyAction::Timeout => {
             let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
             let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
-            match blacklist.restrict_channel(channel_id, user_id_num, &reason, Some(expires_at)).await {
+            match blacklist.restrict_channel_by_rule(channel_id, user_id_num, &reason, Some(expires_at)).await {
                 Ok(()) => {
                     if !is_private_conversation { spawn_timed_out_removal(&state.app, user_id_num); }
                     Err(("safety_timeout", format!("Timed out for {minutes} minute(s): {reason}")))
@@ -63,7 +63,7 @@ async fn apply_safety_rules(
             }
         }
         crate::api::server_center::SafetyAction::Ban => {
-            match blacklist.restrict_channel(channel_id, user_id_num, &reason, None).await {
+            match blacklist.restrict_channel_by_rule(channel_id, user_id_num, &reason, None).await {
                 Ok(()) => {
                     crate::api::livekit_removal::channel_banned(&state.app, user_id_num, channel_id);
                     spawn_channel_eviction(&state.app, channel_id, user_id_num);
@@ -167,6 +167,29 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("access_denied", "rejected", "You do not have access to this channel.");
         return;
     }
+    let Some(blacklist) = state.app.get_blacklist().await else {
+        fail("authorization_unavailable", "rejected", "Channel restrictions could not be checked.");
+        return;
+    };
+    // Asked again after each wait below: a burst of messages queues up behind
+    // the one that got its sender timed out.
+    let restricted = || async {
+        match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
+            Ok(()) => return false,
+            Err(crate::error::AppError::Restricted { code, message, until }) => {
+                let _ = socket.emit("message-error", &json!({
+                    "channelId": channel_id, "clientMessageId": client_message_id,
+                    "code": code, "outcome": "rejected", "error": message, "until": until,
+                }));
+            }
+            Err(error) => {
+                warn!("[sio] could not check message restrictions: {error}");
+                fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
+            }
+        }
+        true
+    };
+    if restricted().await { return; }
     if !matches!(channel_kind.as_deref(), Some("dm" | "group")) && !state.app.is_owner(user_id_num).await {
         match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
             Ok(true) => { fail("rules_ack_required", "rejected", "Read and acknowledge this server's current rules before posting."); return; }
@@ -176,26 +199,6 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
                 fail("rules_unavailable", "rejected", "Server rules could not be checked.");
                 return;
             }
-        }
-    }
-
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        fail("authorization_unavailable", "rejected", "Channel restrictions could not be checked.");
-        return;
-    };
-    match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
-        Ok(()) => {}
-        Err(crate::error::AppError::Restricted { code, message, until }) => {
-            let _ = socket.emit("message-error", &json!({
-                "channelId": channel_id, "clientMessageId": client_message_id,
-                "code": code, "outcome": "rejected", "error": message, "until": until,
-            }));
-            return;
-        }
-        Err(error) => {
-            warn!("[sio] could not check message restrictions: {error}");
-            fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
-            return;
         }
     }
     // Answer 14: only moderators and above post in Announcement channels. Read
@@ -221,6 +224,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
     let retention_guard = state.app.retention_policy_lock.lock().await;
+    if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
         warn!("[sio] local room write refused: {error}");
         fail("room_not_local", "rejected", "This room is assigned to another node and cannot accept a write here.");
@@ -257,6 +261,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     // Recheck current access after waiting and retain it through publication.
     let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
     if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
+    if restricted().await { return; }
     let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
@@ -640,6 +645,8 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
 async fn on_typing(socket: SocketRef, data: Value, state: SioState) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "typing-error").await else { return; };
+    // Silently: it fires on every key.
+    if crate::channel_access::require_unrestricted(&state.app, identity.user_id, &channel_id).await.is_err() { return; }
     let username = identity.username;
     let _ = socket.broadcast().to(channel_id.clone()).emit("typing", &json!({ "channelId": channel_id, "usernames": [username] })).await;
 }

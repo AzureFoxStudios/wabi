@@ -463,11 +463,12 @@ pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &s
 }
 
 /// `require_participation` for an account other than the caller, such as the
-/// bot or the person behind a Project run. A mute or timeout is that account's
-/// business, so the caller learns only that it does not work.
+/// bot or the person behind a Project run. A mute, timeout or ban is that
+/// account's business, so the caller learns only that it does not work.
 pub async fn require_participation_of_other(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     require_participation(state, user_id, channel_id).await.map_err(|error| match error {
-        AppError::Restricted { .. } => {
+        // A ban or an unread rule too: a sentence of its own would give a timeout away.
+        AppError::Restricted { .. } | AppError::Forbidden(_) => {
             AppError::Forbidden("An account this request needs cannot take part in this channel".into())
         }
         other => other,
@@ -615,7 +616,13 @@ pub async fn require_channel(
         || request.method() == Method::PATCH
         || request.method() == Method::DELETE
     {
-        require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await?;
+        // The order of `require_participation`. Some of these take something of
+        // one's own back, which a restriction allows, so it only decides which
+        // reason somebody hears who is refused anyway.
+        if let Err(rules) = require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await {
+            require_unrestricted(&state, auth.user_id, &path.channel_id).await?;
+            return Err(rules);
+        }
     }
     // For handlers behind `require_channel_with_read_gate`: it still holds the
     // caller's credential, and checking a bot's key again would wait for ever

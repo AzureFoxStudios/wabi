@@ -225,14 +225,14 @@ async fn send_message(
                     crate::api::server_center::SafetyAction::Timeout => {
                         let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
                         let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
-                        blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
+                        blacklist.restrict_channel_by_rule(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
                             .map_err(|error| AppError::Internal(format!("safety timeout could not be saved: {error}")))?;
                         // On their own: this runs under the retention lock.
                         if !is_private_conversation { crate::socketio::spawn_timed_out_removal(&state, auth.user_id); }
                         return Err(AppError::Forbidden(format!("Timed out for {minutes} minute(s): {reason}")));
                     }
                     crate::api::server_center::SafetyAction::Ban => {
-                        blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, None).await
+                        blacklist.restrict_channel_by_rule(&req.channel_id, auth.user_id, &reason, None).await
                             .map_err(|error| AppError::Internal(format!("safety ban could not be saved: {error}")))?;
                         crate::api::livekit_removal::channel_banned(&state, auth.user_id, &req.channel_id);
                         crate::socketio::spawn_channel_eviction(&state, &req.channel_id, auth.user_id);
@@ -245,6 +245,7 @@ async fn send_message(
         // Recheck admission after waiting, and keep it through write and publication.
         let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
+        crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;
         let sender_username = auth.username;
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };

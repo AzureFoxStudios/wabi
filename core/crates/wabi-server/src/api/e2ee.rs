@@ -768,6 +768,37 @@ pub async fn admit_readable_text<'a>(
     Ok(Some(guard))
 }
 
+/// For a write that also takes a publication gate (a whiteboard). Everybody takes
+/// the policy lock before a gate, as a send does, so in a DM or group take it
+/// here first and hand it to `require_readable_text_held` under the gate.
+pub async fn lock_text_policy<'a>(
+    state: &'a AppState,
+    channel_id: &str,
+) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+    match crate::channel_access::is_private_chat_id(state, channel_id).await {
+        Ok(true) => Some(state.retention_policy_lock.lock().await),
+        // Unreadable: the admission under the gate refuses.
+        _ => None,
+    }
+}
+
+/// `admit_readable_text` for a caller that already ran `lock_text_policy`.
+pub fn require_readable_text_held(
+    state: &AppState,
+    channel: &wabidb::domain::Channel,
+    user_id: i64,
+    feature: &str,
+    policy: &Option<tokio::sync::MutexGuard<'_, ()>>,
+) -> Result<()> {
+    if !crate::channel_access::is_conversation(channel.channel_kind) {
+        return Ok(());
+    }
+    if policy.is_none() {
+        return Err(AppError::Forbidden(REGISTRY_UNAVAILABLE.into()));
+    }
+    require_server_readable_text(state, &channel.channel_id, user_id, feature)
+}
+
 /// Admission for an album write. Albums are server-readable. In an ordinary
 /// room, or a conversation that already accepts readable text from this
 /// sender, they follow `admit_readable_text`. In a conversation with

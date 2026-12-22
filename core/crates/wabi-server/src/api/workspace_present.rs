@@ -408,6 +408,10 @@ async fn heartbeat(
                     "Only the current presenter may send a heartbeat".into(),
                 ));
             }
+            // Pointing is a contribution, and the beat keeps the floor.
+            if let Some(channel) = &session.channel_id {
+                channel_access::require_participation(&state.app, auth.user_id, channel).await?;
+            }
             if session.ended
                 || session.controller_lost
                 || input.generation != session.controller_generation

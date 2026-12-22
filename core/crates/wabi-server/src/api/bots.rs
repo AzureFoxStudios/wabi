@@ -830,13 +830,14 @@ async fn authorize_bot_post<'a>(
         crate::channel_access::require_chat_participation(state, member.id, &req.channel_id).await?;
         require_unfiltered(state, member.id, &req.content, in_own_chat(auth.user_id as u64, &req.channel_id, Some(member))).await?;
     }
-    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await.map_err(|error| match error {
-        // A member's AI is told about the bot, not about the member.
+    // A member's AI is told about the bot, not about the member.
+    let about_the_bot = |error| match error {
         AppError::Restricted { code, message, until } => {
             AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
         }
         other => other,
-    })?;
+    };
+    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await.map_err(about_the_bot)?;
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
@@ -846,7 +847,9 @@ async fn authorize_bot_post<'a>(
     // After the last long wait, and before the bot's credential is held.
     if let Some(member) = member {
         member.require_allowed(state).await?;
+        crate::channel_access::require_unrestricted(state, member.id, &req.channel_id).await?;
     }
+    crate::channel_access::require_unrestricted(state, auth.user_id, &req.channel_id).await.map_err(about_the_bot)?;
     let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, &req.channel_id).await?;
     if state

@@ -283,6 +283,9 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
+    // The policy lock before the gate, as a message send takes them. Held
+    // through persistence (snapshot) or the relay (patch).
+    let policy = crate::api::e2ee::lock_text_policy(&state.app, &board_to_channel_id(&board_id)).await;
     let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
     if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
@@ -302,16 +305,10 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
             return;
         }
     };
-    // Board gate, then the encryption-policy lock, as in the REST handlers.
-    // Held through persistence (snapshot) or the relay (patch).
-    let _encryption_policy =
-        match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
-            Ok(guard) => guard,
-            Err(error) => {
-                whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
-                return;
-            }
-        };
+    if let Err(error) = crate::api::e2ee::require_readable_text_held(&state.app, &channel, user_id, "Whiteboards", &policy) {
+        whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
+        return;
+    }
 
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, Some(&document)).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
@@ -395,6 +392,9 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
+    // The policy lock before the gate, as a message send takes them. Held
+    // through persistence (snapshot) or the relay (patch).
+    let policy = crate::api::e2ee::lock_text_policy(&state.app, &board_to_channel_id(&board_id)).await;
     let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
     if !can_access_board_channel(&state, user_id, &board_to_channel_id(&board_id)).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
@@ -414,16 +414,10 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
             return;
         }
     };
-    // Board gate, then the encryption-policy lock, as in the REST handlers.
-    // Held through persistence (snapshot) or the relay (patch).
-    let _encryption_policy =
-        match crate::api::e2ee::admit_readable_text(&state.app, &channel, user_id, "Whiteboards").await {
-            Ok(guard) => guard,
-            Err(error) => {
-                whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
-                return;
-            }
-        };
+    if let Err(error) = crate::api::e2ee::require_readable_text_held(&state.app, &channel, user_id, "Whiteboards", &policy) {
+        whiteboard_board_error(&socket, &board_id, "ENCRYPTED_CONVERSATION", &error.to_string());
+        return;
+    }
 
     if let Err(error) = crate::api::whiteboard_policy::require_write(&state.app, user_id, &board_id, None).await {
         whiteboard_board_error(&socket, &board_id, "READ_ONLY", &error.to_string());
