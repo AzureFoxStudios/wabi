@@ -426,7 +426,10 @@ the step-up, and only a 401 from `/api/auth/stepup` on a fresh sign-in is
 shown as a wrong password; any other 401 asks the owner to sign in again. If
 project-access is refused after create, the new bot is disabled again.
 Checked against fixture HTTP in a headful browser smoke, not against a real
-server.
+server. Server Center > Channels > "Rooms a bot may use" asks once per save, and
+only when a room is being added: one step-up serves every `allow: true` request
+of that save (`frontend/src/lib/botRoomAccess.ts`), removals go first and carry
+none, and the screen then shows what the server lists, not what was sent.
 
 > Note: other live socketio destructive actions (channel delete / ban via
 > realtime events) remain `is_admin`-gated only; extending step-up there would

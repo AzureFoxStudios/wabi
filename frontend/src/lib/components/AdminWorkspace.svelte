@@ -47,6 +47,7 @@
 	import AdminHeader from './admin/AdminHeader.svelte';
 	import RoleNamesPanel from './admin/RoleNamesPanel.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
+	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
@@ -913,6 +914,7 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
+		<BotRoomsPanel />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}
