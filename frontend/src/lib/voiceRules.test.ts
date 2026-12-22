@@ -21,8 +21,10 @@ const t: Translate = ((id: string, options?: { values?: Record<string, string> }
 	return String(text).replace(/\{(\w+)\}/g, (_all, key) => options?.values?.[key] ?? '');
 }) as Translate;
 
+const corrections: Record<string, unknown>[] = [];
+
 /** Joins (or joins again) and lets the server answer with `reply`; returns what was asked. */
-async function admit(room: string, reply: Record<string, unknown>, staying: boolean): Promise<Record<string, unknown>> {
+async function admit(room: string, reply: Record<string, unknown>, staying: boolean, during: { membership?: () => void; reply?: () => void } = {}): Promise<Record<string, unknown>> {
 	const handlers = new Map<string, (value: unknown) => void>();
 	let asked: Record<string, unknown> = {};
 	const socket = {
@@ -30,21 +32,45 @@ async function admit(room: string, reply: Record<string, unknown>, staying: bool
 		on: (name: string, fn: (value: unknown) => void) => handlers.set(name, fn),
 		off: () => undefined,
 		emit: (_name: string, data: Record<string, unknown>) => {
+			if (_name === 'voice-self-state') { corrections.push(data); return; }
 			asked = data;
+			during.reply?.();
 			queueMicrotask(() => handlers.get('voice-channel-admitted')?.({ channelId: room, requestId: data.requestId, ...reply }));
 		}
 	};
-	await requestVoiceAdmission(socket as never, room, false, async () => undefined, undefined, undefined, staying);
+	await requestVoiceAdmission(socket as never, room, false, async () => during.membership?.(), undefined, undefined, staying);
 	return asked;
 }
 
-beforeEach(() => { isMuted.set(false); isDeafened.set(false); state.setMutedByRoom(false); state.clearVoiceAdmissions(); emitted.length = 0; });
+beforeEach(() => { isMuted.set(false); isDeafened.set(false); state.setMutedByRoom(false); state.clearVoiceAdmissions(); emitted.length = 0; corrections.length = 0; });
 
 describe('your own mute moves along, the room\'s does not', () => {
 	test('a mute you chose goes with the request and stays on', async () => {
 		isMuted.set(true); isDeafened.set(true);
 		expect(await admit('breakout', {}, true)).toMatchObject({ muted: true, deafened: true });
 		expect(get(isMuted)).toBe(true);
+	});
+
+	test('a mute or unmute pressed while the server is being asked is kept', async () => {
+		const mute = () => isMuted.set(true);
+		expect(await admit('breakout', {}, true, { membership: mute })).toMatchObject({ muted: true });
+		expect(get(isMuted)).toBe(true);
+		expect(corrections).toEqual([]);
+		for (const staying of [true, false]) {
+			isMuted.set(false); corrections.length = 0;
+			await admit('breakout', {}, staying, { reply: () => { mute(); isDeafened.set(true); } });
+			expect(get(isMuted)).toBe(true);
+			expect(corrections).toEqual([{ muted: true, deafened: true }]);
+			isDeafened.set(false);
+		}
+		await admit('breakout', {}, true, { reply: () => isMuted.set(false) });
+		expect(get(isMuted)).toBe(false);
+	});
+
+	test('a fresh join does not take over a mute from an earlier call', async () => {
+		isMuted.set(true);
+		expect(await admit('main', {}, false)).toMatchObject({ muted: false });
+		expect(get(isMuted)).toBe(false);
 	});
 
 	test('a mute the room caused is left behind', async () => {

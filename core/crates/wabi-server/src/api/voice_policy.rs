@@ -235,6 +235,17 @@ pub fn account_admissions(data_dir: &str, channel_id: &str, user_id: i64) -> Vec
         .unwrap_or_default()
 }
 
+/// Every account with a device admitted to the room, also one that a mute took
+/// off the room's list.
+pub fn admitted_accounts(data_dir: &str, channel_id: &str) -> Vec<i64> {
+    admissions()
+        .read()
+        .expect("voice admission registry")
+        .get(&(data_dir.to_string(), channel_id.to_string()))
+        .map(|devices| devices.values().map(|device| device.user_id).collect())
+        .unwrap_or_default()
+}
+
 fn store_path(data_dir: &str) -> PathBuf {
     PathBuf::from(data_dir).join("voice_policies.json")
 }

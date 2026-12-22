@@ -64,8 +64,9 @@ async fn synchronize_voice_room(state: &SioState, io: &SocketIo, channel_id: &st
 /// restrictions above it changed for everybody in it and in the rooms below.
 async fn refresh_voice_after_relink(state: &SioState, io: &SocketIo, channel_id: &str) {
     for room in voice_rooms_under(state, channel_id).await {
-        let people: HashSet<i64> = state.voice_channels.read().await.get(&room).into_iter().flatten()
+        let mut people: HashSet<i64> = state.voice_channels.read().await.get(&room).into_iter().flatten()
             .filter_map(|p| p.stable_id.strip_prefix("user-")?.parse().ok()).collect();
+        people.extend(crate::api::voice_policy::admitted_accounts(&state.app.config.data_dir, &room));
         for user_id in people {
             synchronize_voice_room(state, io, &room, user_id).await;
             if let Err(error) = crate::api::media_permissions::refresh_room_permissions(&state.app, &room, user_id).await {

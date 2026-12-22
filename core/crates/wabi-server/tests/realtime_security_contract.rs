@@ -6584,6 +6584,19 @@ async fn linking_a_room_under_a_muted_one_starts_the_mute_there_at_once() {
         assert_eq!(job.payload["grants"]["canPublish"], !muted, "{}", job.payload);
         assert_eq!(member_c.event("voice-self-restrictions").await["serverMuted"], muted);
     }
+
+    // A mute takes a device off the list but not out of the LiveKit room. An
+    // altered app that stays there is still found when the room is linked.
+    for action in ["voice-mute", "voice-unmute"] {
+        owner_c.emit(action, json!({"channelId": side, "targetUserId": member})).await;
+        owner_c.event(if action == "voice-mute" { "voice-user-muted" } else { "voice-user-unmuted" }).await;
+    }
+    owner_c.emit("reorder-channels", json!({"channels": [{"id": side, "position": 0, "parentId": main}]})).await;
+    owner_c.barrier().await;
+    reordered(&mut owner_c, &side, json!(main)).await;
+    let job = state.job_queue.list_jobs(None).await.into_iter()
+        .filter(|job| job.payload["channelId"] == side.as_str()).max_by_key(|job| job.created_at).unwrap();
+    assert_eq!(job.payload["grants"]["canPublish"], false, "{}", job.payload);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -6637,6 +6650,26 @@ async fn own_mute_and_deafen_survive_a_self_move_into_a_breakout() {
     owner_c.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
     owner_c.event("breakout-rooms-closed").await;
     assert_quiet(listed(&mut owner_c, &parent, member).await);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_a_breakout_somebody_only_listened_to_keeps_their_place_and_own_mute() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let app = app(&state);
+    let mut owner_c = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut member_c = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let (parent, child, _) = room_with_breakouts(&state, &mut owner_c, owner, &[member]).await;
+    enter_voice(&mut member_c, &parent).await;
+    member_c.emit("voice-self-state", json!({"muted": true})).await;
+    member_c.barrier().await;
+    member_c.emit("voice-channel-subscribe", json!({"channelId": child, "muted": false})).await;
+    member_c.event("voice-channel-admitted").await;
+    owner_c.emit("close-breakout-rooms", json!({"parentChannelId": parent})).await;
+    owner_c.event("breakout-rooms-closed").await;
+    let entry = listed(&mut owner_c, &parent, member).await;
+    assert_eq!((entry["isMuted"].clone(), entry["isListeningOnly"].clone()), (json!(true), json!(false)), "{entry}");
 }
 
 #[tokio::test(flavor = "current_thread")]

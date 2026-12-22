@@ -32,15 +32,23 @@ export async function requestVoiceAdmission(
   staying = false,
 ): Promise<VoiceAdmissionReply> {
   // The person's own mute and deafen go with the request, so the server never
-  // takes them for unmuted in between. A mute the last room caused stays behind.
-  const ownMute = staying && get(isMuted) && !isMutedByRoom();
+  // takes them for unmuted in between. A mute the last room caused stays behind,
+  // and so does one left over from an earlier call. Read again at each step: a
+  // press of the button while the server is being asked must never be undone.
+  const keeps = staying || listeningOnly;
+  const start = get(isMuted);
+  const own = () => ({
+    muted: (keeps || get(isMuted) !== start) && get(isMuted) && !isMutedByRoom(),
+    deafened: get(isDeafened)
+  });
+  let sent = own();
   const reply = await requestAdmission(
     socket,
     channelId,
     listeningOnly ? 'voice-channel-subscribe' : 'voice-channel-join',
     'voice-channel-admitted',
     'voice-channel-error',
-    { muted: ownMute, deafened: get(isDeafened) },
+    () => (sent = own()),
     ensureMembership,
     signal,
     timeoutMs,
@@ -50,11 +58,13 @@ export async function requestVoiceAdmission(
   // security boundary and separately enforces publish/subscribe permissions.
   // A muted-on-entry user may self-unmute; a server-muted/listen-only user may
   // click controls but the transport grant remains fail-closed.
+  const now = own();
   if (!listeningOnly) {
     const byRoom = admission.mutedOnEntry || admission.listeningOnly;
-    setMutedByRoom(!ownMute && !admission.serverMuted && byRoom);
-    isMuted.set(ownMute || admission.serverMuted || byRoom);
+    setMutedByRoom(!now.muted && !admission.serverMuted && byRoom);
+    isMuted.set(now.muted || admission.serverMuted || byRoom);
   }
+  if (now.muted !== sent.muted || now.deafened !== sent.deafened) socket.emit('voice-self-state', now);
   return reply;
 }
 
@@ -86,7 +96,7 @@ export function requestGroupCallReadmission(
 
 async function requestAdmission(
   socket: AdmissionSocket, channelId: string, event: string, successEvent: string, errorEvent: string,
-  data: Record<string, unknown>, ensureMembership: (channelId: string) => Promise<unknown>,
+  data: Record<string, unknown> | (() => Record<string, unknown>), ensureMembership: (channelId: string) => Promise<unknown>,
   signal: AbortSignal | undefined, timeoutMs: number,
 ): Promise<Reply> {
   signal?.throwIfAborted();
@@ -121,7 +131,7 @@ async function requestAdmission(
     socket.on(errorEvent, denied);
     socket.on('disconnect', disconnected);
     signal?.addEventListener('abort', aborted, { once: true });
-    try { socket.emit(event, { ...data, channelId, requestId }); }
+    try { socket.emit(event, { ...(typeof data === 'function' ? data() : data), channelId, requestId }); }
     catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
   });
 }

@@ -585,6 +585,17 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
                     let parent_members = voice.entry(parent_channel_id.clone()).or_default();
                     for mut p in members {
                         let Some(entry) = allowed.get(&p.stable_id) else { denied.push((room.id.clone(), p)); continue; };
+                        // Somebody who only listened in here from the main room keeps their
+                        // place there, with their own mute.
+                        let main_place = parent_members.iter().find(|m| m.socket_id == p.socket_id);
+                        if p.is_listening_only && !p.timeout_listener {
+                            if let Some(place) = main_place {
+                                crate::api::voice_policy::remove_admission(&state.app.config.data_dir, &room.id, &p.socket_id);
+                                crate::api::voice_self_state::remove(&room.id, &p.socket_id);
+                                returned.push((room.id.clone(), place.clone()));
+                                continue;
+                            }
+                        }
                         let own = crate::api::voice_self_state::get(&room.id, &p.socket_id).own();
                         let own = entry.admit(&mut p, own);
                         entry.record(&state.app.config.data_dir, &room.id, &parent_channel_id, &p, own);
