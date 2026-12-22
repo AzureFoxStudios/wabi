@@ -1494,7 +1494,7 @@ ENABLE_TURN_PROFILE=$turnProfileEnabled
 VITE_TURN_SERVER=$viteTurnServer
 VITE_TURN_PORT=3478
 VITE_USE_TURNS=false
-VITE_ENABLE_GOOGLE_STUN=true
+VITE_ENABLE_GOOGLE_STUN=false
 VITE_SOCKET_URL=
 VITE_GIPHY_API_KEY=$ResolvedGiphyApiKey
 "@
@@ -1505,7 +1505,7 @@ VITE_GIPHY_API_KEY=$ResolvedGiphyApiKey
 VITE_TURN_SERVER=$viteTurnServer
 VITE_TURN_PORT=3478
 VITE_USE_TURNS=false
-VITE_ENABLE_GOOGLE_STUN=true
+VITE_ENABLE_GOOGLE_STUN=false
 VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
 "@
 
@@ -1609,11 +1609,16 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     elseif ($note.Kind -ne 'first') { Write-Host "  $($note.Text)" }
   }
 
+  # Google STUN stays as frontend/.env has it; the next steps say when it is on.
+  $googleStun = @(Read-WabiEnvLines -Path $frontendEnvPath -Podman $Podman | Where-Object { $_.Name -ceq 'VITE_ENABLE_GOOGLE_STUN' })
+  $googleStunOn = $googleStun.Count -gt 0 -and (ConvertFrom-EnvValue $googleStun[-1].Value) -ceq 'true'
+
   $siteUnread = "the address in FRONTEND_URL in .env"
   return @{
     BaseUrl = $(if (-not $siteKept) { $baseUrl } elseif ($site.Url) { Get-WabiShownText $site.Url $siteUnread } else { $siteUnread })
     TurnEnabled = $EnableTurn
     HasDomain = $hasDomain
+    GoogleStunOn = $googleStunOn
     RelayOn = $relayOn
     RelayUri = $shownUri
     RelayReason = $relayReason
@@ -1718,6 +1723,10 @@ function Get-WabiNextSteps {
   }
   foreach ($repeated in @($Result.RelayRepeated)) {
     $lines.Add([pscustomobject]@{ Text = "  $($repeated.Name) is on $($repeated.Count) lines in .env; this script changed none of them."; Color = 'Yellow' })
+  }
+
+  if ($Result['GoogleStunOn']) {
+    $lines.Add([pscustomobject]@{ Text = "  Google STUN is on in frontend/.env. Builds made on this machine send each caller's network address to Google's STUN servers. To switch it off, set VITE_ENABLE_GOOGLE_STUN=false in frontend/.env and rebuild."; Color = 'Yellow' })
   }
 
   $lines.Add([pscustomobject]@{ Text = ""; Color = $null })

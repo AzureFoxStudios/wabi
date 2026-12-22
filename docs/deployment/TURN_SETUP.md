@@ -51,7 +51,8 @@ Authenticated clients obtain expiring credentials from
 `GET /api/media/turn-credentials`. Runtime endpoint changes need no frontend
 rebuild. Browser cache and pending requests belong to the selected
 server/account/session/relay. Non-TLS runtime TURN also supplies self-hosted
-STUN. Google STUN remains opt-in.
+STUN. No set-up script or Dockerfile turns Google STUN on; see
+[With no STUN or TURN](#with-no-stun-or-turn).
 
 Never put the HMAC secret in `VITE_*` values. Explicit legacy
 `VITE_TURN_USERNAME`/`VITE_TURN_PASSWORD` compatibility remains, but these values
@@ -136,12 +137,16 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   script does not switch the relay on from it and never calls that key shared;
   it warns instead.
 - The exception: `launch.sh --reconfigure`, or a run when `.env` or
-  `frontend/.env` is missing or empty, writes `.env` again from scratch and
-  keeps no copy. This happens before the relay step, with or without coturn.
+  `frontend/.env` is missing or empty, writes `.env` again from scratch. Since
+  22 December 2026 it first saves the old file as `.env.bak-<UTC time>` (and
+  `frontend/.env` in the same way) and prints the name; earlier versions keep
+  no copy. This happens before the relay step, with or without coturn.
   It drops the relay lines you wrote (`WABI_TURN_ENABLED`, `WABI_TURN_URI`,
   `WABI_TURN_SECRET` and `LAUNCH_CALL_RELAY_SWITCH`), generates a new
   `TURN_HMAC_KEY`, and generates a new `JWT_SECRET`, which signs everyone out.
-  Copy `.env` first.
+  The front door lines, and a `WABI_PORT_OUT` that names an address, are carried
+  over. The copy holds your keys: delete it when you no longer need it.
+  Copy `.env` first yourself if you run an earlier version.
 
 `scripts/deploy-clean.sh` does not change `.env`. It rebuilds and recreates the
 `wabi-server` service, and by default it starts or updates coturn only when
@@ -289,6 +294,36 @@ that line says `paused`, the next run that starts coturn switches the relay back
 on. On Windows, a `WABI_TURN_ENABLED=false` you write by hand is kept by later
 runs; re-running the script with `-DisableTurn`, or answering no to the TURN
 prompt, also turns the relay off.
+
+## With no STUN or TURN
+
+STUN tells a device its own public address, which two devices need to reach each
+other directly. With the call relay off, no `VITE_TURN_SERVER` and Google STUN off,
+two people behind two home routers usually cannot connect directly:
+
+- A 1:1 call on Automatic moves to the server after about 8 seconds, with a notice.
+- A call set to direct only stops, with a notice.
+- A direct DM fails, with a message.
+- A direct file send ends as failed.
+
+Group calls and voice channels go through the server and do not need STUN.
+
+What to do about it, the best first:
+
+1. Run the call relay. `scripts/launch.sh` starts coturn and switches the relay on
+   when the address is public. It gives STUN as well.
+2. Build the app with `VITE_TURN_SERVER` naming your relay: that gives STUN without
+   relay passwords. The address is then public.
+3. Google's STUN servers, for an app you build on your own machine:
+   `VITE_ENABLE_GOOGLE_STUN=true` in `frontend/.env`, then build again. Google then
+   gets the network address of everybody who calls. The Docker image ignores `.env`
+   files, so there it stays off.
+
+Since 22 December 2026 new set-ups write `VITE_ENABLE_GOOGLE_STUN=false`; before,
+the scripts wrote `true`. A value already in `frontend/.env` is not changed, and
+both scripts say so when it is `true`.
+
+The server's log says once at each start when it hands out no relay passwords.
 
 ## Where the relay may send traffic
 
