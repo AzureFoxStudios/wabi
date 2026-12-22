@@ -1691,6 +1691,529 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                                       if path.endswith("RemoveParticipant")], [self.B])
                     self.assertEqual(len([line for line in lines if "watch could not list a room" in line]), 1)
 
+    DEVICE = "user:42:device:a"
+    # Identities of accounts whose number only looks like 42.
+    OTHERS = ("user:4:device:x", "user:420:device:y", "user:42x:device:z", "recorder:user:42:")
+
+    @contextmanager
+    def clock(self, at):
+        """The node's clock, moved by hand through .at (unix seconds)."""
+        now = SimpleNamespace(at=at)
+        with mock.patch.object(media_node.time, "time", lambda: now.at):
+            yield now
+
+    def joined(self, *identities, at):
+        return [{"identity": identity, "joinedAt": int(at)} for identity in identities]
+
+    def token(self, identity, admitted_at_ms=None):
+        """A join-token job as a Wabi server sends it; today's sends no admittedAtMs."""
+        payload = {"operation": "mint_token", "assignedNodeId": "node-a",
+                   "tenantNamespace": "tenant-a", "roomId": "room-1",
+                   "externalRoomName": self.A, "identity": identity, "grants": ALL_GRANTS}
+        if admitted_at_ms is not None:
+            payload["admittedAtMs"] = admitted_at_ms
+        return payload
+
+    def test_a_device_that_was_away_is_removed_when_it_comes_back_without_wabi(self):
+        """L1: a device that comes back on its own, with a token it still holds,
+        is removed again. It was in no list, so only the account can say so."""
+        for mode in ("kick", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff = 1_000_600
+                result = session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                self.assertEqual((result["removed"], result["roomsChecked"]), (0, 1))
+                people[self.A] = self.joined(self.DEVICE, "user:42", *self.OTHERS, at=cutoff + 10)
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [self.DEVICE, "user:42"])
+
+    def test_a_named_device_is_removed_when_it_joins_after_the_job(self):
+        """The job names a token that was not used yet. The session has only just
+        started, so nothing but the name can be used."""
+        for mode in ("kick", "ban"):
+            for name, rooms in (("live", [self.A]), ("not listed", [])):
+                people = {self.A: []}
+                with self.subTest(job=mode, room=name), self.clock(1_000_000) as now, \
+                        permission_server(rooms=rooms, participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    session.remove_room_participants(self.job(
+                        mode=mode, cutoffAtMs=now.at * 1000, identities=[self.DEVICE]))
+                    rooms[:] = [self.A]
+                    people[self.A] = self.joined(self.DEVICE, "user:42:device:b", *self.OTHERS,
+                                                 at=now.at + 10)
+                    now.at += 31
+                    session.watch_pass()
+                    self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_wabi_letting_a_device_in_during_a_kick_is_respected(self):
+        """The token is signed on the main loop while the removal is under way."""
+        cutoff = 1_000_600
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        held = {}
+
+        def admit(_body):
+            held["session"].mint_token(self.token(self.DEVICE, cutoff * 1000 + 2_000))
+
+        with self.clock(1_000_000) as now, permission_server(
+                rooms=[self.A], participants=people,
+                answers={"RemoveParticipant": admit}) as (endpoint, attempts):
+            session = held["session"] = self.session(endpoint)
+            now.at = cutoff + 1
+            session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000))
+            people[self.A] = self.joined(self.DEVICE, at=cutoff + 3)
+            now.at = cutoff + 31
+            session.watch_pass()
+        self.assertEqual(len(self.removed(attempts)), 1, "the re-admitted device was removed again")
+
+    def test_only_a_newer_admission_ends_a_kick_for_that_device(self):
+        """A returning device is removed for an hour unless Wabi let it in after
+        the kick. Another device of the account is still removed."""
+        cutoff = 1_000_600
+        other = "user:42:device:b"
+        cases = {"none": (None, True), "newer": (cutoff * 1000 + 1_000, False),
+                 "older": (cutoff * 1000 - 1, True), "the same": (cutoff * 1000, True)}
+        for name, (admitted, removed_again) in cases.items():
+            people = {self.A: self.joined(self.DEVICE, other, at=cutoff - 100)}
+            with self.subTest(admission=name), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000))
+                self.assertEqual(self.removed(attempts), [self.DEVICE, other])
+                if admitted is not None:
+                    session.mint_token(self.token(self.DEVICE, admitted))
+                for later in (31, 1800, 3500):
+                    del attempts[:]
+                    people[self.A] = self.joined(self.DEVICE, other, *self.OTHERS, at=cutoff + later - 9)
+                    now.at = cutoff + later
+                    session.watch_pass()
+                    self.assertEqual(self.removed(attempts),
+                                     [self.DEVICE, other] if removed_again else [other])
+                now.at = cutoff + 3602
+                del attempts[:]
+                session.watch_pass()
+                self.assertEqual(attempts, [], "a kick lasts at most one hour")
+
+    def test_a_watch_ends_on_time_also_when_livekit_answers_late(self):
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, permission_server(
+                    rooms=[self.A], participants=people, answers={
+                        "ListParticipants": lambda _body: setattr(now, "at", now.at + 5)}
+                    ) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = started = cutoff + 1
+                session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                people[self.A] = self.joined(self.DEVICE, at=cutoff + 3000)
+                now.at = started + 3598
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [])
+                now.at = started + 3590
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_an_admission_ends_the_kick_for_good_also_when_it_is_forgotten(self):
+        """The node keeps 1024 admissions a room. A device whose own is forgotten
+        must not be removed again by its name, whichever came first."""
+        cutoff = 1_000_600
+        for first in ("the kick", "the admission"):
+            people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+            with self.subTest(first=first), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 5
+                kick = self.job(cutoffAtMs=cutoff * 1000, identities=[self.DEVICE])
+                admission = self.token(self.DEVICE, cutoff * 1000 + 4_000)
+                if first == "the kick":
+                    session.remove_room_participants(kick)
+                    session.mint_token(admission)
+                else:
+                    session.mint_token(admission)
+                    session.remove_room_participants(kick)
+                for number in range(media_node.WATCH_MAX_PER_ROOM):
+                    session.note_admitted(self.token(f"user:7:device:{number}", cutoff * 1000 + 5_000))
+                people[self.A] = self.joined(self.DEVICE, at=cutoff + 6)
+                del attempts[:]
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [])
+
+    def test_what_wabi_says_between_the_decision_and_the_removal_is_not_undone(self):
+        """The main loop runs beside the worker: a token or a release that comes
+        right after the decision still ends the watch for that name."""
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, _attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                decide = session._verdict
+
+                def decide_then_hear_from_wabi(*arguments):
+                    verdict = decide(*arguments)
+                    if mode == "kick":
+                        session.mint_token(self.token(self.DEVICE, cutoff * 1000 + 500))
+                    else:
+                        session.remove_room_participants(
+                            self.job(mode="release", cutoffAtMs=cutoff * 1000 + 500))
+                    return verdict
+
+                session._verdict = decide_then_hear_from_wabi
+                session.remove_room_participants(self.job(
+                    mode=mode, cutoffAtMs=cutoff * 1000, identities=[self.DEVICE]))
+                watch = session._kick_watch if mode == "kick" else session._ban_watch
+                with session._room_lock:
+                    self.assertNotIn(self.DEVICE, watch.get(self.A, {}))
+
+    def test_a_device_that_was_due_once_is_known_by_its_name(self):
+        """After the first removal the account rule may need a join time again,
+        because the node missed something. The device is still kept out by its
+        name, also when LiveKit failed to remove it the first time."""
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            for name, fails in (("removed", False), ("LiveKit failed", True)):
+                people = {self.A: self.joined(self.DEVICE, at=cutoff + 5)}
+                answers = {"RemoveParticipant": lambda _body: (500, b"{}") if fails else None}
+                with self.subTest(job=mode, first=name), self.clock(1_000_000) as now, permission_server(
+                        rooms=[self.A], participants=people, answers=answers) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = cutoff + 6
+                    with suppress(media_node.ControllerError):
+                        session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                    session._missed_something(mode)
+                    fails = False
+                    del attempts[:]
+                    now.at = cutoff + 31
+                    session.watch_pass()
+                    self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_a_very_late_kick_still_spares_a_device_wabi_let_back_in(self):
+        """Also with a node clock that is behind: what is remembered about an
+        admission must outlast every kick that it can protect the device from."""
+        cutoff = 1_010_000
+        for behind in (0, 250):
+            for late in (3600, 7000, 7200):
+                people = {self.A: self.joined(self.DEVICE, at=cutoff + 12)}
+                with self.subTest(behind=behind, late=late), self.clock(1_000_000) as now, \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = cutoff + 10 - behind
+                    session.mint_token(self.token(self.DEVICE, (cutoff + 10) * 1000))
+                    now.at = cutoff + late - behind
+                    session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000))
+                    for later in range(30, 3600, 90):
+                        now.at = cutoff + late - behind + later
+                        # Other tokens are signed meanwhile, which sweeps old notes.
+                        session.mint_token(self.token("user:7:device:q", int(now.at + behind) * 1000))
+                        session.watch_pass()
+                    self.assertEqual(self.removed(attempts), [])
+
+    def test_a_server_that_sends_no_admission_time_gets_the_join_time_rule(self):
+        """Today's server sends no admittedAtMs, so the node cannot tell whether
+        Wabi let the device back in; LiveKit's join time decides instead."""
+        cutoff = 1_000_600
+        for name, admitted in (("missing", None), ("a word", "now"), ("a fraction", cutoff * 1000 + 0.5),
+                               ("true", True), ("in seconds", cutoff + 20),
+                               ("an hour ahead", (cutoff + 3600) * 1000)):
+            people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+            with self.subTest(admittedAtMs=name), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 20
+                session.mint_token(self.token("user:42:device:b", admitted))
+                session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000))
+                people[self.A] = self.joined("user:42:device:b", at=cutoff + 25)
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_an_older_kick_that_arrives_late_does_not_weaken_a_newer_one(self):
+        """Wabi let the device in between the two kicks, so only the newer one is
+        about it. The older job runs last."""
+        older, admitted, newer = 1_000_600, 1_000_610, 1_000_620
+        people = {self.A: []}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = admitted
+            session.mint_token(self.token(self.DEVICE, admitted * 1000))
+            now.at = newer + 1
+            for cutoff in (newer, older):
+                session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000))
+            people[self.A] = self.joined(self.DEVICE, at=newer + 10)
+            now.at = newer + 31
+            session.watch_pass()
+        self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_an_older_release_does_not_end_a_newer_ban(self):
+        cutoff = 1_000_600
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            session.remove_room_participants(self.job(mode="ban", cutoffAtMs=cutoff * 1000))
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 - 1))
+            people[self.A] = self.joined(self.DEVICE, at=cutoff + 10)
+            now.at = cutoff + 31
+            session.watch_pass()
+            self.assertEqual(self.removed(attempts), [self.DEVICE] * 2)
+
+            # A release that arrives again must not move a newer one back.
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 + 9_000))
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 - 1))
+            result = session.remove_room_participants(self.job(mode="ban", cutoffAtMs=cutoff * 1000 + 8_000))
+            self.assertEqual((result["removed"], result["skippedReleased"]), (0, 1))
+
+    def test_a_release_also_covers_the_bare_account_identity(self):
+        """'user:42' without a device is the form an older server signed."""
+        cutoff = 1_000_600
+        people = {self.A: self.joined("user:42", self.DEVICE, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            session.remove_room_participants(self.job(mode="ban", cutoffAtMs=cutoff * 1000))
+            self.assertEqual(self.removed(attempts), ["user:42", self.DEVICE])
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 + 5_000))
+            people[self.A] = self.joined("user:42", self.DEVICE, at=cutoff + 10)
+            now.at = cutoff + 31
+            del attempts[:]
+            session.watch_pass()
+            self.assertEqual(self.removed(attempts), [])
+            self.assertEqual(attempts, [], "a released room is still being watched")
+
+    def test_a_release_leaves_the_kick_watch_and_other_accounts_alone(self):
+        cutoff = 1_000_600
+        other = "user:7:device:q"
+        people = {self.A: self.joined(self.DEVICE, other, at=cutoff - 100)}
+        with self.clock(1_000_000) as now, \
+                permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            session = self.session(endpoint)
+            now.at = cutoff + 1
+            for change in ({"mode": "kick"}, {"mode": "ban"}, {"mode": "ban", "accountPrefix": "user:7:"}):
+                session.remove_room_participants(self.job(cutoffAtMs=cutoff * 1000, **change))
+            now.at = cutoff + 6
+            session.remove_room_participants(self.job(mode="release", cutoffAtMs=cutoff * 1000 + 5_000))
+            people[self.A] = self.joined(self.DEVICE, other, at=cutoff + 10)
+            now.at = cutoff + 31
+            del attempts[:]
+            session.watch_pass()
+        self.assertEqual(self.removed(attempts), [self.DEVICE, other])
+
+    def test_a_freshly_started_node_uses_the_join_time(self):
+        """The process before this one may have let the device back in, or lifted
+        the ban. Only a cut-off well after the start makes it certain."""
+        start = 1_000_600
+        cases = {"5 seconds after the start": (start + 5, 0),
+                 "40 seconds before the start, node clock 200 behind": (start - 40, -200)}
+        for mode in ("kick", "ban"):
+            for name, (cutoff, skew) in cases.items():
+                people = {self.A: self.joined("user:42:device:before", at=cutoff - 100)
+                          + self.joined(self.DEVICE, at=cutoff + 10)}
+                with self.subTest(job=mode, cutoff=name), self.clock(start + skew) as now, \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    now.at = start + 30 + skew
+                    session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                    self.assertEqual(self.removed(attempts), ["user:42:device:before"])
+                    now.at += 31
+                    del attempts[:]
+                    session.watch_pass()
+                    self.assertEqual(self.removed(attempts), ["user:42:device:before"])
+
+    def reports_of(self, session):
+        """Collect the session's job reports: {job id: (success, result, error)}."""
+        reports = {}
+
+        def report(job_id, success, result_payload=None, error_message=None):
+            reports[job_id] = (success, result_payload, error_message)
+
+        session.report_job = report
+        session._watch_forever = lambda: None
+        self.addCleanup(session.stop.set)
+        return reports
+
+    def wait_for(self, ready):
+        deadline = time.monotonic() + 5
+        while not ready() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ready(), "gave up waiting")
+
+    def claimed(self, job_id, **overrides):
+        return {"jobId": job_id, "kind": "media_relay", "payload": self.job(**overrides)}
+
+    def test_a_release_acts_before_a_ban_that_is_still_waiting(self):
+        """The ban was lifted while it waited behind a slow removal, and Wabi has
+        let the device back in. The ban must then remove nobody."""
+        cutoff = int(time.time())
+        people = {self.A: self.joined(self.DEVICE, at=cutoff - 100)}
+        busy, go_on = threading.Event(), threading.Event()
+
+        def slow(_body):
+            if not busy.is_set():
+                busy.set()
+                go_on.wait(5)
+
+        with permission_server(rooms=[self.A], participants=people,
+                               answers={"ListParticipants": slow}) as (endpoint, attempts):
+            session = self.session(endpoint)
+            reports = self.reports_of(session)
+            session.dispatch_job(self.claimed("job-slow", accountPrefix="user:7:"))
+            self.assertTrue(busy.wait(5))
+            session.dispatch_job(self.claimed("job-ban", mode="ban", cutoffAtMs=cutoff * 1000))
+            session.dispatch_job(self.claimed("job-release", mode="release", cutoffAtMs=cutoff * 1000 + 500))
+            released_at_once = "job-release" in reports
+            session.mint_token(self.token(self.DEVICE, cutoff * 1000 + 700))
+            people[self.A] = self.joined(self.DEVICE, at=cutoff + 1)
+            go_on.set()
+            self.wait_for(lambda: len(reports) == 3)
+            self.assertTrue(released_at_once, "the release waited in the removal queue")
+            self.assertEqual(len(self.removed(attempts)), 0)
+            self.assertEqual([reports[job][0] for job in sorted(reports)], [True] * 3)
+            self.assertEqual(reports["job-ban"][1]["skippedReleased"], 1)
+
+    def test_a_release_during_a_ban_job_is_not_undone(self):
+        """The release runs beside the worker, while the ban waits for LiveKit."""
+        cutoff = 1_000_600
+        first, second = self.DEVICE, "user:42:device:b"
+        people = {self.A: self.joined(first, second, at=cutoff - 100)}
+        # Lifted during a list: nobody goes. During the first removal: only that one.
+        for method, gone in (("ListRooms", []), ("ListParticipants", []), ("RemoveParticipant", [first])):
+            held = {}
+
+            def release(_body):
+                held["session"].remove_room_participants(
+                    self.job(mode="release", cutoffAtMs=cutoff * 1000 + 500))
+
+            with self.subTest(during=method), self.clock(1_000_000) as now, permission_server(
+                    rooms=[self.A], participants=people, answers={method: release}) as (endpoint, attempts):
+                session = held["session"] = self.session(endpoint)
+                now.at = cutoff + 1
+                session.remove_room_participants(self.job(
+                    mode="ban", cutoffAtMs=cutoff * 1000, identities=[first, second]))
+                self.assertEqual(self.removed(attempts), gone)
+                self.assertFalse(session._ban_watch.get(self.A), "the ban put its watch back")
+
+    def test_a_refused_release_report_does_not_stop_the_session(self):
+        """The Wabi server refuses the result of a job it has handed out again.
+        On the main loop that answer would read as a revoked pairing."""
+        with permission_server(rooms=[self.A]) as (endpoint, _attempts):
+            session = self.session(endpoint)
+            session.report_job = mock.Mock(side_effect=media_node.HttpStatusError(403, "request rejected"))
+            session.dispatch_job(self.claimed("job-release", mode="release"))
+            session.dispatch_job(self.claimed("job-odd", mode="release", rooms=[]))
+        self.assertEqual([call.args[:2] for call in session.report_job.call_args_list],
+                         [("job-release", True), ("job-odd", False)])
+
+    def test_a_kick_is_not_logged_as_a_permission_update(self):
+        lines = self.log_lines()
+        with permission_server(rooms=[self.A], participants={}) as (endpoint, _attempts):
+            session = self.session(endpoint)
+            self.reports_of(session)
+            session.handle_job(self.claimed("job-kick"))
+        self.assertEqual(len([line for line in lines if "removal pass checked 1 rooms" in line]), 1)
+        self.assertFalse([line for line in lines if "permissions" in line])
+
+    def test_a_job_that_fails_still_leaves_every_room_watched(self):
+        """The job stops at the first room that fails; the watch reaches the others."""
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            people = {self.A: [], self.B: self.joined(self.DEVICE, at=cutoff - 100)}
+            broken = {self.A: (500, b"{}")}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, permission_server(
+                    rooms=[self.A, self.B], participants=people,
+                    answers={"ListParticipants": lambda body: broken.get(body["room"])}) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                with self.assertRaises(media_node.ControllerError):
+                    session.remove_room_participants(self.job(
+                        mode=mode, cutoffAtMs=cutoff * 1000, rooms=[self.room(self.A), self.room(self.B)]))
+                self.assertEqual(self.removed(attempts), [])
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_a_failed_removal_does_not_hide_the_next_person_from_the_watch(self):
+        cutoff = 1_000_600
+        first, second = "user:42:device:a", "user:42:device:b"
+        for mode in ("kick", "ban"):
+            people = {self.A: self.joined(first, second, at=cutoff - 100)}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, permission_server(
+                    rooms=[self.A], participants=people, answers={"RemoveParticipant": lambda body: (
+                        (500, b"{}") if body["identity"] == first and now.at > cutoff + 10 else None)}
+                    ) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                del attempts[:]
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [first, second])
+
+    def test_a_name_reaches_that_one_identity_only(self):
+        """'user:42:' in identities is a name, not the whole account."""
+        for mode in ("kick", "ban"):
+            people = {self.A: self.joined("user:42:", self.DEVICE, *self.OTHERS, at=1_000_010)}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                session.remove_room_participants(self.job(
+                    mode=mode, cutoffAtMs=now.at * 1000, identities=["user:42:"]))
+                now.at += 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), ["user:42:"] * 2)
+
+    def test_many_names_never_push_the_account_out_of_the_watch(self):
+        """A room holds 1024 watched entries, and the account covers every device."""
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            people = {self.A: []}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 1
+                session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                # Later jobs of another account: their names all end later.
+                for number in range(5):
+                    now.at = cutoff + 2 + number
+                    session.remove_room_participants(self.job(
+                        mode=mode, cutoffAtMs=cutoff * 1000, accountPrefix="user:7:",
+                        identities=[f"user:7:device:{number}-{one}" for one in range(256)]))
+                watch = session._kick_watch if mode == "kick" else session._ban_watch
+                self.assertEqual(len(watch[self.A]), media_node.WATCH_MAX_PER_ROOM)
+                people[self.A] = self.joined(self.DEVICE, at=cutoff + 10)
+                now.at = cutoff + 31
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [self.DEVICE])
+
+    def test_admissions_and_releases_are_remembered_for_1024_devices_or_accounts_a_room(self):
+        """The oldest is forgotten, and from then on the join time decides again."""
+        cutoff = 1_000_600
+        for mode in ("kick", "ban"):
+            people = {self.A: self.joined("user:42:device:before", at=cutoff - 100)
+                      + self.joined(self.DEVICE, at=cutoff + 10)}
+            with self.subTest(job=mode), self.clock(1_000_000) as now, \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                now.at = cutoff + 5
+                for number in [42, *range(100, 100 + media_node.WATCH_MAX_PER_ROOM)]:
+                    if mode == "kick":
+                        session.note_admitted(self.token(
+                            f"user:{number}:device:a", cutoff * 1000 + 1_000))
+                    else:
+                        session.remove_room_participants(self.job(
+                            mode="release", accountPrefix=f"user:{number}:", cutoffAtMs=cutoff * 1000 + 1_000))
+                marks = session._mint_marks if mode == "kick" else session._release_marks
+                self.assertEqual(len(marks[self.A]), media_node.WATCH_MAX_PER_ROOM)
+                session.remove_room_participants(self.job(mode=mode, cutoffAtMs=cutoff * 1000))
+                self.assertEqual(self.removed(attempts), ["user:42:device:before"])
+
     def test_a_kick_takes_the_whole_accounts_devices_out_of_its_rooms_only(self):
         """(a) rule (ii): joined at or before the cut-off, and nothing in room B."""
         with permission_server(rooms=[self.A, self.B], participants=self.PEOPLE) as (endpoint, attempts):

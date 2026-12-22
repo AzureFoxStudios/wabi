@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
 import hashlib
 import hmac
 from http.client import HTTPException
@@ -27,7 +28,7 @@ import secrets
 import signal
 import threading
 import time
-from typing import Any
+from typing import Any, NamedTuple, Union
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -51,6 +52,12 @@ CLOCK_DIFFERENCE_SECONDS = 300
 WATCH_SECONDS = 3600
 WATCH_PERIOD_SECONDS = 30
 WATCH_MAX_PER_ROOM = 1024
+# How old a kick or a ban may be for the node to rely on what it saw itself, and
+# how long it remembers an admission or a release. The second is longer by the
+# clock difference: a cut-off is in the Wabi server's time, a mark is dropped by
+# this machine's, and a mark must outlast every cut-off it speaks about.
+VOUCH_SECONDS = 2 * WATCH_SECONDS
+MARK_SECONDS = VOUCH_SECONDS + CLOCK_DIFFERENCE_SECONDS
 REMOVAL_OPERATIONS = frozenset({"remove_participants", "remove_room_participants"})
 
 
@@ -613,6 +620,33 @@ def _sign_in_tag(identity: str) -> str:
     return tag.lower()
 
 
+class Target(NamedTuple):
+    """One kick or ban that still holds in one room."""
+    cutoff_ms: int  # when the Wabi server published it, unix milliseconds
+    until: int  # when the node stops watching, unix seconds
+    account: str  # the account it is about, 'user:42:'
+
+
+# A watch holds two kinds of key and they never share one text form: an exact
+# identity is a string, a whole account is ('account', 'user:42:'). A job may name
+# the identity 'user:42:', and as plain text that name would mean the account.
+WatchKey = Union[str, tuple[str, str]]
+
+
+def _target_keys(identity: str) -> list[WatchKey]:
+    """The only keys that can reach one identity: itself, and its own account.
+
+    Looked up, never scanned by prefix, so user:4 can never reach user:42. The
+    bare 'user:42' an older server signed belongs to the account too.
+    """
+    keys: list[WatchKey] = [identity]
+    kind, _colon, rest = identity.partition(":")
+    number = rest.partition(":")[0]
+    if kind == "user" and number.isascii() and number.isdigit():
+        keys.append(("account", f"user:{number}:"))
+    return keys
+
+
 def _joined_at_ms(person: dict[str, Any]) -> int | None:
     """When a participant joined, in unix milliseconds, or None when unknown.
 
@@ -824,17 +858,29 @@ class AuthoritySession:
         self._removal_jobs: "queue.Queue[tuple[str, dict[str, Any]]]" = queue.Queue(32)
         self._watch: dict[str, dict[str, float]] = {}
         self._watch_lock = threading.Lock()
-        # l1-node-removes-from-one-room. A kick and a channel ban each remember
-        # what they removed, a release lifts one account's bans until Wabi lets
-        # it back in, and a join token Wabi admitted after a cut-off is what
-        # stops a late kick. One lock: the main loop and the worker both use it.
-        self._kick_watch: dict[str, dict[str, tuple[int, float]]] = {}
-        self._ban_watch: dict[str, dict[str, tuple[str, float]]] = {}
-        # Each mark keeps the cut-off it carries and when this node recorded it:
-        # a mark expires an hour after it was recorded, never an hour after a
-        # timestamp the job chose, or a stale cut-off would erase a release.
-        self._release_marks: dict[tuple[str, str], tuple[int, int]] = {}
-        self._mint_marks: dict[tuple[str, str], tuple[int, int]] = {}
+        # l1-node-removes-from-one-room. What a kick or a channel ban still holds
+        # in each room, as {room: {key: Target}}. The account is a key, because
+        # LiveKit hands every connected device a join token of its own, which no
+        # job can list: a device that is away when the job runs comes back with
+        # it, and only its account tells that it is meant. One lock: the main loop,
+        # the worker and the watch thread all use these maps. It is never held
+        # during a call to LiveKit or the Wabi server.
+        self._kick_watch: dict[str, dict[WatchKey, Target]] = {}
+        self._ban_watch: dict[str, dict[WatchKey, Target]] = {}
+        # What Wabi said since: {room: {account: mark}} for a lifted ban, {room:
+        # {identity: mark}} for a device it let in. A mark is the time Wabi gave,
+        # in unix milliseconds, and when this node recorded it: a mark expires by
+        # the second, never by a time the job chose, or a stale cut-off would
+        # erase a release.
+        self._release_marks: dict[str, dict[str, tuple[int, int]]] = {}
+        self._mint_marks: dict[str, dict[str, tuple[int, int]]] = {}
+        self._marks_swept_at = 0
+        # From which cut-off on this process has seen every admission (kick) or
+        # every release (ban). A process that ran before this one may have seen
+        # others, and the two clocks may differ. This assumes one node process per
+        # pairing: two of them would each see only some of the join tokens.
+        started_ms = (int(time.time()) + CLOCK_DIFFERENCE_SECONDS) * 1000
+        self._known_since_ms = {"kick": started_ms, "ban": started_ms}
         self._room_lock = threading.Lock()
         self.url = normalize_base_url(str(pairing["authorityUrl"]))
         self.node_id = str(pairing["nodeId"])
@@ -1005,64 +1051,129 @@ class AuthoritySession:
         return self.profile.update_livekit_permissions(payload)
 
     def remove_room_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """A kick or a channel ban takes one account out of the named rooms
-        only, or a release lifts that account's bans without asking LiveKit.
+        """A kick or a channel ban takes one account out of the named rooms and
+        keeps its devices out for an hour, or a release lifts that account's bans.
 
-        Runs on the same worker and queue as the s1 removal, so a slow LiveKit
-        call never holds up a join token. Counts only are returned and logged.
+        A kick and a ban run on the same worker and queue as the s1 removal, so a
+        slow LiveKit call never holds up a join token. A release asks LiveKit
+        nothing and is carried out when it is claimed (dispatch_job), beside the
+        worker. Counts only are returned and logged.
         """
         self._validate_target(payload)
         job = validate_room_removal_payload(payload)
         for room in job["rooms"]:
             self._require_own_room(room, room.get("externalRoomName"))
         names = [room["externalRoomName"] for room in job["rooms"]]
-        mode, cutoff, prefix = job["mode"], job["cutoffAtMs"], job["accountPrefix"]
+        mode, cutoff, account = job["mode"], job["cutoffAtMs"], job["accountPrefix"]
 
+        counts: Counter[str] = Counter()
         if mode == "release":
             # Make no LiveKit request: a release only forgets, it never removes.
-            released = self._release_rooms(names, prefix, cutoff)
-            log(f"{self.label}: released the ban watch for one account in {released} rooms")
-            return {"removed": 0, "notPresent": 0, "roomsChecked": 0,
-                    "skippedReleased": 0, "skippedAdmitted": 0}
+            self._release_rooms(names, account, cutoff)
+            log(f"{self.label}: released the ban watch for one account in {len(names)} rooms")
+        else:
+            rooms = [name for name in names
+                     if mode == "kick" or not self._released(name, account, cutoff)]
+            counts["skippedReleased"] = len(names) - len(rooms)
+            target = Target(cutoff, int(time.time()) + WATCH_SECONDS, account)
+            targets = dict.fromkeys([("account", account), *job["identities"]], target)
+            # Every room, live or not, and before LiveKit is asked anything: the
+            # job stops at the first room that fails, and the watch pass then
+            # still reaches the others. A device can also join in between.
+            self._watch_targets(mode, rooms, targets)
+            live = self._live_rooms()
+            for name in rooms:
+                if live is None or name in live:
+                    counts["roomsChecked"] += 1
+                    for person in self._participants(name):
+                        self._remove_if_due(name, person, counts, (mode, targets))
+            self._log_skipped(counts["skippedNoJoinTime"])
+        return {key: counts[key] for key in (
+            "removed", "notPresent", "roomsChecked", "skippedReleased", "skippedAdmitted")}
 
-        live = self._live_rooms()
-        wanted = [name for name in names if live is None or name in live]
-        now = int(time.time())
-        removed = not_present = checked = skipped_released = skipped_admitted = 0
-        skipped_without_join_time = 0
-        for name in wanted:
-            if mode == "ban" and self._released(name, prefix, cutoff):
-                skipped_released += 1
-                continue
-            checked += 1
-            for person in self._participants(name):
-                identity = person.get("identity") if isinstance(person, dict) else None
-                if not isinstance(identity, str) or not identity:
-                    continue
-                explicit = identity in job["identities"]
-                if not explicit:
-                    if not (identity == prefix[:-1] or identity.startswith(prefix)):
+    def _remove_if_due(self, room: str, person: Any, counts: Counter[str],
+                       job: tuple[str, dict[WatchKey, Target]] | None = None) -> None:
+        """Remove one listed participant if this job, or else a watch, says so."""
+        identity = person.get("identity") if isinstance(person, dict) else None
+        if not isinstance(identity, str) or not identity:
+            return
+        kind, target, skipped = self._verdict(room, identity, _joined_at_ms(person), job)
+        if target is None:
+            if skipped:
+                counts[skipped] += 1
+            return
+        # Watched by its name from here on, because the account rule may later
+        # need a join time it does not need now. Before the call, so that this
+        # also holds when the call fails.
+        self._watch_targets(kind, [room], {identity: target})
+        counts["notPresent" if self._remove_one(room, identity) is None else "removed"] += 1
+
+    def _verdict(self, room: str, identity: str, joined_ms: int | None,
+                 job: tuple[str, dict[WatchKey, Target]] | None,
+                 ) -> tuple[str, Target | None, str]:
+        """Whether to remove somebody: (kind, target, "") or ("", None, why not).
+
+        Asked immediately before each removal, by a job for its own targets and by
+        the watch pass (job is None) for what the two watches hold at that moment.
+
+        A ban that was lifted since, and a kick after which Wabi let this device
+        back in, never remove. Otherwise a name in the job is enough. The account
+        rule must also know that the person did not come back through Wabi. Either
+        this process has seen everything since the cut-off, so a device with no
+        newer admission came back on its own, or LiveKit's join time says that it
+        has been there since before. Without either the person stays.
+        """
+        skipped = ""
+        with self._room_lock:
+            now = int(time.time())
+            admitted = self._mark_of(self._mint_marks, room, identity)
+            watches = [job] if job is not None else [
+                ("kick", self._kick_watch.get(room, {})), ("ban", self._ban_watch.get(room, {}))]
+            for kind, targets in watches:
+                vouched_from = max(self._known_since_ms[kind], (now - VOUCH_SECONDS) * 1000)
+                for key in _target_keys(identity):
+                    target = targets.get(key)
+                    if target is None or target.until <= now:
                         continue
-                    joined = _joined_at_ms(person)
-                    if joined is None:
-                        skipped_without_join_time += 1
+                    if kind == "ban":
+                        # A ban outlasts a join token; only a release lifts it.
+                        if self._mark_of(self._release_marks, room, target.account) > target.cutoff_ms:
+                            continue
+                    elif admitted > target.cutoff_ms:
+                        skipped = "skippedAdmitted"
                         continue
-                    if joined > cutoff:
+                    if isinstance(key, tuple) and target.cutoff_ms < vouched_from:
+                        if joined_ms is None:
+                            skipped = "skippedNoJoinTime"
+                            continue
+                        if joined_ms > target.cutoff_ms:
+                            continue
+                    return kind, target, ""
+        return "", None, skipped
+
+    def _watch_targets(self, kind: str, rooms: list[str], targets: dict[WatchKey, Target]) -> None:
+        """Watch these keys in these rooms, unless Wabi has said otherwise since.
+
+        A key that is already watched keeps the later cut-off and the later end.
+        Over the limit exact names go first, the one that ends first before the
+        others: one account key covers every device of that account.
+        """
+        watch = self._kick_watch if kind == "kick" else self._ban_watch
+        with self._room_lock:
+            for room in rooms:
+                watched = watch.get(room, {})
+                for key, target in targets.items():
+                    since = (self._mark_of(self._release_marks, room, target.account) if kind == "ban"
+                             else self._mark_of(self._mint_marks, room, key))
+                    if since > target.cutoff_ms:
                         continue
-                # Wabi handed this device a token after the cut-off, so a kick
-                # for that moment is late and they are meant to be here. A ban
-                # ignores this: a ban outlasts a token.
-                if mode == "kick" and self._admitted_after(name, identity, cutoff):
-                    skipped_admitted += 1
-                    continue
-                if self._remove_one(name, identity) is None:
-                    not_present += 1
-                else:
-                    removed += 1
-                self._remember_room_removal(mode, name, identity, prefix, cutoff, now)
-        self._log_skipped(skipped_without_join_time)
-        return {"removed": removed, "notPresent": not_present, "roomsChecked": checked,
-                "skippedReleased": skipped_released, "skippedAdmitted": skipped_admitted}
+                    old = watched.get(key, target)
+                    watched[key] = Target(max(old.cutoff_ms, target.cutoff_ms),
+                                          max(old.until, target.until), target.account)
+                while len(watched) > WATCH_MAX_PER_ROOM:
+                    del watched[min(watched, key=lambda key: (isinstance(key, tuple), watched[key].until))]
+                if watched:
+                    watch[room] = watched
 
     def _log_skipped(self, count: int) -> None:
         """Say how many people a pass could not place at the cut-off; never who."""
@@ -1070,53 +1181,59 @@ class AuthoritySession:
             log(f"{self.label}: removal pass skipped {count} participants "
                 "with no readable join time")
 
-    def _released(self, room: str, prefix: str, cutoff: int) -> bool:
-        """Whether a release at or after this cut-off lifted the account's bans."""
-        with self._room_lock:
-            mark = self._release_marks.get((room, prefix))
-        return mark is not None and mark[0] > cutoff
+    @staticmethod
+    def _mark_of(marks: dict[str, dict[str, tuple[int, int]]], room: str, key: WatchKey) -> int:
+        """The time a mark carries, or 0. The caller holds _room_lock."""
+        return marks.get(room, {}).get(key, (0, 0))[0]
 
-    def _admitted_after(self, room: str, identity: str, cutoff: int) -> bool:
-        """Whether Wabi handed this exact device a token after the cut-off."""
-        with self._room_lock:
-            admitted = self._mint_marks.get((room, identity))
-        return admitted is not None and admitted[0] > cutoff
+    def _mark(self, marks: dict[str, dict[str, tuple[int, int]]], room: str, key: str,
+              value: int) -> bool:
+        """Keep the newest time for one key; False when a mark that still held had to go.
 
-    def _release_rooms(self, names: list[str], prefix: str, cutoff: int) -> int:
-        """Forget this account's bans in these rooms, and mark the release."""
+        The caller holds _room_lock. Expired marks are swept now and then and not
+        on every join token, which must not pay for a walk through all of them.
+        """
         now = int(time.time())
+        if not 0 <= now - self._marks_swept_at < WATCH_PERIOD_SECONDS:
+            self._marks_swept_at = now
+            for kept in (self._release_marks, self._mint_marks):
+                for name in list(kept):
+                    kept[name] = {one: mark for one, mark in kept[name].items()
+                                  if mark[1] + MARK_SECONDS > now}
+                    if not kept[name]:
+                        del kept[name]
+        held = marks.setdefault(room, {})
+        # Taken out first, so that the dict stays in the order of recording.
+        held[key] = (max(value, held.pop(key, (0, 0))[0]), now)
+        if len(held) <= WATCH_MAX_PER_ROOM:
+            return True
+        _value, recorded = held.pop(next(iter(held)))
+        return recorded + MARK_SECONDS <= now
+
+    def _missed_something(self, kind: str) -> None:
+        """This process can vouch again only for a cut-off well after this moment.
+
+        The caller holds _room_lock.
+        """
+        self._known_since_ms[kind] = (int(time.time()) + CLOCK_DIFFERENCE_SECONDS) * 1000
+
+    def _released(self, room: str, account: str, cutoff: int) -> bool:
+        """Whether a release after this cut-off lifted the account's bans."""
+        with self._room_lock:
+            return self._mark_of(self._release_marks, room, account) > cutoff
+
+    def _release_rooms(self, names: list[str], account: str, cutoff: int) -> None:
+        """Forget this account's earlier bans in these rooms, and mark the release."""
         with self._room_lock:
             for name in names:
-                ban = self._ban_watch.get(name)
-                if ban:
-                    for identity in [one for one in ban if one.startswith(prefix)]:
-                        del ban[identity]
-                    if not ban:
-                        self._ban_watch.pop(name, None)
-                self._release_marks[(name, prefix)] = (cutoff, now)
-            self._drop_expired_marks(now)
-        return len(names)
-
-    def _remember_room_removal(self, mode: str, room: str, identity: str, prefix: str,
-                               cutoff: int, now: int) -> None:
-        """Remember a kick or a ban for one hour, the longest token signed here."""
-        until = now + WATCH_SECONDS
-        with self._room_lock:
-            if mode == "kick":
-                watched = self._kick_watch.setdefault(room, {})
-                watched[identity] = (cutoff, until)
-            else:
-                watched = self._ban_watch.setdefault(room, {})
-                watched[identity] = (prefix, until)
-            while len(watched) > WATCH_MAX_PER_ROOM:
-                del watched[min(watched, key=lambda one: watched[one][1])]
-            self._drop_expired_marks(now)
-
-    def _drop_expired_marks(self, now: int) -> None:
-        for marks in (self._release_marks, self._mint_marks):
-            for key in [key for key, (_value, recorded) in marks.items()
-                        if recorded + WATCH_SECONDS <= now]:
-                del marks[key]
+                watched = self._ban_watch.get(name, {})
+                for key in [key for key, target in watched.items()
+                            if target.account == account and target.cutoff_ms < cutoff]:
+                    del watched[key]
+                if not watched:
+                    self._ban_watch.pop(name, None)
+                if not self._mark(self._release_marks, name, account, cutoff):
+                    self._missed_something("ban")
 
     def note_admitted(self, payload: dict[str, Any]) -> None:
         """Record that Wabi admitted one device, after a token was signed.
@@ -1124,23 +1241,27 @@ class AuthoritySession:
         This is what stops a late kick removing someone Wabi has since let back
         in; it clears a kick watch only when Wabi's admission is newer than the
         kick's cut-off. It never touches a ban watch: a ban outlasts a token.
+
+        Without a usable admittedAtMs, as today's server sends none, the node can
+        no longer tell who came back through Wabi. For kicks up to five minutes
+        from now it then uses LiveKit's join time.
         """
         room = payload.get("externalRoomName")
         identity = payload.get("identity")
         admitted = payload.get("admittedAtMs")
         if not isinstance(room, str) or not room or not isinstance(identity, str) or not identity:
             return
-        if not isinstance(admitted, int) or isinstance(admitted, bool):
-            return
-        now = int(time.time())
+        usable = isinstance(admitted, int) and not isinstance(admitted, bool)
         with self._room_lock:
-            self._mint_marks[(room, identity)] = (admitted, now)
-            watched = self._kick_watch.get(room)
-            if watched and identity in watched and admitted > watched[identity][0]:
+            certain = usable and self._mark(self._mint_marks, room, identity, admitted) \
+                and abs(admitted - int(time.time() * 1000)) <= CLOCK_DIFFERENCE_SECONDS * 1000
+            if not certain:
+                self._missed_something("kick")
+            watched = self._kick_watch.get(room, {})
+            if usable and identity in watched and admitted > watched[identity].cutoff_ms:
                 del watched[identity]
                 if not watched:
-                    self._kick_watch.pop(room, None)
-            self._drop_expired_marks(now)
+                    del self._kick_watch[room]
 
     def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
         """Hand a removal job to its own worker; a full queue fails the job.
@@ -1169,21 +1290,25 @@ class AuthoritySession:
                 job_id, payload = self._removal_jobs.get(timeout=1.0)
             except queue.Empty:
                 continue
-            try:
-                result = (self.remove_room_participants(payload)
-                          if payload.get("operation") == "remove_room_participants"
-                          else self.remove_livekit_participants(payload))
-            except Exception as exc:  # one bad job must not stop the worker
-                self._report_removal(job_id, False, error_message=str(exc)[:500])
-                if isinstance(exc, RoomOwnershipError):
-                    # Its text is this node's own and names no room.
-                    log(f"{self.label}: removal job refused: {exc}")
-                else:
-                    log(f"{self.label}: removal job failed: {type(exc).__name__}")
+            self._run_removal(job_id, payload)
+
+    def _run_removal(self, job_id: str, payload: dict[str, Any]) -> None:
+        """Carry out one removal job and report it; never raises."""
+        try:
+            result = (self.remove_room_participants(payload)
+                      if payload.get("operation") == "remove_room_participants"
+                      else self.remove_livekit_participants(payload))
+        except Exception as exc:  # one bad job must not stop the worker
+            self._report_removal(job_id, False, error_message=str(exc)[:500])
+            if isinstance(exc, RoomOwnershipError):
+                # Its text is this node's own and names no room.
+                log(f"{self.label}: removal job refused: {exc}")
             else:
-                self._report_removal(job_id, True, result)
-                log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
-                    f"removed {result['removed']}, {result['notPresent']} already gone")
+                log(f"{self.label}: removal job failed: {type(exc).__name__}")
+        else:
+            self._report_removal(job_id, True, result)
+            log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
+                f"removed {result['removed']}, {result['notPresent']} already gone")
 
     def _report_removal(self, job_id: str, success: bool,
                         result: dict[str, Any] | None = None, error_message: str | None = None) -> None:
@@ -1306,7 +1431,7 @@ class AuthoritySession:
                 del watched[min(watched, key=watched.__getitem__)]
 
     def watch_pass(self) -> None:
-        """Remove watched identities that are back, and drop expired watching.
+        """Remove watched people who are back, and drop expired watching.
 
         Runs at most every WATCH_PERIOD_SECONDS. Failures are logged and never
         stop the worker: a missed pass only means someone is removed later.
@@ -1319,50 +1444,29 @@ class AuthoritySession:
                         del watched[identity]
             self._watch = {room: watched for room, watched in self._watch.items() if watched}
             snapshot = {room: dict(watched) for room, watched in self._watch.items()}
-        # A kick and a ban watch the same way, in the same pass.
+        # A kick and a ban are watched in the same pass.
         with self._room_lock:
-            for watched in self._kick_watch.values():
-                for identity, (_cutoff, until) in list(watched.items()):
-                    if until <= now:
-                        del watched[identity]
-            self._kick_watch = {room: w for room, w in self._kick_watch.items() if w}
-            for watched in self._ban_watch.values():
-                for identity, (_prefix, until) in list(watched.items()):
-                    if until <= now:
-                        del watched[identity]
-            self._ban_watch = {room: w for room, w in self._ban_watch.items() if w}
-            for room, watched in self._kick_watch.items():
-                for identity in watched:
-                    snapshot.setdefault(room, {})[identity] = watched[identity][1]
-            for room, watched in self._ban_watch.items():
-                for identity in watched:
-                    snapshot.setdefault(room, {})[identity] = watched[identity][1]
-        for room, watched in snapshot.items():
+            for watch in (self._kick_watch, self._ban_watch):
+                for room in list(watch):
+                    watch[room] = {key: one for key, one in watch[room].items() if one.until > now}
+                    if not watch[room]:
+                        del watch[room]
+            rooms = list(dict.fromkeys([*snapshot, *self._kick_watch, *self._ban_watch]))
+        for room in rooms:
             try:
                 participants = self._participants(room)
             except ControllerError as exc:
                 log(f"{self.label}: watch could not list a room ({exc})")
                 continue
-            present = {person.get("identity") for person in participants if isinstance(person, dict)}
-            for identity in [one for one in watched if one in present]:
-                if self._still_watched(room, identity):
-                    try:
+            for person in participants:
+                identity = person.get("identity") if isinstance(person, dict) else None
+                try:
+                    if isinstance(identity, str) and identity in snapshot.get(room, {}):
                         self._remove_one(room, identity)
-                    except ControllerError:
-                        log(f"{self.label}: watch could not remove a participant; will retry")
-
-    def _still_watched(self, room: str, identity: str) -> bool:
-        """Whether any watch still holds this identity.
-
-        Wabi admitting the device clears the kick watch, so a pass that began
-        before the token was signed must not remove them afterwards.
-        """
-        with self._watch_lock:
-            if identity in self._watch.get(room, {}):
-                return True
-        with self._room_lock:
-            return identity in self._kick_watch.get(room, {}) or \
-                identity in self._ban_watch.get(room, {})
+                    else:
+                        self._remove_if_due(room, person, Counter())
+                except ControllerError:
+                    log(f"{self.label}: watch could not remove a participant; will retry")
 
     def _watch_forever(self) -> None:
         while not self.stop.wait(WATCH_PERIOD_SECONDS):
@@ -1405,7 +1509,10 @@ class AuthoritySession:
         """Send a removal job to its worker; run anything else on this thread.
 
         join tokens and grants stay on the main loop so they are never queued
-        behind a slow LiveKit call, and run() goes straight back to claiming.
+        behind a slow LiveKit call, and run() goes straight back to claiming. A
+        release asks LiveKit nothing and is carried out here at once: in the
+        queue it would wait behind a ban it has already lifted, and that ban
+        would remove somebody Wabi has let back in.
         """
         payload = job.get("payload")
         if isinstance(payload, dict) and payload.get("operation") in REMOVAL_OPERATIONS:
@@ -1414,6 +1521,9 @@ class AuthoritySession:
                 raise ControllerError("claimed job missing jobId")
             if job.get("kind") != "media_relay":
                 self.report_job(job_id, False, error_message="unsupported job for media node")
+                return
+            if payload.get("operation") == "remove_room_participants" and payload.get("mode") == "release":
+                self._run_removal(job_id, payload)
                 return
             self.queue_removal(job_id, payload)
             return
@@ -1455,7 +1565,7 @@ class AuthoritySession:
                 )
             elif operation == "mint_token":
                 log(f"{self.label}: minted scoped token for {result['identity']}")
-            elif operation == "remove_participants":
+            elif operation in REMOVAL_OPERATIONS:
                 # Counts only: never log who was removed.
                 log(f"{self.label}: removal pass checked {result['roomsChecked']} rooms, "
                     f"removed {result['removed']}, {result['notPresent']} already gone")
