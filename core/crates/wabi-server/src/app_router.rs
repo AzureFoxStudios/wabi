@@ -221,6 +221,15 @@ fn upload_byte_range(value: &str, total: u64) -> Option<(u64, u64)> {
 #[exclude = "*.gitkeep"]
 struct StaticAssets;
 
+/// Whether this is a read of an emoji file that is really in this build.
+pub(crate) fn is_embedded_emoji_file(method: &Method, uri: &Uri) -> bool {
+    let path = uri.path().trim_start_matches('/');
+    (method == Method::GET || method == Method::HEAD)
+        && path.starts_with("openmoji/")
+        && !path.contains("..")
+        && StaticAssets::get(path).is_some()
+}
+
 /// Serve only build-versioned public assets at an Anchor. The Authority owns
 /// index.html and its injected community branding; a missing asset must be
 /// fetched from the Authority so differing binary builds remain usable.
