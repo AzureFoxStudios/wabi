@@ -15,9 +15,17 @@ RUNTIME=rust
 # Use localhost only for local testing.
 DOMAIN=localhost
 
-# Optional public tunnel.
+# Your own domain with HTTPS: the first choice for a server on the internet.
+# FRONT_DOOR=proxy puts Wabi behind its own Caddy, which gets the certificate, and
+# opens port 3001 on this machine only. It needs DOMAIN above (or PROXY_DOMAIN) to
+# be your domain, pointed at this machine, with ports 80 and 443 reaching it.
+# Without this line: no proxy, and port 3001 open on every network interface.
+# FRONT_DOOR=proxy
+# PROXY_DOMAIN=wabi.example
+
+# Optional public tunnel through Cloudflare: the last choice, see docs/NETWORKING.md.
 # Leave this disabled for the first local install, then enable it only after
-# http://localhost:3000 and http://localhost:8080/health are working.
+# http://localhost:3001 and http://localhost:3001/readyz are working.
 # USE_TUNNEL_PROFILE:
 #   auto  -> enable tunnel profile automatically when token is set
 #   true  -> force tunnel profile on
