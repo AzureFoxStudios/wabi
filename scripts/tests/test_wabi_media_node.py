@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import time
 import threading
 import unittest
 from unittest import mock
+import uuid
 
 SCRIPT = Path(__file__).resolve().parents[1] / "wabi-media-node.py"
 SPEC = importlib.util.spec_from_file_location("wabi_media_node", SCRIPT)
@@ -472,6 +474,209 @@ class MediaNodeControllerTests(unittest.TestCase):
         with permission_server(response_body=b"x" * (media_node.MAX_PERMISSION_RESPONSE_BYTES + 1)) as (endpoint, _):
             with self.assertRaises(media_node.ControllerError):
                 media_node.http_json("POST", endpoint, {})
+
+
+A_URL, B_URL = "https://a.example.test", "https://b.example.test"
+A_HEX, B_HEX = "a0" * 16, "b0" * 16
+A_NS, B_NS = f"tenant-{A_HEX}", f"tenant-{B_HEX}"
+A_UUID = "00000000-0000-4000-8000-00000000a001"
+B_UUID = "00000000-0000-4000-8000-00000000b001"
+A_ROOM_ID, B_ROOM_ID = f"room-{A_UUID}", f"room-{B_UUID}"
+A_ROOM = f"wabi-{A_NS}-{A_ROOM_ID}"
+B_ROOM = f"wabi-{B_NS}-{B_ROOM_ID}"
+ALL_GRANTS = {"canPublish": True, "canSubscribe": True, "canPublishData": True,
+              "canPublishSources": ["microphone", "camera", "screen_share", "screen_share_audio"]}
+LISTEN_ONLY = {"canPublish": False, "canSubscribe": True, "canPublishData": True,
+               "canPublishSources": []}
+DENY_ALL = {"canPublish": False, "canSubscribe": False, "canPublishData": False,
+            "canPublishSources": []}
+
+
+class MediaNodeOwnCommunityTests(unittest.TestCase):
+    """A shared node keeps every pairing inside the rooms of its own community.
+
+    The three payload builders write the key sets today's Wabi server writes
+    (api/media.rs submit_media_operation, api/media_permissions.rs); the ids have
+    the shape it generates, room-<uuid> and tenant-<32 hex>. No Wabi server and
+    no LiveKit runs here.
+    """
+
+    def profile(self, endpoint="wss://calls.example.test"):
+        with mock.patch.dict(os.environ, {
+            "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"
+        }):
+            return media_node.MediaProfile({
+                "name": "Test Node", "provider": "livekit", "sfuEndpoint": endpoint,
+                "region": "test-region", "sharing": "shared",
+                "capacity": {"maxRooms": 10, "maxParticipants": 100,
+                             "maxParticipantsPerRoom": 50},
+            })
+
+    def store(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return media_node.PairingStore(Path(directory.name) / "pairings.json")
+
+    def session(self, store, url, name="Alpha", endpoint="wss://calls.example.test"):
+        """A session on a pairing the store already holds, as main() builds it."""
+        return media_node.AuthoritySession(
+            {"name": name}, store.get(url), self.profile(endpoint), threading.Event(), store)
+
+    def paired(self, store, url, node_id, name="Alpha", endpoint="wss://calls.example.test"):
+        """The five keys pair_authority writes, then a session on them."""
+        store.put(url, {"authorityUrl": url, "authorityNodeId": f"authority-of-{node_id}",
+                        "nodeId": node_id, "nodeSecret": f"secret-of-{node_id}",
+                        "displayName": name})
+        return self.session(store, url, name, endpoint)
+
+    def server_activate(self, namespace, room_id, room, node_id):
+        return {"operation": "activate_room", "tenantNamespace": namespace, "roomId": room_id,
+                "externalRoomName": room, "channelId": "channel-1", "assignedNodeId": node_id,
+                "maxParticipants": 50}
+
+    def server_mint(self, namespace, room_id, room, node_id, grants=ALL_GRANTS):
+        return dict(self.server_activate(namespace, room_id, room, node_id),
+                    operation="mint_token", identity="user:42:device:0123456789abcdef",
+                    displayName="alice", ttlSeconds=60, grants=dict(grants))
+
+    def server_permission(self, namespace, room_id, room, node_id, grants=ALL_GRANTS):
+        return {"operation": "update_participant_permissions", "tenantNamespace": namespace,
+                "roomId": room_id, "externalRoomName": room, "channelId": "channel-1",
+                "assignedNodeId": node_id, "identity": "user:42", "grants": dict(grants)}
+
+    def report_of(self, session, payload):
+        """What the Authority is told about one job, as (success, result, error)."""
+        with mock.patch.object(session, "report_job") as report:
+            with suppress(media_node.ControllerError):
+                session.handle_job({"jobId": "job-1", "kind": "media_relay", "payload": payload})
+        report.assert_called_once()
+        return (report.call_args.args[1], report.call_args.kwargs.get("result_payload"),
+                report.call_args.kwargs.get("error_message"))
+
+    def test_a_room_id_cannot_carry_part_of_another_communitys_name(self):
+        """A roomId is a room, never the tail of another community's namespace."""
+        for namespace, room_id in (
+            ("tenant", f"{A_HEX}-{A_ROOM_ID}"),
+            ("@", f"{A_HEX}-{A_ROOM_ID}"),
+            (" ", f"{A_HEX}-{A_ROOM_ID}"),
+            ("TENANT", f"{A_HEX}-{A_ROOM_ID}"),
+            (f"{A_NS}-room", A_UUID),
+        ):
+            with self.subTest(namespace=namespace):
+                # These two fields rebuild community A's exact room name.
+                self.assertEqual(media_node.expected_room_name(namespace, room_id), A_ROOM)
+                store = self.store()
+                self.paired(store, A_URL, "node-a").mint_token(
+                    self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+                other = self.paired(store, B_URL, "node-b", name="Beta")
+                with self.assertRaises(media_node.ControllerError) as refused:
+                    other.mint_token(self.server_mint(namespace, room_id, A_ROOM, "node-b"))
+                self.assertNotIn(A_ROOM, str(refused.exception))
+                self.assertNotIn(A_HEX, str(refused.exception))
+                self.assertNotIn("tenantNamespace", store.get(B_URL))
+
+    def test_only_room_ids_of_the_servers_form_are_accepted(self):
+        for room_id in [f"room-{uuid.uuid4()}" for _ in range(3)] + ["room-1", "room-local"]:
+            with self.subTest(accepted=room_id):
+                self.assertTrue(media_node.is_server_room_id(room_id))
+        for room_id in ("", "room-", "room", "ROOM-1", "x", str(uuid.uuid4()),
+                        "a0a0-room-1", "room-1-room-2", "room-room-1"):
+            with self.subTest(refused=room_id):
+                self.assertFalse(media_node.is_server_room_id(room_id))
+
+        # Why the form is enough: no accepted roomId lets two different
+        # communities build one room name, whatever they are called.
+        tokens = ["room-", "room", "-", "a", "tenant"]
+        strings = {"".join(parts) for count in range(1, 5)
+                   for parts in itertools.product(tokens, repeat=count)}
+        room_ids = [value for value in strings if media_node.is_server_room_id(value)]
+        owner = {}
+        for namespace in {media_node.normalize_tenant_namespace(value) for value in strings}:
+            for room_id in room_ids:
+                name = media_node.expected_room_name(namespace, room_id)
+                self.assertEqual(owner.setdefault(name, namespace), namespace, name)
+        self.assertGreater(len(owner), 1000)
+
+    def test_the_jobs_todays_server_sends_are_accepted(self):
+        with permission_server() as (endpoint, received):
+            store = self.store()
+            session = self.paired(store, A_URL, "node-a", endpoint=endpoint)
+            room = (A_NS, A_ROOM_ID, A_ROOM, "node-a")
+            with mock.patch.object(media_node, "http_json", return_value={}):
+                for payload in (
+                    self.server_activate(*room),
+                    self.server_mint(*room),
+                    self.server_mint(*room, grants=LISTEN_ONLY),
+                    self.server_permission(*room),
+                    self.server_permission(*room, grants=DENY_ALL),
+                ):
+                    with self.subTest(operation=payload["operation"], grants=payload.get("grants")):
+                        success, _result, error = self.report_of(session, payload)
+                        self.assertTrue(success, error)
+            # Only the two grant changes reach LiveKit; the node signs tokens itself.
+            self.assertEqual(len(received), 2)
+            self.assertEqual(store.get(A_URL)["tenantNamespace"], A_NS)
+
+    def test_a_legacy_room_with_empty_tenant_fields_behaves_as_before(self):
+        """A stored room from before the tenant fields existed carries two empty ones."""
+        with permission_server() as (endpoint, received):
+            store = self.store()
+            session = self.paired(store, A_URL, "node-a", endpoint=endpoint)
+            legacy = ("", A_ROOM_ID, "", "node-a")
+            with mock.patch.object(media_node, "http_json", return_value={}) as posted:
+                success, result, error = self.report_of(session, self.server_activate(*legacy))
+            self.assertTrue(success, error)
+            self.assertEqual(result["externalRoomName"], A_ROOM_ID)
+            posted.assert_called_once()
+            self.assertEqual(posted.call_args.args[:2],
+                             ("POST", f"{A_URL}/api/media/rooms/{A_ROOM_ID}/active"))
+            for payload in (self.server_mint(*legacy), self.server_permission(*legacy)):
+                with self.subTest(operation=payload["operation"]):
+                    success, _result, error = self.report_of(session, payload)
+                    self.assertFalse(success)
+                    self.assertEqual(error, "media_relay job missing tenantNamespace")
+            self.assertNotIn("tenantNamespace", store.get(A_URL))
+            self.assertEqual(received, [])
+
+    def test_activate_room_refuses_another_communitys_room(self):
+        store = self.store()
+        session = self.paired(store, A_URL, "node-a")
+        session.mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        with mock.patch.object(media_node, "http_json", return_value={}) as posted:
+            with self.assertRaises(media_node.ControllerError) as refused:
+                session.activate_room(self.server_activate(A_NS, A_ROOM_ID, B_ROOM, "node-a"))
+        posted.assert_not_called()
+        self.assertNotIn(B_ROOM, str(refused.exception))
+
+    def test_refusals_never_name_a_room_or_a_community(self):
+        absent = object()
+        with permission_server() as (endpoint, received):
+            store = self.store()
+            session = self.paired(store, A_URL, "node-a", endpoint=endpoint)
+            for build, run in ((self.server_mint, session.mint_token),
+                               (self.server_permission, session.update_participant_permissions)):
+                for field, values in (
+                    ("tenantNamespace", (absent, None, 5, [], True, "")),
+                    ("roomId", (absent, None, 1, [], "", A_UUID)),
+                    ("externalRoomName", (absent, None, B_ROOM)),
+                ):
+                    for value in values:
+                        payload = build(A_NS, A_ROOM_ID, A_ROOM, "node-a")
+                        if value is absent:
+                            del payload[field]
+                        else:
+                            payload[field] = value
+                        with self.subTest(operation=payload["operation"], field=field,
+                                          value="absent" if value is absent else value):
+                            # Called directly: handle_job would hide a TypeError.
+                            with self.assertRaises(media_node.ControllerError) as refused:
+                                run(payload)
+                            for secret in (A_ROOM, B_ROOM, A_ROOM_ID, A_UUID, B_ROOM_ID,
+                                           A_HEX, B_HEX):
+                                self.assertNotIn(secret, str(refused.exception))
+            self.assertNotIn("tenantNamespace", store.get(A_URL))
+            self.assertEqual(received, [])
+
 
 class MediaNodeRemovalTests(unittest.TestCase):
     """s1-node-removes-livekit-participants.

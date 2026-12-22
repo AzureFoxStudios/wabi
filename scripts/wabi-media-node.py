@@ -60,6 +60,10 @@ class ControllerError(RuntimeError):
     pass
 
 
+class RoomOwnershipError(ControllerError):
+    """A job named a room or a community this pairing may not act in."""
+
+
 class HttpStatusError(ControllerError):
     def __init__(self, status: int, body: str):
         super().__init__(f"HTTP {status}: {body[:400]}")
@@ -583,6 +587,23 @@ def expected_room_name(tenant_namespace: str, room_id: str) -> str:
     return f"wabi-{normalize_tenant_namespace(tenant_namespace)}-{room_id}"
 
 
+ROOM_ID_PREFIX = "room-"
+
+
+def is_server_room_id(room_id: str) -> bool:
+    """Whether a roomId is 'room-' plus something that holds no second 'room-'.
+
+    The server writes room-<uuid> (media/mod.rs:307-309). A room name is
+    wabi-<tenant>-<roomId> and a tenant may hold dashes, so a free roomId could
+    carry the tail of another community's tenant and rebuild that community's
+    room name. An id of this form cannot: if two different tenants built one
+    name, the longer id would end in '-' plus the other id, and that id's own
+    'room-' would be a second one.
+    """
+    rest = room_id[len(ROOM_ID_PREFIX):]
+    return room_id.startswith(ROOM_ID_PREFIX) and bool(rest) and ROOM_ID_PREFIX not in rest
+
+
 class PairingStore:
     def __init__(self, path: Path):
         self.path = path
@@ -730,7 +751,9 @@ class AuthoritySession:
 
         A node may be shared by several Wabi servers. The server builds room
         names as wabi-<tenant>-<roomId>, so a job naming another community's
-        tenant is one this node must not sign for or act in. The first community
+        tenant is one this node must not sign for or act in. The roomId must have
+        the form the server writes, room-<id>: anything freer could carry part of
+        another community's tenant and rebuild its room name. The first community
         seen is saved in the pairing, and a later, different one is refused: the
         node operator clears tenantNamespace in pairings.json to move it.
         Refusals name the Authority, never the room, which may identify someone.
@@ -738,11 +761,15 @@ class AuthoritySession:
         tenant = payload.get("tenantNamespace")
         room_id = payload.get("roomId")
         if not isinstance(tenant, str) or not tenant:
-            raise ControllerError("media_relay job missing tenantNamespace")
+            raise RoomOwnershipError("media_relay job missing tenantNamespace")
         if not isinstance(room_id, str) or not room_id:
-            raise ControllerError("media_relay job missing roomId")
+            raise RoomOwnershipError("media_relay job missing roomId")
+        if not is_server_room_id(room_id):
+            raise RoomOwnershipError(
+                f"{self.label}: the job's roomId is not of the form room-<id>, so this node "
+                "cannot tell which community the room belongs to")
         if room != expected_room_name(tenant, room_id):
-            raise ControllerError(f"{self.label}: room does not belong to this Authority")
+            raise RoomOwnershipError(f"{self.label}: room does not belong to this Authority")
         self._bind_tenant(tenant)
 
     def _bind_tenant(self, tenant: str) -> None:
