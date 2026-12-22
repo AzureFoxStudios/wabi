@@ -48,6 +48,7 @@
 	import RoleNamesPanel from './admin/RoleNamesPanel.svelte';
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
+	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
@@ -915,6 +916,7 @@
 {:else if section === 'channels'}
 	{#if canManageRoles}
 		<AiSpacesServerRow />
+		<BotRoomsPanel />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}
