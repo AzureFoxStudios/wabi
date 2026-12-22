@@ -113,7 +113,7 @@ The server checks `p2p-offer`. An answer or a network candidate passes when eith
 
 **What a refusal says.** One text for everything: "Direct file offers to this account are not possible right now." It is the same for a person who refuses, a person who does not exist, one who is switched off, and a guest. When the choices cannot be read, everybody gets one other text, whoever they asked for. An offer that is let through is silent whether the person is online or not, as before.
 
-**Blocking.** Wabi has no list of blocked people today, in the app or on the server, so there is nothing to ask yet. Removing somebody as a friend closes the default. When a block list is built it must be asked before the setting; `file_offers::may_offer` is the one place.
+**Blocking.** Wabi has no list of blocked people today, in the app or on the server, so there is nothing to ask yet. Removing somebody as a friend closes the default. When a list of blocked people is built it must be asked before the setting; `file_offers::may_offer` is the one place.
 
 A guest has no friends on the server, so by default a guest can send no offer and receive none.
 
@@ -133,4 +133,16 @@ A deleted DM loses its switch; a new one starts at off.
 
 Server: `tests/private_chat_choices_contract.rs` (all four features) and the older contract files. Frontend: unit tests beside each helper. A two-person browser run at desktop and phone width: `frontend/scripts/private-chat-choices-browser-smoke.mjs`.
 
-An older test, `timed_out_dm_participant_cannot_delete_the_dm`, ended by asserting that one person's delete removed the DM for both. That is the behaviour the owner changed, so its last line now asserts the new one. Nothing it checks about the timed-out person changed.
+Tests that were already there and changed, because the owner changed what they described:
+
+- `timed_out_dm_participant_cannot_delete_the_dm` ended by asserting that one person's delete removed the DM for both. Its last line asserts the new behaviour. Nothing it checks about the timed-out person changed.
+- `conversation_events_reach_only_participants_and_legacy_changes_do_not_lie` expected the other participant to be told of a delete. Now they are told nothing and keep the DM.
+- Two transfer tests in `realtime_security_contract.rs` make the two people accepted friends first. Every assertion stayed.
+- `messagePermissions.test.ts` said a member never sees Pin in a DM. It now says everyone in the chat does, and that community channels keep the staff rule.
+
+## 7. Not covered, on purpose
+
+- Direct calls go from account to account, not through the DM. Deleting a DM does not stop them, as before.
+- A file kept by its fingerprint (`/api/blobs`) can be shared by several rooms. Erasing a DM leaves such an entry alone.
+- The main DM list has no Delete in its menu; it is in the DMs side panel, on a phone too (hold the DM, Open in side panel, then ⋯). That was so before this work.
+- A new message after a delete gives the person who deleted the DM no sign at all. The owner may want to choose that again.

@@ -68,13 +68,45 @@ there is no persisted ordinary-channel private/min-role policy today.
   protect reads and writes; albums resolve the stored parent before item access.
   Nested updates cannot manufacture missing wiki/forum/gallery IDs.
 - Socket init filters conversations and supplies persisted member IDs. Group
-  creation/DM deletion events target participant user rooms. Join/history/message,
+  creation events target participant user rooms; a DM deletion event goes only to
+  the person who deleted it. Join/history/message,
   sync-newer, edit/delete/pin/reaction/typing checks use the same channel policy;
   message mutations also validate the message's actual channel.
 - The browser/Tauri client waits for membership acknowledgment before joining
   its socket room or loading wiki/forum/gallery feedback/album scopes. In-flight
   joins are coalesced, not cached as durable authorization. Failed or stale
   requests do not turn into successful joins.
+
+#### Deleted DMs, pins, file offers and bots in private chats
+
+On the branch `claude/private-chat-choices` only. The design, with every read
+path, is in [the plan](plans/2026-12-22-private-chat-choices.md); the tests are
+in `private_chat_choices_contract.rs`.
+
+- **Deleting a DM is per person** (`conversation_hidden.rs`). While it is
+  deleted, `require_access` refuses that person exactly as it refuses an
+  outsider. After they open it again, `history_cutoff` keeps everything from
+  before the delete away from them: messages, quotes, live events about old
+  messages, notes, forum, wiki, albums, gallery, incidents; a whiteboard that
+  existed at the delete stays closed. The other person loses nothing. No staff
+  member, nor the owner, gains a view.
+- **When everyone in it has deleted it** the content is erased
+  (`conversation_erase.rs`), once. The marks go last, so an erase that was cut
+  short is repeated at the next start or by the minute sweep, and nobody can
+  open the DM meanwhile. A bot keeps no copy of its own: a DM with a bot is
+  erased when the person deletes it.
+- **This is housekeeping, not confidentiality.** Whoever runs the machine can
+  read the data until it is erased, and the event log and backups keep the
+  original records after that. An `/uploads/` address that somebody copied
+  works until the file is erased.
+- **Pins:** in a DM or group everyone who may write there pins any message they
+  can see; server rank plays no part. Community channels keep the staff rule.
+- **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
+  posts, wiki pages, gallery works or incidents unless the chat's switch is on
+  (`conversation_bots.rs`). It is off when nothing is saved or the file cannot
+  be read. Any person in the chat who is not timed out sets it; guests, bots
+  and staff from outside cannot. Switching off waits for bot writes already let
+  in. Attempts are in the bot activity log.
 
 Group creation/add/kick/leave now have a server-owned lifecycle: one durable
 membership/ownership command, then account-wide chat/whiteboard/relay eviction
@@ -986,6 +1018,13 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   an empty channel id), and plaintext messages do not check where an
   attachment came from (`socketio/messages.rs` checks this only for encrypted
   messages).
+- Who may offer a file directly (Question 25), on the branch
+  `claude/private-chat-choices` only: each person chooses anybody, accepted
+  friends (the default) or nobody (`file_offers.rs`). The server checks it before an
+  offer is passed on. The refusal has one text for a person who refuses, one
+  who does not exist, one who is switched off and a guest. It does say that the
+  offer was not passed on; an offer that passes is silent whether the person is
+  online or not. Wabi has no list of blocked people yet.
 - Direct person-to-person transfers (Question 27). The file itself goes
   directly between the two people over a WebRTC data channel, or through a
   TURN relay if one is set up, encrypted; it is never uploaded. The offer

@@ -1047,6 +1047,20 @@
   },
   {
    "method": "GET",
+   "path": "/conversation-bot-workspace/{channel_id}",
+   "handler": "read",
+   "source": "core/crates/wabi-server/src/conversation_bots.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/conversation-bot-workspace/{channel_id}",
+   "handler": "change",
+   "source": "core/crates/wabi-server/src/conversation_bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/conversation-notes/{channel_id}",
    "handler": "list_notes",
    "source": "core/crates/wabi-server/src/api/conversation_notes.rs",
@@ -1212,6 +1226,20 @@
    "handler": "revoke",
    "source": "core/crates/wabi-server/src/api/field.rs",
    "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "GET",
+   "path": "/file-offers/me",
+   "handler": "read",
+   "source": "core/crates/wabi-server/src/file_offers.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/file-offers/me",
+   "handler": "change",
+   "source": "core/crates/wabi-server/src/file_offers.rs",
+   "gate": null
   },
   {
    "method": "POST",
@@ -2630,7 +2658,7 @@
   {
    "method": "GET",
    "path": "/wiki/{channel_id}/pages/{page_id}",
-   "handler": "get_page",
+   "handler": "open_page",
    "source": "core/crates/wabi-server/src/api/wiki.rs",
    "gate": null
   },

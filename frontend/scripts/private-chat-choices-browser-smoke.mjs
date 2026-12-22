@@ -145,6 +145,28 @@ try {
 	await benPage.screenshot({ path: `${shots}/3-other-person-phone.png` });
 	ok('opened again it holds only what came after the delete');
 
+	// Now he deletes it too, on the phone. She still has it; after her second delete it is erased for both.
+	await openDmHub(benPage);
+	await row(benPage).click({ button: 'right' });
+	await benPage.getByRole('menuitem', { name: 'Open in side panel' }).click();
+	await benPage.getByRole('button', { name: 'Conversation actions', exact: true }).last().waitFor();
+	await benPage.screenshot({ path: `${shots}/3-side-panel-phone.png` });
+	await benPage.getByRole('dialog').or(benPage.locator('.right-panel')).first().getByRole('button', { name: /actions|more/i }).first().click();
+	await benPage.getByRole('menuitem', { name: 'Delete conversation' }).click();
+	await benPage.getByRole('alertdialog').or(benPage.getByRole('dialog')).last().getByRole('button', { name: 'Delete conversation' }).click();
+	await row(benPage).waitFor({ state: 'detached' });
+	await text(annaPage, 'Yes, again').waitFor();
+	assert.equal((await api(`/api/messages/${dm}`, anna.accessToken)).messages.length, 2);
+	const gone = heard(annaWire, 'dm-deleted');
+	annaWire.emit('delete-dm', { channelId: dm });
+	await gone;
+	await conversation(annaPage).waitFor({ state: 'detached' });
+	await make('create-dm', { targetUserId: id(ben) }, 'dm-created');
+	for (const account of [anna, ben]) assert.deepEqual((await api(`/api/messages/${dm}`, account.accessToken)).messages, []);
+	await benPage.screenshot({ path: `${shots}/3-after-delete-phone.png` });
+	await benPage.keyboard.press('Escape');
+	ok('he deletes it on the phone and she keeps it; when both have, a new one starts empty');
+
 	// 26: the switch, in a DM with a bot and in a group, live for the other person.
 	const group = await make('create-group', { requestId: randomUUID(), groupName: 'Harvest', userIds: [id(ben), `user-${bot.botUserId}`] }, 'group-created');
 	const note = { content: JSON.stringify({ title: 'Seeds', text: 'Peas' }) };
