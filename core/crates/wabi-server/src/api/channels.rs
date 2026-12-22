@@ -49,6 +49,7 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         description: c.description,
         force_spoiler: c.force_spoiler,
         asset_storage: c.asset_storage || matches!(c.channel_kind, wabidb::domain::ChannelKind::Lore),
+        ai_refused: None,
     }
 }
 
@@ -80,6 +81,9 @@ struct ChannelResponse {
     force_spoiler: bool,
     #[serde(default)]
     asset_storage: bool,
+    /// Why the AIs asked for with `ai_access` were not let in. The room was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai_refused: Option<String>,
 }
 
 async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<ChannelListResponse>> {
@@ -135,6 +139,9 @@ struct CreateChannelRequest {
     asset_storage: bool,
     #[serde(default)]
     force_spoiler: bool,
+    /// Let the AIs connected to the whole server into this new room. Owner only.
+    #[serde(default)]
+    ai_access: bool,
     #[serde(flatten)]
     parent: CreateChannelParentCompat,
 }
@@ -292,6 +299,10 @@ async fn create_channel(
     if !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can create channels".into()));
     }
+    // Which rooms an AI reaches is the owner's choice, as in `set_bot_channel_access`.
+    if req.ai_access && (auth.is_bot || !state.is_owner(auth.user_id).await) {
+        return Err(AppError::Forbidden("Only the server owner can let AI into a channel".into()));
+    }
     let name = req.name.trim().to_string();
     if name.is_empty() { return Err(AppError::BadRequest("channel name cannot be empty".into())); }
 
@@ -352,6 +363,18 @@ async fn create_channel(
     }
     state.wdb.add_channel_member(&channel_id, auth.user_id as u64, wabidb::domain::MemberRole::Owner).await?;
     let _ = req.description;
+    // The room exists by now, so a refusal is told and does not undo it.
+    let ai_refused = if req.ai_access {
+        super::bots::let_connected_ais_in(&state, &auth, &channel_id).await.err().map(|error| match error {
+            AppError::BadRequest(why) | AppError::Forbidden(why) => why,
+            other => {
+                tracing::warn!(%channel_id, error = %other, "new channel: AI was not let in");
+                "The channel was made, but AI could not be let in. Add it under Server Center > AI.".to_string()
+            }
+        })
+    } else {
+        None
+    };
 
     let lore_channel_id = channel_id.strip_prefix("ch_")
         .and_then(|hex| i64::from_str_radix(hex, 16).ok()).unwrap_or(0);
@@ -404,6 +427,7 @@ async fn create_channel(
         description: None,
         force_spoiler: req.force_spoiler,
         asset_storage,
+        ai_refused,
     }))
 }
 

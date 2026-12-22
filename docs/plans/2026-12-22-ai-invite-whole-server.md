@@ -1,5 +1,9 @@
 # An AI invite for the whole server: design
 
+> Changed later on 2026-12-22, at the owner's request: the page moved to Server Center > AI with
+> every room chosen to begin with, a new channel can let AI in while it is made, and an AI has one
+> private chat with the member it works for. `docs/features/AI_CONNECTIONS.md` describes what holds.
+
 Written on 22 December 2026, before building. Built on branch `claude/ai-invite-whole-server`, merged into `claude/bold-pasteur-gfch5s` the same day.
 What was really built is in [AI_CONNECTIONS.md](../features/AI_CONNECTIONS.md).
 

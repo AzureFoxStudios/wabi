@@ -184,6 +184,38 @@ pub(crate) fn mark_new_room_pending(data_dir: &str, channel_id: &str) -> Result<
     })
 }
 
+/// A new private chat of a member with their own AI, which the server has to
+/// read. The member agreed to that on the Allow page, so theirs is the consent.
+/// A mode the chat already has is kept.
+pub(crate) fn mark_new_room_readable(data_dir: &str, channel_id: &str, member: i64) -> Result<()> {
+    mutate_data(data_dir, |data| {
+        if !data.rooms.contains_key(channel_id) {
+            data.new_room_policies.insert(channel_id.to_string(), NewRoomPolicy {
+                mode: NewRoomMode::ServerReadable,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                chosen_by_user_id: Some(member),
+                consenting_user_ids: BTreeSet::from([member]),
+            });
+        }
+        Ok(())
+    })
+}
+
+/// True when a private chat with this id has been there. Its mode stays after
+/// it is deleted.
+pub(super) fn room_was_known(data_dir: &str, channel_id: &str) -> Result<bool> {
+    let data = read_data(data_dir)?;
+    Ok(data.rooms.contains_key(channel_id) || data.new_room_policies.contains_key(channel_id))
+}
+
+/// Undo `mark_new_room_readable` for a chat that could not be made.
+pub(super) fn forget_new_room(data_dir: &str, channel_id: &str) -> Result<()> {
+    mutate_data(data_dir, |data| {
+        data.new_room_policies.remove(channel_id);
+        Ok(())
+    })
+}
+
 fn write_unlocked(data_dir: &str, data: &E2eeData) -> anyhow::Result<()> {
     use std::io::Write;
     let path = store_path(data_dir);

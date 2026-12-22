@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { openDmConversation } from './smoke-shell.mjs';
 
 const base = new URL(process.env.WABI_E2E_URL ?? '').origin;
 const ownerName = process.env.WABI_E2E_OWNER ?? 'gardener';
@@ -137,7 +138,7 @@ try {
 		await phone.getByRole('button', { name: 'Sign in' }).click();
 		await phone.getByRole('heading', { name: `Connect Codex to the whole Wabi server at ${new URL(base).host}?` }).waitFor();
 		assert.deepEqual(await phone.locator('.rooms li').allTextContents(), ['#Garden club', '#Kitchen table', '#Recipes']);
-		for (const text of ['It never reaches private chats, groups or human spaces.', 'under the name @codex, not yours', 'only if you started this just now on this computer', client.back]) await phone.getByText(text).first().waitFor();
+		for (const text of ['It never reaches your other private chats, groups or human spaces.', 'The server and the AI app can read that chat.', 'under the name @codex, not yours', 'only if you started this just now on this computer', client.back]) await phone.getByText(text).first().waitFor();
 		assert.equal(await fits(phone), true);
 		await phone.screenshot({ path: `${shots}/4-allow.png`, fullPage: true });
 		await phone.getByRole('button', { name: 'Allow', exact: true }).click();
@@ -147,7 +148,7 @@ try {
 	ok('a member reads which rooms it reaches, what others see and where it returns, and presses Allow');
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
-	assert.equal((await client.rpc('tools/list')).result.tools.length, 17);
+	assert.equal((await client.rpc('tools/list')).result.tools.length, 19);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);
 	const roomId = room['Garden club'];
@@ -164,6 +165,34 @@ try {
 	const nowhere = (await client.tool('read_chat', { roomId: 'ch_999999' })).refused;
 	for (const closed of ['Cellar', 'Diary']) assert.equal((await client.tool('read_chat', { roomId: room[closed] })).refused, nowhere);
 	ok('a staff room and a human space answer like a room that does not exist');
+
+	// The member's own app, open while their AI writes to them for the first time.
+	const app = await open({ width: 1200, height: 900 });
+	try {
+		await app.goto(base);
+		await app.locator('input[autocomplete="username"]').first().fill('helper');
+		await app.locator('input[type="password"]').first().fill(password);
+		await app.keyboard.press('Enter');
+		await app.locator('.messages-hub-btn:visible').first().waitFor();
+		const sentFirst = await client.tool('message_my_person', { text: 'The beans are planted.' });
+		assert(sentFirst.messageId, JSON.stringify(sentFirst));
+		const botUserId = (await api('/api/ai-connections/server', owner.accessToken)).connections[0].botUserId;
+		const chat = `dm-${[`user-${botUserId}`, `user-${member.user.id}`].sort().join('-')}`;
+		await openDmConversation(app, chat);
+		const talk = app.locator('.dm-conversation');
+		await talk.getByText('The beans are planted.').first().waitFor();
+		await talk.locator('.privacy-badge[data-state^="server-readable"]').first().waitFor();
+		await talk.locator('.composer__input').fill('Water them too, please');
+		await talk.locator('.composer__send').click();
+		await talk.getByText('Water them too, please').first().waitFor();
+		let heard;
+		for (let tries = 0; tries < 40 && heard?.items[0]?.fromYou !== false; tries++) { await new Promise((resolve) => setTimeout(resolve, 250)); heard = await client.tool('read_my_private_chat'); }
+		assert.deepEqual(heard.items.map((item) => [item.text, item.fromYou]), [['Water them too, please', false], ['The beans are planted.', true]]);
+		await client.tool('message_my_person', { text: 'Watered.' });
+		await talk.getByText('Watered.').first().waitFor();
+		await app.screenshot({ path: `${shots}/4b-private-chat.png` });
+	} catch (error) { await app.screenshot({ path: `${shots}/failed-private-chat.png` }); throw error; }
+	ok('the AI writes to its own person first, the chat appears by itself, and both can write in it');
 
 	if (process.env.WABI_E2E_CODEX) {
 		await writeFile(`${home}/config.toml`, 'mcp_oauth_credentials_store = "file"\n');
@@ -215,6 +244,23 @@ try {
 	} catch (error) { await page.screenshot({ path: `${shots}/failed-rooms.png` }); throw error; }
 	assert.equal((await client.tool('read_chat', { roomId: room['Kitchen table'] })).refused, nowhere);
 	ok('a room the owner takes away is closed at the next call');
+
+	// A new channel: one box in the form it is made with.
+	try {
+		await page.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'forum' } })));
+		const form = page.locator('.create-channel-dialog');
+		await form.locator('#create-channel-name').fill('greenhouse');
+		const box = form.getByLabel('AI can use this channel (@codex)');
+		assert.equal(await box.isChecked(), false);
+		await box.check();
+		await page.screenshot({ path: `${shots}/6b-new-channel.png` });
+		await form.getByRole('button', { name: 'Create channel' }).click();
+		await form.waitFor({ state: 'detached' });
+	} catch (error) { await page.screenshot({ path: `${shots}/failed-new-channel.png` }); throw error; }
+	const greenhouse = (await api('/api/channels', member.accessToken)).channels.find((entry) => entry.name === 'greenhouse');
+	await api(`/api/channels/${greenhouse.id}/join`, member.accessToken, {});
+	assert((await client.tool('list_rooms')).items.some((item) => item.roomId === greenhouse.id));
+	ok('the owner lets AI into a new channel with one tick while making it');
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await panel.scrollIntoViewIfNeeded();

@@ -3755,6 +3755,7 @@
     "ringtone_volume": "Ringtone volume"
   },
   "cch": {
+    "ai": "AI can use this channel ({names})",
     "kind_text": "Text",
     "kind_files": "Project files",
     "kind_welcome": "Welcome",
@@ -8970,7 +8971,7 @@
     "server_can": "{app} will be able to read and write in every room that the server owner chose for it and that you can open too. If the owner chooses other rooms later, that counts without asking you again.",
     "server_rooms": "Right now these are:",
     "server_no_rooms": "Right now that is no room. The server owner still has to choose rooms that you can open.",
-    "server_never": "It never reaches private chats, groups or human spaces.",
+    "server_never": "It never reaches your other private chats, groups or human spaces. You and it get one private chat: it can message you there first. The server and the AI app can read that chat. Delete it to stop the messages.",
     "server_seen": "Other people in those rooms see what it writes, under the name {name}, not yours. What it reads there goes to the AI app."
   },
   "bots_paused": {
@@ -9016,7 +9017,7 @@
     "loading": "Loading…",
     "load_failed": "This could not be loaded.",
     "what": "{app} joins the server with one invite. It can read the rooms you give it and write cards, wiki pages and forum threads there. In chat it answers only when someone calls it.",
-    "limits": "Each person who connects it gives it only the rooms they can open themselves. It never reaches private chats, groups or human spaces. New rooms are never added by themselves.",
+    "limits": "Each person who connects it gives it only the rooms they can open themselves. It can privately message that person, and nobody else. It never reaches other private chats, groups or human spaces. When you make a new channel you choose there whether AI can use it.",
     "rooms_label": "Rooms {app} may use",
     "none_ticked": "No room is ticked. You can create the invite now and choose rooms later; until then the AI can do nothing.",
     "invite_codex": "Connect Codex to our Wabi server. Run this in a terminal:",

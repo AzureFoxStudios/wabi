@@ -679,11 +679,14 @@ impl Rooms {
         let calls = self.calls();
         let listed = self.w.rpc(&self.id, &self.access, "tools/list", json!({})).await.1;
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 19);
         for tool in tools {
-            assert!(tool["name"] == "list_rooms" || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
+            assert!(["list_rooms", "message_my_person", "read_my_private_chat"].contains(&tool["name"].as_str().unwrap()) || calls.iter().any(|(name, _)| tool["name"] == *name), "a tool this test does not call: {}", tool["name"]);
         }
         calls
+    }
+    async fn listed_has(&self, room: &str) -> bool {
+        self.w.listed(&self.id, &self.access).await.iter().any(|listed| listed == room)
     }
     async fn refused(&self, name: &str, args: &Value) -> String {
         self.w.refused(&self.id, &self.access, name, args.clone()).await
@@ -1254,5 +1257,192 @@ async fn a_word_filter_tells_an_ai_what_it_tells_a_person() {
         let (_, person) = r.w.json(Method::POST, "/api/messages", &member, json!({"channel_id": r.chat, "content": "turnip"})).await;
         let ai = r.refused("reply_in_chat", &json!({"roomId": r.chat, "messageId": r.called, "text": "turnip"})).await;
         assert_eq!(ai, format!("Access refused. {}", person["error"].as_str().unwrap()), "{action}");
+    }
+}
+
+async fn is_in(w: &World, room: &str, who: u64) -> bool {
+    wabi_server::channel_access::is_member(&w.state, who as i64, room).await.unwrap()
+}
+
+// ── Letting AI into a new channel ───────────────────────────────────────────
+
+#[tokio::test]
+async fn the_owner_lets_ai_into_a_channel_while_making_it() {
+    let r = rooms().await;
+    let w = &r.w;
+    let project = w.connection().await;
+    let project_bot = w.state.ai_connections.connection(&project).await.unwrap().bot_user_id;
+    let owner = token(&w.state, w.owner, false, false);
+    let make = |name: &str, ai: Option<bool>| {
+        let mut body = json!({"name": name, "channel_type": "text"});
+        if let Some(ai) = ai { body["ai_access"] = json!(ai); }
+        body
+    };
+    let (status, made) = w.json(Method::POST, "/api/channels", &owner, make("Greenhouse", Some(true))).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert!(made.get("ai_refused").is_none(), "{made}");
+    let room = made["id"].as_str().unwrap();
+    assert!(is_in(w, room, r.bot).await);
+    assert!(!is_in(w, room, project_bot).await, "an AI of one Project stays in it");
+    // It is open to a member's AI once that member is in it too.
+    assert!(!r.listed_has(room).await);
+    w.state.wdb.add_channel_member(room, w.member, MemberRole::Member).await.unwrap();
+    assert!(r.listed_has(room).await);
+    let log = w.json(Method::GET, &format!("/api/bot/audit?botUserId={}", r.bot), &owner, json!(null)).await.1;
+    assert!(log["entries"].as_array().unwrap().iter().any(|line| line["event"] == "channel_granted" && line["channelId"] == room), "{log}");
+
+    // Not asked for: not let in. That is also what an older app sends.
+    for ai in [None, Some(false)] {
+        let (_, made) = w.json(Method::POST, "/api/channels", &owner, make("Shed", ai)).await;
+        assert!(!is_in(w, made["id"].as_str().unwrap(), r.bot).await);
+    }
+    // An admin may make channels, but AI is the owner's choice: nothing is made.
+    let admin = w.state.wdb.create_user("admin", None, "x").await.unwrap();
+    w.state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": admin, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": w.owner,
+    })).await.unwrap();
+    let before = w.state.wdb.list_channels(None).await.unwrap().len();
+    let (status, _) = w.json(Method::POST, "/api/channels", &token(&w.state, admin, false, false), make("Attic", Some(true))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(w.state.wdb.list_channels(None).await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_new_channel_is_made_and_says_why_ai_stayed_out() {
+    let w = world().await;
+    let owner = token(&w.state, w.owner, false, false);
+    let ask = json!({"name": "Diary", "channel_type": "text", "ai_access": true});
+    let (status, made) = w.json(Method::POST, "/api/channels", &owner, ask.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert!(made["ai_refused"].as_str().unwrap().contains("No AI is connected"), "{made}");
+
+    // A server where new rooms are human spaces: the mark wins.
+    let (_, bot) = w.server_connection().await;
+    let (status, set) = w.json(Method::PUT, "/api/server-center/ai-spaces-default", &owner, json!({"mode": "human"})).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (status, made) = w.json(Method::POST, "/api/channels", &owner, ask).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert!(made["ai_refused"].as_str().unwrap().contains("human space"), "{made}");
+    assert!(!is_in(&w, made["id"].as_str().unwrap(), bot).await);
+}
+
+// ── The private chat of a member and their AI ───────────────────────────────
+
+fn private_chat(one: u64, other: u64) -> String {
+    let mut ids = [format!("user-{one}"), format!("user-{other}")];
+    ids.sort();
+    format!("dm-{}", ids.join("-"))
+}
+
+#[tokio::test]
+async fn an_ai_writes_first_to_its_own_person_and_reads_the_answer() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    let before = r.tool("read_my_private_chat", json!({})).await;
+    assert_eq!((&before["items"], before["note"].is_string()), (&json!([]), true), "{before}");
+    assert!(w.state.wdb.get_channel(&chat).await.unwrap().is_none(), "reading makes no chat");
+
+    r.tool("message_my_person", json!({"text": "The beans are planted"})).await;
+    let mut people: Vec<u64> = w.state.wdb.list_channel_members(&chat).await.unwrap().iter().map(|m| m.user_id).collect();
+    people.sort();
+    let mut both = vec![w.member, r.bot];
+    both.sort();
+    assert_eq!(people, both);
+
+    // The member answers in the app, without an @-mention.
+    let member = token(&w.state, w.member, false, false);
+    let (status, sent) = w.json(Method::POST, "/api/messages", &member, json!({"channel_id": chat, "content": "Water them too"})).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let seen = r.tool("read_my_private_chat", json!({})).await;
+    let rows: Vec<_> = seen["items"].as_array().unwrap().iter().map(|row| (row["text"].as_str().unwrap(), row["fromYou"] == true)).collect();
+    assert_eq!(rows, [("Water them too", false), ("The beans are planted", true)], "{seen}");
+
+    // The room tools still know no private chat, not even this one, and list none.
+    for (name, mut args) in r.covered().await {
+        args["roomId"] = json!(chat);
+        assert_eq!(r.refused(name, &args).await, NOT_OPEN, "{name}");
+    }
+    assert!(!r.listed_has(&chat).await);
+    // The bot's own key has no such right: a private chat still needs a call.
+    let rooms = w.json(Method::GET, &format!("/api/bot/channel-access?botUserId={}", r.bot), &token(&w.state, w.owner, false, false), json!(null)).await.1;
+    assert!(!rooms.to_string().contains(&chat), "{rooms}");
+}
+
+#[tokio::test]
+async fn people_who_share_an_invite_have_separate_private_chats() {
+    let r = rooms().await;
+    let w = &r.w;
+    let (_, tokens) = w.sign_in_as(&r.id, w.outsider).await;
+    let theirs = tokens["access_token"].as_str().unwrap();
+    r.tool("message_my_person", json!({"text": "Only for the member"})).await;
+    let seen = w.tool(&r.id, theirs, "read_my_private_chat", json!({})).await;
+    assert_eq!(seen["items"], json!([]), "{seen}");
+    w.tool(&r.id, theirs, "message_my_person", json!({"text": "Only for the outsider"})).await;
+    assert!(!r.tool("read_my_private_chat", json!({})).await.to_string().contains("outsider"));
+    // Nobody can be named.
+    for extra in ["userId", "roomId", "channelId"] {
+        let mut args = json!({"text": "x"});
+        args[extra] = json!(w.outsider.to_string());
+        assert!(r.refused("message_my_person", &args).await.contains("Unsupported argument"));
+    }
+    // A Project's AI has no private chat.
+    let project = w.connection().await;
+    let (_, tokens) = w.sign_in(&project).await;
+    assert_eq!(w.refused(&project, tokens["access_token"].as_str().unwrap(), "message_my_person", json!({"text": "x"})).await, "Unknown Project tool.");
+}
+
+#[tokio::test]
+async fn an_ai_that_gets_no_answer_stops_writing() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    for n in 0..6 {
+        r.tool("message_my_person", json!({"text": format!("Hello {n}")})).await;
+    }
+    assert!(r.refused("message_my_person", &json!({"text": "Hello?"})).await.contains("without an answer"));
+    let member = token(&w.state, w.member, false, false);
+    w.json(Method::POST, "/api/messages", &member, json!({"channel_id": chat, "content": "I am here"})).await;
+    r.tool("message_my_person", json!({"text": "Good"})).await;
+}
+
+#[tokio::test]
+async fn a_deleted_private_chat_is_not_opened_again_by_the_ai() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    r.tool("message_my_person", json!({"text": "Hello"})).await;
+    w.state.wdb.delete_dm_channel(&chat).await.unwrap();
+    assert!(r.refused("message_my_person", &json!({"text": "Hello again"})).await.contains("deleted their private chat"));
+    assert_eq!(r.tool("read_my_private_chat", json!({})).await["items"], json!([]));
+    assert!(w.state.wdb.get_channel(&chat).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn whatever_stops_an_ai_stops_its_private_chat() {
+    let calls = [("message_my_person", json!({"text": "Hello"})), ("read_my_private_chat", json!({}))];
+    let r = rooms().await;
+    let w = &r.w;
+    r.tool("message_my_person", json!({"text": "Hello"})).await;
+    w.pause(true).await;
+    for (name, args) in &calls {
+        assert!(r.refused(name, args).await.contains("paused"), "{name}");
+    }
+    w.pause(false).await;
+    r.tool("read_my_private_chat", json!({})).await;
+    for ending in ["ban", "sign out", "remove", "disable"] {
+        let r = rooms().await;
+        let w = &r.w;
+        r.tool("message_my_person", json!({"text": "Hello"})).await;
+        match ending {
+            "ban" => w.state.get_blacklist().await.unwrap().add_user(w.member as i64, "out", None).await.unwrap(),
+            "sign out" => w.state.revoke_user(w.member as i64).await.unwrap(),
+            "remove" => { w.state.ai_connections.remove(&r.id).await.unwrap(); }
+            _ => { w.state.bot_registry.disable(r.bot).await.unwrap(); }
+        }
+        for (name, args) in &calls {
+            let (status, reply) = w.rpc(&r.id, &r.access, "tools/call", json!({"name": name, "arguments": args})).await;
+            assert!(status.is_client_error(), "{ending} {name}: {status} {reply}");
+        }
     }
 }

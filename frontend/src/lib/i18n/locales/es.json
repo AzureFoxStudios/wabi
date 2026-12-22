@@ -3755,6 +3755,7 @@
     "ringtone_volume": "Volumen del tono de llamada"
   },
   "cch": {
+    "ai": "La IA puede usar este canal ({names})",
     "kind_text": "Texto",
     "kind_files": "Archivos del proyecto",
     "kind_welcome": "Bienvenida",
@@ -8970,7 +8971,7 @@
     "server_can": "{app} podrá leer y escribir en todas las salas que el propietario del servidor eligió para ella y que tú también puedes abrir. Si el propietario elige otras salas más adelante, eso vale sin volver a preguntarte.",
     "server_rooms": "Ahora mismo son:",
     "server_no_rooms": "Ahora mismo no es ninguna sala. El propietario del servidor aún tiene que elegir salas que tú puedas abrir.",
-    "server_never": "Nunca llega a chats privados, grupos ni espacios humanos.",
+    "server_never": "Nunca llega a tus otros chats privados, grupos ni espacios humanos. Tú y ella tenéis un chat privado: ahí puede escribirte primero. El servidor y la aplicación de IA pueden leer ese chat. Elimínalo para que deje de escribirte.",
     "server_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí va a la aplicación de IA."
   },
   "bots_paused": {
@@ -9016,7 +9017,7 @@
     "loading": "Cargando…",
     "load_failed": "No se pudo cargar.",
     "what": "{app} entra en el servidor con una sola invitación. Puede leer las salas que le des y escribir allí tarjetas, páginas de wiki e hilos del foro. En el chat solo responde cuando alguien la llama.",
-    "limits": "Cada persona que la conecta le da solo las salas que ella misma puede abrir. Nunca llega a chats privados, grupos ni espacios humanos. Las salas nuevas nunca se añaden solas.",
+    "limits": "Cada persona que la conecta le da solo las salas que ella misma puede abrir. Puede escribir en privado a esa persona y a nadie más. Nunca llega a otros chats privados, grupos ni espacios humanos. Al crear un canal nuevo eliges ahí si la IA puede usarlo.",
     "rooms_label": "Salas que {app} puede usar",
     "none_ticked": "No hay ninguna sala marcada. Puedes crear la invitación ahora y elegir salas después; hasta entonces la IA no puede hacer nada.",
     "invite_codex": "Conecta Codex a nuestro servidor de Wabi. Ejecuta esto en una terminal:",

@@ -103,3 +103,15 @@ export async function createServerAiConnection(
 	);
 	return { connection, rooms };
 }
+
+/** Kinds of channel an AI's tools have something to do in. */
+export const aiCanUse = (type: string): boolean => !['category', 'voice', 'stage', 'reception'].includes(type);
+
+/** The names of the AIs connected to the whole server, for the owner; none when that cannot be read. */
+export async function connectedServerAis(origin: string, token: string | null, get: typeof fetch = fetch): Promise<string[]> {
+	try {
+		const response = await get(`${origin}/api/ai-connections/server`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+		const rows: AiConnection[] = response.ok ? (await response.json()).connections : [];
+		return rows.map((row) => row.botName ?? aiAppName(row.app));
+	} catch { return []; }
+}

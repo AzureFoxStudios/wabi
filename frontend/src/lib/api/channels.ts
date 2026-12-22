@@ -10,7 +10,9 @@ export async function createChannelApi(
 	/** When true, server auto-provisions a Lore repo (requires wabi-lore feature). */
 	assetStorage?: boolean,
 	/** Category folder id to nest under (optional). */
-	parentId?: string | null
+	parentId?: string | null,
+	/** Let the AIs connected to the whole server in; only the owner may ask. */
+	aiAccess?: boolean
 ): Promise<CreateChannelResponse> {
 	const token = getAuthToken();
 	// Lore / Asset Storage: UI type is "lore"; server stores ChannelKind::Text + asset_storage.
@@ -31,7 +33,8 @@ export async function createChannelApi(
 			// Single key only. Sending BOTH parent_id and parentId made serde
 			// reject the body as a duplicate field → bare 422 from axum
 			// (folder placement never worked since 573ddee).
-			...(parent ? { parent_id: parent } : {})
+			...(parent ? { parent_id: parent } : {}),
+			...(aiAccess ? { ai_access: true } : {})
 		})
 	});
 	if (!res.ok) {

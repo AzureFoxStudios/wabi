@@ -41,8 +41,15 @@ therefore get different rooms.
 
 The owner changes the rooms later with **Choose its rooms**, which opens "Rooms a bot
 may use" with this AI selected. That list is the only place where its rooms are kept. A
-change counts from the AI's next call. New rooms are never added by themselves. With no
+change counts from the AI's next call. A new room is added only when the owner says so. With no
 room open, `list_rooms` says so in a sentence.
+
+**A new channel:** the form for making one has a box "AI can use this channel", for the
+owner and only while an AI is connected to the whole server. It lets every such AI in and
+asks for no password: the room is new and empty, and the owner let these AIs onto the
+server with their password. This is the one exception to the password rule for giving a bot
+a room. It is off until ticked. If the channel is a human space, the AIs stay out, the
+channel is made all the same and the owner reads why.
 
 | In a room it reaches | Tools |
 |---|---|
@@ -55,7 +62,27 @@ In chat the AI speaks only as an answer to a person's message, at most 15 minute
 that calls it by name, such as `@codex`. The owner can lift that for one bot in one room
 (`POST /api/bot/unprompted`). Cards, wiki pages and threads have no such rule.
 
-**Never reached:** private chats and groups, also when the bot was added to one; human
+### The private chat with your own AI
+
+An AI connected to the whole server has one private chat, with the member whose sign-in it
+works with. `message_my_person` writes there, also first, and `read_my_private_chat` reads
+it. The member needs no @-mention.
+
+- Neither tool takes a person or a chat. Which chat it is follows from the sign-in, so an AI
+  that is talked into something can bother only its own person. People who share an invite
+  have separate chats.
+- A message reaches all of the member's devices, and wakes their phone if they allow
+  notifications for private messages. The notification names the AI and holds no text.
+- The server reads this chat, and so does the AI app: it is not end-to-end encrypted. The
+  Allow page says so before the button. A chat that already exists keeps its mode, and while
+  encryption is pending there the AI is told that it cannot use it.
+- After six messages in an hour without an answer the AI is refused until the member writes.
+- Deleting the chat stops it. The AI cannot make it again; messaging the AI does.
+- Wabi does not wake an AI. It sees an answer when it is running and looks.
+- Everything that stops the AI stops this too: pause, ban, sign out everywhere, a new bot
+  key, removing the connection.
+
+**Never reached:** all other private chats and groups, also when the bot was added to one; human
 spaces; the personal Planner; Lore files; the contents of attached files.
 
 The AI also gets polite instructions with reasons: leave the talking to people unless

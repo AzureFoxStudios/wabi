@@ -11,6 +11,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { CreateableChannelType } from '$lib/channelStore';
+	import { aiCanUse } from '$lib/aiConnections';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
@@ -22,6 +23,10 @@
 	export let newChannelDescription: string;
 	export let newChannelType: CreateableChannelType;
 	export let forceSpoiler = false;
+	/** The AIs connected to the whole server; empty for anyone but the owner. */
+	export let aiNames: string[] = [];
+	export let aiAccess = false;
+	export let onAiAccessChange: (value: boolean) => void = () => {};
 	export let createError = '';
 	export let creatingChannel = false;
 	/** A6: Asset Storage option only when lore addon is enabled on this server. */
@@ -194,6 +199,18 @@
 			/>
 			<span>{$_('cch.spoiler')}</span>
 		</label>
+
+		{#if aiNames.length && aiCanUse(newChannelType)}
+			<label class="w-choice create-gap create-ai">
+				<input
+					class="w-check"
+					type="checkbox"
+					checked={aiAccess}
+					on:change={(e) => onAiAccessChange((e.currentTarget as HTMLInputElement).checked)}
+				/>
+				<span>{$_('cch.ai', { values: { names: aiNames.map((name) => `@${name}`).join(', ') } })}</span>
+			</label>
+		{/if}
 
 		{#if createError}
 			<p class="create-channel-error" role="alert"><Icon name="alert" size={14} />{createError}</p>

@@ -336,7 +336,11 @@ works only while that member keeps access to the Project; or it is for the whole
 (on the branch `claude/bold-pasteur-gfch5s` only). For the whole server every call asks
 three things again: is the room open to the bot, can the member open it, and, for a write,
 may the member write there now. The AI gets the overlap. Any other room, private chats and
-human spaces included, answers like one that does not exist. A connection never changes
+human spaces included, answers like one that does not exist. The one exception is the
+private chat of the AI with the member it works for (`api/ai_private_chat.rs`): its id follows from
+the session, no tool takes one, and it is readable by the server, which the Allow page says. The
+owner can also let these AIs into a channel while making it, without a second password; every other
+grant of a room to a bot still needs one. A connection never changes
 from one kind to the other. What this does not stop: an AI that is talked into something
 by a message it reads can do it in every room of that overlap, and what it has read, the
 AI's own service has. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.

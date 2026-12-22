@@ -8,7 +8,7 @@
 //! needs their right to write there now, and a connection for the whole server
 //! reaches only rooms they can open now. Both are asked at every call.
 
-use super::{ai_connect::Member, bots, forum, messages, project_tasks, wiki};
+use super::{ai_connect::Member, ai_private_chat, bots, forum, messages, project_tasks, wiki};
 use crate::{
     ai_connections::{Connection, Reach},
     auth_extractor::AuthUser,
@@ -23,6 +23,9 @@ const TOOLS: &str = include_str!("../../assets/ai_connect/tools.json");
 const INSTRUCTIONS: &str = include_str!("../../assets/ai_connect/instructions.txt");
 const LINKS: &str = include_str!("../../assets/ai_connect/code-link-guidance.txt");
 const ROOMS: &str = include_str!("../../assets/ai_connect/whole-server.json");
+const PRIVATE_CHAT: &str = include_str!("../../assets/ai_connect/private-chat.json");
+const PRIVATE_CHAT_INSTRUCTIONS: &str = "One private chat is open to you: yours with the person who connected you. message_my_person writes to them there, and read_my_private_chat shows what they wrote. All other private chats stay closed.";
+const NO_CHAT: &str = "There is no private chat between you and this person at the moment.";
 const ROOMS_INSTRUCTIONS: &str = include_str!("../../assets/ai_connect/whole-server-instructions.txt");
 // These but NO_ROOMS are the helper's own sentences; a test compares them.
 const ROOM_NEEDED: &str = "This connection has no default room. Call list_rooms and pass one of its roomId values.";
@@ -54,6 +57,9 @@ fn tools(reach: &Reach) -> Vec<Value> {
         tool["inputSchema"]["properties"]["roomId"] = rooms["roomId"].clone();
         out.push(tool);
     }
+    // Not in the helper, which works for no particular person.
+    let own: Vec<Value> = serde_json::from_str(PRIVATE_CHAT).expect("bundled private chat tools");
+    out.extend(own);
     out
 }
 
@@ -74,7 +80,10 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
                 "protocolVersion": if PROTOCOLS.contains(&asked) { asked } else { PROTOCOLS[0] },
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "wabi", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": match connection.reach { Reach::Project(_) => INSTRUCTIONS, Reach::WholeServer => ROOMS_INSTRUCTIONS },
+                "instructions": match connection.reach {
+                    Reach::Project(_) => INSTRUCTIONS.to_owned(),
+                    Reach::WholeServer => format!("{}\n\n{PRIVATE_CHAT_INSTRUCTIONS}", ROOMS_INSTRUCTIONS.trim_end()),
+                },
             })
         }
         "ping" => json!({}),
@@ -145,6 +154,9 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
             if name == "list_rooms" {
                 return Ok(room_list(rooms, &bot, connection, &args));
             }
+            if matches!(name, "message_my_person" | "read_my_private_chat") {
+                return private_chat(state, bot, member, name, &args).await.map_err(words);
+            }
             let asked = args.as_object_mut().and_then(|args| args.remove("roomId")).ok_or(ROOM_NEEDED)?;
             rooms.into_iter().find(|room| room["id"] == asked).ok_or(ROOM_NOT_OPEN)?
         }
@@ -171,6 +183,26 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
         }
     } else {
         out["contentTrust"] = json!(ROOM_TRUST);
+    }
+    Ok(out)
+}
+
+/// Takes no room and no person: see `ai_private_chat`.
+async fn private_chat(state: Arc<AppState>, bot: AuthUser, member: Member, name: &str, args: &Value) -> Result<Value> {
+    if name == "message_my_person" {
+        return ai_private_chat::write(state, bot, member, &args["text"]).await;
+    }
+    let own = bot.user_id;
+    let rows = ai_private_chat::read(state, bot, member).await?;
+    let none = rows.is_none();
+    let mut out = slice(rows.unwrap_or_default(), args);
+    each(&mut out, |message| {
+        let mut row = chat_message(message, args);
+        row["fromYou"] = json!(message["user_id"] == own.to_string());
+        row
+    });
+    if none {
+        out["note"] = json!(NO_CHAT);
     }
     Ok(out)
 }
@@ -515,8 +547,10 @@ mod tests {
         let whole = names(Reach::WholeServer);
         assert_eq!(whole[0], "list_rooms");
         assert_eq!(whole[1..11], project);
-        assert_eq!(whole[11..], ["read_chat", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread"]);
-        assert!(tools(&Reach::WholeServer)[1..].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
+        assert_eq!(whole[11..], ["read_chat", "reply_in_chat", "list_threads", "read_thread", "create_thread", "post_in_thread", "message_my_person", "read_my_private_chat"]);
+        // The private chat is the member's own: nothing to choose.
+        assert!(tools(&Reach::WholeServer)[17..].iter().all(|tool| tool["inputSchema"]["properties"].as_object().unwrap().keys().all(|key| ["text", "offset", "limit", "textOffset"].contains(&key.as_str()))));
+        assert!(tools(&Reach::WholeServer)[1..17].iter().all(|tool| tool["inputSchema"]["properties"]["roomId"].is_object()));
     }
 
     #[test]

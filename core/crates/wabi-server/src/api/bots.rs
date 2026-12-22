@@ -439,6 +439,34 @@ async fn set_bot_channel_access(
     result
 }
 
+/// Let the AIs connected to the whole server into a room the owner is just
+/// making. Unlike `set_bot_channel_access` this asks for no password again: the
+/// room is new and empty, and the owner let these AIs onto the server with their
+/// password. Call it only for a room made in the same request.
+pub(super) async fn let_connected_ais_in(state: &Arc<AppState>, auth: &AuthUser, channel_id: &str) -> Result<()> {
+    let membership = state.membership_gate.clone().write_owned().await;
+    let (actor, channel_id) = (auth.user_id, channel_id.to_owned());
+    state.owner_bot_operation(auth.clone(), move |state| async move {
+        let _membership = membership;
+        let channel = state.wdb.get_channel(&channel_id).await?.ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+        refuse_human_space(&state, &channel).await?;
+        let mut any = false;
+        for (connection, _) in state.ai_connections.reaching(&crate::ai_connections::Reach::WholeServer).await {
+            let bot = connection.bot_user_id;
+            if state.bot_registry.admit_fingerprint(bot, &connection.bot_key).await.is_none() {
+                continue;
+            }
+            any = true;
+            if !crate::channel_access::is_member(&state, bot as i64, &channel_id).await? {
+                state.wdb.add_channel_member(&channel_id, bot, wabidb::domain::MemberRole::Member).await?;
+                crate::socketio::announce_new_shared_members(&state, &channel_id, bot as i64);
+                state.bot_policy.record(AuditEvent::new(bot, "channel_granted").channel(&channel_id).actor(actor)).await;
+            }
+        }
+        if any { Ok(()) } else { Err(AppError::BadRequest("No AI is connected to this server yet. Connect one under Server Center > AI.".into())) }
+    }).await
+}
+
 /// POST /api/bot/unprompted — owner allows (or stops allowing) one bot to post
 /// in one granted channel without a trigger, e.g. for scheduled summaries.
 async fn handle_unprompted(
@@ -558,6 +586,12 @@ async fn handle_send_message(
     post_as_bot(state, auth, req, None).await
 }
 
+/// The private chat of an AI with the member whose sign-in it works with
+/// (`ai_private_chat`). Never true for a bot that posts with its own key.
+fn in_own_chat(bot: u64, channel_id: &str, member: Option<Member>) -> bool {
+    member.is_some_and(|member| channel_id == super::ai_private_chat::chat_id(member.id, bot as i64))
+}
+
 /// `handle_send_message`, also for an AI invite: then `member` is the person
 /// whose sign-in the AI works with. The post needs their right to write there
 /// as well, checked under the same lock, and the bot log names them.
@@ -648,6 +682,23 @@ pub(super) async fn post_as_bot(
         "type": req.message_type.clone().unwrap_or_else(|| "text".into()),
         "isBot": true,
     });
+
+    // As for a person's private message: every device of the member hears it,
+    // also with the chat closed, and their phone is woken with the AI's name and
+    // no text. No webhook gets a private chat.
+    if let Some(member) = member.filter(|_| in_own_chat(sender_id, &req.channel_id, member)) {
+        if let Some(io) = state.socket_io() {
+            let _ = io.to(format!("user-{}", member.id)).emit("message", &json!({ "channelId": &req.channel_id, "message": message_view })).await;
+        }
+        super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
+        return Ok(Json(BotSendMessageResponse {
+            message_id,
+            channel_id: req.channel_id,
+            content: req.content,
+            username: sender_username,
+            is_bot: true,
+        }));
+    }
 
     // Broadcast to all connected socket clients in the channel.
     let msg_payload = json!({
@@ -818,6 +869,7 @@ async fn authorize_bot_post<'a>(
         channel.channel_kind,
         req.reply_to.as_deref(),
         hidden_before,
+        member,
     )
     .await?;
     Ok((credential, retention_guard))
@@ -829,7 +881,8 @@ async fn authorize_bot_post<'a>(
 /// channel therefore cannot make it post anywhere a person did not call it.
 /// With the exception a post needs no call, but a message it names must still
 /// be one of this channel. A DM or group never takes the exception, even one
-/// stored before the route refused it there.
+/// stored before the route refused it there. The one private chat that takes
+/// posts without a call is that of an AI with the member it works for.
 async fn require_trigger(
     state: &AppState,
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
@@ -838,7 +891,11 @@ async fn require_trigger(
     kind: wabidb::domain::ChannelKind,
     reply_to: Option<&str>,
     hidden_before: Option<i64>,
+    member: Option<Member>,
 ) -> Result<()> {
+    if in_own_chat(bot_user_id, channel_id, member) {
+        return Ok(());
+    }
     let unprompted = !crate::channel_access::is_conversation(kind)
         && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await;
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
