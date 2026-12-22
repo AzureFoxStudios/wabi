@@ -169,6 +169,15 @@ def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None, 
                           capture_output=True, text=True, timeout=120, env=env, cwd=cwd, preexec_fn=before)
 
 
+def one_line(text: str) -> str:
+    """PowerShell's error text without its colours and its bars, on one line.
+
+    PowerShell wraps an error to the width of the window, and that width differs
+    between machines, so a sentence can be cut anywhere.
+    """
+    return ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', text).split())
+
+
 def marked_json(stdout: str, mark: str):
     for line in stdout.splitlines():
         if line.startswith(mark):
@@ -373,7 +382,7 @@ class WindowsSetupBehaviourTest(unittest.TestCase):
         self.assertIsNone(out['json'], 'the script returned a result')
         self.assertTrue(out['env'] == text.encode('utf-8'), '.env changed although the script stopped')
         self.assertEqual(out['files'], ['.env', 'frontend/'])
-        self.assertIn('The server refuses to start unless it is true or false', out['stderr'])
+        self.assertIn('The server refuses to start unless it is true or false', one_line(out['stderr']))
 
     def test_next_steps_name_the_relay_for_the_fresh_result(self):
         out = self.run_ok(None, self.PUBLIC, True)
@@ -474,7 +483,7 @@ class WindowsEnvLineFormsTest(unittest.TestCase):
         self.assertNotEqual(out['code'], 0, 'the script did not stop')
         self.assertIsNone(out['json'], 'the script returned a result')
         self.assertTrue(out['env'] == text.encode('utf-8'), '.env changed although the script stopped')
-        self.assertIn('The server refuses to start unless it is true or false', out['stderr'])
+        self.assertIn('The server refuses to start unless it is true or false', one_line(out['stderr']))
 
     def test_relative_root_from_another_working_directory_finds_the_relay_lines(self):
         out = self.run_ok('WABI_TURN_ENABLED = false\n', relative_root=True)
@@ -554,9 +563,12 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         return raw.decode('utf-8-sig').splitlines()
 
     def assert_no_secret(self, text: str, secrets: list[str]):
+        # Also without spaces: a wrapped error can cut a value in two.
+        joined = one_line(text).replace(' ', '')
         for secret in secrets:
             if secret:
                 self.assertFalse(secret in text, 'the output holds a secret value')
+                self.assertFalse(one_line(secret).replace(' ', '') in joined, 'the output holds a secret value')
 
     def test_rerun_keeps_unowned_lines_and_saves_one_copy(self):
         old = '\n'.join(self.UNOWNED + ['FRONTEND_URL=http://localhost:3001']) + '\n'
@@ -794,8 +806,10 @@ class WindowsRerunKeysTest(unittest.TestCase):
         self.assertRegex(value, r'^[A-Za-z0-9+/=]+$')
 
     def assert_not_shown(self, out: dict, *values: str):
+        text = out['stdout'] + out['stderr']
+        joined = one_line(text).replace(' ', '')
         for value in values:
-            self.assertFalse(value in out['stdout'] + out['stderr'], 'the output holds a key or part of one')
+            self.assertFalse(value in text or value in joined, 'the output holds a key or part of one')
 
     def sign_in_key_lines(self, out: dict) -> list[str]:
         return [line for line in out['stdout'].splitlines()
@@ -992,8 +1006,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 text = f'WABI_JWT_KEY={old}\nJWT_SECRET={FAKE_JWT_SECRET}\n'
                 out = self.run_case(text)
                 self.stopped(out, text, ['.env', 'frontend/'])
-                self.assertIn('WABI_JWT_KEY in .env is not a sign-in key the server accepts', out['stderr'])
-                self.assertIn('the server will not start', out['stderr'])
+                self.assertIn('WABI_JWT_KEY in .env is not a sign-in key the server accepts', one_line(out['stderr']))
+                self.assertIn('the server will not start', one_line(out['stderr']))
                 self.assert_not_shown(out, old, FAKE_JWT_SECRET)
 
     def test_valid_wabi_jwt_key_is_kept_and_no_jwt_secret_is_written(self):
@@ -1039,8 +1053,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 out = self.run_case(text, SEGMENT)
                 self.stopped(out, text, ['.env', 'data/', 'data/wabi-server/', 'data/wabi-server/wabidb/',
                                          'data/wabi-server/wabidb/0000.seg', 'frontend/'])
-                self.assertIn(f'{name} in .env is not a sign-in key the server accepts', out['stderr'])
-                self.assertIn('on 2 lines', out['stderr'])
+                self.assertIn(f'{name} in .env is not a sign-in key the server accepts', one_line(out['stderr']))
+                self.assertIn('on 2 lines', one_line(out['stderr']))
                 self.assert_not_shown(out, 'q7-test-only', FAKE_WABI_JWT_KEY)
 
     def test_jwt_secret_on_two_lines_is_left_alone_and_named(self):
@@ -1159,7 +1173,7 @@ class WindowsRerunKeysTest(unittest.TestCase):
                               'the server will not start like that', '.env.bak-',
                               'everyone then signs in again',
                               '[System.Security.Cryptography.RandomNumberGenerator]'):
-                    self.assertIn(words, out['stderr'])
+                    self.assertIn(words, one_line(out['stderr']))
 
     def test_anything_but_a_start_up_file_in_the_database_folder_counts_as_data(self):
         # Only exact regular files qualify (bootstrap_guard.rs): a folder or a
@@ -1180,7 +1194,7 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 out = self.run_case('FOO=bar\n', prepare=prepare)
                 self.assertNotEqual(out['code'], 0, 'the script did not stop')
                 self.assertTrue(out['env'] == b'FOO=bar\n', '.env changed although the script stopped')
-                self.assertIn('This server has data but no sign-in key', out['stderr'])
+                self.assertIn('This server has data but no sign-in key', one_line(out['stderr']))
 
     def test_start_up_files_alone_do_not_count_as_data(self):
         files = {'data/wabi-server/wabidb/.lock': b'', 'data/wabi-server/wabidb/.wabi-secret-publication.lock': b'',
@@ -1853,7 +1867,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.assertIn('podman compose --profile turn up -d --build', done.stdout)
                 else:
                     self.assertNotEqual(done.returncode, 0, 'the script did not stop')
-                    self.assertIn('The server refuses to start unless it is true or false', done.stderr)
+                    self.assertIn('The server refuses to start unless it is true or false', one_line(done.stderr))
                     self.assertFalse(changed, '.env changed although the script stopped')
 
     # A quoted value that runs over several lines
@@ -2522,7 +2536,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
                 self.assertTrue((root / name).read_bytes() == text.encode(), f'{name} is not as it was')
             self.assertEqual([name for name in out['files'] if '.bak-' in name], [])
         # PowerShell breaks long error lines, so compare the words only.
-        out['error'] = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        out['error'] = one_line(out['stderr'])
         self.assertIn('No file was changed', out['error'])
         for text in (out['stdout'], out['error']):
             self.assertFalse(FAKE_ROOT_KEY in text or FAKE_RELAY_KEY in text, 'the output holds a secret value')
@@ -2552,7 +2566,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
                         (root / folder).mkdir()
                     out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, file_limit=file_limit)
                     self.assertNotEqual(out['code'], 0, 'the script did not stop')
-                    self.assertIn('No file was changed', ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split()))
+                    self.assertIn('No file was changed', one_line(out['stderr']))
                     self.assertEqual([name for name in out['files'] if not name.endswith('/')], [])
 
     def test_a_copy_that_does_not_fit_is_not_left_half_written(self):
@@ -2574,7 +2588,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
             copies = list(root.glob('.env.bak-*'))
             self.assertEqual(len(copies), 1)
             self.assertTrue(copies[0].read_bytes() == self.ENV.encode(), 'the copy is not the old .env')
-            error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+            error = one_line(out['stderr'])
             self.assertIn(f'The old text of .env is in {copies[0].name}: put it back from there before you start', error)
             self.assertNotIn('No file was changed', error)
 
@@ -2594,7 +2608,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
             self.assertTrue((root / '.env').read_bytes() == self.ENV.encode(), '.env is not as it was')
             self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o444)
             copies = [copy.name for copy in root.glob('.env.bak-*')]
-        error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        error = one_line(out['stderr'])
         self.assertIn('Could not write Caddyfile', error)
         self.assertIn('No file was changed', error)
         for text in (out['stdout'], error):
