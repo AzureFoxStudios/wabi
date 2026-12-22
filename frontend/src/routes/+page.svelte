@@ -315,6 +315,13 @@
 				let reconnectAttempts = 0;
 				const maxReconnectAttempts = 10;
 				const probeReconnect = () => {
+					// The sign-in form is on screen meanwhile. Once the person has signed in there, a
+					// second connection from here would replace theirs and empty the member list: this
+					// happened on every newly added server, where a token suddenly appears.
+					if (disposed || loggedIn) {
+						clearInterval(reconnectTimer);
+						return;
+					}
 					reconnectAttempts++;
 					const token = getAuthToken();
 					if (token) {
@@ -322,7 +329,7 @@
 							headers: { 'Authorization': `Bearer ${token}` },
 							signal: AbortSignal.timeout(5000)
 						}).then((res) => {
-							if (res.ok && !disposed) {
+							if (res.ok && !disposed && !loggedIn) {
 								clearInterval(reconnectTimer);
 								void ensureLayoutRouter();
 								loggedIn = true;
