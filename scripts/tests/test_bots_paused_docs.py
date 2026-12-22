@@ -53,9 +53,13 @@ class BotsPausedDocs(unittest.TestCase):
         self.assertNotRegex(text, r"requests? (is|are) refused|the same worker takes it back")
         self.assertNotRegex(text, FALSE)
 
-    def test_status_says_it_has_not_shipped(self):
-        status = " ".join((ROOT / "docs/PROJECT_STATUS.md").read_text(encoding="utf-8").split())
-        self.assertRegex(status, r"Pause all bots[^#]*`claude/bold-pasteur-gfch5s` only[^#]*not in `main`, not live")
+    def test_status_says_where_it_runs_and_what_was_not_tried(self):
+        """It went live before it was in main, so the page has to name both, and the missing trial."""
+        text = section("docs/PROJECT_STATUS.md", "## Pause all bots")
+        self.assertRegex(text, r"live since \d+ \w+ \d{4}|not live")
+        self.assertRegex(text, r"in `main`")
+        self.assertIn("not tried with a real AI app", text)
+        self.assertNotRegex(text, FALSE)
 
 
 if __name__ == "__main__":
