@@ -139,7 +139,7 @@
 {/if}
 
 <style>
-	.project-map { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px var(--w-gutter) 20px; color: var(--w-text); }
+	.project-map { container: map / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px var(--w-gutter) 20px; color: var(--w-text); }
 
 	/* Where the work is: one line across the page, filled to the stage it has reached. */
 	.pipeline { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; padding: 18px 0 0; list-style: none; }
@@ -176,5 +176,9 @@
 
 	@container stage (max-width: 599.98px) {
 		.map-columns { grid-template-columns: minmax(0, 1fr); }
+	}
+	/* Room for three columns (3 × 14.5rem, less the bleed) but not four: the fourth takes the whole next row. */
+	@container map (min-width: 41rem) and (max-width: 55.4rem) {
+		.map-columns > section:nth-child(4):last-child { grid-column: 1 / -1; }
 	}
 </style>
