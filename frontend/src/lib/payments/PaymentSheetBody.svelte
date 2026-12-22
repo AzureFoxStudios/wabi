@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './payments.css';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '../components/BaseModal.svelte';
 	import { brandName } from '$lib/branding';
@@ -191,16 +192,16 @@
 	});
 </script>
 
-<BaseModal {isOpen} onClose={onClose} width="680px" {overlayZIndex} title={sheetTitle} subtitle={sheetIntro} headerTag={targetHeaderLabel}>
-	<div class="sheet-body">
+<BaseModal padded {isOpen} onClose={onClose} width="680px" {overlayZIndex} title={sheetTitle} subtitle={sheetIntro} headerTag={targetHeaderLabel}>
+	<div class="pay">
 		{#if loadingProviders}
 			<p class="hint">{$_('payment_sheet.loading')}</p>
 		{/if}
 		{#if providersError}
-			<p class="error">{providersError}</p>
+			<p class="error" role="alert">{providersError}</p>
 		{/if}
 		{#if accessStatus && !accessStatus.canCreate}
-			<p class="error">{accessStatus.reason || $_('payment_sheet.cannot_create')}</p>
+			<p class="error" role="alert">{accessStatus.reason || $_('payment_sheet.cannot_create')}</p>
 		{/if}
 		{#if !loadingProviders && providersLoaded && providers.length === 0}
 			<p class="hint">
@@ -251,15 +252,15 @@
 			</p>
 		{/if}
 
-		<label class="checkbox-row">
+		<label class="check">
 			<input type="checkbox" bind:checked={showOptionalNote} />
 			<span>{isThaiPromptPayDraft ? $_('payment_sheet.note_private') : $_('payment_sheet.note')}</span>
 		</label>
 
 		{#if showOptionalNote}
-			<label class="wide-field">
+			<label>
 				<span>{$_('payment_sheet.note_label')}</span>
-				<input type="text" bind:value={description} maxlength="200" placeholder={$_('payment_sheet.optional')} />
+				<input class="w-field" type="text" bind:value={description} maxlength="200" placeholder={$_('payment_sheet.optional')} />
 			</label>
 		{/if}
 
@@ -269,10 +270,10 @@
 			</p>
 		{/if}
 
-		<div class="actions">
-			<button class="action" onclick={() => onLoadProviders?.()} disabled={loadingProviders}>{$_('payment_sheet.refresh_providers')}</button>
+		<div class="buttons">
+			<button class="w-btn w-btn--quiet" onclick={() => onLoadProviders?.()} disabled={loadingProviders}>{$_('payment_sheet.refresh_providers')}</button>
 			<button
-				class="action primary"
+				class="w-btn w-btn--primary"
 				onclick={() => onCreateIntent?.()}
 				disabled={creatingIntent || providers.length === 0 || Boolean(accessStatus && !accessStatus.canCreate) || missingRequiredThaiPromptPayReference}
 			>
@@ -281,10 +282,10 @@
 		</div>
 
 		{#if actionInfo}
-			<p class="info">{actionInfo}</p>
+			<p class="info" role="status">{actionInfo}</p>
 		{/if}
 		{#if actionError}
-			<p class="error">{actionError}</p>
+			<p class="error" role="alert">{actionError}</p>
 		{/if}
 
 		{#if activeIntent}

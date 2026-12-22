@@ -29,7 +29,6 @@ type Rule = keyof typeof RULES;
 // projector letterbox in slides.css / present.css is deliberately black, and the W key's blank screen
 // there is deliberately white (the counterpart of B): they are the room around the slide, not app chrome.
 const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
-	'lib/components/FfxivReferencePanel.css': { hex: 10, rgb: 21, legacy: 27, frost: 1 },
 	'lib/components/WhiteboardCanvas.css': { hex: 2 },
 	'lib/components/ZipPreviewPanel.css': { hex: 16, rgb: 9, legacy: 17 },
 	'lib/components/lore/loreWorkspace.css': { hex: 16, legacy: 4 },
@@ -54,7 +53,6 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/ml-spoiler.css': { rgb: 1, legacy: 2 },
 	'styles/components/ml-translated.css': { legacy: 5 },
 	'styles/components/model-viewer-3d.css': { hex: 31, legacy: 5 },
-	'styles/components/payment-sheet.css': { hex: 11, rgb: 33, legacy: 18 },
 	'styles/components/reader-tab.css': { hex: 19 },
 	'styles/components/settings-mobile.css': { rgb: 1, legacy: 2 },
 	'styles/components/sidebar-profile.css': { hex: 8, rgb: 11, legacy: 4 },
