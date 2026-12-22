@@ -28,4 +28,11 @@ describe('reaction attribution', () => {
 		expect(reactionPresentation(['user-7bad'], [other], undefined, 'Unknown user'))
 			.toEqual({ userReacted: false, tooltip: 'Unknown user' });
 	});
+
+	test('no signed-in person yet: null just after sign-in reads like undefined', () => {
+		for (const nobody of [null, undefined]) {
+			expect(reactionPresentation(['user-7', 'user-42'], [other], nobody, 'Unknown user'))
+				.toEqual({ userReacted: false, tooltip: 'Other, Unknown user' });
+		}
+	});
 });

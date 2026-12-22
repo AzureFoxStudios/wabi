@@ -6,7 +6,7 @@
 	import { listedRoles } from '$lib/serverRoles';
 
 	export let message: Message;
-	export let currentUser: User | undefined;
+	export let currentUser: User | null | undefined;
 	export let users: User[];
 	export let emojis: Emoji[];
 	export let onToggleReaction: (messageId: string, emojiId: string) => void;
