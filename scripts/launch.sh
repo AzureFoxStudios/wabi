@@ -234,8 +234,10 @@ upsert_env_file_key() {
     return
   fi
 
-  if grep -Eq "^${key}=" "$file"; then
-    sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
+  # LC_ALL=C: in a UTF-8 locale sed's "." does not match a byte that is not
+  # UTF-8, and the line would stay as it was.
+  if LC_ALL=C grep -aEq "^${key}=" "$file"; then
+    LC_ALL=C sed -i.bak -E "s|^${key}=.*$|${key}=${value}|" "$file"
     rm -f "${file}.bak"
     return
   fi
@@ -265,36 +267,10 @@ settle_call_relay_env() {
   local uri_present="" uri_certain="" uri_verdict="" uri_value="" uri_host="" uri_where="" shared_line=""
   local secret_present="" secret_certain="" secret_verdict="" secret_readings="" secret_key="" secret_match=""
   local mark_certain="" mark="" lines_certain=false crlf=false unsure_said=""
-  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" reading=""
+  local hmac_key="" hmac_readings="" host="" reason="" hmac_generate=false hmac_placeholder="" placeholder="" reading=""
   local plan_enabled="" plan_uri="" plan_switch="" paused_uri="" secret_in_force=""
   local RELAY_PRESENT="" RELAY_READINGS="" RELAY_OPAQUE="" RELAY_VERDICTS="" RELAY_VERDICT="" RELAY_CERTAIN=""
   local crlf_warning='[launch] Warning: .env has Windows line endings (CR). coturn gets TURN_HMAC_KEY and TURN_EXTERNAL_IP through this script with the CR kept and will not start. Save .env with Unix line endings (for example: cp .env .env.crlf-copy && sed -i "s/\r$//" .env) and run again.'
-
-  # Reads the line in force for KEY (the last one) the ways an env-file
-  # reader such as Docker Compose, docker-compose v1 or podman-compose may
-  # read it. Sets RELAY_PRESENT (yes, no, or maybe when every matching line
-  # uses export), RELAY_READINGS (the possible values, one per line, with no
-  # duplicates) and RELAY_OPAQUE (true when launch.sh cannot list every
-  # reading: '$', a backquote, a backslash, an unclosed quote, export, spaces
-  # around '=' or before the key, or a value or reading whose first or last
-  # character is not printable ASCII: the server's trim strips Unicode spaces
-  # such as U+00A0, which the C-locale trim here keeps). Never prints a value.
-
-  # Reads KEY with call_relay_read and maps each reading to what the server makes
-  # of it (config.rs TurnStartupConfig): WABI_TURN_ENABLED gives off, on or
-  # refused; WABI_TURN_URI gives ok or refused; a secret gives blank or set;
-  # any other key gives its trimmed, lowercased value. A missing line gives
-  # off, refused or missing. Sets RELAY_VERDICTS (one per line), RELAY_CERTAIN
-  # (true when the line is not opaque, not maybe, and every reading agrees)
-  # and RELAY_VERDICT (that verdict, or "mixed").
-
-  # Trims spaces, tabs and CR at both ends, as the server's trim does for
-  # ASCII (non-ASCII edges make a line opaque instead).
-
-  # The first reading: CR dropped, quotes and any comment stripped.
-
-  # Compares two reading lists: equal (one reading each, the same), differs
-  # (no pair is equal) or maybe.
 
   # Names a line launch.sh cannot read for sure, once. Never prints a value.
   _relay_unsure() {
@@ -308,22 +284,31 @@ settle_call_relay_env() {
       fi
     fi
   }
+  # Writes $1=$2 to .env, and gives coturn that value (through the shell) only
+  # when the line is there: the server reads .env. Returns 1 when it is not.
   _relay_write() {
     upsert_env_file_key "$ENV_FILE" "$1" "$2"
+    if ! LC_ALL=C grep -aqxF -- "$1=$2" "$ENV_FILE"; then
+      echo "[launch] Warning: launch.sh could not write the $1 line in .env, so it stopped changing the relay lines there. The call relay is as .env says, whatever is said above. Fix that line by hand and run again."
+      return 1
+    fi
     export "$1=$2"
   }
   # Writes the plan. Switching on: TURN_HMAC_KEY, WABI_TURN_URI,
   # LAUNCH_CALL_RELAY_SWITCH, then WABI_TURN_ENABLED=true last. Switching off:
   # WABI_TURN_ENABLED=false first. A run stopped between two writes leaves
-  # lines the server accepts.
+  # lines the server accepts, so the first line that is not written ends it.
+  # "|| return 0" also turns set -e off inside upsert_env_file_key: a sed that
+  # fails there no longer ends the script, _relay_write notices instead. When
+  # .env cannot be written at all, the later upsert calls still end the script.
   _relay_commit() {
     if [[ "$plan_enabled" == "false" ]]; then
-      _relay_write WABI_TURN_ENABLED false
-      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
+      _relay_write WABI_TURN_ENABLED false || return 0
+      [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || true
       return 0
     fi
     if [[ "$hmac_generate" == "true" ]]; then
-      _relay_write TURN_HMAC_KEY "$hmac_key"
+      _relay_write TURN_HMAC_KEY "$hmac_key" || return 0
       call_relay_read "$ENV_FILE" TURN_SHARED_SECRET
       if [[ -n "$RELAY_READINGS" ]]; then
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read. TURN_SHARED_SECRET in .env was never read by anything; you may delete that line."
@@ -331,9 +316,9 @@ settle_call_relay_env() {
         echo "[launch] Wrote TURN_HMAC_KEY, the secret coturn and the server both read."
       fi
     fi
-    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri"
-    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch"
-    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled"
+    [[ -z "$plan_uri" ]] || _relay_write WABI_TURN_URI "$plan_uri" || return 0
+    [[ -z "$plan_switch" ]] || _relay_write LAUNCH_CALL_RELAY_SWITCH "$plan_switch" || return 0
+    [[ -z "$plan_enabled" ]] || _relay_write WABI_TURN_ENABLED "$plan_enabled" || return 0
     return 0
   }
   # Sets secret_in_force to what the server will sign with once the plan is
@@ -353,7 +338,7 @@ settle_call_relay_env() {
     elif [[ "$hmac_generate" == "true" ]]; then
       secret_in_force=set
     else
-      call_relay_verdict_of TURN_HMAC_KEY
+      call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
       if [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" && "$RELAY_READINGS" == *$'\n'* ]]; then
         secret_in_force=hmac_maybe
       elif [[ "$RELAY_CERTAIN" == "true" && "$RELAY_VERDICT" == "set" ]]; then
@@ -375,13 +360,9 @@ settle_call_relay_env() {
   }
   # Prints the number of the line in .env that is in force (the last one).
   _relay_line_number() {
-    grep -nE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
+    LC_ALL=C grep -anE "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d: -f1 || true
   }
-  # Where the relay address $1 points, compared with TURN_EXTERNAL_IP's
-  # $host: sets uri_host and uri_where (here, elsewhere or unknown). Host
-  # names are not resolved, so they stay unknown.
-
-  # The report for a relay address that certainly names another machine.
+  # The report for an address call_relay_where takes to be another machine's.
   _relay_elsewhere_line() {
     echo "[launch] Call relay: on, using WABI_TURN_URI from .env (set by you), which names $CALL_RELAY_URI_HOST, while TURN_EXTERNAL_IP gives $host. The coturn this run started is not that relay; that relay must use the same secret as the server. If WABI_TURN_URI should name this machine, fix it."
   }
@@ -390,7 +371,7 @@ settle_call_relay_env() {
   # hmac_generate, hmac_key and the plan_* values, which _relay_commit writes.
   # Its only stops (exit 1) therefore come before any write.
   _relay_decide() {
-  call_relay_verdict_of WABI_TURN_ENABLED
+  call_relay_verdict_of WABI_TURN_ENABLED "$ENV_FILE"
   enabled_present="$RELAY_PRESENT"; enabled_certain="$RELAY_CERTAIN"
   enabled="$RELAY_VERDICT"; enabled_verdicts="$RELAY_VERDICTS"
   if [[ "$enabled_certain" == "true" ]]; then
@@ -399,12 +380,12 @@ settle_call_relay_env() {
   elif [[ $'\n'"$enabled_verdicts"$'\n' == *$'\n'on$'\n'* ]]; then
     enabled_any_on=true
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"
-  call_relay_verdict_of WABI_TURN_SECRET
+  call_relay_verdict_of WABI_TURN_SECRET "$ENV_FILE"
   secret_present="$RELAY_PRESENT"; secret_certain="$RELAY_CERTAIN"
   secret_verdict="$RELAY_VERDICT"; secret_readings="$RELAY_READINGS"
-  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH
+  call_relay_verdict_of LAUNCH_CALL_RELAY_SWITCH "$ENV_FILE"
   mark_certain="$RELAY_CERTAIN"; mark="$RELAY_VERDICT"
   if [[ "$enabled_certain" == "true" && "$uri_certain" == "true" && "$mark_certain" == "true" ]]; then
     lines_certain=true
@@ -422,9 +403,10 @@ settle_call_relay_env() {
 
   if [[ "$USE_TURN_PROFILE" == "true" ]]; then
     # coturn reads TURN_HMAC_KEY; write one only when the file certainly has
-    # none: no line, or a plain line whose every reading is empty or a
-    # placeholder (upsert_env_file_key then replaces that line in place).
-    call_relay_verdict_of TURN_HMAC_KEY
+    # none: no line, a plain line whose every reading is empty or a
+    # placeholder, or a plain placeholder with any comment behind it
+    # (upsert_env_file_key then replaces that line in place).
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     hmac_readings="$RELAY_READINGS"
     hmac_key="$(call_relay_first_reading)"
     hmac_placeholder=false
@@ -436,6 +418,16 @@ settle_call_relay_env() {
           hmac_placeholder=false
         fi
       done <<< "$RELAY_READINGS"
+    elif [[ "$RELAY_PRESENT" == "yes" ]]; then
+      # A comment that ends in a letter outside ASCII makes the reader unsure
+      # of the line, but no reading of it holds a key. The first pattern is
+      # call_relay_read's, so this looks at the line in force. A quote must be
+      # closed before the comment: an open one can run on to the next line.
+      placeholder='(REPLACE_ME|replace_with)[A-Za-z0-9_-]*'
+      if LC_ALL=C grep -aE '^[^[:graph:]]*(export[^[:graph:]]+)?TURN_HMAC_KEY[^[:graph:]]*[=:]' "$ENV_FILE" | tail -n 1 \
+        | LC_ALL=C grep -aqE "^TURN_HMAC_KEY=($placeholder|\"$placeholder\"|'$placeholder')[[:blank:]]+#"; then
+        hmac_placeholder=true
+      fi
     fi
     if [[ "$RELAY_PRESENT" == "no" || "$hmac_placeholder" == "true" ]]; then
       # To be generated: written by _relay_commit, never before an exit 1.
@@ -462,7 +454,7 @@ settle_call_relay_env() {
       if [[ "$mark" == "paused" && "$mark_certain" == "true" ]]; then
         # Switch back on only when the URI in force is one the server accepts
         # and the secret in force is set.
-        call_relay_verdict_of WABI_TURN_URI
+        call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
         paused_uri=""
         if [[ "$RELAY_CERTAIN" != "true" ]]; then
           paused_uri="a line launch.sh cannot read for sure"
@@ -543,7 +535,7 @@ settle_call_relay_env() {
   if [[ "$enabled_any_on" != "true" ]]; then
     return 0
   fi
-  call_relay_verdict_of WABI_TURN_URI
+  call_relay_verdict_of WABI_TURN_URI "$ENV_FILE"
   uri_present="$RELAY_PRESENT"; uri_certain="$RELAY_CERTAIN"; uri_verdict="$RELAY_VERDICT"
   uri_value="$(call_relay_first_reading)"
   if [[ -n "$plan_uri" ]]; then
@@ -557,7 +549,7 @@ settle_call_relay_env() {
     secret_certain=false
   else
     secret_key=TURN_HMAC_KEY
-    call_relay_verdict_of TURN_HMAC_KEY
+    call_relay_verdict_of TURN_HMAC_KEY "$ENV_FILE"
     secret_certain="$RELAY_CERTAIN"; secret_verdict="$RELAY_VERDICT"
     if [[ "$hmac_generate" == "true" ]]; then
       # The key this run will write.
@@ -1267,11 +1259,70 @@ fi
 CLI_WABI_MODE="${WABI_MODE-}"
 CLI_WABI_RUNTIME="${WABI_RUNTIME-}"
 
+# Reads what is printed while bash runs .env and passes it on, except bash's own
+# message about a line it cannot run: that repeats the line, which may hold a
+# secret. Such a message is replaced by one that gives the line's number, once
+# for each line. After the first one, nothing without bash's prefix is passed on,
+# because a value over several lines makes a message over several lines.
+# A warning (in English) is about a line that did run, so it is said as one.
+hide_env_line_text() {
+  local LC_ALL=C message number about name hint said=" " warned=" "
+  while IFS= read -r message || [[ -n "$message" ]]; do
+    if [[ "$message" != "$ENV_FILE: "* ]]; then
+      [[ "$said$warned" != "  " ]] || printf '%s\n' "$message"
+      continue
+    fi
+    # The first number after the prefix; bash translates the word "line".
+    about="${message#"$ENV_FILE: "}"
+    about="${about#"${about%%[0-9]*}"}"
+    number="${about%%[!0-9]*}"
+    if [[ "${about#"$number"}" == ": warning: "* ]]; then
+      if [[ "$warned" != *" $number "* ]]; then
+        warned+="$number "
+        echo "[launch] bash gave a warning about line $number of .env, but it ran the line. The line is not shown, because it may hold a secret."
+      fi
+      continue
+    fi
+    [[ "$said" != *" $number "* ]] || continue
+    said+="$number "
+    hint=""
+    if [[ "$number" == "1" && "$(head -c 3 "$ENV_FILE" | od -An -tx1 | tr -d ' \n')" == "efbbbf" ]]; then
+      hint=" The file starts with a byte-order mark; save it as UTF-8 without one."
+    elif [[ "$message" == *": readonly variable" ]]; then
+      # A name such as UID, which bash holds itself, so it is no secret.
+      name="${message%: readonly variable}"
+      hint=" bash does not let a script set ${name##* }; delete that line or give it another name."
+    fi
+    echo "[launch] bash cannot run line $number of .env. The line is not shown, because it may hold a secret. Write it as KEY=value with nothing round the =, and put single quotes round a value that has a space, a \$ or another special character, then run again.$hint"
+  done
+}
+
+# Waits until hide_env_line_text has printed the last message, for about two
+# seconds at most: a program that a .env line left running keeps it open.
+wait_for_env_messages() {
+  local tries
+  for (( tries = 0; tries < 100; tries++ )); do
+    kill -0 "$hide_env_line_text_pid" 2>/dev/null || return 0
+    sleep 0.02
+  done
+}
+
 if [[ -f "$ENV_FILE" ]]; then
+  # .env still runs in bash, so a line bash cannot run still stops the script
+  # here, with the same exit code, also when Compose would accept that line.
+  # The messages are filtered on the way and never kept in a file. The trap is
+  # for a stop inside .env.
+  exec {launch_stderr}>&2
+  exec 2> >(hide_env_line_text >&"$launch_stderr")
+  hide_env_line_text_pid="${!-}"
+  trap 'exec 2>&-; wait_for_env_messages' EXIT
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
+  trap - EXIT
+  exec 2>&"$launch_stderr" {launch_stderr}>&-
+  wait_for_env_messages
 fi
 
 if [[ -n "$CLI_WABI_MODE" ]]; then

@@ -48,9 +48,17 @@ jobs:
       - name: Reject tracked operator state
         run: python3 scripts/check-runtime-files.py
 
-      # Shared Media Node controller is intentionally Python-stdlib-only.
-      - name: Shared Media Node controller tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      # Shared Media Node controller is intentionally Python-stdlib-only. The tests
+      # of scripts/setup-forWindows.ps1 need PowerShell 7 and are skipped without
+      # it, so the step stops by itself when the runner has none.
+      - name: Shared Media Node controller and set-up script tests
+        run: |
+          if ! WABI_TEST_PWSH="$(command -v pwsh)"; then
+            echo "::error::pwsh (PowerShell 7) is not on this runner, so the tests of scripts/setup-forWindows.ps1 would be skipped."
+            exit 1
+          fi
+          export WABI_TEST_PWSH
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
       # --- Frontend: install from committed lockfile, then test + type-check ---
       - name: Install frontend deps
