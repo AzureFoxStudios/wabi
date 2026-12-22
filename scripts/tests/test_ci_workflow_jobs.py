@@ -1,5 +1,9 @@
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 CI = pathlib.Path(__file__).resolve().parents[2] / '.github' / 'workflows' / 'ci.yml'
@@ -25,6 +29,17 @@ def job_blocks():
     if name:
         blocks[name] = '\n'.join(lines)
     return blocks
+
+
+def step_script(block, command):
+    """The commands of the one step in a job that runs this command."""
+    steps = [step for step in re.split(r'\n(?=      - )', block) if command in step]
+    if len(steps) != 1:
+        raise AssertionError(f'{len(steps)} steps run {command!r}')
+    _, _, run = steps[0].partition('\n        run:')
+    first, _, rest = run.partition('\n')
+    # The next step's comment may follow; bash skips it.
+    return textwrap.dedent(rest) if first.strip() == '|' else first.strip()
 
 
 class CiWorkflowJobsTest(unittest.TestCase):
@@ -59,6 +74,30 @@ class CiWorkflowJobsTest(unittest.TestCase):
             'cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored',
             block,
         )
+
+    def test_script_tests_stop_by_themselves_when_powershell_is_missing(self):
+        # Without PowerShell the tests of setup-forWindows.ps1 are skipped, and
+        # the step would still pass. An empty WABI_TEST_PWSH counts as not set.
+        tests = "python3 -m unittest discover -s scripts/tests -p 'test_*.py'"
+        script = step_script(job_blocks()['test'], tests)
+        for has_pwsh in (True, False):
+            with self.subTest(has_pwsh=has_pwsh), tempfile.TemporaryDirectory() as tmp:
+                tools = pathlib.Path(tmp)
+                stand_ins = {'python3': '#!/bin/sh\necho "tests run with ${WABI_TEST_PWSH:-nothing}"\n'}
+                if has_pwsh:
+                    stand_ins['pwsh'] = '#!/bin/sh\n'
+                for name, text in stand_ins.items():
+                    (tools / name).write_text(text)
+                    (tools / name).chmod(0o755)
+                # The way GitHub runs a step.
+                done = subprocess.run([shutil.which('bash'), '-e', '-c', script], cwd=tmp, env={'PATH': tmp},
+                                      capture_output=True, text=True, timeout=60)
+                if has_pwsh:
+                    self.assertEqual((done.returncode, done.stdout), (0, f'tests run with {tools / "pwsh"}\n'))
+                else:
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn('pwsh', done.stdout)
+                    self.assertNotIn('tests run', done.stdout)
 
     def test_existing_jobs_still_present(self):
         self.assertTrue({'container-install', 'test', 'supply-chain'} <= set(job_blocks()))
