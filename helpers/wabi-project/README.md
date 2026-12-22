@@ -195,6 +195,24 @@ Cancellation, pause, takeover and addon disable prevent further model work or
 step submission. An uncertain step is reloaded from Authority before a possible
 failure report; it is never retried. Authority remains the final write fence.
 
+### While the server's owner has paused all bots
+
+The server's owner can pause every bot at once. Nothing is deleted, and the bot
+key stays the same.
+
+- The connector (`mcp` and `gateway`, for one Project or a whole server) says
+  that bots are paused. It does not ask you to check the token.
+- The worker prints `{"status":"bots_paused"}` once, keeps running and asks again
+  every 30 seconds. `--once` does not wait: it stops with an error.
+- After the resume the worker takes the waiting requests by itself, oldest first
+  and one at a time in its Project. Each AI call uses the provider key set in
+  that worker program.
+- A run that was in progress when the pause began stays "running". Nothing else
+  in that Project starts until a project member resumes it, cancels it or takes
+  it over.
+- A worker that was stopped, or an older version that quit at the refusal, has
+  to be started again.
+
 ## Verification
 
 ```sh

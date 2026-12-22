@@ -70,6 +70,10 @@ const roomWords = {
   large: 'Response too large. This room holds more than this connector reads at once.'
 };
 const serverBusy = 'Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.';
+// Word for word what the server answers a good bot key with while bots are paused, and what the
+// person at this end is told then. The Rust helper compares and says the same.
+const botsPausedMessage = 'Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.';
+export const botsPaused = 'Bots are paused on this Wabi server: its owner turned the pause on, or the server cannot read its settings. Nothing was deleted; this connection works again once bots are resumed.';
 const invalid = 'Invalid Wabi response.';
 const badAnswer = 'Invalid Wabi response. For a write, check its outcome before retrying.';
 const unavailable = 'Wabi is unavailable; no data was read.';
@@ -122,6 +126,15 @@ const created = post => Number.isSafeInteger(post.created_at_micros) ? post.crea
 const longText = (value, offset = 0, length = 4000) => ({ text: value.slice(offset, offset + length), totalCharacters: value.length, nextTextOffset: offset + length < value.length ? offset + length : null });
 const pageSummary = raw => { const row = normalizePage(raw); return { pageId: row.page_id, title: row.title, updatedAtMicros: row.updated_at_micros }; };
 
+// At most 4 KiB of a 403, and only to see whether it is the pause of all bots.
+async function saysPaused(response) {
+  if (response.status !== 403 || !response.body) return false;
+  const reader = response.body.getReader(), chunks = [];
+  try {
+    for (let bytes = 0;;) { const { done, value } = await reader.read(); if (done) break; if ((bytes += value.length) > 4096) return false; chunks.push(value); }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.error === botsPausedMessage;
+  } catch { return false; } finally { await reader.cancel().catch(() => {}); }
+}
 export function createConnector(raw, fetcher = fetch, { wholeServer = false } = {}) {
   const config = validateConfig(raw, { wholeServer }), available = wholeServer ? wholeServerTools : tools, words = wholeServer ? roomWords : projectWords;
   // `meanings` gives one status its own sentence, where the general one would mislead.
@@ -136,6 +149,7 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
     } catch { throw new Error(uncertain ?? unavailable); }
     // Do not return arbitrary error bodies, which could reflect credentials.
     const { ok, status } = response;
+    if (await saysPaused(response)) throw new Error(botsPaused);
     if (!ok) throw new Error(meanings[status] ?? (status === 409 ? 'Conflict: reload the current revision before editing.' : status === 401 || status === 403 ? words.refused : status === 429 ? serverBusy
       : uncertain && (status < 400 || status === 408 || status >= 500) ? uncertain : `Wabi request failed (${status}).`));
     let bytes = 0, chunks = [], tooLarge = false, answer;
