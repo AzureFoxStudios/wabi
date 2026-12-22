@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
+	import Icon from '../ui/Icon.svelte';
 
 	const dispatch = createEventDispatcher<{
 		select: string;
@@ -78,31 +79,32 @@
 		dispatch('select', gif.images.fixed_height.url);
 	}
 
-	export function loadInitial() {
-		if (gifs.length === 0) loadTrendingGifs();
-	}
+	onMount(() => void loadTrendingGifs());
 </script>
 
 <div class="gif-picker">
-	<div class="gif-search-label"><strong>{$_('gif_picker.label')}</strong><span>{$_('gif_picker.hint')}</span></div>
-	<input
-		type="text"
-		placeholder={$_('gif_picker.placeholder')}
-		bind:value={gifSearchQuery}
-		on:input={searchGifs}
-	/>
-	<div class="gif-grid">
+	<div class="w-field gif-search">
+		<Icon name="search" size={16} />
+		<input
+			type="search"
+			placeholder={$_('gif_picker.placeholder')}
+			aria-label={$_('gif_picker.label')}
+			bind:value={gifSearchQuery}
+			on:input={searchGifs}
+		/>
+	</div>
+	<div class="gif-grid" class:loading={gifLoading}>
 		{#if giphyStatus === 'missing'}
-			<div class="no-gifs">{$_('gif_picker.not_configured')}</div>
+			<p>{$_('gif_picker.not_configured')}</p>
 		{:else if giphyStatus === 'error'}
-			<div class="no-gifs">{$_('gif_picker.unavailable')}</div>
-		{:else if gifLoading}
-			<div class="no-gifs">{$_('gif_picker.loading')}</div>
+			<p role="alert">{$_('gif_picker.unavailable')}</p>
+		{:else if gifLoading && gifs.length === 0}
+			<p role="status">{$_('gif_picker.loading')}</p>
 		{:else if gifs.length === 0}
-			<div class="no-gifs">{$_('gif_picker.none')}</div>
+			<p>{$_('gif_picker.none')}</p>
 		{:else}
 			{#each gifs as gif (gif.id)}
-				<button class="gif-item" on:click={() => selectGif(gif)}>
+				<button type="button" class="gif-item" on:click={() => selectGif(gif)}>
 					<img src={gif.images.fixed_height_small.url} alt={gif.title} loading="lazy" decoding="async" />
 				</button>
 			{/each}
@@ -113,67 +115,62 @@
 <style>
 	.gif-picker {
 		display: flex;
-		flex-direction: column;
 		flex: 1;
-	}
-
-	.gif-picker input {
-		margin: 0.5rem;
-	}
-
-	.gif-search-label {
-		display: flex;
 		flex-direction: column;
-		gap: 0.15rem;
-		padding: 0.55rem 0.65rem 0.1rem;
-		color: var(--text-secondary);
-		font-size: 0.72rem;
+		min-height: 0;
 	}
-	.gif-search-label strong { color: var(--text-heading); font-size: 0.82rem; }
+
+	.gif-search {
+		flex: none;
+		width: auto;
+		margin: 12px 16px;
+	}
 
 	.gif-grid {
 		flex: 1;
-		overflow-y: auto;
-		overflow-x: hidden;
-		padding: 0.5rem;
 		display: grid;
 		grid-template-columns: repeat(2, 1fr);
-		gap: 0.5rem;
 		align-content: start;
+		gap: 4px;
+		min-height: 0;
+		padding: 0 16px 16px;
+		overflow: hidden auto;
+		overscroll-behavior: contain;
+		transition: opacity var(--w-dur-1) var(--w-ease);
+	}
+	/* The last results stay while the next ones load. */
+	.gif-grid.loading {
+		opacity: 0.6;
+	}
+	.gif-grid p {
+		grid-column: 1 / -1;
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-ui);
 	}
 
 	.gif-item {
-		background: var(--surface-raised);
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		overflow: hidden;
-		cursor: pointer;
 		width: 100%;
 		height: 120px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		transition: all 0.2s;
+		padding: 0;
+		overflow: hidden;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: var(--w-raise);
+		cursor: pointer;
 	}
-
-	.gif-item:hover {
-		background: var(--surface-hover);
-		transform: scale(1.02);
+	.gif-item:is(:hover, :focus-visible) {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
 	}
-
 	.gif-item img {
+		display: block;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		display: block;
 	}
-
-	.no-gifs {
-		grid-column: 1 / -1;
-		text-align: center;
-		padding: 2rem;
-		color: var(--text-secondary);
-		font-size: 0.875rem;
+	/* The outline above is drawn under the picture without this. */
+	.gif-item:is(:hover, :focus-visible) img {
+		padding: 2px;
 	}
 </style>
