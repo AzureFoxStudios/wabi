@@ -83,7 +83,7 @@ def livekit_room(name):
 
 @contextmanager
 def permission_server(response_body=None, redirect=None, rooms=None, participants=None,
-                      not_found=(), fail_remove=False, sleep_seconds=0.0):
+                      not_found=(), fail_remove=False, sleep_seconds=0.0, answers=None):
     """A stand-in for LiveKit's Twirp RoomService.
 
     Nobody can run a real LiveKit server here, so this answers the three calls
@@ -94,6 +94,11 @@ def permission_server(response_body=None, redirect=None, rooms=None, participant
     `fail_remove` makes every removal answer 500. Every other path answers with
     `response_body`, or else with one UpdateParticipant answer for the
     permission tests.
+
+    `answers` replaces the answer of a method: {method: (status, raw bytes)}. A
+    status of None sends the bytes alone, which is not HTTP. A function of the
+    request body may stand there instead; it returns such a pair, or None for the
+    usual answer. A RoomService path behind a prefix gets LiveKit's plain 404.
     """
     attempts = []
     class Handler(BaseHTTPRequestHandler):
@@ -108,8 +113,15 @@ def permission_server(response_body=None, redirect=None, rooms=None, participant
                 return
             if sleep_seconds:
                 time.sleep(sleep_seconds)
-            status, payload = 200, None
-            if method == "ListRooms":
+            status, payload, raw = 200, None, None
+            answer = (answers or {}).get(method)
+            if callable(answer):
+                answer = answer(body)
+            if not self.path.startswith("/twirp/") and "/twirp/" in self.path:
+                status, raw = 404, b"404 page not found\n"
+            elif answer is not None:
+                status, raw = answer
+            elif method == "ListRooms":
                 payload = {"rooms": [livekit_room(name) for name in rooms or []]}
             elif method == "ListParticipants":
                 payload = {"participants": [livekit_participant(person) for person
@@ -125,14 +137,17 @@ def permission_server(response_body=None, redirect=None, rooms=None, participant
                     payload = {}
             elif response_body is None:
                 payload = {"identity": "user:42"}
-            raw = response_body if payload is None else json.dumps(payload).encode()
-            self.send_response(status)
-            self.end_headers()
+            if raw is None:
+                raw = response_body if payload is None else json.dumps(payload).encode()
+            if status is not None:
+                self.send_response(status)
+                self.end_headers()
             self.wfile.write(raw)
         def log_message(self, *_args):
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # Many tests start one: a short poll keeps shutdown() from waiting half a second.
+    thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_port}", attempts
@@ -1562,6 +1577,107 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
         with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
             self.session(endpoint).remove_livekit_participants(self.account_job(cutoffAt=1_000))
         self.assertEqual(self.removed(attempts), ["user:42:device:at", "user:42:device:after"])
+
+    # LiveKit's own answers for a method it does not have and for somebody gone.
+    BAD_ROUTE = (404, json.dumps({
+        "code": "bad_route", "msg": "no handler for path",
+        "meta": {"twirp_invalid_route": "POST /elsewhere"}}).encode())
+    NOT_FOUND = (404, json.dumps({
+        "code": "not_found", "msg": "twirp error unknown: participant does not exist"}).encode())
+
+    def run_job(self, session, kind, **overrides):
+        """Run one sign-out, kick or ban of the account, straight through."""
+        if kind == "sign-out":
+            return session.remove_livekit_participants(self.account_job(**overrides))
+        return session.remove_room_participants(self.job(mode=kind, **overrides))
+
+    def test_an_answer_livekit_never_sends_fails_the_job(self):
+        """A list the node cannot read must not be reported as an empty room."""
+        people = {self.A: [{"identity": "user:42:device:a", "joinedAt": 990}]}
+        cases = {"an empty object": (200, b"{}"), "a null list": (200, b'{"participants":null}'),
+                 "an object for a list": (200, b'{"participants":{}}'),
+                 "an unknown method": self.BAD_ROUTE, "a path LiveKit does not serve": None,
+                 "a server fault": (500, b'{"code":"internal","msg":"elsewhere"}')}
+        for kind in ("sign-out", "kick", "ban"):
+            for name, answer in cases.items():
+                answers = {"ListParticipants": answer} if answer else None
+                with self.subTest(job=kind, answer=name), permission_server(
+                        rooms=[self.A], participants=people, answers=answers) as (endpoint, attempts):
+                    session = self.session(endpoint if answer else endpoint + "/livekit")
+                    with self.assertRaises(media_node.ControllerError) as refused:
+                        self.run_job(session, kind)
+                    self.assertEqual(len(self.removed(attempts)), 0)
+                    text = str(refused.exception)
+                    self.assertIn("LiveKit ListParticipants", text)
+                    if answer is None or answer[0] != 200:
+                        self.assertIn(f"(HTTP {answer[0] if answer else 404})", text)
+                    for part in ("elsewhere", "no handler", "page not found", self.A, "user:"):
+                        self.assertNotIn(part, text, "the error carries LiveKit's body or a name")
+
+    def test_only_not_found_counts_as_already_gone(self):
+        people = {self.A: [{"identity": "user:42:device:a", "joinedAt": 990}]}
+        for kind in ("sign-out", "kick", "ban"):
+            with self.subTest(job=kind, answer="not_found"), permission_server(
+                    rooms=[self.A], participants=people,
+                    answers={"RemoveParticipant": self.NOT_FOUND}) as (endpoint, _attempts):
+                result = self.run_job(self.session(endpoint), kind)
+                self.assertEqual((result["removed"], result["notPresent"]), (0, 1))
+            for name, answer in {"an unknown method": self.BAD_ROUTE,
+                                 "plain text": (404, b"404 page not found\n"),
+                                 "nothing": (404, b""), "a list": (404, b'["not_found"]'),
+                                 "a word": (404, b'"not_found"'),
+                                 "a server fault": (500, self.NOT_FOUND[1])}.items():
+                with self.subTest(job=kind, answer=name), permission_server(
+                        rooms=[self.A], participants=people,
+                        answers={"RemoveParticipant": answer}) as (endpoint, _attempts):
+                    with self.assertRaises(media_node.ControllerError):
+                        self.run_job(self.session(endpoint), kind)
+
+    def test_a_room_that_livekit_says_is_gone_holds_nobody(self):
+        """RoomManager answers not_found for a room that closed after ListRooms,
+        when LiveKit is set to ask the room's own node (livekit/livekit v1.13.6
+        pkg/service/roommanager.go, ListParticipants)."""
+        gone = {"ListParticipants": (404, json.dumps({
+            "code": "not_found", "msg": "requested room does not exist"}).encode())}
+        for kind in ("sign-out", "kick", "ban"):
+            with self.subTest(job=kind), \
+                    permission_server(rooms=[self.A], answers=gone) as (endpoint, attempts):
+                result = self.run_job(self.session(endpoint), kind)
+                self.assertEqual((result["removed"], result["roomsChecked"]), (0, 1))
+
+    def test_a_broken_room_list_still_checks_every_named_room(self):
+        people = {self.A: [{"identity": "user:42:device:a", "joinedAt": 990}]}
+        for name, answer in {"a server fault": (500, b"{}"), "not HTTP": (None, b"not http\r\n\r\n"),
+                             "an unknown method": self.BAD_ROUTE}.items():
+            for kind in ("sign-out", "kick", "ban"):
+                with self.subTest(job=kind, answer=name), permission_server(
+                        rooms=[self.A], participants=people,
+                        answers={"ListRooms": answer}) as (endpoint, attempts):
+                    result = self.run_job(self.session(endpoint), kind)
+                    self.assertEqual((result["removed"], result["roomsChecked"]), (1, 1))
+
+    def test_one_broken_room_does_not_stop_the_watch_pass(self):
+        """The room that answers badly is logged and the next one is still checked."""
+        people = {room: [{"identity": "user:42:device:a", "joinedAt": 990}] for room in (self.A, self.B)}
+        broken = {}
+        answers = {"ListParticipants": lambda body: broken.get(body["room"])}
+        lines = self.log_lines()
+        for name, answer in {"not HTTP": (None, b"not http\r\n\r\n"), "an empty object": (200, b"{}"),
+                             "an unknown method": self.BAD_ROUTE}.items():
+            for kind in ("sign-out", "kick", "ban"):
+                broken.clear()
+                with self.subTest(job=kind, answer=name), permission_server(
+                        rooms=[self.A, self.B], participants=people,
+                        answers=answers) as (endpoint, attempts):
+                    session = self.session(endpoint)
+                    self.run_job(session, kind, rooms=[self.room(self.A), self.room(self.B)])
+                    before = len(attempts)
+                    broken[self.A] = answer
+                    del lines[:]
+                    session.watch_pass()
+                    self.assertEqual([body["room"] for path, _h, body in attempts[before:]
+                                      if path.endswith("RemoveParticipant")], [self.B])
+                    self.assertEqual(len([line for line in lines if "watch could not list a room" in line]), 1)
 
     def test_a_kick_takes_the_whole_accounts_devices_out_of_its_rooms_only(self):
         """(a) rule (ii): joined at or before the cut-off, and nothing in room B."""

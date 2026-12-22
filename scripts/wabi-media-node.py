@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -366,9 +367,11 @@ class MediaProfile:
         """Call one LiveKit RoomService method with a 60-second admin token.
 
         `room` names the one room a roomAdmin token is signed for. None asks for
-        roomList (ListRooms), which can see every room on the server. A Twirp
-        not_found (HTTP 404) comes back as None so the caller can report it
-        instead of failing the job; every other error raises ControllerError.
+        roomList (ListRooms), which can see every room on the server. LiveKit's
+        own not_found (HTTP 404 with that code in the body) means "already gone"
+        and comes back as None. Every other error raises ControllerError, also a
+        404 for a method or a path LiveKit does not serve. The error holds the
+        status and nothing of the body, because it is sent to the Wabi server.
 
         The job cannot choose an endpoint. Never replay these credentials to
         redirects or an ambient proxy, and bound the provider response. The
@@ -402,11 +405,13 @@ class MediaProfile:
             with opener.open(request, timeout=LIVEKIT_TIMEOUT_SECONDS) as response:
                 raw = response.read(MAX_PERMISSION_RESPONSE_BYTES + 1)
         except HTTPError as exc:
-            exc.close()
-            if exc.code == 404:
+            with exc:
+                gone = exc.code == 404 and _says_not_found(exc)
+            if gone:
                 return None
-            raise ControllerError(f"LiveKit {method} failed") from exc
-        except (URLError, OSError) as exc:
+            raise ControllerError(f"LiveKit {method} failed (HTTP {exc.code})") from exc
+        except (URLError, OSError, HTTPException) as exc:
+            # HTTPException: a broken status line or a cut-off body.
             raise ControllerError(f"LiveKit {method} failed") from exc
         if len(raw) > MAX_PERMISSION_RESPONSE_BYTES:
             raise ControllerError(f"LiveKit {method} response too large")
@@ -420,6 +425,22 @@ class MediaProfile:
         if not isinstance(result, dict):
             raise ControllerError(f"invalid LiveKit {method} response")
         return result
+
+
+def _says_not_found(answer: Any) -> bool:
+    """Whether a 404 is LiveKit's own not_found.
+
+    LiveKit sends {"code":"not_found",...} for somebody who has gone,
+    {"code":"bad_route",...} for a method it does not have, and plain text for a
+    path it does not serve (livekit/livekit v1.13.6 pkg/service/errors.go and
+    server.go; livekit/protocol 17c16cf496fd livekit/livekit_room.twirp.go). A
+    proxy in front of it may send a 404 of its own.
+    """
+    try:
+        body = json.loads(answer.read(4096))
+    except (OSError, HTTPException, ValueError):
+        return False
+    return isinstance(body, dict) and body.get("code") == "not_found"
 
 
 def _refuse_shape(condition: bool, message: str) -> None:
@@ -988,12 +1009,7 @@ class AuthoritySession:
                 skipped_released += 1
                 continue
             checked += 1
-            answer = self.profile.livekit_room_service("ListParticipants", {"room": name}, name)
-            participants = (answer or {}).get("participants")
-            if not isinstance(participants, list):
-                log(f"{self.label}: unexpected ListParticipants answer; removing nobody from one room")
-                continue
-            for person in participants:
+            for person in self._participants(name):
                 identity = person.get("identity") if isinstance(person, dict) else None
                 if not isinstance(identity, str) or not identity:
                     continue
@@ -1198,6 +1214,28 @@ class AuthoritySession:
         return {room.get("name") for room in rooms if isinstance(room, dict)
                 and isinstance(room.get("name"), str)}
 
+    def _participants(self, room: str) -> list[Any]:
+        """Who LiveKit lists in one room; raises when the answer is not a list.
+
+        An answer the node cannot read must fail the job. Taken for an empty room
+        it would be reported as done while everybody is still in there. LiveKit
+        sends an empty list for a room it does not have, or not_found when it is
+        set to ask the room's own node (livekit/livekit v1.13.6
+        pkg/service/roomservice.go and roommanager.go): both mean nobody is there.
+
+        A job stops at the first room that fails, here or in a removal: with 64
+        rooms and a ten-second timeout, going on could hold the worker for more
+        than ten minutes. The Wabi server gets the failure and may retry the job.
+        """
+        answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
+        if answer is None:
+            return []
+        participants = answer.get("participants")
+        if not isinstance(participants, list):
+            raise ControllerError("LiveKit ListParticipants answer was not understood; "
+                                  "nobody was removed from that room")
+        return participants
+
     def _choose_removals(self, room: str, job: dict[str, Any], cutoff_ms: int) -> dict[str, Any]:
         """Who to remove from one room, by the three rules of this task.
 
@@ -1207,13 +1245,8 @@ class AuthoritySession:
         cannot be placed on that side of the cut-off, so (iii) skips and counts
         them. Kept tags are never removed.
         """
-        answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
-        participants = (answer or {}).get("participants")
-        if not isinstance(participants, list):
-            log(f"{self.label}: unexpected ListParticipants answer; removing nobody from one room")
-            return {"remove": [], "skipped": 0}
         chosen, skipped = [], 0
-        for person in participants:
+        for person in self._participants(room):
             identity = person.get("identity") if isinstance(person, dict) else None
             if not isinstance(identity, str) or not identity:
                 continue
@@ -1280,12 +1313,9 @@ class AuthoritySession:
                     snapshot.setdefault(room, {})[identity] = watched[identity][1]
         for room, watched in snapshot.items():
             try:
-                answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
+                participants = self._participants(room)
             except ControllerError as exc:
-                log(f"{self.label}: watch could not list a room ({type(exc).__name__})")
-                continue
-            participants = (answer or {}).get("participants")
-            if not isinstance(participants, list):
+                log(f"{self.label}: watch could not list a room ({exc})")
                 continue
             present = {person.get("identity") for person in participants if isinstance(person, dict)}
             for identity in [one for one in watched if one in present]:
