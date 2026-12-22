@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
@@ -23,7 +23,7 @@ try {
 
 	process.env.VITE_SOCKET_URL = backend;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
-	vite = await createServer({ root, logLevel: 'error', cacheDir: process.env.WABI_SMOKE_VITE_CACHE || undefined, server: { host: '127.0.0.1', port: 0, open: false } });
+	vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
