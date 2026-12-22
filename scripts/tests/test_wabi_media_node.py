@@ -2072,6 +2072,29 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                 session.watch_pass()
                 self.assertEqual(self.removed(attempts), [self.DEVICE])
 
+    def test_an_admission_time_that_has_not_come_protects_nobody(self):
+        """The Wabi server's clock was ahead when it let the device in. Kept as the
+        newest admission, that time would beat every kick and sign-out until then,
+        and later correct admissions would not repair it."""
+        for ahead, believed in ((300, True), (301, False), (86_400, False)):
+            for kind in ("kick", "sign-out"):
+                for named in ([], [self.DEVICE]):
+                    people = {self.A: self.joined(self.DEVICE, at=1_000_610)}
+                    with self.subTest(ahead=ahead, job=kind, named=named), self.clock(1_000_000) as now, \
+                            permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                        session = self.session(endpoint)
+                        now.at = 1_000_600
+                        session.mint_token(self.token(self.DEVICE, (now.at + ahead) * 1000))
+                        now.at = 1_000_660
+                        self.run_job(session, kind, identities=named, **self.cut(kind, now.at))
+                        self.assertEqual(self.removed(attempts), [] if believed else [self.DEVICE])
+                        # It ends no watch either, and a correct admission does.
+                        for admitted, stays in ((now.at + ahead, believed), (now.at + 10, True)):
+                            session.mint_token(self.token(self.DEVICE, admitted * 1000))
+                            now.at += 31
+                            self.assertEqual(self.returns(session, now, people, attempts, now.at, self.DEVICE),
+                                             [] if stays else [self.DEVICE])
+
     def test_an_older_kick_that_arrives_late_does_not_weaken_a_newer_one(self):
         """Wabi let the device in between the two kicks, so only the newer one is
         about it. The older job runs last."""

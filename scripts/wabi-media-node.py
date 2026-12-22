@@ -1417,18 +1417,22 @@ class AuthoritySession:
 
         Without a usable admittedAtMs, as today's server sends none, the node can
         no longer tell who came back through Wabi. For kicks and sign-outs up to
-        five minutes from now it then uses LiveKit's join time.
+        five minutes from now it then uses LiveKit's join time. A time that has not
+        come yet is not usable: kept as the newest, it would protect the device from
+        every kick and sign-out until then.
         """
         room = payload.get("externalRoomName")
         identity = payload.get("identity")
         admitted = payload.get("admittedAtMs")
         if not isinstance(room, str) or not room or not isinstance(identity, str) or not identity:
             return
-        usable = isinstance(admitted, int) and not isinstance(admitted, bool)
+        now_ms, difference = int(time.time() * 1000), CLOCK_DIFFERENCE_SECONDS * 1000
+        usable = isinstance(admitted, int) and not isinstance(admitted, bool) \
+            and admitted <= now_ms + difference
         with self._room_lock:
             if usable:
                 self._mark(self._mint_marks, room, identity, admitted)
-            if not usable or abs(admitted - int(time.time() * 1000)) > CLOCK_DIFFERENCE_SECONDS * 1000:
+            if not usable or admitted < now_ms - difference:
                 self._missed_something("kick", "sign-out")
             for watch in (self._kick_watch, self._sign_out_watch):
                 watched = watch.get(room, {})
