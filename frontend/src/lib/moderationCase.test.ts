@@ -16,12 +16,17 @@ describe('what a report offers', () => {
 	test('admins and the owner keep all of them', () => {
 		for (const role of ['admin', 'owner']) expect(caseActionChoices(role)).toHaveLength(6);
 	});
+	test('a private conversation has no room timeouts or bans', () => {
+		const rooms = [{ id: 'ch_9', name: 'trip', type: 'group' }];
+		expect(caseActionChoices('mod', 'ch_9', rooms)).toEqual([]);
+		expect(caseActionChoices('admin', 'dm-user-8-user-9', []).map((choice) => choice.kind)).toEqual(['server_ban', 'lift_server_ban']);
+	});
 	test('the room is shown by name, and never by its internal id', () => {
 		const rooms = [{ id: 'ch_1a', name: 'general', type: 'text' }, { id: 'dm-user-1-user-2', name: 'mia', type: 'dm' }];
 		expect(reportRoomLabel('ch_1a', rooms, t)).toBe('#general');
 		expect(reportRoomLabel('dm-user-1-user-2', rooms, t)).toBe('Private conversation');
 		expect(reportRoomLabel('dm-user-8-user-9', [], t)).toBe('Private conversation');
-		expect(reportRoomLabel('ch_99', rooms, t)).toBe('A room you cannot see');
+		expect(reportRoomLabel('ch_99', rooms, t)).toBe('A room that was deleted or that you cannot see');
 		expect(center).not.toContain('#{report.channelId}');
 	});
 	test('a refused action keeps its reason on screen through the reload after it', () => {

@@ -819,14 +819,24 @@ export class SocketManager {
 			void drainOutboundQueue();
 			void callSocketInitialized(sock);
 		});
-		const refreshAccessibleChannels = (reloadOpenRoom = true) => {
+		// Only the newest request may write the list: a slow older answer must not undo a newer one.
+		let channelListRequest = 0;
+		const refreshAccessibleChannels = (reloadOpenRoom = true, retry = true) => {
+			const request = ++channelListRequest;
 			const token = getAuthToken(server);
 			if (!token) return;
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
 				.then(async response => {
-					if (!response.ok || !currentConnection()) return;
+					if (request !== channelListRequest || !currentConnection()) return;
+					if (!response.ok) {
+						// Everyone asks at about the same moment; behind one shared address the limit refuses some.
+						if (retry && (response.status === 429 || response.status >= 500)) {
+							setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
+						}
+						return;
+					}
 					const data = await response.json();
-					if (!currentConnection()) return;
+					if (request !== channelListRequest || !currentConnection()) return;
 					const previous = new Map(get(channels).map(channel => [channel.id, channel]));
 					const visible = normalizeChannelList(data.channels).filter(channel => channel.type !== 'group' || (realm && groupMembership.acceptsContent(channel.id)));
 					const allowed = new Set(visible.map(channel => channel.id));
@@ -849,7 +859,14 @@ export class SocketManager {
 				}).catch(() => {});
 		};
 		// Someone made a room this person may see. Only the list changes.
-		on('channel-created', () => refreshAccessibleChannels(false));
+		// Spread over a short moment, and one request for several new rooms.
+		let newRoomTimer: ReturnType<typeof setTimeout> | null = null;
+		on('channel-created', () => {
+			newRoomTimer ??= setTimeout(() => {
+				newRoomTimer = null;
+				if (currentConnection()) refreshAccessibleChannels(false);
+			}, 200 + Math.random() * 1300);
+		});
 		on('channel-access-policy-updated', (payload?: { roleChangedUserId?: number; reactionRolesMessageId?: string }) => {
 			void refreshRoleHolders();
 			// Someone else's roles, or a role-reaction link, change what the role lists show but not

@@ -105,6 +105,10 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
     if outside_emoji.chars().any(|c| c.is_control() || invisible(c)) {
         return Err("Username contains a hidden character; type it again without it".into());
     }
+    // `@name` reads as somebody's permanent handle, on profiles and at sign-in.
+    if name.starts_with(['@', '\u{FF20}', '\u{FE6B}']) {
+        return Err("Username cannot start with @".into());
+    }
     // Reserved for the service bot, which is created directly, not through here.
     if name.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
         return Err("Username already taken".into());

@@ -2059,3 +2059,63 @@ async fn a_new_channel_is_announced_to_signed_in_people_without_its_name() {
     assert_eq!(created.as_object().unwrap().keys().collect::<Vec<_>>(), ["channelId"], "{created}");
     assert_eq!(state.wdb.get_channel(created["channelId"].as_str().unwrap()).await.unwrap().unwrap().name, "garden plans");
 }
+
+fn guest_token(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("Guest_{uid}"),
+            is_guest: true,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+/// Owner's answer, Guests question 3, held by the server and not by a hidden
+/// button: a guest rings no person and starts no group call. Joining a group
+/// call that is already running is allowed, and rings nobody either.
+#[tokio::test]
+async fn a_guest_rings_nobody_but_may_join_a_running_group_call() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("admin_policies.json"),
+        r#"{"auth_policy":{"mode":"open","allowGuest":true}}"#,
+    )
+    .unwrap();
+    let state = server(dir.path()).await;
+    let (caller_id, idle_id, _) = seed(&state).await;
+    let guest_id = state.wdb.create_user("Guest_caller", None, "").await.unwrap();
+    let group = state.wdb.create_channel("Trip", ChannelKind::GroupDm, caller_id, false).await.unwrap();
+    for user in [caller_id, idle_id, guest_id] {
+        state.wdb.add_channel_member(&group, user, MemberRole::Member).await.unwrap();
+    }
+    let app = router(&state);
+    let mut caller = Client::connect(&app, &token(&state, caller_id)).await;
+    let mut idle = Client::connect(&app, &token(&state, idle_id)).await;
+    let mut guest = Client::connect(&app, &guest_token(&state, guest_id)).await;
+
+    guest.emit("call-initiate", json!({"targetUserId": format!("user-{idle_id}"), "requestId": "person"})).await;
+    let refused = guest.event("call-error").await;
+    assert_eq!((&refused["code"], &refused["requestId"]), (&json!("guest_cannot_call"), &json!("person")));
+    guest.emit("call-initiate", json!({"channelId": group, "requestId": "group"})).await;
+    assert_eq!(guest.event("call-error").await["code"], "guest_cannot_call");
+    drain_events(&mut idle).await;
+    assert!(!idle.events.iter().any(|event| event[0] == "call-incoming"), "{:?}", idle.events);
+
+    // A member's call is unchanged, and the guest may come in.
+    caller.emit("call-initiate", json!({"channelId": group, "requestId": "start"})).await;
+    assert_eq!(caller.event("group-call-started").await["requestId"], "start");
+    assert_eq!(idle.event("call-incoming").await["userId"], format!("user-{caller_id}"));
+    guest.emit("call-initiate", json!({"channelId": group, "requestId": "join"})).await;
+    assert_eq!(guest.event("group-call-started").await["established"], true);
+    drain_events(&mut idle).await;
+    assert!(!idle.events.iter().any(|event| event[0] == "call-incoming"), "{:?}", idle.events);
+}

@@ -259,8 +259,9 @@ export function buildUserMenuItems(ctx: BuildMenuContext): ContextMenuItem[] {
 			});
 		}
 		items.push(
-			{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} },
+			// A payment request opens a private conversation, which a guest cannot have.
 			...(viewerIsGuest ? [] : [
+				{ id: 'request-payment', label: 'Request Payment', icon: 'credit-card', disabled: !contextMenuUser?.dbUserId, onSelect: () => {} },
 				{ id: 'voice', label: 'Voice Call', icon: 'phone', onSelect: () => {} },
 				{ id: 'video', label: 'Video Call', icon: 'video', onSelect: () => {} }
 			] satisfies ContextMenuItem[]),

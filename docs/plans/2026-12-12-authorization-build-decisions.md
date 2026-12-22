@@ -145,7 +145,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 3.** May guests call a person directly?
   - Decided (your decision): Guests cannot ring a person directly. They can still join voice channels they are allowed into.
   - Then (the agent's choice, open to your correction): A guest may answer a call a member places to them. A guest may join a group call already running in a chat they belong to. A guest cannot place a call.
-  - Stands: Queued: 1 task; 1 queued (8d). No commit named in these lines.
+  - Stands: Built on 22 December on branch `claude/walkthrough-repairs`: the server refuses a guest who rings a person or starts a group call, and a guest who joins a running group call rings nobody (test: `a_guest_rings_nobody_but_may_join_a_running_group_call`). Not merged, not deployed.
 - **Question 4.** May guests use a project assistant?
   - Decided (your decision): Registered members only: guests cannot start, pause, cancel or take over a project assistant's work (the owner's second reply on 10 December). As built, the server refuses a guest who asks for assistant work or tries to pause, cancel, take over or resume a run, and writes nothing. The web screen shows guests one line in place of the request form and hides the run controls.
   - Stands: Built: 1 task; 1 built (8b1). Round 8b1, 10 December; recorded as fixed. Not merged, not deployed. The guest view of the project assistant has not been seen on a real device.

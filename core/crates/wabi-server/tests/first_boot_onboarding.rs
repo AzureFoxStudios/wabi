@@ -2051,6 +2051,9 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
         "mia\u{2800}",
         "mia\u{1D159}",
         "Rosa  \u{2764}\u{FE0F}",
+        // Reads as somebody's handle.
+        "@rosa",
+        " \u{FF20}rosa",
     ] {
         let response = app.clone().oneshot(post("/auth/register", name)).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "accepted {name:?}");

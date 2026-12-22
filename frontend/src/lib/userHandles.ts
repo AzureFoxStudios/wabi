@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from './authSession';
 import { isGuestAccount } from './guestAccount';
-import { getServerUrl } from './serverUrl';
+import { getServerUrl, normalizeServerUrl } from './serverUrl';
 
 /**
  * Permanent handles, by server and account. The live member list carries none, so a screen that
@@ -13,11 +13,14 @@ const asked = new Set<string>();
 
 type Person = { dbUserId?: number | null; handle?: string | null; username?: string | null; highestRole?: string | null; isRegistered?: boolean };
 
-const keyFor = (server: string, id: number): string => `${server}|${id}`;
+const keyFor = (server: string, id: number): string => `${normalizeServerUrl(server)}|${id}`;
+/** An open profile asks again on every live update; a refusal must not become a stream of requests. */
+const RETRY_AFTER_MS = 30_000;
 
-onAuthSessionCleared(() => {
-	asked.clear();
-	userHandles.set({});
+onAuthSessionCleared((server) => {
+	const ofServer = (key: string) => key.startsWith(`${normalizeServerUrl(server)}|`);
+	for (const key of asked) if (ofServer(key)) asked.delete(key);
+	userHandles.update((known) => Object.fromEntries(Object.entries(known).filter(([key]) => !ofServer(key))));
 });
 
 export function knownHandle(person: Person | null | undefined, handles: Record<string, string>): string {
@@ -48,7 +51,7 @@ export async function loadHandle(person: Person | null | undefined, request: typ
 		if (!asked.has(key) || typeof handle !== 'string' || !handle.trim()) return;
 		userHandles.update((known) => ({ ...known, [key]: handle }));
 	} catch (error) {
-		asked.delete(key);
+		setTimeout(() => asked.delete(key), RETRY_AFTER_MS);
 		console.warn('[profile] handle did not load', error);
 	}
 }

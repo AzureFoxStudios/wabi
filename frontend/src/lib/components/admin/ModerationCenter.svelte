@@ -30,7 +30,8 @@
 	let confirmRedaction: Record<string, boolean> = $state({});
 	const canRemoveEvidence = $derived($currentUser?.highestRole?.toLowerCase() === 'owner');
 
-	const actionChoices = $derived(caseActionChoices($currentUser?.highestRole));
+	const choicesFor = (report: { channelId: string }) => caseActionChoices($currentUser?.highestRole, report.channelId, $channels);
+	const chosenKind = (report: { id: string; channelId: string }) => actionKind[report.id] ?? choicesFor(report)[0]?.kind;
 
 	const openCount = $derived(reports.filter(r => r.status === 'open').length);
 	const reviewingCount = $derived(reports.filter(r => r.status === 'reviewing').length);
@@ -82,7 +83,8 @@
 	}
 
 	async function applyAction(report: Report) {
-		const kind = actionKind[report.id] ?? 'channel_timeout';
+		const kind = chosenKind(report);
+		if (!kind) return;
 		busy = report.id; error = '';
 		try {
 			await request(`/reports/${encodeURIComponent(report.id)}/action`, {
@@ -160,13 +162,14 @@
 					{#if canRemoveEvidence && report.messageSnapshot && !report.evidenceDeletedAt}<button class="quiet" onclick={() => confirmRedaction[report.id] = !confirmRedaction[report.id]} disabled={busy === report.id}>{$_('mod.remove_snapshot')}</button>{/if}
 				</div>
 				{#if confirmRedaction[report.id] && !report.evidenceDeletedAt}<div class="notice">{$_('mod.confirm_removal_text')} <button onclick={() => removeEvidence(report)} disabled={busy === report.id}>{$_('mod.confirm_removal')}</button></div>{/if}
-				{#if actionOpen[report.id]}
+				{#if actionOpen[report.id] && !choicesFor(report).length}<p class="notice">{$_('mod.private_admin_only')}</p>
+				{:else if actionOpen[report.id]}
 					<section class="case-action-form">
 						<p>{$_('mod.action_form_desc', { values: { name: report.authorUsername } })}</p>
 						<label>{$_('ffxiv.kind_action')}<select bind:value={actionKind[report.id]}>
-							{#each actionChoices as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
+							{#each choicesFor(report) as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
 						</select></label>
-						{#if (actionKind[report.id] ?? 'channel_timeout') === 'channel_timeout'}<label>{$_('mod.minutes')}<input type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
+						{#if chosenKind(report) === 'channel_timeout'}<label>{$_('mod.minutes')}<input type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
 						<label>{$_('mod.reason')}<input bind:value={actionReason[report.id]} placeholder={report.reason} maxlength="280" /></label>
 						<button onclick={() => applyAction(report)} disabled={busy === report.id}>{$_('mod.apply_action')}</button>
 					</section>
