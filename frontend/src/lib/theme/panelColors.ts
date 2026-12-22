@@ -25,6 +25,7 @@
  */
 
 import type { PanelColorOverride, PanelColors } from '../../types/theme';
+import { styleSheet } from '../styleNonce';
 
 const STYLE_ELEMENT_ID = 'wabi-panel-overrides';
 
@@ -226,17 +227,7 @@ export function applyPanelColors(panelColors?: PanelColors | null): void {
 		}
 	}
 
-	let styleEl = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null;
-
-	if (rules.length === 0) {
-		if (styleEl) styleEl.textContent = '';
-		return;
-	}
-
-	if (!styleEl) {
-		styleEl = document.createElement('style');
-		styleEl.id = STYLE_ELEMENT_ID;
-		document.head.appendChild(styleEl);
-	}
-	styleEl.textContent = rules.join('\n\n');
+	const css = rules.join('\n\n');
+	if (!css && !document.getElementById(STYLE_ELEMENT_ID)) return;
+	styleSheet(STYLE_ELEMENT_ID).textContent = css;
 }

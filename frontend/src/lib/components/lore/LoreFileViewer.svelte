@@ -22,6 +22,7 @@
 	import { java } from '@codemirror/lang-java';
 	import { go } from '@codemirror/lang-go';
 	import LoreIcon from './LoreIcon.svelte';
+	import { styleNonce } from '$lib/styleNonce';
 
 	interface Props {
 		filePath: string; fileContent: string | null; fileInfo: LoreFileInfo | null; loading: boolean;
@@ -99,7 +100,7 @@
 		if (editing) extensions.push(history(), keymap.of([
 			{ key: 'Mod-s', run: () => { void saveRevision(); return true; }, preventDefault: true }, ...defaultKeymap, ...historyKeymap
 		]), EditorView.updateListener.of(update => { if (update.docChanged) draft = update.state.doc.toString(); }));
-		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions }) });
+		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions: [EditorView.cspNonce.of(styleNonce()), ...extensions] }) });
 		editor = view;
 		if (range && !editing) {
 			const line = view.state.doc.line(Math.min(Math.max(1, range.start), view.state.doc.lines));
