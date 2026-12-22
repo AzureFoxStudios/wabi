@@ -184,7 +184,9 @@ export type AdminPolicyKey =
 	| 'translator_assist'
 	| 'staff_peer_actions'
 	| 'ai_space_marking'
-	| 'bot_activity_log';
+	| 'bot_activity_log'
+	| 'bot_wake'
+	| 'ai_conversation_limits';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;

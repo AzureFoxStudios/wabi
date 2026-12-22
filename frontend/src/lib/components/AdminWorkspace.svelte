@@ -49,6 +49,7 @@
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
+	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
@@ -929,6 +930,7 @@
 		<ServerAiPanel />
 		<BotsPausedRow />
 		<AiSpacesServerRow />
+		<AiTalkRow />
 		<BotRoomsPanel />
 	{/if}
 {:else if section === 'gates'}

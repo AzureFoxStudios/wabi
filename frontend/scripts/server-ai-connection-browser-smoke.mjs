@@ -8,10 +8,11 @@
 // WABI_E2E_OWNER names that account, so that two servers can have different owners.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
+import { AiAppClient as Client } from './ai-app-client.mjs';
 import { openDmConversation } from './smoke-shell.mjs';
 
 const base = new URL(process.env.WABI_E2E_URL ?? '').origin;
@@ -40,38 +41,6 @@ for (const [name, channel_type, people] of [['Garden club', 'planning', [member]
 await api(`/api/server-center/ai-spaces/${room.Diary}`, owner.accessToken, { mode: 'human' }, 'PUT');
 // Community rooms are open to who joins them, so the Cellar is kept for staff.
 await api(`/api/server-center/channel-gates/${room.Cellar}`, owner.accessToken, { minRole: 'moderator' }, 'PUT');
-
-/** A small MCP client: it finds everything from the one address, as an AI app does. */
-class Client {
-	constructor(url) { this.url = url; this.back = 'http://127.0.0.1:45997/callback'; this.verifier = randomUUID() + randomUUID(); }
-	async start() {
-		const closed = await fetch(this.url, { method: 'POST', body: '{}' });
-		assert.equal(closed.status, 401);
-		const about = await (await fetch(closed.headers.get('www-authenticate').match(/resource_metadata="([^"]+)"/)[1])).json();
-		assert.deepEqual(about.scopes_supported, ['rooms:read', 'rooms:write']);
-		const issuer = new URL(about.authorization_servers[0]);
-		this.server = await (await fetch(`${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname}`)).json();
-		const { client_id } = await (await fetch(this.server.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Test', redirect_uris: [this.back] }) })).json();
-		this.id = client_id;
-		return `${this.server.authorization_endpoint}?${new URLSearchParams({ client_id, redirect_uri: this.back, response_type: 'code', state: 'x', resource: about.resource, code_challenge: createHash('sha256').update(this.verifier).digest('base64url'), code_challenge_method: 'S256' })}`;
-	}
-	async finish(address) {
-		const answer = new URL(address).searchParams;
-		assert.equal(answer.get('state'), 'x');
-		const response = await fetch(this.server.token_endpoint, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: this.id, redirect_uri: this.back, code: answer.get('code'), code_verifier: this.verifier }) });
-		this.tokens = await response.json();
-		assert(this.tokens.access_token, JSON.stringify(this.tokens));
-	}
-	async rpc(method, params = {}) {
-		const response = await fetch(this.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.tokens.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-		return { status: response.status, ...(await response.json()) };
-	}
-	async tool(name, args = {}) {
-		const { result } = await this.rpc('tools/call', { name, arguments: args });
-		const text = result.content[0].text;
-		return result.isError ? { refused: text } : JSON.parse(text);
-	}
-}
 
 const browser = await chromium.launch({ headless: process.env.WABI_E2E_HEADFUL !== '1', executablePath: process.env.WABI_BROWSER_EXECUTABLE || undefined });
 let codex;
@@ -148,7 +117,7 @@ try {
 	ok('a member reads which rooms it reaches, what others see and where it returns, and presses Allow');
 
 	assert.match((await client.rpc('initialize', { protocolVersion: '2025-06-18' })).result.instructions, /list_rooms first/);
-	assert.equal((await client.rpc('tools/list')).result.tools.length, 19);
+	assert.equal((await client.rpc('tools/list')).result.tools.length, 20);
 	const listed = await client.tool('list_rooms');
 	assert.deepEqual(listed.items.map((item) => item.name), ['Garden club', 'Kitchen table', 'Recipes']);
 	const roomId = room['Garden club'];
