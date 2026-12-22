@@ -6609,7 +6609,7 @@
     "call_helper_saving": "Saving…",
     "call_helper_saved": "Saved.",
     "call_helper_refused": "The server refused the change.",
-    "call_helper_error": "It is not known whether the change was saved. The switch shows what the server says now.",
+    "call_helper_error": "It is not known whether the change was saved. The switch shows what the server says now. Unused call helper codes may already be cancelled.",
     "helper_added_by": "Added with a code made by {name}",
     "helper_added_by_unknown": "Who added this machine was not recorded."
   },
@@ -8626,7 +8626,8 @@
     "not_accepted_no_account": "This account no longer exists. Forget this key so a member can register this device.",
     "not_accepted_banned": "Not accepted while this account is banned. The key is kept and works again when the ban is lifted, unless it is blocked or forgotten.",
     "not_accepted_inactive": "Not accepted while this account is switched off. The key is kept and works again when the account is switched back on, unless it is blocked or forgotten.",
-    "owner_check_failed": "The account behind this key could not be read. It stays out until it can be; the server checks again by itself."
+    "owner_check_failed": "The account behind this key could not be read. It stays out until it can be; the server checks again by itself.",
+    "keys_unreadable": "The saved device keys could not be read, so they are not shown and none can be changed. At most the server owner's devices stay connected. Repair or restore tailcat/keys.json on the server."
   },
   "feeler": {
     "texture": "Texture / effect strength",

@@ -206,6 +206,11 @@ async fn key_views(
         }
         views.push(key_view(record, access[&record.user_id]));
     }
+    // An account that cannot be read is shown as unknown and stays out until it
+    // can be: make that true for a listener that started before it broke.
+    if access.values().any(|standing| *standing == "unknown") {
+        refresh_private_access(&state.tailcat);
+    }
     views
 }
 
@@ -216,6 +221,9 @@ async fn status(
 ) -> Result<Json<serde_json::Value>> {
     admin_auth(&headers, &state).await.map_err(gate)?;
     let snap = state.tailcat.status().await;
+    if snap.keys_unreadable {
+        refresh_private_access(&state.tailcat);
+    }
     Ok(Json(json!({
         "enabled": snap.enabled,
         "running": snap.running,
@@ -225,6 +233,7 @@ async fn status(
         "binaryPath": snap.binary_path,
         "binaryVersion": snap.binary_version,
         "keys": key_views(&state, &snap.keys).await,
+        "keysUnreadable": snap.keys_unreadable,
         "lastError": snap.last_error,
         "startedAt": snap.started_at,
     })))
@@ -326,6 +335,7 @@ async fn revoke_key(
     Path(key_id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     let actor = admin_auth(&headers, &state).await.map_err(gate)?;
+    state.tailcat.check_keys_readable().map_err(key_change_error)?;
     let result = if state.is_owner(actor).await {
         state.tailcat.revoke_key(&key_id, actor).await
     } else {
@@ -362,9 +372,9 @@ async fn connect_info(
     let address = state.tailcat.address_for(auth.user_id).await;
     let registered = state
         .tailcat
-        .keys()
-        .iter()
-        .any(|k| k.user_id == auth.user_id);
+        .has_registered_key(auth.user_id)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     let enabled = state.tailcat.status().await.enabled;
     let pipe_port = state.tailcat.pipe_port();
     Ok(Json(ConnectInfo {
@@ -407,6 +417,7 @@ async fn set_key_access(
     Json(req): Json<KeyAccessRequest>,
 ) -> Result<Json<serde_json::Value>> {
     let actor = admin_auth(&headers, &state).await.map_err(gate)?;
+    state.tailcat.check_keys_readable().map_err(key_change_error)?;
     let result = if state.is_owner(actor).await {
         state.tailcat.set_key_allowed(&key_id, req.allowed, actor).await
     } else {

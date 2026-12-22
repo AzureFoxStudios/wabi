@@ -28,6 +28,8 @@ export interface TailcatStatus {
 	binaryPath: string;
 	binaryVersion: string | null;
 	keys: TailcatMemberKey[];
+	/** The saved keys could not be read, so an empty list means nothing. */
+	keysUnreadable?: boolean;
 	lastError: string | null;
 	startedAt: string | null;
 }

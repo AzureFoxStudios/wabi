@@ -414,6 +414,30 @@ async fn a_helper_machine_is_not_told_who_made_its_code() {
     assert_eq!(s.registry_file()["nodes"][0]["pairedBy"], json!(s.owner_id));
 }
 
+/// With the default setting too, a code made by an admin who was banned or is
+/// no longer an admin pairs nothing, and the answer does not say which.
+#[tokio::test]
+async fn a_code_ends_with_its_makers_standing() {
+    let s = Server::start().await;
+    let by_banned = s.code(&s.admin, &["media_relay"]).await;
+    let worker = s.code(&s.admin, &["cpu_worker"]).await;
+    let blacklist = s.state.get_blacklist().await.unwrap();
+    blacklist.add_user(s.admin_id, "test", None).await.unwrap();
+    let banned = s.join(&by_banned).await;
+    assert_eq!(banned.0, StatusCode::FORBIDDEN);
+    assert_eq!(s.join(&worker).await.0, StatusCode::OK, "other powers are not checked");
+    blacklist.remove_user(s.admin_id).await.unwrap();
+    s.state.wdb.ingest_event("rbac", "remove_role",
+        &json!({"userId": s.admin_id, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": s.owner_id}))
+        .await.unwrap();
+    assert!(!s.state.is_admin(s.admin_id).await);
+    assert_eq!(s.join(&by_banned).await, banned, "the same answer for both");
+    assert_eq!(s.machines().await, 1);
+    // A banned person's code is not the owner's trouble.
+    let by_owner = s.code(&s.owner, &["media_relay"]).await;
+    assert_eq!(s.join(&by_owner).await.0, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn one_code_used_twice_at_once_pairs_one_machine() {
     let s = Server::start().await;

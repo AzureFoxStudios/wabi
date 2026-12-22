@@ -145,6 +145,17 @@ try {
 			}
 		}
 	}
+	// A damaged key file: said plainly, never "no keys yet".
+	await page.unroute('**/api/addons/tailcat/status');
+	await page.route('**/api/addons/tailcat/status', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...await response.json(), keys: [], keysUnreadable: true } });
+	});
+	await setLanguage(page, 'en');
+	await pages.first().click();
+	await pages.nth(keysPage).click();
+	await page.locator('.tailcat-panel [role=alert]').getByText('could not be read').waitFor();
+	assert.equal(await page.locator('.tailcat-panel').getByText('No member keys yet').count(), 0);
 	await page.context().close();
 
 	// ── The desktop card ───────────────────────────────────────────────────

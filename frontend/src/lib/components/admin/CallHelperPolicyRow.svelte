@@ -47,7 +47,9 @@
 		} catch (error) {
 			console.warn('[Admin] call_helper_machines save failed:', error);
 			if (server !== $activeServerUrl) return;
-			const refused = typeof (error as { status?: unknown } | null)?.status === 'number';
+			// A server error can come after a part was already done; only a 4xx is a plain no.
+			const status = (error as { status?: unknown } | null)?.status;
+			const refused = typeof status === 'number' && status < 500;
 			note = { text: $_(refused ? 'infra.call_helper_refused' : 'infra.call_helper_error'), error: true };
 		} finally {
 			if (server === $activeServerUrl) await callHelperPolicy.refresh();

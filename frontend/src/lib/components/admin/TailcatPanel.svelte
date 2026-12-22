@@ -196,7 +196,9 @@
 			</div>
 		{/if}
 
-		{#if status.keys.length > 0}
+		{#if status.keysUnreadable}
+			<p class="error" role="alert">{$_('tailcat.keys_unreadable')}</p>
+		{:else if status.keys.length > 0}
 			<h4>{$_('tailcat.member_keys', { values: { count: status.keys.length } })}</h4>
 			<p class="muted">{$_('tailcat.keys_desc')}</p>
 			<table>

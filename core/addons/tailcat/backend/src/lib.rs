@@ -98,7 +98,10 @@ impl AllowList {
     /// Something could not be read, so the list has to be worked out again
     /// later; the text says what, for the admin status.
     fn incomplete(&self) -> Option<String> {
-        if self.keys_unreadable {
+        if self.keys_unreadable && self.keys.is_empty() {
+            // After a start with the damaged file not even the owner's are known.
+            Some(format!("{KEYS_UNREADABLE}; no device can connect"))
+        } else if self.keys_unreadable {
             Some(format!("{KEYS_UNREADABLE}; only the owner's devices stay on"))
         } else {
             (self.unchecked_keys > 0).then(|| unchecked_owners_message(self.unchecked_keys))
@@ -117,6 +120,8 @@ pub struct StatusSnapshot {
     pub binary_path: String,
     pub binary_version: Option<String>,
     pub keys: Vec<MemberKeyRecord>,
+    /// keys.json could not be read, so `keys` is empty although it may not be.
+    pub keys_unreadable: bool,
     pub last_error: Option<String>,
     pub started_at: Option<String>,
 }
@@ -776,6 +781,21 @@ impl TailcatManager {
         Ok(())
     }
 
+    /// Whether this account has a registered device. While keys.json cannot be
+    /// read only the server owner's are known; for others it is an error.
+    pub async fn has_registered_key(&self, user_id: i64) -> anyhow::Result<bool> {
+        let (keys, unreadable) = self.keys_for_access().await;
+        let found = keys.iter().any(|k| k.user_id == user_id && (k.allowed || !unreadable));
+        anyhow::ensure!(found || !unreadable, KEYS_UNREADABLE);
+        Ok(found)
+    }
+
+    /// An error while keys.json cannot be read, so a missing key is not
+    /// mistaken for one that was never there.
+    pub fn check_keys_readable(&self) -> anyhow::Result<()> {
+        self.store.try_load_keys().map(|_| ())
+    }
+
     pub fn keys(&self) -> Vec<MemberKeyRecord> {
         self.store.load_keys()
     }
@@ -819,6 +839,7 @@ impl TailcatManager {
 
     pub async fn status(&self) -> StatusSnapshot {
         self.probe_binary_version().await;
+        let keys = self.store.try_load_keys();
         let inner = self.inner.read().await;
         StatusSnapshot {
             enabled: inner.wanted,
@@ -828,7 +849,8 @@ impl TailcatManager {
             server_port: self.server_port,
             binary_path: self.binary_path.display().to_string(),
             binary_version: inner.binary_version.clone(),
-            keys: self.store.load_keys(),
+            keys_unreadable: keys.is_err(),
+            keys: keys.unwrap_or_default(),
             last_error: inner.last_error.clone(),
             started_at: inner.started_at.clone(),
         }

@@ -160,6 +160,20 @@ async fn join_node(
                     .into(),
             ));
         }
+        // A code is worth what its maker is worth now: one made by an admin who
+        // has since been banned or is no longer an admin is refused. The text
+        // does not say which.
+        if let Some(maker) = code.created_by.filter(|_| !made_by_owner) {
+            let banned = match state.get_blacklist().await {
+                Some(blacklist) => blacklist.is_user_banned(maker).await.is_some(),
+                None => true,
+            };
+            if banned || !state.is_admin(maker).await {
+                return Err(AppError::Forbidden(
+                    "This pairing code can no longer be used. Ask for a new one".into(),
+                ));
+            }
+        }
     }
     let mut joined = state
         .node_registry

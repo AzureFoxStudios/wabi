@@ -855,3 +855,45 @@ async fn devices_follow_a_change_of_owner() {
     wait_for_list(&r.log, "12345", "the new owner's devices are on").await;
     r.stop().await;
 }
+
+/// While keys.json is damaged: the owner can still connect from the app, a
+/// member is told it is not known, the admin view says so and brings the
+/// listener in line, and a key change says why it is refused.
+#[tokio::test]
+async fn a_damaged_key_file_is_said_plainly_and_the_owner_can_still_connect() {
+    let r = running().await;
+    let app = full_app(&r.f.state);
+    let get = |path: &'static str, who: i64| {
+        let (app, token) = (app.clone(), r.token(who));
+        async move {
+            let (status, body) = http(&app, "GET", path, Some(&token), String::new()).await;
+            (status, serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default())
+        }
+    };
+    wait_for(&r.f.state, |s| s.address.is_some(), "address").await;
+    std::fs::write(r.data_dir.join("tailcat/keys.json"), "{ damaged").unwrap();
+    let (status, body) = get("/addons/tailcat/status", r.f.viewer).await;
+    assert_eq!((status, &body["keysUnreadable"]), (StatusCode::OK, &serde_json::json!(true)));
+    wait_for_list(&r.log, "1", "looking at it brings the listener in line").await;
+    wait_for(&r.f.state, |s| s.address.is_some(), "address again").await;
+    let (status, body) = get("/addons/tailcat/connect", r.f.owner).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["registered"] == true && body["address"].is_string(), "the owner can connect");
+    assert_eq!(get("/addons/tailcat/connect", r.f.c).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, body) = http(&app, "DELETE", "/addons/tailcat/keys/c-key", Some(&r.token(r.f.viewer)), String::new()).await;
+    assert!(status == StatusCode::BAD_REQUEST && body.contains("could not be read"));
+    r.stop().await;
+}
+
+/// An account that breaks while its device is on the listener: showing it as
+/// unknown also takes it off.
+#[tokio::test]
+async fn an_account_shown_as_unknown_is_off_the_listener() {
+    let r = running().await;
+    let state = r.f.state.clone();
+    state.wdb.engine().projection_state().insert("users", (r.f.c as u64).to_be_bytes().to_vec(),
+        b"not a user record".to_vec(), state.wdb.engine().barrier().current());
+    assert_eq!(access_of(&owner_access(&state, r.f.viewer).await, "c-key"), "unknown");
+    wait_for_list(&r.log, "1235", "the unknown account's device leaves").await;
+    r.stop().await;
+}

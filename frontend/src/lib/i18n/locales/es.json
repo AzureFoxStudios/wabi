@@ -6609,7 +6609,7 @@
     "call_helper_saving": "Guardando…",
     "call_helper_saved": "Guardado.",
     "call_helper_refused": "El servidor rechazó el cambio.",
-    "call_helper_error": "No se sabe si el cambio se guardó. El interruptor muestra lo que dice el servidor ahora.",
+    "call_helper_error": "No se sabe si el cambio se guardó. El interruptor muestra lo que dice el servidor ahora. Puede que los códigos de llamadas sin usar ya estén cancelados.",
     "helper_added_by": "Añadida con un código creado por {name}",
     "helper_added_by_unknown": "No se registró quién añadió esta máquina."
   },
@@ -8626,7 +8626,8 @@
     "not_accepted_no_account": "Esta cuenta ya no existe. Olvida esta clave para que un miembro pueda registrar este dispositivo.",
     "not_accepted_banned": "No se acepta mientras esta cuenta esté vetada. La clave se conserva y vuelve a funcionar cuando se levante el veto, salvo que esté bloqueada u olvidada.",
     "not_accepted_inactive": "No se acepta mientras esta cuenta esté desactivada. La clave se conserva y vuelve a funcionar cuando se reactive la cuenta, salvo que esté bloqueada u olvidada.",
-    "owner_check_failed": "No se pudo leer la cuenta de esta clave. Queda fuera hasta que se pueda; el servidor lo comprueba de nuevo por sí solo."
+    "owner_check_failed": "No se pudo leer la cuenta de esta clave. Queda fuera hasta que se pueda; el servidor lo comprueba de nuevo por sí solo.",
+    "keys_unreadable": "No se pudieron leer las claves de dispositivos guardadas, así que no se muestran y no se puede cambiar ninguna. Como mucho siguen conectados los dispositivos del propietario del servidor. Repara o restaura tailcat/keys.json en el servidor."
   },
   "feeler": {
     "texture": "Intensidad de la textura / efecto",
