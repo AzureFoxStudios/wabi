@@ -895,12 +895,7 @@
     flex: none;
   }
 
-  /* Phones and coarse pointers: 44px targets, 56px rows; the masthead keeps its 96px rule. */
-  @media (pointer: coarse) {
-    .dm-hub-conversation {
-      min-height: 56px;
-    }
-  }
+  /* Phones: a two-line masthead; the masthead keeps its 96px rule. */
   @media (max-width: 768px) {
     .dm-hub-mast {
       padding: 0 16px;
@@ -925,6 +920,17 @@
     .dm-hub-mast {
       height: auto;
       min-height: var(--w-mast);
+    }
+  }
+  /* Coarse pointers: 44px targets, 56px rows. After the phone rules, which set 36px for a mouse. */
+  @media (pointer: coarse) {
+    .dm-hub-conversation {
+      min-height: 56px;
+    }
+    .dm-hub-seg > :global(button),
+    .dm-hub-find,
+    .dm-hub-new :global(.w-btn) {
+      height: 44px;
     }
   }
 

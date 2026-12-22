@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
+import { withTouchPointer } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
 const server = await createServer({
-  root, configFile: false, cacheDir: '/tmp/wabi-group-hub-vite-cache',
+  root, configFile: false,
   resolve: { alias: { $lib: root + 'src/lib' } },
   server: { host: '127.0.0.1', port: 0, open: false, fs: { allow: [root] } },
   plugins: [svelte({ configFile: false }), {
@@ -21,7 +22,7 @@ const server = await createServer({
         if (req.url !== '/__group_hub') return next();
         res.setHeader('Content-Type', 'text/html');
         res.setHeader('Content-Security-Policy', csp);
-        res.end('<!doctype html><title>Wabi group hub verification</title><div id="harness"></div><script type="module" src="/test/group-membership-browser-harness.ts"></script>');
+        res.end(`<!doctype html><title>Wabi group hub verification</title><div id="harness"></div><script type="module" src="${appPage}"></script><script type="module" src="/test/group-membership-browser-harness.ts"></script>`);
       });
     }
   }]
@@ -56,12 +57,14 @@ try {
   }
   await page.locator('#show-message-hub').click();
   const hub = page.getByRole('complementary', { name: 'Messages hub' });
-  await hub.getByRole('button', { name: 'Create group', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor();
-  await page.getByRole('textbox', { name: 'Group name', exact: true }).fill('Main view group');
-  await page.getByRole('button', { name: /Third offline/ }).click();
+  await hub.getByRole('button', { name: 'More ways to start a conversation', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New group', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New group' }).waitFor();
+  await page.getByRole('textbox', { name: 'Group name required', exact: true }).fill('Main view group');
+  await page.getByRole('button', { name: 'Add Third offline', exact: true }).click();
   await page.evaluate(() => window.__group.clearSent());
-  await page.getByRole('button', { name: 'Create Group (2 members)', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 people, you included' }).waitFor();
+  await page.getByRole('button', { name: 'Create group', exact: true }).click();
   const request = await page.evaluate(() => window.__group.sent().find(([event]) => event === 'create-group')?.[1]);
   assert.ok(request?.requestId);
   const channel = { ...await page.evaluate(() => window.__group.group('2', ['user-1', 'user-3'])),
@@ -71,7 +74,7 @@ try {
     ...request, operation: 'create', ok: true, channelId: channel.id,
     membershipRevision: channel.membershipRevision, channel
   }), { request, channel });
-  await page.getByRole('dialog', { name: 'Create group' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'New group' }).waitFor({ state: 'hidden' });
   assert.equal((await page.evaluate(() => window.__group.state())).center, channel.id);
   assert.equal(await hub.getByRole('button', { name: 'Main view group' }).count(), 1);
 
@@ -132,12 +135,13 @@ try {
   await page.screenshot({ path: '/tmp/wabi-group-hub-desktop.png', fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const box = await hub.getByRole('button', { name: 'Create group', exact: true }).boundingBox();
-  assert.ok(box && box.width >= 40 && box.x >= 0 && box.x + box.width <= 390);
+  const more = hub.getByRole('button', { name: 'More ways to start a conversation', exact: true });
+  const box = await withTouchPointer(page, () => more.boundingBox()); // a phone has a coarse pointer, too
+  assert.ok(box && box.width >= 40 && box.height >= 40 && box.x >= 0 && box.x + box.width <= 390, `the control that starts a group is a touch target inside the phone: ${JSON.stringify(box)}`);
   await page.screenshot({ path: '/tmp/wabi-group-hub-mobile.png', fullPage: true });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ status: 'passed', group: channel.id,
-    checks: ['center Create group action', 'server-confirmed modal', 'center selection',
+    checks: ['center New group action', 'server-confirmed modal', 'center selection',
       'older group history cursor', 'center Add/Remove member actions', '390px group action'] }));
 } finally {
   await browser?.close();

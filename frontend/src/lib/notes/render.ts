@@ -20,9 +20,14 @@ export function renderNote(text: string): string {
 	for (const [index, link] of links.entries()) {
 		html = html.replaceAll(`${marker}${index}X`, `<a href="#wabi-note-${index}">${escape(link.label ?? link.title)}</a>`);
 	}
-	return DOMPurify.sanitize(html, {
+	const body = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'img'],
 		ALLOWED_ATTR: ['href', 'title', 'start', 'src', 'alt'],
-		ALLOW_DATA_ATTR: false
+		ALLOW_DATA_ATTR: false,
+		RETURN_DOM: true
 	});
+	// Only a note's own drawing may show: an <img> typed or imported as HTML would fetch from any host.
+	// The document DOMPurify returns is inert, so nothing has loaded yet.
+	for (const image of body.querySelectorAll('img')) if (!inkPreview(image.getAttribute('src') ?? '')) image.remove();
+	return body.innerHTML;
 }

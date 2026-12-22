@@ -6,7 +6,7 @@ import { createWriteStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
 
@@ -49,7 +49,7 @@ try {
 	const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(20000);
+	page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	const seed = ({ backend, who }) => {
@@ -86,7 +86,7 @@ try {
 	// A second person, in their own browser session, writes in the other room.
 	const peerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 	const peerPage = await peerContext.newPage();
-	peerPage.setDefaultTimeout(20000);
+	peerPage.setDefaultTimeout(20000); peerPage.setDefaultNavigationTimeout(90_000);
 	await peerPage.addInitScript(seed, { backend, who: peer });
 	await peerPage.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(peerPage);

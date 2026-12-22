@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { assertAdminTextContrast } from './admin-polish-checks.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 
 // Called only by the headful workspace harness, with its throwaway local server.
 // No live account, provider payment, host restart, or production data is involved.
@@ -43,17 +44,19 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
   const row = name => admin.locator('.admin-user-item').filter({ has: page.getByText(name, { exact: true }) });
   const resetOpener = () => row(member.user.username).getByRole('button', { name: `Reset password for ${member.user.username}`, exact: true });
   const resetDialog = page.getByRole('dialog', { name: `Reset password for ${member.user.username}`, exact: true });
+  const openChannel = channel => admin.locator('.cc-row').filter({ has: page.getByText('#' + channel.name, { exact: true }) })
+    .getByRole('button', { name: 'Open', exact: true });
   const responseFor = (path, method = 'POST') => response => response.request().method() === method && new URL(response.url()).pathname === path;
   async function navigate(name) {
-    await admin.getByRole('navigation', { name: 'Admin sections', exact: true }).getByRole('button', { name, exact: true }).click();
+    await admin.getByRole('navigation', { name: 'Server Center sections', exact: true }).getByRole('button', { name, exact: true }).click();
     await admin.getByRole('heading', { name, level: 1, exact: true }).waitFor();
   }
   async function openAdmin(name) {
     if (!await admin.isVisible()) {
-      await page.getByTitle('User Settings', { exact: true }).filter({ visible: true }).click();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
       const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-      await settings.getByRole('button', { name: 'Admin', exact: true }).click();
-      await settings.getByRole('button', { name: 'Open administration', exact: true }).click();
+      await settings.getByRole('tablist').getByRole('tab', { name: 'Admin', exact: true }).click();
+      await settings.locator('.admin-destination').first().click();
       await settings.waitFor({ state: 'hidden' });
       await admin.waitFor();
     }
@@ -70,8 +73,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
         .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
         .map(animation => animation.finished.catch(() => {})));
     });
-    const panel = resetDialog.locator('.modal-content');
-    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Account recovery has no horizontal clipping');
+    for (const part of [resetDialog, resetDialog.locator('.base-modal__body')]) assert.ok(await part.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Account recovery has no horizontal clipping');
     const controls = await resetDialog.locator('input, .password-reset-actions button').all();
     const rectangles = [];
     for (const control of controls) {
@@ -85,8 +87,9 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       // Document-relative positions remain comparable when the modal scrolls.
       rectangles.push(await control.evaluate(node => {
         const r = node.getBoundingClientRect();
-        const panel = node.closest('.modal-content');
-        return { left: r.left, right: r.right, top: r.top + panel.scrollTop, bottom: r.bottom + panel.scrollTop };
+        let scrolled = 0;
+        for (let parent = node.parentElement; parent; parent = parent.parentElement) scrolled += parent.scrollTop;
+        return { left: r.left, right: r.right, top: r.top + scrolled, bottom: r.bottom + scrolled };
       }));
     }
     for (let a = 0; a < rectangles.length; a++) for (let b = a + 1; b < rectangles.length; b++) {
@@ -103,7 +106,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       return { selectedDm: get(layout.selectedDmChannelId), otherUserId: get(layout.dmOtherUser)?.dbUserId ?? null,
         centerDm: get(layout.centerDmChannelId), centerView: get(layout.centerPanelView), currentChannel: get(channel.currentChannel),
         panelMode: get(layout.rightPanelMode), pinnedPanel: get(layout.pinnedPanelId), activePanel: get(layout.activeRightTab),
-        workspace: document.querySelector('.workspace-current')?.textContent ?? null,
+        workspace: document.querySelector('.stage-bar')?.dataset.view ?? null,
         dmIds: get(channel.channels).filter(row => row.type === 'dm').map(row => row.id) };
     });
   }
@@ -210,7 +213,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await page.setViewportSize({ width: 1440, height: 900 });
     await admin.locator('.admin-back-btn').click();
     await admin.waitFor({ state: 'hidden' });
-    await page.locator('.workspace-current').waitFor();
+    await page.locator('.stage-bar[data-view]').waitFor();
     const beforeDm = await layoutSnapshot();
     let selectedDm;
     for (const attempt of ['new', 'existing']) {
@@ -310,7 +313,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await row(member.user.username).getByText('Payments restricted', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal((await api('/api/payments/access', { token: member.accessToken })).actor.blocked, false);
     await navigate('Overview');
-    await admin.locator('.admin-refresh').click();
+    await admin.getByRole('button', { name: 'Refresh', exact: true }).click();
     await admin.locator('.admin-recorded-activity li').filter({ hasText: 'Assigned Moderator role' }).waitFor();
     assert.ok((await api('/api/admin/stats')).recentAudit.some(entry => entry.targetUser === member.user.username && entry.details === 'Assigned Moderator role'),
       'Overview renders the real role command → audit projection readback');
@@ -335,7 +338,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     try {
       for (const channel of adminChannels) {
         await openAdmin('Channels');
-        await admin.getByRole('button', { name: 'Open channel ' + channel.name, exact: true }).click();
+        await openChannel(channel).click();
         await admin.waitFor({ state: 'hidden' });
         await page.waitForFunction(async id => {
           const { currentChannel } = await import('/src/lib/channelStore.ts');
@@ -362,7 +365,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       }
       await openAdmin('Channels');
       const textChannel = adminChannels.find(channel => channel.type === 'text');
-      await admin.getByRole('button', { name: 'Open channel ' + textChannel.name, exact: true }).click();
+      await openChannel(textChannel).click();
       await admin.waitFor({ state: 'hidden' });
     } finally {
       await page.evaluate(() => { navigator.mediaDevices.getUserMedia = window.__adminViewingCapture.capture; delete window.__adminViewingCapture; });
@@ -462,7 +465,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await navigate('Branding');
     const name = branding.getByLabel('Server name', { exact: true });
     await name.waitFor();
-    const accent = branding.getByLabel(/^Accent color/);
+    const accent = branding.getByLabel(/^Signature color/);
     await accent.fill('#12');
     await name.fill('Unpublished name while typing a color');
     assert.equal(await accent.inputValue(), '#12', 'Editing another field does not erase a partially typed color');
@@ -520,7 +523,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     await branding.locator('.branding-notice').filter({ hasText: 'Server identity published.' }).waitFor();
     assert.equal((await api(brandingPath)).config.displayName, publishedName);
     await page.reload({ waitUntil: 'networkidle' });
-    await page.locator('.workspace-trigger').waitFor({ timeout: 60_000 });
+    await waitForAppShell(page);
     await openAdmin('Branding');
     await name.waitFor();
     assert.equal(await name.inputValue(), publishedName, 'Published server name survives a real application reload');
@@ -581,7 +584,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       }, { backend, token: account.accessToken, refreshToken: account.refreshToken });
     }
     await page.reload({ waitUntil: 'networkidle' });
-    await page.locator('.workspace-trigger').waitFor({ timeout: 60_000 });
+    await waitForAppShell(page);
     await openAdmin('Overview');
     await admin.locator('.admin-back-btn').click();
     await admin.waitFor({ state: 'hidden' });
@@ -592,7 +595,8 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
     // policy objects. A failing assertion must not leave a changed policy behind.
     const cleanup = await Promise.allSettled([
       api(paymentPath, { method: 'POST', body: originalPayment }),
-      api(brandingPath, { method: 'POST', body: originalBranding }),
+      // A branding save names the revision it replaces, and this run has published over the original one.
+      api(brandingPath).then(({ config }) => api(brandingPath, { method: 'POST', body: { ...originalBranding, revision: config.revision } })),
     ]);
     await page.evaluate(async original => {
       const { themeStore } = await import('/src/lib/theme/themeStore.ts');
@@ -601,6 +605,6 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       (await import('/src/lib/layoutStore.ts')).layoutStore.closeRightPanel();
     }, originalTheme);
     if (originalViewport) await page.setViewportSize(originalViewport);
-    assert.ok(cleanup.every(result => result.status === 'fulfilled'), 'Isolated payment/branding fixture policies were restored');
+    assert.ok(cleanup.every(result => result.status === 'fulfilled'), 'Isolated payment/branding fixture policies were restored: ' + cleanup.map(result => result.reason?.message ?? 'ok').join(', '));
   }
 }

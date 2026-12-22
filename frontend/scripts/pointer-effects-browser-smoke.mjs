@@ -1,6 +1,6 @@
 // Real Svelte components, real pointer events and a headful browser. Instrument
 // drawing only to observe pixels/lifetime; no account or backend is loaded.
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';

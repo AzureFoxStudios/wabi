@@ -1,5 +1,6 @@
-// Real application and isolated backend, rendered in headful Chromium.
-// Desktop docks must not become unsolicited full-screen mobile overlays.
+// The served application and its Authority, rendered in headful Chromium: Settings, About must name the
+// exact source both were built from. Needs a binary built with WABI_SOURCE_REVISION set for the
+// frontend build and the cargo build.
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
@@ -7,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { chromium } from 'playwright';
+import { waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-embedded-identity-');
@@ -32,14 +34,14 @@ try {
 	assert.ok(ready, 'isolated backend ready');
 	const registration = await fetch(`${backend}/api/auth/register`, {
 		method: 'POST', headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username: 'mobile_panel_fixture', password: 'Local-mobile-fixture-9825!' })
+		body: JSON.stringify({ username: 'build_identity_fixture', password: 'Local-identity-fixture-9825!' })
 	});
 	assert.equal(registration.status, 200);
 	const account = await registration.json();
 	const origin = backend;
 	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	page.setDefaultTimeout(15000);
+	page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(90_000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	await page.addInitScript(({ backend, account }) => {
@@ -56,14 +58,18 @@ try {
 	assert.ok(serverIdentity.sourceRevision, 'stamped binary required');
 	assert.equal(clientIdentity.sourceRevision, serverIdentity.sourceRevision);
 	if (process.env.WABI_SOURCE_REVISION) assert.equal(serverIdentity.sourceRevision, process.env.WABI_SOURCE_REVISION);
-	await page.locator('.workspace-trigger').waitFor({ timeout: 60000 });
+	await waitForAppShell(page);
 	await page.locator('#wabi-boot-shell').waitFor({ state: 'detached', timeout: 60000 });
-	await page.getByTitle('User Settings', { exact: true }).first().click();
-	await page.getByRole('button', { name: 'About', exact: true }).click();
-	const about = page.locator('.about-copy');
-	await about.getByText(`Client v${clientIdentity.version}`, { exact: true }).waitFor();
-	await about.getByText(`Source ${clientIdentity.sourceRevision.slice(0, 12)}`, { exact: true }).waitFor();
-	await about.getByText(`Server v${serverIdentity.version} · ${serverIdentity.sourceRevision.slice(0, 12)}`, { exact: true }).waitFor();
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+	await settings.getByRole('tablist').getByRole('tab', { name: 'About', exact: true }).click();
+	const fact = (section, name) => settings.getByRole('region', { name: section, exact: true })
+		.locator('dt').filter({ hasText: new RegExp(`^${name}$`) }).locator('xpath=following-sibling::dd[1]');
+	const reads = (locator, text) => locator.filter({ hasText: text }).waitFor()
+		.then(async () => assert.equal((await locator.textContent()).trim(), text));
+	await reads(fact('Wabi', 'Version'), clientIdentity.version);
+	await reads(fact('Wabi', 'Source'), clientIdentity.sourceRevision.slice(0, 12));
+	await reads(fact('Connected server', 'Server version'), `${serverIdentity.version} · ${serverIdentity.sourceRevision.slice(0, 12)}`);
 	await page.screenshot({ path: `${scratch}/embedded-about.png` });
 	assert.deepEqual(errors, [], 'embedded browser has no uncaught errors');
 	console.log(`PASS embedded About client/server identity ${serverIdentity.sourceRevision}; evidence ${scratch}`);

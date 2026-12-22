@@ -1,7 +1,7 @@
 // Real browser identity/session checks; isolated storage, no live accounts.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 
 let vite, browser;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withTouchPointer } from './smoke-shell.mjs';
 import { verifyReactionEmojiPicker } from '../test/reaction-emoji-browser-checks.mjs';
 
 async function finishFiniteAnimations(page) {
@@ -44,44 +45,69 @@ export async function assertAdminTextContrast(page) {
 }
 
 export async function runAdminPolishChecks(page, scratch) {
-  const settingsOpener = page.getByTitle('User Settings', { exact: true }).filter({ visible: true });
+  const settingsOpener = page.getByRole('button', { name: 'Settings', exact: true });
   await settingsOpener.click();
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-  await settings.getByRole('button', { name: 'Add-ons', exact: true }).click();
-  const addonFilter = settings.getByPlaceholder('Filter add-ons…');
-  const accordion = id => settings.locator(`.addon-accordion-trigger[aria-controls="addon-section-${id}"]`);
-  const addonBody = id => settings.locator(`#addon-section-${id}`);
-  await addonBody('chat').waitFor();
-  // Actual mounted legacy sections must react to parent state; checking just
-  // filter counts would miss stale callback props leaving their content closed.
-  for (const id of ['spoilers', 'search', 'navigation', 'identity', 'notifications', 'media', 'appearance', 'utilities', 'chat']) {
-    await accordion(id).click();
-    await addonBody(id).waitFor();
-    assert.equal(await accordion(id).getAttribute('aria-expanded'), 'true');
-    assert.equal(await settings.locator('.addon-accordion-body').count(), 1, `${id}: only selected accordion expanded`);
-    await accordion(id).click();
-    await addonBody(id).waitFor({ state: 'hidden' });
-    assert.equal(await accordion(id).getAttribute('aria-expanded'), 'false');
+  const openTab = name => settings.getByRole('tablist').getByRole('tab', { name, exact: true }).click();
+  await openTab('Add-ons');
+  const addonFilter = settings.getByRole('searchbox', { name: 'Find an add-on', exact: true });
+  const rows = settings.locator('.addons-local .w-addon');
+  const addonRow = label => rows.filter({ has: page.getByText(label, { exact: true }) });
+  const options = row => row.locator('.w-addon__more');
+  const kind = settings.getByRole('button', { name: /^Kind of add-on: / });
+  async function chooseKind(name) {
+    await kind.click();
+    await page.getByRole('menu', { name: 'Kind of add-on' }).getByRole('menuitemradio', { name, exact: true }).click();
+    await settings.getByRole('button', { name: `Kind of add-on: ${name}`, exact: true }).waitFor();
   }
-  await accordion('utilities').click();
-  await settings.getByPlaceholder('/shrug', { exact: true }).fill('/unfinished');
+  await rows.first().waitFor();
+  const all = await rows.count();
+  // Actual mounted sections must react to parent state; checking just filter counts would miss
+  // stale callback props leaving their content closed.
+  await kind.click();
+  const kinds = (await page.getByRole('menu', { name: 'Kind of add-on' }).getByRole('menuitemradio').locator('.w-menu__label').allTextContents()).map(text => text.trim());
+  await page.keyboard.press('Escape');
+  assert.equal(kinds.length, 11, `every kind, nine local sections and the server: ${kinds.join(', ')}`);
+  let shown = 0;
+  for (const name of kinds.slice(1, -1)) {
+    await chooseKind(name);
+    const count = await rows.count();
+    assert.ok(count > 0 && count < all, `${name}: shows its own add-ons only`);
+    shown += count;
+    const row = rows.filter({ has: page.locator('.w-addon__more') }).first();
+    if (!await row.count()) continue;
+    const body = row.locator('.w-addon__body');
+    await options(row).click();
+    await body.waitFor();
+    assert.equal(await options(row).getAttribute('aria-expanded'), 'true');
+    assert.equal(await settings.locator('.w-addon__body').count(), 1, `${name}: only the chosen add-on opens`);
+    await options(row).click();
+    await body.waitFor({ state: 'hidden' });
+    assert.equal(await options(row).getAttribute('aria-expanded'), 'false');
+  }
+  assert.equal(shown, all, 'the nine kinds together are every local add-on');
+  await chooseKind(kinds[0]);
+  const alias = settings.getByPlaceholder('/shrug', { exact: true });
+  const showAliases = async () => { if (!await alias.isVisible()) await options(addonRow('Chat aliases')).click(); };
+  await showAliases();
+  await alias.fill('/unfinished');
   await addonFilter.fill('MoreQuickReacts');
-  await addonBody('media').waitFor();
-  assert.equal(await settings.locator('.addon-accordion-section').count(), 1);
-  assert.match(await settings.locator('.addons-search-meta').textContent(), /Showing 1 of \d+ local/);
+  await addonRow('More quick reactions').waitFor();
+  assert.equal(await rows.count(), 1);
+  await settings.locator('.addons-toolbar__count').filter({ hasText: '1 shown' }).waitFor();
   await addonFilter.fill('emoji');
-  await addonBody('chat').waitFor();
-  await addonBody('media').waitFor();
-  assert.equal(await settings.locator('.addon-accordion-body').count(), 2, 'search expands matches across sections');
+  await page.waitForFunction(() => new Set([...document.querySelectorAll('.addons-local .w-addon__badge')].map(node => node.textContent)).size >= 2);
   for (const query of ['no-such-addon-fixture', 'LINE DM', 'PinDMs']) {
     await addonFilter.fill(query);
-    await settings.locator('.addon-empty-state').waitFor();
-    assert.equal(await settings.locator('.addon-accordion-section').count(), 0);
+    await settings.locator('.addons-empty').waitFor();
+    assert.equal(await rows.count(), 0);
   }
-  await settings.locator('.addons-search-meta').getByRole('button', { name: 'Clear Search', exact: true }).click();
-  await addonBody('utilities').waitFor();
-  assert.equal(await settings.getByPlaceholder('/shrug', { exact: true }).inputValue(), '/unfinished', 'filtering through zero matches preserves unfinished local edits');
+  await settings.locator('.addons-empty').getByRole('button', { name: 'Clear filters', exact: true }).click();
+  await addonRow('Chat aliases').waitFor();
+  await showAliases();
+  assert.equal(await alias.inputValue(), '/unfinished', 'filtering through zero matches preserves unfinished local edits');
   await addonFilter.fill('MoreQuickReacts');
+  await options(addonRow('More quick reactions')).click();
   const picker = settings.getByRole('group', { name: 'Reaction emoji', exact: true });
   const trigger = picker.locator('.reaction-emoji-trigger');
   await trigger.click();
@@ -94,8 +120,9 @@ export async function runAdminPolishChecks(page, scratch) {
   await picker.getByRole('button', { name: 'red heart', exact: true }).click();
   assert.ok(await trigger.evaluate(node => node === document.activeElement), 'emoji selection restores trigger focus');
   assert.match(await trigger.textContent(), /red heart/i);
-  await settings.getByRole('button', { name: 'Add Emoji', exact: true }).click();
-  assert.equal(await settings.locator('.quick-reaction-settings-row').count(), 1, 'real quick reaction preference updated');
+  await settings.getByRole('button', { name: 'Add emoji', exact: true }).click();
+  await settings.getByText('Added to your quick reactions.', { exact: true }).waitFor();
+  assert.equal(await settings.locator('.addon-item--emoji').count(), 1, 'real quick reaction preference updated');
   await verifyReactionEmojiPicker(page);
   await trigger.click();
   await page.keyboard.press('Escape');
@@ -106,9 +133,9 @@ export async function runAdminPolishChecks(page, scratch) {
     const rect = node.getBoundingClientRect();
     return node === document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
   }), 'mobile add-on search receives pointer hits, not clipped by an inner height cap');
-  const field = await settings.locator('.addons-search-field').boundingBox();
+  const field = await settings.locator('.addons-toolbar__search').boundingBox();
   assert.ok(field.height < 120, 'desktop flex-basis must not become a 260px mobile filter height');
-  assert.ok(await settings.locator('.addons-settings-window-body').evaluate(node => node.scrollHeight <= node.clientHeight + 1), 'mobile Settings owns scrolling instead of a clipped nested accordion');
+  assert.deepEqual(await settings.locator('.settings-content').evaluate(node => [...node.querySelectorAll('*')].filter(child => child.scrollHeight > child.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(child).overflowY) && !child.closest('.reaction-emoji-picker')).map(child => child.className)), [], 'mobile Settings owns scrolling instead of a clipped nested list');
   await trigger.click();
   assert.ok(await settings.evaluate(node => node.scrollWidth <= node.clientWidth), 'emoji/settings modal fits mobile');
   await trigger.scrollIntoViewIfNeeded();
@@ -116,8 +143,8 @@ export async function runAdminPolishChecks(page, scratch) {
   await page.screenshot({ path: `${scratch}/quick-reaction-mobile.png` });
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await settings.getByRole('button', { name: 'Admin', exact: true }).click();
-  const launcher = settings.locator('.admin-settings-launcher');
+  await openTab('Admin');
+  const launcher = settings.locator('.admin-launcher');
   async function assertCompactLauncher() {
     await launcher.waitFor();
     assert.equal(await settings.locator('.admin-user-list, .admin-center-stage').count(), 0,
@@ -131,7 +158,7 @@ export async function runAdminPolishChecks(page, scratch) {
     new URL(response.url()).pathname === '/api/admin/stats';
   const [initialResponse] = await Promise.all([
     page.waitForResponse(isStatsResponse),
-    settings.locator('.admin-open-dashboard-btn').click(),
+    launcher.getByRole('button', { name: /^Server health/ }).click(),
   ]);
   assert.equal(initialResponse.status(), 200, 'the actual isolated backend supplies the Admin snapshot');
   await initialResponse.json();
@@ -140,8 +167,8 @@ export async function runAdminPolishChecks(page, scratch) {
   await admin.waitFor();
   assert.equal(await page.locator('.admin-center-stage').count(), 1);
   assert.equal(await admin.getByText('System Online', { exact: true }).count(), 0, 'no unconditional system-health claim');
-  const sections = ['Overview', 'Server health', 'People', 'Roles', 'Channels', 'Branding', 'Payments'];
-  const navigation = admin.getByRole('navigation', { name: 'Admin sections', exact: true });
+  const sections = ['Overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
+  const navigation = admin.getByRole('navigation', { name: 'Server Center sections', exact: true });
   assert.deepEqual(await navigation.locator('.admin-nav-label').allTextContents(), sections);
   assert.equal(await navigation.getByRole('button', { name: /Role Gates|Server policy|Runtime|Users/ }).count(), 0,
     'obsolete or unsupported destinations are absent');
@@ -190,12 +217,20 @@ export async function runAdminPolishChecks(page, scratch) {
       'applied state is the actual full-width WabiDB sequence, not a guessed counter');
   }
   async function assertWholeCounts(snapshot) {
-    const values = await admin.locator('.admin-stat-value').allTextContents();
-    assert.deepEqual(values.map(value => Number(value.replaceAll(',', '').trim())), [
-      snapshot.overview.totalUsers, snapshot.overview.onlineUsers, snapshot.overview.totalChannels,
-    ], 'account/online/channel totals match the actual response');
-    for (const value of [...values, ...await admin.locator('.admin-role-summary li > span:last-child').allTextContents()]) {
-      assert.match(value.trim(), /^[\d,]+$/, 'counts never animate through fractional users');
+    const stats = Object.fromEntries(await admin.locator('.admin-summary').evaluateAll(nodes => nodes.map(node =>
+      [node.querySelector('span').textContent.trim(), node.querySelector('.admin-stat-value').textContent.trim()])));
+    const { overview } = snapshot;
+    const measured = value => value === null || value === undefined ? 'n/a' : value.toLocaleString('en-US');
+    const unavailable = new Set(snapshot.extra?.unavailableMetrics ?? []);
+    assert.equal(stats.Accounts, overview.totalUsers.toLocaleString('en-US'), 'the account total matches the actual response');
+    assert.equal(stats['Online now'], overview.onlineUsers.toLocaleString('en-US'), 'the online total matches the actual response');
+    assert.match(await admin.locator('.server-center-hero p').textContent(), new RegExp(`\\b${overview.totalChannels} channels?\\b`), 'the channel total matches the actual response');
+    for (const [label, key] of [['Open reports', 'openReports'], ['Banned accounts', 'bannedUsers'], ['Muted accounts', 'mutedUsers'], ['Audit entries', 'totalAuditEntries']]) {
+      assert.ok([measured(overview[key]), 'n/a'].includes(stats[label]), `${label}: ${stats[label]} is the measured value or says it is not available`);
+      if (stats[label] === 'n/a') assert.ok(unavailable.has(key) || overview[key] == null, `${label}: a measured value is shown`);
+    }
+    for (const value of [...Object.values(stats), ...await admin.locator('.admin-role-summary li > span:last-child').allTextContents()]) {
+      assert.match(value.trim(), /^(?:[\d,]+|n\/a|Online|Offline)$/, 'counts never animate through fractional users');
     }
   }
   async function assertFits(name, width) {
@@ -213,32 +248,36 @@ export async function runAdminPolishChecks(page, scratch) {
     for (const name of sections) {
       const button = await selectSection(name);
       if (size.width <= 390) {
-        const target = await button.boundingBox();
+        const target = await withTouchPointer(page, () => button.boundingBox());
         assert.ok(target && target.height >= 44, `${name}: navigation has a touch-sized target`);
       }
-      if (name === 'Overview' || name === 'Server health') {
+      if (name === 'Overview' || name === 'Diagnostics') {
         const snapshot = await refreshSnapshot();
-        await assertRenderedHealth(snapshot, name === 'Server health');
+        await assertRenderedHealth(snapshot, name === 'Diagnostics');
         if (name === 'Overview') await assertWholeCounts(snapshot);
       }
       if (name === 'People') {
         await admin.locator('.admin-user-list').waitFor();
         assert.equal(await admin.locator('.admin-user-list').count(), 1, 'People has one authoritative users panel');
-        for (const control of await admin.locator('.admin-people input, .admin-person-action, .admin-user-role-select, .admin-person-badges summary').all()) {
-          const box = await control.boundingBox();
-          assert.ok(box && box.height >= 44, 'People controls have 44px hit heights');
-        }
+        await withTouchPointer(page, async () => {
+          for (const control of await admin.locator('.admin-people input, .admin-person-action, .admin-user-role-select, .admin-person-badges summary').all()) {
+            const box = await control.boundingBox();
+            assert.ok(box && box.height >= 44, `People controls have 44px hit heights for a finger: ${await control.evaluate(node => node.className || node.tagName)} ${JSON.stringify(box)}`);
+          }
+        });
       }
       if (name === 'Branding') await admin.locator('.branding-fields').waitFor();
       if (name === 'Roles') {
-        await admin.getByText('Built-in role names are fixed.', { exact: false }).waitFor();
-        assert.equal(await admin.locator('.role-catalog li').count(), 5, 'real backend provides builtin roles');
-        assert.equal(await admin.locator('.role-reference input').count(), 0, 'no unsupported rename editor');
+        // The staff ranks lead the one role list and are fixed: named by the server, with nothing to rename.
+        const ranks = admin.locator('.community-roles .role-row--fixed');
+        await ranks.first().waitFor();
+        assert.deepEqual(await ranks.locator('strong').allTextContents(), ['Owner', 'Admin', 'Moderator'], 'real backend provides builtin roles');
+        assert.equal(await ranks.locator('input, select, button').count(), 0, 'no unsupported rename editor');
       }
       await finishFiniteAnimations(page);
       await assertFits(name, size.width);
-      if (['Overview', 'Server health', 'Branding'].includes(name)) await assertAdminTextContrast(page);
-      await page.screenshot({ path: `${scratch}/admin-${name.toLowerCase().replaceAll(' ', '-')}-${size.width}.png` });
+      if (['Overview', 'Diagnostics', 'Branding'].includes(name)) await assertAdminTextContrast(page);
+      await page.screenshot({ path: `${scratch}/admin-${name.toLowerCase().replaceAll(/[^a-z]+/g, '-')}-${size.width}.png` });
     }
   }
 
@@ -275,7 +314,7 @@ export async function runAdminPolishChecks(page, scratch) {
   await admin.waitFor({ state: 'hidden' });
   for (const [title, destination] of [['People', 'People'], ['Server identity', 'Branding']]) {
     await settingsOpener.click();
-    await settings.getByRole('button', { name: 'Admin', exact: true }).click();
+    await openTab('Admin');
     await assertCompactLauncher();
     await launcher.getByRole('button', { name: new RegExp('^' + title + '(?:$| )') }).click();
     await settings.waitFor({ state: 'hidden' });
@@ -286,5 +325,5 @@ export async function runAdminPolishChecks(page, scratch) {
     await admin.locator('.admin-back-btn').click();
     await admin.waitFor({ state: 'hidden' });
   }
-  console.log('PASS: preserved all9 addon/emoji checks; all7 Admin sections at1440/1000/390/320px; real health and whole counts, stale503/recovery, compact Settings launchers to People/Branding');
+  console.log('PASS: preserved all9 addon/emoji checks; every Admin section at1440/1000/390/320px; real health and whole counts, stale503/recovery, compact Settings launchers to People/Branding');
 }

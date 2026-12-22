@@ -757,6 +757,13 @@
 		currentOutlineId = id;
 	}
 
+	// Kept with every change, not only when this view goes: when the side panel is laid out again, the new
+	// view opens before this one is destroyed, and a save from here then no longer counts.
+	function keepDraft(..._changed: unknown[]) {
+		if (mounted) draftOwner?.save(snapshot());
+	}
+	$: keepDraft(selectedPageId, editMode, editTitle, editBody, editSavedTitle, editSavedBody, showNewPage, newPageTitle, newPageBody, newPageParentId);
+
 	onDestroy(() => {
 		draftOwner?.save(snapshot());
 		mounted = false;

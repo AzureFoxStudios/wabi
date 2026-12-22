@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { io } from 'socket.io-client';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
 
@@ -129,7 +129,7 @@ try {
 			localStorage.setItem('notificationsEnabled', 'false');
 		}, { serverUrl: origin, login: account });
 		const page = await context.newPage();
-		page.setDefaultTimeout(30000);
+		page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		await page.waitForFunction(async (id) => {

@@ -3,12 +3,18 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
+// What this page fakes in each module; every other export stays the real one.
+const boundaries = {
+	'$lib/serverUrl': 'export const getServerUrl=()=>location.origin; export const normalizeServerUrl=value=>value;',
+	'$lib/authSession': 'export const getAuthToken=()=>"fixture-access-token";',
+	'$lib/api/authRefresh': 'export const tryRefresh=async()=>false; export const ensureFreshAccessToken=async()=>"fixture-access-token"; export const setRefreshToken=()=>{};'
+};
 const server = await createServer({
 	root, configFile: false,
 	resolve: { alias: { $lib: root + 'src/lib' } },
@@ -19,18 +25,19 @@ const server = await createServer({
 			if (id === '$app/environment') return '\0lore-environment';
 			const resolved = id.startsWith('.') && importer ? fileURLToPath(new URL(id, `file://${importer}`)) : id;
 			const entry = resolved.replace(root + 'src/lib/', '$lib/').replace(/\.ts$/, '');
-			if (['$lib/serverUrl', '$lib/authSession', '$lib/api/authRefresh'].includes(entry)) return '\0lore-boundaries';
+			if (entry in boundaries && !importer?.startsWith('\0lore-boundary:')) return `\0lore-boundary:${entry.slice('$lib/'.length)}`;
 		},
 		load(id) {
 			if (id === '\0lore-environment') return 'export const browser=true; export const dev=true; export const building=false;';
-			if (id === '\0lore-boundaries') return 'export const getServerUrl=()=>location.origin; export const normalizeServerUrl=value=>value; export const getAuthToken=()=>"fixture-access-token"; export const tryRefresh=async()=>false; export const setRefreshToken=()=>{};';
+			const name = id.startsWith('\0lore-boundary:') && id.split(':')[1];
+			if (name) return `export * from '/src/lib/${name}.ts'; ${boundaries[`$lib/${name}`]}`;
 		},
 		configureServer(vite) {
 			vite.middlewares.use((req, res, next) => {
 				if (req.url !== '/__lore_connect') return next();
 				res.setHeader('Content-Type', 'text/html');
 				res.setHeader('Content-Security-Policy', csp);
-				res.end('<!doctype html><title>Wabi Connect credential verification</title><div id="harness"></div><script type="module" src="/test/lore-connect-browser-harness.ts"></script>');
+				res.end(`<!doctype html><title>Wabi Connect credential verification</title><div id="harness"></div><script type="module" src="${appPage}"></script><script type="module" src="/test/lore-connect-browser-harness.ts"></script>`);
 			});
 		}
 	}]
@@ -50,7 +57,7 @@ const one = record('a'), two = record('b'), minted = record('c', '123456abcdef')
 const result = [];
 try {
 	await server.listen();
-	browser = await chromium.launch({ headless: false });
+	browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
 	const page = await browser.newPage();
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));

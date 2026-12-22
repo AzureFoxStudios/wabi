@@ -1,6 +1,7 @@
 // Call after opening Addons > MoreQuickReacts in the isolated full-app browser
 // fixture. This module owns no server, account, browser, or settings persistence.
 import assert from 'node:assert/strict';
+import { withTouchPointer } from '../scripts/smoke-shell.mjs';
 
 export async function verifyReactionEmojiPicker(page) {
   const picker = page.locator('.reaction-emoji-select');
@@ -34,10 +35,12 @@ export async function verifyReactionEmojiPicker(page) {
   await search.fill('happy');
   await picker.getByRole('combobox', { name: 'Emoji source' }).selectOption('bundled');
   await page.waitForFunction(() => document.querySelectorAll('[data-emoji-option]').length > 0);
-  for (const control of [trigger, search, picker.locator('[data-emoji-option]').first()]) {
-    const bounds = await control.boundingBox();
-    assert.ok(bounds && bounds.height >= 44 && bounds.width >= 44, 'emoji controls have touch-sized hit targets');
-  }
+  await withTouchPointer(page, async () => {
+    for (const control of [trigger, search, picker.locator('[data-emoji-option]').first()]) {
+      const bounds = await control.boundingBox();
+      assert.ok(bounds && bounds.height >= 44 && bounds.width >= 44, `emoji controls have touch-sized hit targets: ${await control.evaluate(node => node.className || node.tagName)} ${JSON.stringify(bounds)}`);
+    }
+  });
   const overflow = await picker.evaluate((node) => node.scrollWidth - node.clientWidth);
   assert.ok(overflow <= 1, `emoji picker fits its available width (${overflow}px overflow)`);
   await picker.getByRole('button', { name: 'Done', exact: true }).click();

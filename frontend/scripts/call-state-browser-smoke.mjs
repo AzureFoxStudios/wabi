@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp;
@@ -38,7 +38,7 @@ async function waitUntil(predicate) {
 }
 let browser;
 try {
-  await server.listen(); browser = await chromium.launch({ headless: false });
+  await server.listen(); browser = await chromium.launch({ headless: false, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });
   const page = await browser.newPage(); const errors = [], refreshes = [], handshakes = [];
   page.on('pageerror', e => errors.push(e.message));
   let mode = 'success', release;

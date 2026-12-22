@@ -163,7 +163,9 @@ export function watchThemeChanges(): () => void {
 		});
 		applyPanelColors(state.customTheme?.panelColors);
 	};
-	const unsubTheme = themeStore.subscribe(() => applyFromStores());
+	// currentTheme, not themeStore: a derived store that others already watch (MainLayout does) still holds the
+	// previous theme while themeStore's own subscribers run, so every choice showed one step late.
+	const unsubTheme = currentTheme.subscribe(() => applyFromStores());
 	const unsubBg = backgroundImageSetting.subscribe(() => applyFromStores());
 	return () => {
 		unsubTheme();

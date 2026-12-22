@@ -103,14 +103,17 @@ async function run() {
 		pcB.ontrack = event => { remote = event.streams[0]; };
 		pcA.ontrack = event => { returnRemote = event.streams[0]; };
 		const pendingA: RTCIceCandidate[] = [], pendingB: RTCIceCandidate[] = [];
-		pcA.onicecandidate = event => { if (event.candidate) pendingB.push(event.candidate); };
-		pcB.onicecandidate = event => { if (event.candidate) pendingA.push(event.candidate); };
+		// Candidates trickle, as in a real call: one that arrives before the other side has a description
+		// waits for it, a later one goes straight over. Some hosts never report gathering as complete,
+		// so the exchange starts with the first candidate.
+		pcA.onicecandidate = event => { if (event.candidate) { if (pcB.remoteDescription) void pcB.addIceCandidate(event.candidate); else pendingB.push(event.candidate); } };
+		pcB.onicecandidate = event => { if (event.candidate) { if (pcA.remoteDescription?.type === 'answer') void pcA.addIceCandidate(event.candidate); else pendingA.push(event.candidate); } };
 		await pcA.setLocalDescription(await pcA.createOffer());
-		await until(() => pcA.iceGatheringState === 'complete', 'caller ICE gathering');
+		await until(() => pendingB.length > 0, 'caller ICE gathering');
 		await pcB.setRemoteDescription(pcA.localDescription!);
 		for (const candidate of pendingB) await pcB.addIceCandidate(candidate);
 		await pcB.setLocalDescription(await pcB.createAnswer());
-		await until(() => pcB.iceGatheringState === 'complete', 'callee ICE gathering');
+		await until(() => pendingA.length > 0, 'callee ICE gathering');
 		await pcA.setRemoteDescription(pcB.localDescription!);
 		for (const candidate of pendingA) await pcA.addIceCandidate(candidate);
 		await Promise.all([waitForPeerConnection(pcA), waitForPeerConnection(pcB)]);

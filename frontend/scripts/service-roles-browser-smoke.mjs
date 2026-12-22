@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { createServer } from 'vite';
+import { appPage, createServer } from './browser-check-setup.mjs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright';
 const root = fileURLToPath(new URL('../', import.meta.url)), scratch = await mkdtemp(join(tmpdir(), 'wabi-service-roles-ui-'));
 const report = { assertions: [], screenshots: [], pageErrors: [] };
 let browser, vite;
-const entry = `import {mount} from 'svelte'; import Panel from '/src/lib/components/admin/ServiceRolesPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken} from '/src/lib/authSession.ts'; import {currentUser,connected} from 'service-fixture-socket'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
+const entry = `import '${appPage}'; import {mount} from 'svelte'; import Panel from '/src/lib/components/admin/ServiceRolesPanel.svelte'; import {setConfiguredServerUrl} from '/src/lib/serverUrl.ts'; import {setAuthToken} from '/src/lib/authSession.ts'; import {currentUser,connected} from 'service-fixture-socket'; import '/src/styles/tokens.css'; import {initializeTheme} from '/src/lib/theme/initTheme.ts'; await initializeTheme(false);
 setConfiguredServerUrl('http://127.0.0.1:19999',true); setAuthToken('fixture-access','http://127.0.0.1:19999'); currentUser.set({dbUserId:1,highestRole:'owner'});connected.set(true);window.fixture={currentUser,connected};mount(Panel,{target:document.querySelector('#app')});`;
 const plugin = { name:'service-fixture', enforce:'pre', resolveId(id, importer) {
     if(id==='/__entry.js')return '\0entry';

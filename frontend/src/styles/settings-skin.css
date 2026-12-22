@@ -963,6 +963,20 @@
 	.settings-search__option {
 		min-height: 44px;
 	}
+	/* Plain fields too (§7.3): their 38px and 32px above are for a mouse. */
+	.settings-content :is(
+		input[type='text'],
+		input[type='password'],
+		input[type='number'],
+		input[type='email'],
+		input[type='url'],
+		input[type='time'],
+		input[type='search'],
+		input:not([type]),
+		select
+	):where(:not(.w-field, .w-field *, .w-range)) {
+		min-height: 44px;
+	}
 }
 
 /* A narrow page (phones, tablets): a control that does not fit beside its words drops under them. */
