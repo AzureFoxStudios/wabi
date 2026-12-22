@@ -416,11 +416,17 @@ different sign-ins of one account. That can happen to a second tab after signing
 and in again in the first one. Reload that tab.
 
 Not covered: a password changed from a sign-in made before the server knew sign-in
-ids (nobody is asked to leave, and the log says so), a timeout (the person can still listen), a voice room that is deleted, a
+ids (nobody is asked to leave, and the log says so), a voice room that is deleted, a
 role change that hides a room, somebody who leaves the room in Wabi with an altered
 app, and the sign-out of everybody after a backup is restored. Somebody who was in a
 call before the Wabi server was updated has an older device name; a ban or an
 account-wide sign-out finds it, the sign-out of one sign-in does not.
+
+A timeout (on the branch `claude/mutes-and-timeouts` only) takes the person
+out of all voice rooms with the same request as a voice kick. The Media Node watches a
+kick for one hour, so Wabi asks again every 30 minutes while the timeout lasts, and once
+when the Wabi server starts. Nothing has to be undone when the timeout ends: the next
+join token is given as usual.
 
 Never tried on a real LiveKit server: whether a removed person really disappears from
 the call and how fast, whether LiveKit's lists and join times look as expected, and
@@ -492,7 +498,8 @@ The Authority's LiveKit token endpoint currently verifies:
 - current per-channel server mute/deafen state;
 - no current channel timeout: a timeout removes the publish grant, also for a
   member already in the call (rechecked after the mint job and on permission
-  refresh; fixed in December 2026);
+  refresh; fixed in December 2026). On the branch `claude/mutes-and-timeouts` only,
+  a timed-out person gets no token at all and is taken out of the call;
 - the token name is always the caller's account name; a `displayName` in the
   request is ignored (same change).
 
@@ -546,7 +553,8 @@ Entry-policy edits affect subsequent admissions. A listen-only room lets the
 owner and admins speak unless the room says otherwise (only the owner, or the
 owner, admins and moderators); a room made listen-only before that setting lets
 only the owner speak. The choice is in `voice_listen_only_speakers.json`. A
-timeout or a staff mute still applies (branch `claude/bold-pasteur-gfch5s` only). If
+timeout or a staff mute still applies (branch `claude/bold-pasteur-gfch5s` only; on
+`claude/mutes-and-timeouts` a timed-out person cannot join at all). If
 either file is malformed, every voice room refuses joins and the settings screen
 cannot repair it: see [Voice room rules](BACKUP_AND_RECOVERY.md#voice-room-rules).
 A staff mute or deafen also queues a permission update for each room under the

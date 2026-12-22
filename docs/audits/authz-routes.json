@@ -2097,6 +2097,20 @@
   },
   {
    "method": "GET",
+   "path": "/server-center/members/{user_id}/timeouts",
+   "handler": "get_member_timeouts",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/members/{user_id}/timeouts/lift",
+   "handler": "lift_member_timeouts",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/server-center/privacy",
    "handler": "get_privacy",
    "source": "core/crates/wabi-server/src/api/server_center.rs",

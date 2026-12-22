@@ -21,7 +21,38 @@ Rules:
 
 ## Admins can act on other admins
 
-Staff ranks follow a strict ladder: an account uses a staff power only on an account it strictly outranks, so by default an admin cannot act on another admin. The owner has one switch under Admin, Roles, "Admins can act on other admins" (in `main` since 22 December 2026; not tried on real devices). It is off by default, only the owner can change it, and turning it on asks for the owner's password. While it is on, an admin can do these things to a different admin who is not the owner: give them the Moderator or Member role (which takes their admin role away); mute, deafen, kick or move them in voice channels and close breakout rooms they are in (not while the owner is in one or created one); lift a voice mute or deafen whose record names someone other than the current owner as the one who placed it; delete or pin their messages and delete their forum posts, gallery works, feedback on gallery works and albums in community channels (deleting their album or gallery work also removes what others, the owner included, added to it); and end their presentation in a community channel (not one the owner created or is presenting). Nobody but the owner makes anyone an admin, and an admin listed in the server configuration cannot be moved off Admin in the app. The switch gives no power inside DMs or groups, and nothing over the owner. Listed roles are not affected: the statements above about who gives or takes them stay as they are, switch or not. The full list of what stays the owner's is in the [authorization adjudication plan](../plans/2026-12-08-authorization-adjudication.md#the-admins-on-admins-switch-as-built-branch-2026-12-09).
+Staff ranks follow a strict ladder: an account uses a staff power only on an account it strictly outranks, so by default an admin cannot act on another admin. The owner has one switch under Admin, Roles, "Admins can act on other admins" (in `main` since 22 December 2026; not tried on real devices). It is off by default, only the owner can change it, and turning it on asks for the owner's password. While it is on, an admin can do these things to a different admin who is not the owner: give them the Moderator or Member role (which takes their admin role away); mute, deafen, kick or move them in voice channels and close breakout rooms they are in (not while the owner is in one or created one); lift a voice mute or deafen whose record names someone other than the current owner as the one who placed it; delete or pin their messages and delete their forum posts, gallery works, feedback on gallery works and albums in community channels (deleting their album or gallery work also removes what others, the owner included, added to it); and end their presentation in a community channel (not one the owner created or is presenting). On the branch `claude/mutes-and-timeouts` only, a mute also stops their posting in that channel (chat, files, wiki, boards and games), and an admin can time out another admin or ban them from a community channel from a report, and lift such a timeout or channel ban there, or end them from the member's profile (timeouts only). What the owner placed on an admin, and what has no record of who placed it, only the owner lifts or replaces. Nobody but the owner makes anyone an admin, and an admin listed in the server configuration cannot be moved off Admin in the app. The switch gives no power inside DMs or groups, and nothing over the owner. Listed roles are not affected: the statements above about who gives or takes them stay as they are, switch or not. The full list of what stays the owner's is in the [authorization adjudication plan](../plans/2026-12-08-authorization-adjudication.md#the-admins-on-admins-switch-as-built-branch-2026-12-09).
+
+## Mutes and timeouts
+
+On the branch `claude/mutes-and-timeouts` only.
+
+| | Mute | Timeout |
+|---|---|---|
+| Where | The one channel it was put in (a voice mute also counts in the voice rooms under that room) | Every community channel, whichever channel it was given in |
+| Stops | Every kind of writing there: chat, reactions, files, wiki, boards, games, votes, galleries, Lore | The same in every community channel. The person is also taken out of voice rooms and breakout rooms and cannot join one, not even to listen |
+| Still open | Reading and listening | Reading text channels |
+| Who places it | The owner and admins, on somebody of lower rank | Staff who outrank the member, from a report. A safety rule also can, for at most 7 days |
+| How it ends | It is lifted where it was put | By itself, or staff who outrank the member end it, from its report or from the member's profile. Either way all of the member's community timeouts end at once; channel bans and mutes stay; no notice is sent |
+
+- Nobody can mute or time out the owner in a way that stops the owner's writing, and no safety rule looks at the owner's messages.
+- DMs, groups and their calls are not touched by either. A timeout is not placed on somebody from a report about a private chat.
+- When a timeout ends the person may join voice rooms again. Nobody is put back.
+- A person who is stopped is told why and until when.
+- Ending timeouts is all or nothing: if one of them may not be ended by that staff member, none is.
+- For a member below them, staff may end any timeout, also one the owner placed. The "only the owner" rule above is about restrictions on an admin.
+
+### Safety rules and admins
+
+The owner chooses under Admin, Safety rules, how the rules treat admins:
+
+| Choice | An admin's own message that matches a rule |
+|---|---|
+| Skip admins (used when nothing was ever saved) | Is not looked at |
+| Only block the message | Is refused. The admin is not timed out or banned |
+| Full rule | Is treated like a member's. Any admin who writes rules can then time out or channel-ban other admins, also with the switch above off, and only the owner lifts it |
+
+Only the owner can change it; it asks for no password. What an admin writes into somebody else's message is always checked. Moderators, members and bots always get the full rule. If the setting cannot be read, "only block the message" holds. Rules read only messages the server can read.
 
 ## Voice rooms
 
@@ -39,7 +70,7 @@ On the branch `claude/bold-pasteur-gfch5s` only.
 - A mute or deafen holds in the room where it was put and in every voice room under it, its breakout rooms included. It is lifted where it was put. A voice room that is placed under another one takes on the mutes of the room above.
 - While anybody is muted or deafened in the room above, only the owner can take a voice room out from under it.
 - A person's own mute and deafen come along when they are moved. A mute that only the room caused does not.
-- A timeout or a staff mute wins over the listen-only choice.
+- A staff mute wins over the listen-only choice. A timed-out person cannot be in a voice room at all (see [Mutes and timeouts](#mutes-and-timeouts)).
 - A changed choice or a changed role counts from the next time that person joins.
 
 ## Role reactions

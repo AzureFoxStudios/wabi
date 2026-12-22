@@ -1,6 +1,7 @@
 # Mutes, timeouts, word filters and admins
 
-Status: design, written before the code. Branch `claude/mutes-and-timeouts` only.
+Status: built, on this branch only (not merged, not live). The design was written before
+the code and checked by a second reader. Branch `claude/mutes-and-timeouts` only.
 Owner's answers: 13, 15, 16, the fifth reply (2), D3 and V1 in
 `2026-12-12-authorization-build-decisions.md`. Task records: `q13-`, `q15-`, `q16-`,
 `f2-` and `d3-` in `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`.
@@ -39,7 +40,7 @@ lines under the same lock as the lines, rebuilt with every change of them. Someb
 no timeout costs one map lookup and no channel read, so the planned cache of channel kinds
 is not needed.
 
-All sites ask this one function. The mute has one function too (`muted_here`); the owner
+All sites ask this one function. The mute has one function too (`mute_stops_writing`); the owner
 is never stopped from writing by one.
 
 ## The refusal

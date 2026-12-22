@@ -186,7 +186,9 @@ Everything else on an admin stays with the owner when the switch is on. Switch-o
 
 Once an admin is demoted to Moderator or Member, the strict rule treats them as one: any admin can then ban them, sign them out, or reset their password and sign in as them, which shows their server-readable private messages (older rooms and plaintext fallbacks). Experimental encrypted messages sent to them before that sign-in stay on their devices, but the sign-in enrolls a new device and other participants' clients add it to the conversation key without asking, so encrypted messages sent to them after that reach the signed-in admin too (`docs/ENCRYPTION_STATUS.md`, known gaps: new devices are accepted without telling the user).
 
-Known limit, older than the switch and unchanged by it: any admin can save a server safety rule (`PUT /api/server-center/safety`) whose Timeout or Ban action then applies to other admins who post a matching server-readable message. Only the owner's messages skip the safety rules.
+Known limit, older than the switch and unchanged by it: any admin can save a server safety rule (`PUT /api/server-center/safety`) whose Timeout or Ban action then applies to other admins who post a matching server-readable message. Only the owner's messages skip the safety rules. On the branch `claude/mutes-and-timeouts` only this limit is gone: the rules skip an admin's own messages until the owner chooses otherwise (see [Mutes and timeouts as built](#mutes-and-timeouts-as-built-2026-12-22)).
+
+On the branch `claude/mutes-and-timeouts` only there is one more Peer site, channel restrictions (`ChannelRestriction`): placing a channel timeout or channel ban on another admin from a report, lifting either, and ending timeouts from the member's profile. A restriction the owner placed, or one with no recorded placer, is lifted or replaced only by the owner. There "report case actions" leaves the list of refusals above; report status changes and server bans stay the owner's.
 
 ### Answers to the numbered questions (owner, 2026-12-10)
 
@@ -925,6 +927,29 @@ Pause all bots (P4, F2), 2026-12-22, built on branch `claude/pause-all-bots` and
 - Found when it met the AI invites (`/mcp`), which this branch did not have: their tools were refused during a pause, but a request that was still being answered was not counted, so the owner could read "nothing is still running" too early. It is counted now, and a test calls every tool of an invite during a pause.
 
 Bot activity log and private chats (row 29, fourth reply), same branches: built `q10b-lore-promote-does-not-name-a-chat-to-outsiders`, `q10b-bot-log-masks-private-chats`, `q10b-bot-log-setting-server`, `q10b-bot-log-setting-ui` and `q10b-bot-log-docs`. The setting is `bot_activity_log`. Agent's choices, open to correction: the ids are left out when the log is read and stay in the server's file; no label tells two private chats apart; no second password. The owner's question whether the server should also stop writing the ids is still open; the texts describe what is built.
+
+### Mutes and timeouts as built (2026-12-22)
+
+On the branch `claude/mutes-and-timeouts` only (not merged, not live). Answers 13, 15 and 16, the fifth reply's answer 2, the eighth reply's D3 (a) and the twelfth reply's V1. Design and choices: [mutes and timeouts](2026-12-22-mutes-and-timeouts.md).
+
+| Task | Commit |
+|---|---|
+| `q13-mute-stops-every-write`, `q13-whiteboard-restricted-code`, `f2-timeout-reaches-every-community-channel` | `5afd356` |
+| V1 (in place of `f2-livekit-grants-follow-timeout-everywhere` and `f2-voice-roster-follows-timeout`), `q15-peer-admin-channel-timeout-and-ban`, `q16-safety-rules-for-admins-setting`, `f2-safety-timeout-capped-at-seven-days`, `f2-case-lift-clears-every-community-timeout`, `f2-staff-lift-timeout-without-report`, `d3-server-member-timeouts-answer-shape` | `0264cef` |
+| `q16-safety-rules-for-admins-control` | `e13252d` |
+| The app's side of V1 | `f1396bc` |
+| `q15-peer-switch-wording`, `f2-ui-timeout-scope-wording`, `d3-ui-member-timeouts-helper`, `d3-ui-profile-timeout-card` | `3e5bf21` |
+
+Agent's choices, open to correction:
+
+- "Every community channel" is every channel that is not a DM or a group. The timeout of a deleted channel counts until it expires.
+- "Only the owner lifts what the owner placed" covers restrictions on an admin, as the records say. For a member, staff above them end any timeout (D3 a); a safety rule's timeout never has a recorded placer.
+- The setting for safety rules: nothing saved means skip, and no choice asks for a password. An admin's edit of somebody else's message is always at least blocked.
+- The profile shows a card and not a menu row. A lift asks for no reason. The card hides a safety rule's reason and says "no report (a safety rule, or no record kept)".
+- Ending a timeout from the profile does not depend on who may handle reports.
+- LiveKit gets removals only; no permission is refreshed for a timeout. The removal is repeated while the timeout lasts.
+- A lift answers with how many timeouts were ended (`liftedCount`).
+- Refusals of a chat message stay in English, as before; the app translates the voice notices.
 
 ## Rules for this work
 

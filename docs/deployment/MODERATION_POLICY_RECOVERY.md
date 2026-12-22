@@ -13,6 +13,16 @@ The Authority now refuses to start when an existing blacklist file contains an u
 3. Keep each restriction on one line as `type|value|reason|expires_timestamp`. Use `0` for no expiry or a Unix timestamp in seconds. Supported types are `user` (positive numeric account ID), `ip` (one IPv4 or IPv6 address), `channel_ban` and `channel_timeout` (`channel_id:positive_user_id`). Comments begin with `#`.
 4. Restart against the preserved data directory. If `server_center.json` is damaged, restore that file from a matching backup; do not replace it with an empty object to make the server boot.
 
+What a `channel_timeout` line does (on the branch `claude/mutes-and-timeouts` only; the format is unchanged):
+
+- A line on a community channel stops that account writing in **every** community channel, and keeps it out of voice rooms, until the line expires. This also holds for lines written by an older version, and for a line whose channel was deleted since.
+- A line on a DM or group id applies only there.
+- A line on the owner has no effect.
+- Staff end all of an account's community lines together, from a report or from the member's profile. A line you add by hand has no record of who placed it, so on an administrator only the owner can end it. Lines a safety rule writes last at most 7 days; a longer number in an older rule is cut to 7 days.
+- An older version reads the same lines as one channel each. After going back, a timed-out person can write in the other channels again.
+
+`server_center.json` also keeps `memberActions`: who ended a member's timeouts from the profile, whom it was about and when, for the last 1000 times. An older version ignores the list and drops it the next time it saves that file. No restriction depends on it.
+
 The Authority writes blacklist changes with a temporary file and rename. Active bans and timed restrictions are checked from the loaded file after restart. A damaged file blocks admission rather than becoming an empty allowlist.
 
 ## IP restrictions
