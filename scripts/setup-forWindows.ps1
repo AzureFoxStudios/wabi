@@ -466,7 +466,7 @@ function Get-WabiEnvKeysPlan {
     [void]$otherLast.Remove($entry.Name)
     if ($count.ContainsKey($entry.Name)) { $count[$entry.Name] += 1 } else { $count[$entry.Name] = 1 }
   }
-  foreach ($name in $order) { if ($otherLast.Contains($name)) { $otherForm.Add($name) } }
+  foreach ($name in @($order) + @($Retired)) { if ($name -and $otherLast.Contains($name)) { $otherForm.Add($name) } }
   $removedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
   foreach ($entry in $entries) {
     $name = $entry.Name
@@ -1344,7 +1344,7 @@ function Write-WabiEnvFiles {
   }
 
   $allowedOrigins = "$baseUrl,https://tauri.localhost,tauri://localhost"
-  $viteTurnServer = if ([string]::IsNullOrWhiteSpace($ResolvedPublicIp)) { "127.0.0.1" } else { $ResolvedPublicIp }
+  $externalIp = if ([string]::IsNullOrWhiteSpace($ResolvedPublicIp)) { "127.0.0.1" } else { $ResolvedPublicIp }
   $turnProfileEnabled = if ($EnableTurn) { "true" } else { "false" }
 
   # The server's call relay (WABI_TURN_ENABLED) is switched on only when the
@@ -1354,7 +1354,7 @@ function Write-WabiEnvFiles {
   # such as %5, which coturn or the server refuse, so the address must also be
   # written the plain way: the parsed address printed back gives the same text, or
   # it is IPv6 in hex digits and colons (capitals and leading zeros are fine there).
-  $relayParts = $viteTurnServer -split '/', 2
+  $relayParts = $externalIp -split '/', 2
   $relayHostText = $relayParts[0].Trim()
   $relayAddress = $null
   $relayParsed = [System.Net.IPAddress]::TryParse($relayHostText, [ref]$relayAddress)
@@ -1601,7 +1601,7 @@ PLUGINS_ALLOW_INSTALL=false
 WABI_VIDEO_COMPRESSION_CLIENT_METRICS_ENABLED=false
 STATIC_DIR=/app/frontend/build
 
-TURN_EXTERNAL_IP=$viteTurnServer
+TURN_EXTERNAL_IP=$externalIp
 TURN_REALM=$turnRealm
 TURN_HMAC_KEY=$turnSecret
 
@@ -1625,9 +1625,6 @@ TUNNEL_CONNECTOR=named
 
 OPENMOJI_VERSION=15.1.0
 ENABLE_TURN_PROFILE=$turnProfileEnabled
-VITE_TURN_SERVER=$viteTurnServer
-VITE_TURN_PORT=3478
-VITE_USE_TURNS=false
 VITE_ENABLE_GOOGLE_STUN=false
 VITE_SOCKET_URL=
 VITE_GIPHY_API_KEY=$ResolvedGiphyApiKey
@@ -1636,9 +1633,6 @@ VITE_GIPHY_API_KEY=$ResolvedGiphyApiKey
   $frontendEnvContent = @"
 VITE_SOCKET_URL=
 VITE_GIPHY_API_KEY=$ResolvedGiphyApiKey
-VITE_TURN_SERVER=$viteTurnServer
-VITE_TURN_PORT=3478
-VITE_USE_TURNS=false
 VITE_ENABLE_GOOGLE_STUN=false
 VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
 "@
@@ -1656,19 +1650,32 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
   # .env: values that follow this run's answers change; every other key of the
   # template is added only when missing; every other line stays as written.
   $envAnswerNames = @('FRONTEND_URL', 'PUBLIC_URL', 'ALLOWED_ORIGINS', 'TURN_EXTERNAL_IP', 'TURN_REALM',
-    'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER')
+    'ENABLE_TURN_PROFILE')
   # No answer to a question: its values are added only when missing, like a default.
   $unanswered = @()
   if ($null -ne $site) { $unanswered += $site.Kept }
   if ($ipKept) { $unanswered += 'TURN_EXTERNAL_IP' }
-  if (-not $ipAnswered) { $unanswered += 'VITE_TURN_SERVER' }
   if ($ipUnknown -and -not $hasDomain) { $unanswered += 'TURN_REALM' }
   $envAnswerNames = @($envAnswerNames | Where-Object { $unanswered -cnotcontains $_ })
   # Never added as a default: a sign-in or relay key is written only when
   # Get-WabiKeyPlan made a new one ($keyPlan.Answers), and is left alone otherwise.
   $neverDefault = @('JWT_SECRET', 'WABI_JWT_KEY', 'TURN_HMAC_KEY')
-  # Names whose lines are always removed. None yet.
-  $envRetired = @()
+  # Names whose lines are always removed. Earlier versions of this script wrote the
+  # relay's address there, and every VITE_ value of frontend/.env is compiled into
+  # app files that anyone can download. The app asks the server for the address
+  # after sign-in. Nothing reads these names in .env.
+  $envRetired = @('VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS')
+  # No version of this script wrote a relay user name or password for the app, so
+  # where there is one, somebody set up a relay in the app on purpose.
+  $frontendRetired = $envRetired
+  $appRelay = $false
+  if (Test-Path -LiteralPath $frontendEnvPath -PathType Leaf) {
+    foreach ($name in @('VITE_TURN_USERNAME', 'VITE_TURN_PASSWORD')) {
+      $lines = Get-WabiEnvKeyLines @(Read-WabiEnvLines $frontendEnvPath) $name
+      if ($lines.OtherForm -or -not [string]::IsNullOrWhiteSpace($lines.Value)) { $appRelay = $true }
+    }
+  }
+  if ($appRelay) { $frontendRetired = @() }
   $envLayout = [System.Collections.Generic.List[object]]::new()
   foreach ($entry in @(ConvertFrom-WabiEnvTemplate $envContent)) {
     $envLayout.Add($entry)
@@ -1690,7 +1697,6 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
 
   # frontend/.env: an empty Giphy answer keeps the key already there.
   $frontendAnswerNames = @()
-  if ($ipAnswered) { $frontendAnswerNames += 'VITE_TURN_SERVER' }
   if (-not [string]::IsNullOrEmpty($ResolvedGiphyApiKey)) { $frontendAnswerNames += 'VITE_GIPHY_API_KEY' }
   $frontendLayout = @(ConvertFrom-WabiEnvTemplate $frontendEnvContent)
   $frontendAnswers = [ordered]@{}
@@ -1706,7 +1712,7 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
   $envPlan = Get-WabiEnvKeysPlan -Path $envPath -Label ".env" -Layout $envLayout.ToArray() `
     -Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop -Retired $envRetired
   $frontendPlan = Get-WabiEnvKeysPlan -Path $frontendEnvPath -Label "frontend/.env" -Layout $frontendLayout `
-    -Answers $frontendAnswers -Defaults $frontendDefaults
+    -Answers $frontendAnswers -Defaults $frontendDefaults -Retired $frontendRetired
   $caddyPlan = Get-WabiWholeFilePlan -Path $caddyPath -Label "Caddyfile" -Text $caddyContent
   $caddyKept = $null -ne $site -and $caddyPlan.Exists -and $caddyPlan.Differs -and
     -not (Test-WabiSameLines ([System.IO.File]::ReadAllLines($caddyPath)) @($oldCaddyContent -split "`r?`n"))
@@ -1735,6 +1741,9 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
   if ($ipKept -and -not (Test-WabiSameText $ResolvedPublicIp '127.0.0.1')) {
     $stays = if ($ipUnknown) { "stays as it is" } else { "stays $(Get-WabiShownText $ResolvedPublicIp 'as it is')" }
     Write-Host "  No public address was given or found, so TURN_EXTERNAL_IP in .env $stays. To change it, run this script again with -PublicIp <your public IP>."
+  }
+  if ($appRelay) {
+    Write-Warn "frontend/.env has a relay user name or password (VITE_TURN_USERNAME, VITE_TURN_PASSWORD), so this script left the VITE_TURN lines in frontend/.env as they are. Anyone who downloads an app built from this folder can read them."
   }
   # What happened to the sign-in key and the relay key. Never a value.
   foreach ($note in @($keyPlan.Notes)) {

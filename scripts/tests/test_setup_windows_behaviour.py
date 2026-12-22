@@ -507,11 +507,11 @@ TODAY_ENV_KEYS = [
     'MEDIA_SRT_BASE_PORT', 'MEDIA_GATEWAY_ORIGIN_URL', 'MEDIA_GATEWAY_REGION',
     'MEDIA_GATEWAY_HEARTBEAT_INTERVAL_MS', 'MEDIA_GATEWAY_SESSION_SYNC_INTERVAL_MS', 'SFU_PROVIDER',
     'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'CLOUDFLARE_TUNNEL_TOKEN', 'TUNNEL_CONNECTOR',
-    'OPENMOJI_VERSION', 'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'OPENMOJI_VERSION', 'ENABLE_TURN_PROFILE',
     'VITE_ENABLE_GOOGLE_STUN', 'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY',
 ]
 TODAY_FRONTEND_ENV_KEYS = [
-    'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY',
     'VITE_ENABLE_GOOGLE_STUN', 'VITE_VIDEO_COMPRESSION_CLIENT_METRICS',
 ]
 
@@ -2154,7 +2154,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
 
     def test_an_unanswered_question_keeps_a_value_it_cannot_read(self):
         line = 'TURN_EXTERNAL_IP=${HOST_IP}'
-        env = f'{self.KEYS}HOST_IP={self.PUBLIC}\n{line}\nVITE_TURN_SERVER=turn.example\n'
+        env = f'{self.KEYS}HOST_IP={self.PUBLIC}\n{line}\n'
         site = 'FRONTEND_URL: https://chat.example.org\n'
         outs = self.run_all({
             'relay on': {'env': env + self.OWN_RELAY, 'public_ip': ''},
@@ -2201,8 +2201,6 @@ class WindowsEnvReadingTest(unittest.TestCase):
             'longer list and own realm': {'no_domain_answer': True, 'env': (
                 f'{self.KEYS}FRONTEND_URL=http://localhost:9\nTURN_REALM=calls.example\n'
                 f'ALLOWED_ORIGINS=http://localhost:9,http://192.0.2.7,{origins}\n')},
-            'a relay name of its own': {'public_ip': '', 'env': f'{self.KEYS}VITE_TURN_SERVER=calls.example\n',
-                                       'files': {'frontend/.env': 'VITE_TURN_SERVER=calls.example\n'}},
             'an address without a domain': {'no_domain_answer': True, 'env': (
                 f'{self.KEYS}PUBLIC_URL=http://192.0.2.10:8000\nTURN_REALM=192.0.2.9\n')},
         })
@@ -2215,9 +2213,6 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertEqual(new['TURN_REALM'], ['calls.example'])
         self.assertIn('192.0.2.7', new['ALLOWED_ORIGINS'][0])
         self.assertNotEqual(new['FRONTEND_URL'], ['http://localhost:9'])
-        out = self.ok(outs['a relay name of its own'])
-        self.assert_kept(out)
-        self.assertEqual(env_lines(out['frontend'])['VITE_TURN_SERVER'], ['calls.example'])
         out = self.ok(outs['an address without a domain'])
         self.assert_kept(out)
         self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://192.0.2.10:8000'])
@@ -2696,7 +2691,6 @@ class WindowsUnansweredQuestionsTest(unittest.TestCase):
         env = (self.root / '.env').read_bytes()
         env = env.replace(b'ALLOWED_ORIGINS=', b'ALLOWED_ORIGINS=http://192.0.2.7:3001,')
         env = env.replace(f'TURN_REALM={self.DOMAIN}'.encode(), b'TURN_REALM=calls.example.org')
-        env = env.replace(f'VITE_TURN_SERVER={self.PUBLIC}'.encode(), b'VITE_TURN_SERVER=turn.example.org')
         (self.root / '.env').write_bytes(env)
         with (self.root / 'Caddyfile').open('a') as caddyfile:
             caddyfile.write('# my own line\n')

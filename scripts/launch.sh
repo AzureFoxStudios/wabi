@@ -1246,6 +1246,13 @@ configure_defaults() {
   [[ "$FRONT_DOOR_VALUE" != "true" ]] || google_stun=true
 
   front_door_lines_to_keep
+  # Said before anything is written. The server signs with WABI_JWT_KEY when there
+  # is one, and that line is kept.
+  front_door_value WABI_JWT_KEY "$ENV_FILE" || true
+  if [[ -z "$FRONT_DOOR_VALUE" ]]; then
+    front_door_value JWT_SECRET "$ENV_FILE" || true
+    [[ -z "$FRONT_DOOR_VALUE" ]] || echo "[launch] The new .env gets a new sign-in key (JWT_SECRET): everyone signs in again once the server runs with it. The old key stays in the copy of .env below."
+  fi
   keep_copy "$ENV_FILE"
   keep_copy "$FRONTEND_ENV_FILE"
 
@@ -1320,9 +1327,6 @@ EOF
   cat > "$FRONTEND_ENV_FILE" <<EOF
 VITE_SOCKET_URL=
 VITE_GIPHY_API_KEY=$giphy_key
-VITE_TURN_SERVER=$public_ip
-VITE_TURN_PORT=3478
-VITE_USE_TURNS=false
 VITE_ENABLE_GOOGLE_STUN=$google_stun
 VITE_VIDEO_COMPRESSION_CLIENT_METRICS=$video_compression_metrics
 EOF
@@ -1330,6 +1334,17 @@ EOF
   echo "[launch] Generated config:"
   echo "  - $ENV_FILE"
   echo "  - $FRONTEND_ENV_FILE"
+}
+
+# Every VITE_ value is compiled into app files that anyone can download. This only
+# tells the operator about an address an earlier version of this script put there,
+# or they did; it never changes the file and never stops the run.
+warn_relay_address_in_app_env() {
+  [[ -f "$FRONTEND_ENV_FILE" ]] || return 0
+  if LC_ALL=C grep -aEq "^[[:space:]]*(export[[:space:]]+)?VITE_TURN_SERVER[[:space:]]*[=:][[:space:]]*(\"[^\"]|'[^']|[^\"'[:space:]])" "$FRONTEND_ENV_FILE"; then
+    echo "[launch] WARNING: frontend/.env sets VITE_TURN_SERVER. An app built from this folder outside Docker (the desktop app, or a static build embedded by cargo build --release) carries that address in files anyone can download. Servers built by docker compose do not read frontend/.env. Unless you mean to publish it, remove the VITE_TURN_SERVER and VITE_TURN_PORT lines by hand and rebuild those apps. Do not use --reconfigure just for this: it also makes new sign-in and relay secrets." >&2
+  fi
+  return 0
 }
 
 is_config_missing() {
@@ -1439,6 +1454,7 @@ if [[ "$RECONFIGURE" == "true" ]] || is_config_missing; then
   echo "[launch] First run or reconfigure requested. Bootstrapping defaults..."
   configure_defaults
 fi
+warn_relay_address_in_app_env
 
 # Preserve caller-provided overrides instead of letting .env overwrite them.
 CLI_WABI_MODE="${WABI_MODE-}"
