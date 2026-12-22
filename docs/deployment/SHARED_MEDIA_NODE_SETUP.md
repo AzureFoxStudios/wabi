@@ -264,6 +264,68 @@ In the third case:
 At start the controller logs one line for any two entries that are already saved
 with the same community. It keeps serving both until you clear one.
 
+## 4b. Pair a Wabi server again
+
+Status: built on the same branch as section 4a, and not tried against a real Wabi
+server, Docker or Podman.
+
+The controller uses a saved pairing for as long as it has one. A new
+`pairingToken` in the config is then not used, and the node log says so at start.
+When the Wabi server no longer accepts the saved pairing, the node log shows
+`pairing rejected/revoked` and that server gets no join tokens or grant changes
+from this node. Other communities are not affected. This happens when:
+
+- the Wabi server was reset, or was restored from a backup made before it was
+  paired with this node;
+- an admin of that server revoked this node.
+
+Ask that server's owner which one it was. If they revoked the node on purpose,
+take the server out of `wabi.media-node.json` and stop here.
+
+To pair again:
+
+1. Let an admin of that Wabi server make a new `MediaRelay` pairing token. It
+   works once and for 15 minutes, unless a longer time was asked for (at most 24
+   hours).
+2. Write it into that server's entry in `wabi.media-node.json` as `pairingToken`.
+   Keep the address as it was.
+3. Stop the controller:
+
+   ```bash
+   docker compose --profile media-node stop wabi-media-node
+   ```
+
+4. Remove the saved pairing:
+
+   ```bash
+   docker compose --profile media-node run --rm --no-deps wabi-media-node \
+     python3 /app/wabi-media-node.py --state-dir /data \
+     --forget-pairing https://chat.example.org
+   ```
+
+5. Start the controller, and check that its log says `paired as node`:
+
+   ```bash
+   docker compose --profile media-node start wabi-media-node
+   ```
+
+6. Take the used `pairingToken` out of the config.
+
+Without Compose, use the option as section 4a shows for `--clear-community`.
+
+`--forget-pairing` removes that one entry from `pairings.json`: its node secret
+and its saved community. The other entries stay as they are. No copy is kept,
+because it would hold every pairing's node secret, so a removed pairing cannot be
+brought back; a new token is always needed.
+
+The Wabi server sees a new node. If it still has its old media rooms, as after a
+revocation, each of them stays placed on the old node, and people in that channel
+cannot join a LiveKit call. The server's owner closes each such room
+(`GET /api/media/rooms` lists them, `POST /api/media/rooms/{id}/close` closes
+one). The next join makes a new room and places it again. The rooms of a direct or
+group chat are private to its members: only they can see or close those. This
+paragraph was read in the server's code, not tried.
+
 ## 5. Trust boundary
 
 A shared node intentionally has multiple credentials, but they are independent:

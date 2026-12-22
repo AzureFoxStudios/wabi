@@ -967,6 +967,91 @@ class MediaNodeOwnCommunityTests(unittest.TestCase):
         self.assertIn("owner", self.lines[-1])
         self.assertNotIn("tenantNamespace", media_node.PairingStore(store.path).get(A_URL))
 
+    def test_a_forgotten_pairing_can_be_made_again_with_a_new_token(self):
+        """The Wabi server was reset, or revoked this node, so the saved secret is
+        refused. The other pairing keeps everything it has."""
+        store = self.store()
+        self.paired(store, A_URL, "node-a").mint_token(
+            self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-a"))
+        self.paired(store, B_URL, "node-b", name="Beta").mint_token(
+            self.server_mint(B_NS, B_ROOM_ID, B_ROOM, "node-b"))
+        expected = json.loads(store.path.read_text(encoding="utf-8"))
+        del expected["pairings"][A_URL]
+        folder = store.path.parent
+
+        self.assertEqual(self.run_main("--state-dir", folder, "--forget-pairing", f"{A_URL}/"), 0)
+        self.assertIn("new pairing token", self.lines[-1])
+        self.assertEqual(json.loads(store.path.read_text(encoding="utf-8")), expected)
+        self.assertEqual([file.name for file in folder.iterdir()], ["pairings.json"],
+                         "a copy with the node secrets was left behind")
+        if os.name == "posix":
+            self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
+
+        restarted = media_node.PairingStore(store.path)
+        joined = {"node": {"nodeId": "node-new"}, "nodeSecret": "secret-new", "authorityNodeId": "authority-new"}
+        with mock.patch.object(media_node, "http_json", return_value=joined) as request:
+            pairing = media_node.pair_authority(
+                {"url": A_URL, "pairingToken": "new-token"}, self.profile(), restarted)
+        self.assertEqual(request.call_args.args[2]["token"], "new-token")
+        self.assertEqual(pairing["nodeSecret"], "secret-new")
+        self.session(restarted, A_URL).mint_token(self.server_mint(A_NS, A_ROOM_ID, A_ROOM, "node-new"))
+        for line in self.lines:
+            for secret in (A_HEX, B_HEX, "secret-", "new-token"):
+                self.assertNotIn(secret, line)
+
+    def test_forget_pairing_refuses_what_it_cannot_do(self):
+        store = self.store()
+        self.paired(store, A_URL, "node-a")
+        folder, before = store.path.parent, store.path.read_bytes()
+
+        def forget(url, state_dir=folder):
+            return self.run_main("--state-dir", state_dir, "--forget-pairing", url)
+
+        for url in ("https://unknown.example.test", "a.example.test", ""):
+            with self.subTest(url=url):
+                self.assertEqual(forget(url), 2)
+        self.assertEqual(forget(A_URL, folder / "missing"), 2)
+        with mock.patch.object(media_node, "atomic_write_private_json", side_effect=OSError(28, "No space left")):
+            self.assertEqual(forget(A_URL), 1)
+        self.assertIn("nothing was changed", self.lines[-1])
+        with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr"):
+            self.run_main("--state-dir", folder, "--forget-pairing", A_URL, "--clear-community", A_URL)
+        self.assertEqual(store.path.read_bytes(), before)
+
+        with mock.patch.object(media_node, "keep_owner", side_effect=PermissionError(1, "no")) as kept:
+            self.assertEqual(media_node.forget_pairing(store.path, A_URL), 1)
+        kept.assert_called_once()
+        self.assertIn("pairing forgotten, but the owner", self.lines[-1])
+
+    def test_a_pairing_token_that_is_not_used_is_said_once(self):
+        """The operator put a new token in, and nothing said that the saved pairing
+        was used instead."""
+        store = self.store()
+        self.paired(store, A_URL, "node-a")
+        for token in ("new-token", None):
+            del self.lines[:]
+            with self.subTest(token=token), mock.patch.object(media_node, "http_json") as request:
+                pairing = media_node.pair_authority(
+                    {"url": A_URL, "pairingToken": token}, self.profile(), store)
+                self.assertEqual(pairing["nodeId"], "node-a")
+                request.assert_not_called()
+                self.assertEqual(len(self.lines), 1 if token else 0)
+        media_node.pair_authority({"url": A_URL, "pairingToken": "new-token"}, self.profile(), store)
+        self.assertIn("is not used", self.lines[-1])
+        self.assertIn("section 4b", self.lines[-1])
+        self.assertNotIn("new-token", self.lines[-1])
+
+    def test_a_refused_pairing_says_how_to_pair_again(self):
+        store = self.store()
+        session = self.paired(store, A_URL, "node-a")
+        for status in (401, 403):
+            del self.lines[:]
+            with self.subTest(status=status), mock.patch.object(
+                    media_node, "http_json", side_effect=media_node.HttpStatusError(status, "request rejected")):
+                session.run()
+                self.assertIn("pairing rejected/revoked", self.lines[-1])
+                self.assertIn("section 4b", self.lines[-1])
+
     def test_an_unreadable_pairing_file_is_reported_not_a_traceback(self):
         folder = self.store().path.parent
         config = folder / "wabi.media-node.json"

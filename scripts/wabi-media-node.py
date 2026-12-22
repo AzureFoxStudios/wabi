@@ -29,7 +29,7 @@ import secrets
 import signal
 import threading
 import time
-from typing import Any, NamedTuple, Union
+from typing import Any, Callable, NamedTuple, Union
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -803,6 +803,8 @@ SHARED_COMMUNITY_REFUSAL = (
     "(docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4a)"
 )
 
+PAIR_AGAIN_GUIDE = "docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4b"
+
 
 def saved_tenant(pairing: Any) -> str | None:
     """The community a pairings.json entry is bound to, or None when unbound.
@@ -899,6 +901,15 @@ class PairingStore:
                 return False
             self.data["pairings"][authority_url] = {
                 key: value for key, value in entry.items() if key != "tenantNamespace"}
+            atomic_write_private_json(self.path, self.data)
+            return True
+
+    def forget(self, authority_url: str) -> bool:
+        """Remove one pairing with its node secret and its community; always True."""
+        with self._lock:
+            if authority_url not in self.data["pairings"]:
+                raise ControllerError(f"no saved pairing for {authority_url}")
+            del self.data["pairings"][authority_url]
             atomic_write_private_json(self.path, self.data)
             return True
 
@@ -1690,7 +1701,8 @@ class AuthoritySession:
                     continue
             except HttpStatusError as exc:
                 if exc.status in {401, 403}:
-                    log(f"{self.label}: pairing rejected/revoked; stopping this Authority session")
+                    log(f"{self.label}: pairing rejected/revoked; stopping this Authority session. "
+                        f"To pair again, see {PAIR_AGAIN_GUIDE}")
                     return
                 log(f"{self.label}: HTTP error: {exc}")
             except ControllerError as exc:
@@ -1776,10 +1788,13 @@ def pair_authority(
 ) -> dict[str, Any] | None:
     url = normalize_base_url(require_string(authority, "url"))
     existing = store.get(url)
+    token = authority.get("pairingToken")
     if existing:
+        if token:
+            log(f"{url}: a pairing is already saved, so the pairingToken in the config is not used "
+                f"and can be removed. To pair again with a new one, see {PAIR_AGAIN_GUIDE}")
         return existing
 
-    token = authority.get("pairingToken")
     if not isinstance(token, str) or not token.strip():
         log(f"{url}: no saved pairing and no pairingToken; skipping")
         return None
@@ -1856,29 +1871,46 @@ def keep_owner(path: Path, before: os.stat_result) -> None:
 
 def clear_community(path: Path, authority: str) -> int:
     """--clear-community: forget which community one pairing serves, then exit."""
+    return change_pairing(path, authority, PairingStore.clear_tenant, "community cleared",
+                          "its next job decides it again. Start the node now")
+
+
+def forget_pairing(path: Path, authority: str) -> int:
+    """--forget-pairing: remove one pairing, so that a new token can pair again, then exit.
+
+    No copy is kept: it would hold the node secret of every pairing.
+    """
+    return change_pairing(path, authority, PairingStore.forget, "pairing forgotten",
+                          "to pair again, put a new pairing token of that Wabi server into the "
+                          "config as pairingToken, then start the node")
+
+
+def change_pairing(path: Path, authority: str, change: Callable[[PairingStore, str], bool],
+                   done: str, then: str) -> int:
+    """Change one saved pairing while the node is stopped. Returns the exit code."""
     try:
         url = normalize_base_url(authority)
         if not path.exists():
             raise ControllerError(f"no pairing state at {path}")
         before = path.stat()
-        cleared = PairingStore(path).clear_tenant(url)
+        changed = change(PairingStore(path), url)
     except ControllerError as exc:
         log(str(exc))
         return 2
     except OSError as exc:
         log(f"could not write {path}: {type(exc).__name__}; nothing was changed")
         return 1
-    if not cleared:
+    if not changed:
         log(f"{url}: no community was saved; nothing to clear")
         return 0
     try:
         keep_owner(path, before)
     except OSError as exc:
-        log(f"{url}: community cleared, but the owner of {path} changed and could not be set back "
+        log(f"{url}: {done}, but the owner of {path} changed and could not be set back "
             f"({type(exc).__name__}). The node may not be able to read the file; correct its owner "
             "before you start the node")
         return 1
-    log(f"{url}: community cleared; its next job decides it again. Start the node now")
+    log(f"{url}: {done}; {then}")
     return 0
 
 
@@ -1891,15 +1923,24 @@ def main() -> int:
         help="private local state directory (default: data/wabi-media-node)",
     )
     parser.add_argument("--check", action="store_true", help="validate config and exit")
-    parser.add_argument(
+    repair = parser.add_mutually_exclusive_group()
+    repair.add_argument(
         "--clear-community",
         metavar="AUTHORITY_URL",
         help="with the node stopped: forget which community this Authority's pairing serves, then exit",
+    )
+    repair.add_argument(
+        "--forget-pairing",
+        metavar="AUTHORITY_URL",
+        help="with the node stopped: remove this Authority's saved pairing, so that a new "
+             "pairingToken can pair again, then exit",
     )
     args = parser.parse_args()
 
     if args.clear_community is not None:
         return clear_community(Path(args.state_dir) / "pairings.json", args.clear_community)
+    if args.forget_pairing is not None:
+        return forget_pairing(Path(args.state_dir) / "pairings.json", args.forget_pairing)
 
     try:
         config = load_json(Path(args.config))

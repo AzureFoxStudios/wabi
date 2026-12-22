@@ -39,6 +39,17 @@ class MediaNodeGuideTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, section)
 
+    def test_the_log_points_at_the_steps_for_pairing_again(self):
+        self.assertEqual(media_node.PAIR_AGAIN_GUIDE, "docs/deployment/SHARED_MEDIA_NODE_SETUP.md, section 4b")
+        guide = GUIDE.read_text(encoding="utf-8")
+        heading = "## 4b. Pair a Wabi server again\n"
+        self.assertIn(heading, guide)
+        section = flat(guide.split(heading, 1)[1].split("\n## ", 1)[0])
+        for text in ("pairing rejected/revoked", "new `MediaRelay` pairing token", "Stop the controller",
+                     "--forget-pairing", "Start the controller", "No copy is kept"):
+            with self.subTest(text=text):
+                self.assertIn(text, section)
+
     def test_the_guide_says_whether_the_server_sends_removal_jobs(self):
         """True in both directions: the first server change that queues a removal
         job must change this sentence in the same commit."""
