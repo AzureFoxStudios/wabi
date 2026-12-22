@@ -58,6 +58,21 @@ def function_text(name: str) -> str:
     return object_text(name)
 
 
+# The four names test_relay_rules_live_in_one_file has always looked for, then
+# the names the rules had while they were nested in settle_call_relay_env.
+OLD_RELAY_RULE_NAMES = (
+    'call_relay_uri_ok', '_call_relay_ipv6_ok', '_call_relay_read', '_relay_where',
+    '_relay_read', '_relay_verdict_of', '_relay_trim', '_relay_first_reading', '_relay_compare',
+    '_relay_ipv4_ok', '_relay_ipv6_groups', '_relay_ipv6_ok', '_relay_uri_ok', '_relay_uri_reason',
+    '_relay_uri_where')
+
+
+def relay_rules_defined_in(text: str) -> list:
+    """The relay rules that text defines for itself, at any indent."""
+    names = set(OLD_RELAY_RULE_NAMES) | set(re.findall(r'(?m)^(\w+)\(\) \{', library_text()))
+    return sorted(names & set(re.findall(r'(?m)^\s*(\w+)\(\)\s*\{', text)))
+
+
 def top_level_lines(text: str):
     """Yield (index, line) for lines outside function bodies and heredocs."""
     depth = 0
@@ -901,9 +916,13 @@ class CallRelayLibraryTest(unittest.TestCase):
         for name in ('call_relay_read', 'call_relay_uri_ok', 'call_relay_where',
                      'call_relay_verdict', 'turn_relay_host_from_external_ip'):
             self.assertRegex(library, r'(?m)^' + name + r'\(\) \{', name)
-        for name in ('call_relay_uri_ok', '_call_relay_ipv6_ok', '_call_relay_read', '_relay_where'):
-            self.assertNotRegex(launch_text(), r'(?m)^\s*' + name + r'\(\) \{',
-                                f'{name} is still defined in scripts/launch.sh')
+        # So that an empty answer below means none of these is there.
+        self.assertEqual(
+            relay_rules_defined_in('call_relay_uri_ok() {\n  _call_relay_ipv6_ok() {\n'
+                                   '  _call_relay_read() {\n  _relay_where() {\n  _relay_decide() {\n'),
+            ['_call_relay_ipv6_ok', '_call_relay_read', '_relay_where', 'call_relay_uri_ok'])
+        self.assertEqual(relay_rules_defined_in(launch_text()), [],
+                         'relay rules are still defined in scripts/launch.sh')
         # launch.sh sources the library after container-runtime.sh, and stops
         # with plain words when it is missing, before anything writes.
         self.assertIn('source "$ROOT_DIR/scripts/lib/call-relay.sh"', launch_text())
@@ -915,6 +934,16 @@ class CallRelayLibraryTest(unittest.TestCase):
         for writer in ('upsert_env_file_key', 'call_relay_commit', 'call_relay_write'):
             self.assertNotIn(writer, library, f'{writer} writes .env, and the library must not')
         self.assertNotRegex(library, r'>\s*"\$|>>\s*"\$|tee\s', 'the library writes a file')
+
+    def test_a_nested_copy_of_a_rule_is_noticed(self):
+        # The copies launch.sh once held were nested in settle_call_relay_env
+        # and had other names than the library's functions.
+        start = 'settle_call_relay_env() {\n'
+        self.assertEqual(launch_text().count(start), 1)
+        for name in ('_relay_read', '_relay_uri_where', 'call_relay_compare', '_call_relay_ipv4_ok'):
+            with self.subTest(name=name):
+                copied = launch_text().replace(start, start + f'  {name}() {{\n    return 0\n  }}\n')
+                self.assertEqual(relay_rules_defined_in(copied), [name])
 
     def test_launch_stops_before_writing_when_the_library_is_missing(self):
         """A copied-out launch.sh without the library says so and changes nothing."""
