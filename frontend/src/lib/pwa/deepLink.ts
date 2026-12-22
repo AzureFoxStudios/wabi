@@ -8,6 +8,7 @@ import { getServerUrl } from '$lib/serverUrl';
 import { navigateToRef } from '$lib/navigateToRef';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
+import { isMobile } from '$lib/layoutStoreStates';
 import { currentChannel, joinChannel } from '$lib/socket';
 
 export type WabiNavTarget =
@@ -87,13 +88,14 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
  }
 	if (target.kind === 'channel') {
 		layoutStore.showMobileChannels.set(false);
-		layoutStore.closeRightPanel();
-		layoutStore.closeDM();
+		// Only the middle chat gives way. A docked panel stays; on a phone it covers the stage.
+		const preserveRightPanel = !get(isMobile);
+		layoutStore.closeCenterDm();
 		currentChannel.set(target.channelId);
 		void joinChannel(target.channelId);
 		window.dispatchEvent(
 			new CustomEvent('wabi:navigate', {
-				detail: { view: 'chat', channelId: target.channelId, messageId: target.messageId }
+				detail: { view: 'chat', channelId: target.channelId, messageId: target.messageId, preserveRightPanel }
 			})
 		);
 		return;

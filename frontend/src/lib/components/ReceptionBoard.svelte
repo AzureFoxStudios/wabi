@@ -4,7 +4,8 @@
 	import { layoutStore } from '$lib/layoutStore';
 	let { mode = 'welcome' }: { mode?: 'welcome' | 'desk' } = $props();
 	const dispatch = createEventDispatcher<{ openRoom: void }>();
-	import { switchChannel, channels, currentUser } from '$lib/socket';
+	import { channels, currentUser } from '$lib/socket';
+	import { openChannel } from '$lib/channelNavigation';
 	import { serverSettings, toggleServerMutedChannelId, getActiveServerUrl } from '$lib/serverSettings';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
 	import { currentSavedServer } from '$lib/savedServers';
@@ -168,7 +169,7 @@
 		}
 	}
 	function openRoom(channelId: string) {
-		switchChannel(channelId);
+		openChannel(channelId);
 		dispatch('openRoom');
 	}
 </script>

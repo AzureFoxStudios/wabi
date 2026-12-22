@@ -800,6 +800,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			layoutStore.showMobileChannels.set(false);
 			if (detail.preserveRightPanel !== true) layoutStore.closeRightPanel();
 			if (typeof detail.channelId === 'string' && detail.channelId) {
+				layoutStore.closeCenterDm();
 				currentChannel.set(detail.channelId);
 				void joinChannel(detail.channelId);
 			}
