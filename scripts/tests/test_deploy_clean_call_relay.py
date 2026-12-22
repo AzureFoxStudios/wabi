@@ -10,14 +10,16 @@ server's relay will use the coturn this machine runs. It changes no .env.
 
 These tests run the real script against a temporary directory holding a copy of
 docker-compose.yml and a test .env, with a stand-in `docker` first on PATH that
-records its arguments. They cannot prove real Docker or Podman behaviour, that
-containers are recreated, that the server receives the values, or that a call
-works afterwards.
+records its arguments. Every run also checks that no file in the install or
+beside the script was written, and that no relay secret was printed. They
+cannot prove real Docker or Podman behaviour, that containers are recreated,
+that the server receives the values, or that a call works afterwards.
 """
 
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -26,6 +28,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPLOY_CLEAN = ROOT / 'scripts' / 'deploy-clean.sh'
+CONTAINER_RUNTIME_LIB = ROOT / 'scripts' / 'lib' / 'container-runtime.sh'
 COMPOSE = ROOT / 'docker-compose.yml'
 TURN_SETUP = ROOT / 'docs' / 'deployment' / 'TURN_SETUP.md'
 
@@ -98,40 +101,115 @@ class DeployCleanServiceTest(unittest.TestCase):
 class DeployCleanCallRelayTest(unittest.TestCase):
     """Every run starts the server's relay only when the server will use it."""
 
-    BASE = 'TURN_HMAC_KEY=k1\nTURN_EXTERNAL_IP=203.0.113.7\n'
+    KEY = 'zq-coturn-key'
+    BASE = f'TURN_HMAC_KEY={KEY}\nTURN_EXTERNAL_IP=203.0.113.7\n'
+    ON = 'WABI_TURN_ENABLED=true\nWABI_TURN_URI=turn:203.0.113.7:3478\n'
 
-    def run_deploy(self, env_text: str, arguments=(), shell_env=None, env_file=True):
-        """Run the real script in a temporary install; return (code, output, calls, dir)."""
+    # Names in the caller's shell that change what the script does.
+    SHELL_NAMES = ('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY', 'CONTAINER_', 'COMPOSE_', 'WABI_MODE',
+                   'WABI_RUNTIME', 'WABI_CONTAINER_RUNTIME', 'USE_', 'SFU_', 'LIVEKIT_', 'PRUNE_')
+    # The stand-in's own record, the one file a run may write.
+    CALL_LOG = 'docker-calls.log'
+
+    @classmethod
+    def install_files(cls, directory: pathlib.Path) -> dict:
+        """Every file of the install: relative name to its bytes and time."""
+        files = {}
+        for path in sorted(directory.rglob('*')):
+            name = str(path.relative_to(directory))
+            if name == cls.CALL_LOG:
+                continue
+            files[name] = (path.read_bytes(), path.stat().st_mtime_ns) if path.is_file() else 'folder'
+        return files
+
+    @staticmethod
+    def script_files() -> dict:
+        """scripts/ and scripts/lib, by size and time only: scripts/ can hold a large local build."""
+        files = {}
+        for folder in (ROOT / 'scripts', ROOT / 'scripts' / 'lib'):
+            for path in folder.iterdir():
+                if path.name == '__pycache__':
+                    continue
+                info = path.lstat()
+                files[str(path.relative_to(ROOT))] = (
+                    (info.st_size, info.st_mtime_ns) if path.is_file() else 'folder')
+        return files
+
+    @staticmethod
+    def changed(before: dict, after: dict) -> list:
+        """Names that were added, removed or changed. Never what is in them."""
+        return sorted(name for name in before.keys() | after.keys()
+                      if before.get(name) != after.get(name))
+
+    @staticmethod
+    def relay_secrets(env_texts, shell_env) -> list:
+        """(name, value) of every relay secret a run is given."""
+        secrets = []
+        for text in env_texts:
+            for line in text.splitlines():
+                match = re.match(r'\s*(?:export\s+)?(\w+)\s*=(.*)$', line)
+                if match is None:
+                    continue
+                name, value = match.group(1), re.sub(r'\s+#.*$', '', match.group(2)).strip().strip('"\'')
+                if name in ('TURN_HMAC_KEY', 'WABI_TURN_SECRET'):
+                    secrets.append((name, value))
+                elif name == 'WABI_TURN_URI' and '@' in value:
+                    login = re.sub(r'^turns?:(//)?', '', value).rsplit('@', 1)[0]
+                    secrets.append(('the login in WABI_TURN_URI', login))
+        secrets.append(('TURN_HMAC_KEY from the shell', shell_env.get('TURN_HMAC_KEY', '')))
+        return [(name, value) for name, value in secrets if value]
+
+    def run_deploy(self, env_text: str, arguments=(), shell_env=None, env_file=True, files=None,
+                   script=None, runtime='docker', runtime_version='stand-in version 0.0.0'):
+        """Run the real script in a temporary install; return (code, output, calls, dir).
+
+        files adds more files to the install (relative name to text), script runs
+        one of them instead of the repository's deploy-clean.sh, runtime names the
+        stand-in, and runtime_version is what its --version prints.
+        """
+        files = files or {}
+        shell_env = shell_env or {}
         directory = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(directory)]))
         shutil.copy(COMPOSE, directory / 'docker-compose.yml')
         if env_file:
             (directory / '.env').write_bytes(env_text.encode())
-        before = (directory / '.env').read_bytes() if env_file else None
+        for name, text in files.items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_bytes(text.encode())
 
-        # A stand-in docker that records its arguments, one call per line.
-        log = directory / 'docker-calls.log'
-        stand_in = directory / 'docker'
+        # A stand-in docker or podman that records its arguments, one call per line.
+        log = directory / self.CALL_LOG
+        stand_in = directory / runtime
         stand_in.write_text(
             '#!/usr/bin/env bash\n'
-            f'printf "%s\\n" "$*" >> {str(log)!r}\n'
+            f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
+            f'[[ "$*" != "--version" ]] || printf "%s\\n" {shlex.quote(runtime_version)}\n'
             'exit 0\n')
         stand_in.chmod(stand_in.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith(('WABI_TURN_', 'TURN_', 'LAUNCH_CALL_RELAY', 'USE_TURN_PROFILE',
-                                    'WABI_CONTAINER_RUNTIME', 'CONTAINER_'))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(self.SHELL_NAMES)}
         env['PATH'] = f'{directory}{os.pathsep}{env.get("PATH", "")}'
-        env['WABI_CONTAINER_RUNTIME'] = 'docker'
-        env.update(shell_env or {})
+        env['WABI_CONTAINER_RUNTIME'] = runtime
+        env.update(shell_env)
 
-        result = subprocess.run(['bash', str(DEPLOY_CLEAN), *arguments],
+        install_before, scripts_before = self.install_files(directory), self.script_files()
+        result = subprocess.run(['bash', str(directory / script if script else DEPLOY_CLEAN), *arguments],
                                 capture_output=True, text=True, cwd=str(directory),
                                 env=env, stdin=subprocess.DEVNULL, timeout=120)
         output = result.stdout + result.stderr
         calls = log.read_text().splitlines() if log.exists() else []
-        if env_file:
-            self.assertEqual((directory / '.env').read_bytes(), before, '.env changed')
+
+        self.assertEqual(self.changed(install_before, self.install_files(directory)), [],
+                         'the run wrote, added or removed files in the install')
+        self.assertEqual(self.changed(scripts_before, self.script_files()), [],
+                         'the run wrote, added or removed files beside the script')
+        env_texts = [env_text] + [text for name, text in files.items() if name.endswith('.env')]
+        for name, value in self.relay_secrets(env_texts, shell_env):
+            # A failure names the setting, never its value.
+            self.assertTrue(len(value) >= 8, f'{name} is too short here to be looked for in the output')
+            self.assertTrue(value not in output, f'{name} is in the output')
+            self.assertTrue(value not in '\n'.join(calls), f'{name} is in the {runtime} arguments')
         return result.returncode, output, calls, directory
 
     @staticmethod
@@ -159,6 +237,58 @@ class DeployCleanCallRelayTest(unittest.TestCase):
         ups = [c for c in calls if ' up ' in c]
         self.assertEqual(len(ups), 1, calls)
         self.assertIn('wabi-server', ups[0])
+
+    def test_podman_gets_the_same_server_update(self):
+        code, output, calls, _ = self.run_deploy(self.BASE, runtime='podman')
+        self.assertEqual(code, 0, output)
+        self.assertIn('Container runtime: Podman (podman compose)', output)
+        self.assertEqual(len([c for c in calls if ' up ' in c and 'wabi-server' in c]), 1, calls)
+
+    def test_the_server_is_updated_when_the_relay_is_on(self):
+        code, output, calls, _ = self.run_deploy(self.BASE + self.ON)
+        self.assertEqual(code, 0, output)
+        ups = [call.split() for call in calls if ' up ' in call]
+        self.assertEqual(len(ups), 2, calls)
+        server = [words for words in ups if 'wabi-server' in words]
+        self.assertEqual(len(server), 1, calls)
+        self.assertIn('--build', server[0])
+        self.assertEqual(len([words for words in ups if 'coturn' in words]), 1, calls)
+
+    def test_the_env_beside_the_compose_file_is_read(self):
+        # Compose reads the .env beside the first compose file, not the one in
+        # the folder the script is started from.
+        off = 'TURN_HMAC_KEY=zq-other-folder\nTURN_EXTERNAL_IP=203.0.113.7\n'
+        for here, beside, starts in ((off, self.BASE + self.ON, True), (self.BASE + self.ON, off, False)):
+            with self.subTest(coturn_starts=starts):
+                code, output, calls, _ = self.run_deploy(
+                    here, shell_env={'COMPOSE_FILE': 'sub/docker-compose.yml'},
+                    files={'sub/docker-compose.yml': COMPOSE.read_text(), 'sub/.env': beside})
+                self.assertEqual(code, 0, output)
+                self.assertIn('Call relay: on' if starts else 'Call relay: off because', output)
+                self.assertEqual(bool(self.coturn_calls(calls)), starts, calls)
+
+    def test_use_turn_profile_false_starts_no_coturn(self):
+        code, output, calls, _ = self.run_deploy(self.BASE + self.ON, shell_env={'USE_TURN_PROFILE': 'false'})
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.coturn_calls(calls), [], calls)
+        self.assertTrue([c for c in calls if ' up ' in c and 'wabi-server' in c], calls)
+
+    def test_an_equal_shell_secret_changes_nothing(self):
+        plain = self.run_deploy(self.BASE + self.ON)
+        equal = self.run_deploy(self.BASE + self.ON, shell_env={'TURN_HMAC_KEY': self.KEY})
+        self.assertIn('[deploy] Call relay: on (from .env).', plain[1])
+        self.assertEqual(equal[:3], plain[:3])
+
+    def test_a_missing_rules_file_stops_before_any_docker_call(self):
+        # deploy-clean.sh copied out without the library it reads .env with.
+        code, output, calls, _ = self.run_deploy(
+            self.BASE + self.ON, script='scripts/deploy-clean.sh',
+            files={'scripts/deploy-clean.sh': DEPLOY_CLEAN.read_text(),
+                   'scripts/lib/container-runtime.sh': CONTAINER_RUNTIME_LIB.read_text()})
+        self.assertNotEqual(code, 0, output)
+        self.assertIn('scripts/lib/call-relay.sh is missing', output)
+        self.assertIn('git pull', output)
+        self.assertEqual(calls, [])
 
     def test_off_env_starts_no_coturn(self):
         code, output, calls, _ = self.run_deploy(self.BASE)
@@ -268,7 +398,7 @@ class DeployCleanCallRelayTest(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 code, output, calls, _ = self.run_deploy(text, arguments)
                 self.assertEqual(code, 0, output)
-                for secret in ('zq-pass', 'zq-user', 'k1'):
+                for secret in ('zq-pass', 'zq-user', self.KEY):
                     self.assertNotIn(secret, output)
 
 
