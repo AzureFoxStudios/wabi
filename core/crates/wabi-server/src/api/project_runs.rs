@@ -85,7 +85,7 @@ async fn worker_seen_since(state: &AppState, channel: &str, id: &str, since: i64
                 "Computer has not reported recently. Start its worker and refresh".into(),
             )
         })?;
-    crate::channel_access::require_participation(state, worker.bot_user_id as i64, channel).await?;
+    crate::channel_access::require_participation_of_other(state, worker.bot_user_id as i64, channel).await?;
     Ok(worker)
 }
 async fn workers(
@@ -288,19 +288,6 @@ fn conflict() -> AppError {
 async fn admission(state: &AppState, auth: &AuthUser, channel: &str) -> Result<()> {
     require_project(state, channel).await?;
     crate::channel_access::require_participation(state, auth.user_id, channel).await?;
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Restriction enforcement unavailable".into()))?;
-    if blacklist
-        .is_channel_timed_out(channel, auth.user_id)
-        .await
-        .is_some()
-    {
-        return Err(AppError::Forbidden(
-            "You are timed out in this project".into(),
-        ));
-    }
     Ok(())
 }
 fn get(state: &AppState, channel: &str, id: &str) -> Result<ProjectRun> {
@@ -406,7 +393,7 @@ async fn create(
                 "Select an authorized project bot".into(),
             ));
         }
-        crate::channel_access::require_participation(&state, p.bot_user_id as i64, &channel).await?;
+        crate::channel_access::require_participation_of_other(&state, p.bot_user_id as i64, &channel).await?;
         if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
             let worker = chosen_worker(&state, &channel, id).await?;
@@ -516,7 +503,7 @@ async fn claim(
                 "Only the assigned bot may claim this run".into(),
             ));
         }
-        crate::channel_access::require_participation(&state, run.created_by_user_id as i64, &channel)
+        crate::channel_access::require_participation_of_other(&state, run.created_by_user_id as i64, &channel)
             .await?;
         let recovery = run.status == "running" && run.lease_until_micros <= now();
         if run.revision != p.expected_revision
@@ -723,7 +710,7 @@ async fn step(
                     "Only the assigned bot may advance this run".into(),
                 ));
             }
-            crate::channel_access::require_participation(
+            crate::channel_access::require_participation_of_other(
                 &state,
                 run.created_by_user_id as i64,
                 &channel,

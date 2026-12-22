@@ -6341,7 +6341,7 @@ async fn staff_voice_mute_and_deafen_in_a_main_room_hold_in_its_breakout_rooms()
         client.emit("message", json!({"channelId": child, "text": "hello", "clientMessageId": "c1"})).await;
         let (name, answer) = reply_of(client, &["message-accepted", "message-error"]).await;
         assert_eq!(name == "message-accepted", accepted, "{name} {answer}");
-        if !accepted { assert_eq!(answer["error"], "You are muted in this channel.", "{answer}"); }
+        if !accepted { assert_eq!(answer["error"], wabi_server::channel_access::MUTED_TEXT, "{answer}"); }
     }
 
     owner_c.emit("voice-unmute", json!({"channelId": parent, "targetUserId": member})).await;

@@ -1,0 +1,110 @@
+//! A Socket.IO client over the test router: polling transport, no network.
+#![allow(dead_code)]
+use axum::{
+    body::{to_bytes, Body},
+    http::{Method, Request, StatusCode},
+    Router,
+};
+use serde_json::{json, Value};
+use std::time::Duration;
+use tower::ServiceExt;
+
+#[path = "socket_connect.rs"]
+mod socket_connect;
+
+pub struct Client {
+    app: Router,
+    sid: String,
+    pub socket_id: String,
+    pub events: Vec<Value>,
+}
+
+impl Client {
+    async fn transport(app: &Router, method: Method, path: &str, body: String) -> String {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "text/plain;charset=UTF-8")
+            .body(Body::from(body))
+            .unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request))
+            .await
+            .expect("socket transport stalled")
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(response.into_body(), 4 * 1024 * 1024).await.unwrap().to_vec()).unwrap()
+    }
+
+    fn path(&self) -> String {
+        format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
+    }
+
+    /// Connect with a `Bearer …` credential and wait for the first state.
+    pub async fn connect(app: &Router, bearer: &str) -> Self {
+        let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+        let open: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+        let mut client =
+            Self { app: app.clone(), sid: open["sid"].as_str().unwrap().into(), socket_id: String::new(), events: vec![] };
+        let token = bearer.strip_prefix("Bearer ").unwrap();
+        Self::transport(app, Method::POST, &client.path(), format!("40{}", json!({ "token": token }))).await;
+        let answer = socket_connect::within_connect_deadline(async {
+            loop {
+                let batch = Self::transport(&client.app, Method::GET, &client.path(), String::new()).await;
+                let read = socket_connect::read_connect_batch(&batch, &mut client.events);
+                for _ in 0..read.pings {
+                    Self::transport(&client.app, Method::POST, &client.path(), "3".into()).await;
+                }
+                if let Some(answer) = read.answer {
+                    break answer;
+                }
+            }
+        })
+        .await;
+        client.socket_id = socket_connect::accepted_socket_id(&answer).unwrap_or_else(|| panic!("refused: {answer}"));
+        client.emit("join", json!("ignored")).await;
+        client.event("init").await;
+        client
+    }
+
+    pub async fn emit(&self, name: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
+    }
+
+    async fn poll(&mut self) {
+        let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
+        for packet in batch.split('\u{1e}') {
+            if let Some(event) = packet.strip_prefix("42") {
+                self.events.push(serde_json::from_str(event).unwrap());
+            } else if packet == "2" {
+                Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
+            }
+        }
+    }
+
+    /// The first event with one of these names, kept or still to come.
+    pub async fn one_of(&mut self, names: &[&str]) -> (String, Value) {
+        for _ in 0..40 {
+            if let Some(at) = self.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
+                let event = self.events.remove(at);
+                return (event[0].as_str().unwrap().into(), event[1].clone());
+            }
+            self.poll().await;
+        }
+        panic!("none of {names:?} arrived; got {:?}", self.events);
+    }
+
+    pub async fn event(&mut self, name: &str) -> Value {
+        self.one_of(&[name]).await.1
+    }
+
+    /// Everything the server sent this client so far is in `events` after this.
+    pub async fn settle(&mut self) {
+        self.emit("get-role-definitions", json!(null)).await;
+        self.event("role-definitions-updated").await;
+    }
+
+    pub async fn saw(&mut self, name: &str) -> bool {
+        self.settle().await;
+        self.events.iter().any(|event| event[0] == name)
+    }
+}

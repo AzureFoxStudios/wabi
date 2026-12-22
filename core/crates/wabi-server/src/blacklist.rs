@@ -46,9 +46,38 @@ impl BlacklistType {
     }
 }
 
+/// The entries, and who has a channel timeout and in which channels. Both sit
+/// under one lock and are always replaced together.
+#[derive(Default)]
+struct Entries {
+    by_key: HashMap<String, BlacklistEntry>, // key = "type:value"
+    timeouts: HashMap<i64, Vec<String>>,     // user id -> channel ids
+}
+
+impl From<HashMap<String, BlacklistEntry>> for Entries {
+    fn from(by_key: HashMap<String, BlacklistEntry>) -> Self {
+        let mut timeouts: HashMap<i64, Vec<String>> = HashMap::new();
+        for entry in by_key.values().filter(|entry| entry.entry_type == BlacklistType::ChannelTimeout) {
+            if let Some((channel, user)) = entry.value.rsplit_once(':') {
+                if let Ok(user) = user.parse() {
+                    timeouts.entry(user).or_default().push(channel.to_string());
+                }
+            }
+        }
+        Self { by_key, timeouts }
+    }
+}
+
+impl std::ops::Deref for Entries {
+    type Target = HashMap<String, BlacklistEntry>;
+    fn deref(&self) -> &Self::Target {
+        &self.by_key
+    }
+}
+
 /// Blacklist manager - loaded from file, checked in-memory
 pub struct BlacklistManager {
-    entries: RwLock<HashMap<String, BlacklistEntry>>, // key = "type:value"
+    entries: RwLock<Entries>,
     file_path: String,
 }
 
@@ -56,7 +85,7 @@ pub struct BlacklistManager {
 impl BlacklistManager {
     pub fn new(file_path: String) -> Self {
         Self {
-            entries: RwLock::new(HashMap::new()),
+            entries: RwLock::new(Entries::default()),
             file_path,
         }
     }
@@ -161,7 +190,7 @@ impl BlacklistManager {
 
         // Replace entries atomically
         let mut guard = self.entries.write().await;
-        *guard = entries;
+        *guard = entries.into();
 
         Ok(())
     }
@@ -222,25 +251,71 @@ impl BlacklistManager {
         self.active_restriction("channel_timeout", channel_id, user_id).await
     }
 
+    /// Every channel timeout of this person that has not ended, with its
+    /// channel. Costs one lookup for somebody who has none.
+    pub async fn active_channel_timeouts_for_user(&self, user_id: i64) -> Vec<(String, BlacklistEntry)> {
+        let guard = self.entries.read().await;
+        let Some(channels) = guard.timeouts.get(&user_id) else { return Vec::new() };
+        let now = chrono::Utc::now().timestamp() as u64;
+        channels
+            .iter()
+            .filter_map(|channel| {
+                let entry = guard.get(&format!("channel_timeout:{channel}:{user_id}"))?;
+                entry.expires_at.is_none_or(|expires| now < expires).then(|| (channel.clone(), entry.clone()))
+            })
+            .collect()
+    }
+
+    /// Everybody with a channel timeout that has not ended.
+    pub async fn timed_out_users(&self) -> Vec<i64> {
+        let users: Vec<i64> = self.entries.read().await.timeouts.keys().copied().collect();
+        let mut active = Vec::new();
+        for user in users {
+            if !self.active_channel_timeouts_for_user(user).await.is_empty() {
+                active.push(user);
+            }
+        }
+        active
+    }
+
+    /// End this person's timeouts in these channels, all in one saved step.
+    /// Returns how many of them were still running.
+    pub async fn remove_channel_timeouts(&self, user_id: i64, channels: &[String]) -> anyhow::Result<usize> {
+        let now = chrono::Utc::now().timestamp() as u64;
+        let mut guard = self.entries.write().await;
+        let mut next = guard.by_key.clone();
+        let mut running = 0;
+        for channel in channels {
+            if let Some(entry) = next.remove(&format!("channel_timeout:{channel}:{user_id}")) {
+                running += usize::from(entry.expires_at.is_none_or(|expires| now < expires));
+            }
+        }
+        if next.len() != guard.len() {
+            self.persist(&next)?;
+            *guard = next.into();
+        }
+        Ok(running)
+    }
+
     pub async fn restrict_channel(&self, channel_id: &str, user_id: i64, reason: &str, expires_at: Option<u64>) -> anyhow::Result<()> {
         let entry_type = if expires_at.is_some() { BlacklistType::ChannelTimeout } else { BlacklistType::ChannelBan };
         let kind = if expires_at.is_some() { "channel_timeout" } else { "channel_ban" };
         let value = format!("{channel_id}:{user_id}");
         let mut guard = self.entries.write().await;
-        let mut next = guard.clone();
+        let mut next = guard.by_key.clone();
         next.insert(format!("{kind}:{value}"), BlacklistEntry { entry_type, value, reason: reason.to_string(), expires_at });
         self.persist(&next)?;
-        *guard = next;
+        *guard = next.into();
         Ok(())
     }
 
     pub async fn remove_channel_restriction(&self, channel_id: &str, user_id: i64, timeout: bool) -> anyhow::Result<()> {
         let kind = if timeout { "channel_timeout" } else { "channel_ban" };
         let mut guard = self.entries.write().await;
-        let mut next = guard.clone();
+        let mut next = guard.by_key.clone();
         next.remove(&format!("{kind}:{channel_id}:{user_id}"));
         self.persist(&next)?;
-        *guard = next;
+        *guard = next.into();
         Ok(())
     }
 
@@ -286,10 +361,10 @@ impl BlacklistManager {
             expires_at,
         };
         let mut guard = self.entries.write().await;
-        let mut next = guard.clone();
+        let mut next = guard.by_key.clone();
         next.insert(key, entry);
         self.persist(&next)?;
-        *guard = next;
+        *guard = next.into();
         info!(
             "[blacklist] Added user {} to blacklist: {}",
             user_id, reason
@@ -300,10 +375,10 @@ impl BlacklistManager {
     pub async fn remove_user(&self, user_id: i64) -> anyhow::Result<()> {
         let key = format!("user:{}", user_id);
         let mut guard = self.entries.write().await;
-        let mut next = guard.clone();
+        let mut next = guard.by_key.clone();
         next.remove(&key);
         self.persist(&next)?;
-        *guard = next;
+        *guard = next.into();
         info!("[blacklist] Removed user {} from blacklist", user_id);
         Ok(())
     }
@@ -313,7 +388,7 @@ impl BlacklistManager {
         let mut guard = self.entries.write().await;
         let count = guard.len();
         self.persist(&HashMap::new())?;
-        *guard = HashMap::new();
+        *guard = Entries::default();
         info!("[blacklist] Cleared all {} entries", count);
         Ok(())
     }
@@ -330,7 +405,7 @@ impl BlacklistManager {
         let now = chrono::Utc::now().timestamp() as u64;
         let mut guard = self.entries.write().await;
         let before = guard.len();
-        let mut next = guard.clone();
+        let mut next = guard.by_key.clone();
         next.retain(|_, entry| match entry.expires_at {
             None => true,                                // never expires — keep
             Some(expires) => now < expires,              // not yet expired — keep
@@ -341,7 +416,7 @@ impl BlacklistManager {
                 error!(%error, "[blacklist] Could not persist expired-entry cleanup");
                 return 0;
             }
-            *guard = next;
+            *guard = next.into();
             info!("[blacklist] Cleaned up {} expired entries", removed);
         }
         removed

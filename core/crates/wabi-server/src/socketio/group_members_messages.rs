@@ -56,6 +56,11 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     let my_user_id = identity.user_id;
     let channel = match crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
         Ok(channel) => channel,
+        // A timeout or a channel mute stops edits as it stops new sends.
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": message, "until": until }));
+            return;
+        }
         Err(error) => {
             let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
             return;
@@ -77,19 +82,6 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     };
-    // A channel mute stops edits as it stops new sends.
-    match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
-        Ok(false) => {}
-        Ok(true) => {
-            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel." }));
-            return;
-        }
-        Err(error) => {
-            warn!("[sio] could not check edit mute: {error}");
-            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
-            return;
-        }
-    }
     // Answer 14: only moderators and above post, or edit, in Announcement channels.
     match crate::channel_access::require_announcement_poster(&state.app, my_user_id, channel.channel_kind).await {
         Ok(()) => {}
@@ -255,14 +247,17 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         );
         return;
     }
-    // A timeout stops every write path, and a pin is stored for everyone.
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
-        return;
-    };
-    if blacklist.is_channel_timed_out(&channel_id, user_id).await.is_some() {
-        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "timed_out", "error": "You are timed out in this channel."}));
-        return;
+    // Timeouts and mutes stop every write path, and a pin is stored for everyone.
+    match crate::channel_access::require_unrestricted(&state.app, user_id, &channel_id).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": code, "error": message, "until": until}));
+            return;
+        }
+        Err(_) => {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
+            return;
+        }
     }
     // In a community channel staff pin another account's message only when
     // they strictly outrank its author; an unresolved author is left to the

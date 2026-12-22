@@ -182,15 +182,8 @@ async fn send_message(
             Err(error) => return Err(AppError::Wdb(error)),
         }
         let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-        if blacklist.is_channel_timed_out(&req.channel_id, auth.user_id).await.is_some() {
-            return Err(AppError::Forbidden("You are timed out in this channel".into()));
-        }
-        // Mute holds here as on the Socket.IO path, and fails closed when unreadable.
-        match state.wdb.is_user_muted(&req.channel_id, auth.user_id as u64).await {
-            Ok(false) => {}
-            Ok(true) => return Err(AppError::Forbidden("You are muted in this channel".into())),
-            Err(_) => return Err(AppError::Internal("Channel permissions could not be checked; message refused".into())),
-        }
+        // Timeout and mute hold here as on the Socket.IO path, and fail closed when unreadable.
+        crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         // Answer 14: only moderators and above post in Announcement channels.
         crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
 

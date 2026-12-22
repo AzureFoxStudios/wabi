@@ -105,7 +105,7 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
 fn words(error: AppError) -> String {
     match error {
         AppError::Conflict(why) => format!("Conflict: reload the current revision before editing. {why}"),
-        AppError::Forbidden(why) => format!("Access refused. {why}"),
+        AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => format!("Access refused. {why}"),
         AppError::Unauthorized(_) => "Access refused. This connection has ended.".into(),
         AppError::BadRequest(why) | AppError::NotFound(why) => why,
         other => {

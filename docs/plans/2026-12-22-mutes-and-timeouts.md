@@ -54,36 +54,47 @@ the caller gets a neutral sentence that does not say who is restricted.
 
 ## V1: out of the voice room
 
+Checked by a second reader before building; what they found is worked in below.
+
 `socketio::remove_timed_out_from_voice(state, person)`, called after a timeout line is
 saved (a report, or a safety rule in a community channel):
 
 1. **Wait for joins already past the check.** Joining, the relay and the LiveKit token all
    ask about the timeout while they hold the room's publication gate. The gates are a
    fixed set of 64: take and release each once. Everything admitted before the timeout is
-   then finished; everything later sees it.
-2. **Take the person off every room in one step**, under the roster lock: all their
-   devices, listeners too. A staff move or a closing breakout also changes the list under
-   that lock, so a person half-way through a move is found either in the old room or in
-   the new one; a later move finds nobody. The admission and the person's own mute state
-   go as well, for every voice room (a staff mute can have taken them off the list while
-   the admission stayed).
-3. **Leave the relay rooms**, forget the cached sound headers, cancel pending joins: the
-   helpers a kick and a ban use.
+   then finished; everything later sees it. Then ask again whether the timeout still
+   holds: it may have been lifted while waiting.
+2. **Take the person off every voice room in one step**, under the roster lock: all their
+   devices, listeners too. A staff move or a closing breakout changes the list under that
+   same lock, so a person half-way through a move is found in the old room or in the new
+   one; a later move finds nobody. The admission and the person's own mute state go as
+   well, for every voice room (a staff mute can have taken them off the list while the
+   admission stayed).
+3. **Leave the relay rooms** of voice rooms, forget the cached sound headers, cancel
+   pending joins, withdraw a recording badge: the helpers a ban uses.
 4. **LiveKit**: one `kick` job for all open rooms of this server, through
-   `livekit_removal`. A kick, not a ban: a ban is remembered on the node for an hour and
-   needs a release, and a timeout ends by itself. The token route refuses a timed-out
-   person, so the only way back is a new admission after the timeout.
+   `livekit_removal`, with the cut-off taken after step 1. A kick and not a ban: a ban
+   needs a release, and a timeout ends by itself. The node watches a kick for one hour and
+   LiveKit renews the token of a connected device, so while a timeout lasts the job is
+   queued again every 30 minutes, and once when the server starts.
 5. **Tell**: the person's devices get `voice-self-kicked` with `reason: "timeout"` and
-   `until`; the others get what a kick sends, and `screen-share-stopped`.
+   `until`, without `userId` (an older app would say that a moderator did it); the others
+   get what a ban sends, and `screen-share-stopped`.
+6. **The stored call list** (`/api/calls`): the person is marked as having left the call
+   of each voice room.
 
-The caller may hold the retention lock and a membership reader (a safety rule does). It
-must not hold a publication gate or the roster lock. That is the rule the channel ban on
-the same line of code already follows.
+**Never under the retention lock.** Saving a board takes a gate and then the retention
+lock. A safety rule fires while the message holds the retention lock, so waiting for gates
+there could block both for ever. A safety rule therefore starts the removal as its own
+task, which holds nothing. The relay refuses the person from the moment the line is saved.
+(The channel ban on the next line of code waits for one gate under that lock and has the
+same weakness for a board in a DM or group; it gets the same treatment.)
 
 While timed out: `voice-channel-join`, `voice-channel-subscribe`, a move, `join-wabidb-call`
-for a voice room, the LiveKit token and sending or receiving a relay packet are refused.
-`timeout_listener` and `listenOnlyReason: "timeout"` go away, because nobody listens
-through a timeout any more. Lifting or expiry does nothing by itself.
+for a voice room, the LiveKit token, sending or receiving a relay packet, and creating,
+joining or signalling a stored call of a voice room are refused. `timeout_listener` goes
+away, because nobody listens through a timeout any more. The app keeps reading
+`listenOnlyReason: "timeout"` for older servers. Lifting or expiry does nothing by itself.
 
 Not touched: group calls (`group_call_sessions`), direct calls, their relay rooms, and a
 timeout line on a DM or group.

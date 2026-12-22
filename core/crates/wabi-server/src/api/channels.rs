@@ -366,7 +366,7 @@ async fn create_channel(
     // The room exists by now, so a refusal is told and does not undo it.
     let ai_refused = if req.ai_access {
         super::bots::let_connected_ais_in(&state, &auth, &channel_id).await.err().map(|error| match error {
-            AppError::BadRequest(why) | AppError::Forbidden(why) => why,
+            AppError::BadRequest(why) | AppError::Forbidden(why) | AppError::Restricted { message: why, .. } => why,
             other => {
                 tracing::warn!(%channel_id, error = %other, "new channel: AI was not let in");
                 "The channel was made, but AI could not be let in. Add it under Server Center > AI.".to_string()

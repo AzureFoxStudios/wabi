@@ -173,15 +173,17 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("authorization_unavailable", "rejected", "Channel restrictions could not be checked.");
         return;
     };
-    if blacklist.is_channel_timed_out(&channel_id, user_id_num).await.is_some() {
-        fail("timed_out", "rejected", "You are timed out in this channel.");
-        return;
-    }
-    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
-        Ok(true) => { fail("muted", "rejected", "You are muted in this channel."); return; }
-        Ok(false) => {}
+    match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("message-error", &json!({
+                "channelId": channel_id, "clientMessageId": client_message_id,
+                "code": code, "outcome": "rejected", "error": message, "until": until,
+            }));
+            return;
+        }
         Err(error) => {
-            warn!("[sio] could not check message mute: {error}");
+            warn!("[sio] could not check message restrictions: {error}");
             fail("authorization_unavailable", "rejected", "Channel permissions could not be checked. The message was not sent.");
             return;
         }

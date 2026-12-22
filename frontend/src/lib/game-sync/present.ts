@@ -78,6 +78,10 @@ const ERROR_COPY: Record<string, Omit<PanelError, 'raw'>> = {
     title: 'You are timed out here',
     text: 'You can watch this board, but you cannot play until the timeout ends.'
   },
+  'You are muted in this channel': {
+    title: 'You are muted here',
+    text: 'You can watch this board, but you cannot play while you are muted.'
+  },
   "Read and acknowledge this server's current rules before posting": {
     title: 'Accept the server rules first',
     text: "Open this server's rules and acknowledge them, then play."
@@ -159,8 +163,11 @@ const FALLBACK: Omit<PanelError, 'raw'> = {
 
 export function errorWords(raw: string | null | undefined): PanelError {
   const key = String(raw ?? '').trim();
-  const copy = ERROR_COPY[key] ?? FALLBACK;
-  return { ...copy, raw: key || undefined };
+  // The server ends these two with how long they last.
+  const restricted = ['You are timed out in this channel', 'You are muted in this channel'].find((start) => key.startsWith(start));
+  const copy = ERROR_COPY[restricted ?? key] ?? FALLBACK;
+  const left = restricted && /\(in ([^)]+)\)/.exec(key)?.[1];
+  return { ...copy, ...(left ? { text: `${copy.text} It ends in ${left}.` } : {}), raw: key || undefined };
 }
 
 function points(value: number): string {

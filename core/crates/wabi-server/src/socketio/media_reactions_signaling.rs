@@ -331,17 +331,12 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
             Err(error) => { warn!("[rules] could not check rules before reaction: {error}"); let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Server rules could not be checked" })); return None; }
         }
     }
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" }));
-        return None;
-    };
-    if blacklist.is_channel_timed_out(&channel_id, user_id_num).await.is_some() {
-        let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "You are timed out in this channel" }));
-        return None;
-    }
-    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
-        Ok(false) => {}
-        Ok(true) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel" })); return None; }
+    match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": code, "error": message, "until": until }));
+            return None;
+        }
         Err(_) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" })); return None; }
     }
 

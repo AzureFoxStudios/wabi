@@ -1384,6 +1384,12 @@ async fn member_timed_out_in_the_project_cannot_start_control_or_claim_runs() {
     ] {
         let (s, body) = request(&app, Method::POST, &path, credential, body).await;
         assert_eq!(s, StatusCode::FORBIDDEN, "{path}: {body}");
+        if credential == &b {
+            // The bot is refused because of the member, and is not told why.
+            assert!(body.to_string().contains("An account this request needs"), "{path}: {body}");
+            assert!(!body.to_string().contains("timed out"), "{path} told about a member's timeout: {body}");
+            continue;
+        }
         assert!(
             body.to_string().contains("timed out"),
             "{path} was refused for another reason: {body}"

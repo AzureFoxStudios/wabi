@@ -828,20 +828,13 @@ async fn authorize_bot_post<'a>(
         crate::channel_access::require_chat_participation(state, member.id, &req.channel_id).await?;
         require_unfiltered(state, member.id, &req.content, in_own_chat(auth.user_id as u64, &req.channel_id, Some(member))).await?;
     }
-    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await?;
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist
-        .is_channel_timed_out(&req.channel_id, auth.user_id)
-        .await
-        .is_some()
-    {
-        return Err(AppError::Forbidden(
-            "Bot is timed out in this channel".into(),
-        ));
-    }
+    let channel = crate::channel_access::require_participation(state, auth.user_id, &req.channel_id).await.map_err(|error| match error {
+        // A member's AI is told about the bot, not about the member.
+        AppError::Restricted { code, message, until } => {
+            AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
+        }
+        other => other,
+    })?;
     // Answer 14: bots hold no staff rank, so they never post in an
     // Announcement channel.
     crate::channel_access::require_announcement_poster(state, auth.user_id, channel.channel_kind).await?;
