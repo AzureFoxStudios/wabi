@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -1145,6 +1146,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
 
 
 ZERO_WIDTH_SPACE = '\u200b'
+# A line, in any form Compose reads, that the call relay depends on.
+RELAY_LINE = re.compile(r'\s*(?:export\s+)?(?:WABI_TURN_\w+|TURN_HMAC_KEY|SETUP_WINDOWS_CALL_RELAY_\w+)\s*(?:[:=]|$)')
 
 
 @unittest.skipUnless(HAVE_PWSH, 'pwsh not installed')
@@ -1214,6 +1217,23 @@ class WindowsEnvReadingTest(unittest.TestCase):
     def assert_not_shown(self, out: dict, *values: str):
         for value in values:
             self.assertFalse(value in out['text'] + out['error'], 'the output holds a key or part of one')
+
+    def assert_no_relay_line_changed(self, out: dict):
+        """No relay line was changed, added or removed, in either direction."""
+        old, new = ([line for line in text.decode('utf-8').splitlines() if RELAY_LINE.match(line)]
+                    for text in (out['old'], out['env']))
+        self.assertTrue(new == old, 'a relay line changed: ' + ', '.join(
+            sorted({RELAY_LINE.match(line).group().strip(' :=') for line in set(new) ^ set(old)})))
+
+    def assert_left_to_the_server(self, out: dict, name: str, relay_on: bool):
+        """The run went on, changed no relay line, named the line and did not call the relay off or on by itself."""
+        self.ok(out)
+        self.assert_kept(out)
+        self.assert_no_relay_line_changed(out)
+        self.assertEqual(out['result']['RelayOn'], relay_on)
+        self.assertEqual(out['result']['RelayReason'], 'unsure')
+        self.assertIn('Call relay: this script changed no relay line in .env.', out['text'])
+        self.assertIn(f'This script cannot be sure how Compose reads the {name} line in .env', out['text'])
 
     # Regional settings and characters nobody sees
 
@@ -1295,6 +1315,165 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 out = self.ok(outs['sign-in key'])
                 self.assert_kept(out)
                 self.assertNotIn('everyone signs in again', out['text'])
+
+    # Lines written without '='
+
+    def test_a_line_without_equals_is_kept_and_nothing_is_added_over_it(self):
+        # Compose takes the last line of a name, so an added default would win.
+        lines = {'CLOUDFLARE_TUNNEL_TOKEN': 'CLOUDFLARE_TUNNEL_TOKEN: q7-token',
+                 'LIVEKIT_API_SECRET': '  LIVEKIT_API_SECRET : q7-secret',
+                 'PLUGINS_ENABLED': 'export PLUGINS_ENABLED:true',
+                 'WEBHOOK_ALLOWED_HOSTS': 'WEBHOOK_ALLOWED_HOSTS',
+                 'FRONTEND_URL': 'FRONTEND_URL: https://q7.example',
+                 'TURN_REALM': 'TURN_REALM=first.example\nTURN_REALM: q7.example'}
+        case = {'env': self.KEYS + '\n'.join(lines.values()) + '\n',
+                'files': {'frontend/.env': 'VITE_TURN_SERVER: q7.example\nVITE_GIPHY_API_KEY: q7-giphy\n'}}
+        outs = self.run_all({'once': case, 'twice': dict(case, runs=2)})
+        for name, out in outs.items():
+            self.ok(out)
+            self.assert_kept(out)
+            values = env_lines(out['env'])
+            for key in lines:
+                with self.subTest(run=name, key=key):
+                    self.assertEqual(values.get(key, []), ['first.example'] if key == 'TURN_REALM' else [],
+                                     'a line was added or changed')
+                    named = [line for line in out['said'] if f"{key} in .env is written without '='" in line]
+                    self.assertEqual(len(named), 1)
+                    self.assertIn('[!]', named[0])
+            for key in ('VITE_TURN_SERVER', 'VITE_GIPHY_API_KEY'):
+                with self.subTest(run=name, key=key):
+                    self.assertIn(f"{key} in frontend/.env is written without '='", out['text'])
+            self.assert_not_shown(out, 'q7')
+        self.assertIn('.env (unchanged)', outs['twice']['text'])
+        self.assertIn('frontend/.env (unchanged)', outs['twice']['text'])
+
+    def test_an_equals_line_after_one_without_is_still_the_line_in_force(self):
+        # Earlier versions of this script added such lines, so installs have both.
+        outs = self.run_all({
+            'answer': {'env': f'{self.KEYS}TURN_REALM: q7.example\nTURN_REALM=old.example\n'},
+            'relay stays on': {'env': f'{self.KEYS}WABI_TURN_ENABLED: false\n{self.OWN_RELAY}'},
+            'relay goes off': {'env': f'{self.KEYS}WABI_TURN_ENABLED: false\n{self.OWN_RELAY}', 'enable_turn': False},
+            'relay key': {'env': f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY: q7\nTURN_HMAC_KEY={FAKE_RELAY_KEY}\n'},
+        })
+        self.assertEqual(env_lines(self.ok(outs['answer'])['env'])['TURN_REALM'], [self.PUBLIC])
+        for name, switch in (('relay stays on', 'true'), ('relay goes off', 'false'), ('relay key', 'true')):
+            with self.subTest(case=name):
+                self.assertEqual(env_lines(self.ok(outs[name])['env'])['WABI_TURN_ENABLED'], [switch])
+                self.assertNotIn('cannot be sure', outs[name]['text'])
+
+    def test_a_relay_switch_without_equals_is_never_overridden(self):
+        cases = {}
+        for line in ('WABI_TURN_ENABLED: false', 'WABI_TURN_ENABLED:0', 'export WABI_TURN_ENABLED : false',
+                     'WABI_TURN_ENABLED: true', 'WABI_TURN_ENABLED'):
+            for turn in (True, False):
+                cases[f'{line}, relay {"chosen" if turn else "not chosen"}'] = {
+                    'env': f'{self.KEYS}{line}\n', 'enable_turn': turn}
+        for name, out in self.run_all(cases).items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(out, 'WABI_TURN_ENABLED', relay_on=False)
+                self.assertIn('Kept as you wrote them in .env: WABI_TURN_ENABLED.', out['text'])
+
+    def test_a_relay_address_without_equals_is_never_overridden(self):
+        line = 'WABI_TURN_URI: turn:192.0.2.77:3478'
+        outs = self.run_all({
+            'no switch': {'env': f'{self.KEYS}{line}\n'},
+            'switch by hand': {'env': f'{self.KEYS}WABI_TURN_ENABLED=true\n{line}\n'},
+        })
+        self.assert_left_to_the_server(outs['no switch'], 'WABI_TURN_URI', relay_on=False)
+        # The server gets the address from Compose and starts, so this must not stop.
+        out = self.ok(outs['switch by hand'])
+        self.assert_kept(out)
+        self.assert_no_relay_line_changed(out)
+        self.assertEqual(out['result']['RelayReason'], 'hand-on')
+        self.assertIn('  Call relay: on. WABI_TURN_ENABLED in .env is on (set by you)', out['text'])
+        self.assertIn('cannot be sure how Compose reads the WABI_TURN_URI line in .env', out['text'])
+        for out in outs.values():
+            self.assert_not_shown(out, '192.0.2.77')
+
+    # A relay secret or relay key this script cannot read for sure
+
+    UNSURE_SECRETS = ('WABI_TURN_SECRET=${TURN_HMAC_KEY}', 'WABI_TURN_SECRET="${TURN_HMAC_KEY}"',
+                      'WABI_TURN_SECRET=$NOPE', 'WABI_TURN_SECRET="q7\\"q7"', 'WABI_TURN_SECRET:',
+                      'WABI_TURN_SECRET: q7-another-secret', 'export WABI_TURN_SECRET')
+
+    def test_a_working_relay_stays_on_beside_a_secret_that_is_not_plain(self):
+        # Compose reads the first one as TURN_HMAC_KEY itself, so that relay works.
+        outs = self.run_all({line: {'env': f'{self.KEYS}{line}\n{self.OWN_RELAY}'} for line in self.UNSURE_SECRETS})
+        for line, out in outs.items():
+            with self.subTest(line=line):
+                self.assert_left_to_the_server(out, 'WABI_TURN_SECRET', relay_on=True)
+                self.assertIn('WABI_TURN_ENABLED is on.', out['text'])
+                self.assertNotIn('differs from TURN_HMAC_KEY', out['text'])
+                self.assertNotIn('Delete', out['text'])
+                self.assert_not_shown(out, 'NOPE', 'q7', '${TURN_HMAC_KEY}')
+
+    def test_the_relay_is_not_switched_on_beside_a_secret_that_is_not_plain(self):
+        # Compose reads some of these as empty, and the server then refuses to
+        # start with the relay on.
+        off = ('WABI_TURN_ENABLED=false\nSETUP_WINDOWS_CALL_RELAY_SWITCH=false\n', '')
+        outs = self.run_all({f'{line}, {"no switch" if not own else "own switch off"}':
+                             {'env': f'{self.KEYS}{line}\n{own}'} for line in self.UNSURE_SECRETS for own in off})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(out, 'WABI_TURN_SECRET', relay_on=False)
+                self.assertIn('WABI_TURN_ENABLED is not set.' if 'no switch' in name else 'WABI_TURN_ENABLED is off.',
+                              out['text'])
+                self.assert_not_shown(out, 'NOPE', 'q7', '${TURN_HMAC_KEY}')
+
+    def test_a_hand_set_relay_is_left_alone_beside_a_secret_that_is_not_plain(self):
+        outs = self.run_all({line: {'env': f'{self.KEYS}{line}\nWABI_TURN_ENABLED=true\nWABI_TURN_URI={self.URI}\n'}
+                             for line in self.UNSURE_SECRETS})
+        for line, out in outs.items():
+            with self.subTest(line=line):
+                self.ok(out)
+                self.assert_kept(out)
+                self.assert_no_relay_line_changed(out)
+                self.assertEqual(out['result']['RelayReason'], 'hand-on')
+                self.assertFalse(out['result']['RelaySecretDiffers'])
+                self.assertIn('cannot be sure how Compose reads the WABI_TURN_SECRET line in .env', out['text'])
+
+    def test_saying_no_to_the_relay_still_switches_the_scripts_own_relay_off(self):
+        # The operator's own answer; what the secret holds does not matter then.
+        out = self.ok(self.run_all({'off': {'env': f'{self.KEYS}{self.UNSURE_SECRETS[0]}\n{self.OWN_RELAY}',
+                                            'enable_turn': False}})['off'])
+        values = env_lines(out['env'])
+        self.assertEqual(values['WABI_TURN_ENABLED'], ['false'])
+        self.assertNotIn('WABI_TURN_URI', values)
+        self.assertEqual(values['WABI_TURN_SECRET'], ['${TURN_HMAC_KEY}'])
+        self.assertIn('Call relay: off. You chose not to run one.', out['text'])
+
+    def test_a_relay_key_without_equals_is_not_an_empty_key(self):
+        keys = f'JWT_SECRET={FAKE_JWT_SECRET}\nTURN_HMAC_KEY: {FAKE_RELAY_KEY}\n'
+        outs = self.run_all({'own relay on': {'env': keys + self.OWN_RELAY}, 'no switch': {'env': keys}})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(out, 'TURN_HMAC_KEY', relay_on=name == 'own relay on')
+                self.assertNotIn('Made a new TURN_HMAC_KEY', out['text'])
+                self.assert_not_shown(out, FAKE_RELAY_KEY)
+
+    def test_the_address_of_an_earlier_run_is_pointed_out_when_it_stays(self):
+        line = 'TURN_EXTERNAL_IP: 192.0.2.77'
+        outs = self.run_all({
+            'new address': {'env': f'{self.KEYS}{self.UNSURE_SECRETS[0]}\n{self.OWN_RELAY}', 'public_ip': '198.51.100.4'},
+            'same address': {'env': f'{self.KEYS}{self.UNSURE_SECRETS[0]}\n{self.OWN_RELAY}'},
+            "coturn's address, own relay on": {'env': f'{self.KEYS}{line}\n{self.OWN_RELAY}'},
+            "coturn's address, no switch": {'env': f'{self.KEYS}{line}\n'},
+        })
+        words = f'WABI_TURN_URI in .env still has the address an earlier run wrote ({self.URI}).'
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.assert_left_to_the_server(
+                    out, 'TURN_EXTERNAL_IP' if name.startswith('coturn') else 'WABI_TURN_SECRET', relay_on='no switch' not in name)
+                self.assertEqual(words in out['text'], name == 'new address')
+                self.assert_not_shown(out, '192.0.2.77')
+
+    def test_a_relay_that_is_on_with_no_address_still_stops_the_script(self):
+        # Certain, whatever the other line holds: the server refuses to start.
+        for address in ('', 'WABI_TURN_URI=\n'):
+            env = (f'{self.KEYS}{self.UNSURE_SECRETS[0]}\nWABI_TURN_ENABLED=true\n{address}'
+                   'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\n')
+            with self.subTest(address=address):
+                self.assert_stopped(self.run_all({'one': {'env': env}})['one'], 'WABI_TURN_URI is empty or missing')
 
 
 if __name__ == '__main__':

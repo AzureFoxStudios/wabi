@@ -170,9 +170,10 @@ value or placeholder, or one the server or the bundled relay refuses; a new
 `JWT_SECRET` means everyone signs in again, and none is written when
 `WABI_JWT_KEY` is set or the server has its own key in
 `data/wabi-server/jwt_secret`. A key name on more than one line is never
-changed. A sign-in key line it cannot be sure Compose reads the same way (a
-`$`, a backslash inside quotes, an unclosed quote, or no `=`) is neither
-checked nor changed, and the script says so. It stops before writing anything
+changed. Nor is one written without `=` (`NAME: value`, or only the name): the
+script names it and adds no line over it. A sign-in key line it cannot be sure
+Compose reads the same way (a `$`, a backslash inside quotes, an unclosed quote,
+or no `=`) is neither checked nor changed, and the script says so. It stops before writing anything
 when `WABI_JWT_KEY`, or a
 `JWT_SECRET` on more than one line, is one the server refuses, or when the
 server has data and no sign-in key in `.env` or in
@@ -190,9 +191,14 @@ PowerShell 5.1. It records the values it wrote itself in
 with `-DisableTurn` or without a public address turns off only the switch the
 script turned on. Like `launch.sh`, it stops before writing anything when a kept
 relay line would stop the server, and it leaves the relay off when a
-`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. It also keeps
-the relay off when `-PublicIp` is not written as a plain IP address (for example
-`8.8.8`, a single number, or an IPv6 address with a `%` zone). Unlike
+`WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`. When it cannot be sure
+how Compose reads your `WABI_TURN_SECRET`, or when a relay line or
+`TURN_EXTERNAL_IP` is written without `=`, it changes no relay line: a relay
+that is on stays on, one that is off stays off, and it names the line so that
+you can rewrite it (`-DisableTurn` still switches off the relay the script
+switched on). It also keeps the relay off when `-PublicIp` is not written as a
+plain IP address (for example `8.8.8`, a single number, or an IPv6 address with
+a `%` zone). Unlike
 `launch.sh`, it does not check the shape of a `WABI_TURN_URI` you wrote by hand;
 a malformed one kept with the relay on stops the server.
 

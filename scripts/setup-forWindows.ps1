@@ -230,16 +230,22 @@ function ConvertFrom-EnvValue {
 # written), Name and Value (the text after the first '=', before
 # ConvertFrom-EnvValue). A line is named the way Compose names it: optional
 # leading blanks, an optional "export ", the name, optional blanks, then '='.
-# Comment lines and blank lines get no Name. ReadAllLines handles a byte-order
-# mark under Windows PowerShell 5.1 and PowerShell 7; it needs a full path.
+# Comment lines and blank lines get no Name. OtherName is the key of a line
+# written without '=': Compose also reads 'NAME: value', and takes the value of
+# a bare NAME from the environment it runs in, while podman-compose reads
+# neither. Such a line has no Name and no Value: it is noticed, never read.
+# ReadAllLines handles a byte-order mark under Windows PowerShell 5.1 and
+# PowerShell 7; it needs a full path.
 function Read-WabiEnvLines {
   param([string]$Path)
   foreach ($raw in [System.IO.File]::ReadAllLines($Path)) {
     $match = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
     if ($match.Success) {
-      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $match.Groups[2].Value }
+      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $match.Groups[2].Value; OtherName = $null }
     } else {
-      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null }
+      $other = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::.*)?$')
+      $otherName = if ($other.Success) { $other.Groups[1].Value } else { $null }
+      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName }
     }
   }
 }
@@ -277,6 +283,9 @@ function New-WabiOrdinalMap {
 #  Drop:     names the relay logic leaves out this run; the line goes only when
 #            the name is on exactly one line.
 #  Retired:  names whose lines always go.
+# A key whose last line is written without '=' (OtherName in Read-WabiEnvLines) is
+# there, but not in a form this script reads: nothing is added, changed or left
+# out for it (OtherForm). An added line would win over the operator's own.
 # Every other line stays exactly as written, in place. Layout (template lines in
 # their order) gives the whole text of a missing file and the order of appended keys.
 function Get-WabiEnvKeysPlan {
@@ -308,6 +317,7 @@ function Get-WabiEnvKeysPlan {
   $newLines = [System.Collections.Generic.List[string]]::new()
   $changes = [System.Collections.Generic.List[object]]::new()
   $repeated = [System.Collections.Generic.List[object]]::new()
+  $otherForm = [System.Collections.Generic.List[string]]::new()
   $exists = Test-Path -LiteralPath $Path -PathType Leaf
 
   if (-not $exists) {
@@ -327,7 +337,7 @@ function Get-WabiEnvKeysPlan {
     return [pscustomobject]@{
       Path = $Path; Label = $Label; Exists = $false; Differs = $true
       Lines = $newLines.ToArray(); NewLine = [Environment]::NewLine; EndsWithNewLine = $true
-      Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); Copy = $null
+      Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); Copy = $null
     }
   }
 
@@ -335,14 +345,19 @@ function Get-WabiEnvKeysPlan {
   $oldLines = [System.IO.File]::ReadAllLines($Path)
   $entries = @(Read-WabiEnvLines $Path)
   $count = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([System.StringComparer]::Ordinal)
+  $otherLast = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
   foreach ($entry in $entries) {
+    if ($null -ne $entry.OtherName) { [void]$otherLast.Add($entry.OtherName) }
     if ($null -eq $entry.Name) { continue }
+    [void]$otherLast.Remove($entry.Name)
     if ($count.ContainsKey($entry.Name)) { $count[$entry.Name] += 1 } else { $count[$entry.Name] = 1 }
   }
+  foreach ($name in $order) { if ($otherLast.Contains($name)) { $otherForm.Add($name) } }
   $removedNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
   foreach ($entry in $entries) {
     $name = $entry.Name
     if ($null -eq $name) { $newLines.Add($entry.Raw); continue }
+    if ($otherLast.Contains($name) -and -not $retiredSet.Contains($name)) { $newLines.Add($entry.Raw); continue }
     if ($retiredSet.Contains($name) -or ($dropSet.Contains($name) -and $count[$name] -eq 1)) {
       if ($removedNames.Add($name)) {
         $changes.Add([pscustomobject]@{ Name = $name; Old = (ConvertFrom-EnvValue $entry.Value); New = $null })
@@ -372,7 +387,7 @@ function Get-WabiEnvKeysPlan {
     $newLines.Add($entry.Raw)
   }
   foreach ($name in $order) {
-    if ($count.ContainsKey($name)) { continue }
+    if ($count.ContainsKey($name) -or $otherLast.Contains($name)) { continue }
     if ($answerMap.ContainsKey($name)) { $value = $answerMap[$name] }
     elseif ($defaultMap.ContainsKey($name)) { $value = $defaultMap[$name] }
     else { continue }
@@ -386,7 +401,7 @@ function Get-WabiEnvKeysPlan {
     Lines = $newLines.ToArray()
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
     EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
-    Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); Copy = $null
+    Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); Copy = $null
   }
 }
 
@@ -398,7 +413,7 @@ function Get-WabiWholeFilePlan {
     return [pscustomobject]@{
       Path = $Path; Label = $Label; Exists = $false; Differs = $true
       Lines = $newLines; NewLine = [Environment]::NewLine; EndsWithNewLine = $true
-      Changes = @(); Repeated = @(); Copy = $null
+      Changes = @(); Repeated = @(); OtherForm = @(); Copy = $null
     }
   }
   $oldText = [System.IO.File]::ReadAllText($Path)
@@ -408,7 +423,7 @@ function Get-WabiWholeFilePlan {
     Lines = $newLines
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
     EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
-    Changes = @(); Repeated = @(); Copy = $null
+    Changes = @(); Repeated = @(); OtherForm = @(); Copy = $null
   }
 }
 
@@ -489,6 +504,9 @@ function Write-WabiPlanReport {
   foreach ($repeated in @($Plan.Repeated)) {
     Write-Warn "$($repeated.Name) is on $($repeated.Count) lines in $($Plan.Label); this script changed none of them."
   }
+  foreach ($name in @($Plan.OtherForm)) {
+    Write-Warn "$name in $($Plan.Label) is written without '=' (as '${name}: value', or only the name). This script changed no $name line and added none. Write it as $name=value."
+  }
 }
 
 # False when ConvertFrom-EnvValue may not give what Compose gives for a .env
@@ -513,33 +531,39 @@ function Test-WabiEnvValuePlain {
   return -not $text.Contains('$')
 }
 
-# How many lines of .env carry one name, and the value of the last one as
+# How many NAME= lines of .env carry one name, and the value of the last one as
 # Compose reads it ("" when there is none): Compose uses the last line of a
 # name. Plain is false when this script cannot be sure of that reading.
-# OtherForm is true when a line names the key without '=': Compose also reads
-# 'NAME: value', and takes the value of a bare NAME from the environment it
-# runs in; Read-WabiEnvLines reads neither.
+# OtherForm is true when the last line that names the key has no '=' (OtherName
+# in Read-WabiEnvLines), so Value may not be what Compose reads. Sure is true
+# when neither stands in the way; Why says what does, for a message.
 function Get-WabiEnvKeyLines {
   param([object[]]$Entries, [string]$Name)
   $count = 0
   $last = $null
   $otherForm = $false
-  $withoutEquals = '^\s*(?:export\s+)?' + [regex]::Escape($Name) + '\s*(?::.*)?$'
   foreach ($entry in @($Entries)) {
     if ($null -eq $entry) { continue }
-    if ($null -eq $entry.Name) {
-      if ($entry.Raw -cmatch $withoutEquals) { $otherForm = $true }
-    } elseif ($entry.Name -ceq $Name) {
+    if ($null -ne $entry.OtherName -and $entry.OtherName -ceq $Name) {
+      $otherForm = $true
+    } elseif ($null -ne $entry.Name -and $entry.Name -ceq $Name) {
       $count += 1
       $last = $entry.Value
+      $otherForm = $false
     }
   }
+  $plain = Test-WabiEnvValuePlain $last
+  $why = ""
+  if ($otherForm) { $why = "it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment)" }
+  elseif (-not $plain) { $why = "it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape)" }
   return [pscustomobject]@{
     Name = $Name
     Count = $count
     Value = (ConvertFrom-EnvValue $last)
-    Plain = (Test-WabiEnvValuePlain $last)
+    Plain = $plain
     OtherForm = $otherForm
+    Sure = ($plain -and -not $otherForm)
+    Why = $why
   }
 }
 
@@ -660,6 +684,7 @@ function Get-WabiServerDataState {
 #   JwtSecret   a new JWT_SECRET, or "" when this run writes none
 #   Answers     the keys this run writes: replaced in place, or added
 #   Notes       what to tell the operator once the files are written
+#   TurnKeyLines  what Get-WabiEnvKeyLines says of the TURN_HMAC_KEY lines
 # A name on more than one line is never changed or added to; the last line's
 # value counts, as for Compose. This throws, before anything is written, only
 # when the server itself would refuse to start for want of a sign-in key.
@@ -742,7 +767,10 @@ function Get-WabiKeyPlan {
   # The relay key coturn and the server share.
   $turnSecret = $relayLines.Value
   $relayProblem = Get-WabiRelayKeyProblem $relayLines.Value
-  if ($relayLines.Count -gt 1) {
+  if ($relayLines.OtherForm) {
+    # There, but not read: it is not an empty key.
+    $notes.Add([pscustomobject]@{ Kind = 'warn'; Text = "This script cannot be sure how Compose reads the TURN_HMAC_KEY line in .env: $($relayLines.Why). So it left that line as it is and made no new key. Write it as TURN_HMAC_KEY=value." })
+  } elseif ($relayLines.Count -gt 1) {
     $hint = ""
     if ($relayProblem -eq 'empty') { $hint = " The last one is empty, so the relay has no key; keep one line and run this script again." }
     elseif ($relayProblem -eq 'example') { $hint = " The last one is a public example value, so anyone could make relay passwords; replace it by hand." }
@@ -774,6 +802,7 @@ function Get-WabiKeyPlan {
     JwtSecret = $jwtNew
     Answers = $answers
     Notes = $notes.ToArray()
+    TurnKeyLines = $relayLines
   }
 }
 
@@ -878,77 +907,84 @@ function Write-WabiEnvFiles {
   # SETUP_WINDOWS_CALL_RELAY_URI record what this script itself wrote, so a later
   # run changes only those values. WABI_TURN_SECRET is never written by this script.
   # A relay name on more than one line counts as written by hand: none of those
-  # lines is changed, and the checks below use the last value.
+  # lines is changed, and the checks below use the last value. So does a line
+  # written without '=', whose value this script does not know.
   $relayNames = @('WABI_TURN_ENABLED', 'WABI_TURN_URI', 'WABI_TURN_SECRET',
     'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI')
-  $existingRelay = @{}
-  $relayRaw = @{}
-  $relayCount = @{}
-  foreach ($name in $relayNames) { $relayRaw[$name] = @(); $relayCount[$name] = 0 }
-  foreach ($entry in $envEntries) {
-    if ($null -eq $entry.Name) { continue }
-    foreach ($name in $relayNames) {
-      # Names are case-sensitive, as Compose and the server read them.
-      if ($entry.Name -ceq $name) {
-        $existingRelay[$name] = $entry.Value
-        $relayRaw[$name] += $entry.Raw
-        $relayCount[$name] += 1
-      }
-    }
-  }
+  $relayLines = @{}
   $relayRepeated = @()
   foreach ($name in $relayNames) {
-    if ($relayCount[$name] -gt 1) { $relayRepeated += [pscustomobject]@{ Name = $name; Count = $relayCount[$name] } }
+    # Names are case-sensitive, as Compose and the server read them.
+    $relayLines[$name] = Get-WabiEnvKeyLines $envEntries $name
+    if ($relayLines[$name].Count -gt 1) { $relayRepeated += [pscustomobject]@{ Name = $name; Count = $relayLines[$name].Count } }
   }
-  $enabledRepeated = $relayCount['WABI_TURN_ENABLED'] -gt 1
-  $uriRepeated = $relayCount['WABI_TURN_URI'] -gt 1
-  $switchMarkRepeated = $relayCount['SETUP_WINDOWS_CALL_RELAY_SWITCH'] -gt 1
-  $uriMarkRepeated = $relayCount['SETUP_WINDOWS_CALL_RELAY_URI'] -gt 1
-  $hasEnabled = $existingRelay.ContainsKey('WABI_TURN_ENABLED')
-  $hasUri = $existingRelay.ContainsKey('WABI_TURN_URI')
-  $hasSecret = $existingRelay.ContainsKey('WABI_TURN_SECRET')
-  $enabledText = (ConvertFrom-EnvValue $existingRelay['WABI_TURN_ENABLED']).ToLowerInvariant()
-  $uriText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_URI']
-  $secretText = ConvertFrom-EnvValue $existingRelay['WABI_TURN_SECRET']
-  # A mark on more than one line is not this script's: what it marks counts as hand-written.
-  # A switch mark that is not exactly true or false is no mark.
-  $markSwitch = if ($switchMarkRepeated) { "" } else { (ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_SWITCH']).ToLowerInvariant() }
+  $enabledLines = $relayLines['WABI_TURN_ENABLED']
+  $uriLines = $relayLines['WABI_TURN_URI']
+  $secretLines = $relayLines['WABI_TURN_SECRET']
+  $switchMarkLines = $relayLines['SETUP_WINDOWS_CALL_RELAY_SWITCH']
+  $uriMarkLines = $relayLines['SETUP_WINDOWS_CALL_RELAY_URI']
+  $switchMarkRepeated = $switchMarkLines.Count -gt 1
+  $uriMarkRepeated = $uriMarkLines.Count -gt 1
+  $hasEnabled = $enabledLines.Count -gt 0
+  $hasUri = $uriLines.Count -gt 0
+  $hasSecret = $secretLines.Count -gt 0
+  $enabledText = $enabledLines.Value.ToLowerInvariant()
+  $uriText = $uriLines.Value
+  $secretText = $secretLines.Value
+  # A mark on more than one line, or without '=', is not this script's: what it
+  # marks counts as hand-written. A switch mark that is not exactly true or false
+  # is no mark.
+  $markSwitch = if ($switchMarkRepeated -or $switchMarkLines.OtherForm) { "" } else { $switchMarkLines.Value.ToLowerInvariant() }
   if ($markSwitch -cnotmatch '^(?:true|false)\z') { $markSwitch = "" }
-  $markUri = if ($uriMarkRepeated) { "" } else { ConvertFrom-EnvValue $existingRelay['SETUP_WINDOWS_CALL_RELAY_URI'] }
+  $markUri = if ($uriMarkRepeated -or $uriMarkLines.OtherForm) { "" } else { $uriMarkLines.Value }
+
+  # The lines that decide the relay and that this script cannot read with
+  # certainty. On such a line it never switches the relay on or off and changes
+  # no relay line: it names the line and leaves the decision to the server.
+  $relayUnsure = @()
+  $externalIpLines = Get-WabiEnvKeyLines $envEntries 'TURN_EXTERNAL_IP'
+  foreach ($lines in @($enabledLines, $uriLines, $externalIpLines)) {
+    if ($lines.OtherForm) { $relayUnsure += $lines }
+  }
+  if (-not $secretLines.Sure) { $relayUnsure += $secretLines }
+  if ($keyPlan.TurnKeyLines.OtherForm) { $relayUnsure += $keyPlan.TurnKeyLines }
 
   # Values the server refuses to start with stop the script before anything is written.
-  if ($hasEnabled -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
+  if ($hasEnabled -and (-not $enabledLines.OtherForm) -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
     $hidden = if ($enabledText -cmatch '[^\x20-\x7E\t]') { " It holds a character that may not show here, so type the value again." } else { "" }
-    throw "WABI_TURN_ENABLED in .env is '$($existingRelay['WABI_TURN_ENABLED'])'. The server refuses to start unless it is true or false.$hidden Fix or delete that line and run this script again."
+    throw "WABI_TURN_ENABLED in .env is '$($enabledLines.Value)'. The server refuses to start unless it is true or false.$hidden Fix or delete that line and run this script again."
   }
 
-  $enabledByHand = $hasEnabled -and ($enabledRepeated -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
-  $uriByHand = $hasUri -and ($uriRepeated -or [string]::IsNullOrEmpty($markUri) -or
-    -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase))
+  $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
+  $uriByHand = $uriLines.OtherForm -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
+    -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
   # Relay values this run sets ($relayAnswers, in the order a new file has them)
   # and the script's own relay lines it leaves out ($relayDrop). Every other
   # relay line, and every line of a name on more than one line, stays as written.
   $relayAnswers = [ordered]@{}
   $relayDrop = @()
   $relayKept = @()
-  if ($hasSecret) { $relayKept += 'WABI_TURN_SECRET' }
+  if ($hasSecret -or $secretLines.OtherForm) { $relayKept += 'WABI_TURN_SECRET' }
   $relayReason = ""
 
-  if ($enabledByHand) {
+  if ($enabledLines.OtherForm -or ($EnableTurn -and (-not $enabledByHand) -and $relayUnsure.Count -gt 0)) {
+    # Change no relay line. A relay this script switched on earlier stays on, and
+    # one that is off stays off. Not for -DisableTurn with a switch it can read:
+    # that is the operator's own answer, and switching off needs no other line.
+    $relayReason = "unsure"
+    $relayOn = (-not $enabledLines.OtherForm) -and $hasEnabled -and ($enabledText -in @('true', '1'))
+    $turnUri = ""
+    if ($uriByHand) { $relayKept = @('WABI_TURN_URI') + $relayKept }
+    if ($enabledLines.OtherForm) { $relayKept = @('WABI_TURN_ENABLED') + $relayKept }
+  } elseif ($enabledByHand) {
     # The operator's switch, URI and secret stay exactly as written.
     $handLines = @('WABI_TURN_ENABLED')
     if ($uriByHand) { $handLines += 'WABI_TURN_URI' }
     $relayKept = $handLines + $relayKept
     $relayOn = $enabledText -in @('true', '1')
-    $turnUri = if ($hasUri) { $uriText } else { "" }
+    $turnUri = if ($hasUri -and -not $uriLines.OtherForm) { $uriText } else { "" }
     # The URI mark stays while it still names the URI in .env.
     if (-not ($hasUri -and -not $uriByHand)) { $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI' }
-    if ($relayOn -and [string]::IsNullOrWhiteSpace($uriText)) {
-      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
-    }
-    if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
-      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
-    }
     $relayReason = if ($relayOn) { "hand-on" } else { "hand-off" }
   } else {
     # This script owns the switch.
@@ -990,8 +1026,18 @@ function Write-WabiEnvFiles {
       $relayDrop += 'SETUP_WINDOWS_CALL_RELAY_URI'
     }
   }
+  # A switch that is on and stays as written, beside a line that certainly holds
+  # nothing: the server refuses that, so stop before anything is written.
+  if ($relayOn -and ($relayReason -eq "hand-on" -or $relayReason -eq "unsure")) {
+    if ((-not $uriLines.OtherForm) -and [string]::IsNullOrWhiteSpace($uriText)) {
+      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+    if ($hasSecret -and $secretLines.Sure -and [string]::IsNullOrWhiteSpace($secretText)) {
+      throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+  }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
-  $relaySecretDiffers = $relayOn -and $hasSecret -and -not (Test-WabiSameText $secretText $turnSecret)
+  $relaySecretDiffers = $relayOn -and $hasSecret -and $secretLines.Sure -and (-not $keyPlan.TurnKeyLines.OtherForm) -and -not (Test-WabiSameText $secretText $turnSecret)
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
@@ -1179,6 +1225,10 @@ gateway.$ResolvedDomain {
     RelayPrivate = $relayPrivate
     RelayAddress = $relayHostText
     RelayRepeated = $relayRepeated
+    RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why } })
+    # The script's own address, left behind by a run that changed no relay line.
+    RelayOldUri = $(if ($relayReason -eq "unsure" -and $relayOn -and (-not $uriByHand) -and -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
+    RelaySwitch = $(if ($enabledLines.OtherForm) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
   }
 }
 
@@ -1207,8 +1257,12 @@ function Get-WabiNextSteps {
   }
 
   $lines.Add([pscustomobject]@{ Text = ""; Color = $null })
-  if ($Result.RelayReason -eq "hand-on") {
-    $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were."; Color = 'White' })
+  if ($Result.RelayReason -eq "unsure") {
+    $switch = if ($Result.RelaySwitch) { " WABI_TURN_ENABLED is $($Result.RelaySwitch)." } else { "" }
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: this script changed no relay line in .env.$switch The server checks these lines when it starts."; Color = 'Yellow' })
+  } elseif ($Result.RelayReason -eq "hand-on") {
+    $at = if ($Result.RelayUri) { " at $($Result.RelayUri)" } else { "" }
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: on$at. WABI_TURN_ENABLED in .env is on (set by you); this script left the relay lines as they were."; Color = 'White' })
     if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
       $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
     }
@@ -1232,6 +1286,14 @@ function Get-WabiNextSteps {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. $($Result.RelayAddress) is not an address other devices can reach. Run this script again with -PublicIp <your public IP>."; Color = 'Yellow' })
   } else {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect."; Color = 'White' })
+  }
+  if ($Result.RelayReason -eq "unsure" -or $Result.RelayReason -eq "hand-on") {
+    foreach ($unsure in @($Result.RelayUnsure)) {
+      $lines.Add([pscustomobject]@{ Text = "  This script cannot be sure how Compose reads the $($unsure.Name) line in .env: $($unsure.Why). If the server does not start or calls do not use the relay, write the value itself there, as $($unsure.Name)=value, and run this script again. Put a value that has a `$ of its own in single quotes."; Color = 'Yellow' })
+    }
+    if ($Result.RelayOldUri) {
+      $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_URI in .env still has the address an earlier run wrote ($($Result.RelayOldUri)). If other devices reach this PC at another address now, change it there by hand."; Color = 'Yellow' })
+    }
   }
   if (@($Result.RelayKept).Count -gt 0) {
     $lines.Add([pscustomobject]@{ Text = "  Kept as you wrote them in .env: $(@($Result.RelayKept) -join ', ')."; Color = 'White' })
