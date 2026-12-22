@@ -1,126 +1,82 @@
 <script lang="ts">
+	/*
+		A group's picture: its own if it has one, else two of the people in it, else its initial.
+		People are drawn with their identity stamp (§7.12), as everywhere else.
+	*/
 	import { currentUser } from '$lib/socket';
 	import type { Channel, User } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';
+	import { inkFor } from '$lib/theme/identity';
 
-	export let channel: Channel;
-	export let size: number = 36;
+	let { channel, size = 36 }: { channel: Channel; size?: number } = $props();
 
-	$: avatarMembers = getAvatarMembers(channel);
-
-	function getAvatarMembers(ch: Channel): User[] {
-		if (!ch.memberUsers || ch.memberUsers.length === 0) return [];
-		// Pick up to 2 members that aren't the current user
-		const others = ch.memberUsers.filter(u => {
-			if (!$currentUser) return true;
-			if (u.id === $currentUser.id) return false;
-			if ($currentUser.dbUserId && u.dbUserId === $currentUser.dbUserId) return false;
-			return true;
-		});
-		// If we filtered everyone out (e.g., solo group), fall back to all members
-		const pool = others.length > 0 ? others : ch.memberUsers;
-		return pool.slice(0, 2);
-	}
-
-	$: innerSize = Math.round(size * 0.6);
+	const people = $derived.by((): User[] => {
+		const everyone = channel.memberUsers ?? [];
+		const me = $currentUser;
+		const others = everyone.filter((user) => !me || (user.id !== me.id && !(me.dbUserId && user.dbUserId === me.dbUserId)));
+		return (others.length > 0 ? others : everyone).slice(0, 2);
+	});
+	const initial = $derived((channel.name?.trim().charAt(0) || '#').toUpperCase());
 </script>
 
-{#if channel.avatar}
-	<div class="group-avatar" style="width: {size}px; height: {size}px;">
-		<img src={channel.avatar} alt={channel.name} class="group-avatar-img" />
-	</div>
-{:else}
-	<div class="group-avatar composite" style="width: {size}px; height: {size}px;">
-		{#if avatarMembers.length >= 1}
-			<div class="avatar-slot top-left" style="width: {innerSize}px; height: {innerSize}px;">
-				{#if avatarMembers[0].profilePicture}
-					<img src={mediaUrl(avatarMembers[0].profilePicture)} alt={avatarMembers[0].username} />
-				{:else}
-					<div class="avatar-placeholder" style="--avatar-color: {avatarMembers[0].roleColor || avatarMembers[0].color}">
-						{avatarMembers[0].username.charAt(0).toUpperCase()}
-					</div>
-				{/if}
-			</div>
-		{/if}
-		{#if avatarMembers.length >= 2}
-			<div class="avatar-slot bottom-right" style="width: {innerSize}px; height: {innerSize}px;">
-				{#if avatarMembers[1].profilePicture}
-					<img src={mediaUrl(avatarMembers[1].profilePicture)} alt={avatarMembers[1].username} />
-				{:else}
-					<div class="avatar-placeholder" style="--avatar-color: {avatarMembers[1].roleColor || avatarMembers[1].color}">
-						{avatarMembers[1].username.charAt(0).toUpperCase()}
-					</div>
-				{/if}
-			</div>
-		{/if}
-		{#if avatarMembers.length === 0}
-			<div class="avatar-slot fallback" style="width: {innerSize}px; height: {innerSize}px;">
-				<div class="avatar-placeholder" style="--avatar-color: var(--text-secondary)">G</div>
-			</div>
-		{/if}
-	</div>
-{/if}
+{#snippet stamp(user: User)}
+	<span class="stamp" style={$inkFor(user.roleColor || user.color)}>
+		{#if user.profilePicture}<img src={mediaUrl(user.profilePicture)} alt="" />{:else}{user.username.charAt(0).toUpperCase()}{/if}
+	</span>
+{/snippet}
+
+<span class="group-avatar" class:pair={!channel.avatar && people.length > 1} style:--size="{size}px" role="img" aria-label={channel.name}>
+	{#if channel.avatar}
+		<img src={channel.avatar} alt="" />
+	{:else if people.length > 1}
+		{@render stamp(people[0])}
+		{@render stamp(people[1])}
+	{:else if people.length === 1}
+		{@render stamp(people[0])}
+	{:else}
+		<span class="stamp">{initial}</span>
+	{/if}
+</span>
 
 <style>
 	.group-avatar {
-		border-radius: 50%;
-		overflow: hidden;
-		flex-shrink: 0;
+		--one: var(--size);
 		position: relative;
-		background: var(--surface-base);
+		display: block;
+		flex: none;
+		width: var(--size);
+		height: var(--size);
 	}
-
-	.group-avatar-img {
+	.pair {
+		--one: calc(var(--size) * 0.68);
+	}
+	img {
+		display: block;
 		width: 100%;
 		height: 100%;
+		border-radius: var(--w-avr, 50%);
 		object-fit: cover;
 	}
-
-	.composite {
-		display: flex;
-		align-items: center;
-		justify-content: center;
+	.stamp {
+		display: grid;
+		place-items: center;
+		width: var(--one);
+		height: var(--one);
+		border-radius: var(--w-avr, 50%);
+		background: var(--disc, var(--w-raise));
+		color: var(--on, var(--w-text));
+		font: 600 calc(var(--one) * 0.46) / 1 var(--w-serif);
 	}
-
-	.avatar-slot {
+	.pair .stamp {
 		position: absolute;
-		border-radius: 50%;
-		overflow: hidden;
-	}
-
-	.avatar-slot img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	.top-left {
 		top: 0;
 		left: 0;
 	}
-
-	.bottom-right {
-		bottom: 0;
-		right: 0;
-		border: 2px solid var(--surface-base);
+	/* The second person sits in front; the ring is cut from the front one so it works on any row. */
+	.pair .stamp + .stamp {
+		inset: auto 0 0 auto;
 	}
-
-	.fallback {
-		top: 50%;
-		left: 50%;
-		transform: translate(-50%, -50%);
+	.pair .stamp:first-child {
+		mask: radial-gradient(circle calc(var(--one) / 2 + 2px) at calc(var(--size) - var(--one) / 2) calc(var(--size) - var(--one) / 2), transparent 98%, black);
 	}
-
-	.avatar-placeholder {
-		width: 100%;
-		height: 100%;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-weight: 600;
-		color: white;
-		font-size: 0.65em;
-	}
-
-	.avatar-placeholder { background-color: var(--avatar-color, var(--accent-primary-color)); }
 </style>

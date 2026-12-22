@@ -3,7 +3,9 @@
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, kickGroupMember, addGroupMember, leaveGroup } from '$lib/socket';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { inkFor } from '$lib/theme/identity';
 	import GroupAvatar from './GroupAvatar.svelte';
+	import Icon from './ui/Icon.svelte';
 	import type { Channel, User } from '$lib/socket';
 	import { overlayStyle } from '$lib/overlayStyle';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -74,371 +76,229 @@
 	}
 </script>
 
-<div class="group-settings" aria-busy={busy}>
-	{#if operationError}<p class="operation-error" role="alert">{operationError}</p>{/if}
-	{#if busy}<p role="status">{$_('group_settings.waiting')}</p>{/if}
-	<div class="settings-section avatar-section">
-		<div class="avatar-display">
-			<GroupAvatar {channel} size={64} />
-		</div>
-		<h3 class="group-name">{channel.name}</h3>
-		<span class="member-count">{$_('group_settings.member_count', { values: { count: channel.members?.length || 0 } })}</span>
-		{#if isOwner}
-			<p class="avatar-note">{$_('group_settings.avatar_note')}</p>
+{#snippet stamp(person: User, size: 24 | 32)}
+	<span class="stamp" class:stamp--small={size === 24} style={$inkFor(person.roleColor || person.color)}>
+		{#if person.profilePicture}
+			<img src={mediaUrl(person.profilePicture)} alt="" />
+		{:else}
+			<span aria-hidden="true">{person.username.charAt(0).toUpperCase()}</span>
 		{/if}
-	</div>
+		{#if person.overlayUrl && !disableAllBanners}
+			<span class="avatar-overlay-badge" style={overlayStyle(person)} aria-hidden="true"></span>
+		{/if}
+	</span>
+{/snippet}
 
-	<div class="settings-section">
-		<div class="section-header">
-			<h4>{$_('group_settings.members')}</h4>
+<div class="group" aria-busy={busy}>
+	<header>
+		<GroupAvatar {channel} size={56} />
+		<div>
+			<h3>{channel.name}</h3>
+			<p>{$_('group_settings.member_count', { values: { count: channel.members?.length || 0 } })}</p>
+		</div>
+	</header>
+	{#if operationError}<p class="state state--error" role="alert">{operationError}</p>{/if}
+	{#if busy}<p class="state" role="status">{$_('group_settings.waiting')}</p>{/if}
+
+	<section aria-labelledby="group-members">
+		<div class="section-head">
+			<h4 class="w-kicker" id="group-members">{$_('group_settings.members')}</h4>
 			{#if isOwner}
-				<button class="add-member-btn" disabled={busy} onclick={() => { showAddMember = !showAddMember; }}>
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} aria-expanded={showAddMember} onclick={() => { showAddMember = !showAddMember; }}>
+					<Icon name={showAddMember ? 'x' : 'plus'} size={14} />
 					{$_('group_settings.add')}
 				</button>
 			{/if}
 		</div>
 
 		{#if showAddMember && isOwner}
-			<div class="add-member-panel">
-				<input
-					type="text"
-					class="add-search"
-					placeholder={$_('group_settings.search_users')} aria-label={$_('group_settings.search_invitees')} disabled={busy}
-					bind:value={addSearchQuery}
-				/>
-				<div class="add-user-list">
+			<div class="add">
+				<label class="w-field w-field--chrome">
+					<Icon name="search" size={16} />
+					<input type="search" placeholder={$_('group_settings.search_users')} aria-label={$_('group_settings.search_invitees')} disabled={busy} bind:value={addSearchQuery} />
+				</label>
+				<ul class="found">
 					{#each addableUsers.slice(0, 10) as user (user.id)}
-						<button class="add-user-item" disabled={busy} onclick={() => handleAdd(user)}>
-							{#if user.profilePicture}
-								<img src={mediaUrl(user.profilePicture)} alt={user.username} class="add-user-avatar" />
-							{:else}
-								<div class="add-user-avatar-ph" style="background-color: {user.roleColor || user.color}">
-									{user.username.charAt(0).toUpperCase()}
-								</div>
-							{/if}
-							<span>{user.username}</span>
-						</button>
+						<li>
+							<button type="button" class="row row--pick" disabled={busy} onclick={() => handleAdd(user)}>
+								{@render stamp(user, 24)}
+								<span class="name">{user.username}</span>
+								<Icon name="plus" size={14} />
+							</button>
+						</li>
 					{:else}
-						<div class="no-users">{$_('group_settings.no_users')}</div>
+						<li class="none">{$_('group_settings.no_users')}</li>
 					{/each}
-				</div>
+				</ul>
 			</div>
 		{/if}
 
-		<div class="member-list">
+		<ul>
 			{#each memberRecords as member (member.id)}
-				<div class="member-item">
-					<div class="member-avatar-wrap">
-						{#if member.profilePicture}
-							<img src={mediaUrl(member.profilePicture)} alt={member.username} class="member-avatar" />
-						{:else}
-							<div class="member-avatar-ph" style="background-color: {member.roleColor || member.color}">
-								{member.username.charAt(0).toUpperCase()}
-							</div>
-						{/if}
-						{#if member.overlayUrl && !disableAllBanners}
-							<span class="avatar-overlay-badge" style={overlayStyle(member)} aria-hidden="true"></span>
-						{/if}
-					</div>
-					<div class="member-info">
-						<span class="member-name">{member.username}</span>
-						{#if channel.ownerId === getDmDirectoryKey(member)}
-							<span class="role-badge owner">{$_('group_settings.owner')}</span>
-						{/if}
-						{#if isMemberCurrentUser(member)}
-							<span class="you-badge">{$_('group_settings.you')}</span>
-						{/if}
-					</div>
+				<li class="row">
+					{@render stamp(member, 32)}
+					<span class="name">{member.username}</span>
+					<span class="word">
+						{channel.ownerId === getDmDirectoryKey(member) ? $_('group_settings.owner') : ''}{channel.ownerId === getDmDirectoryKey(member) && isMemberCurrentUser(member) ? ' · ' : ''}{isMemberCurrentUser(member) ? $_('group_settings.you') : ''}
+					</span>
 					{#if isOwner && !isMemberCurrentUser(member)}
-						<button class="kick-btn" disabled={busy} aria-label={$_('group_settings.remove_aria', { values: { name: member.username } })} onclick={() => handleKick(member)} title={$_('group_settings.remove_title')}>
-							<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+						<button type="button" class="w-ibtn w-ibtn--sm remove" disabled={busy} aria-label={$_('group_settings.remove_aria', { values: { name: member.username } })} onclick={() => handleKick(member)} title={$_('group_settings.remove_title')}>
+							<Icon name="x" size={16} />
 						</button>
 					{/if}
-				</div>
+				</li>
 			{/each}
-		</div>
-	</div>
+		</ul>
+		{#if isOwner}<p class="state">{$_('group_settings.avatar_note')}</p>{/if}
+	</section>
 
-	<div class="settings-section leave-section">
-		<button class="leave-btn" disabled={busy} onclick={handleLeave}>
-			{$_('group_settings.leave')}
-		</button>
-	</div>
+	<footer>
+		<button type="button" class="w-btn w-btn--danger" disabled={busy} onclick={handleLeave}>{$_('group_settings.leave')}</button>
+	</footer>
 </div>
 
 <style>
-	.group-settings {
+	.group {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
-		padding: 0.75rem;
-		overflow-y: auto;
+		gap: 20px;
 		height: 100%;
+		padding: 20px var(--w-gutter, 16px);
+		overflow-y: auto;
+		color: var(--w-text);
+		font: var(--w-t-ui);
 	}
-
-	.settings-section {
-		padding: 0.75rem;
-		background: var(--bg-secondary);
-		border-radius: 8px;
-	}
-
-	.avatar-section {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.avatar-display {
-		margin-bottom: 0.25rem;
-	}
-
-	.group-name {
+	h3,
+	h4,
+	p,
+	ul {
 		margin: 0;
-		font-size: 1rem;
-		font-weight: 600;
-		color: var(--text-primary);
+		padding: 0;
+		list-style: none;
 	}
-
-	.member-count {
-		font-size: 0.8rem;
-		color: var(--text-secondary);
+	header {
+		display: flex;
+		align-items: center;
+		gap: 16px;
 	}
-
-	.avatar-note { color: var(--text-muted); font-size: var(--text-sm, 0.8125rem); text-align: center; }
-	.operation-error { color: var(--color-danger, #f44336); overflow-wrap: anywhere; }
-	button:disabled { opacity: 0.5; cursor: default; }
-	button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-
-	.section-header {
+	header > div:last-child {
+		min-width: 0;
+	}
+	h3 {
+		font: var(--w-t-heading);
+		overflow-wrap: anywhere;
+	}
+	header p,
+	.state {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	section > .state {
+		padding-top: 10px;
+	}
+	.state--error {
+		color: var(--w-danger);
+		overflow-wrap: anywhere;
+	}
+	.section-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-bottom: 0.5rem;
+		min-height: 36px;
+		border-bottom: var(--w-bw) solid var(--w-line);
 	}
-
-	.section-header h4 {
-		margin: 0;
-		font-size: 0.85rem;
-		font-weight: 600;
-		color: var(--text-secondary);
-		text-transform: uppercase;
-		letter-spacing: 0.03em;
+	.add {
+		padding: 10px 0 12px;
+		border-bottom: var(--w-bw) solid var(--w-line);
 	}
-
-	.add-member-btn {
-		min-height: 44px;
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		padding: 0.25rem 0.5rem;
-		background: none;
-		border: 1px solid var(--border);
-		border-radius: 4px;
-		color: var(--text-secondary);
-		cursor: pointer;
-		font-size: 0.75rem;
-	}
-
-	.add-member-btn:hover {
-		color: var(--text-primary);
-		background: var(--bg-hover);
-	}
-
-	.add-member-panel {
-		margin-bottom: 0.5rem;
-		padding: 0.5rem;
-		background: var(--bg-primary);
-		border-radius: 6px;
-	}
-
-	.add-search {
+	.add .w-field {
 		width: 100%;
-		padding: 0.5rem;
-		border: 1px solid var(--border);
-		background: var(--bg-secondary);
-		color: var(--text-primary);
-		border-radius: 4px;
-		font-size: 0.85rem;
-		margin-bottom: 0.375rem;
 	}
-
-	.add-user-list {
-		max-height: 150px;
+	.found {
+		max-height: 196px;
+		margin-top: 6px;
 		overflow-y: auto;
 	}
-
-	.add-user-item {
-		min-height: 44px;
+	.row {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 12px;
 		width: 100%;
-		padding: 0.375rem 0.5rem;
-		background: none;
-		border: none;
-		color: var(--text-primary);
-		cursor: pointer;
-		border-radius: 4px;
+		min-height: 48px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.row--pick {
+		min-height: 38px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-ui);
 		text-align: left;
-		font-size: 0.85rem;
+		cursor: pointer;
 	}
-
-	.add-user-item:hover {
-		background: var(--bg-hover);
+	.row--pick :global(svg) {
+		color: var(--w-mute);
 	}
-
-	.add-user-avatar,
-	.add-user-avatar-ph {
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		flex-shrink: 0;
-		object-fit: cover;
+	.row--pick:hover:not(:disabled) {
+		background: var(--w-raise);
 	}
-
-	.add-user-avatar-ph {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 0.7rem;
-		font-weight: 600;
-		color: white;
+	.row--pick:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
 	}
-
-	.no-users {
-		padding: 0.5rem;
-		text-align: center;
-		color: var(--text-secondary);
-		font-size: 0.8rem;
-	}
-
-	.member-list {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-
-	.member-item {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		padding: 0.375rem 0.25rem;
-		border-radius: 4px;
-	}
-
-	.member-item:hover {
-		background: var(--bg-hover);
-	}
-
-	.member-avatar-wrap {
-		position: relative;
-		flex-shrink: 0;
-		width: 28px;
-		height: 28px;
-	}
-
-	.member-avatar,
-	.member-avatar-ph {
-		width: 28px;
-		height: 28px;
-		border-radius: 50%;
-		object-fit: cover;
-	}
-
-	.member-avatar-ph {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-size: 0.7rem;
-		font-weight: 600;
-		color: white;
-	}
-
-	.member-info {
-		display: flex;
-		align-items: center;
-		gap: 0.375rem;
+	.name {
 		flex: 1;
 		min-width: 0;
-	}
-
-	.member-name {
-		font-size: 0.85rem;
-		font-weight: 500;
-		color: var(--text-primary);
-		white-space: nowrap;
 		overflow: hidden;
+		font: var(--w-t-label);
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-
-	.role-badge {
-		font-size: 0.65rem;
-		padding: 1px 5px;
-		border-radius: 3px;
-		font-weight: 600;
-		flex-shrink: 0;
+	.word,
+	.none {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
-
-	.role-badge.owner {
-		background: var(--accent);
-		color: white;
+	.none {
+		padding: 10px 8px;
 	}
-
-	.you-badge {
-		font-size: 0.65rem;
-		padding: 1px 5px;
-		border-radius: 3px;
-		background: var(--bg-hover);
-		color: var(--text-secondary);
-		flex-shrink: 0;
+	.stamp {
+		position: relative;
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: var(--w-avr, 50%);
+		background: var(--disc, var(--w-raise));
+		color: var(--on, var(--w-text));
+		font: 600 14px / 1 var(--w-serif);
 	}
-
-	.kick-btn {
-		flex-shrink: 0;
-		width: 44px;
-		height: 44px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: none;
-		border: none;
-		color: var(--text-secondary);
-		cursor: pointer;
-		border-radius: 4px;
-		opacity: 0.7;
-		transition: opacity 0.15s;
+	.stamp--small {
+		width: 24px;
+		height: 24px;
+		font-size: 12px;
 	}
-
-	.member-item:hover .kick-btn,
-	.kick-btn:focus-visible {
-		opacity: 1;
-	}
-
-	.kick-btn:hover {
-		color: #f44336;
-		background: rgba(244, 67, 54, 0.1);
-	}
-
-	.leave-section {
-		margin-top: auto;
-	}
-
-	.leave-btn {
+	.stamp img {
 		width: 100%;
-		padding: 0.625rem;
-		background: none;
-		border: 1px solid #f44336;
-		border-radius: 6px;
-		color: #f44336;
-		font-size: 0.85rem;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background-color 0.15s;
+		height: 100%;
+		border-radius: inherit;
+		object-fit: cover;
 	}
-
-	.leave-btn:hover {
-		background: rgba(244, 67, 54, 0.1);
+	footer {
+		margin-top: auto;
+		padding-top: 16px;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	@media (pointer: coarse) {
+		.remove {
+			width: 44px;
+			height: 44px;
+		}
+		.row--pick {
+			min-height: 44px;
+		}
 	}
 </style>
