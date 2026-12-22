@@ -181,7 +181,8 @@ export type AdminPolicyKey =
 	| 'auth_policy'
 	| 'translator_assist'
 	| 'staff_peer_actions'
-	| 'ai_space_marking';
+	| 'ai_space_marking'
+	| 'bot_activity_log';
 export interface DictionaryEntry {
 	id?: number;
 	term: string;
