@@ -1231,7 +1231,10 @@
     "reset_rail": "Restablecer barra",
     "move_up": "Subir",
     "move_down": "Bajar",
-    "remove_from_rail": "Quitar de la barra"
+    "remove_from_rail": "Quitar de la barra",
+    "none_title": "No hay paneles disponibles",
+    "none_text": "Los paneles que puedes abrir aparecen en la barra lateral; tu cuenta no tiene ninguno aquí.",
+    "pin_beside": "Fijar junto a la página"
   },
   "office": {
     "library": {
@@ -7385,7 +7388,10 @@
     "open_conv_dms": "Abrir conversación en mensajes directos",
     "open_in_notes": "Abrir en Notas",
     "expand": "Expandir el bloc de notas",
-    "collapse": "Contraer el bloc de notas"
+    "collapse": "Contraer el bloc de notas",
+    "pad_out": "Abierto en su propio panel",
+    "put_back": "Volver a poner el bloc aquí",
+    "float_pad": "Hacer flotar el bloc sobre la página"
   },
   "layout": {
     "meta_desc": "Comunicación y colaboración de código abierto y autoalojadas para comunidades pequeñas, con chat, llamadas, espacios de trabajo compartidos y revisión creativa.",

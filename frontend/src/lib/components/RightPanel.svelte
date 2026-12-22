@@ -173,13 +173,13 @@
 		{#if panel.locality}<span class="w-tag w-panel__tag">{panel.locality}</span>{/if}
 		<div class="w-panel__acts">
 			{#if $canOpenInStage(panel)}
-				{@render iconAction('Open in center stage', 'expand', () => openInStage(panel))}
+				{@render iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))}
 			{/if}
 			{#if !$layoutStore.isMobile}
 				{@render iconAction($_('panels.float'), 'float', (event) => floatFromButton(panel, event))}
 			{/if}
 			{#if shownAsPeek(panel) && $dockCanPin && !stackIds.includes(panel.id)}
-				{@render iconAction('Pin beside the page', 'pin', () => pinFromPeek(panel))}
+				{@render iconAction($_('panels.pin_beside'), 'pin', () => pinFromPeek(panel))}
 			{/if}
 			{@render iconAction(closeLabel(panel), 'x', () => closePanel(panel))}
 		</div>
@@ -227,7 +227,7 @@
 							{#if $canOpenInStage(panel) || !$layoutStore.isMobile || (index === 0 && stackShownAsPeek)}
 								<div class="w-panel__acts">
 									{#if $canOpenInStage(panel)}
-										{@render iconAction('Open in center stage', 'expand', () => openInStage(panel))}
+										{@render iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))}
 									{/if}
 									{#if !$layoutStore.isMobile}
 										{@render iconAction($_('panels.float'), 'float', (event) => floatFromButton(panel, event))}
@@ -256,8 +256,8 @@
 		{/if}
 	{:else}
 		<div class="dock-empty">
-			<p class="dock-empty-title">No panels available</p>
-			<p class="dock-empty-text">Panels you can open appear on the rail; none are available to your account here.</p>
+			<p class="dock-empty-title">{$_('panels.none_title')}</p>
+			<p class="dock-empty-text">{$_('panels.none_text')}</p>
 		</div>
 	{/each}
 

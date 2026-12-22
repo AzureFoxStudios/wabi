@@ -15,7 +15,7 @@ import { focusPanelWindow, openWindow } from './windowing/panelWindows';
 import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './workspacePanels';
 
 /** Panels that work without the page around them. Calls and media stay with the page that runs them. */
-const STANDALONE: ReadonlySet<string> = new Set(['users', 'dms', 'notes', 'planner-tasks', 'wiki', 'forum', 'map', 'channel-chat']);
+const STANDALONE: ReadonlySet<string> = new Set(['users', 'dms', 'notes', 'scratchpad', 'planner-tasks', 'wiki', 'forum', 'map', 'channel-chat']);
 
 type PanelKind = Pick<WorkspacePanelManifest, 'component' | 'source'>;
 const standsAlone = (panel: PanelKind): boolean => panel.source === 'core' && STANDALONE.has(panel.component);

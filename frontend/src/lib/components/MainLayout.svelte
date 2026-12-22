@@ -70,9 +70,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { savedServerRailItems } from '$lib/savedServers';
 	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
 	import { isDesktopTauri } from '$lib/tauri-platform';
-	// N1: floating QuickScratchpad
-	import { quickScratchpadOpen, closeQuickScratchpad } from '$lib/notesStore';
-	import QuickScratchpad from '$lib/components/QuickScratchpad.svelte';
+	import { toggleScratchpad } from '$lib/scratchpadPanel';
 	import InstallAppBanner from '$lib/components/pwa/InstallAppBanner.svelte';
 	import {
 		formatMobileUnreadBadge,
@@ -123,7 +121,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let requestedSettingsPasswordChangeRequest = 0;
 	let lastHandledAccountSecurityOpenRequest = 0;
 	// N1: overlay reactive
-	$: showQuickScratchpad = $quickScratchpadOpen;
 
 	$: totalUnreadDMs = sumUnreadConversationCount($channelUnreadCounts, $channels);
 	$: communityUnread = sumUnreadCommunityCount($channelUnreadCounts, $channels);
@@ -1154,11 +1151,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		return true;
 	}
 
-	// N1: global hotkey Ctrl/Cmd+Shift+N toggles floating QuickScratchpad
+	// Ctrl/Cmd+Shift+N: the Scratchpad comes and goes over the page.
 	function handleQuickScratchpadKeydown(event: KeyboardEvent): void {
 		if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'n') {
 			event.preventDefault();
-			quickScratchpadOpen.update((v) => !v);
+			toggleScratchpad();
 		}
 	}
 
@@ -1859,23 +1856,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 <InstallAppBanner />
 
-<!-- N1: floating QuickScratchpad overlay -->
-{#if showQuickScratchpad}
-	<div
-		class="quick-scratchpad-overlay"
-		on:click|self={closeQuickScratchpad}
-		on:keydown|self={(e) => {
-			if ((e as KeyboardEvent).key === 'Escape') closeQuickScratchpad();
-		}}
-		role="dialog"
-		aria-modal="true"
-		aria-label={$_('shell.scratchpad')}
-		tabindex="-1"
-	>
-		<QuickScratchpad />
-	</div>
-{/if}
-
 <GamesHost />
 
 <style>
@@ -1941,26 +1921,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		.center-dm-thread:not(:has(:global(.dm-conversation))) {
 			display: none;
 		}
-	}
-
-	/* N1: floating QuickScratchpad overlay */
-	.quick-scratchpad-overlay {
-		position: fixed;
-		inset: 0;
-		z-index: var(--z-modal, 1500);
-		display: flex;
-		align-items: flex-end;
-		justify-content: flex-end;
-		padding: 16px;
-		background: var(--w-scrim);
-	}
-
-	.quick-scratchpad-overlay > :global(*) {
-		width: min(420px, 92vw);
-		max-height: min(380px, 72dvh);
-		border-radius: var(--radius-lg);
-		overflow: hidden;
-		box-shadow: var(--w-shadow);
 	}
 
 	/* Dev-only calling-diagnostics overlay (callDebugPanelEnabled = import.meta.env.DEV). */

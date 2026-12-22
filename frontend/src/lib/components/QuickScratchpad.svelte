@@ -6,6 +6,7 @@
 	import { LocalNotebook } from '$lib/notes/db';
 	import { NoteEditor, announceNotebookChange, type NoteDraft } from '$lib/notes/editor';
 	import { openNotesSurface } from '$lib/notesWorkspace';
+	import { takeCaret } from '$lib/scratchpadPanel';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	let {
 		showFull = true,
@@ -58,6 +59,11 @@
 		}
 		return () => { disposed = true; untrack(() => editor?.dispose()); };
 	});
+	/** Summoned to be written in: the caret goes to the end of what is there. */
+	function caretIfAsked(node: HTMLTextAreaElement) {
+		if (!takeCaret()) return;
+		queueMicrotask(() => { node.focus({ preventScroll: true }); node.setSelectionRange(node.value.length, node.value.length); });
+	}
 	export function openFull(): void {
 		if (editor && $draftStore) openNotesSurface({ scopeId: editor.book.owner.scopeId, noteId: $draftStore.note.id });
 		else openNotesSurface();
@@ -99,7 +105,7 @@
 				<p class="w-notice__text">{$_('qsp.trash_desc')}</p>
 			</div>
 		{/if}
-		<textarea class="scratchpad-input" aria-label={$_('qsp.text_aria')} value={$draftStore.text} disabled={$draftStore.note.trashedAt !== null} oninput={event => editor?.update({ text: event.currentTarget.value })} placeholder={$_('qsp.text_ph')} spellcheck="true"></textarea>
+		<textarea class="scratchpad-input" use:caretIfAsked aria-label={$_('qsp.text_aria')} value={$draftStore.text} disabled={$draftStore.note.trashedAt !== null} oninput={event => editor?.update({ text: event.currentTarget.value })} placeholder={$_('qsp.text_ph')} spellcheck="true"></textarea>
 		{#if showStatus || showFull}
 			<div class="scratchpad-footer">
 				{#if showStatus}<span role="status">{statusLabel}</span>{/if}
@@ -149,9 +155,10 @@
 		font: var(--w-t-chat);
 		resize: none;
 	}
+	/* The whole pad is the field: an accent edge along its top says it has the keyboard. */
 	.scratchpad-input:focus-visible {
-		outline: 2px solid var(--w-accent);
-		outline-offset: -2px;
+		outline: none;
+		box-shadow: inset 0 2px 0 var(--w-accent);
 	}
 	.scratchpad-input::placeholder {
 		color: var(--w-faint);

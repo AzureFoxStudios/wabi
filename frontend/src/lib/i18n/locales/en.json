@@ -1231,7 +1231,10 @@
     "reset_rail": "Reset rail",
     "move_up": "Move up",
     "move_down": "Move down",
-    "remove_from_rail": "Remove from rail"
+    "remove_from_rail": "Remove from rail",
+    "none_title": "No panels available",
+    "none_text": "Panels you can open appear on the rail; none are available to your account here.",
+    "pin_beside": "Pin beside the page"
   },
   "office": {
     "library": {
@@ -7385,7 +7388,10 @@
     "open_conv_dms": "Open conversation in DMs",
     "open_in_notes": "Open in Notes",
     "expand": "Expand Scratchpad",
-    "collapse": "Collapse Scratchpad"
+    "collapse": "Collapse Scratchpad",
+    "pad_out": "Open in a panel of its own",
+    "put_back": "Put the scratchpad back here",
+    "float_pad": "Float the scratchpad over the page"
   },
   "layout": {
     "meta_desc": "Open-source, self-hosted communication and collaboration for small communities, with chat, calls, shared workspaces, and creative review.",

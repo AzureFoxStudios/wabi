@@ -159,8 +159,29 @@ try {
 	await docked.waitFor();
 	assert.ok(popup.isClosed() || await popup.waitForEvent('close').then(() => true), 'its window closes');
 
+	// The Scratchpad is a panel too: the shortcut floats it with the caret in it, the tray steps
+	// aside, and what was typed is in the tray once it is put back.
+	const pad = page.locator('.float[data-panel-id="scratchpad"]');
+	await page.keyboard.press('Control+Shift+N');
+	await pad.locator('textarea').waitFor();
+	await page.waitForFunction(() => document.activeElement?.classList.contains('scratchpad-input'));
+	await page.keyboard.type('Cone 9 on Thursday');
+	await pad.getByText('Saved on this device').waitFor();
+	const tray = page.locator('.scratch-tray');
+	assert.equal(await tray.locator('textarea').count(), 0, 'one editor of the note at a time');
+	await tray.getByRole('button', { name: 'Put the scratchpad back here' }).click();
+	await pad.waitFor({ state: 'detached' });
+	await tray.locator('textarea').waitFor();
+	assert.equal(await tray.locator('textarea').inputValue(), 'Cone 9 on Thursday', 'its words come back with it');
+	await tray.getByRole('button', { name: 'Float the scratchpad over the page' }).click();
+	await pad.locator('textarea').waitFor();
+	assert.equal(await pad.locator('textarea').inputValue(), 'Cone 9 on Thursday');
+	await page.screenshot({ path: `${scratch}/scratchpad.png` });
+	await page.keyboard.press('Control+Shift+N');
+	await pad.waitFor({ state: 'detached' });
+
 	assert.deepEqual(errors, [], 'no uncaught errors');
-	console.log('PASS: floating panels drag, cancel, snap, nudge, persist, dock and open in a window of their own');
+	console.log('PASS: floating panels drag, cancel, snap, nudge, persist, dock and open in a window of their own; the Scratchpad floats and goes back with its words');
 } catch (error) {
 	await page?.screenshot({ path: `${scratch}/failure.png` }).catch(() => {});
 	console.error(`Evidence: ${scratch}`);

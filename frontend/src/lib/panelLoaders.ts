@@ -17,6 +17,7 @@ export const panelLoaders = {
 	calls: { load: () => import('./components/CallsPanel.svelte') },
 	dms: { load: () => import('./components/DMTab.svelte') },
 	notes: { load: () => import('./components/KeepNotesView.svelte'), props: { compact: true } },
+	scratchpad: { load: () => import('./components/QuickScratchpad.svelte'), props: { embedded: true } },
 	'whiteboard-layers': { load: () => import('./components/WhiteboardLayerPanel.svelte') },
 	map: { load: () => import('./addons/server-map/MapAddonWorkspace.svelte'), props: { variant: 'compact' } },
 	media: { load: () => import('./components/MediaAlbumsTab.svelte'), props: { variant: 'compact' } },

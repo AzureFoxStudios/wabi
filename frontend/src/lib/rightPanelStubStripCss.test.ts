@@ -373,8 +373,8 @@ describe('companion panel frame (§7.21)', () => {
 	});
 
 	test('row A holds Open in center stage, Pin (peek with room) and Unpin/Close as icon buttons', () => {
-		expect(panelSvelte).toContain("iconAction('Open in center stage', 'expand'");
-		expect(panelSvelte).toContain("iconAction('Pin beside the page', 'pin'");
+		expect(panelSvelte).toContain("iconAction($_('panels.open_in_stage'), 'expand'");
+		expect(panelSvelte).toContain("iconAction($_('panels.pin_beside'), 'pin'");
 		expect(panelSvelte).toContain("iconAction(closeLabel(panel), 'x'");
 		// The × of a peek ends the peek; an explicit Unpin takes only that panel (never closeRightPanel).
 		expect(panelSvelte).toMatch(/if \(shownAsPeek\(panel\)\) endPeek\(\);\s*else layoutStore\.unpinOne\(panel\.id\);/);
@@ -421,7 +421,7 @@ describe('companion panel frame (§7.21)', () => {
 		expect(stacked.length).toBeGreaterThan(0);
 		expect(stacked).not.toContain('Unpin');
 		expect(stacked).not.toContain('unpinOne');
-		expect(stacked).toContain("iconAction('Open in center stage', 'expand', () => openInStage(panel))");
+		expect(stacked).toContain("iconAction($_('panels.open_in_stage'), 'expand', () => openInStage(panel))");
 		expect(stacked).toMatch(/\{#if index === 0 && stackShownAsPeek\}\s*(<!--[^>]*-->\s*)?\{@render iconAction\(stackCloseLabel, 'x', \(\) => endPeek\(\)\)\}/);
 		expect(panelSvelte).toContain('const stackShownAsPeek = $derived(peeking && !$dockCanPin && otherPanel === null);');
 	});
