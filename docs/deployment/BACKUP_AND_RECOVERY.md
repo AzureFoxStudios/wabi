@@ -40,6 +40,10 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 The same `admin_policies.json` holds two more owner settings: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
 
+## Guest picture settings
+
+`admin_policies.json` also holds `guest_profile_images` (may guests use a picture and banner of their own; only the owner changes it) and `guest_default_media` (the picture and banner shown for a guest who has none; the owner and admins change it). Guests may use their own while the file or the setting is missing. If the file or the saved value cannot be read, guests show no picture of their own. Restoring an older copy can bring an old answer back: check Settings › Admin after a restore.
+
 ## Human space marks
 
 `ai_spaces.json` in the data directory says which rooms AI accounts may not open, when each room last opened to them again, and who made the last 500 changes. Keep it with the rest of the data. Without the file every room is open to AI accounts that were let in, and old human-space chat becomes readable to them. Restoring an older copy can bring back old marks and lose those times, with the same effect: after a restore, check the rooms in Admin › Channels before you switch bots on. While the file cannot be read, AI accounts are kept out of every community room; people are not affected. Repair the file, or let the owner use "Reset AI settings" in Admin › Channels, which keeps the unreadable file under another name. Either way, chat, forum posts and reactions written before that moment stay hidden from AI accounts. A repair is recognised by the empty file `ai_spaces.json.damaged` next to it, which the server removes itself; replacing the whole data directory from a backup takes that file away too, and then the times in the backup hold.

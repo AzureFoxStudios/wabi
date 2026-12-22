@@ -634,6 +634,7 @@ pub struct SioState {
 
 pub struct RosterSnapshot {
     pub revision: u64,
+    pub(crate) guest_media: crate::api::user::GuestMediaPolicy,
     pub built_at: Instant,
     pub members: Vec<Value>,
 }
@@ -774,6 +775,13 @@ pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> u
         tracing::info!("[guest-reap] tombstoned {reaped} disconnected guest account(s)");
     }
     reaped
+}
+
+/// The live socket state for code that holds only `AppState`; `None` when no
+/// Socket.IO layer is installed.
+pub(crate) fn live_state(app: &AppState) -> Option<SioState> {
+    app.socket_state.read().expect("socket state handle lock poisoned").clone()?
+        .downcast_ref::<SweepState>()?.upgrade()
 }
 
 /// Idle sweep scheduling must not keep an otherwise stopped Authority alive.
@@ -2393,7 +2401,7 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
     // Same masking as set-presence: Invisible reads as offline, with no status.
     let invisible = user.presence == UserPresence::Invisible;
     let status_message = if invisible { None } else { status_message };
-    json!({
+    let mut view = json!({
         "id":          user.stable_id,
         "username":    user.username,
         "color":       user.color,
@@ -2414,7 +2422,11 @@ async fn connected_user_to_view(user: &ConnectedUser, _owner_id: Option<i64>, st
         "badges":      badges,
         "isRegistered": is_registered,
         "isBot": is_bot,
-    })
+    });
+    if is_registered != Some(true) {
+        state.app.guest_media_policy().await.apply_to_view(&mut view);
+    }
+    view
 }
 
 #[allow(dead_code)]

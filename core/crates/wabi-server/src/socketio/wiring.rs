@@ -21,6 +21,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         roster_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };
 
+    *app_for_broadcast.socket_state.write().expect("socket state handle lock poisoned") =
+        Some(Arc::new(SweepState::new(state.clone())));
+
     // Spawn the periodic sweep task for stale Socket.IO state. Safety
     // net for on_disconnect failures. WABI_AUDIT_REPORT.md #3-#5.
     // Idle scheduling holds only a weak Authority reference. Each actual

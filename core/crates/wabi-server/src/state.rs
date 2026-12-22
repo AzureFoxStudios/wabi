@@ -150,6 +150,10 @@ pub struct AppState {
     /// same way: a channel ban or a raised role gate must take the account's
     /// roster slots, which carry signaling and recording consent, with it.
     pub voice_channels: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// The Socket.IO layer's own state, held weakly and installed the same way:
+    /// an HTTP handler that must tell people how somebody looks now builds the
+    /// same view a live event would. See `crate::socketio::live_state`.
+    pub socket_state: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// Blacklist manager for bans
     pub blacklist: RwLock<Option<Arc<BlacklistManager>>>,
     /// One serialized Server Center policy/case store shared by HTTP and live sends.
@@ -802,6 +806,7 @@ impl AppState {
             connected_users: Arc::new(RwLock::new(HashMap::new())),
             group_call_sessions: std::sync::RwLock::new(None),
             voice_channels: std::sync::RwLock::new(None),
+            socket_state: std::sync::RwLock::new(None),
             blacklist: RwLock::new(Some(blacklist)),
             server_center,
             addon_switches,
@@ -1155,6 +1160,25 @@ impl AppState {
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// What guests may show as their picture and banner, and what stands in for
+    /// them (owner's answer 7), read from `admin_policies.json` on every call.
+    /// Guests may use their own while nothing is saved. A file or a value that
+    /// cannot be read means no picture of their own; a generic one that cannot
+    /// be read means none. Members and bots never depend on this.
+    pub(crate) async fn guest_media_policy(&self) -> crate::api::user::GuestMediaPolicy {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let policies = match tokio::fs::read(&path).await {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(serde_json::json!({})),
+            Err(_) => None,
+        };
+        let Some(serde_json::Value::Object(policies)) = policies else {
+            tracing::warn!("guest pictures: policy file unreadable; guests show no picture");
+            return Default::default();
+        };
+        crate::api::user::GuestMediaPolicy::from_policies(&policies)
     }
 
     /// An owner setting in `admin_policies.json` that is on until the owner

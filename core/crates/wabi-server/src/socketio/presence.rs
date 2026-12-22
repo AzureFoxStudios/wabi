@@ -198,10 +198,13 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
 async fn server_members_snapshot(state: &SioState) -> Vec<Value> {
     let mut cache = state.roster_cache.lock().await;
     let revision = state.app.wdb.roster_revision();
-    if let Some(snapshot) = cache.as_ref().filter(|snapshot| snapshot.reusable(revision)) {
+    // One small read per list, not per person: the list shows guests the way
+    // the setting said when it was built, so a changed setting rebuilds it.
+    let guest_media = state.app.guest_media_policy().await;
+    if let Some(snapshot) = cache.as_ref().filter(|snapshot| snapshot.reusable(revision) && snapshot.guest_media == guest_media) {
         return snapshot.members.clone();
     }
-    let members: Vec<Value> = {
+    let mut members: Vec<Value> = {
         let Ok(users) = state.app.wdb.list_users().await else {
             // A transient read failure must not become a reusable empty roster.
             *cache = None;
@@ -230,9 +233,10 @@ async fn server_members_snapshot(state: &SioState) -> Vec<Value> {
         }))
         .await
     };
+    members.iter_mut().for_each(|view| guest_media.apply_to_view(view));
     // A write racing this build must not make an old view reusable.
     if state.app.wdb.roster_revision() == revision {
-        *cache = Some(RosterSnapshot { revision, built_at: Instant::now(), members: members.clone() });
+        *cache = Some(RosterSnapshot { revision, guest_media, built_at: Instant::now(), members: members.clone() });
     } else {
         *cache = None;
     }
@@ -383,6 +387,13 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         fail("authentication required");
         return;
     }
+    if identity.is_guest
+        && crate::api::user::sets_profile_image(&data, &["profilePicture", "bannerUrl", "overlayUrl"])
+        && !state.app.guest_media_policy().await.images_allowed
+    {
+        fail(crate::api::user::GUEST_IMAGES_REFUSED);
+        return;
+    }
     // Presence and custom status text are deliberately independent.
     if data.get("status").is_some() && data.get("statusMessage").is_none() {
         let _ = socket.emit("presence-ignored", &json!({ "reason": "use set-presence for presence changes" }));
@@ -459,6 +470,9 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         &state, db_user_id, &username, &color, profile_picture, username_font, bio, status_message,
         !current.password_hash.is_empty(), media_patch.map(|(media, _)| media),
     ).await;
+    if current.password_hash.is_empty() {
+        state.app.guest_media_policy().await.apply_to_view(&mut view);
+    }
     // Report the account's real presence, with the same masking as
     // connected_user_to_view. An Invisible account's profile save reaches
     // only its own sockets: user-updated would list it online to others.
@@ -483,6 +497,35 @@ async fn on_update_profile(socket: SocketRef, data: Value, state: SioState, io: 
         let _ = socket.broadcast().emit("user-updated", &view).await;
     }
     drop(connected);
+}
+
+/// Tell everybody how the connected guests look now: the owner or an admin
+/// changed what guests may show. Called from the policy save, over HTTP.
+pub async fn republish_guest_views(app: &AppState) {
+    let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
+    let mut seen = HashSet::new();
+    let people: Vec<ConnectedUser> = state.connected_users.read().await.values()
+        .filter(|user| user.presence != UserPresence::Invisible && user.db_user_id.is_some_and(|id| seen.insert(id)))
+        .cloned().collect();
+    for user in people {
+        let view = connected_user_to_view(&user, None, &state).await;
+        if view["isRegistered"] == false {
+            let _ = io.emit("user-updated", &view).await;
+        }
+    }
+    // A voice room remembers the picture from when somebody joined it.
+    let policy = app.guest_media_policy().await;
+    let in_voice: HashSet<String> = state.voice_channels.read().await.values().flatten()
+        .map(|person| person.stable_id.clone()).collect();
+    for stable_id in in_voice {
+        let Some(user_id) = stable_id.strip_prefix("user-").and_then(|id| id.parse::<u64>().ok()) else { continue };
+        let Ok(Some(user)) = app.wdb.get_user(user_id).await else { continue };
+        if !user.password_hash.is_empty() { continue }
+        let picture = policy.picture(user.profile_picture);
+        for person in state.voice_channels.write().await.values_mut().flatten().filter(|person| person.stable_id == stable_id) {
+            person.profile_picture = picture.clone();
+        }
+    }
 }
 
 /// Handle `set-presence`: update this account's self-selected presence

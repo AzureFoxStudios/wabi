@@ -765,6 +765,8 @@ fn policy_default(key: &str) -> Value {
         "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
         "ai_space_marking" => json!({ "adminsMayMark": true }),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
+        "guest_profile_images" => json!({ "guestImagesAllowed": true }),
+        "guest_default_media" => json!({ "avatarUrl": "", "bannerUrl": "" }),
         _ => json!({}),
     }
 }
@@ -839,6 +841,8 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "staff_peer_actions"
             | "ai_space_marking"
             | "bot_blob_downloads"
+            | "guest_profile_images"
+            | "guest_default_media"
     )
 }
 
@@ -862,6 +866,24 @@ struct AiSpaceMarkingInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotBlobDownloadsInput {
     bots_may_download: bool,
+}
+
+/// The only body the owner may send for `guest_profile_images`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestProfileImagesInput {
+    guest_images_allowed: bool,
+}
+
+/// The only body an admin may send for `guest_default_media`; null or an empty
+/// text clears a picture.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GuestDefaultMediaInput {
+    #[serde(default)]
+    avatar_url: Value,
+    #[serde(default)]
+    banner_url: Value,
 }
 
 /// Turning a sensitive owner setting on needs a password step-up the owner
@@ -1028,13 +1050,18 @@ pub async fn list_users(
     State(state): State<Arc<AppState>>,
 ) -> crate::error::Result<Json<Vec<RegisteredUserRow>>> {
     let users = state.wdb.list_users().await?;
+    let guest_media = state.guest_media_policy().await;
     Ok(Json(
         users
             .into_iter()
             .map(|u| RegisteredUserRow {
                 user_id: u.user_id as i64,
                 username: u.username,
-                profile_picture: u.profile_picture,
+                profile_picture: if u.password_hash.is_empty() {
+                    guest_media.picture(u.profile_picture)
+                } else {
+                    u.profile_picture
+                },
                 color: u.color,
             })
             .collect(),
@@ -1322,7 +1349,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "guest_profile_images");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1430,6 +1457,33 @@ async fn save_policy(
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
         }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "guest_profile_images" || key == "guest_default_media" {
+        let mut value = if key == "guest_profile_images" {
+            match serde_json::from_value::<GuestProfileImagesInput>(input.config.clone()) {
+                Ok(input) => json!({ "guestImagesAllowed": input.guest_images_allowed }),
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"guestImagesAllowed": true|false}"#),
+            }
+        } else {
+            let media = match serde_json::from_value::<GuestDefaultMediaInput>(input.config.clone()) {
+                Ok(input) => input,
+                Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"avatarUrl": "", "bannerUrl": ""}"#),
+            };
+            let checked = crate::api::user::profile_image_url(&media.avatar_url, "avatarUrl")
+                .and_then(|avatar| Ok((avatar, crate::api::user::profile_image_url(&media.banner_url, "bannerUrl")?)));
+            match checked {
+                Ok((avatar, banner)) => json!({ "avatarUrl": avatar, "bannerUrl": banner }),
+                Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
+            }
+        };
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %key, "guest picture setting saved");
+        crate::socketio::republish_guest_views(&state).await;
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "payments_access" {
