@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Runs every browser check script in this directory that no other CI job runs, a few at a time.
 //
-//   xvfb-run -a node scripts/run-browser-checks.mjs [--jobs 2] [--list] [script name …]
+//   node scripts/run-browser-checks.mjs [--jobs 2] [--list] [script name …]
 //
 // A script belongs to the run as soon as it imports Playwright: a new one is included unless it is
 // named in EXCLUDED with a reason. Names given on the command line run even when excluded.
+// Each script gets a virtual display of its own: two browser windows on one display take the focus
+// from each other, which cancels drags and closes menus in the middle of a check. Without xvfb-run
+// the scripts use your screen, one at a time.
 // The full-app scripts start a disposable Authority from WABI_SMOKE_SERVER_BINARY (default
 // target/debug/wabi-server). WABI_SMOKE_CHROMIUM_PATH picks the browser (default: Playwright's).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,6 +84,11 @@ if (list) {
 	process.exit(0);
 }
 
+const ownDisplay = spawnSync('xvfb-run', ['--help']).status === 0;
+if (!ownDisplay && jobs > 1) {
+	console.log('No xvfb-run here: running one script at a time on this screen.');
+	jobs = 1;
+}
 const browser = process.env.WABI_SMOKE_CHROMIUM_PATH || chromium.executablePath();
 if (!existsSync(browser)) refuse(`No Chromium at ${browser}. Run "npx playwright install chromium" or set WABI_SMOKE_CHROMIUM_PATH.`);
 const authority = process.env.WABI_SMOKE_SERVER_BINARY || join(project, 'target/debug/wabi-server');
@@ -101,7 +109,9 @@ function run(name, lane) {
 	return new Promise(resolve => {
 		const started = Date.now();
 		let output = '', timedOut = false;
-		const child = spawn(process.execPath, [here + name], {
+		const command = [process.execPath, here + name];
+		if (ownDisplay) command.unshift('xvfb-run', '-a', '-n', String(100 + lane * 100)); // each lane searches its own numbers
+		const child = spawn(command[0], command.slice(1), {
 			cwd: join(here, '..'), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
 			env: { ...shared, WABI_SMOKE_VITE_CACHE: join(scratch, `vite-${lane}`) }
 		});

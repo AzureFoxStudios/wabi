@@ -231,4 +231,4 @@ jobs:
 
       - name: Browser checks
         working-directory: frontend
-        run: xvfb-run -a node scripts/run-browser-checks.mjs --jobs 2
+        run: node scripts/run-browser-checks.mjs --jobs 2

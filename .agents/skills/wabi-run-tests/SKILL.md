@@ -105,9 +105,9 @@ bun run check                 # svelte-kit sync && svelte-check
   Playwright's Chromium and runs under `xvfb-run -a`. A few scripts read other
   variables (`WABI_CHROMIUM_PATH`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`,
   `READER_CHROMIUM_PATH`): check the script header.
-  `xvfb-run -a node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
-  sets them all, runs a few scripts at a time and prints each failing script's
-  output; `--list` shows what it runs and what it leaves out and why. It needs
+  `node scripts/run-browser-checks.mjs [name …]` (from `frontend/`)
+  sets them all, gives each script its own display, runs a few at a time and
+  prints a failing script's output; `--list` shows what it runs and what it leaves out and why. It needs
   `target/debug/wabi-server` (or `WABI_SMOKE_SERVER_BINARY`) with the static
   frontend embedded, both built with the same `WABI_SOURCE_REVISION`.
 
