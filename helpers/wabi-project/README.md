@@ -83,6 +83,31 @@ address. Read [the setup steps](../../docs/features/PROJECT_PLUGIN.md#connect-a-
 before you add the option to a running gateway: a gateway program from before this
 option exits when it is given the option, and every restart ends all existing sign-ins.
 
+### One connection for a whole server (off unless you add it)
+
+```sh
+  --whole-server
+```
+
+The option works for `gateway` and for `mcp`. One connection then covers every room
+its bot has been let into on one Wabi server, instead of one Project. The AI calls
+`list_rooms` and names a room in each call. Next to cards and wiki it can read chat,
+answer a message that calls the bot, and use forum threads.
+
+- The server owner lets the bot into each room with `POST /api/bot/channel-access`,
+  after a password step-up. The app has no screen for that yet. The connector asks for
+  the current rooms before every call, and the server still decides every request.
+- Direct messages and groups are refused, also when the bot is in one.
+- The connection file stays version 1. `channelId` may be left out; if it is there, it
+  is the default room.
+- The gateway has its own consent text and its own scopes, `rooms:read rooms:write`,
+  and prints `Whole-server mode is on: ...` at the start.
+- The instructions to the AI are guidance. The server is the lock.
+- A Wabi server without `GET /api/bot/rooms` gets one sentence that says it is too old.
+
+Read [what it reaches and what it does not](../../docs/features/PROJECT_PLUGIN.md#one-connection-for-a-whole-server-off-unless-you-add-it)
+before you turn it on.
+
 The control socket parent must already exist with mode 0700. A stale or occupied
 socket is refused; it is never unlinked to admit a second owner. After its own
 normal shutdown, the helper removes only its own socket inode.
@@ -128,7 +153,8 @@ There are two ways to connect Codex, and they are different things:
   browser with a one-use code from the operator, and the gateway must run with
   `--loopback-callback http://127.0.0.1/callback`.
 
-Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total).
+Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total). With
+`--whole-server` there are 17 and 18.
 MCP protocol versions, tool descriptions, schemas, annotations, errors, scoped
 Project paths, unverified runtime labels and code-link guidance are retained.
 Package creation refuses an existing output directory and embeds no credential.
