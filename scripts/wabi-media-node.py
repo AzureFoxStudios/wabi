@@ -44,7 +44,6 @@ MAX_REMOVAL_ROOMS = 64
 MAX_REMOVAL_TAGS = 8
 MAX_REMOVAL_IDENTITIES = 256
 SIGN_IN_TAG_HEX = 16
-RECENT_JOIN_WINDOW_SECONDS = 120
 WATCH_SECONDS = 3600
 WATCH_PERIOD_SECONDS = 30
 WATCH_MAX_PER_ROOM = 1024
@@ -373,8 +372,10 @@ class MediaProfile:
 
         The job cannot choose an endpoint. Never replay these credentials to
         redirects or an ambient proxy, and bound the provider response. The
-        answer shapes are LiveKit's own and were written from memory; the caller
-        must treat anything unexpected as "remove nobody".
+        answer shapes were captured from LiveKit's generated RoomService at
+        livekit/protocol 17c16cf496fd, the commit livekit-server v1.13.6 pins;
+        no running LiveKit server was tried. The caller must treat anything
+        unexpected as "remove nobody".
         """
         self.ensure_token_signing_ready()
         if self.provider != "livekit":
@@ -563,6 +564,25 @@ def _sign_in_tag(identity: str) -> str:
     if any(character not in "0123456789abcdefABCDEF" for character in tag):
         return ""
     return tag.lower()
+
+
+def _joined_at_ms(person: dict[str, Any]) -> int | None:
+    """When a participant joined, in unix milliseconds, or None when unknown.
+
+    LiveKit sends joined_at in seconds and joined_at_ms in milliseconds, each as
+    a string, and "0" for a time it did not set (livekit/protocol 17c16cf496fd,
+    the commit livekit-server v1.13.6 pins: ParticipantInfo in
+    protobufs/livekit_models.proto and the JSON options in
+    livekit/livekit_room.twirp.go). The lowerCamelCase names are read too. An
+    unknown time is never a reason to remove somebody.
+    """
+    for key, unit in (("joined_at_ms", 1), ("joinedAtMs", 1), ("joined_at", 1000), ("joinedAt", 1000)):
+        value = person.get(key)
+        if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 20:
+            value = int(value)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value * unit
+    return None
 
 
 # What Rust's str::trim() removes (Unicode White_Space). Python's strip() also
@@ -960,8 +980,9 @@ class AuthoritySession:
 
         live = self._live_rooms()
         wanted = [name for name in names if live is None or name in live]
-        now, seconds = int(time.time()), cutoff // 1000
+        now = int(time.time())
         removed = not_present = checked = skipped_released = skipped_admitted = 0
+        skipped_without_join_time = 0
         for name in wanted:
             if mode == "ban" and self._released(name, prefix, cutoff):
                 skipped_released += 1
@@ -980,11 +1001,11 @@ class AuthoritySession:
                 if not explicit:
                     if not (identity == prefix[:-1] or identity.startswith(prefix)):
                         continue
-                    joined = person.get("joinedAt")
-                    if isinstance(joined, int) and not isinstance(joined, bool):
-                        if joined > seconds:
-                            continue
-                    elif now - seconds > RECENT_JOIN_WINDOW_SECONDS:
+                    joined = _joined_at_ms(person)
+                    if joined is None:
+                        skipped_without_join_time += 1
+                        continue
+                    if joined > cutoff:
                         continue
                 # Wabi handed this device a token after the cut-off, so a kick
                 # for that moment is late and they are meant to be here. A ban
@@ -997,8 +1018,15 @@ class AuthoritySession:
                 else:
                     removed += 1
                 self._remember_room_removal(mode, name, identity, prefix, cutoff, now)
+        self._log_skipped(skipped_without_join_time)
         return {"removed": removed, "notPresent": not_present, "roomsChecked": checked,
                 "skippedReleased": skipped_released, "skippedAdmitted": skipped_admitted}
+
+    def _log_skipped(self, count: int) -> None:
+        """Say how many people a pass could not place at the cut-off; never who."""
+        if count:
+            log(f"{self.label}: removal pass skipped {count} participants "
+                "with no readable join time")
 
     def _released(self, room: str, prefix: str, cutoff: int) -> bool:
         """Whether a release at or after this cut-off lifted the account's bans."""
@@ -1127,8 +1155,9 @@ class AuthoritySession:
 
         Called from the worker with the raw job payload. Everything is validated
         before any request, so a job that is only half understood removes
-        nobody. The answer shapes are LiveKit's and were written from memory:
-        anything unexpected is skipped and logged as a count, never guessed at.
+        nobody. The answer shapes were captured from LiveKit's own generated code
+        (see livekit_room_service): anything unexpected is skipped and logged as
+        a count, never guessed at.
         """
         self._validate_target(payload)
         job = validate_removal_payload(payload)
@@ -1138,11 +1167,12 @@ class AuthoritySession:
 
         live = self._live_rooms()
         wanted = [name for name in room_names if live is None or name in live]
-        cutoff, now = job["cutoffAt"], int(time.time())
+        # cutoffAt names a whole second, so the last millisecond of it counts too.
+        cutoff_ms, now = job["cutoffAt"] * 1000 + 999, int(time.time())
         removed = not_present = checked = skipped_without_join_time = 0
         for name in wanted:
             checked += 1
-            choice = self._choose_removals(name, job, cutoff, now)
+            choice = self._choose_removals(name, job, cutoff_ms)
             skipped_without_join_time += choice.pop("skipped")
             for identity in choice["remove"]:
                 outcome = self._remove_one(name, identity)
@@ -1151,9 +1181,7 @@ class AuthoritySession:
                 else:
                     removed += 1
                     self._watch_identity(name, identity, now)
-        if skipped_without_join_time:
-            log(f"{self.label}: removal pass skipped {skipped_without_join_time} participants "
-                "with no join time (older than the recent-join window)")
+        self._log_skipped(skipped_without_join_time)
         return {"removed": removed, "notPresent": not_present, "roomsChecked": checked}
 
     def _live_rooms(self) -> set[str] | None:
@@ -1170,14 +1198,14 @@ class AuthoritySession:
         return {room.get("name") for room in rooms if isinstance(room, dict)
                 and isinstance(room.get("name"), str)}
 
-    def _choose_removals(self, room: str, job: dict[str, Any], cutoff: int, now: int) -> dict[str, Any]:
+    def _choose_removals(self, room: str, job: dict[str, Any], cutoff_ms: int) -> dict[str, Any]:
         """Who to remove from one room, by the three rules of this task.
 
         (i) exact identities; (ii) anybody whose sign-in tag is named, whenever
         they joined; (iii) whole accounts and 'everyone', only for people who
-        joined at or before the cut-off. A participant with no join time cannot
-        be placed on that side of the cut-off, so (iii) skips them once the job
-        is older than the recent-join window. Kept tags are never removed.
+        joined at or before the cut-off. A participant with no readable join time
+        cannot be placed on that side of the cut-off, so (iii) skips and counts
+        them. Kept tags are never removed.
         """
         answer = self.profile.livekit_room_service("ListParticipants", {"room": room}, room)
         participants = (answer or {}).get("participants")
@@ -1198,14 +1226,11 @@ class AuthoritySession:
             whole_account = job["everyone"] and identity.startswith("user:")
             if not (whole_account or identity.startswith(job["accountPrefixes"])):
                 continue
-            joined = person.get("joinedAt")
-            if isinstance(joined, int) and not isinstance(joined, bool):
-                if joined <= cutoff:
-                    chosen.append(identity)
-            elif now - cutoff <= RECENT_JOIN_WINDOW_SECONDS:
-                chosen.append(identity)
-            else:
+            joined = _joined_at_ms(person)
+            if joined is None:
                 skipped += 1
+            elif joined <= cutoff_ms:
+                chosen.append(identity)
         return {"remove": chosen, "skipped": skipped}
 
     def _remove_one(self, room: str, identity: str) -> dict[str, Any] | None:

@@ -35,19 +35,65 @@ def decode_jwt_payload(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
 
 
+# LiveKit's answer shapes, captured on 22 December 2026 from its own generated
+# RoomService with LiveKit's default server options. livekit-server v1.13.6, the
+# version docker-compose.yml pins, takes it from livekit/protocol 17c16cf496fd
+# (livekit/livekit v1.13.6 go.mod). The sources, at raw.githubusercontent.com:
+#   livekit/protocol 17c16cf496fd livekit/livekit_room.twirp.go, the protojson
+#     MarshalOptions: field names as in the .proto file, unset fields are sent,
+#     and protojson writes an int64 as a string;
+#   livekit/protocol 17c16cf496fd protobufs/livekit_models.proto, ParticipantInfo:
+#     joined_at is in seconds, joined_at_ms in milliseconds.
+# A participant who has gone is a 404 with code not_found, and a room LiveKit does
+# not have is a 200 with an empty list (livekit/livekit v1.13.6
+# pkg/service/roomservice.go and localstore.go). No running LiveKit server was tried.
+
+
+def livekit_participant(person):
+    """One fixture entry, {'identity': ..., 'joinedAt': seconds}, as LiveKit sends it.
+
+    Without joinedAt both times are "0", because LiveKit sends unset fields. Any
+    other key replaces LiveKit's own value, so a test can send an odd one; a key
+    set to None is left out.
+    """
+    given = dict(person)
+    joined = given.pop("joinedAt", 0)
+    answer = {
+        "sid": "PA_x", "identity": "", "state": "ACTIVE", "tracks": [], "metadata": "",
+        "joined_at": str(joined), "joined_at_ms": str(joined * 1000), "name": "", "version": 0,
+        "permission": None, "region": "", "is_publisher": False, "kind": "STANDARD",
+        "attributes": {}, "disconnect_reason": "UNKNOWN_REASON", "kind_details": [],
+        "data_tracks": [], "client_protocol": 0, "capabilities": [],
+    }
+    answer.update(given)
+    for key in [key for key, value in given.items() if value is None]:
+        del answer[key]
+    return answer
+
+
+def livekit_room(name):
+    """One live room as LiveKit's ListRooms sends it."""
+    return {
+        "sid": "RM_x", "name": name, "empty_timeout": 0, "departure_timeout": 0,
+        "max_participants": 0, "creation_time": "1765600000", "creation_time_ms": "0",
+        "turn_password": "", "enabled_codecs": [], "metadata": "", "num_participants": 2,
+        "num_publishers": 0, "active_recording": False, "version": None,
+    }
+
+
 @contextmanager
 def permission_server(response_body=None, redirect=None, rooms=None, participants=None,
                       not_found=(), fail_remove=False, sleep_seconds=0.0):
     """A stand-in for LiveKit's Twirp RoomService.
 
     Nobody can run a real LiveKit server here, so this answers the three calls
-    the node makes from fixed lists: ListRooms returns the live rooms, then
-    ListParticipants returns each room's participants (dicts with identity and
-    an optional joinedAt), and RemoveParticipant records what was asked and
-    answers 404 for names in `not_found`. `fail_remove` makes every removal
-    answer 500. The Default shape above (one UpdateParticipant answer) is kept
-    for the permission tests. The real answer shapes are from memory and are
-    not proved here.
+    the node makes from fixed lists, in the shapes captured above: ListRooms
+    returns the live rooms, ListParticipants returns each room's participants
+    (dicts with identity and an optional joinedAt), and RemoveParticipant records
+    what was asked and answers 404 not_found for names in `not_found`.
+    `fail_remove` makes every removal answer 500. Every other path answers with
+    `response_body`, or else with one UpdateParticipant answer for the
+    permission tests.
     """
     attempts = []
     class Handler(BaseHTTPRequestHandler):
@@ -64,31 +110,25 @@ def permission_server(response_body=None, redirect=None, rooms=None, participant
                 time.sleep(sleep_seconds)
             status, payload = 200, None
             if method == "ListRooms":
-                payload = {"rooms": [{"name": name, "sid": f"sid-{index}"}
-                    for index, name in enumerate(rooms or [])]}
+                payload = {"rooms": [livekit_room(name) for name in rooms or []]}
             elif method == "ListParticipants":
-                payload = {"participants": [dict(person) for person
+                payload = {"participants": [livekit_participant(person) for person
                     in (participants or {}).get(body.get("room"), [])]}
             elif method == "RemoveParticipant":
                 identity = body.get("identity")
                 if fail_remove:
                     status, payload = 500, {}
                 elif identity in not_found:
-                    status, payload = 404, {"code": "not_found", "msg": "participant not found"}
+                    status, payload = 404, {"code": "not_found",
+                                            "msg": "twirp error unknown: participant does not exist"}
                 else:
                     payload = {}
-            elif response_body is not None:
-                raw = response_body
-            else:
+            elif response_body is None:
                 payload = {"identity": "user:42"}
+            raw = response_body if payload is None else json.dumps(payload).encode()
             self.send_response(status)
             self.end_headers()
-            if method == "RemoveParticipant" :
-                pass  # empty answer, as LiveKit sends
-            elif response_body is not None and method == "UpdateParticipant":
-                self.wfile.write(raw)
-            else:
-                self.wfile.write(json.dumps(payload).encode())
+            self.wfile.write(raw)
         def log_message(self, *_args):
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -502,8 +542,9 @@ class MediaNodeControllerTests(unittest.TestCase):
         self.assertEqual(len(received), 1)
         self.assertEqual(replayed, [])
         with permission_server(response_body=b"x" * (media_node.MAX_PERMISSION_RESPONSE_BYTES + 1)) as (endpoint, _):
-            with self.assertRaises(media_node.ControllerError):
+            with self.assertRaises(media_node.ControllerError) as oversized:
                 media_node.http_json("POST", endpoint, {})
+        self.assertIn("too large", str(oversized.exception))
 
 
 A_URL, B_URL = "https://a.example.test", "https://b.example.test"
@@ -1102,9 +1143,11 @@ class MediaNodeRemovalTests(unittest.TestCase):
     """s1-node-removes-livekit-participants.
 
     Nobody can run a real LiveKit server here. These tests use the stand-in
-    above and pin what the node is asked to do; they cannot prove LiveKit's
-    real answer shapes, whether a removed client can rejoin with a token
-    LiveKit itself handed out, or whether a 30-second watch is fast enough.
+    above, whose shapes were captured from LiveKit's generated RoomService at
+    livekit/protocol 17c16cf496fd, the commit livekit-server v1.13.6 pins, with
+    its default server options. They pin what the node is asked to do; they
+    cannot prove whether a removed client can rejoin with a token LiveKit
+    itself handed out, or whether a 30-second watch is fast enough.
     """
 
     TAG = "0123456789abcdef"
@@ -1190,6 +1233,7 @@ class MediaNodeRemovalTests(unittest.TestCase):
         self.assertEqual(self.removed(attempts), ["user:1:device:a"])
 
     def test_a_join_time_missing_lets_only_the_tag_rule_act_after_two_minutes(self):
+        """The two-minute window was taken out; this case holds at any age of the job."""
         now = int(time.time())
         people = {"wabi-tenant-a-room-1": [
             {"identity": "user:42:device:a"},
@@ -1372,7 +1416,9 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
 
     Owner's answer L1 (a): a voice kick or a channel ban also takes the person
     out of that one LiveKit room, through the node. These use the same stand-in
-    as the s1 tests and cannot prove LiveKit's real answers either.
+    as the s1 tests: its shapes were captured from LiveKit's generated
+    RoomService at livekit/protocol 17c16cf496fd, the commit livekit-server
+    v1.13.6 pins, and no running LiveKit server was tried.
     """
 
     def session(self, endpoint):
@@ -1416,6 +1462,106 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
                   {"identity": "user:420:device:c", "joinedAt": 990},
                   {"identity": "user:4:device:d", "joinedAt": 990}],
               "wabi-tenant-a-room-2": [{"identity": "user:42:device:e", "joinedAt": 990}]}
+
+    def account_job(self, **overrides):
+        """The sign-out and server-ban job for the same account and room."""
+        payload = {"operation": "remove_participants", "assignedNodeId": "node-a",
+                   "cutoffAt": 1_000, "rooms": [self.room()], "signInTags": [],
+                   "accountPrefixes": ["user:42:"], "everyone": False, "identities": [],
+                   "keepSignInTags": []}
+        payload.update(overrides)
+        return payload
+
+    def log_lines(self):
+        """Collect the node's log lines for the rest of this test."""
+        lines = []
+        capture = mock.patch.object(media_node, "log", lines.append)
+        capture.start()
+        self.addCleanup(capture.stop)
+        return lines
+
+    def test_an_unreadable_join_time_removes_nobody_by_account_and_is_counted(self):
+        """The node never removes on a guess, also seconds after the cut-off.
+
+        The session was started just now, so it cannot know who was let in
+        before that: only LiveKit's join time can place somebody at the cut-off.
+        """
+        cutoff = int(time.time()) - 10
+        jobs = {
+            "sign-out": lambda session: session.remove_livekit_participants(
+                self.account_job(cutoffAt=cutoff)),
+            "kick": lambda session: session.remove_room_participants(
+                self.job(cutoffAtMs=cutoff * 1000)),
+            "ban": lambda session: session.remove_room_participants(
+                self.job(mode="ban", cutoffAtMs=cutoff * 1000)),
+        }
+        times = {"zero": {"joined_at": "0", "joined_at_ms": "0"},
+                 "a word": {"joined_at": "soon", "joined_at_ms": "soon"},
+                 "absent": {"joined_at": None, "joined_at_ms": None}}
+        lines = self.log_lines()
+        for kind, run in jobs.items():
+            for name, given in times.items():
+                people = {self.A: [dict(given, identity="user:42:device:a")]}
+                with self.subTest(job=kind, join_time=name), \
+                        permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                    del lines[:]
+                    result = run(self.session(endpoint))
+                    self.assertEqual(len(self.removed(attempts)), 0, "removed on a guess")
+                    self.assertEqual(result["roomsChecked"], 1)
+                    self.assertEqual(
+                        len([line for line in lines if "removal pass skipped 1 participants "
+                             "with no readable join time" in line]), 1)
+                    self.assertFalse([line for line in lines if "user:" in line or self.A in line],
+                                     "a log line names a person or a room")
+
+    def test_an_exact_name_needs_no_join_time(self):
+        """A name in the job says who is meant, so it acts without a join time."""
+        people = {self.A: [{"identity": "user:42:device:a"}, {"identity": "user:42:device:b"}]}
+        named = ["user:42:device:a"]
+        for kind in ("sign-out", "kick", "ban"):
+            with self.subTest(job=kind), \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                if kind == "sign-out":
+                    session.remove_livekit_participants(self.account_job(identities=named))
+                else:
+                    session.remove_room_participants(self.job(mode=kind, identities=named))
+                self.assertEqual(self.removed(attempts), named)
+
+    def test_the_join_time_is_read_in_livekits_own_units(self):
+        """joined_at is seconds, joined_at_ms is milliseconds, both as strings."""
+        cases = [
+            ({"joined_at": "1000", "joined_at_ms": "1000600"}, 1_000_600),
+            ({"joined_at": "1000", "joined_at_ms": "0"}, 1_000_000),
+            ({"joined_at": "1000"}, 1_000_000),
+            ({"joined_at": 1000}, 1_000_000),
+            # The lowerCamelCase names, if a server is set to send them.
+            ({"joinedAt": "1000", "joinedAtMs": "1000600"}, 1_000_600),
+            ({"joinedAt": 1000}, 1_000_000),
+            ({"joined_at": "0", "joined_at_ms": "0"}, None),
+            ({"joined_at": "-5"}, None), ({"joined_at": -5}, None), ({"joined_at": True}, None),
+            ({"joined_at": "\u0661\u0662"}, None), ({"joined_at": "9" * 21}, None),
+            ({"joined_at": 1000.5}, None), ({"joined_at": None}, None), ({"joined_at": ""}, None),
+            ({}, None),
+        ]
+        for person, expected in cases:
+            with self.subTest(person=person):
+                self.assertEqual(media_node._joined_at_ms(person), expected)
+
+    def test_the_cut_off_is_compared_to_the_millisecond_for_a_kick_and_the_second_for_a_sign_out(self):
+        people = {self.A: [
+            {"identity": "user:42:device:at", "joined_at": "1000", "joined_at_ms": "1000500"},
+            {"identity": "user:42:device:after", "joined_at": "1000", "joined_at_ms": "1000501"},
+            {"identity": "user:42:device:next", "joined_at": "1001", "joined_at_ms": "1001000"}]}
+        for mode in ("kick", "ban"):
+            with self.subTest(job=mode), \
+                    permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                self.session(endpoint).remove_room_participants(
+                    self.job(mode=mode, cutoffAtMs=1_000_500))
+                self.assertEqual(self.removed(attempts), ["user:42:device:at"])
+        with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+            self.session(endpoint).remove_livekit_participants(self.account_job(cutoffAt=1_000))
+        self.assertEqual(self.removed(attempts), ["user:42:device:at", "user:42:device:after"])
 
     def test_a_kick_takes_the_whole_accounts_devices_out_of_its_rooms_only(self):
         """(a) rule (ii): joined at or before the cut-off, and nothing in room B."""
