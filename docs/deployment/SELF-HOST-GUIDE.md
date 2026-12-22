@@ -4,7 +4,7 @@ Wabi runs one community on one Authority server. Your accounts, channels,
 retained messages and uploads belong to that server. You can join other Wabi
 servers from the same app; their accounts and data remain separate.
 
-## Desktop hosting candidate
+## Desktop hosting
 
 The current source includes a desktop hosting flow. This is a **release
 candidate implementation**, not a claim that existing downloads contain it or

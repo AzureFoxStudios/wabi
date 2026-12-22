@@ -1,6 +1,6 @@
 # Session revocations and recovery copies
 
-**Status:** Main Wabi working-tree candidate. Session denials now use WabiDB's
+**Status:** in `main`. Session denials now use WabiDB's
 ordered log; this is one recovery component, not a complete standby checkpoint.
 
 ## Canonical state

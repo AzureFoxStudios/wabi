@@ -1,6 +1,6 @@
 # Authority runtime node identity
 
-**Status:** current main Wabi worktree candidate. This fixes local write
+**Status:** in `main`. This fixes local write
 admission; regional owner routing and automatic failover remain unfinished.
 
 ## Select identity before startup

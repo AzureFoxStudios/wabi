@@ -2,8 +2,8 @@
 
 ## Maturity
 
-This is a **2026-09-28 working-tree candidate**, not a deployed or released
-feature claim. It extends the existing Profile settings, name-style addon and
+This page was written for a working tree of 2026-09-28. The code is in `main` now;
+the acceptance checks it lists are open. It extends the existing Profile settings, name-style addon and
 profile cards. Independent Wabi Authorities still own separate accounts and
 profile media; importing a design does not federate identities or files.
 

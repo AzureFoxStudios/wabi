@@ -380,9 +380,9 @@ authentication. The native app was not integrated with Wabi roles.
 
 The candidate adds `/personal` and a login-screen entry for Calendar, Board, Journal and Projects without community login. Browser personal records have a separate IndexedDB identity. Tauri personal records use an origin-checked private IPC operation in the bundled server sidecar, storing versioned local JSON snapshots without launching a listener, community Authority or provider. Revision conflicts preserve recovery drafts; existing account Planner data is not migrated automatically. Scoped Rust tests, real sidecar process readback/restore, frontend checks and a real browser personal flow were exercised. A September 30 Linux Tauri/WebKit build with both real sidecars passed native project/task/event/journal save, code/image payload retention, quit/reopen, actual backup/recovery downloads, additive import and missing-sidecar draft/retry. Installed-package, non-Linux, physical power-loss and kernel-isolated offline acceptance remain open. Personal publication, AI access and device sync are not implemented. See [Local Planner](features/LOCAL_PLANNER.md), [initial acceptance](testing/PERSONAL_PLANNER_ACCEPTANCE_2026-09-28.md) and [September 30 follow-up](testing/CODEX_AND_PERSONAL_ACCEPTANCE_2026-09-30.md).
 
-## Desktop hosting candidate — not a released installer claim
+## Desktop hosting — in `main`, not a released installer
 
-The current working-tree candidate brings the previously unmerged Desktop Host
+This brings the older Desktop Host
 Mode work into the desktop app, with local owner setup, saved community
 identity/location, an owned Authority process, explicit LAN sharing, single-use
 invitations and stopped backups. Normal desktop packaging now stages the

@@ -22,8 +22,9 @@ are committed so a reviewer can re-check claims without trusting prose. The
 ## `2026-12-authz/`: the December 2026 authorization audit
 
 Evidence for [the December authorization audit](../2026-12-authorization-adjudication.md)
-(backlog item B-13 and items B-20 to B-26). The work is on branch
-`claude/bold-pasteur-gfch5s`: not merged, not deployed. AI agents produced it and
+(backlog item B-13 and items B-20 to B-26). The work was done on branch
+`claude/bold-pasteur-gfch5s`; up to `f07d419` it is in `main` and live since 22 December
+2026, and newer work is on the branch only. AI agents produced it and
 independent AI second readers checked it; no human security reviewer has checked it.
 Tests ran in a sandbox. Several files are over 1 MB: read them with a script, not whole.
 
