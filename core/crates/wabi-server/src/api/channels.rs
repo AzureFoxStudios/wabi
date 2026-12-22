@@ -659,7 +659,7 @@ async fn join_channel(
     }
     state.wdb.add_channel_member(&id, user_id as u64, wabidb::domain::MemberRole::Member).await
         .map_err(|e| AppError::Internal(format!("wdb add_channel_member: {e}")))?;
-    crate::socketio::announce_new_shared_members(&state, &id, user_id).await;
+    crate::socketio::announce_new_shared_members(&state, &id, user_id);
     Ok(Json(serde_json::json!({ "joined": true, "channelId": id })))
 }
 

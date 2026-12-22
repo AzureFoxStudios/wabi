@@ -379,7 +379,7 @@ async fn set_bot_channel_access(
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
         state.wdb.add_channel_member(&req.channel_id, req.bot_user_id, wabidb::domain::MemberRole::Member).await?;
-        crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64).await;
+        crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64);
     } else if !req.allow && member {
         state.wdb.remove_channel_member(&req.channel_id, req.bot_user_id).await?;
     }

@@ -532,3 +532,53 @@ async fn a_guest_is_told_the_name_behind_a_reaction_or_post_and_nothing_more() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(guest.event("people-named").await["people"], json!([{"dbUserId": s.bob, "username": "bob"}]));
 }
+
+/// Prints what guests cost with 500 members. Not a pass or fail: machines differ.
+/// `cargo test -p wabi-server --test guest_member_visibility_contract -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, run by hand"]
+async fn measure_five_hundred_members_with_and_without_guests() {
+    let s = Server::start().await;
+    let mut members = Vec::new();
+    for n in 0..500 {
+        let id = s.state.wdb.create_user(&format!("member number {n}"), None, "hash").await.unwrap();
+        s.state.wdb.add_channel_member(&s.r, id, MemberRole::Member).await.unwrap();
+        members.push(id);
+    }
+    let rooms: Vec<String> = { let mut rooms = Vec::new(); for n in 0..5 { rooms.push(s.room(&format!("extra {n}"), ChannelKind::Text, &members[..100]).await); } rooms };
+    let warm = s.connect(members[0]).await;
+    let mut guests = Vec::new();
+    for round in ["no guest", "10 guests, each in 6 rooms"] {
+        if round != "no guest" {
+            for n in 0..10 {
+                let id = s.state.wdb.create_user(&format!("Guest_crowd_{n}"), None, "").await.unwrap();
+                for room in rooms.iter().chain([&s.r]) { s.state.wdb.add_channel_member(room, id, MemberRole::Member).await.unwrap(); }
+                let begin = std::time::Instant::now();
+                guests.push(Client::connect(&s.app, &guest_token(&s.state, id)).await);
+                if n > 1 { println!("{round}: guest {n} connects in {:?}", begin.elapsed()); }
+            }
+        }
+        let mut connects = Vec::new();
+        let mut changes = Vec::new();
+        for id in &members[1..31] {
+            let begin = std::time::Instant::now();
+            let mut client = s.connect(*id).await;
+            connects.push(begin.elapsed());
+            let begin = std::time::Instant::now();
+            client.emit("set-presence", json!({"presence": "busy"})).await;
+            client.event("presence-changed").await;
+            changes.push(begin.elapsed());
+            leave(client).await;
+        }
+        connects.sort(); changes.sort();
+        println!("{round}: a member connects in {:?} (median of 30), changes status in {:?}", connects[15], changes[15]);
+    }
+    let late = s.state.wdb.create_user("late", None, "hash").await.unwrap();
+    let begin = std::time::Instant::now();
+    s.join(late, &s.r).await;
+    println!("a member joins the 500-member room with 10 guests in it in {:?}", begin.elapsed());
+    let begin = std::time::Instant::now();
+    s.ban_from(&s.r, late).await;
+    println!("and is banned from it in {:?}", begin.elapsed());
+    drop(warm);
+}

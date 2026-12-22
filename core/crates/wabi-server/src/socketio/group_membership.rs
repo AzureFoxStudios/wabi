@@ -219,7 +219,7 @@ async fn create_group_admitted(
     let payload = json!({"channelId":id, "channel":channel});
     group_emit_accounts(io, &current, "group-channel-added", &payload);
     for member in &current {
-        announce_new_shared_members(&state.app, &id, *member as i64).await;
+        announce_new_shared_members(&state.app, &id, *member as i64);
     }
     let _ = socket.emit("group-created", &payload);
     Ok(
@@ -376,7 +376,7 @@ async fn announce_group_membership(
     group_emit_accounts(io, &recipients, "group-membership-updated", &payload);
     if let Some(added) = added {
         group_emit_accounts(io, &HashSet::from([added]), "group-channel-added", &payload);
-        announce_new_shared_members(&state.app, id, added as i64).await;
+        announce_new_shared_members(&state.app, id, added as i64);
     }
     if let Some(removed) = removed {
         announce_hidden_after_loss(&state.app, vec![id.to_string()], Some(removed as i64));

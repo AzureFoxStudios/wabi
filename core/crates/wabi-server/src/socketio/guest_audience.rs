@@ -70,23 +70,38 @@ pub(crate) async fn emit_about_account(app: &AppState, io: &SocketIo, subject: i
 
 /// Somebody was added to a room. If it is a guest, it is sent everybody it now
 /// shares the room with; every other guest in the room is sent the newcomer.
-/// Registered members get nothing new. The addition stands whatever happens here.
-pub async fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64) {
+/// Registered members get nothing new. The addition stands whatever happens
+/// here, and nobody waits for it: it runs on its own.
+pub fn announce_new_shared_members(app: &AppState, channel_id: &str, joiner: i64) {
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
     let guests = connected_guests(&io);
     if guests.is_empty() { return; }
+    let channel_id = channel_id.to_string();
+    let operations = state.app.instance_operations.clone();
+    operations.spawn(async move { send_new_shared_members(&state, &io, guests, &channel_id, joiner).await; });
+}
+
+async fn send_new_shared_members(state: &SioState, io: &SocketIo, guests: HashSet<i64>, channel_id: &str, joiner: i64) {
+    let app = &state.app;
     let members: HashSet<i64> = match app.wdb.list_channel_members(channel_id).await {
         Ok(members) => members.into_iter().map(|member| member.user_id as i64).collect(),
         Err(error) => { warn!("[sio] members of {channel_id} unreadable; guests not told of a newcomer: {error}"); return; }
     };
     let mut views: Option<HashMap<i64, Value>> = None;
     for guest in guests.intersection(&members) {
-        let visible = match crate::guest_visibility::guest_visible_user_ids(app, *guest).await {
+        // The guest that joined gets everybody; the others only the newcomer.
+        let visible = if joiner == *guest {
+            crate::guest_visibility::guest_visible_user_ids(app, *guest).await
+        } else {
+            crate::guest_visibility::guest_sees(app, *guest, joiner).await
+                .map(|sees| sees.then_some(joiner).into_iter().collect())
+        };
+        let visible = match visible {
             Ok(visible) => visible,
             Err(error) => { warn!("[sio] rooms of guest {guest} unreadable; newcomers not sent: {error}"); continue; }
         };
         if views.is_none() {
-            views = Some(member_views_with_presence(&state, &members).await);
+            views = Some(member_views_with_presence(state, &members).await);
         }
         let shown: Vec<&Value> = views.iter().flatten()
             .filter(|(id, _)| visible.contains(id) && if joiner == *guest { *id != guest } else { **id == joiner })
@@ -207,4 +222,9 @@ async fn name_author_in_room(app: &AppState, io: &SocketIo, channel_id: &str, au
     for guest in guests {
         name_authors_for_guest(app, guest, [author]).await;
     }
+}
+
+/// An event for every connected guest and nobody else.
+pub(crate) async fn emit_to_guests(io: &SocketIo, event: &'static str, payload: &Value) {
+    let _ = io.to(GUEST_SOCKETS).emit(event, payload).await;
 }

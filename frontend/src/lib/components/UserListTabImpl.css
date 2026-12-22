@@ -446,7 +446,7 @@
 
 .user-list-tab .people-scope {
 	margin: 0 0 8px;
-	padding: 0 12px;
+	padding: 0 20px;
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
