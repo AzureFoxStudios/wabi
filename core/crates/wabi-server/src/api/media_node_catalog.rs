@@ -342,6 +342,7 @@ mod tests {
             revoked_at: None,
             lan_reachable_at: None,
             standby: StandbySnapshotMetadata::default(),
+            paired_by: None,
         }
     }
 

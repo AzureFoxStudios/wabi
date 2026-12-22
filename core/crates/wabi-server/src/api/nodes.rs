@@ -18,7 +18,7 @@ use crate::{
     auth_extractor::authenticate_access_token,
     error::{AppError, Result},
     nodes::{
-        JoinNodeRequest, JoinNodeResponse, NodeCapability, NodeHeartbeatRequest, NodePairingToken,
+        grants_call_relay, JoinNodeRequest, JoinNodeResponse, NodeCapability, NodeHeartbeatRequest, NodePairingToken,
         NodeRegistryError,
     },
     state::AppState,
@@ -93,10 +93,16 @@ async fn list_pairing_tokens(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<NodesResponse<NodePairingToken>>> {
-    require_admin(&state, &headers).await?;
-    Ok(Json(NodesResponse {
-        items: state.node_registry.list_pairing_tokens().await,
-    }))
+    let actor = require_admin(&state, &headers).await?;
+    let mut items = state.node_registry.list_pairing_tokens().await;
+    // Under "the owner alone" an admin sees that a call helper code exists, not
+    // its text.
+    if !state.is_owner(actor).await && !state.admins_may_add_call_helpers().await {
+        for item in items.iter_mut().filter(|item| item.grants_call_relay()) {
+            item.token.clear();
+        }
+    }
+    Ok(Json(NodesResponse { items }))
 }
 
 async fn create_pairing_token(
@@ -104,13 +110,25 @@ async fn create_pairing_token(
     headers: HeaderMap,
     Json(req): Json<CreatePairingTokenRequest>,
 ) -> Result<Json<NodePairingToken>> {
-    require_admin(&state, &headers).await?;
+    let actor = require_admin(&state, &headers).await?;
+    // Held until the code is saved, so a switch to "the owner alone" either
+    // comes first and refuses it or comes after and cancels it.
+    let _rule = state.node_registry.hold_call_helper_rule().await;
+    if grants_call_relay(&req.capabilities)
+        && !state.is_owner(actor).await
+        && !state.admins_may_add_call_helpers().await
+    {
+        return Err(AppError::Forbidden(
+            "Only the server owner can add call helper machines on this server".into(),
+        ));
+    }
     let token = state
         .node_registry
-        .create_pairing_token(
+        .create_pairing_token_by(
             req.label,
             req.capabilities,
             Duration::from_secs(req.ttl_seconds.max(30).min(24 * 60 * 60)),
+            Some(actor),
         )
         .await
         .map_err(registry_error_to_app_error)?;
@@ -121,11 +139,35 @@ async fn join_node(
     State(state): State<Arc<AppState>>,
     Json(req): Json<JoinNodeRequest>,
 ) -> Result<Json<JoinNodeResponse>> {
-    let joined = state
+    // Held until the code is used, as in `create_pairing_token`.
+    let _rule = state.node_registry.hold_call_helper_rule().await;
+    let code = state
+        .node_registry
+        .list_pairing_tokens()
+        .await
+        .into_iter()
+        .find(|code| code.token == req.token);
+    if let Some(code) = code.filter(|code| code.grants_call_relay()) {
+        // The owner's own code never depends on the settings file. Codes with
+        // no recorded maker, or made by a former owner, are not the owner's.
+        let made_by_owner = match code.created_by {
+            Some(maker) => state.is_owner(maker).await,
+            None => false,
+        };
+        if !made_by_owner && !state.admins_may_add_call_helpers().await {
+            return Err(AppError::Forbidden(
+                "This server accepts call helper machines only from a pairing code its owner made"
+                    .into(),
+            ));
+        }
+    }
+    let mut joined = state
         .node_registry
         .join_with_token(req)
         .await
         .map_err(registry_error_to_app_error)?;
+    // Who made the code is for the owner and admins, not for the machine.
+    joined.node.paired_by = None;
     Ok(Json(joined))
 }
 
@@ -137,11 +179,12 @@ async fn record_heartbeat(
 ) -> Result<Json<serde_json::Value>> {
     let node_secret = require_node_secret(&headers)?;
 
-    let node = state
+    let mut node = state
         .node_registry
         .record_heartbeat(&node_id, node_secret, req)
         .await
         .map_err(registry_error_to_app_error)?;
+    node.paired_by = None;
     Ok(Json(json!({ "ok": true, "node": node })))
 }
 

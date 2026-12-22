@@ -1164,6 +1164,14 @@ impl AppState {
         self.owner_switch_on_when_unset("ai_space_marking", "adminsMayMark").await
     }
 
+    /// The owner's `call_helper_machines` setting ("Admins can add call helper
+    /// machines"). On when nothing is saved; an unreadable or malformed file
+    /// reads as off, which means the owner alone. Never ask it about the owner:
+    /// they are always allowed.
+    pub async fn admins_may_add_call_helpers(&self) -> bool {
+        self.owner_switch_on_when_unset("call_helper_machines", "adminsMayAdd").await
+    }
+
     /// The owner's `bot_blob_downloads` setting ("Bots can download files by
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
