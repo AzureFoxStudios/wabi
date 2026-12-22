@@ -1163,6 +1163,12 @@
     "scratchpad_hide": "Ocultar apuntes rápidos",
     "scratchpad_resize": "Cambiar tamaño de los apuntes rápidos",
     "open_in_stage": "Abrir en el centro",
+    "float": "Flotar sobre la página",
+    "dock": "Devolver junto a la página",
+    "close_named": "Cerrar {label}",
+    "floating": "flotante",
+    "click_forward": "haz clic para traerlo al frente",
+    "move_hint": "Las teclas de flecha mueven esta ventana. Mayús y las flechas cambian su tamaño.",
     "pin": "Fijar",
     "unpin": "Desfijar",
     "filter": "Filtrar",
@@ -4249,19 +4255,6 @@
     "client_runtime": "Cliente {runtime}",
     "runtime_summary": "{ok} correctos / {fail} fallidos / {cancel} cancelados",
     "no_metrics": "Aún no hay métricas de compresión."
-  },
-  "floating_panel": {
-    "restore": "Restaurar panel flotante",
-    "close": "Cerrar panel",
-    "resize_h": "Cambiar tamaño del panel horizontalmente",
-    "resize_v": "Cambiar tamaño del panel verticalmente",
-    "resize": "Cambiar tamaño del panel",
-    "controls": "Controles de la ventana {title}",
-    "channel_shell": "Este es el marco de la subventana de {brand} dentro de la vista web para #{name}. Integrar el chat completo del canal es la siguiente tarea de ventanas; este marco demuestra el comportamiento de abrir, arrastrar, redimensionar, ajustar, restaurar y cerrar sin simular el estado de los mensajes.",
-    "server_map": "Marco flotante del mapa del servidor.",
-    "workspace": "Marco flotante del espacio de trabajo.",
-    "eyebrow": "Subventana dentro de la app",
-    "channel_name": "Nombre del canal"
   },
   "server_hub": {
     "this_server": "Este servidor",

@@ -1,133 +1,102 @@
+<!--
+	One floating companion panel: the dock's frame in a window. The header moves it (drag, or arrow
+	keys on its title), every edge resizes it, a double click fills the page and back, and dropping it
+	on the panel rail docks it again. It is a region of the page, not a dialog: the page stays usable.
+-->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
-	import type { FloatingPanelState, Rect, SnapZone } from '$lib/windowing/types';
-	import { getSnapRect, getSnapZone } from '$lib/windowing/snapMath';
-	import { floatingPanelStore, getViewportRect } from '$lib/windowing/floatingPanelStore';
+	import { dockPanel } from '$lib/layoutStoreRightPanel';
+	import { canOpenInStage, panelCount, sendPanelToStage } from '$lib/panelStage';
+	import { closeFloating, focusRequest, raiseFloating, restoreFloating, snapFloating } from '$lib/windowing/floatingPanelStore';
+	import { nudgePanel, startPanelDrag, startPanelResize } from '$lib/windowing/panelDrag';
+	import type { FloatingPanel } from '$lib/windowing/types';
+	import type { WorkspacePanelManifest } from '$lib/workspacePanels';
+	import WorkspacePanelHost from '../WorkspacePanelHost.svelte';
+	import WorkspacePanelIcon from '../WorkspacePanelIcon.svelte';
+	import Icon from '../ui/Icon.svelte';
+	import type { IconName } from '../ui/icons';
+	import Tooltip from '../ui/Tooltip.svelte';
+	import '../RightPanel.css';
 
-	export let panel: FloatingPanelState;
-
-	const MIN_WIDTH = 320;
-	const MIN_HEIGHT = 240;
-	let frame: HTMLElement | null = null;
-	let activeSnapZone: SnapZone | null = null;
-
-	function styleFromRect(rect: Rect, zIndex: number): string {
-		return `left: ${rect.x}px; top: ${rect.y}px; width: ${rect.width}px; height: ${rect.height}px; z-index: ${zIndex};`;
+	interface Props {
+		panel: FloatingPanel;
+		manifest: WorkspacePanelManifest;
+		front: boolean;
+		onopensettings?: (detail: { paymentSurface?: 'connections' } | undefined) => void;
 	}
+	let { panel, manifest, front, onopensettings }: Props = $props();
 
-	function startDrag(event: PointerEvent): void {
-		if (event.button !== 0) return;
-		const target = event.target as HTMLElement | null;
-		if (target?.closest('button, input, textarea, select, a')) return;
-		event.preventDefault();
-		frame?.setPointerCapture?.(event.pointerId);
-		floatingPanelStore.focusFloatingPanel(panel.id);
-		const startX = event.clientX;
-		const startY = event.clientY;
-		const startRect = panel.rect;
-		let moved = false;
+	const uid = $props.id();
+	const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
+	const count = $derived($panelCount(manifest));
+	let handle = $state<HTMLButtonElement | null>(null);
 
-		const onMove = (moveEvent: PointerEvent) => {
-			moveEvent.preventDefault();
-			moved = true;
-			const viewport = getViewportRect();
-			const zone = getSnapZone(moveEvent.clientX, moveEvent.clientY, viewport);
-			activeSnapZone = zone;
-			if (zone) {
-				floatingPanelStore.showGhost(getSnapRect(zone, viewport));
-			} else {
-				floatingPanelStore.hideGhost();
-			}
-			floatingPanelStore.moveFloatingPanel(panel.id, {
-				x: startRect.x + moveEvent.clientX - startX,
-				y: startRect.y + moveEvent.clientY - startY,
-				width: startRect.width,
-				height: startRect.height
-			});
-		};
+	// Asked for by name (its rail stub, a link that opens this panel): the keyboard goes there too.
+	$effect(() => {
+		if ($focusRequest?.id === panel.id) untrack(() => handle?.focus({ preventScroll: true }));
+	});
 
-		const onUp = (upEvent: PointerEvent) => {
-			frame?.releasePointerCapture?.(event.pointerId);
-			window.removeEventListener('pointermove', onMove, true);
-			window.removeEventListener('pointerup', onUp, true);
-			window.removeEventListener('pointercancel', onUp, true);
-			floatingPanelStore.hideGhost();
-			if (moved && activeSnapZone) {
-				floatingPanelStore.snapFloatingPanel(panel.id, activeSnapZone, getViewportRect());
-			}
-			activeSnapZone = null;
-		};
-
-		window.addEventListener('pointermove', onMove, true);
-		window.addEventListener('pointerup', onUp, true);
-		window.addEventListener('pointercancel', onUp, true);
+	function grab(event: PointerEvent): void {
+		if ((event.target as Element).closest('.w-panel__acts')) return;
+		startPanelDrag(panel.id, event, null);
 	}
-
-	function startResize(event: PointerEvent, edge: 'right' | 'bottom' | 'corner'): void {
-		event.preventDefault();
-		event.stopPropagation();
-		frame?.setPointerCapture?.(event.pointerId);
-		floatingPanelStore.focusFloatingPanel(panel.id);
-		if (panel.mode !== 'floating') floatingPanelStore.restoreFloatingPanel(panel.id);
-		const startX = event.clientX;
-		const startY = event.clientY;
-		const startRect = panel.rect;
-
-		const onMove = (moveEvent: PointerEvent) => {
-			moveEvent.preventDefault();
-			const width = edge === 'bottom' ? startRect.width : Math.max(MIN_WIDTH, startRect.width + moveEvent.clientX - startX);
-			const height = edge === 'right' ? startRect.height : Math.max(MIN_HEIGHT, startRect.height + moveEvent.clientY - startY);
-			floatingPanelStore.resizeFloatingPanel(panel.id, { ...startRect, width, height });
-		};
-
-		const onUp = () => {
-			frame?.releasePointerCapture?.(event.pointerId);
-			window.removeEventListener('pointermove', onMove, true);
-			window.removeEventListener('pointerup', onUp, true);
-			window.removeEventListener('pointercancel', onUp, true);
-		};
-
-		window.addEventListener('pointermove', onMove, true);
-		window.addEventListener('pointerup', onUp, true);
-		window.addEventListener('pointercancel', onUp, true);
+	function toggleFill(event: MouseEvent): void {
+		if ((event.target as Element).closest('.w-panel__acts')) return;
+		if (panel.snapped) restoreFloating(panel.id);
+		else snapFloating(panel.id, 'maximize');
+	}
+	function toStage(): void {
+		if (sendPanelToStage(manifest)) closeFloating(panel.id);
 	}
 </script>
 
-<div
-	bind:this={frame}
-	class="floating-panel"
-	class:floating-panel-docked={panel.mode === 'docked'}
-	class:floating-panel-maximized={panel.mode === 'maximized'}
-	style={styleFromRect(panel.rect, panel.zIndex)}
-	role="dialog"
-	aria-label={panel.title}
-	tabindex="0"
-	on:pointerdown={() => floatingPanelStore.focusFloatingPanel(panel.id)}
+{#snippet action(label: string, icon: IconName, onclick: () => void)}
+	<Tooltip text={label} placement="bottom">
+		<button type="button" class="w-ibtn w-ibtn--sm" aria-label={label} {onclick}><Icon name={icon} /></button>
+	</Tooltip>
+{/snippet}
+
+<section
+	class="float"
+	class:is-front={front}
+	class:is-snapped={Boolean(panel.snapped)}
+	class:has-toolbar={manifest.ownsToolbar && manifest.component !== 'channel-chat'}
+	aria-labelledby="{uid}-title"
+	data-panel-id={panel.id}
+	style:left="{panel.rect.x}px"
+	style:top="{panel.rect.y}px"
+	style:width="{panel.rect.width}px"
+	style:height="{panel.rect.height}px"
+	style:z-index={panel.z}
+	onpointerdowncapture={() => raiseFloating(panel.id)}
+	onfocusin={() => raiseFloating(panel.id)}
 >
-	<header
-		class="floating-panel-header"
-		role="toolbar"
-		aria-label={$_('floating_panel.controls', { values: { title: panel.title } })}
-		tabindex="0"
-		on:pointerdown={startDrag}
-	>
-		<div class="floating-panel-title">
-			<span class="floating-panel-title-dot" aria-hidden="true"></span>
-			<span>{panel.title}</span>
-		</div>
-		<div class="floating-panel-actions">
-			{#if panel.mode !== 'floating'}
-				<button type="button" class="floating-panel-action" on:click={() => floatingPanelStore.restoreFloatingPanel(panel.id)} title={$_('floating_panel.restore')}>□</button>
-			{/if}
-			<button type="button" class="floating-panel-action" on:click={() => floatingPanelStore.closeFloatingPanel(panel.id)} title={$_('floating_panel.close')}>×</button>
+	<!-- svelte-ignore a11y_no_static_element_interactions (the title button carries the keyboard) -->
+	<header class="float__head" onpointerdown={grab} ondblclick={toggleFill}>
+		<h2 class="float__title">
+			<button type="button" class="float__handle" bind:this={handle} aria-describedby="{uid}-hint" onkeydown={(event) => nudgePanel(panel.id, event)}>
+				<WorkspacePanelIcon icon={manifest.icon} />
+				<span class="w-panel__name" id="{uid}-title">{manifest.label}</span>
+				{#if count}<span class="w-panel__count">{count}</span>{/if}
+			</button>
+		</h2>
+		<span id="{uid}-hint" hidden>{$_('panels.move_hint')}</span>
+		{#if manifest.locality}<span class="w-tag w-panel__tag">{manifest.locality}</span>{/if}
+		<div class="w-panel__acts">
+			{#if $canOpenInStage(manifest)}{@render action($_('panels.open_in_stage'), 'expand', toStage)}{/if}
+			{@render action($_('panels.dock'), 'sidebarRight', () => dockPanel(panel.id))}
+			{@render action($_('panels.close_named', { values: { label: manifest.label } }), 'x', () => closeFloating(panel.id))}
 		</div>
 	</header>
-	<section class="floating-panel-body">
-		<slot />
-	</section>
-	{#if panel.mode === 'floating'}
-		<button type="button" aria-label={$_('floating_panel.resize_h')} class="floating-panel-resize floating-panel-resize-right" on:pointerdown={(event) => startResize(event, 'right')}></button>
-		<button type="button" aria-label={$_('floating_panel.resize_v')} class="floating-panel-resize floating-panel-resize-bottom" on:pointerdown={(event) => startResize(event, 'bottom')}></button>
-		<button type="button" aria-label={$_('floating_panel.resize')} class="floating-panel-resize floating-panel-resize-corner" on:pointerdown={(event) => startResize(event, 'corner')}></button>
+	<div class="right-panel float__body">
+		<div class="panel-stack-content">
+			<WorkspacePanelHost panel={manifest} on:openSettings={(event) => onopensettings?.(event.detail)} />
+		</div>
+	</div>
+	{#if !panel.snapped}
+		{#each EDGES as edge (edge)}
+			<div class="float__edge" data-edge={edge} aria-hidden="true" onpointerdown={(event) => startPanelResize(panel.id, event, edge)}></div>
+		{/each}
 	{/if}
-</div>
+</section>

@@ -1,214 +1,145 @@
-.floating-panel-layer {
+/* ==========================================================================
+   Floating companion panels (design contract §4.5, §7.21): the dock's frame in a window over the
+   page. FloatingPanelHost.svelte, FloatingPanel.svelte.
+   Overlay plane: --w-bg2 (a light theme's --w-lift), a --w-line-strong edge and --w-shadow. The
+   header is 44px, tighter than the dock's masthead because nothing here lines up with a masthead.
+   ========================================================================== */
+
+.float-layer {
 	position: fixed;
 	inset: 0;
-	z-index: var(--z-popout, 1200);
+	z-index: var(--z-popout);
 	pointer-events: none;
 }
 
-.floating-panel {
+.float {
 	position: fixed;
 	display: flex;
 	flex-direction: column;
-	min-width: 320px;
-	min-height: 240px;
-	max-width: calc(100vw - 16px);
-	max-height: calc(100dvh - 16px);
-	background: color-mix(in srgb, var(--surface-app, #1a1a2e) 92%, black 8%);
-	border: 1px solid color-mix(in srgb, var(--border-subtle, #302b63) 72%, var(--accent-primary, #6366f1) 28%);
-	border-radius: 16px;
-	box-shadow: 0 22px 70px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+	box-sizing: border-box;
 	overflow: hidden;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--radius-lg);
+	background: var(--w-bg2);
+	box-shadow: var(--w-shadow);
+	color: var(--w-text);
+	font-family: var(--w-sans);
 	pointer-events: auto;
-	backdrop-filter: blur(18px);
+	contain: layout paint;
+	animation: w-fade var(--w-dur-2) var(--w-ease);
+}
+:root[data-mode='light'] .float {
+	background: var(--w-lift);
+}
+/* Filling part of the page it is a pane, not a card. */
+.float.is-snapped {
+	border-radius: 0;
 }
 
-.floating-panel-docked,
-.floating-panel-maximized {
-	border-radius: 10px;
-}
-
-.floating-panel-header {
+.float__head {
+	flex: none;
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	min-height: 42px;
-	padding: 0 10px 0 14px;
-	background: linear-gradient(135deg, color-mix(in srgb, var(--accent-primary, #6366f1) 18%, transparent), color-mix(in srgb, var(--surface-base, #24243e) 88%, transparent));
-	border-bottom: 1px solid color-mix(in srgb, var(--border-subtle, #302b63) 76%, transparent);
+	gap: 4px;
+	box-sizing: border-box;
+	height: 44px;
+	padding: 0 8px 0 6px;
+	border-bottom: var(--w-bw) solid var(--w-line);
 	cursor: grab;
 	user-select: none;
 	touch-action: none;
 }
-
-.floating-panel-header:active {
-	cursor: grabbing;
+/* A panel that starts with its own search row draws the rule under that row. */
+.float.has-toolbar .float__head {
+	border-bottom-color: transparent;
 }
-
-.floating-panel-title {
-	display: inline-flex;
+.float__title {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin: 0;
+	font: inherit;
+}
+.float__handle {
+	display: flex;
 	align-items: center;
 	gap: 8px;
-	min-width: 0;
-	font-weight: 700;
-	color: var(--text-heading, #e0e0ff);
-}
-
-.floating-panel-title span:last-child {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.floating-panel-title-dot {
-	width: 9px;
-	height: 9px;
-	border-radius: 999px;
-	background: var(--accent-primary, #6366f1);
-	box-shadow: 0 0 16px color-mix(in srgb, var(--accent-primary, #6366f1) 75%, transparent);
-	flex: 0 0 auto;
-}
-
-.floating-panel-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-
-.floating-panel-action {
-	width: 28px;
+	max-width: 100%;
 	height: 28px;
-	border: 1px solid color-mix(in srgb, var(--border-subtle, #302b63) 78%, transparent);
-	border-radius: 9px;
-	background: color-mix(in srgb, var(--surface-base, #24243e) 75%, transparent);
-	color: var(--text-heading, #e0e0ff);
-	font-size: 16px;
-	line-height: 1;
-	cursor: pointer;
-}
-
-.floating-panel-action:hover {
-	background: color-mix(in srgb, var(--accent-primary, #6366f1) 20%, var(--surface-base, #24243e));
-}
-
-.floating-panel-body {
-	flex: 1 1 auto;
-	min-height: 0;
-	overflow: auto;
-	background: color-mix(in srgb, var(--surface-app, #1a1a2e) 92%, transparent);
-}
-
-.floating-panel-shell-content {
-	padding: 22px;
-	color: var(--text-secondary, #b3b3ff);
-}
-
-.floating-panel-shell-eyebrow {
-	margin-bottom: 8px;
-	color: var(--accent-primary, #6366f1);
-	font-size: 0.74rem;
-	font-weight: 800;
-	letter-spacing: 0.12em;
-	text-transform: uppercase;
-}
-
-.floating-panel-shell-content h2 {
-	margin: 0 0 10px;
-	color: var(--text-heading, #e0e0ff);
-	font-size: 1.24rem;
-}
-
-.floating-panel-shell-content p {
-	max-width: 62ch;
 	margin: 0;
-	line-height: 1.55;
-}
-
-.floating-panel-meta {
-	display: grid;
-	gap: 10px;
-	margin-top: 18px;
-}
-
-.floating-panel-meta div {
-	display: grid;
-	grid-template-columns: 110px minmax(0, 1fr);
-	gap: 10px;
-	padding: 10px 12px;
-	border: 1px solid color-mix(in srgb, var(--border-subtle, #302b63) 72%, transparent);
-	border-radius: 10px;
-	background: color-mix(in srgb, var(--surface-base, #24243e) 62%, transparent);
-}
-
-.floating-panel-meta dt {
-	color: var(--text-muted, #9999ff);
-	font-size: 0.8rem;
-}
-
-.floating-panel-meta dd {
-	min-width: 0;
-	margin: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-heading, #e0e0ff);
-}
-
-.floating-panel-resize {
-	position: absolute;
+	padding: 0 8px;
 	border: 0;
+	border-radius: var(--radius-md);
 	background: transparent;
-	padding: 0;
+	color: var(--w-mute);
+	font: var(--w-t-subhead);
+	white-space: nowrap;
+	cursor: inherit;
+	transition: color var(--w-dur-1) var(--w-ease);
+}
+.float__handle > svg {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--w-faint);
+}
+.float.is-front .float__handle {
+	color: var(--w-text);
+}
+.float.is-front .float__handle > svg {
+	color: var(--w-sig);
+}
+.float__handle:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
 }
 
-.floating-panel-resize-right {
-	top: 42px;
-	right: 0;
-	bottom: 12px;
-	width: 10px;
-	cursor: ew-resize;
+.float__body {
+	flex: 1;
+	height: auto;
+	min-height: 0;
+	background: transparent;
 }
 
-.floating-panel-resize-bottom {
-	left: 12px;
-	right: 12px;
-	bottom: 0;
-	height: 10px;
-	cursor: ns-resize;
-}
-
-.floating-panel-resize-corner {
-	right: 0;
-	bottom: 0;
-	width: 18px;
-	height: 18px;
-	cursor: nwse-resize;
-}
-
-.floating-panel-resize-corner::after {
-	content: '';
+/* ---------- edges: 6px bands and 12px corners, invisible; the cursor says what they do ---------- */
+.float__edge {
 	position: absolute;
-	right: 5px;
-	bottom: 5px;
-	width: 8px;
-	height: 8px;
-	border-right: 2px solid color-mix(in srgb, var(--text-muted, #9999ff) 72%, transparent);
-	border-bottom: 2px solid color-mix(in srgb, var(--text-muted, #9999ff) 72%, transparent);
+	touch-action: none;
 }
+.float__edge[data-edge='n'] { inset: 0 12px auto; height: 4px; cursor: n-resize; }
+.float__edge[data-edge='s'] { inset: auto 12px 0; height: 6px; cursor: s-resize; }
+.float__edge[data-edge='e'] { inset: 12px 0 12px auto; width: 6px; cursor: e-resize; }
+.float__edge[data-edge='w'] { inset: 12px auto 12px 0; width: 6px; cursor: w-resize; }
+.float__edge[data-edge='ne'] { top: 0; right: 0; width: 12px; height: 12px; cursor: ne-resize; }
+.float__edge[data-edge='nw'] { top: 0; left: 0; width: 12px; height: 12px; cursor: nw-resize; }
+.float__edge[data-edge='se'] { right: 0; bottom: 0; width: 12px; height: 12px; cursor: se-resize; }
+.float__edge[data-edge='sw'] { bottom: 0; left: 0; width: 12px; height: 12px; cursor: sw-resize; }
 
-.floating-panel-ghost {
+/* Where a dragged panel will land: an outline over the page, never a glow. */
+.float-target {
 	position: fixed;
-	z-index: var(--z-overlay, 1000);
-	border: 2px dashed color-mix(in srgb, var(--accent-primary, #6366f1) 70%, transparent);
-	border-radius: 14px;
-	background: color-mix(in srgb, var(--accent-primary, #6366f1) 14%, transparent);
-	box-shadow: 0 0 36px color-mix(in srgb, var(--accent-primary, #6366f1) 18%, transparent) inset;
-	pointer-events: none;
-	transition: left 120ms ease, top 120ms ease, width 120ms ease, height 120ms ease;
+	z-index: 2147483000;
+	box-sizing: border-box;
+	border: 2px solid var(--w-accent);
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--w-accent) 8%, transparent);
+	animation: w-fade var(--w-dur-1) var(--w-ease);
 }
 
-@media (max-width: 768px) {
-	.floating-panel-layer {
-		display: none;
-	}
+/* While a panel is dragged or sized: one cursor everywhere, and nothing under it reacts. */
+:root[data-panel-drag] {
+	cursor: var(--panel-drag-cursor, grabbing);
+	user-select: none;
+}
+:root[data-panel-drag] body * {
+	cursor: inherit !important;
+}
+:root[data-panel-drag] :is(iframe, .app-container, .rail) {
+	pointer-events: none;
+}
+
+/* The dock's own headers are handles too: dragging one out lifts its panel into a window. */
+.right-panel-zone .right-panel:not(.mobile-workspace) :is(.w-panel__a, .w-panel__sec) {
+	cursor: grab;
+	user-select: none;
+	touch-action: none;
 }

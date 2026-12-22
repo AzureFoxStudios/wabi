@@ -1163,6 +1163,12 @@
     "scratchpad_hide": "Hide Scratchpad",
     "scratchpad_resize": "Resize Scratchpad",
     "open_in_stage": "Open in center stage",
+    "float": "Float over the page",
+    "dock": "Put back beside the page",
+    "close_named": "Close {label}",
+    "floating": "floating",
+    "click_forward": "click to bring it forward",
+    "move_hint": "Arrow keys move this window. Shift and arrow keys resize it.",
     "pin": "Pin",
     "unpin": "Unpin",
     "filter": "Filter",
@@ -4249,19 +4255,6 @@
     "client_runtime": "Client {runtime}",
     "runtime_summary": "{ok} ok / {fail} fail / {cancel} cancel",
     "no_metrics": "No compression metrics yet."
-  },
-  "floating_panel": {
-    "restore": "Restore floating panel",
-    "close": "Close panel",
-    "resize_h": "Resize panel horizontally",
-    "resize_v": "Resize panel vertically",
-    "resize": "Resize panel",
-    "controls": "{title} window controls",
-    "channel_shell": "This is {brand}'s in-webview sub-window shell for #{name}. Full channel chat embedding is the next windowing task; this shell proves open, drag, resize, snap, restore, and close behavior without faking message state.",
-    "server_map": "Server map floating panel shell.",
-    "workspace": "Workspace floating panel shell.",
-    "eyebrow": "In-app sub-window",
-    "channel_name": "Channel name"
   },
   "server_hub": {
     "this_server": "This server",

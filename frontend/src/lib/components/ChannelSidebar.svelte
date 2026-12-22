@@ -89,9 +89,8 @@
 	import { resolveServerUrl } from '$lib/serverUrl';
 	import { openDetachedPanel } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
-	import { openChannelInDock } from '$lib/channelDockPanels';
+	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
 	import { isTextLikeChannelType } from '$lib/channelTypes';
-	import { floatingPanelStore } from '$lib/windowing/floatingPanelStore';
 	import {
 		FOLLOW_ALERT_LEVEL_KEYS,
 		currentServerFollowedChannels,
@@ -1025,13 +1024,6 @@
 	function closeContextMenu() { showContextMenu = false; contextMenuChannel = null; }
 	function isChannelBookmarked(ch: Channel) { return !!$currentUser?.id && (ch.pinnedBy?.includes($currentUser.id) ?? false); }
 	function toggleChannelBookmark(ch: Channel) { isChannelBookmarked(ch) ? unpinChannel(ch.id) : pinChannel(ch.id); }
-	function openChannelFloatingPanel(ch: Channel) {
-		floatingPanelStore.openFloatingPanel({
-	kind: 'channel-chat',
-	title: `#${ch.name}`,
-	payload: { channelId: ch.id, channelName: ch.name }
-		});
-	}
 
 	// Built when the menu opens; the reactive inputs are passed in so a mute or follow change
 	// while it is open re-renders the rows.
@@ -1060,10 +1052,12 @@
 			items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') });
 			// Beside the page: the stage keeps its channel and this one opens in the dock.
 			if (isTextLikeChannelType(ch.type)) {
-				items.push({ id: 'open-side-panel', label: $_('chan_sidebar.open_side'), icon: 'chat', onSelect: () => { openChannelInDock(ch); } });
+				items.push(
+					{ id: 'open-side-panel', label: $_('chan_sidebar.open_side'), icon: 'sidebarRight', onSelect: () => { openChannelInDock(ch); } },
+					{ id: 'open-floating-panel', label: $_('chan_sidebar.open_float'), icon: 'float', onSelect: () => { openChannelFloating(ch); } }
+				);
 			}
 			items.push(
-				{ id: 'open-floating-panel', label: $_('chan_sidebar.open_float'), icon: 'chat', onSelect: () => openChannelFloatingPanel(ch) },
 				{ id: 'open-os-window', label: $_('chan_sidebar.open_window'), icon: 'externalLink', onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: ch.id, channelName: ch.name }) }
 			);
 			// The hover tray's whiteboard key, reachable on touch too (the tray is hidden there).

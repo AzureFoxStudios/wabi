@@ -11,7 +11,10 @@
 		type WorkspacePanelManifest
 	} from '$lib/workspacePanels';
 	import { armPeekDismiss, cancelPeekDismiss, setPeekPointerInside } from '$lib/rightPeekGestures';
-	import { dockCanPin, openPanelFromRail, peekHeld, peekPanelFromRail } from '$lib/layoutStoreRightPanel';
+	import { dockCanPin, dockPanel, floatPanel, openPanelFromRail, peekHeld, peekPanelFromRail } from '$lib/layoutStoreRightPanel';
+	import { dropTarget, floatingPanels, getWorkArea } from '$lib/windowing/floatingPanelStore';
+	import { createDefaultRect, fitRect } from '$lib/windowing/snapMath';
+	import type { Rect } from '$lib/windowing/types';
 	import { portal } from '$lib/actions/portal';
 	import { railPeekKey, peekModifierHeld, peekKeyLabel, reorderIndexes } from '$lib/railPrefs';
 	import { panelActionIndex, positionPanelPopover } from '$lib/panelPopover';
@@ -228,17 +231,25 @@
 		const panelId = contextMenu.panelId;
 		const index = $layoutStore.stubStrip.indexOf(panelId);
 		const pinned = inPinnedSet(panelId);
+		const floats = isFloating(panelId);
+		// Where the panel is now decides what comes first: back from its window, or pinned, or lifted out.
+		const place: MenuEntry[] = floats
+			? [{ id: 'dock', label: $_('panels.dock'), icon: 'sidebarRight', onSelect: () => dockPanel(panelId) }]
+			: [
+				pinned
+					? { id: 'unpin', label: $_('pinned.actions.unpin'), icon: 'x', onSelect: () => togglePinFromMenu(panelId) }
+					: {
+							id: 'pin',
+							label: $_('panels.pin'),
+							icon: 'pin',
+							disabled: !$dockCanPin,
+							hint: $dockCanPin ? undefined : $_('rstub.needs_wider'),
+							onSelect: () => togglePinFromMenu(panelId)
+						},
+				{ id: 'float', label: $_('panels.float'), icon: 'float', onSelect: () => { floatPanel(panelId); } }
+			];
 		return [
-			pinned
-				? { id: 'unpin', label: $_('pinned.actions.unpin'), icon: 'x', onSelect: () => togglePinFromMenu(panelId) }
-				: {
-						id: 'pin',
-						label: $_('panels.pin'),
-						icon: 'pin',
-						disabled: !$dockCanPin,
-						hint: $dockCanPin ? undefined : $_('rstub.needs_wider'),
-						onSelect: () => togglePinFromMenu(panelId)
-					},
+			...place,
 			{ id: 'sep-move', type: 'separator' },
 			{ id: 'up', label: $_('panels.move_up'), icon: 'chevUp', disabled: index <= 0, onSelect: () => moveStub(panelId, -1) },
 			{ id: 'down', label: $_('panels.move_down'), icon: 'chevDown', disabled: index < 0 || index >= $layoutStore.stubStrip.length - 1, onSelect: () => moveStub(panelId, 1) },
@@ -352,9 +363,37 @@
 		return count > 99 ? '99+' : String(count);
 	}
 
+	/** Where the panel opens if the stub is let go now; null while it is over the rail. */
+	let liftRect: Rect | null = null;
+
+	// Drag a stub off the rail and it opens in a window where it is dropped. The page under it would
+	// take the drag for a file, so it is caught before it gets there.
+	function trackLift(event: DragEvent): void {
+		const rail = stripRef?.getBoundingClientRect();
+		if (!dragId || !rail) return;
+		const outside = $layoutStore.stubSide === 'left' ? event.clientX > rail.right + 24 : event.clientX < rail.left - 24;
+		liftRect = null;
+		if (outside) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+			dropIndex = null;
+			const size = createDefaultRect(getWorkArea());
+			liftRect = fitRect({ ...size, x: event.clientX - size.width / 2, y: event.clientY - 22 }, getWorkArea());
+		}
+		dropTarget.set(liftRect ? { kind: 'snap', rect: liftRect } : null);
+	}
+	function dropLift(event: DragEvent): void {
+		if (!liftRect) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
 	function handleDragStart(event: DragEvent, panelId: string): void {
 		dragId = panelId;
 		cancelPeekDismiss();
+		window.addEventListener('dragover', trackLift, true);
+		window.addEventListener('drop', dropLift, true);
 		if (event.dataTransfer) {
 			event.dataTransfer.effectAllowed = 'move';
 			event.dataTransfer.setData('text/plain', panelId);
@@ -376,7 +415,13 @@
 		endDrag();
 	}
 
-	function endDrag(): void {
+	function endDrag(event?: DragEvent): void {
+		window.removeEventListener('dragover', trackLift, true);
+		window.removeEventListener('drop', dropLift, true);
+		dropTarget.set(null);
+		// 'none' is a drag that was called off (Escape, or let go outside the window).
+		if (event && dragId && liftRect && event.dataTransfer?.dropEffect !== 'none') floatPanel(dragId, liftRect);
+		liftRect = null;
 		dragId = null;
 		dropIndex = null;
 	}
@@ -396,6 +441,11 @@
 
 	function isDisplayed(panelId: string): boolean {
 		return panelOnScreen() && $layoutStore.activeRightTab === panelId;
+	}
+
+	/** In a window of its own: the stub is how you find it, and its menu puts it back. */
+	function isFloating(panelId: string): boolean {
+		return $floatingPanels.some((panel) => panel.id === panelId);
 	}
 
 	function inPinnedSet(panelId: string): boolean {
@@ -420,7 +470,7 @@
 
 	/** The panel is open on purpose (pinned, or a held peek): the stub reads as pressed. */
 	function isOpen(panelId: string): boolean {
-		if (isPinned(panelId)) return true;
+		if (isPinned(panelId) || isFloating(panelId)) return true;
 		return isDisplayed(panelId) && panelCommitted();
 	}
 
@@ -432,6 +482,7 @@
 	// hint is left out while a pinned panel or a held peek is on screen: hover and the peek key do
 	// nothing then (§7.22), so the tooltip never promises a gesture that cannot happen.
 	function stubTip(panel: WorkspacePanelManifest): string {
+		if (isFloating(panel.id)) return `${panel.label} · ${$_('panels.floating')} · ${$_('panels.click_forward')}`;
 		const action = isOpen(panel.id)
 			? isPinned(panel.id) ? $_('rstub.click_unpin') : $_('rstub.click_close')
 			: $dockCanPin ? $_('rstub.click_pin') : $_('rstub.click_open');
@@ -466,6 +517,7 @@
 						class:peeked={isPeeked(panel.id)}
 						class:pinned={isPinned(panel.id)}
 						class:stowed={isStowed(panel.id)}
+						class:floating={isFloating(panel.id)}
 						class:dragging={dragId === panel.id}
 						class:drop-before={dragId && dropIndex === index && $layoutStore.stubStrip.indexOf(dragId) > index}
 						class:drop-after={dragId && dropIndex === index && $layoutStore.stubStrip.indexOf(dragId) < index}
@@ -480,7 +532,7 @@
 						ondragstart={(event) => handleDragStart(event, panel.id)}
 						ondragover={(event) => handleDragOver(event, index)}
 						ondrop={(event) => handleDrop(event, index)}
-						ondragend={endDrag}
+						ondragend={(event) => endDrag(event)}
 						data-panel-id={panel.id}
 						aria-label={stubName(panel, badge)}
 						aria-pressed={isOpen(panel.id)}

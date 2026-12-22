@@ -59,31 +59,67 @@ export function getSnapRect(zone: SnapZone, viewport: Rect): Rect {
   }
 }
 
-export function clampRectToViewport(rect: Rect, viewport: Rect, minWidth = 320, minHeight = 240): Rect {
-  const { x: vpX, y: vpY, width: vpW, height: vpH } = viewport;
-  const maxX = vpX + vpW - minWidth;
-  const maxY = vpY + vpH - minHeight;
+/** The smallest a floating panel gets, and so the least of it that always stays reachable. */
+export const MIN_PANEL_WIDTH = 280;
+export const MIN_PANEL_HEIGHT = 200;
 
-  return {
-    x: Math.max(vpX, Math.min(rect.x, maxX)),
-    y: Math.max(vpY, Math.min(rect.y, maxY)),
-    width: Math.max(minWidth, Math.min(rect.width, vpW)),
-    height: Math.max(minHeight, Math.min(rect.height, vpH))
-  };
+export function clampRectToViewport(rect: Rect, viewport: Rect, minWidth = MIN_PANEL_WIDTH, minHeight = MIN_PANEL_HEIGHT): Rect {
+	const { x: vpX, y: vpY, width: vpW, height: vpH } = viewport;
+	const maxX = vpX + vpW - minWidth;
+	const maxY = vpY + vpH - minHeight;
+
+	return {
+		x: Math.max(vpX, Math.min(rect.x, maxX)),
+		y: Math.max(vpY, Math.min(rect.y, maxY)),
+		width: Math.max(minWidth, Math.min(rect.width, vpW)),
+		height: Math.max(minHeight, Math.min(rect.height, vpH))
+	};
 }
 
-export function getCascadeOffset(index: number, baseOffset = 24): number {
-  return index * baseOffset;
+/** Bring a rect wholly inside the area, shrinking it only when the area is smaller than it is. */
+export function fitRect(rect: Rect, area: Rect): Rect {
+	const width = Math.max(MIN_PANEL_WIDTH, Math.min(rect.width, area.width));
+	const height = Math.max(MIN_PANEL_HEIGHT, Math.min(rect.height, area.height));
+	return {
+		x: Math.max(area.x, Math.min(rect.x, area.x + area.width - width)),
+		y: Math.max(area.y, Math.min(rect.y, area.y + area.height - height)),
+		width,
+		height
+	};
 }
 
-export function createDefaultRect(viewport: Rect): Rect {
-  const { x: vpX, y: vpY, width: vpW, height: vpH } = viewport;
-  const width = Math.min(900, Math.floor(vpW * 0.7));
-  const height = Math.min(600, Math.floor(vpH * 0.7));
-  return {
-    x: vpX + Math.floor((vpW - width) / 2),
-    y: vpY + Math.floor((vpH - height) / 2),
-    width,
-    height
-  };
+export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+/** Drag one edge or corner. The opposite side stays where it is, also at the smallest size. */
+export function resizeRect(start: Rect, edge: ResizeEdge, dx: number, dy: number, area: Rect): Rect {
+	let { x, y, width, height } = start;
+	const right = start.x + start.width;
+	const bottom = start.y + start.height;
+	if (edge.includes('e')) width = Math.min(start.width + dx, area.x + area.width - start.x);
+	if (edge.includes('s')) height = Math.min(start.height + dy, area.y + area.height - start.y);
+	if (edge.includes('w')) {
+		x = Math.max(area.x, Math.min(start.x + dx, right - MIN_PANEL_WIDTH));
+		width = right - x;
+	}
+	if (edge.includes('n')) {
+		y = Math.max(area.y, Math.min(start.y + dy, bottom - MIN_PANEL_HEIGHT));
+		height = bottom - y;
+	}
+	return { x, y, width: Math.max(MIN_PANEL_WIDTH, width), height: Math.max(MIN_PANEL_HEIGHT, height) };
+}
+
+/** Where a panel opens when it was not dragged there: companion-sized, stepped so none hides another. */
+export function createDefaultRect(viewport: Rect, index = 0): Rect {
+	const width = Math.min(380, viewport.width);
+	const height = Math.min(560, Math.floor(viewport.height * 0.7));
+	const step = (index % 6) * 28;
+	return fitRect(
+		{
+			x: viewport.x + viewport.width - width - 48 - step,
+			y: viewport.y + Math.floor((viewport.height - height) / 3) + step,
+			width,
+			height
+		},
+		viewport
+	);
 }

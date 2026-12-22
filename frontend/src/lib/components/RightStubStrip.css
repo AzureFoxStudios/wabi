@@ -102,6 +102,14 @@
 	color: var(--w-text);
 }
 
+/* In a window of its own: lit like the panel's title there, with no tab, since nothing joins it. */
+.stub.floating {
+	color: var(--w-text);
+}
+.stub.floating .stub-icon {
+	color: var(--w-sig);
+}
+
 /* Pinned in flow: the folder tab. The panel's --w-bg2 continues into it across the rail's edge,
    and it draws hairlines on its three outer sides; the glyph marks where you are (--w-sig). */
 .stub.pinned,

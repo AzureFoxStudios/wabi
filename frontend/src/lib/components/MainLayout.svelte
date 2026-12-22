@@ -10,7 +10,7 @@
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
-	import { dockCanPin, endPeek, peekHeld, peekRequested } from '$lib/layoutStoreRightPanel';
+	import { dockCanPin, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
@@ -618,6 +618,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
+	// Floating panels come back where they were left, each server with its own.
+	onMount(() => restoreFloatingPanels(getServerUrl()));
 	onMount(() => {
 		const target = sessionStorage.getItem('wabi.pendingActivityServer');
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
@@ -1772,8 +1774,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		</div>
 	</div>
 
-	<!-- Floating sub-window layer inside the app webview. This is the Odysseus-style panel system for Tauri/browser. -->
-	<FloatingPanelHost />
+	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
+	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
