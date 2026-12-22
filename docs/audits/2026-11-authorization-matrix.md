@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (355 declarations; 316 under `api/`)
+## HTTP routes (361 declarations; 322 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -35,51 +35,52 @@ scan, not a claim that a fixture router is production-exposed.
 
 | Source | Scope | Prefix | Path | Method(s) | Handler | Guard evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| `core/crates/wabi-server/src/api/addons.rs:433` | API | `/addons` | `/` | GET | `list_addons` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/addons.rs:436` | API | `/addons` | `/{id}` | GET | `get_addon` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/addons.rs:438` | API | `/addons` | `/{id}/switch` | POST | `switch_addon` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:847` | API | `/admin` | `/policies/{key}` | GET/POST | `get_policy, save_policy` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:848` | API | `/admin` | `/compression-config` | GET | `get_compression_config` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:849` | API | `/admin` | `/compression-metrics` | GET | `get_compression_metrics` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:850` | API | `/admin` | `/compression-metrics/reset` | POST | `reset_compression_metrics` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:854` | API | `/admin` | `/runtime-guardrails` | GET | `get_runtime_guardrails` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:855` | API | `/admin` | `/network-health` | GET | `super::network_health::get` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:856` | API | `/admin` | `/payments/blocks` | GET/POST | `list_payment_blocks, create_payment_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:860` | API | `/admin` | `/payments/blocks/{user_id}` | DELETE | `clear_payment_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:861` | API | `/admin` | `/stats` | GET | `get_dashboard_stats` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:862` | API | `/admin` | `/revoke/user` | POST | `revoke_user` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:863` | API | `/admin` | `/revoke/all` | POST | `revoke_all` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:864` | API | `/admin` | `/revoke/token` | POST | `revoke_token` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:865` | API | `/admin` | `/transfer-ownership` | POST | `transfer_ownership` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:866` | API | `/admin` | `/recovery-codes` | POST | `recovery_codes` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:867` | API | `/admin` | `/users/reset-password` | POST | `reset_user_password` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:868` | API | `/admin` | `/users/clear-login-lockout` | POST | `clear_login_lockout` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:869` | API | `/admin` | `/uploads/revoke` | POST | `revoke_upload` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:870` | API | `/admin` | `/uploads` | GET | `list_uploads` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:871` | API | `/admin` | `/jobs/dead-lettered` | GET | `list_dead_lettered` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:872` | API | `/admin` | `/jobs/{job_id}/requeue` | POST | `requeue_job` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/addons.rs:443` | API | `/addons` | `/` | GET | `list_addons` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/addons.rs:446` | API | `/addons` | `/{id}` | GET | `get_addon` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/addons.rs:448` | API | `/addons` | `/{id}/switch` | POST | `switch_addon` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:898` | API | `/admin` | `/policies/{key}` | GET/POST | `get_policy, save_policy` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:899` | API | `/admin` | `/compression-config` | GET | `get_compression_config` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:900` | API | `/admin` | `/compression-metrics` | GET | `get_compression_metrics` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:901` | API | `/admin` | `/compression-metrics/reset` | POST | `reset_compression_metrics` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:905` | API | `/admin` | `/runtime-guardrails` | GET | `get_runtime_guardrails` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:906` | API | `/admin` | `/network-health` | GET | `super::network_health::get` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:907` | API | `/admin` | `/payments/blocks` | GET/POST | `list_payment_blocks, create_payment_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:911` | API | `/admin` | `/payments/blocks/{user_id}` | DELETE | `clear_payment_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:912` | API | `/admin` | `/stats` | GET | `get_dashboard_stats` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:913` | API | `/admin` | `/revoke/user` | POST | `revoke_user` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:914` | API | `/admin` | `/revoke/all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:915` | API | `/admin` | `/revoke/token` | POST | `revoke_token` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:916` | API | `/admin` | `/transfer-ownership` | POST | `transfer_ownership` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:917` | API | `/admin` | `/recovery-codes` | POST | `recovery_codes` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:918` | API | `/admin` | `/users/reset-password` | POST | `reset_user_password` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:919` | API | `/admin` | `/users/password-resets` | GET | `super::staff_resets::list` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/admin.rs:920` | API | `/admin` | `/users/clear-login-lockout` | POST | `clear_login_lockout` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:921` | API | `/admin` | `/uploads/revoke` | POST | `revoke_upload` | channel_access module, admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/admin.rs:922` | API | `/admin` | `/uploads` | GET | `list_uploads` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:923` | API | `/admin` | `/jobs/dead-lettered` | GET | `list_dead_lettered` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:924` | API | `/admin` | `/jobs/{job_id}/requeue` | POST | `requeue_job` | admin_auth (legacy admin extractor) |
 | `core/crates/wabi-server/src/api/albums.rs:96` | API | `/albums` | `/` | GET/POST | `list_albums, create_album` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:97` | API | `/albums` | `/{id}` | GET/DELETE | `get_album, delete_album` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:98` | API | `/albums` | `/{id}/items` | GET/POST | `list_items, add_item` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/albums.rs:99` | API | `/albums` | `/{id}/items/reorder` | PUT | `reorder_items` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/albums.rs:100` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/albums.rs:100` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module, owner |
 | `core/crates/wabi-server/src/api/albums.rs:101` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/auth.rs:91` | API | `/auth` | `/register` | POST | `handle_register` | AuthUser (body) |
 | `core/crates/wabi-server/src/api/auth.rs:92` | API | `/auth` | `/login` | POST | `handle_login` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:93` | API | `/auth` | `/guest` | POST | `handle_guest` | AuthUser (body), authentication helper |
-| `core/crates/wabi-server/src/api/auth.rs:94` | API | `/auth` | `/logout` | POST | `handle_logout` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/auth.rs:94` | API | `/auth` | `/logout` | POST | `handle_logout` | authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:95` | API | `/auth` | `/refresh` | POST | `handle_refresh` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:96` | API | `/auth` | `/recover` | POST | `handle_recover` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/auth.rs:97` | API | `/auth` | `/change-password` | POST | `handle_change_password` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/auth.rs:101` | API | `/auth` | `/stepup` | POST | `handle_stepup` | AuthUser bearer, authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:102` | API | `/auth` | `/turn-credentials` | POST | `handle_turn_credentials` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/blobs.rs:57` | API | `/blobs` | `/upload` | POST | `upload_blob` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/blobs.rs:58` | API | `/blobs` | `/` | GET | `list_blobs` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/blobs.rs:59` | API | `/blobs` | `/{hash}` | GET | `download_blob` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/blobs.rs:60` | API | `/blobs` | `/{hash}/meta` | GET | `blob_meta` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/blobs.rs:76` | API | `/blobs` | `/upload` | POST | `upload_blob` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/blobs.rs:77` | API | `/blobs` | `/` | GET | `list_blobs` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/blobs.rs:78` | API | `/blobs` | `/{hash}` | GET | `download_blob` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/blobs.rs:79` | API | `/blobs` | `/{hash}/meta` | GET | `blob_meta` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:166` | API | `/boosters` | `/status` | GET | `status` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:167` | API | `/boosters` | `/admin` | GET | `admin` | authentication helper, gate |
-| `core/crates/wabi-server/src/api/boosters.rs:168` | API | `/boosters` | `/policy` | PUT | `policy` | gate |
+| `core/crates/wabi-server/src/api/boosters.rs:168` | API | `/boosters` | `/policy` | PUT | `policy` | owner, gate |
 | `core/crates/wabi-server/src/api/boosters.rs:169` | API | `/boosters` | `/sessions` | POST | `start` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:170` | API | `/boosters` | `/sessions/{id}` | DELETE | `stop` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:171` | API | `/boosters` | `/sessions/{id}/heartbeat` | POST | `heartbeat` | AuthUser bearer |
@@ -89,14 +90,14 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/boosters.rs:175` | API | `/boosters` | `/tickets/{id}` | GET | `ticket` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:176` | API | `/boosters` | `/tickets/{id}/answer` | POST | `answer` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/boosters.rs:177` | API | `/boosters` | `/tickets/{id}/receipt` | POST | `receipt` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/bots.rs:39` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:40` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:41` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:42` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/bots.rs:46` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:50` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:51` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/bots.rs:52` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:42` | API | `/bot` | `/create` | POST | `handle_create` | AuthUser bearer, owner, gate |
+| `core/crates/wabi-server/src/api/bots.rs:43` | API | `/bot` | `/rotate` | POST | `handle_rotate` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:44` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:45` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/bots.rs:49` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/bots.rs:53` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:54` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:55` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer, channel policy, membership gate, gate |
 | `core/crates/wabi-server/src/api/cad.rs:63` | API | `/cad` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:64` | API | `/cad` | `/dwg-to-dxf` | POST | `convert_dwg_to_dxf` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/calls.rs:20` | API | `/calls` | `/sessions` | POST | `create_session` | AuthUser bearer |
@@ -124,32 +125,32 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/e2ee.rs:277` | API | `/e2ee` | `/channels/{channel_id}/rekey` | POST | `rekey_room` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/e2ee.rs:278` | API | `/e2ee` | `/channels/{channel_id}/allow-server-readable` | POST | `allow_server_readable` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/e2ee.rs:279` | API | `/e2ee` | `/channels/{channel_id}/albums-agreement` | POST | `set_albums_agreement` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/emoji.rs:253` | API | `/emoji` | `/upload` | POST | `upload_emoji` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:224` | API | `/field` | `/capability` | GET | `pilot_disabled` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/field.rs:230` | API | `/field` | `/capability` | GET | `pilot_capability` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/field.rs:231` | API | `/field` | `/sessions` | GET/POST | `list_sessions, create_session` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:232` | API | `/field` | `/sessions/{session_id}` | GET | `get_session` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:233` | API | `/field` | `/sessions/{session_id}/consent` | POST | `consent` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:234` | API | `/field` | `/sessions/{session_id}/checkins` | POST | `checkin` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:235` | API | `/field` | `/sessions/{session_id}/checkins/{checkin_id}/ack` | POST | `acknowledge` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:239` | API | `/field` | `/sessions/{session_id}/leave` | POST | `leave` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:240` | API | `/field` | `/sessions/{session_id}/participants/{user_id}/revoke` | POST | `revoke` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/field.rs:244` | API | `/field` | `/sessions/{session_id}/end` | POST | `end_session` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/emoji.rs:261` | API | `/emoji` | `/upload` | POST | `upload_emoji` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/field.rs:226` | API | `/field` | `/capability` | GET | `pilot_disabled` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:233` | API | `/field` | `/capability` | GET | `pilot_capability` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:234` | API | `/field` | `/sessions` | GET/POST | `list_sessions, create_session` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:235` | API | `/field` | `/sessions/{session_id}` | GET | `get_session` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:236` | API | `/field` | `/sessions/{session_id}/consent` | POST | `consent` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:237` | API | `/field` | `/sessions/{session_id}/checkins` | POST | `checkin` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:238` | API | `/field` | `/sessions/{session_id}/checkins/{checkin_id}/ack` | POST | `acknowledge` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:242` | API | `/field` | `/sessions/{session_id}/leave` | POST | `leave` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:243` | API | `/field` | `/sessions/{session_id}/participants/{user_id}/revoke` | POST | `revoke` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/field.rs:247` | API | `/field` | `/sessions/{session_id}/end` | POST | `end_session` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/following.rs:24` | API | `/following` | `/poll` | POST | `poll` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/forum.rs:46` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/forum.rs:50` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/forum.rs:54` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:58` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/forum.rs:62` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:52` | API | `/forum` | `/{channel_id}/threads` | GET/POST | `list_threads, create_thread` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/forum.rs:56` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts` | GET/POST | `list_posts, create_post` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/forum.rs:60` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}` | PUT/DELETE | `update_post, delete_post` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:64` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/vote` | POST | `vote_post` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/forum.rs:68` | API | `/forum` | `/{channel_id}/threads/{thread_id}/posts/{post_id}/solution` | POST | `mark_solution` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/friends.rs:24` | API | `/friends` | `/` | GET | `list` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/friends.rs:25` | API | `/friends` | `/requests` | POST | `request` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/friends.rs:26` | API | `/friends` | `/requests/{id}/accept` | POST | `accept` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/friends.rs:27` | API | `/friends` | `/requests/{id}` | DELETE | `cancel_or_decline` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/friends.rs:28` | API | `/friends` | `/{user_id}` | DELETE | `remove` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/gallery.rs:36` | API | `/gallery` | `/{channel_id}/works` | GET/POST | `list_works, upload_work` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/gallery.rs:40` | API | `/gallery` | `/{channel_id}/works/{work_id}` | GET/PUT/DELETE | `get_work, edit_work, delete_work` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/gallery.rs:46` | API | `/gallery` | `/{channel_id}/works/{work_id}/feedback` | GET/POST | `list_feedback, add_feedback` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/gallery.rs:50` | API | `/gallery` | `/{channel_id}/works/{work_id}/feedback/{feedback_id}` | DELETE | `delete_feedback` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/gallery.rs:49` | API | `/gallery` | `/{channel_id}/works` | GET/POST | `list_works, upload_work` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/gallery.rs:53` | API | `/gallery` | `/{channel_id}/works/{work_id}` | GET/PUT/DELETE | `get_work, edit_work, delete_work` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/gallery.rs:59` | API | `/gallery` | `/{channel_id}/works/{work_id}/feedback` | GET/POST | `list_feedback, add_feedback` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/gallery.rs:63` | API | `/gallery` | `/{channel_id}/works/{work_id}/feedback/{feedback_id}` | DELETE | `delete_feedback` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/games.rs:15` | API | `/games` | `/me` | GET/PUT | `me, save` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/games.rs:16` | API | `/games` | `/profile/{id}` | GET | `profile` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/games.rs:17` | API | `/games` | `/match` | POST | `matches` | AuthUser bearer, channel policy, channel_access module |
@@ -159,51 +160,51 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/incidents.rs:19` | API | `/incidents` | `/{channel_id}/{incident_id}/resolve` | POST | `resolve_incident` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/invites.rs:146` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/invites.rs:147` | API | `/invites` | `/{id}` | DELETE | `revoke` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/jobs.rs:45` | API | `/jobs` | `/` | GET/POST | `list_jobs, submit_job` | AuthUser bearer, admin |
-| `core/crates/wabi-server/src/api/jobs.rs:46` | API | `/jobs` | `/claim` | POST | `claim_job` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/jobs.rs:47` | API | `/jobs` | `/{job_id}/result` | POST | `report_result` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/jobs.rs:48` | API | `/jobs` | `/{job_id}/cancel` | POST | `cancel_job` | AuthUser bearer, admin |
+| `core/crates/wabi-server/src/api/jobs.rs:98` | API | `/jobs` | `/` | GET/POST | `list_jobs, submit_job` | AuthUser bearer, admin |
+| `core/crates/wabi-server/src/api/jobs.rs:99` | API | `/jobs` | `/claim` | POST | `claim_job` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/jobs.rs:100` | API | `/jobs` | `/{job_id}/result` | POST | `report_result` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/jobs.rs:101` | API | `/jobs` | `/{job_id}/cancel` | POST | `cancel_job` | AuthUser bearer, admin |
 | `core/crates/wabi-server/src/api/lan.rs:78` | API | `/lan` | `/discover` | GET | `get_lan_discover` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/lan.rs:79` | API | `/lan` | `/route` | GET | `get_lan_route` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/lore.rs:332` | API | `(nested)` | `/repos` | POST | `create_repo` | AuthUser bearer, channel_access module, gate |
-| `core/crates/wabi-server/src/api/lore.rs:333` | API | `(nested)` | `/repos/import` | POST | `import_repo` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:334` | API | `(nested)` | `/repos/{channel_id}/link` | POST | `link_repo` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:335` | API | `(nested)` | `/repos/{channel_id}` | GET/DELETE/PATCH | `get_repo, update_repo, delete_repo` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:341` | API | `(nested)` | `/repos/{channel_id}/external` | POST | `register_external_mirror` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:345` | API | `(nested)` | `/repos/{channel_id}/mirror/refresh` | POST | `refresh_mirror_cache` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:349` | API | `(nested)` | `/repos/{channel_id}/snapshot` | POST | `snapshot` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:354` | API | `(nested)` | `/repos/{channel_id}/files` | GET | `list_files` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:355` | API | `(nested)` | `/repos/{channel_id}/archive` | GET | `repo_archive` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:359` | API | `(nested)` | `/repos/{channel_id}/files/{*path}` | GET/PUT/DELETE | `upload_file, download_file, delete_file` | channel_access module, gate |
-| `core/crates/wabi-server/src/api/lore.rs:366` | API | `(nested)` | `/repos/{channel_id}/manifest` | GET | `repo_manifest` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:370` | API | `(nested)` | `/repos/{channel_id}/changes` | GET | `repo_changes` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:375` | API | `(nested)` | `/repos/{channel_id}/connect-tokens` | GET/POST | `mint_connect_token, list_connect_tokens` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:379` | API | `(nested)` | `/repos/{channel_id}/connect-tokens/{token_hash}` | DELETE | `revoke_connect_token` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/lore.rs:384` | API | `(nested)` | `/repos/{channel_id}/lock/{*path}` | POST/DELETE | `lock_file, unlock_file` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:388` | API | `(nested)` | `/repos/{channel_id}/history/{*path}` | GET | `file_level_history` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:392` | API | `(nested)` | `/repos/{channel_id}/diff/{*path}` | GET | `file_diff` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:397` | API | `(nested)` | `/repos/{channel_id}/signed-url` | GET | `signed_download_url` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:402` | API | `(nested)` | `/repos/{channel_id}/history` | GET | `repo_history` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:407` | API | `(nested)` | `/repos/{channel_id}/branches` | GET/POST | `list_branches, create_branch` | channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:411` | API | `(nested)` | `/repos/{channel_id}/branches/{branch_name}/merge` | POST | `merge_branch` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:416` | API | `(nested)` | `/repos/{channel_id}/review/{branch_name}/approve` | POST | `approve_review_branch` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:420` | API | `(nested)` | `/repos/{channel_id}/review/{branch_name}/reject` | POST | `reject_review_branch` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:425` | API | `(nested)` | `/binding/{channel_id}` | GET/PUT/DELETE | `get_binding, set_binding, delete_binding` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:432` | API | `(nested)` | `/promote/from-message` | POST | `promote_from_message` | AuthUser bearer, channel_access module, gate |
-| `core/crates/wabi-server/src/api/lore.rs:436` | API | `(nested)` | `/promotes/{message_id}` | GET | `promotes_for_message` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/lore.rs:441` | API | `(nested)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/lore.rs:443` | API | `(nested)` | `/recordings` | POST | `upload_recording` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:86` | API | `/media` | `/rooms` | POST | `create_room` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:87` | API | `/media` | `/rooms` | GET | `list_rooms` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/media.rs:88` | API | `/media` | `/rooms/{room_id}` | GET | `get_room` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:89` | API | `/media` | `/rooms/by-channel/{channel_id}` | GET | `find_by_channel` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:90` | API | `/media` | `/rooms/{room_id}/assign` | POST | `assign_room` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/media.rs:91` | API | `/media` | `/rooms/{room_id}/active` | POST | `mark_active` | authentication helper |
-| `core/crates/wabi-server/src/api/media.rs:92` | API | `/media` | `/rooms/{room_id}/close` | POST | `close_room` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/media.rs:93` | API | `/media` | `/rooms/{room_id}/endpoint` | GET | `get_endpoint` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:94` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/media.rs:95` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/media.rs:96` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | gate |
+| `core/crates/wabi-server/src/api/lore.rs:368` | API | `(nested)` | `/repos` | POST | `create_repo` | AuthUser bearer, channel_access module, gate |
+| `core/crates/wabi-server/src/api/lore.rs:369` | API | `(nested)` | `/repos/import` | POST | `import_repo` | AuthUser bearer, channel_access module, gate |
+| `core/crates/wabi-server/src/api/lore.rs:370` | API | `(nested)` | `/repos/{channel_id}/link` | POST | `link_repo` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/lore.rs:371` | API | `(nested)` | `/repos/{channel_id}` | GET/DELETE/PATCH | `get_repo, update_repo, delete_repo` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:377` | API | `(nested)` | `/repos/{channel_id}/external` | POST | `register_external_mirror` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:381` | API | `(nested)` | `/repos/{channel_id}/mirror/refresh` | POST | `refresh_mirror_cache` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:385` | API | `(nested)` | `/repos/{channel_id}/snapshot` | POST | `snapshot` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:390` | API | `(nested)` | `/repos/{channel_id}/files` | GET | `list_files` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:391` | API | `(nested)` | `/repos/{channel_id}/archive` | GET | `repo_archive` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:395` | API | `(nested)` | `/repos/{channel_id}/files/{*path}` | GET/PUT/DELETE | `upload_file, download_file, delete_file` | channel_access module, gate |
+| `core/crates/wabi-server/src/api/lore.rs:402` | API | `(nested)` | `/repos/{channel_id}/manifest` | GET | `repo_manifest` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:406` | API | `(nested)` | `/repos/{channel_id}/changes` | GET | `repo_changes` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:411` | API | `(nested)` | `/repos/{channel_id}/connect-tokens` | GET/POST | `mint_connect_token, list_connect_tokens` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:415` | API | `(nested)` | `/repos/{channel_id}/connect-tokens/{token_hash}` | DELETE | `revoke_connect_token` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/lore.rs:420` | API | `(nested)` | `/repos/{channel_id}/lock/{*path}` | POST/DELETE | `lock_file, unlock_file` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:424` | API | `(nested)` | `/repos/{channel_id}/history/{*path}` | GET | `file_level_history` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:428` | API | `(nested)` | `/repos/{channel_id}/diff/{*path}` | GET | `file_diff` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:433` | API | `(nested)` | `/repos/{channel_id}/signed-url` | GET | `signed_download_url` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:438` | API | `(nested)` | `/repos/{channel_id}/history` | GET | `repo_history` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:443` | API | `(nested)` | `/repos/{channel_id}/branches` | GET/POST | `list_branches, create_branch` | channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:447` | API | `(nested)` | `/repos/{channel_id}/branches/{branch_name}/merge` | POST | `merge_branch` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:452` | API | `(nested)` | `/repos/{channel_id}/review/{branch_name}/approve` | POST | `approve_review_branch` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:456` | API | `(nested)` | `/repos/{channel_id}/review/{branch_name}/reject` | POST | `reject_review_branch` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:461` | API | `(nested)` | `/binding/{channel_id}` | GET/PUT/DELETE | `get_binding, set_binding, delete_binding` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:468` | API | `(nested)` | `/promote/from-message` | POST | `promote_from_message` | AuthUser bearer, channel_access module, gate |
+| `core/crates/wabi-server/src/api/lore.rs:472` | API | `(nested)` | `/promotes/{message_id}` | GET | `promotes_for_message` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/lore.rs:477` | API | `(nested)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/lore.rs:479` | API | `(nested)` | `/recordings` | POST | `upload_recording` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:88` | API | `/media` | `/rooms` | POST | `create_room` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:89` | API | `/media` | `/rooms` | GET | `list_rooms` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:90` | API | `/media` | `/rooms/{room_id}` | GET | `get_room` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:91` | API | `/media` | `/rooms/by-channel/{channel_id}` | GET | `find_by_channel` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:92` | API | `/media` | `/rooms/{room_id}/assign` | POST | `assign_room` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/media.rs:93` | API | `/media` | `/rooms/{room_id}/active` | POST | `mark_active` | authentication helper |
+| `core/crates/wabi-server/src/api/media.rs:94` | API | `/media` | `/rooms/{room_id}/close` | POST | `close_room` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/media.rs:95` | API | `/media` | `/rooms/{room_id}/endpoint` | GET | `get_endpoint` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:96` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/media.rs:97` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/media.rs:98` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | AuthUser bearer, gate |
 | `core/crates/wabi-server/src/api/mesh.rs:58` | API | `(nested)` | `/status` | GET | `get_mesh_status` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/mesh.rs:59` | API | `(nested)` | `/config` | GET | `get_mesh_config` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/mesh.rs:60` | API | `(nested)` | `/heartbeat` | POST | `post_heartbeat` | no handler-level token — REVIEW |
@@ -216,18 +217,18 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/nodes.rs:38` | API | `/nodes` | `/{node_id}/heartbeat` | POST | `record_heartbeat` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/nodes.rs:39` | API | `/nodes` | `/{node_id}/media-advertisement` | POST | `record_media_advertisement` | authentication helper |
 | `core/crates/wabi-server/src/api/nodes.rs:43` | API | `/nodes` | `/{node_id}/revoke` | POST | `revoke_node` | admin |
-| `core/crates/wabi-server/src/api/operator.rs:181` | API | `/operator` | `/status` | GET | `operator_status` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/operator.rs:182` | API | `/operator` | `/reset-owner` | POST | `reset_owner` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/operator.rs:183` | API | `/operator` | `/revoke-all` | POST | `revoke_all` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/payments/mod.rs:35` | API | `(nested)` | `/access` | GET/POST | `handlers::get_payment_access, handlers::save_payment_access` | owner, authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:39` | API | `(nested)` | `/account-links` | GET/POST | `handlers::list_account_links, handlers::create_account_link` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:43` | API | `(nested)` | `/account-links/{plugin_id}` | DELETE | `handlers::delete_account_link` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:47` | API | `(nested)` | `/donations` | GET/POST | `handlers::get_donation_config, handlers::save_donation_config` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:51` | API | `(nested)` | `/user-blocks` | GET/POST | `handlers::list_user_blocks, handlers::create_user_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/payments/mod.rs:55` | API | `(nested)` | `/user-blocks/{user_id}` | DELETE | `handlers::clear_user_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/payments/mod.rs:57` | API | `(nested)` | `/intents` | GET/POST | `intents::list_intents, intents::create_intent` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:61` | API | `(nested)` | `/intents/{id}/confirm` | POST | `intents::confirm_intent` | authentication helper |
-| `core/crates/wabi-server/src/api/payments/mod.rs:62` | API | `(nested)` | `/intents/{id}/reject` | POST | `intents::reject_intent` | authentication helper |
+| `core/crates/wabi-server/src/api/operator.rs:275` | API | `/api/operator` | `/status` | GET | `operator_status` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/operator.rs:276` | API | `/api/operator` | `/reset-owner` | POST | `reset_owner` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/operator.rs:277` | API | `/api/operator` | `/revoke-all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/payments/mod.rs:36` | API | `(nested)` | `/access` | GET/POST | `handlers::get_payment_access, handlers::save_payment_access` | owner, authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:40` | API | `(nested)` | `/account-links` | GET/POST | `handlers::list_account_links, handlers::create_account_link` | authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:44` | API | `(nested)` | `/account-links/{plugin_id}` | DELETE | `handlers::delete_account_link` | authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:48` | API | `(nested)` | `/donations` | GET/POST | `handlers::get_donation_config, handlers::save_donation_config` | authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:52` | API | `(nested)` | `/user-blocks` | GET/POST | `handlers::list_user_blocks, handlers::create_user_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/payments/mod.rs:56` | API | `(nested)` | `/user-blocks/{user_id}` | DELETE | `handlers::clear_user_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/payments/mod.rs:58` | API | `(nested)` | `/intents` | GET/POST | `intents::list_intents, intents::create_intent` | authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:62` | API | `(nested)` | `/intents/{id}/confirm` | POST | `intents::confirm_intent` | authentication helper |
+| `core/crates/wabi-server/src/api/payments/mod.rs:63` | API | `(nested)` | `/intents/{id}/reject` | POST | `intents::reject_intent` | authentication helper |
 | `core/crates/wabi-server/src/api/places.rs:35` | API | `/places` | `/` | GET | `list_places` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/preview.rs:978` | API | `(root-level)` | `/echo` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/api/preview.rs:984` | API | `(root-level)` | `/redirect` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
@@ -270,10 +271,10 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/routes.rs:166` | API | `(nested)` | `/turn-credentials` | GET | `super::auth::handle_turn_credentials` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/server_center.rs:373` | API | `/server-center` | `/privacy` | GET/PUT | `get_privacy, put_privacy` | admin_auth (legacy admin extractor) |
 | `core/crates/wabi-server/src/api/server_center.rs:374` | API | `/server-center` | `/safety` | GET/PUT | `get_safety, put_safety` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/server_center.rs:375` | API | `/server-center` | `/reports` | GET/POST | `list_reports, create_report` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/server_center.rs:375` | API | `/server-center` | `/reports` | GET/POST | `list_reports, create_report` | owner |
 | `core/crates/wabi-server/src/api/server_center.rs:376` | API | `/server-center` | `/reports/mine` | GET | `list_my_reports` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/server_center.rs:377` | API | `/server-center` | `/reports/{report_id}/comment` | POST | `add_staff_comment` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/server_center.rs:378` | API | `/server-center` | `/reports/{report_id}/status` | PUT | `update_report_status` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/server_center.rs:377` | API | `/server-center` | `/reports/{report_id}/comment` | POST | `add_staff_comment` | owner |
+| `core/crates/wabi-server/src/api/server_center.rs:378` | API | `/server-center` | `/reports/{report_id}/status` | PUT | `update_report_status` | owner |
 | `core/crates/wabi-server/src/api/server_center.rs:379` | API | `/server-center` | `/reports/{report_id}/action` | POST | `apply_report_action` | owner |
 | `core/crates/wabi-server/src/api/server_center.rs:380` | API | `/server-center` | `/reports/{report_id}/evidence` | DELETE | `delete_report_evidence` | admin_auth (legacy admin extractor), owner |
 | `core/crates/wabi-server/src/api/server_center.rs:381` | API | `/server-center` | `/rules` | GET/PUT | `get_community_rules, put_community_rules` | AuthUser bearer |
@@ -282,55 +283,60 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/server_center.rs:384` | API | `/server-center` | `/bans` | GET | `list_account_bans` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/server_center.rs:385` | API | `/server-center` | `/channel-gates` | GET | `list_channel_gates` | admin_auth (legacy admin extractor), role |
 | `core/crates/wabi-server/src/api/server_center.rs:386` | API | `/server-center` | `/channel-gates/{channel_id}` | PUT | `set_channel_gate` | channel_access module, admin_auth (legacy admin extractor), role, membership gate, gate |
-| `core/crates/wabi-server/src/api/server_center.rs:387` | API | `/server-center` | `/community-roles` | GET/PUT | `list_community_roles, put_community_roles` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/server_center.rs:388` | API | `/server-center` | `/reception` | GET | `get_reception` | AuthUser bearer, role, gate |
-| `core/crates/wabi-server/src/api/server_center.rs:389` | API | `/server-center` | `/reception/complete` | POST | `complete_reception` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/server_center.rs:390` | API | `/server-center` | `/reception/roles` | PUT | `put_my_community_roles` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/server_center.rs:391` | API | `/server-center` | `/role-holders` | GET | `list_role_holders` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/server_center.rs:392` | API | `/server-center` | `/members/{user_id}/roles` | PUT | `put_member_roles` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/server_center.rs:393` | API | `/server-center` | `/reaction-roles/{message_id}` | PUT | `put_reaction_roles` | channel_access module, admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/server_center.rs:394` | API | `/server-center` | `/storage` | GET | `list_storage` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/server_center.rs:395` | API | `/server-center` | `/storage/{filename}` | DELETE | `delete_storage_file` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/service_access.rs:434` | API | `(nested)` | `/admin/service-access` | GET/PUT | `admin_get, admin_save` | membership gate, gate |
-| `core/crates/wabi-server/src/api/service_access.rs:435` | API | `(nested)` | `/services` | GET | `list` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/service_access.rs:436` | API | `(nested)` | `/services/{id}/connect` | GET | `connect` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/server_center.rs:387` | API | `/server-center` | `/ai-spaces` | GET | `list_ai_spaces` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/server_center.rs:388` | API | `/server-center` | `/ai-spaces/{channel_id}` | GET/PUT | `get_ai_space, put_ai_space` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/server_center.rs:389` | API | `/server-center` | `/ai-spaces-changes` | GET | `list_ai_space_changes` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/server_center.rs:390` | API | `/server-center` | `/ai-spaces-default` | PUT | `put_ai_spaces_default` | AuthUser bearer, admin_auth (legacy admin extractor), owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/server_center.rs:391` | API | `/server-center` | `/ai-spaces/reset` | POST | `reset_ai_spaces` | admin_auth (legacy admin extractor), owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/server_center.rs:392` | API | `/server-center` | `/community-roles` | GET/PUT | `list_community_roles, put_community_roles` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/server_center.rs:393` | API | `/server-center` | `/reception` | GET | `get_reception` | AuthUser bearer, role, gate |
+| `core/crates/wabi-server/src/api/server_center.rs:394` | API | `/server-center` | `/reception/complete` | POST | `complete_reception` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/server_center.rs:395` | API | `/server-center` | `/reception/roles` | PUT | `put_my_community_roles` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/server_center.rs:396` | API | `/server-center` | `/role-holders` | GET | `list_role_holders` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/server_center.rs:397` | API | `/server-center` | `/members/{user_id}/roles` | PUT | `put_member_roles` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/server_center.rs:398` | API | `/server-center` | `/reaction-roles/{message_id}` | PUT | `put_reaction_roles` | channel_access module, admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/server_center.rs:399` | API | `/server-center` | `/storage` | GET | `list_storage` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/server_center.rs:400` | API | `/server-center` | `/storage/{filename}` | DELETE | `delete_storage_file` | admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/service_access.rs:530` | API | `(nested)` | `/admin/service-access` | GET/PUT | `admin_get, admin_save` | membership gate, gate |
+| `core/crates/wabi-server/src/api/service_access.rs:531` | API | `(nested)` | `/services` | GET | `list` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/service_access.rs:532` | API | `(nested)` | `/services/{id}/connect` | GET | `connect` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/standby.rs:32` | API | `/standby` | `/snapshots` | POST | `receive_snapshot` | authentication helper |
 | `core/crates/wabi-server/src/api/standby.rs:33` | API | `/standby` | `/snapshots/export` | POST | `export_snapshot` | admin |
 | `core/crates/wabi-server/src/api/standby.rs:34` | API | `/standby` | `/snapshots/import` | POST | `manual_import_stub` | admin |
 | `core/crates/wabi-server/src/api/standby.rs:35` | API | `/standby` | `/promote` | POST | `manual_promote_stub` | admin |
 | `core/crates/wabi-server/src/api/standby.rs:36` | API | `/standby` | `/status` | GET | `status` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:89` | API | `/steam` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:90` | API | `/steam` | `/link/start` | POST | `start` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:91` | API | `/steam` | `/link/callback` | GET | `callback` | authentication helper |
-| `core/crates/wabi-server/src/api/steam.rs:92` | API | `/steam` | `/link/complete` | POST | `complete` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:93` | API | `/steam` | `/unlink` | POST | `unlink` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:94` | API | `/steam` | `/library` | POST | `library` | AuthUser bearer, gate |
-| `core/crates/wabi-server/src/api/steam.rs:95` | API | `/steam` | `/status` | GET | `retired_status` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/steam.rs:96` | API | `/steam` | `/rich-presence` | GET | `retired_status` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:98` | API | `/steam` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:99` | API | `/steam` | `/link/start` | POST | `start` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:100` | API | `/steam` | `/link/callback` | GET | `callback` | authentication helper |
+| `core/crates/wabi-server/src/api/steam.rs:101` | API | `/steam` | `/link/complete` | POST | `complete` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:102` | API | `/steam` | `/unlink` | POST | `unlink` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:103` | API | `/steam` | `/library` | POST | `library` | AuthUser bearer, gate |
+| `core/crates/wabi-server/src/api/steam.rs:104` | API | `/steam` | `/status` | GET | `retired_status` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/steam.rs:105` | API | `/steam` | `/rich-presence` | GET | `retired_status` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/sync.rs:155` | API | `/sync` | `/pull` | POST | `handle_pull` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/sync.rs:156` | API | `/sync` | `/push` | POST | `handle_push` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/sync.rs:157` | API | `/sync` | `/status` | GET | `handle_status` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/tailcat.rs:59` | API | `(nested)` | `/status` | GET | `status` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/tailcat.rs:60` | API | `(nested)` | `/audit` | GET | `audit_tail` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:61` | API | `(nested)` | `/enable` | POST | `enable` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:62` | API | `(nested)` | `/disable` | POST | `disable` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:63` | API | `(nested)` | `/keys` | GET/POST | `list_keys, register_key` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:64` | API | `(nested)` | `/keys/{key_id}` | DELETE | `revoke_key` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:65` | API | `(nested)` | `/connect` | GET | `connect_info` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/tailcat.rs:66` | API | `(nested)` | `/port` | PUT | `set_port` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/tailcat.rs:67` | API | `(nested)` | `/keys/{key_id}/access` | PUT | `set_key_access` | admin_auth (legacy admin extractor), gate |
-| `core/crates/wabi-server/src/api/upload.rs:69` | API | `/upload` | `/resumable/init` | POST | `init_upload` | AuthUser bearer, channel_access module, gate |
-| `core/crates/wabi-server/src/api/upload.rs:70` | API | `/upload` | `/resumable/chunk` | PUT | `upload_chunk` | gate |
-| `core/crates/wabi-server/src/api/upload.rs:74` | API | `/upload` | `/resumable/complete` | POST | `complete_upload` | AuthUser bearer, channel_access module, gate |
-| `core/crates/wabi-server/src/api/upload.rs:75` | API | `/upload` | `/group-avatar` | POST | `upload_group_avatar` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/upload.rs:76` | API | `/upload` | `/` | POST | `upload_simple` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:230` | API | `/user` | `/me` | GET | `get_current_user` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/user.rs:232` | API | `/user` | `/settings` | GET/POST/PUT | `get_settings, update_settings` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:238` | API | `/user` | `/profile/{id}` | GET | `get_user_profile` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:239` | API | `/user` | `/layout` | GET/POST/PUT | `get_layout, save_layout` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:245` | API | `/user` | `/theme` | GET/POST | `get_theme, save_theme` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:246` | API | `/user` | `/theme/reset` | POST | `reset_theme` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/user.rs:247` | API | `/user` | `/profile-media` | GET/POST | `get_profile_media, save_profile_media` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/tailcat.rs:119` | API | `(nested)` | `/status` | GET | `status` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/tailcat.rs:120` | API | `(nested)` | `/audit` | GET | `audit_tail` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:121` | API | `(nested)` | `/enable` | POST | `enable` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:122` | API | `(nested)` | `/disable` | POST | `disable` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:123` | API | `(nested)` | `/keys` | GET/POST | `list_keys, register_key` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:124` | API | `(nested)` | `/keys/{key_id}` | DELETE | `revoke_key` | admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:125` | API | `(nested)` | `/connect` | GET | `connect_info` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/tailcat.rs:126` | API | `(nested)` | `/port` | PUT | `set_port` | admin_auth (legacy admin extractor), gate |
+| `core/crates/wabi-server/src/api/tailcat.rs:127` | API | `(nested)` | `/keys/{key_id}/access` | PUT | `set_key_access` | admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/upload.rs:74` | API | `/upload` | `/resumable/init` | POST | `init_upload` | AuthUser bearer, channel_access module, gate |
+| `core/crates/wabi-server/src/api/upload.rs:75` | API | `/upload` | `/resumable/chunk` | PUT | `upload_chunk` | gate |
+| `core/crates/wabi-server/src/api/upload.rs:79` | API | `/upload` | `/resumable/complete` | POST | `complete_upload` | AuthUser bearer, channel_access module, gate |
+| `core/crates/wabi-server/src/api/upload.rs:80` | API | `/upload` | `/group-avatar` | POST | `upload_group_avatar` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/upload.rs:81` | API | `/upload` | `/` | POST | `upload_simple` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/user.rs:321` | API | `/user` | `/me` | GET | `get_current_user` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/user.rs:323` | API | `/user` | `/settings` | GET/POST/PUT | `get_settings, update_settings` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:329` | API | `/user` | `/profile/{id}` | GET | `get_user_profile` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:330` | API | `/user` | `/layout` | GET/POST/PUT | `get_layout, save_layout` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:336` | API | `/user` | `/theme` | GET/POST | `get_theme, save_theme` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:337` | API | `/user` | `/theme/reset` | POST | `reset_theme` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/user.rs:338` | API | `/user` | `/profile-media` | GET/POST | `get_profile_media, save_profile_media` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/voice_policy.rs:298` | API | `/voice-policy` | `/{channel_id}` | PUT | `put_policy_route` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:64` | API | `/whiteboard` | `/boards/{board_id}/images` | POST | `upload_whiteboard_image` | AuthUser bearer, channel policy, channel_access module, gate |
 | `core/crates/wabi-server/src/api/whiteboard.rs:65` | API | `/whiteboard` | `/boards/{board_id}/fonts` | GET/POST | `list_whiteboard_fonts, upload_whiteboard_font` | AuthUser bearer, channel policy, membership gate, gate |
@@ -361,11 +367,11 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/anchor.rs:1520` | other | `(root/helper/test)` | `/socket.io/` | GET | `close_with_reason` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/anchor.rs:1550` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/anchor.rs:1597` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/app_router.rs:1010` | other | `(root/helper/test)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1012` | other | `(root/helper/test)` | `/livez` | GET | `liveness_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1014` | other | `(root/helper/test)` | `/readyz` | GET | `readiness_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1017` | other | `(root/helper/test)` | `/metrics` | GET | `metrics_handler` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/app_router.rs:1037` | other | `(root/helper/test)` | `/uploads/{filename}` | GET/HEAD | `serve_upload, head_upload` | AuthUser bearer |
+| `core/crates/wabi-server/src/app_router.rs:1068` | other | `(root/helper/test)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1070` | other | `(root/helper/test)` | `/livez` | GET | `liveness_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1072` | other | `(root/helper/test)` | `/readyz` | GET | `readiness_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1075` | other | `(root/helper/test)` | `/metrics` | GET | `metrics_handler` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/app_router.rs:1090` | other | `(root/helper/test)` | `/uploads/{filename}` | GET/HEAD | `serve_upload, head_upload` | AuthUser bearer |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:235` | other | `(root/helper/test)` | `/livez` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:236` | other | `(root/helper/test)` | `/api/v1/sync/status` | GET | `status` | AuthUser bearer |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:237` | other | `(root/helper/test)` | `/api/v1/sync/push` | POST | `push` | no handler-level token — REVIEW |
@@ -376,15 +382,15 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:227` | other | `(root/helper/test)` | `/healthz` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/bin/wabi-instance-inbox.rs:228` | other | `(root/helper/test)` | `/archives/{id}` | GET/PUT | `receive_archive, download_archive` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/bot_delivery.rs:233` | other | `(root/helper/test)` | `/` | POST | `fake_webhook_handler` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/checkpoint_jobs.rs:1011` | other | `(root/helper/test)` | `/api/operator/checkpoints` | GET/POST | `status, start` | AuthUser bearer |
-| `core/crates/wabi-server/src/checkpoint_jobs.rs:1012` | other | `(root/helper/test)` | `/api/operator/checkpoints/` | GET/POST | `status, start` | AuthUser bearer |
-| `core/crates/wabi-server/src/checkpoint_jobs.rs:1013` | other | `(root/helper/test)` | `/api/operator/checkpoints/peer-verifications` | GET/POST | `peer_verification_status, start_peer_verification` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/checkpoint_jobs.rs:1014` | other | `(root/helper/test)` | `/api/operator/checkpoints/publications` | GET/POST | `publication_status, start_publication` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/checkpoint_jobs.rs:1015` | other | `(root/helper/test)` | `/api/operator/checkpoints/{id}/source-context` | GET | `source_context` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/checkpoint_jobs.rs:1014` | other | `(root/helper/test)` | `/api/operator/checkpoints` | GET/POST | `status, start` | AuthUser bearer |
+| `core/crates/wabi-server/src/checkpoint_jobs.rs:1015` | other | `(root/helper/test)` | `/api/operator/checkpoints/` | GET/POST | `status, start` | AuthUser bearer |
+| `core/crates/wabi-server/src/checkpoint_jobs.rs:1016` | other | `(root/helper/test)` | `/api/operator/checkpoints/peer-verifications` | GET/POST | `peer_verification_status, start_peer_verification` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/checkpoint_jobs.rs:1017` | other | `(root/helper/test)` | `/api/operator/checkpoints/publications` | GET/POST | `publication_status, start_publication` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/checkpoint_jobs.rs:1018` | other | `(root/helper/test)` | `/api/operator/checkpoints/{id}/source-context` | GET | `source_context` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/helper_api.rs:53` | other | `(root/helper/test)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/helper_api.rs:54` | other | `(root/helper/test)` | `/verify-token` | GET | `verify_token_handler` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/helper_client.rs:733` | other | `(root/helper/test)` | `/credential-sink` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/helper_client.rs:744` | other | `(root/helper/test)` | `/join` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/helper_client.rs:745` | other | `(root/helper/test)` | `/credential-sink` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
+| `core/crates/wabi-server/src/helper_client.rs:756` | other | `(root/helper/test)` | `/join` | POST | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/rate_limit.rs:267` | other | `(root/helper/test)` | `/channels/{channel}/messages/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/rate_limit.rs:268` | other | `(root/helper/test)` | `/users/{id}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/rate_limit.rs:270` | other | `(root/helper/test)` | `/uploads/{filename}` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
@@ -395,104 +401,104 @@ scan, not a claim that a fixture router is production-exposed.
 
 | Line | Event | Handler | Outer guard | Handler guard evidence |
 | --- | --- | --- | --- | --- |
-| `wiring.rs:44` | `join` | `on_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, authentication helper, gate |
-| `wiring.rs:52` | `update-profile` | `on_update_profile` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:61` | `n` | `on_update_profile` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:72` | `set-presence` | `on_set_presence` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:80` | `rejoin` | `(inline)` | REVIEW: no scoped wrapper | router-level only |
-| `wiring.rs:84` | `join-channel` | `on_join_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, channel_access module, socket identity, authentication helper, role, gate |
-| `wiring.rs:92` | `message` | `on_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, channel_access module, socket identity, owner, gate |
-| `wiring.rs:100` | `load-history` | `on_load_history` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, socket identity |
-| `wiring.rs:108` | `delete-message` | `on_delete_message` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:116` | `typing` | `on_typing` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:124` | `clear-channel-messages` | `on_clear_channel_messages` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
-| `wiring.rs:132` | `voice-channel-join` | `on_voice_channel_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
-| `wiring.rs:140` | `voice-channel-subscribe` | `on_voice_channel_subscribe` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
-| `wiring.rs:148` | `voice-channel-unsubscribe` | `on_voice_channel_unsubscribe` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
-| `wiring.rs:156` | `voice-channel-leave` | `on_voice_channel_leave` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
-| `wiring.rs:164` | `voice-channel-kick` | `on_voice_channel_kick` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
-| `wiring.rs:172` | `set-voice-transmit-mode` | `on_set_voice_transmit_mode` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:180` | `voice-self-state` | `on_voice_self_state` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:188` | `call-initiate` | `on_call_initiate` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:196` | `call-answer` | `on_call_answer` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:204` | `call-reject` | `on_call_reject` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:212` | `call-cancel` | `on_call_cancel` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:220` | `call-end` | `on_call_end` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:228` | `call-route-change` | `on_call_route_change` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:236` | `group-call-leave` | `on_group_call_leave` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:244` | `group-call-stop-ringing` | `on_group_call_stop_ringing` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:252` | `create-dm` | `on_create_dm` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:260` | `create-group` | `on_create_group` | scoped_socket_event | membership gate, gate |
-| `wiring.rs:268` | `delete-dm` | `on_delete_dm` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:276` | `ban-user` | `on_ban_user` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:284` | `voice-mute` | `on_voice_mute` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:292` | `voice-unmute` | `on_voice_unmute` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:300` | `voice-deafen` | `on_voice_deafen` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:308` | `voice-undeafen` | `on_voice_undeafen` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:316` | `kick-group-member` | `on_kick_group_member` | scoped_socket_event | no handler-level token — REVIEW |
-| `wiring.rs:324` | `leave-group` | `on_leave_group` | scoped_socket_event | no handler-level token — REVIEW |
-| `wiring.rs:332` | `add-group-member` | `on_add_group_member` | scoped_socket_event | no handler-level token — REVIEW |
-| `wiring.rs:340` | `update-group-avatar` | `on_update_group_avatar` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:348` | `edit-message` | `on_edit_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, owner |
-| `wiring.rs:356` | `toggle-pin-message` | `on_toggle_pin` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
-| `wiring.rs:367` | `wabidb-ping` | `(inline)` | REVIEW: no scoped wrapper | router-level only |
-| `wiring.rs:376` | `call-offer` | `on_call_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:384` | `call-answer-sdp` | `(inline)` | scoped_socket_event + membership_gate.read_owned() | router-level only |
-| `wiring.rs:408` | `call-ice-candidate` | `(inline)` | scoped_socket_event + membership_gate.read_owned() | router-level only |
-| `wiring.rs:432` | `get-emojis` | `handle_get_emojis` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:440` | `delete-emoji` | `handle_delete_emoji` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:448` | `add-emoji-reaction` | `on_add_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:463` | `remove-emoji-reaction` | `on_remove_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:478` | `get-role-definitions` | `handle_get_role_definitions` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:486` | `assign-role` | `handle_assign_role` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, owner, gate |
-| `wiring.rs:496` | `admin-ban-user` | `handle_admin_ban_user` | membership_gate.read_owned() + instance_operations::scoped | socket identity, owner, authentication helper |
-| `wiring.rs:506` | `admin-unban-user` | `handle_admin_unban_user` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:515` | `toggle-reception` | `handle_toggle_reception` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
-| `wiring.rs:523` | `remove-role` | `handle_remove_role` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, owner, gate |
-| `wiring.rs:531` | `lore-roles-list` | `handle_lore_roles_list` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:540` | `lore-roles-upsert` | `handle_lore_roles_upsert` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:549` | `lore-roles-delete` | `handle_lore_roles_delete` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:557` | `lore-roles-set-default` | `handle_lore_roles_set_default` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:565` | `get-badge-catalog` | `handle_get_badge_catalog` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:573` | `assign-badge` | `handle_assign_badge` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:581` | `remove-badge` | `handle_remove_badge` | scoped_socket_event + membership_gate.read_owned() | socket identity |
-| `wiring.rs:589` | `update-channel-settings` | `handle_update_channel_settings` | scoped_socket_event | channel policy, membership gate, gate |
-| `wiring.rs:597` | `set-role-display-name` | `handle_set_role_display_name` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:605` | `join-wabidb-call` | `on_join_wabidb_call` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity |
-| `wiring.rs:615` | `wabidb-media` | `on_wabidb_media` | scoped_socket_event + membership_gate.read_owned() | authentication helper |
-| `wiring.rs:623` | `start-screen-share` | `on_start_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:631` | `stop-screen-share` | `on_stop_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:641` | `call-recording-set-active` | `on_call_recording_set_active` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:649` | `webrtc-offer` | `on_webrtc_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:657` | `webrtc-answer` | `on_webrtc_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:665` | `webrtc-ice-candidate` | `on_webrtc_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:673` | `p2p-offer` | `on_p2p_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:681` | `p2p-answer` | `on_p2p_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:689` | `p2p-ice-candidate` | `on_p2p_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:697` | `create-thread` | `on_create_thread` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module |
-| `wiring.rs:705` | `pin-channel` | `on_pin_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:713` | `unpin-channel` | `on_unpin_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:721` | `reorder-channels` | `on_reorder_channels` | scoped_socket_event | channel_access module, socket identity, membership gate, gate |
-| `wiring.rs:729` | `retry-message` | `on_retry_message` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:737` | `mark-messages-as-read` | `on_mark_messages_as_read` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:745` | `mark-channel-as-read` | `on_mark_channel_as_read` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:753` | `sync-newer` | `on_sync_newer` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:761` | `create-breakout-rooms` | `on_create_breakout_rooms` | scoped_socket_event + membership_gate.read_owned() | gate |
-| `wiring.rs:769` | `close-breakout-rooms` | `on_close_breakout_rooms` | scoped_socket_event + membership_gate.read_owned() | channel policy |
-| `wiring.rs:777` | `move-user-to-breakout` | `on_move_user_to_breakout` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:785` | `move-user-to-voice-channel` | `on_move_user_to_voice_channel` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:793` | `whiteboard:join` | `on_whiteboard_join` | scoped_socket_event + membership_gate.read_owned() | socket identity, gate |
-| `wiring.rs:801` | `whiteboard:leave` | `on_whiteboard_leave` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
-| `wiring.rs:809` | `whiteboard:snapshot` | `on_whiteboard_snapshot` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
-| `wiring.rs:817` | `whiteboard:patch` | `on_whiteboard_patch` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
-| `wiring.rs:825` | `whiteboard:cursor` | `on_whiteboard_cursor` | scoped_socket_event + membership_gate.read_owned() | channel policy, socket identity, gate |
-| `wiring.rs:834` | `game:join` | `on_game_join` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
-| `wiring.rs:841` | `game:leave` | `on_game_leave` | scoped_socket_event + membership_gate.read_owned() | no resource guard by design: only removes the caller's own socket from a broadcast room; runtime add-on gate + bounded channelId applied. Refusing to leave on revoked access would keep a removed user subscribed (2026-11 audit F-08) |
-| `wiring.rs:848` | `game:create` | `on_game_create` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
-| `wiring.rs:855` | `game:claim` | `on_game_claim` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
-| `wiring.rs:862` | `game:move` | `on_game_move` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
-| `wiring.rs:869` | `game:pass` | `on_game_pass` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
-| `wiring.rs:876` | `game:resign` | `on_game_resign` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:66` | `join` | `on_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, authentication helper, gate |
+| `wiring.rs:74` | `update-profile` | `on_update_profile` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:83` | `n` | `on_update_profile` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:94` | `set-presence` | `on_set_presence` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:102` | `rejoin` | `(inline)` | REVIEW: no scoped wrapper | router-level only |
+| `wiring.rs:108` | `join-channel` | `on_join_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, channel_access module, socket identity, authentication helper, role, gate |
+| `wiring.rs:116` | `message` | `on_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, channel_access module, socket identity, owner, gate |
+| `wiring.rs:124` | `load-history` | `on_load_history` | scoped_socket_event + membership_gate.read_owned() | channel policy, DM policy, socket identity |
+| `wiring.rs:132` | `delete-message` | `on_delete_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
+| `wiring.rs:140` | `typing` | `on_typing` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:148` | `clear-channel-messages` | `on_clear_channel_messages` | scoped_socket_event + membership_gate.read_owned() | channel policy, owner |
+| `wiring.rs:156` | `voice-channel-join` | `on_voice_channel_join` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
+| `wiring.rs:164` | `voice-channel-subscribe` | `on_voice_channel_subscribe` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
+| `wiring.rs:172` | `voice-channel-unsubscribe` | `on_voice_channel_unsubscribe` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
+| `wiring.rs:180` | `voice-channel-leave` | `on_voice_channel_leave` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
+| `wiring.rs:188` | `voice-channel-kick` | `on_voice_channel_kick` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
+| `wiring.rs:196` | `set-voice-transmit-mode` | `on_set_voice_transmit_mode` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:204` | `voice-self-state` | `on_voice_self_state` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:212` | `call-initiate` | `on_call_initiate` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:220` | `call-answer` | `on_call_answer` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:228` | `call-reject` | `on_call_reject` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:236` | `call-cancel` | `on_call_cancel` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:244` | `call-end` | `on_call_end` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:252` | `call-route-change` | `on_call_route_change` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:260` | `group-call-leave` | `on_group_call_leave` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:268` | `group-call-stop-ringing` | `on_group_call_stop_ringing` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:276` | `create-dm` | `on_create_dm` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:284` | `create-group` | `on_create_group` | scoped_socket_event | membership gate, gate |
+| `wiring.rs:292` | `delete-dm` | `on_delete_dm` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module |
+| `wiring.rs:300` | `ban-user` | `on_ban_user` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:308` | `voice-mute` | `on_voice_mute` | scoped_socket_event + membership_gate.read_owned() | owner |
+| `wiring.rs:316` | `voice-unmute` | `on_voice_unmute` | scoped_socket_event + membership_gate.read_owned() | owner |
+| `wiring.rs:324` | `voice-deafen` | `on_voice_deafen` | scoped_socket_event + membership_gate.read_owned() | owner |
+| `wiring.rs:332` | `voice-undeafen` | `on_voice_undeafen` | scoped_socket_event + membership_gate.read_owned() | owner |
+| `wiring.rs:340` | `kick-group-member` | `on_kick_group_member` | scoped_socket_event | no handler-level token — REVIEW |
+| `wiring.rs:348` | `leave-group` | `on_leave_group` | scoped_socket_event | no handler-level token — REVIEW |
+| `wiring.rs:356` | `add-group-member` | `on_add_group_member` | scoped_socket_event | no handler-level token — REVIEW |
+| `wiring.rs:364` | `update-group-avatar` | `on_update_group_avatar` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:372` | `edit-message` | `on_edit_message` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, owner |
+| `wiring.rs:380` | `toggle-pin-message` | `on_toggle_pin` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, owner |
+| `wiring.rs:391` | `wabidb-ping` | `(inline)` | REVIEW: no scoped wrapper | router-level only |
+| `wiring.rs:399` | `call-offer` | `on_call_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:407` | `call-answer-sdp` | `(inline)` | scoped_socket_event + membership_gate.read_owned() | router-level only |
+| `wiring.rs:431` | `call-ice-candidate` | `(inline)` | scoped_socket_event + membership_gate.read_owned() | router-level only |
+| `wiring.rs:455` | `get-emojis` | `handle_get_emojis` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:463` | `delete-emoji` | `handle_delete_emoji` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
+| `wiring.rs:471` | `add-emoji-reaction` | `on_add_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:486` | `remove-emoji-reaction` | `on_remove_emoji_reaction` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:501` | `get-role-definitions` | `handle_get_role_definitions` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:509` | `assign-role` | `handle_assign_role` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, owner, gate |
+| `wiring.rs:519` | `admin-ban-user` | `handle_admin_ban_user` | membership_gate.read_owned() + instance_operations::scoped | socket identity, owner, authentication helper |
+| `wiring.rs:534` | `admin-unban-user` | `handle_admin_unban_user` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
+| `wiring.rs:543` | `toggle-reception` | `handle_toggle_reception` | scoped_socket_event + membership_gate.read_owned() | socket identity, owner |
+| `wiring.rs:551` | `remove-role` | `handle_remove_role` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, owner, gate |
+| `wiring.rs:559` | `lore-roles-list` | `handle_lore_roles_list` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:568` | `lore-roles-upsert` | `handle_lore_roles_upsert` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:577` | `lore-roles-delete` | `handle_lore_roles_delete` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:585` | `lore-roles-set-default` | `handle_lore_roles_set_default` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:593` | `get-badge-catalog` | `handle_get_badge_catalog` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:601` | `assign-badge` | `handle_assign_badge` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:609` | `remove-badge` | `handle_remove_badge` | scoped_socket_event + membership_gate.read_owned() | socket identity |
+| `wiring.rs:617` | `update-channel-settings` | `handle_update_channel_settings` | scoped_socket_event | channel policy, membership gate, gate |
+| `wiring.rs:625` | `set-role-display-name` | `handle_set_role_display_name` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:633` | `join-wabidb-call` | `on_join_wabidb_call` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, socket identity |
+| `wiring.rs:643` | `wabidb-media` | `on_wabidb_media` | scoped_socket_event + membership_gate.read_owned() | authentication helper |
+| `wiring.rs:651` | `start-screen-share` | `on_start_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:659` | `stop-screen-share` | `on_stop_screen_share` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:669` | `call-recording-set-active` | `on_call_recording_set_active` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:677` | `webrtc-offer` | `on_webrtc_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:685` | `webrtc-answer` | `on_webrtc_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:693` | `webrtc-ice-candidate` | `on_webrtc_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:701` | `p2p-offer` | `on_p2p_offer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:709` | `p2p-answer` | `on_p2p_answer` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:717` | `p2p-ice-candidate` | `on_p2p_ice_candidate` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:725` | `create-thread` | `on_create_thread` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module |
+| `wiring.rs:733` | `pin-channel` | `on_pin_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:741` | `unpin-channel` | `on_unpin_channel` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:749` | `reorder-channels` | `on_reorder_channels` | scoped_socket_event | socket identity, membership gate, gate |
+| `wiring.rs:757` | `retry-message` | `on_retry_message` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:765` | `mark-messages-as-read` | `on_mark_messages_as_read` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:773` | `mark-channel-as-read` | `on_mark_channel_as_read` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:781` | `sync-newer` | `on_sync_newer` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:789` | `create-breakout-rooms` | `on_create_breakout_rooms` | scoped_socket_event + membership_gate.read_owned() | gate |
+| `wiring.rs:797` | `close-breakout-rooms` | `on_close_breakout_rooms` | scoped_socket_event + membership_gate.read_owned() | channel policy |
+| `wiring.rs:805` | `move-user-to-breakout` | `on_move_user_to_breakout` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
+| `wiring.rs:813` | `move-user-to-voice-channel` | `on_move_user_to_voice_channel` | scoped_socket_event + membership_gate.read_owned() | channel_access module, gate |
+| `wiring.rs:821` | `whiteboard:join` | `on_whiteboard_join` | scoped_socket_event + membership_gate.read_owned() | socket identity, gate |
+| `wiring.rs:829` | `whiteboard:leave` | `on_whiteboard_leave` | scoped_socket_event + membership_gate.read_owned() | no handler-level token — REVIEW |
+| `wiring.rs:837` | `whiteboard:snapshot` | `on_whiteboard_snapshot` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
+| `wiring.rs:845` | `whiteboard:patch` | `on_whiteboard_patch` | scoped_socket_event + membership_gate.read_owned() | channel_access module, socket identity, gate |
+| `wiring.rs:853` | `whiteboard:cursor` | `on_whiteboard_cursor` | scoped_socket_event + membership_gate.read_owned() | channel policy, channel_access module, gate |
+| `wiring.rs:862` | `game:join` | `on_game_join` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:869` | `game:leave` | `on_game_leave` | scoped_socket_event + membership_gate.read_owned() | no resource guard by design: only removes the caller's own socket from a broadcast room; runtime add-on gate + bounded channelId applied. Refusing to leave on revoked access would keep a removed user subscribed (2026-11 audit F-08) |
+| `wiring.rs:876` | `game:create` | `on_game_create` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:883` | `game:claim` | `on_game_claim` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:890` | `game:move` | `on_game_move` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:897` | `game:pass` | `on_game_pass` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
+| `wiring.rs:904` | `game:resign` | `on_game_resign` | scoped_socket_event + membership_gate.read_owned() | channel policy, runtime add-on gate |
 
 ## Known completeness limits
 

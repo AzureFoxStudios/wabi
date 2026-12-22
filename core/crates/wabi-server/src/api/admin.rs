@@ -763,6 +763,8 @@ fn policy_default(key: &str) -> Value {
         }
         "translator_assist" => json!({ "communityTranslatorUrl": "", "label": "" }),
         "staff_peer_actions" => json!({ "adminsOnAdmins": false }),
+        "ai_space_marking" => json!({ "adminsMayMark": true }),
+        "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         _ => json!({}),
     }
 }
@@ -835,6 +837,8 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "community_node_announcements"
             | "translator_assist"
             | "staff_peer_actions"
+            | "ai_space_marking"
+            | "bot_blob_downloads"
     )
 }
 
@@ -844,6 +848,42 @@ fn is_valid_policy_key(key: &str) -> bool {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct StaffPeerActionsInput {
     admins_on_admins: bool,
+}
+
+/// The only body the owner may send for `ai_space_marking`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AiSpaceMarkingInput {
+    admins_may_mark: bool,
+}
+
+/// The only body the owner may send for `bot_blob_downloads`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct BotBlobDownloadsInput {
+    bots_may_download: bool,
+}
+
+/// Turning a sensitive owner setting on needs a password step-up the owner
+/// made in the last two minutes.
+async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState, actor: i64) -> Result<(), Response> {
+    let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
+        return Err(json_error(
+            StatusCode::UNAUTHORIZED,
+            "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
+        ));
+    };
+    if let Err(e) = verify_stepup_token(state, token, actor).await {
+        return Err(json_error(StatusCode::UNAUTHORIZED, &e.to_string()));
+    }
+    let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+        Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
+        Err(_) => false,
+    };
+    if !fresh {
+        return Err(json_error(StatusCode::UNAUTHORIZED, "Confirm your password again to turn this on"));
+    }
+    Ok(())
 }
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -1282,7 +1322,8 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    if key == "staff_peer_actions" && !state.is_owner(actor).await {
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads");
+    if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
             "Only the server owner can change this setting",
@@ -1312,26 +1353,10 @@ async fn save_policy(
             Err(error) => return policy_unavailable(&error),
         };
         if requested && !current {
-            // Turning the switch on needs a password step-up the owner made
-            // in the last two minutes; turning it off never does.
-            let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
-                return json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "Step-up authentication required: present an X-Stepup-Token from POST /api/auth/stepup",
-                );
-            };
-            if let Err(e) = verify_stepup_token(&state, token, actor).await {
-                return json_error(StatusCode::UNAUTHORIZED, &e.to_string());
-            }
-            let fresh = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
-                Ok(claims) => chrono::Utc::now().timestamp() - claims.iat <= 120,
-                Err(_) => false,
-            };
-            if !fresh {
-                return json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "Confirm your password again to turn this on",
-                );
+            // Turning the switch on needs a recent password step-up; turning
+            // it off never does.
+            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+                return refusal;
             }
         }
         let value = json!({
@@ -1348,6 +1373,62 @@ async fn save_policy(
         // the signal carries no value.
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("staff-peer-actions-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "ai_space_marking" {
+        let requested = match serde_json::from_value::<AiSpaceMarkingInput>(input.config.clone()) {
+            Ok(input) => input.admins_may_mark,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayMark": true|false}"#),
+        };
+        let value = json!({
+            "adminsMayMark": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, admins_may_mark = requested, "ai_space_marking setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("ai-space-marking-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_blob_downloads" {
+        let requested = match serde_json::from_value::<BotBlobDownloadsInput>(input.config.clone()) {
+            Ok(input) => input.bots_may_download,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"botsMayDownload": true|false}"#),
+        };
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A value that is missing or malformed counts as off here, so saving
+        // "on" for the first time is confirmed with a password and recorded,
+        // although bots may already download while nothing is saved.
+        let current = match guard.get(&key) {
+            Ok(value) => value
+                .as_ref()
+                .and_then(|value| value.get("botsMayDownload"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+                return refusal;
+            }
+        }
+        let value = json!({
+            "botsMayDownload": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, bots_may_download = requested, "bot_blob_downloads setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }

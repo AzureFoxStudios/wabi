@@ -219,7 +219,11 @@ none is online. A bot key still counts as an account
 credential for `GET /api/blobs/{hash}` and its `/meta` route, which since the
 same branch need an account credential or a paired blob-cache helper's node
 credential (`x-wabi-node-id`, `x-wabi-node-secret`) and have no per-room
-check; whether bots keep that is an open owner question.
+check for people. The owner decides whether bots keep these two routes with the
+setting `bot_blob_downloads`: on while nothing is saved, off when the settings
+file or the saved value cannot be read, and turning it on needs the owner's
+password again. It covers these two routes only: not uploads, and not
+`/uploads` links, which open for anyone who has the link.
 
 **Bot chat posts must answer a call.** `POST /api/bot/send-message` requires
 `replyTo`: a message in the same channel, not deleted, written by a person (not

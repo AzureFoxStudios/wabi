@@ -36,6 +36,10 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 `admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
 
+## Bot download and room marking settings
+
+The same `admin_policies.json` holds two more owner settings, on a branch that is not merged yet: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
+
 ## Voice moderation upgrade recovery
 
 Older server builds committed mute/deafen events without projecting them into

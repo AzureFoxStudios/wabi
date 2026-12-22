@@ -20,7 +20,9 @@
 //! capability (`x-wabi-node-id` + `x-wabi-node-secret`). Anyone else gets 401
 //! before the hash is looked up, so a stranger cannot fetch a blob or learn
 //! whether a hash exists. There is no per-room check: a signed-in account can
-//! fetch any blob whose hash it knows.
+//! fetch any blob whose hash it knows. The owner can turn these two routes off
+//! for bots (`bot_blob_downloads`, on while nothing is saved); people, guests
+//! and helper nodes are not affected.
 //!
 //! Phase 3: primary stores all blobs. Helper cache nodes mirror via jobs.
 
@@ -129,30 +131,33 @@ const NODE_ID_HEADER: &str = "x-wabi-node-id";
 const NODE_SECRET_HEADER: &str = "x-wabi-node-secret";
 
 /// Who may read a blob's bytes or details: a signed-in account, or a paired,
-/// non-revoked helper node that has the blob-cache capability.
+/// non-revoked helper node that has the blob-cache capability. A bot's key is
+/// refused while the owner's `bot_blob_downloads` setting is off, whatever
+/// node headers it also sends. Checked before the hash is looked up.
 async fn admit_blob_reader(
     state: &AppState,
     auth: &OptionalAuthUser,
     headers: &HeaderMap,
-) -> bool {
-    if auth.0.is_some() {
-        return true;
+) -> Result<(), BlobApiError> {
+    if let Some(user) = &auth.0 {
+        if user.is_bot && !state.bot_blob_downloads_allowed().await {
+            return Err(BlobApiError::BotRefused);
+        }
+        return Ok(());
     }
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     let (Some(node_id), Some(node_secret)) =
         (header(NODE_ID_HEADER), header(NODE_SECRET_HEADER))
     else {
-        return false;
+        return Err(BlobApiError::Unauthorized);
     };
     match state
         .node_registry
         .authenticate_node(node_id, node_secret)
         .await
     {
-        Ok(node) => node
-            .capabilities
-            .contains(&crate::nodes::NodeCapability::BlobCache),
-        Err(_) => false,
+        Ok(node) if node.capabilities.contains(&crate::nodes::NodeCapability::BlobCache) => Ok(()),
+        _ => Err(BlobApiError::Unauthorized),
     }
 }
 
@@ -163,9 +168,7 @@ async fn download_blob(
     Path(hash): Path<String>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, BlobApiError> {
-    if !admit_blob_reader(&state, &auth, &headers).await {
-        return Err(BlobApiError::Unauthorized);
-    }
+    admit_blob_reader(&state, &auth, &headers).await?;
     let meta = state
         .blob_registry
         .get_meta(&hash)
@@ -266,9 +269,7 @@ async fn blob_meta(
     Path(hash): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<crate::blobs::BlobMeta>, BlobApiError> {
-    if !admit_blob_reader(&state, &auth, &headers).await {
-        return Err(BlobApiError::Unauthorized);
-    }
+    admit_blob_reader(&state, &auth, &headers).await?;
     let meta = state
         .blob_registry
         .get_meta(&hash)
@@ -327,6 +328,8 @@ pub enum BlobApiError {
     TagRefused,
     /// The upload's channelId could not be checked.
     TagUnavailable,
+    /// The owner turned downloads by fingerprint off for bots.
+    BotRefused,
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -358,6 +361,7 @@ impl IntoResponse for BlobApiError {
                 (StatusCode::SERVICE_UNAVAILABLE, "storage could not be checked")
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
+            BlobApiError::BotRefused => (StatusCode::FORBIDDEN, "bot downloads are off on this server"),
             BlobApiError::TagUnavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }

@@ -1943,6 +1943,48 @@
   },
   {
    "method": "GET",
+   "path": "/server-center/ai-spaces",
+   "handler": "list_ai_spaces",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/ai-spaces-changes",
+   "handler": "list_ai_space_changes",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/ai-spaces-default",
+   "handler": "put_ai_spaces_default",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/ai-spaces/reset",
+   "handler": "reset_ai_spaces",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/server-center/ai-spaces/{channel_id}",
+   "handler": "get_ai_space",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/server-center/ai-spaces/{channel_id}",
+   "handler": "put_ai_space",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/server-center/bans",
    "handler": "list_account_bans",
    "source": "core/crates/wabi-server/src/api/server_center.rs",
