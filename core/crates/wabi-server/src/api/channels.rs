@@ -17,7 +17,8 @@ use crate::error::{AppError, Result};
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
-fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
+/// The kind of a channel in the words the API uses (`channel_type`).
+pub(crate) fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
     use wabidb::domain::ChannelKind::*;
     let s = match kind {
         Text => if asset_storage { "lore" } else { "text" },

@@ -94,7 +94,14 @@ Simplest for trusted/local groups. Use LAN, WireGuard, Tailscale/Headscale, or e
 
 Put Caddy/nginx/Traefik or another TLS reverse proxy in front of Wabi. A public origin should use HTTPS.
 
-A proxy on the same host as Wabi should set `X-Forwarded-For` (or `X-Real-IP`) on every request it relays, so rate limiting and address bans see the real client. Caddy does this by default; nginx does not, so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
+Behind a proxy, rate limiting and address bans see the real client only if you do both of these:
+
+1. The proxy sets `X-Forwarded-For` on every request it relays. Caddy does this by default; nginx does not, so add `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+2. Wabi knows the proxy: set `WABI_TRUSTED_PROXIES` to the address the proxy connects from and restart Wabi. For a proxy on the same host that reaches Wabi over `127.0.0.1`, that is `WABI_TRUSTED_PROXIES=127.0.0.1/32`. Write the part after the slash: Wabi ignores a plain `127.0.0.1` without a message.
+
+Without the second step Wabi ignores the header. All visitors then share one rate limit, and a ban of one visitor's address has no effect. `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run.
+
+The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
 
 ### Cloudflare Tunnel
 
