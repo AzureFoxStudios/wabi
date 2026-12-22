@@ -1296,7 +1296,7 @@ class MediaNodeRemovalTests(unittest.TestCase):
     livekit/protocol 17c16cf496fd, the commit livekit-server v1.13.6 pins, with
     its default server options. They pin what the node is asked to do; they
     cannot prove whether a removed client can rejoin with a token LiveKit
-    itself handed out, or whether a 30-second watch is fast enough.
+    itself handed out, or whether a watch every 10 to 30 seconds is fast enough.
     """
 
     TAG = "0123456789abcdef"
@@ -2809,7 +2809,8 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
 
     def test_a_return_never_shortens_the_hour_and_goes_on_for_the_whole_account(self):
         """One early return does not end the watch twelve minutes later. A late one
-        keeps it going for the account's other devices too."""
+        of a device not seen before keeps it going for the account's other devices
+        too. A device already watched by its name prolongs only its own watch."""
         cutoff = 1_000_600
         for kind in ("sign-out", "ban"):
             people = {self.A: []}

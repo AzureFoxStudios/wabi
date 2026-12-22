@@ -323,8 +323,9 @@ revocation, each of them stays placed on the old node, and people in that channe
 cannot join a LiveKit call. The server's owner closes each such room
 (`GET /api/media/rooms` lists them, `POST /api/media/rooms/{id}/close` closes
 one). The next join makes a new room and places it again. The rooms of a direct or
-group chat are private to its members: only they can see or close those. This
-paragraph was read in the server's code, not tried.
+group chat are private to its members: either person can close the room of a
+direct chat, and only the group's owner that of a group. This paragraph was read
+in the server's code, not tried.
 
 ## 5. Trust boundary
 

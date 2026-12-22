@@ -1187,6 +1187,7 @@ class AuthoritySession:
     def remove_room_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
         """A kick or a channel ban takes one account out of the named rooms and
         keeps its devices out for an hour, or a release lifts that account's bans.
+        A ban goes on longer for a device that keeps coming back.
 
         A kick and a ban run on the same worker and queue as the s1 removal, so a
         slow LiveKit call never holds up a join token. A release asks LiveKit
@@ -1602,7 +1603,9 @@ class AuthoritySession:
     def remove_livekit_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
         """A sign-out or a ban from the server takes people out of the named rooms
         and keeps them out, for an hour or until 12 minutes after a device's last
-        return without Wabi, whichever is later.
+        return without Wabi, whichever is later. Once a device is watched by its
+        name, its returns prolong only that: the watch on its whole account can
+        end before, and then no longer covers a device this node never saw.
 
         The job names devices, ended sign-ins, whole accounts or everyone, and the
         sign-ins to leave alone. Called from the worker with the raw job payload.
