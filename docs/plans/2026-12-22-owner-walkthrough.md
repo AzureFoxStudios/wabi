@@ -1,0 +1,103 @@
+# First-time set-up for the owner, who may let guests in, and deleting a voice room
+
+22 December 2026. Built on branch `claude/owner-walkthrough`, from the audit branch at `ccbd515`. On that
+branch only: not in `main`, not live. Task records: `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`
+(`dash-one-control-per-rule`, `g1-*`, `ob-*`, `g3-*`).
+
+The owner's words: "an onboarding "here's all the shit with admins what do you want user who's setting up
+this wabi?"", "separate into different tabs so people know how many things there are for a first time setup
+and understand this is all a one time thing unless they go back", "owner decides if admins can do owner-y
+things", and, about deleting a voice room that holds a text room, "we actually delete it."
+
+## What a person notices
+
+- The owner of a brand-new server sees **First-time set-up** right after the first sign-in: six numbered
+  parts, each of which can be saved, kept as it is or skipped. After Finish or Skip it never opens by
+  itself again. Admin › Rules overview has a button **Review set-up choices** for the owner.
+- Settings › Admin has a switch **Admins can turn guest access on**. It is off: only the owner lets guests
+  in. Admins still close guest access.
+- Admin › Storage has a switch for bots that download files by fingerprint. The server had the rule
+  already; no screen could change it.
+- Deleting a voice room deletes every room inside it, and the question before it says how many and what
+  stays on the server.
+
+## A. One control per rule
+
+`frontend/src/lib/serverRulesControls.ts` names, for every rule, the one file that changes it and where
+that file is shown. `serverRulesControls.test.ts` checks it against the source: one reachable place for each
+control, none on the Rules overview, and no other file that saves the same setting, except those listed with
+a reason. The listed ones are the first sign-in screen (who can join) and the set-up walkthrough.
+
+## B. Who may let guests in
+
+`guest_access_opening` in `admin_policies.json`: `{adminsMayOpen, changedBy, changedAt}`. Only the owner
+changes it, without a password (as the task record has it). Only a saved `true` counts: nothing saved, a wrong
+value or an unreadable file means the owner alone.
+
+The rule sits in the one route that saves the join setting. An admin's save is refused (403, nothing
+written, no guest signed out) only when all three hold: the saved setting takes no guests, the new one does,
+and the switch is not on. The comparison and the write happen under the same lock, on the same file, so the
+owner's "off" cannot be overtaken. Invite only, Closed, guests off and raid mode stay with every admin.
+Ending raid mode early also stays with them; when guest access was on before, guests can join again.
+
+An admin who closes guest access with a notice can no longer take that back: opening is the owner's.
+
+## C. The walkthrough
+
+### Who sees it, and when
+
+`server_center.json` gets one field, `ownerSetupPending`. The server sets it once, when the first account
+claims a new server. Missing reads as false, so a server that was already set up is never interrupted.
+
+- `GET /api/server-center/reception` carries `ownerSetupPending` **for the owner only**. For everybody else
+  the field is left out, not `false`: they are not told that there is such a thing. (The record had `false`.)
+- `POST /api/server-center/owner-setup/done` clears it. No sign-in: 401. Anybody but the owner, bots and
+  guests included: 403, and nothing changes. It changes no rule.
+
+The app opens the walkthrough when the owner's answer says so, in place of the Admin pages, so there is one
+thing on screen. Nothing else in the app waits for it. **Skip set-up** and **Close set-up** close it at once;
+the "done" is sent afterwards, and when it fails the app only says that the screen may appear once more.
+Changing to another saved server closes it. If the rules cannot be read, it says so, offers to try again and
+to skip.
+
+### The parts
+
+| Part | Rules | Saved by |
+|---|---|---|
+| Admins | act on other admins; delete channels; word filters on what admins write; call helper machines | each rule's own route |
+| Moderators | who handles reports | its own route |
+| Guests | who may turn guest access on; own picture and banner; look-alike names | each rule's own route |
+| Bots | download a file by fingerprint | its own route |
+| Rules | the existing editor for the rules members read | its own Publish button |
+| Roles | the existing editor for community roles | its own Save button |
+
+One table says which rule has a step, with the exact body for each choice and which choice needs the owner's
+password: `core/crates/wabi-server/tests/fixtures/owner_setup_recipes.json`. Its `noStep` half gives the reason
+for every other rule of the overview. Server tests send each body to the real route; app tests compare the
+app's own copy with the file. A new rule fails the app test until it has a step or a reason.
+
+A choice starts on what holds now. Only what the owner changed is sent, one request for each rule. When a
+change needs the password it is asked once for that part and checked before anything is saved, so a wrong
+password means nothing was saved. If a later request fails the screen names what was saved and what was not.
+Before saving, the rules are read again: when one of them was changed meanwhile (a second device), nothing is
+saved and the owner sees the new value first.
+
+### Defaults that are not the strictest choice
+
+`server_rules_owner_strict.json` holds what the server does for each rule when its file cannot be read. It is
+taken from the real route. A default that differs gets the sentence "This default is not the strictest
+choice", with the stricter one named. Today: who may add call helper machines, who handles reports, word
+filters on what admins write, and bot downloads.
+
+For word filters the server falls back to "a match is refused". The third choice, "the same as for members",
+is not simply stricter: it can time out an admin but lets a filter that only marks a message do just that.
+So the screen names "a match is refused" as the stricter choice.
+
+## D. Deleting a voice room
+
+`DELETE /api/channels/{id}?preserve_children=true` is refused (400, nothing changes) when the room is a voice
+room and any room is inside it. The older refusal for breakout rooms keeps its own words. Without
+`preserve_children` nothing changes: the room and every room below it go. Who may delete does not change.
+
+Both questions before a delete count the rooms at every depth and say that files already shared by link still
+open and that a copy stays in the server's storage and backups.
