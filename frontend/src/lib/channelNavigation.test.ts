@@ -121,6 +121,14 @@ describe('every way to a channel uses the shared path', () => {
 		expect(link).toContain('layoutStore.closeCenterDm()');
 	});
 
+	test('a private or group chat comes in front of Planner, Calls or another workspace too', () => {
+		const branch = source('components/MainLayout.svelte').match(/if \(detail\.view === 'dm'[\s\S]*?if \(detail\.view === 'friends'/)?.[0] ?? '';
+		expect(branch).toContain("selectWorkspaceView('messages')");
+		expect(branch).toContain('layoutStore.openCenterGroupDm(');
+		// The member list asks the shell instead of opening a chat behind the workspace.
+		expect(source('components/UserListTabImpl.svelte')).not.toContain('layoutStore.openCenterDm(');
+	});
+
 	test('the shell closes the middle chat when it is asked for a named channel', () => {
 		const handler = source('components/MainLayout.svelte').match(/function handleWabiNavigate[\s\S]*?if \(detail\.view === 'dm'/)?.[0] ?? '';
 		expect(handler).toContain('layoutStore.closeCenterDm()');

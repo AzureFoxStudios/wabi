@@ -3,6 +3,7 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
+import { roomsAfterAnswer } from './channelListAnswer';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
@@ -825,6 +826,7 @@ export class SocketManager {
 			const request = ++channelListRequest;
 			const token = getAuthToken(server);
 			if (!token) return;
+			const known = new Set(get(channels).map(channel => channel.id));
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
 				.then(async response => {
 					if (request !== channelListRequest || !currentConnection()) return;
@@ -838,7 +840,7 @@ export class SocketManager {
 					const data = await response.json();
 					if (request !== channelListRequest || !currentConnection()) return;
 					const previous = new Map(get(channels).map(channel => [channel.id, channel]));
-					const visible = normalizeChannelList(data.channels).filter(channel => channel.type !== 'group' || (realm && groupMembership.acceptsContent(channel.id)));
+					const visible = roomsAfterAnswer(known, [...previous.values()], normalizeChannelList(data.channels)).filter(channel => channel.type !== 'group' || (realm && groupMembership.acceptsContent(channel.id)));
 					const allowed = new Set(visible.map(channel => channel.id));
 					for (const channel of previous.values()) {
 						if (channel.type === 'voice' && !allowed.has(channel.id)) {

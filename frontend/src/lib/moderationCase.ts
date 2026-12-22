@@ -1,4 +1,5 @@
 import { canManageServer } from './adminNavigation';
+import { looksLikePrivateConversationId } from './dm/dmE2eeState';
 import type { Translate } from './i18n/translate';
 
 export type CaseActionKind = 'server_ban' | 'channel_ban' | 'channel_timeout' | 'lift_server_ban' | 'lift_channel_ban' | 'lift_channel_timeout';
@@ -16,7 +17,7 @@ type Room = { id: string; name: string; type?: string };
 
 function isPrivateRoom(channelId: string, rooms: ReadonlyArray<Room>): boolean {
 	const type = rooms.find((entry) => entry.id === channelId)?.type;
-	return type === 'dm' || type === 'group' || channelId.startsWith('dm-');
+	return type === 'dm' || type === 'group' || looksLikePrivateConversationId(channelId);
 }
 
 /**

@@ -2,6 +2,7 @@
 	import { listedRoles, roleHolders, rolesHeldBy } from '$lib/serverRoles';
 	import { createEventDispatcher } from 'svelte';
 	import { showToast } from '$lib/toast';
+	import { dmRefusalKey } from '$lib/guestAccount';
 	import { handleLabel, knownHandle, loadHandle, userHandles } from '$lib/userHandles';
 	async function copyHandle() {
 		try { await navigator.clipboard.writeText(handleLabel(liveUser, $userHandles)); showToast($_('upop.handle_copied'), 'info', 1200); }
@@ -415,6 +416,7 @@
 		if (retired || !isOpen || account !== profileIdentity(get(currentUser)) || server !== get(activeServerUrl) || identity !== profileIdentity(user)) return;
 		if (result.ok === false) {
 			console.warn('[DM] Could not open conversation:', result.error);
+			showToast($_(dmRefusalKey(result.error) ?? 'dm_hub.pending_failed'), 'error', 5000);
 			closePopout();
 			return;
 		}

@@ -36,6 +36,13 @@ describe('guests and private conversations', () => {
 		for (const id of ['message', 'voice', 'video']) expect(member).toContain(id);
 	});
 
+	test('nobody is offered to write to a guest or ask them for money; ringing them is allowed', () => {
+		const items = menu(person(5, 'member'), person(9, 'guest'));
+		for (const id of ['message', 'request-payment']) expect(items).not.toContain(id);
+		for (const id of ['voice', 'video', 'profile']) expect(items).toContain(id);
+		expect(source('UserPopoutActions.svelte')).toContain('{#if !isGuestAccount(user)}');
+	});
+
 	test('the conversation screens and the profile card hide the ways to start one', () => {
 		expect(source('DmHub.svelte')).toContain('{#if !viewerIsGuest}');
 		expect(source('DMTab.svelte')).toContain('{#if !viewerIsGuest}');
@@ -47,6 +54,6 @@ describe('guests and private conversations', () => {
 		expect(dmRefusalKey('Target must be an active registered user')).toBe('dm_hub.refused_target');
 		expect(dmRefusalKey('Failed to create DM')).toBeNull();
 		expect(dmRefusalKey('Timed out starting DM')).toBeNull();
-		for (const name of ['DmHub.svelte', 'DMTab.svelte']) expect(source(name)).toContain('dmRefusalKey(');
+		for (const name of ['DmHub.svelte', 'DMTab.svelte', 'UserPopoutImpl.svelte', 'UserListTabImpl.svelte']) expect(source(name)).toContain('dmRefusalKey(');
 	});
 });
