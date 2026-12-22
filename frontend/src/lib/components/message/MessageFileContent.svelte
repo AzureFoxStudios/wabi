@@ -4,7 +4,7 @@
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { _ } from '$lib/i18n';
 	import { parseMessage } from '$lib/markdown';
-	import ModelViewerLauncher from '../ModelViewerLauncher.svelte';
+	import MessageModelViewer from './MessageModelViewer.svelte';
 	import ZipPreviewPanel from '../ZipPreviewPanel.svelte';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
@@ -284,7 +284,7 @@
 									</div>
 								{:else if isModelFile(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
 									<div class="gallery-file-item model-item" class:last-item={index === 3 && message.files.length > 4}>
-										<ModelViewerLauncher src={getFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
+										<MessageModelViewer src={getFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
 										<button
 											class="open-viewport-btn"
 											on:click={() => onOpenModelInDedicatedTab(getFileUrl(fileAttachment.fileUrl), fileAttachment.fileName || $_('messages.media.model_fallback_name'))}
@@ -365,7 +365,7 @@
 						{/if}
 						{#if isModelFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						<div class="model-container">
-							<ModelViewerLauncher src={getFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
+							<MessageModelViewer src={getFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
 							<button
 								class="open-viewport-btn"
 								on:click={() => message.fileUrl && onOpenModelInDedicatedTab(getFileUrl(message.fileUrl), message.fileName || $_('messages.media.model_fallback_name'))}

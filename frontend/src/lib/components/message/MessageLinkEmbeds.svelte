@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Channel, Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
-	import ModelViewerLauncher from '../ModelViewerLauncher.svelte';
+	import MessageModelViewer from './MessageModelViewer.svelte';
 	import YouTubeWatchEmbed from '../plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from '../plugins/SpotifyControlsEmbed.svelte';
 	import RemoteMediaGate from './RemoteMediaGate.svelte';
@@ -89,7 +89,7 @@
 					</audio>
 				{:else if plan.direct === 'model'}
 					<div class="embedded-model-container">
-						<ModelViewerLauncher src={url} fileName={modelName(url)} height={280} />
+						<MessageModelViewer src={url} fileName={modelName(url)} height={280} />
 					</div>
 				{/if}
 			</RemoteMediaGate>
@@ -125,7 +125,7 @@
 			</audio>
 		{:else if plan.direct === 'model'}
 			<div class="embedded-model-container">
-				<ModelViewerLauncher src={url} fileName={modelName(url)} height={280} />
+				<MessageModelViewer src={url} fileName={modelName(url)} height={280} />
 				<button
 					class="open-viewport-btn"
 					on:click={() => onOpenModelInDedicatedTab(url, modelName(url))}
