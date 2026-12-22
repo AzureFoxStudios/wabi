@@ -24,7 +24,7 @@
 	import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
 	import { captureGroupAccess, groupMembership } from '$lib/groupAccess';
 	import { onAuthSessionCleared } from '$lib/authSession';
-	import { currentChannel } from '$lib/socket';
+	import { channels, currentChannel } from '$lib/socket';
 	import { createWikiWorkspace, type WikiPage, type WikiRevision } from '$lib/wikiStore';
 	import { uploadFileResumable } from './chat/uploadResumable';
 	import WikiPageTree from './WikiPageTree.svelte';
@@ -47,7 +47,7 @@
 	import { forumShareItems } from '$lib/forumMenus';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
-	import { formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -68,7 +68,7 @@
 	const wikiWorkspace = createWikiWorkspace();
 	// Names what goes here (§7.3); the Insert menu and the bubble carry the how.
 	const WRITING_PLACEHOLDER = 'Write the page…';
-	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, formatWikiTime } = wikiWorkspace;
+	const { wikiPagesStore, wikiRevisionsStore, wikiLoadingStore, wikiErrorStore, loadWiki, loadRevisions, createWikiPage, updateWikiPage, deleteWikiPage, formatWikiTime } = wikiWorkspace;
 
 	export let channelId: string | undefined = undefined;
 	export let draftSurface = 'center';
@@ -568,6 +568,51 @@
 		if (result) void loadWiki(effectiveChannel);
 	}
 
+	let deletingPage = false;
+	$: canDeletePage = canWrite && !!selectedPage && canDeleteWikiPage(
+		$presenceCurrentUser,
+		selectedPage,
+		$forumAuthors.get(selectedPage.authorUserId)?.highestRole,
+		$channels.find((channel) => channel.id === effectiveChannel)?.type
+	);
+
+	async function handleDeletePage() {
+		const page = selectedPage;
+		const channel = effectiveChannel;
+		if (!page || !channel || deletingPage || draftOwner?.isSending()) return;
+		const owner = draftOwner;
+		const children = wikiChildPages(allPages, page.pageId).length;
+		const confirmed = await confirmAction({
+			title: $_('wiki.delete_title', { values: { title: page.title } }),
+			body: $_(editIsDirty ? 'wiki.delete_body_unsaved' : 'wiki.delete_body') + (children === 1 ? ` ${$_('wiki.delete_children_one')}` : children ? ` ${$_('wiki.delete_children_many', { values: { count: children } })}` : ''),
+			confirm: $_('wiki.delete_page'),
+			danger: true
+		});
+		// The answer is for the page that was shown when it was asked.
+		if (!confirmed || !mounted || owner !== draftOwner || effectiveChannel !== channel || selectedPageId !== page.pageId || draftOwner?.isSending()) return;
+		deletingPage = true;
+		copyError = '';
+		const result = await deleteWikiPage(channel, page);
+		deletingPage = false;
+		if (!mounted || owner !== draftOwner || effectiveChannel !== channel) return;
+		if (result.ok) {
+			if (selectedPageId === page.pageId) {
+				// Nothing is left to keep: the draft of a deleted page must not ask about itself.
+				editMode = false;
+				await tick();
+				goToOverview();
+			}
+			void loadWiki(channel);
+			return;
+		}
+		const { reason, detail } = result as Extract<typeof result, { ok: false }>;
+		console.warn('[wiki] page delete failed', reason, detail);
+		copyError = reason === 'changed' ? $_('wiki.delete_changed')
+			: reason === 'refused' && detail ? detail
+			: $_('wiki.delete_failed');
+		if (reason === 'changed') void loadWiki(channel);
+	}
+
 	$: shareRecord = selectedPage ? {
 		kind: 'wiki_page' as const,
 		id: selectedPage.pageId,
@@ -584,7 +629,11 @@
 		{ id: 'citation', label: 'Copy page citation', icon: 'quote', onSelect: () => void copyWikiCitation() },
 		{ id: 'reload', label: 'Reload pages', icon: 'refresh', disabled: isLoading || saveState === 'saving', onSelect: () => { if (effectiveChannel) void loadWiki(effectiveChannel); } },
 		{ id: 'share-sep', type: 'separator' },
-		...forumShareItems(shareRecord)
+		...forumShareItems(shareRecord),
+		...(canDeletePage ? [
+			{ id: 'delete-sep', type: 'separator' },
+			{ id: 'delete', label: $_('wiki.delete_page'), icon: 'trash', danger: true, disabled: deletingPage || saveState === 'saving', onSelect: () => void handleDeletePage() }
+		] satisfies MenuEntry[] : [])
 	] satisfies MenuEntry[] : [];
 
 	$: insertItems = [

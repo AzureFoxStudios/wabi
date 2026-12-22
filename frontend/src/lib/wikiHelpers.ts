@@ -1,4 +1,5 @@
 import type { WikiPage } from './wikiStore';
+import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
 	page: WikiPage;
@@ -48,6 +49,28 @@ export function buildWikiTree(pages: WikiPage[]): WikiTreeNode[] {
 	}
 
 	return roots;
+}
+
+/** Pages filed directly under this one. They are kept when it is deleted and then stand at the top level. */
+export function wikiChildPages(pages: WikiPage[], pageId: string): WikiPage[] {
+	return sortWikiPages(pages).filter((page) => page.parentPageId === pageId);
+}
+
+/**
+ * Who the server lets delete a page: its author, anywhere they can take part; or a moderator, an
+ * admin or the owner who ranks strictly above the author, outside DMs and groups. The "admins can
+ * act on other admins" switch does not reach wiki pages. The server stays the authority.
+ */
+export function canDeleteWikiPage(
+	viewer: { dbUserId?: number | null; highestRole?: string | null } | null | undefined,
+	page: Pick<WikiPage, 'authorUserId'>,
+	authorRole: string | null | undefined,
+	channelType: string | null | undefined
+): boolean {
+	if (!viewer?.dbUserId) return false;
+	if (viewer.dbUserId === page.authorUserId) return true;
+	if (channelType === 'dm' || channelType === 'group') return false;
+	return voiceModeratorOutranks(viewer.highestRole, authorRole);
 }
 
 export function getWikiBreadcrumbs(pages: WikiPage[], pageId: string): WikiBreadcrumb[] {
