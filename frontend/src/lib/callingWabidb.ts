@@ -15,7 +15,8 @@ import {
 	isMuted,
 	activeGroupCall, activeCallSessionId, activeVoiceChannel
 } from './callingStateStores';
-import { getAuthToken, getStoredDbUserId } from './authSession';
+import { getAuthToken } from './authSession';
+import { callAccountId } from './callIdentity';
 import { getServerUrl } from './serverUrl';
 import { tryRefresh } from './api/authRefresh';
 import { transportWatchdog } from './callingWatchdog';
@@ -474,8 +475,8 @@ async function doConnectWabidbCall(
 	try {
 		// Use the real authenticated user id instead of a random one so the
 		// wabidb session roster is stable across reconnects.
-		const dbUserId = getStoredDbUserId();
-		const userId: number = dbUserId ?? 0;
+		const userId = callAccountId();
+		if (userId === null) throw new Error('Sign in to join a call');
 		currentUserId = userId;
 		if (!wabidbCallState) {
 			const boundServer = serverUrl.replace(/\/+$/, '');
