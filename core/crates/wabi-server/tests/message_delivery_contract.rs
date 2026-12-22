@@ -2037,3 +2037,25 @@ async fn a_room_loaded_from_storage_shows_what_was_sent() {
     assert!(state.wdb.edit_message(&ids[0], owner, "back again").await.is_err());
     assert!(state.wdb.list_messages_typed(&channel, 50).await.unwrap().iter().all(|m| m.message_id != ids[0]));
 }
+
+/// A new room reaches people who are already signed in, as a bare signal: its
+/// name is read from the channel list, where the access rules apply.
+#[tokio::test]
+async fn a_new_channel_is_announced_to_signed_in_people_without_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    state.claim_ownership(owner as i64, "sender").await.unwrap();
+    let app = router(&state);
+    let mut client = Client::connect(&app, &token(&state, member)).await;
+    let mut request = Request::post("/channels")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", token(&state, owner)))
+        .body(Body::from(json!({"name": "garden plans", "channel_type": "text"}).to_string()))
+        .unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 42000))));
+    assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+    let created = client.event("channel-created").await;
+    assert_eq!(created.as_object().unwrap().keys().collect::<Vec<_>>(), ["channelId"], "{created}");
+    assert_eq!(state.wdb.get_channel(created["channelId"].as_str().unwrap()).await.unwrap().unwrap().name, "garden plans");
+}

@@ -799,7 +799,7 @@ export class SocketManager {
 			void drainOutboundQueue();
 			void callSocketInitialized(sock);
 		});
-		const refreshAccessibleChannels = () => {
+		const refreshAccessibleChannels = (reloadOpenRoom = true) => {
 			const token = getAuthToken(server);
 			if (!token) return;
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
@@ -825,9 +825,11 @@ export class SocketManager {
 						const next = visible.find(channel => channel.type !== 'category')?.id ?? '';
 						currentChannel.set(next); persistLastChannel(next);
 						if (next) joinChannel(next);
-					} else if (active) joinChannel(active);
+					} else if (active && reloadOpenRoom) joinChannel(active);
 				}).catch(() => {});
 		};
+		// Someone made a room this person may see. Only the list changes.
+		on('channel-created', () => refreshAccessibleChannels(false));
 		on('channel-access-policy-updated', (payload?: { roleChangedUserId?: number; reactionRolesMessageId?: string }) => {
 			void refreshRoleHolders();
 			// Someone else's roles, or a role-reaction link, change what the role lists show but not
@@ -1172,7 +1174,9 @@ export class SocketManager {
 			settlePendingEdit(payload.messageId);
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				text: payload.newText,
-				isEdited: true
+				isEdited: true,
+				// Marked places and pages are positions in the old text.
+				entities: undefined
 			});
 		});
 
