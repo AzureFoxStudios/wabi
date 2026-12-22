@@ -1462,20 +1462,31 @@ class WindowsEnvReadingTest(unittest.TestCase):
                               outs[name]['error'])
 
     def test_a_relay_address_is_shown_only_when_it_looks_like_one(self):
-        shown = ('turn:192.0.2.8:3478', 'turns:relay.example:5349?transport=tcp', 'turn:[2001:db8::8]:3478')
-        hidden = ('turn:192.0.2.8:3478 WABI_TURN_SECRET=q7-relay-secret', 'turn:192.0.2.8:3478WABI_TURN_SECRET=q7-relay',
-                  'turn:me:q7-relay-secret@relay.example', 'q7-relay-secret')
+        shown = ('turn:192.0.2.8:3478', 'turns:relay.example:5349', 'turn:[2001:db8::8]:3478')
+        hidden = ('q7-relay-secret',)
+        # The server does not start with these and the relay on, so the script
+        # stops beside a switch of the operator and turns its own off.
+        refused = ('turns:relay.example:5349?transport=tcp', 'turn:192.0.2.8:3478 WABI_TURN_SECRET=q7-relay-secret',
+                   'turn:192.0.2.8:3478WABI_TURN_SECRET=q7-relay', 'turn:me:q7-relay-secret@relay.example')
         outs = self.run_all({f'{uri}, {switch}': {'env': f'{self.KEYS}WABI_TURN_URI={uri}\nWABI_TURN_ENABLED=true\n{mark}'}
-                             for uri in (*shown, *hidden)
+                             for uri in (*shown, *hidden, *refused)
                              for switch, mark in (('by hand', ''), ('own switch', 'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\n'))})
         for name, out in outs.items():
             with self.subTest(case=name):
                 self.assert_not_shown(out, 'q7')
-                self.ok(out)
-                self.assert_kept(out)
-                uri = name.rpartition(', ')[0]
-                self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. WABI_TURN_',
-                              out['text'])
+                uri, _, switch = name.rpartition(', ')
+                if uri in refused and switch == 'by hand':
+                    self.assert_stopped(out, 'WABI_TURN_URI in .env is not one the server accepts')
+                elif uri in refused:
+                    self.ok(out)
+                    self.assertTrue(f'\nWABI_TURN_URI={uri}\nWABI_TURN_ENABLED=false\n'.encode() in out['env'],
+                                    'the relay lines are not as they should be')
+                    self.assertNotIn('relay.example', out['text'])
+                else:
+                    self.ok(out)
+                    self.assert_kept(out)
+                    self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. '
+                                  'WABI_TURN_', out['text'])
 
     def test_other_settings_that_ran_together_are_not_shown(self):
         lost = 'WABI_TURN_SECRET=q7-relay-secret'
@@ -2459,9 +2470,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
             'same address': {'env': env}, 'no answer': {'env': env, 'public_ip': ''},
             'new address': {'env': env, 'public_ip': '198.51.100.4'}, 'twice': {'env': env, 'runs': 2},
         })
-        warning = ('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay '
-                   "would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another "
-                   'relay.')
+        warning = ('WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine\'s bundled relay, '
+                   'calls through it will fail; if it is another relay, this is expected.')
         for name, out in outs.items():
             with self.subTest(case=name):
                 self.ok(out)
@@ -2487,7 +2497,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
             with self.subTest(case=name):
                 self.assert_kept(self.ok(out))
                 self.assertTrue(out['result']['RelayOn'])
-                self.assertEqual('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY' in out['text'],
+                self.assertEqual('WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY. If WABI_TURN_URI is' in out['text'],
                                  name == 'another secret')
                 self.assert_not_shown(out, 'q7', FAKE_RELAY_KEY)
 
@@ -2508,8 +2518,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
                 self.assertFalse(out['result']['RelayOn'])
                 self.assertEqual(delete in out['text'], name in ('own address', 'empty address'))
-                self.assertEqual('set WABI_TURN_ENABLED=true in .env yourself. If not, delete WABI_TURN_SECRET'
-                                 in out['text'], name == 'off by this script')
+                self.assertEqual('If that address is right, set WABI_TURN_ENABLED=true in .env yourself' in out['text'],
+                                 name == 'off by this script')
                 self.assert_not_shown(out, 'q7')
 
 

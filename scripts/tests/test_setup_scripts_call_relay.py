@@ -1765,7 +1765,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         text = self.script_text()
         self.assertNotRegex(text, r'turn:\$\w+:')
         self.assertIn('"turn:${relayHostText}:3478"', text)
-        self.assertIn('"turn:[${relayHostText}]:3478"', text)
+        self.assertIn('"turn:[$($relayAddress.ToString())]:3478"', text)
 
     def function_body(self) -> str:
         # The Caddyfile here-strings hold column-0 braces, so cut at the next function.
@@ -1788,8 +1788,9 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI']:
             self.assertRegex(body, r"'" + name + r"'", f'{name} is not read from the existing .env')
         self.assertIn("$relayAnswers['SETUP_WINDOWS_CALL_RELAY_SWITCH'] = $relayEnabledValue", body)
-        # The switch counts as the script's own only while it still holds what the mark says.
-        self.assertIn('$enabledText -eq $markSwitch', body)
+        # The switch counts as the script's own only while its line is, sign for
+        # sign, what the script wrote.
+        self.assertIn('Test-WabiSameText $enabledLines.Raw "WABI_TURN_ENABLED=$markSwitch"', body)
         # Relay values go in as this run's answers; only the script's own URI
         # lines can be dropped; WABI_TURN_SECRET is never written.
         self.assertIn('-Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop', body)
@@ -1819,6 +1820,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         text = self.script_text()
         self.assertNotIn('new on every run', text)
         self.assertEqual(text.count('differs from TURN_HMAC_KEY, so the bundled relay would refuse'), 2)
+        self.assertEqual(text.count("differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine's bundled relay"), 1)
         names = re.search(r'\$envAnswerNames = @\((.*?)\)', text, re.S)
         self.assertIsNotNone(names, 'the list of answer names is missing')
         for name in ('JWT_SECRET', 'TURN_HMAC_KEY'):

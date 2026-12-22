@@ -747,7 +747,7 @@ function Test-WabiEnvValuePlain {
 
 # How many NAME= lines of .env carry one name, and the value of the last one as
 # Compose reads it ("" when there is none): Compose uses the last line of a
-# name. Plain is false when this script cannot be sure of that reading: see
+# name. Raw is that line as written. Plain is false when this script cannot be sure of that reading: see
 # Test-WabiEnvValuePlain, and PodmanDiffers in Read-WabiEnvLines.
 # OtherForm is true when the last line that names the key has no '=' (OtherName
 # in Read-WabiEnvLines), so Value may not be what Compose reads. ManyLines is true
@@ -757,6 +757,7 @@ function Get-WabiEnvKeyLines {
   param([object[]]$Entries, [string]$Name)
   $count = 0
   $last = $null
+  $raw = ""
   $differs = $false
   $otherForm = $false
   $manyLines = $false
@@ -767,6 +768,7 @@ function Get-WabiEnvKeyLines {
     } elseif ($null -ne $entry.Name -and $entry.Name -ceq $Name) {
       $count += 1
       $last = $entry.Value
+      $raw = $entry.Raw
       $differs = $entry.PodmanDiffers
       $manyLines = $entry.LineCount -gt 1
       $otherForm = $false
@@ -782,6 +784,7 @@ function Get-WabiEnvKeyLines {
     Name = $Name
     Count = $count
     Value = (ConvertFrom-EnvValue $last)
+    Raw = $raw
     Plain = $plain
     OtherForm = $otherForm
     ManyLines = $manyLines
@@ -789,6 +792,109 @@ function Get-WabiEnvKeyLines {
     Why = $why
     Text = ""
   }
+}
+
+# Splits a WABI_TURN_URI the way the server does: TurnEndpoint::parse in
+# core/crates/wabi-server/src/config.rs. Reason is "" when the server accepts it,
+# or says why not, never with a part of the value: it may hold a password. The
+# tests share scripts/tests/fixtures/turn_uris.json with the server's own.
+# [System.Net.IPAddress]::TryParse is no judge here: it takes 8.8.8 and zone ids.
+function Get-WabiTurnEndpoint {
+  param([AllowNull()][string]$Uri)
+  $refused = { param($Why) [pscustomobject]@{ Reason = $Why; Scheme = ""; Server = ""; Port = 0 } }
+  $space = '[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+  $rest = [regex]::Replace([string]$Uri, ('^' + $space + '+|' + $space + '+\z'), '')
+  $scheme = "turn"
+  $start = [regex]::Match($rest, '^[Tt][Uu][Rr][Nn]([Ss]?):')
+  if ($start.Success) {
+    if ($start.Groups[1].Length -gt 0) { $scheme = "turns" }
+    $rest = $rest.Substring($start.Length)
+  }
+  if ($rest.StartsWith('//', [System.StringComparison]::Ordinal)) { $rest = $rest.Substring(2) }
+  if ($rest.Length -eq 0) { return & $refused "it names no address" }
+  if ($rest -cmatch ('[/?#@\\]|' + $space)) { return & $refused "it has a blank or one of / ? # @ \ in it: write only turn:<address>:<port>" }
+  $portText = $null
+  if ($rest[0] -eq [char]'[') {
+    $match = [regex]::Match($rest, '^\[([^\]]*)\](?::(.*))?\z')
+    if (-not $match.Success -or -not (Test-WabiIPv6Text $match.Groups[1].Value)) { return & $refused "what stands in [ ] is not an IPv6 address" }
+    if ($match.Groups[1].Value -cmatch '^[0:.]+\z' -or $match.Groups[1].Value -cmatch '^[Ff][Ff][0-9A-Fa-f]{2}:') {
+      return & $refused "its IPv6 address is not the address of one machine"
+    }
+    if ($match.Groups[2].Success) { $portText = $match.Groups[2].Value }
+    $server = "[$([System.Net.IPAddress]::Parse($match.Groups[1].Value))]"
+  } else {
+    $colon = $rest.IndexOf(':', [System.StringComparison]::Ordinal)
+    $server = $rest
+    if ($colon -ge 0) {
+      $server = $rest.Substring(0, $colon)
+      $portText = $rest.Substring($colon + 1)
+    }
+    $server = $server.TrimEnd([char]'.')
+    if ($server.Length -gt 253 -or $server -cnotmatch '^(?!-)[0-9A-Za-z-]{1,63}(?<!-)(?:\.(?!-)[0-9A-Za-z-]{1,63}(?<!-))*\z') {
+      return & $refused "its host is not written as a domain name or an IP address (an IPv6 address goes in [ ])"
+    }
+    if ($server -cmatch '^[0-9.]+\z') {
+      if (-not (Test-WabiIPv4Text $server)) { return & $refused "its IP address is not four numbers from 0 to 255 without leading zeros" }
+      if ($server -cmatch '^(?:0\.0\.0\.0|255\.255\.255\.255|2(?:2[4-9]|3[0-9])\..*)\z') { return & $refused "its IP address is not the address of one machine" }
+    }
+    $server = $server.ToLowerInvariant()
+  }
+  $port = if ($scheme -ceq "turns") { 5349 } else { 3478 }
+  if ($null -ne $portText) {
+    $digits = $portText.TrimStart([char]'0')
+    if ($portText -cnotmatch '^[0-9]+\z' -or $digits.Length -eq 0 -or $digits.Length -gt 5 -or [int]$digits -gt 65535) {
+      return & $refused "its port is not a number from 1 to 65535"
+    }
+    $port = [int]$digits
+  }
+  return [pscustomobject]@{ Reason = ""; Scheme = $scheme; Server = $server; Port = $port }
+}
+
+# Four numbers from 0 to 255 without leading zeros, as Rust and coturn want them.
+function Test-WabiIPv4Text {
+  param([string]$Text)
+  $byte = '(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  return $Text -cmatch ('^' + $byte + '(?:\.' + $byte + '){3}\z')
+}
+
+# An IPv6 address as Rust's Ipv6Addr reads it: up to eight groups of one to four
+# hex digits, at most one "::", perhaps an IPv4 address at the end, no zone id.
+function Test-WabiIPv6Text {
+  param([string]$Text)
+  $halves = @($Text -split '::')
+  if ($Text -cnotmatch '^[0-9A-Fa-f:.]+\z' -or $halves.Count -gt 2) { return $false }
+  $count = 0
+  for ($half = 0; $half -lt $halves.Count; $half++) {
+    if ($halves[$half].Length -eq 0) { continue }
+    $groups = @($halves[$half] -split ':')
+    for ($index = 0; $index -lt $groups.Count; $index++) {
+      $atEnd = ($half -eq $halves.Count - 1) -and ($index -eq $groups.Count - 1)
+      if ($groups[$index] -cmatch '^[0-9A-Fa-f]{1,4}\z') { $count += 1 }
+      elseif ($atEnd -and (Test-WabiIPv4Text $groups[$index])) { $count += 2 }
+      else { return $false }
+    }
+  }
+  if ($halves.Count -eq 2) { return $count -le 7 }
+  return $count -eq 8
+}
+
+# An IPv6 address in hex digits and colons only.
+function Test-WabiPlainIPv6 {
+  param([string]$Text)
+  return (-not $Text.Contains('.')) -and (Test-WabiIPv6Text $Text)
+}
+
+# "" when the server accepts this WABI_TURN_URI, or the reason why it does not.
+function Test-WabiTurnUri {
+  param([AllowNull()][string]$Uri)
+  return (Get-WabiTurnEndpoint $Uri).Reason
+}
+
+# The address as the server hands it to the app. Only for one it accepts.
+function Format-WabiTurnEndpoint {
+  param([string]$Uri)
+  $endpoint = Get-WabiTurnEndpoint $Uri
+  return "$($endpoint.Scheme):$($endpoint.Server):$($endpoint.Port)"
 }
 
 # True for a value copied from a public example: .env.example,
@@ -1187,14 +1293,20 @@ function Write-WabiEnvFiles {
   $secretText = $secretLines.Value
   # A mark on more than one line, or without '=', is not this script's: what it
   # marks counts as hand-written. A switch mark that is not exactly true or false
-  # is no mark.
-  $markSwitch = if ($switchMarkRepeated -or $switchMarkLines.OtherForm) { "" } else { $switchMarkLines.Value.ToLowerInvariant() }
+  # is no mark. The switch itself is this script's only while its line is, sign for
+  # sign, what this script wrote: FALSE, quotes, blanks or a note are the operator's.
+  $markSwitch = if ($switchMarkRepeated -or $switchMarkLines.OtherForm) { "" } else { $switchMarkLines.Value }
   if ($markSwitch -cnotmatch '^(?:true|false)\z') { $markSwitch = "" }
   $markUri = if ($uriMarkRepeated -or $uriMarkLines.OtherForm) { "" } else { $uriMarkLines.Value }
-  $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or -not ($enabledText -eq $markSwitch))
+  $enabledByHand = $hasEnabled -and ($enabledLines.Count -gt 1 -or $markSwitch.Length -eq 0 -or
+    -not (Test-WabiSameText $enabledLines.Raw "WABI_TURN_ENABLED=$markSwitch"))
   $uriByHand = (-not $uriLines.Sure) -or ($hasUri -and ($uriLines.Count -gt 1 -or [string]::IsNullOrEmpty($markUri) -or
     -not [string]::Equals($uriText, $markUri, [System.StringComparison]::OrdinalIgnoreCase)))
   $uriHandText = $uriByHand -and ((-not $uriLines.Sure) -or -not [string]::IsNullOrWhiteSpace($uriText))
+  # Why the server refuses the operator's address; "" when it does not, or when this
+  # script cannot be sure what the line holds. The server reads the address only
+  # while the relay is on.
+  $uriFault = if ($uriHandText -and $uriLines.Sure) { Test-WabiTurnUri $uriText } else { "" }
   # True when the operator set the relay's address, also while the relay is off,
   # or when .env has the relay on, or perhaps on, and the operator set its switch:
   # the relay may then run elsewhere, with this key.
@@ -1240,7 +1352,8 @@ function Write-WabiEnvFiles {
   # reach: not loopback, private, carrier-shared (CGNAT), link-local or multicast.
   # TryParse also accepts shorthand such as 8.8.8 or 134744072 and IPv6 zone ids
   # such as %5, which coturn or the server refuse, so the address must also be
-  # written the plain way: the parsed address printed back gives the same text.
+  # written the plain way: the parsed address printed back gives the same text, or
+  # it is IPv6 in hex digits and colons (capitals and leading zeros are fine there).
   $relayParts = $viteTurnServer -split '/', 2
   $relayHostText = $relayParts[0].Trim()
   $relayAddress = $null
@@ -1253,14 +1366,14 @@ function Write-WabiEnvFiles {
   if ($relayParsed) {
     $relayIsIPv6 = $relayAddress.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6
     # ScopeId throws for IPv4 addresses, so it is read only for IPv6.
-    $relayPlain = ($relayAddress.ToString() -eq $relayHostText) -and
+    $relayPlain = (($relayAddress.ToString() -eq $relayHostText) -or (Test-WabiPlainIPv6 $relayHostText)) -and
       ((-not $relayIsIPv6) -or ($relayAddress.ScopeId -eq 0))
     if ($relayPlain -and $relayParts.Count -gt 1) {
       # TURN_EXTERNAL_IP may be "public/private"; coturn checks the second part too.
       $relayInnerText = $relayParts[1].Trim()
       $relayInner = $null
       $relayPlain = [System.Net.IPAddress]::TryParse($relayInnerText, [ref]$relayInner) -and
-        ($relayInner.ToString() -eq $relayInnerText) -and
+        (($relayInner.ToString() -eq $relayInnerText) -or (Test-WabiPlainIPv6 $relayInnerText)) -and
         (($relayInner.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) -or ($relayInner.ScopeId -eq 0))
       # The next steps name the part that is wrong.
       if (-not $relayPlain) { $relayNamed = if ($relayInnerText) { $relayInnerText } else { "The part after '/'" } }
@@ -1277,7 +1390,8 @@ function Write-WabiEnvFiles {
     if ($relayIsIPv6) {
       $relayInternal = $relayAddress.IsIPv6LinkLocal -or $relayAddress.IsIPv6SiteLocal -or
         (($b[0] -band 0xfe) -eq 0xfc)
-      $relayReserved = $relayReserved -or $relayAddress.IsIPv6Multicast -or $relayAddress.IsIPv4MappedToIPv6
+      # ::/8 holds no address a device on the internet has: ::5, ::203.0.113.5.
+      $relayReserved = $relayReserved -or ($b[0] -eq 0) -or $relayAddress.IsIPv6Multicast -or $relayAddress.IsIPv4MappedToIPv6
     } else {
       $relayInternal = ($b[0] -eq 10) -or
         ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or
@@ -1292,7 +1406,7 @@ function Write-WabiEnvFiles {
   $serverRelayOn = $EnableTurn -and $relayUsable
   $generatedTurnUri = ""
   if ($serverRelayOn) {
-    $generatedTurnUri = if ($relayIsIPv6) { "turn:[${relayHostText}]:3478" } else { "turn:${relayHostText}:3478" }
+    $generatedTurnUri = if ($relayIsIPv6) { "turn:[$($relayAddress.ToString())]:3478" } else { "turn:${relayHostText}:3478" }
   }
 
   # The lines that decide the relay and that this script cannot read with
@@ -1342,7 +1456,7 @@ function Write-WabiEnvFiles {
   if ($hasSecret -or $secretLines.OtherForm) { $relayKept += 'WABI_TURN_SECRET' }
   $relayReason = ""
 
-  if ((-not $enabledLines.Sure) -or ($EnableTurn -and (-not $enabledByHand) -and ($relayLeft -or $relayUnsure.Count -gt 0))) {
+  if ((-not $enabledLines.Sure) -or ($EnableTurn -and (-not $enabledByHand) -and (-not $uriFault) -and ($relayLeft -or $relayUnsure.Count -gt 0))) {
     # Change no relay line. A relay this script switched on earlier stays on, and
     # one that is off stays off. Not for -DisableTurn with a switch it can read:
     # that is the operator's own answer, and switching off needs no other line.
@@ -1364,13 +1478,16 @@ function Write-WabiEnvFiles {
   } else {
     # This script owns the switch.
     $relayOn = $serverRelayOn
-    # An address the operator put in place of this script's own: the relay may run
-    # on another machine, with a secret of its own.
-    $uriTakenOver = $uriHandText -and $hasEnabled -and $markSwitch -eq 'true'
-    if ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
+    # Beside an address of the operator the relay may run on another machine, with a
+    # secret of its own: that one is only pointed out, never judged.
+    if ($EnableTurn -and $uriFault) {
+      # The server refuses to start with this address and the relay on.
+      $relayOn = $false
+      $relayReason = "uri-refused"
+    } elseif ($relayOn -and $hasSecret -and [string]::IsNullOrWhiteSpace($secretText)) {
       $relayOn = $false
       $relayReason = "secret-empty"
-    } elseif ($relayOn -and $hasSecret -and (-not $uriTakenOver) -and -not (Test-WabiSameText $secretText $turnSecret)) {
+    } elseif ($relayOn -and $hasSecret -and (-not $uriHandText) -and -not (Test-WabiSameText $secretText $turnSecret)) {
       # Compared exactly, letter case included, with the TURN_HMAC_KEY in force.
       $relayOn = $false
       $relayReason = "secret-differs"
@@ -1412,10 +1529,14 @@ function Write-WabiEnvFiles {
     }
   }
   # A switch that is on and stays as written, beside a line that certainly holds
-  # nothing: the server refuses that, so stop before anything is written.
+  # nothing, or an address the server refuses: that server would not start, so stop
+  # before anything is written.
   if ($relayOn -and ($relayReason -eq "hand-on" -or $relayReason -eq "unsure")) {
     if ($uriLines.Sure -and [string]::IsNullOrWhiteSpace($uriText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_URI is empty or missing, and the server refuses to start like that. Set WABI_TURN_URI (for example turn:<public IP>:3478) or set WABI_TURN_ENABLED=false, and run this script again."
+    }
+    if ($uriFault) {
+      throw "WABI_TURN_URI in .env is not one the server accepts ($uriFault), and the server will not start with WABI_TURN_ENABLED on. Fix WABI_TURN_URI or set WABI_TURN_ENABLED=false, and run this script again."
     }
     if ($hasSecret -and $secretLines.Sure -and [string]::IsNullOrWhiteSpace($secretText)) {
       throw "WABI_TURN_ENABLED is true in .env but WABI_TURN_SECRET is empty, and the server refuses to start like that. Delete the WABI_TURN_SECRET line (TURN_HMAC_KEY is used instead) or set WABI_TURN_ENABLED=false, and run this script again."
@@ -1424,12 +1545,25 @@ function Write-WabiEnvFiles {
       throw "WABI_TURN_ENABLED is true in .env but TURN_HMAC_KEY is on $($keyPlan.TurnKeyLines.Count) lines and the last one, which counts, is empty. The server refuses to start like that. Keep one TURN_HMAC_KEY line (this script fills an empty one) or set WABI_TURN_ENABLED=false, and run this script again."
     }
   }
-  # The address in the next steps, only when it looks like one: a line that ran
-  # into the next one may hold a key.
+  # The address in the next steps, as the server hands it out, and only when the
+  # server accepts it and it starts with turn: or turns:. The server also takes a
+  # bare name, and a key pasted into the wrong line can look like one.
   $shownUri = $turnUri
-  if ($turnUri -and $turnUri -notmatch '^turns?:[^\s=@]+(?:\?transport=(?:udp|tcp))?\z') { $shownUri = "the address in WABI_TURN_URI" }
+  if ($turnUri) {
+    $shownUri = "the address in WABI_TURN_URI"
+    if ($turnUri -cmatch '^\s*[Tt][Uu][Rr][Nn][Ss]?:' -and -not (Test-WabiTurnUri $turnUri)) { $shownUri = Format-WabiTurnEndpoint $turnUri }
+  }
   # The server signs with WABI_TURN_SECRET when it is set; coturn checks TURN_HMAC_KEY.
-  $relaySecretDiffers = $relayOn -and $hasSecret -and $secretLines.Sure -and $keyPlan.TurnKeyLines.Sure -and -not (Test-WabiSameText $secretText $turnSecret)
+  $relaySecretDiffers = ($relayOn -or $relayReason -eq "uri-by-hand") -and $hasSecret -and $secretLines.Sure -and $keyPlan.TurnKeyLines.Sure -and -not (Test-WabiSameText $secretText $turnSecret)
+
+  # The bundled coturn is started when it was chosen and the address is one it can
+  # use. It is also started when a relay that is on may be this PC's own: at the
+  # address given now, or while this script changed nothing. Leaving it out would
+  # end calls that work today.
+  $relayHere = $relayOn -and ((-not $uriHandText) -or
+    ($relayParsed -and (-not $uriFault) -and $uriLines.Sure -and
+      (Get-WabiTurnEndpoint $uriText).Server.Trim([char[]]'[]') -eq $relayAddress.ToString()))
+  $relayStart = $EnableTurn -and ($relayUsable -or $relayHere -or $relayReason -eq "unsure")
 
   $envContent = @"
 FRONTEND_URL=$baseUrl
@@ -1625,6 +1759,10 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayKept = $relayKept
     RelaySecretDiffers = $relaySecretDiffers
     RelayUriByHand = $uriHandText
+    RelayUriFault = $uriFault
+    RelayStart = $relayStart
+    # This run turned this script's own "false" into "true".
+    RelaySwitchedOn = $relayOn -and $hasEnabled -and (-not $enabledByHand) -and $enabledText -ceq 'false'
     RelayNotPlain = $relayNotPlain
     RelayPrivate = $relayPrivate
     RelayAddress = (Get-WabiShownText $relayNamed "TURN_EXTERNAL_IP in .env")
@@ -1634,7 +1772,8 @@ VITE_VIDEO_COMPRESSION_CLIENT_METRICS=false
     RelayNewKey = $relayMayBeOwn -and $keyPlan.Answers.Contains('TURN_HMAC_KEY')
     RelayUnsure = @($relayUnsure | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Why = $_.Why; Text = $_.Text } })
     # The script's own address, left behind by a run that changed no relay line.
-    RelayOldUri = $(if ($relayReason -eq "unsure" -and $relayOn -and (-not $uriByHand) -and -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
+    RelayOldUri = $(if (($relayReason -eq "unsure" -or ($relayReason -eq "hand-on" -and $generatedTurnUri)) -and $relayOn -and (-not $uriByHand) -and
+      -not (Test-WabiSameText $uriText $generatedTurnUri)) { $uriText } else { "" })
     RelaySwitch = $(if (-not $enabledLines.Sure) { "" } elseif (-not $hasEnabled) { "not set" } elseif ($relayOn) { "on" } else { "off" })
   }
 }
@@ -1657,7 +1796,7 @@ function Get-WabiNextSteps {
     $lines.Add([pscustomobject]@{ Text = "  1. Start the stack directly with $ComposeDisplay."; Color = 'White' })
   }
 
-  if ($Result.TurnEnabled) {
+  if ($Result.RelayStart) {
     $lines.Add([pscustomobject]@{ Text = "     $ComposeDisplay --profile turn up -d --build"; Color = 'Gray' })
   } else {
     $lines.Add([pscustomobject]@{ Text = "     $ComposeDisplay up -d --build"; Color = 'Gray' })
@@ -1676,13 +1815,12 @@ function Get-WabiNextSteps {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: on at $($Result.RelayUri). WABI_TURN_URI in .env is set by you; this script left it as it was. If that address is this PC, open UDP and TCP port 3478 and UDP ports 49160-49200 to it; a Cloudflare tunnel does not carry these ports."; Color = 'White' })
   } elseif ($Result.RelayReason -eq "hand-off") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_ENABLED in .env is off (set by you); this script left it as it was."; Color = 'White' })
+  } elseif ($Result.RelayReason -eq "uri-refused") {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_URI in .env (set by you) is not one the server accepts ($($Result.RelayUriFault)). Fix it, then set WABI_TURN_ENABLED=true in .env yourself; later runs keep a value you set."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "secret-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) is empty, and the server treats that as no secret. Delete that line (TURN_HMAC_KEY is used instead) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "secret-differs") {
-    # Beside an address the operator wrote, the secret may be that relay's own.
-    $advice = "Delete WABI_TURN_SECRET and run this script again."
-    if ($Result.RelayUriByHand) { $advice = "If WABI_TURN_URI in .env names another relay that uses WABI_TURN_SECRET, set WABI_TURN_ENABLED=true in .env yourself. If not, delete WABI_TURN_SECRET and run this script again." }
-    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. $advice"; Color = 'Yellow' })
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: off. WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "key-empty") {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. TURN_HMAC_KEY is on more than one line in .env and the last one is empty, so the server would have no relay key and would refuse to start with the relay on. Keep one TURN_HMAC_KEY line (this script fills an empty one) and run this script again."; Color = 'Yellow' })
   } elseif ($Result.RelayReason -eq "key-fault") {
@@ -1700,7 +1838,22 @@ function Get-WabiNextSteps {
   } else {
     $lines.Add([pscustomobject]@{ Text = "  Call relay: off. You chose not to run one. 1:1 calls between different networks fall back to this server after a few seconds; direct-only calls, direct DMs and direct file sends between different home networks may not connect."; Color = 'White' })
   }
-  if ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
+  if ($Result.RelaySwitchedOn) {
+    $lines.Add([pscustomobject]@{ Text = "  Call relay: switched on (an earlier run of this script had turned it off). To keep it off, run with -DisableTurn, or delete the SETUP_WINDOWS_CALL_RELAY_SWITCH line from .env so later runs treat WABI_TURN_ENABLED as yours."; Color = 'Yellow' })
+  }
+  if ($Result.RelayReason -eq "hand-on" -and -not $Result.RelayStart) {
+    if ($Result.TurnEnabled) {
+      $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_ENABLED is on in .env (set by you), but the address you gave is one the bundled relay cannot use, so the command above does not start it. If WABI_TURN_URI points at this machine, run again with its public address, start with --profile turn all the same, or set WABI_TURN_ENABLED=false."; Color = 'Yellow' })
+    } else {
+      $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_ENABLED is on in .env (set by you), but you chose not to run the bundled relay, so the command above does not start it. If WABI_TURN_URI points at this machine, start with --profile turn instead, or set WABI_TURN_ENABLED=false."; Color = 'Yellow' })
+    }
+  }
+  if ((-not $Result.TurnEnabled) -and (-not $Result.RelayOn) -and $Result.RelayUriByHand -and $Result.RelayReason -eq "" -and -not $Result.RelayUriFault) {
+    $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_URI in .env looks like a relay you set yourself. To keep using it, set WABI_TURN_ENABLED=true in .env; later runs keep a value you set."; Color = 'Yellow' })
+  }
+  if ($Result.RelaySecretDiffers -and $Result.RelayUriByHand) {
+    $lines.Add([pscustomobject]@{ Text = "  WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine's bundled relay, calls through it will fail; if it is another relay, this is expected."; Color = 'Yellow' })
+  } elseif ($Result.RelaySecretDiffers -and $Result.TurnEnabled) {
     $lines.Add([pscustomobject]@{ Text = "  Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another relay."; Color = 'Yellow' })
   }
   if ($Result.RelayNewKey) {
