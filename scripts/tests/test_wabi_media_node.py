@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from contextlib import contextmanager, suppress
 import hashlib
 import hmac
@@ -11,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pathlib
+import socket
 import subprocess
 import sys
 import tempfile
@@ -2693,6 +2695,472 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
             session.watch_pass()
             self.assertEqual(attempts, [], "nothing is watched any more")
 
+
+
+class WabiJobQueue:
+    """A Wabi server's job queue in memory, by the rules of
+    core/crates/wabi-server/src/jobs/mod.rs (claim_next and report_result).
+
+    The oldest Pending job is handed out first. A failed result adds one retry and
+    puts the job back at once; above two retries it is DeadLettered. A result for a
+    job that is not Running is refused with 403.
+    """
+
+    def __init__(self, *payloads):
+        self.lock = threading.Lock()
+        self.jobs = [{"jobId": f"job-{number}", "status": "Pending", "retries": 0, "error": None,
+                      "result": None, "payload": payload} for number, payload in enumerate(payloads)]
+        self.results = []  # (job id, success) of every result sent, also a refused one
+        # What a result meets on its way: a function of the job id that may raise.
+        self.trouble = lambda _job_id: None
+
+    def claim(self):
+        with self.lock:
+            for job in self.jobs:
+                if job["status"] == "Pending":
+                    job["status"] = "Running"
+                    return {"jobId": job["jobId"], "kind": "media_relay", "payload": job["payload"]}
+        return None
+
+    def report(self, job_id, success, result_payload=None, error_message=None):
+        with self.lock:
+            self.results.append((job_id, success))
+            self.trouble(job_id)
+            self.settle(job_id, success, result_payload, error_message)
+
+    def settle(self, job_id, success, result, error):
+        job = next(job for job in self.jobs if job["jobId"] == job_id)
+        if job["status"] != "Running":
+            raise media_node.HttpStatusError(403, "request rejected")
+        job.update(error=error, result=result, status="Completed")
+        if not success:
+            job["retries"] += 1
+            job["status"] = "Pending" if job["retries"] <= 2 else "DeadLettered"
+
+    def statuses(self):
+        with self.lock:
+            return dict(Counter(job["status"] for job in self.jobs))
+
+    def settled(self):
+        return not {"Pending", "Running"} & set(self.statuses())
+
+
+class MediaNodeRemovalWorkerTests(unittest.TestCase):
+    """rr-removal-jobs-not-lost: what happens to a removal job between the claim
+    and the result. The Wabi server is the queue above, or the silent socket in
+    one test; no real Wabi server was tried."""
+
+    # As shipped, read before a test makes them shorter.
+    GAP = media_node.REMOVAL_GAP_SECONDS
+    STOPPING = (media_node.HAND_BACK_SECONDS, media_node.STOP_REPORT_TIMEOUT_SECONDS,
+                media_node.STOP_SECONDS)
+    ROOM = {"tenantNamespace": "tenant-a", "roomId": "room-1",
+            "externalRoomName": "wabi-tenant-a-room-1"}
+    REMOVAL = {"operation": "remove_participants", "assignedNodeId": "node-a", "cutoffAt": 1_000,
+               "rooms": [ROOM], "accountPrefixes": ["user:42:"]}
+    TOKEN = {"operation": "mint_token", "assignedNodeId": "node-a", **ROOM,
+             "identity": "user:42:device:a", "grants": ALL_GRANTS}
+    DONE = {"removed": 0, "notPresent": 0, "roomsChecked": 1}
+
+    def setUp(self):
+        self.patch("REMOVAL_GAP_SECONDS", 0)
+        self.patch("REMOVAL_IDLE_SECONDS", 0.05)
+        self.lines = []
+        self.patch("log", self.lines.append)
+
+    def patch(self, name, value):
+        patched = mock.patch.object(media_node, name, value)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def session(self, server, endpoint="http://127.0.0.1:9", remove=None):
+        """A session whose Wabi server is `server` and whose sign-out job is `remove`."""
+        with mock.patch.dict(os.environ, {
+                "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"}):
+            profile = media_node.MediaProfile({
+                "name": "Test Node", "provider": "livekit", "sfuEndpoint": endpoint, "authorities": []})
+        profile.poll_seconds = 0.05
+        session = media_node.AuthoritySession({}, {
+            "authorityUrl": "https://authority.example.test", "nodeId": "node-a",
+            "nodeSecret": "node-secret", "authorityNodeId": "authority-a",
+            "tenantNamespace": "tenant-a"}, profile, threading.Event())
+        session.heartbeat = session.advertise = session._watch_forever = lambda: None
+        session.claim_job, session.report_job = server.claim, server.report
+        if remove is not None:
+            session.remove_livekit_participants = remove
+        self.addCleanup(session.stop.set)
+        return session
+
+    def start(self, session):
+        thread = threading.Thread(target=session.run, daemon=True)
+        thread.start()
+        return thread
+
+    def stop(self, session, thread, within=5.0):
+        """Stop the session; returns how long run() took to end."""
+        started = time.monotonic()
+        session.stop.set()
+        thread.join(within)
+        self.assertFalse(thread.is_alive(), f"run() did not end within {within} seconds")
+        return time.monotonic() - started
+
+    def wait_for(self, ready, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while not ready() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertTrue(ready(), "gave up waiting")
+
+    def outcome(self, session, server, thread=None, seconds=5.0):
+        """Run until no job is waiting or running, then stop. Returns how the jobs
+        stood before the stop, because a stopping node sends what it still has."""
+        thread = thread or self.start(session)
+        with suppress(AssertionError):
+            self.wait_for(server.settled, seconds)
+        before = server.statuses()
+        self.stop(session, thread)
+        return before
+
+    def held(self):
+        """A removal that starts and then waits until the test lets it go on."""
+        started, go_on = threading.Event(), threading.Event()
+        self.addCleanup(go_on.set)
+
+        def remove(_payload):
+            started.set()
+            go_on.wait(10)
+            return self.DONE
+
+        return remove, started, go_on
+
+    def test_forty_removals_at_once_are_all_carried_out(self):
+        """The server hands a refused job out again at once, so a queue that is too
+        short uses up its three attempts within milliseconds."""
+        server = WabiJobQueue(*[self.REMOVAL] * 40)
+
+        def remove(_payload):
+            time.sleep(0.01)
+            return self.DONE
+
+        session = self.session(server, remove=remove)
+        self.assertEqual(self.outcome(session, server), {"Completed": 40})
+        self.assertEqual([job["retries"] for job in server.jobs], [0] * 40)
+
+    def test_a_full_queue_loses_no_removal_and_delays_no_join_token(self):
+        self.patch("MAX_QUEUED_REMOVALS", 2)
+        server = WabiJobQueue(*[self.REMOVAL] * 12, self.TOKEN)
+        hold, started, go_on = self.held()
+
+        def remove(payload):
+            time.sleep(0.06)  # longer than poll_seconds, so a job handed back is claimed in time
+            return hold(payload)
+
+        session = self.session(server, remove=remove)
+        thread = self.start(session)
+        self.wait_for(started.is_set)
+        # The first removal is still under way: 1 runs, 2 wait, 9 have no room.
+        self.wait_for(lambda: server.jobs[-1]["status"] == "Completed", seconds=1.0)
+        self.assertEqual(server.statuses(), {"Running": 12, "Completed": 1})
+        self.assertEqual(server.results, [("job-12", True)], "a refusal was sent before there was room")
+        go_on.set()
+        self.assertEqual(self.outcome(session, server, thread), {"Completed": 13})
+
+    def test_a_result_that_got_lost_is_sent_again(self):
+        """While the node is online the server never hands a Running job out again,
+        so a lost result would leave it Running for good."""
+        lost = {"no answer": media_node.ControllerError("network error"),
+                "a dropped connection": ConnectionResetError("dropped"),
+                "a slow server": media_node.HttpStatusError(408, "request rejected"),
+                "too many requests": media_node.HttpStatusError(429, "request rejected"),
+                "a server fault": media_node.HttpStatusError(500, "request rejected"),
+                "a proxy without a server": media_node.HttpStatusError(503, "request rejected")}
+        server = WabiJobQueue(*[self.REMOVAL] * len(lost))
+        errors = {f"job-{number}": [error] * 2 for number, error in enumerate(lost.values())}
+
+        def trouble(job_id):
+            if errors[job_id]:
+                raise errors[job_id].pop()
+
+        server.trouble = trouble
+        session = self.session(server, remove=lambda _payload: self.DONE)
+        self.assertEqual(self.outcome(session, server, seconds=3.0), {"Completed": len(lost)})
+        self.assertEqual([job["result"] for job in server.jobs], [self.DONE] * len(lost))
+
+    def test_the_lost_result_of_a_release_is_sent_again(self):
+        """A release runs on the main loop, also when no removal came before it."""
+        release = {"operation": "remove_room_participants", "assignedNodeId": "node-a", "mode": "release",
+                   "cutoffAtMs": 1_000_000, "rooms": [self.ROOM], "accountPrefix": "user:42:", "identities": []}
+        server = WabiJobQueue(release)
+        errors = [OSError("dropped")] * 2
+
+        def trouble(_job_id):
+            if errors:
+                raise errors.pop()
+
+        server.trouble = trouble
+        self.assertEqual(self.outcome(self.session(server), server, seconds=3.0), {"Completed": 1})
+
+    def test_a_result_that_is_refused_for_good_is_not_sent_again(self):
+        """403: the job is not this node's any more. 404: the job is gone."""
+        for status in (400, 403, 404):
+            with self.subTest(status=status):
+                server = WabiJobQueue(*[self.REMOVAL] * 4)
+
+                def trouble(job_id):
+                    if job_id == "job-0":
+                        raise media_node.HttpStatusError(status, "request rejected")
+
+                server.trouble = trouble
+                session = self.session(server, remove=lambda _payload: self.DONE)
+                thread = self.start(session)
+                self.wait_for(lambda: server.statuses() == {"Running": 1, "Completed": 3})
+                time.sleep(0.2)  # several chances to send it again
+                self.stop(session, thread)
+                self.assertEqual(len([job for job, _ok in server.results if job == "job-0"]), 1)
+
+    def test_a_job_handed_out_again_is_not_answered_with_its_old_result(self):
+        """The failure arrived and only the answer got lost, so the node keeps a
+        failure for a job that the server has meanwhile handed out again."""
+        first, second = dict(self.REMOVAL, cutoffAt=1), dict(self.REMOVAL, cutoffAt=2)
+        server = WabiJobQueue(first, second)
+        remove, started, go_on = self.held()
+        runs = []
+
+        def remove_or_fail(payload):
+            runs.append(payload["cutoffAt"])
+            if runs == [1]:
+                # The other job is claimed first, so that this one waits behind it.
+                self.wait_for(lambda: server.jobs[1]["status"] == "Running")
+                raise media_node.ControllerError("LiveKit RemoveParticipant failed")
+            return remove(payload) if payload is second else self.DONE
+
+        def trouble(job_id):
+            if server.results == [("job-0", False)]:
+                server.settle(job_id, False, None, "LiveKit RemoveParticipant failed")
+                raise ConnectionResetError("dropped")
+
+        server.trouble = trouble
+        session = self.session(server, remove=remove_or_fail)
+        thread = self.start(session)
+        self.wait_for(started.is_set)
+        self.wait_for(lambda: session._removal_jobs.qsize() == 1)
+        time.sleep(0.06)  # poll_seconds: from here on the kept failure could be sent
+        go_on.set()
+        self.assertEqual(self.outcome(session, server, thread), {"Completed": 2})
+        self.assertEqual(runs, [1, 2, 1])
+        self.assertEqual([ok for job, ok in server.results if job == "job-0"], [False, True])
+
+    def test_a_new_refusal_is_not_lost_with_the_old_one(self):
+        """The refusal arrives, and the main loop claims the job again and refuses
+        it again before the worker has read the server's answer."""
+        self.patch("MAX_QUEUED_REMOVALS", 1)
+        server = WabiJobQueue(*[self.REMOVAL] * 3)
+        remove, started, go_on = self.held()
+        session = self.session(server, remove=remove)
+        for _ in range(3):
+            session.dispatch_job(server.claim())
+            self.wait_for(started.is_set)
+        claims = [server.claim]
+
+        def report_while_the_main_loop_goes_on(*arguments, **results):
+            server.report(*arguments, **results)
+            if claims:
+                session.dispatch_job(claims.pop()())
+
+        session.report_job = report_while_the_main_loop_goes_on
+        session._send_kept_report()
+        self.assertEqual(server.results, [("job-2", False)])
+        self.assertEqual(server.jobs[2]["status"], "Running")
+        go_on.set()
+        self.assertEqual(self.outcome(session, server, seconds=3.0), {"Completed": 3})
+
+    def test_removal_results_stay_inside_the_servers_request_limit(self):
+        """The server takes 10 results a second with a burst of 20 and refuses the
+        rest with 429 (core/crates/wabi-server/src/app_router.rs and
+        rate_limit.rs). Join tokens share that, so the worker keeps to half of it,
+        also with the refusals of a full queue. All runs ten times faster here."""
+        self.assertGreaterEqual(self.GAP, 0.2, "removals may use half of the server's limit")
+        self.patch("REMOVAL_GAP_SECONDS", self.GAP / 10)
+        self.patch("MAX_QUEUED_REMOVALS", 30)
+        server = WabiJobQueue(*[self.REMOVAL] * 45)
+        allowance = {"left": 20.0, "at": time.monotonic(), "refused": 0}
+        sent = []
+
+        def trouble(_job_id):
+            now = time.monotonic()
+            sent.append(now)
+            allowance["left"] = min(20.0, allowance["left"] + (now - allowance["at"]) * 100)
+            allowance["at"] = now
+            if allowance["left"] < 1:
+                allowance["refused"] += 1
+                raise media_node.HttpStatusError(429, "request rejected")
+            allowance["left"] -= 1
+
+        server.trouble = trouble
+        remove, started, go_on = self.held()
+        session = self.session(server, remove=remove)
+        thread = self.start(session)
+        self.wait_for(lambda: server.statuses() == {"Running": 45})
+        go_on.set()
+        self.assertEqual(self.outcome(session, server, thread, seconds=10.0), {"Completed": 45})
+        self.assertEqual(allowance["refused"], 0)
+        # One finished job makes room for one refused job, also while others wait.
+        self.assertEqual([ok for _job, ok in server.results[:4]], [True, False, True, False])
+        self.assertGreater(min(later - earlier for earlier, later in zip(sent, sent[1:])), self.GAP / 11)
+
+    def test_a_stopped_node_hands_back_what_it_did_not_finish(self):
+        """One removal is done but its result got lost, one is under way, some wait,
+        and some found the queue full."""
+        self.patch("MAX_QUEUED_REMOVALS", 3)
+        self.patch("HAND_BACK_SECONDS", 0.5)
+        done = dict(self.REMOVAL, cutoffAt=1)
+        server = WabiJobQueue(done, *[self.REMOVAL] * 7)
+        remove, started, _go_on = self.held()
+        unreachable = [True]
+
+        def trouble(_job_id):
+            if unreachable:
+                raise ConnectionRefusedError("refused")
+
+        server.trouble = trouble
+        session = self.session(server, remove=lambda payload: (
+            self.DONE if payload is done else remove(payload)))
+        thread = self.start(session)
+        self.wait_for(started.is_set)
+        self.wait_for(lambda: server.statuses() == {"Running": 8})
+        unreachable.clear()
+        self.stop(session, thread)
+        self.assertEqual(server.jobs[0]["status"], "Completed")
+        self.assertEqual(server.statuses(), {"Completed": 1, "Pending": 7})
+        self.assertEqual({job["retries"] for job in server.jobs[1:]}, {1})
+        self.assertEqual({job["error"] for job in server.jobs[1:]}, {
+            "the Media Node stopped before this removal ran", "removal queue is full; retry later"})
+
+    def test_a_silent_wabi_server_does_not_hold_the_stop(self):
+        """It accepts the connection and never answers. Docker kills a container
+        ten seconds after asking it to stop."""
+        hand_back, answer, stop = self.STOPPING
+        self.assertLessEqual(hand_back + 2 * answer, stop)
+        self.assertLess(stop, 10)
+        self.patch("HAND_BACK_SECONDS", 0.4)
+        self.patch("STOP_REPORT_TIMEOUT_SECONDS", 0.2)
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            server = WabiJobQueue(*[self.REMOVAL] * 6)
+            remove, started, _go_on = self.held()
+            session = self.session(server, remove=remove)
+            session.url = f"http://127.0.0.1:{silent.getsockname()[1]}"
+            del session.report_job  # the real one, over HTTP
+            thread = self.start(session)
+            self.wait_for(started.is_set)
+            self.wait_for(lambda: server.statuses() == {"Running": 6})
+            self.assertLess(self.stop(session, thread), 2.0)
+
+    def test_main_gives_all_sessions_one_deadline(self):
+        """Three Wabi servers that do not answer must not add up their waits."""
+        self.patch("STOP_SECONDS", 0.4)
+        urls = [f"https://{name}.example.test" for name in "abc"]
+        hang, handlers = threading.Event(), []
+        self.addCleanup(hang.set)
+
+        def run(_session):
+            handlers[-1](15, None)
+            hang.wait(5)
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = media_node.PairingStore(Path(folder) / "pairings.json")
+            for number, url in enumerate(urls):
+                store.put(url, {"authorityUrl": url, "authorityNodeId": f"authority-{number}",
+                                "nodeId": f"node-{number}", "nodeSecret": "node-secret"})
+            config = Path(folder) / "wabi.media-node.json"
+            config.write_text(json.dumps({
+                "provider": "livekit", "sfuEndpoint": "wss://calls.example.test",
+                "authorities": [{"url": url} for url in urls]}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {
+                    "LIVEKIT_API_KEY": "test-key", "LIVEKIT_API_SECRET": "test-secret"}), \
+                    mock.patch.object(media_node.signal, "signal", lambda _number, handler: handlers.append(handler)), \
+                    mock.patch.object(media_node.AuthoritySession, "run", run), \
+                    mock.patch.object(sys, "argv", ["wabi-media-node.py", "--config", str(config),
+                                                    "--state-dir", folder]):
+                started = time.monotonic()
+                self.assertEqual(media_node.main(), 0)
+        self.assertLess(time.monotonic() - started, 0.8)
+
+    def test_a_revoked_pairing_ends_the_session_without_handing_back(self):
+        """The server would refuse every result, and the node goes on for others."""
+        server = WabiJobQueue(*[self.REMOVAL] * 3)
+        remove, started, _go_on = self.held()
+        session = self.session(server, remove=remove)
+        claim = server.claim
+
+        def claim_until_revoked():
+            job = claim()
+            if job is None:
+                raise media_node.HttpStatusError(403, "request rejected")
+            return job
+
+        session.claim_job = claim_until_revoked
+        thread = self.start(session)
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(session.stop.is_set())
+        self.assertEqual(server.results, [])
+
+    def test_the_store_of_kept_results_has_a_limit(self):
+        self.patch("MAX_KEPT_REPORTS", 3)
+        server = WabiJobQueue(*[self.REMOVAL] * 5)
+        session = self.session(server)
+        unreachable = [True]
+
+        def trouble(_job_id):
+            if unreachable:
+                raise OSError("unreachable")
+
+        server.trouble = trouble
+        for number in range(5):
+            server.claim()
+            session._report_removal(f"job-{number}", True, self.DONE)
+        self.assertEqual(len([line for line in self.lines if "dropped 1 removal result" in line]), 2)
+        unreachable.clear()
+        session.stop.set()
+        session.run()
+        self.assertEqual([job["status"] for job in server.jobs], ["Running"] * 2 + ["Completed"] * 3)
+
+    def test_what_a_removal_job_reports(self):
+        """Through the worker: somebody already gone is no failure, a LiveKit fault
+        is one, and the next job is still carried out."""
+        room = self.ROOM["externalRoomName"]
+        people = {room: [{"identity": "user:42:device:a", "joinedAt": 990}]}
+        kinds = [self.REMOVAL, *({
+            "operation": "remove_room_participants", "assignedNodeId": "node-a", "mode": mode,
+            "cutoffAtMs": 1_000_000, "rooms": [self.ROOM], "accountPrefix": "user:42:", "identities": []}
+            for mode in ("kick", "ban"))]
+        gone = (404, json.dumps({"code": "not_found", "msg": "participant does not exist"}).encode())
+        for answer, success in ((gone, True), ((500, b"{}"), False)):
+            server = WabiJobQueue(*kinds, dict(self.REMOVAL, accountPrefixes=["user:7:"]))
+            with self.subTest(status=answer[0]), permission_server(
+                    rooms=[room], participants=people, answers={"RemoveParticipant": answer}) as (endpoint, _attempts):
+                session = self.session(server, endpoint=endpoint)
+                for _ in server.jobs:
+                    session.dispatch_job(server.claim())
+                self.wait_for(lambda: len(server.results) == 4)
+                self.assertEqual([ok for _job, ok in server.results], [success] * 3 + [True])
+                for job in server.jobs[:3]:
+                    if success:
+                        self.assertEqual((job["result"]["removed"], job["result"]["notPresent"]), (0, 1))
+                    else:
+                        self.assertEqual(job["error"], "LiveKit RemoveParticipant failed (HTTP 500)")
+
+    def test_the_first_removal_job_starts_the_watch_once(self):
+        server = WabiJobQueue(*[self.REMOVAL] * 3)
+        session = self.session(server, remove=lambda _payload: self.DONE)
+        watching = []
+        session._watch_forever = lambda: watching.append(threading.current_thread().name)
+        session.mint_token(self.TOKEN)
+        self.assertEqual(watching, [], "nothing to watch yet")
+        for _ in range(3):
+            session.dispatch_job(server.claim())
+        self.wait_for(server.settled)
+        self.wait_for(lambda: watching)
+        self.assertEqual(watching, ["watch-node-a"])
 
 
 if __name__ == "__main__":

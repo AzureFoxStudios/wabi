@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import Counter
+from contextlib import suppress
 import hashlib
 import hmac
 from http.client import HTTPException
@@ -67,6 +68,22 @@ WATCH_MAX_PER_ROOM = 1024
 # about.
 VOUCH_SECONDS = 2 * WATCH_SECONDS
 MARK_SECONDS = VOUCH_SECONDS + CLOCK_DIFFERENCE_SECONDS
+# Removal jobs waiting for the worker, and results that could not be delivered.
+MAX_QUEUED_REMOVALS = 1024
+MAX_KEPT_REPORTS = 1024
+# The pause after each result the removal worker sends. The Wabi server takes 10
+# results a second from one address, with a burst of 20, and refuses the rest with
+# 429 (its app_router.rs and rate_limit.rs). Join-token results share that
+# allowance, so the worker uses at most half of it.
+REMOVAL_GAP_SECONDS = 0.2
+# How often a worker with nothing to do sends one kept result.
+REMOVAL_IDLE_SECONDS = 1.0
+# Stopping. Docker kills a container ten seconds after asking it to stop, so one
+# session may spend HAND_BACK_SECONDS on what is unfinished, plus two results that
+# are still on their way, and all sessions together get STOP_SECONDS.
+HAND_BACK_SECONDS = 4.0
+STOP_REPORT_TIMEOUT_SECONDS = 2.0
+STOP_SECONDS = 8.0
 REMOVAL_OPERATIONS = frozenset({"remove_participants", "remove_room_participants"})
 
 
@@ -666,6 +683,13 @@ def _target_keys(identity: str) -> list[WatchKey]:
     return keys
 
 
+class RemovalReport(NamedTuple):
+    """What report_job sends for one removal job."""
+    success: bool
+    result: dict[str, Any] | None = None  # counts only
+    error: str | None = None
+
+
 def _joined_at_ms(person: dict[str, Any]) -> int | None:
     """When a participant joined, in unix milliseconds, or None when unknown.
 
@@ -872,7 +896,17 @@ class AuthoritySession:
         self.stop = stop
         # s1-node-removes-livekit-participants. Removals run on their own
         # worker so a slow LiveKit call never holds up a join token.
-        self._removal_jobs: "queue.Queue[tuple[str, dict[str, Any]]]" = queue.Queue(32)
+        self._removal_jobs: "queue.Queue[tuple[str, dict[str, Any]]]" = queue.Queue(MAX_QUEUED_REMOVALS)
+        self._removal_worker: threading.Thread | None = None
+        self._running_removal: str | None = None  # the worker's job, until it is reported
+        # Results the Wabi server did not take, by job id, the oldest first. While
+        # this node is online the server never hands out a Running job again
+        # (core/crates/wabi-server/src/jobs/mod.rs, reap_stale_jobs), so a result
+        # that got lost has to be sent again. All of it is in memory: after a killed
+        # process or a power cut, the jobs it had claimed stay Running there.
+        self._kept_reports: dict[str, RemovalReport] = {}
+        self._kept_retry_at = 0.0  # time.monotonic(); not before that after a failure
+        self._report_lock = threading.Lock()
         # What a sign-out, a channel ban or a kick still holds in each room, as
         # {room: {key: Target}}. Accounts and sign-ins are keys, because LiveKit
         # hands every connected device a join token of its own, which no job can
@@ -964,6 +998,7 @@ class AuthoritySession:
                 "resultPayload": result_payload,
                 "errorMessage": error_message,
             },
+            timeout=STOP_REPORT_TIMEOUT_SECONDS if self.stop.is_set() else DEFAULT_TIMEOUT_SECONDS,
         )
 
     def _validate_target(self, payload: dict[str, Any]) -> None:
@@ -1310,34 +1345,55 @@ class AuthoritySession:
                     if not watched:
                         del watch[room]
 
-    def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
-        """Hand a removal job to its own worker; a full queue fails the job.
+    def _expect_removal(self, job_id: str) -> None:
+        """Make ready for one claimed removal job: threads, and no old result.
 
-        Failing it (rather than waiting) is what the server retries on. A join
-        token behind a removal pass must not wait, so nothing here blocks.
+        The worker and the watch start with the first removal job. A job that is
+        handed out again gets a new result, never the one kept from before.
         """
-        try:
-            self._removal_jobs.put_nowait((job_id, payload))
-        except queue.Full:
-            log(f"{self.label}: removal queue full; asking the Authority to retry")
-            self.report_job(job_id, False, error_message="removal queue is full; retry later")
-            return
-        if not getattr(self, "_removal_worker", None):
+        with self._report_lock:
+            self._kept_reports.pop(job_id, None)
+        if self._removal_worker is None:
             self._removal_worker = threading.Thread(
                 target=self.removal_worker, name=f"removal-{self.node_id}", daemon=True)
             self._removal_worker.start()
-            if not getattr(self, "_watch_thread", None):
-                self._watch_thread = threading.Thread(
-                    target=self._watch_forever, name=f"watch-{self.node_id}", daemon=True)
-                self._watch_thread.start()
+            threading.Thread(
+                target=self._watch_forever, name=f"watch-{self.node_id}", daemon=True).start()
+
+    def queue_removal(self, job_id: str, payload: dict[str, Any]) -> None:
+        """Hand a removal job to its own worker. Nothing here blocks: a join token
+        behind a removal must not wait.
+
+        With a full queue the refusal is kept and sent once there is room. The
+        server hands a refused job out again at once, so a refusal sent now would
+        use up the job's three attempts within milliseconds. Until then the job
+        stays Running there, and what comes after it is claimed next.
+        """
+        self._expect_removal(job_id)
+        try:
+            self._removal_jobs.put_nowait((job_id, payload))
+        except queue.Full:
+            log(f"{self.label}: removal queue full; the Authority gets a job back once there is room")
+            self._keep_report(job_id, RemovalReport(False, error="removal queue is full; retry later"))
 
     def removal_worker(self) -> None:
+        """Carry out queued removals; after each one, or when idle, send one kept result.
+
+        One at a time, because one finished job makes room for one refused job.
+        """
         while not self.stop.is_set():
             try:
-                job_id, payload = self._removal_jobs.get(timeout=1.0)
+                job_id, payload = self._removal_jobs.get(timeout=REMOVAL_IDLE_SECONDS)
             except queue.Empty:
-                continue
-            self._run_removal(job_id, payload)
+                pass
+            else:
+                self._running_removal = job_id
+                self._run_removal(job_id, payload)
+                self._running_removal = None
+                self.stop.wait(REMOVAL_GAP_SECONDS)
+            if self._kept_reports and time.monotonic() >= self._kept_retry_at:
+                self._send_kept_report()
+                self.stop.wait(REMOVAL_GAP_SECONDS)
 
     def _run_removal(self, job_id: str, payload: dict[str, Any]) -> None:
         """Carry out one removal job and report it; never raises."""
@@ -1359,10 +1415,83 @@ class AuthoritySession:
 
     def _report_removal(self, job_id: str, success: bool,
                         result: dict[str, Any] | None = None, error_message: str | None = None) -> None:
+        """Report one result, and keep it for later when it did not arrive."""
+        report = RemovalReport(success, result, error_message)
+        if not self._deliver_report(job_id, report):
+            self._keep_report(job_id, report)
+
+    def _deliver_report(self, job_id: str, report: RemovalReport) -> bool:
+        """Send one result; False when it is worth sending again.
+
+        A refusal is final: the job is gone, or no longer this node's. 408 and 429
+        are not, because they only say that the server was slow or busy.
+        """
         try:
-            self.report_job(job_id, success, result_payload=result, error_message=error_message)
-        except Exception as exc:  # a lost report is the Authority's retry, not a crash
+            self.report_job(job_id, report.success, result_payload=report.result, error_message=report.error)
+        except Exception as exc:  # a dropped connection is a plain OSError here
             log(f"{self.label}: could not report removal job: {type(exc).__name__}")
+            if not isinstance(exc, HttpStatusError) or exc.status >= 500 or exc.status in {408, 429}:
+                self._kept_retry_at = time.monotonic() + self.profile.poll_seconds
+                return False
+        return True
+
+    def _keep_report(self, job_id: str, report: RemovalReport) -> None:
+        """Keep one result, as the newest. Over the limit the oldest is dropped."""
+        with self._report_lock:
+            self._kept_reports.pop(job_id, None)
+            self._kept_reports[job_id] = report
+            dropped = max(0, len(self._kept_reports) - MAX_KEPT_REPORTS)
+            for oldest in list(self._kept_reports)[:dropped]:
+                del self._kept_reports[oldest]
+        if dropped:
+            log(f"{self.label}: too many results wait for the Authority; "
+                f"dropped {dropped} removal result")
+
+    def _send_kept_report(self) -> bool:
+        """Send the oldest kept result; False when it did not arrive.
+
+        It stays in the store meanwhile, so that a stop does not lose it. A result
+        kept for the same job since then is another one and stays.
+        """
+        with self._report_lock:
+            job_id, report = next(iter(self._kept_reports.items()), (None, None))
+        if job_id is None or report is None:
+            return True
+        arrived = self._deliver_report(job_id, report)
+        with self._report_lock:
+            # `is`: an equal refusal kept since then is a new one.
+            if self._kept_reports.get(job_id) is report:
+                del self._kept_reports[job_id]
+                if not arrived:
+                    self._kept_reports[job_id] = report  # behind the others
+        return arrived
+
+    def _hand_back_removals(self) -> None:
+        """The node stops: report what is unfinished, so that the server can hand it
+        out again, for at most HAND_BACK_SECONDS.
+
+        Each of these uses one of a job's three attempts. The server's own limit
+        lets about 60 results through in that time. The rest stay Running there,
+        for good when this node is soon online again.
+        """
+        why = "the Media Node stopped before this removal ran"
+        deadline = time.monotonic() + HAND_BACK_SECONDS
+        with self._report_lock, suppress(queue.Empty):
+            while True:
+                job_id, _payload = self._removal_jobs.get_nowait()
+                self._kept_reports[job_id] = RemovalReport(False, error=why)
+        worker = self._removal_worker
+        while time.monotonic() < deadline:
+            if self._kept_reports:
+                if not self._send_kept_report():
+                    time.sleep(0.2)
+            elif worker is not None and worker.is_alive():
+                worker.join(0.05)  # it may still finish its job and report it
+            else:
+                return
+        running = self._running_removal
+        if running is not None:
+            self._report_removal(running, False, error_message=why)
 
     def remove_livekit_participants(self, payload: dict[str, Any]) -> dict[str, Any]:
         """A sign-out or a ban from the server takes people out of the named rooms
@@ -1474,6 +1603,15 @@ class AuthoritySession:
                 log(f"{self.label}: watch pass failed: {type(exc).__name__}")
 
     def run(self) -> None:
+        """Serve this Authority until the node stops or the pairing is revoked."""
+        try:
+            self._serve()
+        finally:
+            # Not for a revoked pairing: its server refuses every result.
+            if self.stop.is_set():
+                self._hand_back_removals()
+
+    def _serve(self) -> None:
         log(f"{self.label}: session started as node {self.node_id}")
         next_heartbeat = 0.0
         next_advertisement = 0.0
@@ -1521,6 +1659,7 @@ class AuthoritySession:
                 self.report_job(job_id, False, error_message="unsupported job for media node")
                 return
             if payload.get("operation") == "remove_room_participants" and payload.get("mode") == "release":
+                self._expect_removal(job_id)
                 self._run_removal(job_id, payload)
                 return
             self.queue_removal(job_id, payload)
@@ -1778,8 +1917,10 @@ def main() -> int:
                 return 1
     finally:
         stop.set()
+        # One deadline for all: the waits for several Authorities must not add up.
+        deadline = time.monotonic() + STOP_SECONDS
         for thread in threads:
-            thread.join(timeout=5)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
     return 0
 
 
