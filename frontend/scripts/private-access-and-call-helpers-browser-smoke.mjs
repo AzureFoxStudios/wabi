@@ -99,12 +99,14 @@ try {
 	await settings.locator('.admin-launcher .admin-destination').first().click();
 	const pages = page.locator('.admin-center-stage nav button');
 	await pages.first().waitFor();
+	// Both panels are on this page. Its first opening compiles it, which takes long next to other checks.
+	const labels = (await pages.allInnerTexts()).map((text) => text.trim());
+	const infrastructure = labels.findIndex((text) => text.split('\n')[0].trim() === 'Infrastructure');
+	assert.notEqual(infrastructure, -1, `no Infrastructure page: ${labels.join(' | ')}`);
 	async function goTo(selector) {
-		for (let index = 0; index < await pages.count(); index++) {
-			await pages.nth(index).click();
-			if (await page.locator(selector).first().waitFor({ timeout: 1500 }).then(() => true, () => false)) return index;
-		}
-		throw new Error(`no Admin page shows ${selector}`);
+		await pages.nth(infrastructure).click();
+		await page.locator(selector).first().waitFor({ timeout: 60_000 });
+		return infrastructure;
 	}
 	const keysPage = await goTo('.tailcat-panel table');
 	const access = page.locator('.tailcat-panel table td.access');
