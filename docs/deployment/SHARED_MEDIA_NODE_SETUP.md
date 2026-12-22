@@ -345,8 +345,9 @@ A LiveKit call runs between a person's device and the Media Node, so ending thei
 connection to Wabi does not end it. The Wabi server therefore sends an experimental
 LiveKit removal job when it ends a sign-in:
 
-- **One sign-in ends** (a sign-out that reaches the server, or a refresh token that
-  was used twice): the devices of that sign-in are asked to leave.
+- **One sign-in ends** (a sign-out that reaches the server, the owner ending one
+  session by its id, or a refresh token that was used twice): the devices of that
+  sign-in are asked to leave.
 - **A whole account is signed out** (a server ban, a password reset by staff, "sign
   out this account", handing over the ownership, closing guest access for each
   guest, or a guest account that ends with its last connection): all its devices are asked to leave.
@@ -357,7 +358,7 @@ LiveKit removal job when it ends a sign-in:
 
 The job covers all rooms of that Wabi server on this node. Two sign-outs do not send
 one: "Sign out" in the web and desktop app, which does not tell the Wabi server yet,
-and the owner's tool that ends one single token.
+and the owner ending a token from before sign-ins had an id.
 
 ### After a voice kick (`remove_room_participants`, mode `kick`)
 

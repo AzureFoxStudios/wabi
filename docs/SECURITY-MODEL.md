@@ -323,7 +323,7 @@ the `RevocationStore` (`state.rs:120`) on every authenticated request
 (`auth_extractor.rs`). Revocation is persisted to `<data_dir>/revocations.json`.
 
 Revocation kinds:
-- **single token** — by `jti` (`revoke_token`).
+- **single token** — by `jti` (`revoke_token_with_exp`).
 - **whole user** — `revoke_user(user_id)` force-logs out every token for that
   user (cannot target the owner; another administrator only by the owner).
 - **all tokens (epoch bump)** — `revoke_all_tokens()` raises an epoch; any token
@@ -350,8 +350,8 @@ Push (same branch): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
 ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
-deleted at the next push. `POST /api/admin/revoke/token` removes only a device
-registered with that exact `jti` and does not end the sign-in.
+deleted at the next push. `POST /api/admin/revoke/token` removes the push devices
+of the sign-in it ends, or of the one older token it revokes, at once.
 
 HTTP endpoints:
 - `POST /api/auth/logout` — with a token that carries a sign-in id (an access
@@ -359,12 +359,17 @@ HTTP endpoints:
   its refresh token, its Socket.IO connections (closed before the answer), its
   `/ws` call-state connections (closed at their next once-a-second check) and its
   push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
-  403. It does not end Lore connect tokens, bot keys or a media connection on the
-  experimental LiveKit relay. On the branch the web and desktop app do not call
+  403. It does not end Lore connect tokens or bot keys. It asks the experimental
+  LiveKit relay to take that sign-in's devices out of a call (never tried against a
+  real LiveKit server; `docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c). On the branch the web and desktop app do not call
   it yet; the terminal client does.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
-  names no account, so no rank comparison is possible)
+  names no account, so no rank comparison is possible). An id that carries a sign-in
+  id ends that whole sign-in exactly as `logout` does, the LiveKit request included;
+  an older plain `jti` ends that one token. The answer's `ended` says which
+  (`"sign-in"` or `"token"`). It writes no account cut-off, so the person can sign in
+  again, and it does not end Lore connect tokens or bot keys.
 - `POST /api/admin/revoke/all`    (owner only; global re-auth; see step-up, §6)
 
 Tokens are signed with `jwt_secret` (§8) using HS256.
@@ -638,7 +643,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
-| POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti` |
+| POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
 | POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |

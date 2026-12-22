@@ -500,6 +500,36 @@ async fn ending_one_sign_in_names_that_sign_in_only() {
 }
 
 #[tokio::test]
+async fn the_owner_ending_a_session_by_its_id_names_that_sign_in() {
+    let f = Fixture::new().await;
+    let sign_in = new_sign_in();
+    let member: JwtClaims = claims(&f.state, &token(&f.state, f.member, &sign_in));
+    let bearer = token(&f.state, f.owner, &new_sign_in());
+    let mut proof: JwtClaims = claims(&f.state, &bearer);
+    proof.stepup = true;
+    let key = jsonwebtoken::EncodingKey::from_secret(f.state.config.jwt_secret.as_bytes());
+    let proof = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &proof, &key).unwrap();
+    let sent = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/revoke/token")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {bearer}"))
+        .header("x-stepup-token", proof)
+        .body(Body::from(json!({"jti": member.jti}).to_string()))
+        .unwrap();
+    assert_eq!(f.app.clone().oneshot(sent).await.unwrap().status(), StatusCode::OK);
+    let job = f.only_removal().await;
+    assert_eq!(job["signInTags"], json!([livekit_sign_in_tag(Some(&sign_in))]));
+    assert_eq!(job["accountPrefixes"], json!([]));
+    assert_eq!(job["everyone"], false);
+}
+
+fn claims(state: &AppState, token: &str) -> JwtClaims {
+    let key = jsonwebtoken::DecodingKey::from_secret(state.config.jwt_secret.as_bytes());
+    jsonwebtoken::decode::<JwtClaims>(token, &key, &jsonwebtoken::Validation::default()).unwrap().claims
+}
+
+#[tokio::test]
 async fn trading_a_refresh_token_removes_nobody_and_using_it_twice_ends_its_sign_in() {
     let f = Fixture::new().await;
     f.state.revoke_token_with_exp(uuid::Uuid::new_v4().to_string(), i64::MAX / 2).await.unwrap();

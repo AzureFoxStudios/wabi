@@ -2198,8 +2198,14 @@ async fn revoke_all(
     Json(json!({ "success": true })).into_response()
 }
 
-/// Revoke a single token by its `jti`. The owner types the password again first,
-/// as for signing an account or everybody out: this reaches any session.
+/// Sign out one session by a token id (`jti`). The owner types the password again
+/// first, as for signing an account or everybody out: this reaches any session.
+///
+/// A token id that carries a sign-in id ends that whole sign-in, through the same
+/// code as the person's own sign-out; ending the token alone would let the device
+/// trade its refresh token for a new one at once. An older token id ends that token
+/// only. `ended` in the answer says which. Neither writes an account cut-off, so the
+/// person, the owner included, can sign in again.
 async fn revoke_token(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -2217,16 +2223,24 @@ async fn revoke_token(
             "Only the server owner can revoke a session by its id",
         );
     }
-    if state
-        .revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX))
-        .await.is_err() {
+    let sign_in = crate::state::RevocationStore::sign_in_of(&input.jti);
+    let revoked = match sign_in {
+        Some(sign_in) => state.end_sign_in(sign_in.to_owned()).await,
+        None => state.revoke_token_with_exp(input.jti.clone(), input.exp.unwrap_or(i64::MAX)).await,
+    };
+    if revoked.is_err() {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to durably revoke sessions");
     }
     // The devices this session registered stop getting push with it.
-    if let Err(error) = state.push_store.remove_for_session_jti(&input.jti).await {
+    let removed = match sign_in {
+        Some(sign_in) => state.push_store.remove_for_sign_in(sign_in).await,
+        None => state.push_store.remove_for_session_jti(&input.jti).await,
+    };
+    if let Err(error) = removed {
         tracing::warn!("revoked a session but could not remove its push devices: {error}");
     }
-    Json(json!({ "success": true, "jti": input.jti })).into_response()
+    let ended = if sign_in.is_some() { "sign-in" } else { "token" };
+    Json(json!({ "success": true, "jti": input.jti, "ended": ended })).into_response()
 }
 
 // ─── Ownership transfer & recovery codes ────────────────────────────────────
