@@ -16,10 +16,10 @@ export function canVoteOnPosts(user: { isRegistered?: boolean } | null | undefin
 }
 
 /**
- * Who may pin or unpin a message (socketio/group_members_messages.rs, `on_toggle_pin`): only the
- * owner and admins. In a community channel an admin pins their own message, or one by someone they
- * strictly outrank; with the owner's "Admins can act on other admins" switch on, also another
- * admin's. In a DM or group the rank rule does not apply.
+ * Who may pin or unpin a message (socketio/group_members_messages.rs, `on_toggle_pin`). In a DM or
+ * group: everyone in it. In a community channel only the owner and admins, and an admin pins their
+ * own message or one by someone they strictly outrank; with the owner's "Admins can act on other
+ * admins" switch on, also another admin's.
  */
 export function canPinMessage(input: {
 	actorRole: string | null | undefined;
@@ -31,8 +31,8 @@ export function canPinMessage(input: {
 	peerSwitch: 'on' | 'off' | 'unknown';
 }): boolean {
 	const actor = (input.actorRole ?? '').toLowerCase();
-	if (!actor || actor === 'owner') return true;
+	if (input.privateConversation || !actor || actor === 'owner') return true;
 	if (actor !== 'admin') return false;
-	if (input.ownMessage || input.privateConversation || !input.authorRole) return true;
+	if (input.ownMessage || !input.authorRole) return true;
 	return voiceModeratorOutranks(actor, input.authorRole, input.peerSwitch !== 'off');
 }
