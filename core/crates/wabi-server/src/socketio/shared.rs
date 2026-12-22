@@ -758,6 +758,7 @@ pub async fn reap_disconnected_guests(state: &SioState) -> usize {
 /// the creation grace window without waiting it out.
 #[doc(hidden)]
 pub async fn reap_disconnected_guests_at(state: &SioState, now_micros: i64) -> usize {
+    if crate::guest_departure::keeps_absent_guests(&state.app, now_micros).await { return 0; }
     let Ok(users) = state.app.wdb.list_users().await else {
         tracing::warn!("[guest-reap] list_users failed; skipping pass");
         return 0;

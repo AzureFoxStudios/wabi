@@ -16,7 +16,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import GuestProfileImages from './GuestProfileImages.svelte';
 	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
-	import { DEFAULT_DEPARTURE, departureQuery, type GuestDeparture } from './guestDeparture';
+	import { DEFAULT_DEPARTURE, departureOutcome, departureQuery, type GuestDeparture } from './guestDeparture';
 	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
 	import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
@@ -86,7 +86,8 @@
 			const saved = closed ? closed.config : await saveAdminPolicy<AuthPolicy>(token, 'auth_policy', next);
 			policy = { ...next, ...(saved ?? {}) };
 			pendingClose = null;
-			policyNote = { text: $t(closed?.guests === 'notice' ? 'ast.policy_saved_guests_notice' : closed?.guests === 'none' ? 'ast.policy_saved' : closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'), error: false };
+			const outcome = closed && departureOutcome(closed.departure);
+			policyNote = { text: outcome ? $t(outcome.key, { values: outcome.values }) : $t('ast.policy_saved'), error: false };
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;

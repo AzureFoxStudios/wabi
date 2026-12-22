@@ -4,12 +4,13 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import GuestDepartureChoice from '$lib/components/settings/GuestDepartureChoice.svelte';
-	import { DEFAULT_DEPARTURE, departureBody, type GuestDeparture } from '$lib/components/settings/guestDeparture';
+	import { DEFAULT_DEPARTURE, departureBody, departureOutcome, type GuestDeparture } from '$lib/components/settings/guestDeparture';
 	let active = $state(false);
 	let until: string | null = $state(null);
 	let loading = $state(true);
 	let busy = $state(false);
 	let error = $state('');
+	let guestNote = $state('');
 	let departure = $state<GuestDeparture>(DEFAULT_DEPARTURE);
 	async function request(init: RequestInit = {}) {
 		const token = getAuthToken($activeServerUrl);
@@ -28,8 +29,15 @@
 		finally { loading = false; }
 	}
 	async function setMinutes(minutes: number) {
-		busy = true; error = '';
-		try { const data = await request({ method: 'PUT', body: JSON.stringify(minutes > 0 ? { minutes, guestDeparture: departureBody(departure) } : { minutes }) }); active = data.active; until = data.until; }
+		busy = true; error = ''; guestNote = '';
+		// The choice is asked when raid mode starts. Changing its length later must not send one nobody saw.
+		const starts = minutes > 0 && !active;
+		try {
+			const data = await request({ method: 'PUT', body: JSON.stringify(starts ? { minutes, guestDeparture: departureBody(departure) } : { minutes }) });
+			active = data.active; until = data.until;
+			const outcome = departureOutcome(data.guestDeparture);
+			if (outcome) guestNote = $_(outcome.key, { values: outcome.values });
+		}
 		catch (cause) { error = cause instanceof Error ? cause.message : 'Could not update join controls.'; }
 		finally { busy = false; }
 	}
@@ -40,6 +48,7 @@
 	<div><h2>Temporary join controls</h2><p>{$_('ast.raid_desc')}</p><strong>{loading ? 'Loading…' : active && until ? `Active until ${new Date(until).toLocaleString()}` : 'Normal joining'}</strong></div>
 	{#if !loading && !active}<GuestDepartureChoice id="raid-departure" bind:value={departure} disabled={busy} />{/if}
 	<div class="buttons"><button onclick={() => setMinutes(30)} disabled={busy || loading}>30 min</button><button onclick={() => setMinutes(60)} disabled={busy || loading}>1 hour</button><button onclick={() => setMinutes(240)} disabled={busy || loading}>4 hours</button>{#if active}<button onclick={() => setMinutes(0)} disabled={busy || loading}>Turn off</button>{/if}</div>
+	{#if guestNote}<p role="status">{guestNote}</p>{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>
 

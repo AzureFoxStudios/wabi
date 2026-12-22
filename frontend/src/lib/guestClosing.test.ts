@@ -25,6 +25,8 @@ describe('the notice a guest gets when the server closes to guests', () => {
 		expect(notice).toContain('isGuestAccount($currentUser)');
 		expect(notice).toContain("connection.on('guest-access-closing'");
 		expect(notice).toContain("connection.off('guest-access-closing'");
+		expect(notice).toContain('setGuestStaysUntil(closing?.signOutAt ?? null)');
+		expect(source('../routes/+page.svelte')).toContain('if (isTemporaryGuestSession() && !guestStays()) {');
 		expect(source('components/Login.svelte')).toContain('takeRegisterRequest()');
 	});
 

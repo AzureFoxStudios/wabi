@@ -98,7 +98,9 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		expect(closesGuestAccess(noGuests, wizardOpen)).toBe(false);
 
 		const tab = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
-		expect(tab).toContain("closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'");
+		expect(tab).toContain('if (closesGuestAccess(policy, next)) pendingClose = next;');
+		// What happened to them is the server's answer, not a guess from the setting.
+		expect(tab).toContain("outcome ? $t(outcome.key, { values: outcome.values }) : $t('ast.policy_saved')");
 		expect(tab).toContain("$t('ast.guest_off_hint')");
 		// Raid mode signs guests out, too, and says so before it is switched on.
 		expect(readFileSync(new URL('../admin/RaidModePanel.svelte', import.meta.url), 'utf8')).toContain("$_('ast.raid_desc')");

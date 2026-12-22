@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_DEPARTURE, GRACE_CHOICES, departureBody, departureQuery } from './guestDeparture';
+import { DEFAULT_DEPARTURE, GRACE_CHOICES, departureBody, departureOutcome, departureQuery } from './guestDeparture';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -17,6 +17,16 @@ describe('what happens to guests who are inside when guest access closes', () =>
 		expect(departureQuery({ mode: 'sign_out_now' })).toBe('?guestDeparture=sign_out_now');
 	});
 
+	test('the admin is told what the server did, with the time the server named', () => {
+		expect(departureOutcome({ mode: 'sign_out_now' })).toEqual({ key: 'ast.policy_saved_guests_out' });
+		const at = '2026-12-22T10:15:00Z';
+		const told = departureOutcome({ mode: 'notice', graceMinutes: 15, signOutAt: at });
+		expect(told?.key).toBe('ast.policy_saved_guests_notice');
+		expect(told?.values?.time).toBe(new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+		for (const nothing of [undefined, null, 'notice', {}, { mode: 'notice' }, { mode: 'notice', signOutAt: 'soon' }]) expect(departureOutcome(nothing)).toBeNull();
+		for (const locale of ['en', 'es', 'th']) expect(JSON.parse(source(`../../i18n/locales/${locale}.json`)).ast.policy_saved_guests_notice).toContain('{time}');
+	});
+
 	test('both screens ask before they close guest access', () => {
 		const tab = source('./AdminSettingsTab.svelte');
 		expect(tab).toContain('if (closesGuestAccess(policy, next)) pendingClose = next;');
@@ -24,6 +34,7 @@ describe('what happens to guests who are inside when guest access closes', () =>
 		const raid = source('../admin/RaidModePanel.svelte');
 		expect(raid).toContain('<GuestDepartureChoice');
 		expect(raid).toContain('guestDeparture: departureBody(departure)');
+		expect(raid).toContain('const starts = minutes > 0 && !active;');
 	});
 
 	test('the words exist in every language', () => {

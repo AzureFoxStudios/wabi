@@ -137,6 +137,14 @@ impl Client {
         .await
     }
     async fn connect(app: &Router, token: &str) -> Self {
+        let mut client = Self::connect_without_join(app, token).await;
+        // Namespace acceptance is not the application's initialized state.
+        // Match the real client: finish join/init before issuing profile saves.
+        client.emit("join", json!("test client")).await;
+        client.init = client.event("init").await;
+        client
+    }
+    async fn connect_without_join(app: &Router, token: &str) -> Self {
         let open = Self::transport(
             app,
             Method::GET,
@@ -160,10 +168,6 @@ impl Client {
         .await;
         let connected = client.namespace_answer().await;
         assert!(connected.starts_with("40"), "{connected}");
-        // Namespace acceptance is not the application's initialized state.
-        // Match the real client: finish join/init before issuing profile saves.
-        client.emit("join", json!("test client")).await;
-        client.init = client.event("init").await;
         client
     }
     async fn emit(&self, event: &str, payload: Value) {
@@ -507,6 +511,51 @@ async fn guest_is_told_when_people_stop_being_shared() {
     member.emit("set-presence", json!({"presence": "busy"})).await;
     let events = until(&mut member, |event| event[0] == "presence-changed").await;
     assert!(!events.iter().any(|event| event[0] == "members-hidden"), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_bot_taken_out_of_a_room_leaves_the_guests_list() {
+    let s = Server::start().await;
+    let bot = s.state.wdb.create_user("helper", None, "hash").await.unwrap();
+    s.state.bot_registry.create(bot).await.unwrap();
+    s.state.wdb.add_channel_member(&s.r, bot, MemberRole::Member).await.unwrap();
+    let mut guest = s.connect(s.guest).await;
+    assert!(ids(&guest.init["serverMembers"]).contains(&bot));
+    let (status, body) = s.call(s.owner, Method::POST, "/bot/channel-access", json!({"botUserId": bot, "channelId": s.r, "allow": false})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(guest.event("members-hidden").await["dbUserIds"], json!([bot]));
+}
+
+/// A tab that closes while it is still joining leaves nothing behind that would
+/// make its account look online for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tab_closed_while_joining_does_not_keep_somebody_online() {
+    let s = Server::start().await;
+    for round in 0..40 {
+        let mut owner = s.connect(s.owner).await;
+        let first = s.connect(s.ann).await;
+        let second = Client::connect_without_join(&s.app, &s.token(s.ann)).await;
+        Client::transport(&s.app, Method::POST, &second.path(), format!("42{}\u{1e}41", json!(["join", "x"]))).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        leave(first).await;
+        until(&mut owner, about("user-left", s.ann)).await;
+        leave(owner).await;
+        let later = s.connect(s.owner).await;
+        assert!(!later.init["users"].as_array().unwrap().iter().any(|user| user["dbUserId"] == json!(s.ann)), "round {round}: still listed as online");
+        leave(later).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_tabs_closed_together_are_heard_leaving() {
+    let s = Server::start().await;
+    for _ in 0..40 {
+        let mut owner = s.connect(s.owner).await;
+        let (one, other) = (s.connect(s.ann).await, s.connect(s.ann).await);
+        tokio::join!(leave(one), leave(other));
+        until(&mut owner, about("user-left", s.ann)).await;
+        leave(owner).await;
+    }
 }
 
 /// What somebody left in a shared room keeps its name for a guest, although the

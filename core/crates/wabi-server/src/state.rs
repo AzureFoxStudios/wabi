@@ -204,6 +204,8 @@ pub struct AppState {
     /// process already signed the guests out for the current closing. In
     /// memory only; see guest_departure.rs.
     pub guest_departure_clock: Arc<tokio::sync::Mutex<crate::guest_departure::DepartureClock>>,
+    /// Held while one setting that may close guest access is saved.
+    pub guest_closing_turn: Arc<tokio::sync::Mutex<()>>,
     pub registration_rate_limiter: Arc<RwLock<HashMap<String, (u32, i64)>>>,
     /// Web Push subscriptions, VAPID keys and per-account delivery preferences
     /// (`<data_dir>/web_push.json`). See api/push.rs.
@@ -841,6 +843,7 @@ impl AppState {
             guest_departure_clock: Arc::new(tokio::sync::Mutex::new(
                 crate::guest_departure::DepartureClock::Unknown,
             )),
+            guest_closing_turn: Default::default(),
             registration_rate_limiter: Arc::new(RwLock::new(HashMap::new())),
             push_store,
             tailcat,

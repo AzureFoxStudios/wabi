@@ -11,12 +11,22 @@
 
 use wabidb::domain::MemberRole;
 
+/// The emoji list as clients get it: without who uploaded each. No app shows
+/// it, and a guest is not told about people outside its rooms.
+pub(crate) fn emote_list(emotes: &[wabidb::domain::Emote]) -> Value {
+    let mut list = json!(emotes);
+    for emote in list.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        emote.remove("created_by_user_id");
+    }
+    list
+}
+
 #[allow(dead_code)]
 pub async fn handle_get_emojis(socket: SocketRef, state: &SioState) {
     if resolve_identity(&socket, state).await.is_none() { return; }
     match state.app.wdb.get_emotes().await {
         Ok(emotes) => {
-            let _ = socket.emit("emojis-list", &json!(emotes));
+            let _ = socket.emit("emojis-list", &emote_list(&emotes));
         }
         Err(e) => {
             warn!("[sio] get-emojis failed: {}", e);
@@ -84,7 +94,7 @@ pub async fn handle_delete_emoji(
     }
 
     let emotes = state.app.wdb.get_emotes().await.unwrap_or_default();
-    drop(io.emit("emojis-list", &json!(emotes)).await);
+    drop(io.emit("emojis-list", &emote_list(&emotes)).await);
     let _ = socket.emit("delete-emoji-success", &json!({ "name": name }));
 }
 

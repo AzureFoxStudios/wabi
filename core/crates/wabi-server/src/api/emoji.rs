@@ -185,7 +185,7 @@ pub async fn upload_emoji(
             // uploader) can merge custom emotes into their picker store.
             let emotes = state.wdb.get_emotes().await.unwrap_or_default();
             if let Some(io) = state.socket_io() {
-                let _ = io.broadcast().emit("emojis-list", &json!(emotes)).await;
+                let _ = io.broadcast().emit("emojis-list", &crate::socketio::emote_list(&emotes)).await;
             }
 
             let emoji = json!({

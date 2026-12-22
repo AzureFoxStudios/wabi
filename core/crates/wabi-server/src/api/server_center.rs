@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
-use crate::{auth_extractor::AuthUser, error::AppError, state::AppState};
+use crate::{auth_extractor::AuthUser, error::AppError, guest_departure::Departure, state::AppState};
 use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1475,6 +1475,14 @@ async fn put_raid_mode(
     let departure = if input.minutes == 0 || input.guest_departure.is_null() { None } else {
         crate::guest_departure::parse_departure(
             Some(input.guest_departure.get("mode").unwrap_or(&Value::Null)), input.guest_departure.get("graceMinutes"))
+    };
+    // Guests are welcome again when raid mode ends, so a notice has to end before that.
+    let departure = match departure {
+        Some(Departure::Notice { minutes }) if minutes >= input.minutes => Some(match input.minutes - 1 {
+            0 => Departure::SignOutNow,
+            minutes => Departure::Notice { minutes },
+        }),
+        choice => choice,
     };
     // Note whether guest access was open before raid mode, and what the admin
     // chose for the guests inside (question 2).
