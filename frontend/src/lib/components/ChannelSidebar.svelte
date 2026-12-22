@@ -37,6 +37,7 @@
 		reorderChannels
 	} from '$lib/socket';
 	import { createChannel, deleteChannel as deleteChannelWithOptions } from '$lib/channelStore';
+	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { sharedChannelsOnly } from '$lib/channelReorder';
 	import { showToast } from '$lib/toast';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
@@ -261,7 +262,7 @@
 	 * folder grouping; nothing here needs the old per-type category maps.
 	 */
 
-	$: textChannelsAll = $channels.filter(ch => { const t = ch.type as string | undefined; return (!t || t === 'public' || t === 'text' || t === 'live') && t !== 'lore'; }).filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
+	$: textChannelsAll = $channels.filter(ch => { const t = ch.type as string | undefined; return (!t || t === 'public' || t === 'text' || t === 'announcement' || t === 'live') && t !== 'lore'; }).filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
 	$: groupChannels = $channels.filter(ch => ch.type === 'group').filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
 	$: allCategories = $channels.filter(ch => (ch.type as string | undefined) === 'category').sort((a, b) => (a.position ?? 999) - (b.position ?? 999));
 	$: threadChannels = $channels.filter(ch => ch.type === 'thread_public' || ch.type === 'thread_private').sort((a, b) => (b.threadLastActivityAt || b.createdAt || 0) - (a.threadLastActivityAt || a.createdAt || 0));
@@ -1152,7 +1153,7 @@
 		}
 
 		// Destructive action always last (§7.4), behind a confirm.
-		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && canCreateChannel) {
+		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && (noun === 'group' ? canCreateChannel : $canDeleteCommunityChannel)) {
 			items.push({ id: 'danger-divider', type: 'separator' }, { id: 'delete-channel', label: $_('chan_sidebar.delete_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'trash', danger: true, onSelect: () => handleDeleteChannel(ch.id) });
 		}
 		return items;

@@ -48,6 +48,8 @@
 	import RoleNamesPanel from './admin/RoleNamesPanel.svelte';
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
+	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
+	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
@@ -881,6 +883,7 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList
 		{badgeMutationState}
 		badgeControlsOnline={$connected}
@@ -919,6 +922,7 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
+		<ChannelDeletionRow />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}

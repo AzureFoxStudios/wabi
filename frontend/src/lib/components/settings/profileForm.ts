@@ -5,6 +5,9 @@
  * count the same way; they read "12 / 32", never "bytes".
  */
 
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+
 export const PROFILE_LIMITS = { name: 32, status: 120, bio: 280 } as const;
 export const PROFILE_NAME_MIN = 2;
 
@@ -87,6 +90,8 @@ export function profileSaveCause(error: unknown): string | null {
 		return 'Check your profile after reconnecting before you try again.';
 	}
 	if (reason.includes('authentication required') || reason.includes('sign in again')) return 'Sign in again, then save.';
+	// One sentence for a copy, a look-alike and the reserved name: it never says whose name it was.
+	if (/already taken|looks too much like another account|already in use/.test(reason)) return get(_)('profile_settings.name_taken');
 	if (reason.startsWith('username ')) return 'The server did not accept that display name.';
 	if (reason.startsWith('statusmessage ')) return 'The server did not accept that status message.';
 	if (reason.startsWith('bio ')) return 'The server did not accept that About me.';

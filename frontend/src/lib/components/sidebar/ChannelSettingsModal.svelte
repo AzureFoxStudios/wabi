@@ -53,6 +53,7 @@
 		type ChannelSettingsTab,
 		type RetentionChoice
 	} from './channelSettingsModel';
+	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
 
 	export let channel: Channel;
@@ -88,7 +89,8 @@
 	$: isStaff = canManageChannel($currentUser?.highestRole);
 	// Clearing reaches every author at once, so the server allows only its owner.
 	$: canClearMessages = $currentUser?.highestRole === 'owner';
-	$: canDeleteChannel = isStaff && channel.id !== 'general' && channel.id !== 'voice';
+	// The owner, or an admin while the owner's switch allows it.
+	$: canDeleteChannel = $canDeleteCommunityChannel && channel.id !== 'general' && channel.id !== 'voice';
 
 	$: channelKind = (channel.type || 'text') as string;
 	$: isWikiChannel = channelKind === 'wiki';

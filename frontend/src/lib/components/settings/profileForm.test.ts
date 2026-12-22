@@ -11,6 +11,7 @@ import {
 	profileSaveUnconfirmed,
 	publishedAfterSave
 } from './profileForm';
+import { addMessages, init } from 'svelte-i18n';
 import { inEnglish } from '../../i18n/sourceEnglish';
 
 const published = { name: 'Mira', status: '', bio: 'Making room for good ideas.' };
@@ -73,6 +74,22 @@ describe('Settings › Profile is one form with one save', () => {
 		expect(profileSaveFailure(new Error('failed to persist profile'))).toBe('Not saved. The server did not save it. Try again in a moment.');
 		expect(profileSaveFailure(new TypeError('sock.emit is not a function'))).toBe('Not saved. The server did not save it. Try again in a moment.');
 		expect(profileSaveCause(new Error('failed to persist profile'))).toBeNull();
+	});
+
+	test('a refused name says so in one sentence, whichever way it clashed', () => {
+		const words = ['en', 'es', 'th'].map((name) => JSON.parse(readFileSync(new URL(`../../i18n/locales/${name}.json`, import.meta.url), 'utf8')).profile_settings.name_taken);
+		expect(new Set(words).size).toBe(3);
+		addMessages('en', { profile_settings: { name_taken: words[0] } });
+		init({ fallbackLocale: 'en', initialLocale: 'en' });
+		for (const reason of [
+			"That name is already taken or looks too much like another account's name",
+			'Username already taken',
+			"Username looks too much like another account's name",
+			'username is already in use'
+		]) {
+			expect(profileSaveCause(new Error(reason))).toBe(words[0]);
+		}
+		expect(profileSaveCause(new Error('Username cannot start with @'))).toBe('The server did not accept that display name.');
 	});
 
 	test('a save the server never answered says to check, not that it failed', () => {

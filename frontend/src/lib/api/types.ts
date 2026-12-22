@@ -174,6 +174,8 @@ export type AdminPolicyKey =
 	| 'upload_limits'
 	| 'download_limits'
 	| 'runtime_tuning'
+	| 'channel_deletion'
+	| 'account_names'
 	| 'payments_access'
 	| 'community_node_announcements'
 	| 'community_node_access'
