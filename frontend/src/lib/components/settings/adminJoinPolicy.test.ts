@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode } from './adminJoinPolicy';
+import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode } from './adminJoinPolicy';
 
 const wizardOpen = { mode: 'open', allowRegister: true, allowGuest: true, emailVerifyRequired: false };
 
@@ -85,6 +85,23 @@ describe('Settings › Admin › Who can join reads auth_policy the way the serv
 		// Owner's answer to question 1: guests join only when the saved setting says true.
 		expect(guestsAllowed({ mode: 'open', allowRegister: true, emailVerifyRequired: false })).toBe(false);
 		expect(guestsAllowed(wizardOpen)).toBe(true);
+	});
+
+	test('a save that closes guest access is told apart from one that only changes who joins next', () => {
+		// The server signs out the guests inside whenever guests stop being allowed.
+		expect(closesGuestAccess(wizardOpen, { ...wizardOpen, allowGuest: false })).toBe(true);
+		expect(closesGuestAccess(wizardOpen, policyForJoinMode(wizardOpen, 'invite'))).toBe(true);
+		// Closed (no new accounts) keeps guests as they were.
+		expect(closesGuestAccess(wizardOpen, policyForJoinMode(wizardOpen, 'closed'))).toBe(false);
+		const noGuests = { ...wizardOpen, allowGuest: false };
+		expect(closesGuestAccess(noGuests, policyForJoinMode(noGuests, 'invite'))).toBe(false);
+		expect(closesGuestAccess(noGuests, wizardOpen)).toBe(false);
+
+		const tab = readFileSync(new URL('./AdminSettingsTab.svelte', import.meta.url), 'utf8');
+		expect(tab).toContain("closesGuestAccess(previous, policy) ? 'ast.policy_saved_guests_out' : 'ast.policy_saved'");
+		expect(tab).toContain("$t('ast.guest_off_hint')");
+		// Raid mode signs guests out, too, and says so before it is switched on.
+		expect(readFileSync(new URL('../admin/RaidModePanel.svelte', import.meta.url), 'utf8')).toContain("$_('ast.raid_desc')");
 	});
 
 	test('the tab saves auth_policy through the helpers, with words for every mode', () => {

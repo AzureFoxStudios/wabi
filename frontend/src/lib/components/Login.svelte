@@ -28,6 +28,9 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		login: { username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean };
 	}>();
 
+	/** Why the person is here, when it was not their choice (a guest visit the server ended). */
+	export let notice = '';
+
 	let authMode: 'login' | 'register' = 'login';
 	let guestExpanded = false;
 	let username = '';
@@ -452,6 +455,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 								<button type="button" class="login-change-server" on:click={openServerPrompt}>{$_('login.auth.change_server_button')}</button>
 							</p>
 						</header>
+
+						{#if notice && !error}
+							<div class="w-notice w-notice--info login-notice" role="status"><Icon name="info" size={16} /><p class="w-notice__title">{notice}</p></div>
+						{/if}
 
 						{#if authMode === 'login'}
 							<form class="auth-form" on:submit|preventDefault={handleLogin}>

@@ -239,6 +239,7 @@
     "field_username": "Nombre de usuario o identificador",
     "registration_closed": "El registro está cerrado en este servidor.",
     "have_account": "¿Ya tienes una cuenta?",
+    "guest_visit_ended": "El servidor ha terminado tu visita como invitado, así que tu sesión está cerrada.",
     "field_guest_name": "Nombre visible de invitado",
     "footer_note": "Cada servidor es una comunidad independiente.",
     "personal_title": "Un calendario, tareas y diario que se quedan en este dispositivo. No necesitas cuenta.",
@@ -7160,6 +7161,9 @@
   },
   "ast": {
     "policy_saved": "Guardado. Se aplica a la próxima persona que intente unirse.",
+    "policy_saved_guests_out": "Guardado. Los invitados que estaban dentro han salido de su sesión y no pueden entrar invitados nuevos.",
+    "guest_off_hint": "Al desactivarlo se cierra la sesión de los invitados que están dentro.",
+    "raid_desc": "Durante una incursión, las cuentas nuevas necesitan una invitación y los invitados no pueden entrar. Se cierra la sesión de los invitados que están dentro. Los miembros siguen con su sesión abierta. Termina por sí solo y no guarda contenido adicional de los mensajes.",
     "policy_not_saved": "No se guardó ese cambio. Unirse funciona como antes.",
     "office_saved": "Guardado. Se aplica a los nuevos recursos compartidos de este servidor.",
     "office_not_saved": "No se guardó ese cambio. Compartir funciona como antes.",

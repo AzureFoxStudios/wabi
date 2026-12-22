@@ -58,6 +58,8 @@
 	}
 
 	let loggedIn = false;
+	/** Why the person is on the sign-in page, when it was not their choice. */
+	let loginNotice = '';
 	let isInitialLoad = true;
 	let isBootstrapping = true;
 
@@ -208,7 +210,7 @@
 			unsubscribeAuthStore = authStore.subscribe((state) => {
 				const errorType = state.error?.type;
 				if (!state.isAuthError || !errorType) return;
-				if (errorType !== 'session_expired' && errorType !== 'invalid_token') return;
+				if (errorType !== 'session_expired' && errorType !== 'invalid_token' && errorType !== 'guest_ended') return;
 				if (authResetInFlight) return;
 
 				authResetInFlight = true;
@@ -218,7 +220,11 @@
 				void stopDesktopHelperService(true);
 				clearAuthSession();
 				clearStoredIdentity();
-				
+				if (errorType === 'guest_ended') {
+					localStorage.removeItem('wabi_has_logged_in');
+					loginNotice = $_('login.guest_visit_ended');
+				}
+
 				pendingPostLoginProfileImportCheck = false;
 				showProfileImportPrompt = false;
 				profileImportPromptSourceKey = '';
@@ -460,6 +466,7 @@
 		void ensureLayoutRouter();
 		const { username, token, authMethod, mustChangePassword } = event.detail;
 		newlyRegistered = event.detail.newlyRegistered === true;
+		loginNotice = '';
 		setTemporaryGuestSession(authMethod === 'guest');
 		setStoredUsername(username);
 
@@ -576,10 +583,10 @@
 	{#if !loggedIn || !LayoutRouterCmp}
 		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
 		{#if isInitialLoad}
-			<Login on:login={handleLogin} />
+			<Login on:login={handleLogin} notice={loginNotice} />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
-				<Login on:login={handleLogin} />
+				<Login on:login={handleLogin} notice={loginNotice} />
 			</div>
 		{/if}
 	{:else}
