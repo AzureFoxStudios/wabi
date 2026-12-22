@@ -1637,6 +1637,56 @@ async fn bot_posts_only_where_a_person_called_it_and_every_attempt_is_audited() 
     assert_eq!(newest["entries"][0]["event"], "post_refused");
 }
 
+/// Where the owner allowed unprompted posts a bot needs no call. But an answer
+/// must still name a message of that room: the audit log and the people there
+/// would otherwise see an answer to something made up, or learn an ID from
+/// another room.
+#[tokio::test]
+async fn an_unprompted_answer_still_names_a_message_of_its_own_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("free-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let bot = state.wdb.create_user("free-bot", None, "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let credential = format!("Bot {token}");
+    let owner_credential = jwt(&state, owner);
+    let open = state.wdb.create_channel("open", ChannelKind::Text, owner, false).await.unwrap();
+    let elsewhere = state.wdb.create_channel("elsewhere", ChannelKind::Text, owner, false).await.unwrap();
+    for channel in [&open, &elsewhere] {
+        for user in [owner, bot] {
+            state.wdb.add_channel_member(channel, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let uncalled = human_post(&app, &owner_credential, &open, "nobody is called here").await;
+    let removed = human_post(&app, &owner_credential, &open, "taken back").await;
+    state.wdb.delete_message(&removed, owner).await.unwrap();
+    let foreign = human_post(&app, &owner_credential, &elsewhere, "@free-bot another room").await;
+    assert_eq!(bot_reply(&app, &credential, &open, "too early", Some(&uncalled)).await, StatusCode::FORBIDDEN);
+    state.bot_policy.set_unprompted(bot, &open, true).await.unwrap();
+
+    // Without a message, and as an answer nobody called for, it goes through as before.
+    assert_eq!(bot_send(&app, &credential, &open, "scheduled summary").await, StatusCode::OK);
+    assert_eq!(bot_reply(&app, &credential, &open, "empty names none", Some("")).await, StatusCode::OK);
+    assert_eq!(bot_reply(&app, &credential, &open, "uncalled answer", Some(&uncalled)).await, StatusCode::OK);
+    let (_, history) = request(&app, Method::GET, &format!("/messages/{open}"), &owner_credential, json!(null)).await;
+    let own = history["messages"].as_array().unwrap().iter()
+        .find(|m| m["content"] == "scheduled summary").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(bot_reply(&app, &credential, &open, "answer to itself", Some(&own)).await, StatusCode::OK);
+
+    // Made up, deleted, or of another room: one refusal, the same as without the exception.
+    let seq = state.wdb.engine().projection_state().applied_commit_seq();
+    for trigger in ["msg_does_not_exist", &removed, &foreign] {
+        let (status, body) = request(&app, Method::POST, "/bot/send-message", &credential,
+            json!({"channel_id":open, "content":"answer to nothing", "replyTo":trigger})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{trigger}: {body}");
+        assert!(body.to_string().contains("The trigger message is not in this channel"), "{trigger}: {body}");
+    }
+    assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), seq, "a refused answer was stored");
+}
+
 /// A revoke holds the membership writer. A bot post and an unprompted
 /// allow that arrive during it wait for it, then see the bot removed.
 #[tokio::test]

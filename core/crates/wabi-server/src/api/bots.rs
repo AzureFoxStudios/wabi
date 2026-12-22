@@ -691,8 +691,9 @@ async fn authorize_bot_post<'a>(
 /// same channel, that @-mentions the bot, unless the owner allowed
 /// unprompted posts for this bot in this channel. Text the bot read in one
 /// channel therefore cannot make it post anywhere a person did not call it.
-/// A DM or group never takes the exception, even one stored before the
-/// route refused it there.
+/// With the exception a post needs no call, but a message it names must still
+/// be one of this channel. A DM or group never takes the exception, even one
+/// stored before the route refused it there.
 async fn require_trigger(
     state: &AppState,
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
@@ -701,11 +702,13 @@ async fn require_trigger(
     kind: wabidb::domain::ChannelKind,
     reply_to: Option<&str>,
 ) -> Result<()> {
-    if !crate::channel_access::is_conversation(kind) && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await {
-        return Ok(());
-    }
+    let unprompted = !crate::channel_access::is_conversation(kind)
+        && state.bot_policy.allows_unprompted(bot_user_id, channel_id).await;
     let refuse = |reason: &str| Err(AppError::Forbidden(reason.into()));
     let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) else {
+        if unprompted {
+            return Ok(());
+        }
         return refuse("Bot posts must reply (replyTo) to a recent message that @-mentions the bot");
     };
     // Missing and other-channel triggers get the same answer, so a bot cannot
@@ -718,6 +721,9 @@ async fn require_trigger(
     else {
         return refuse("The trigger message is not in this channel");
     };
+    if unprompted {
+        return Ok(());
+    }
     if trigger.author_user_id == bot_user_id || credential.is_bot_user(state, trigger.author_user_id).await {
         return refuse("Only a person's message can trigger a bot post");
     }

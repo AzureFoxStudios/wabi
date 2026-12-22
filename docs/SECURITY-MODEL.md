@@ -232,7 +232,9 @@ a bot), at most 15 minutes old, that @-mentions the bot's username or handle.
 So text a bot reads in one channel cannot make it post in another channel where
 nobody called it. It does not limit *what* the bot says where it was called.
 The owner can allow unprompted posts (e.g. scheduled summaries) per bot and
-granted channel with `POST /api/bot/unprompted`; these exceptions live in
+granted channel with `POST /api/bot/unprompted`. Such a post needs no
+`replyTo`; if it has one, it must still name a message of that channel that is
+not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
 `POST /api/messages` refuses bot tokens, so the rule cannot be bypassed there.
 Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
