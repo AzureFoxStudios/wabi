@@ -534,10 +534,6 @@ async fn get_endpoint(
     }))
 }
 
-fn livekit_device_identity(user_id: i64, socket_id: &str) -> String {
-    crate::api::media_permissions::livekit_device_identity(user_id, socket_id)
-}
-
 async fn create_livekit_token(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -569,16 +565,17 @@ async fn create_livekit_token(
     // Bind HTTP media credentials to the exact live Socket.IO device that won
     // voice admission. An account's speaker tab cannot lend its permission to
     // another tab/device by merely sharing the account access token.
-    let socket_matches = state.socket_io().is_some_and(|io| {
-        io.sockets().iter().any(|socket| {
-            socket.id.to_string() == req.socket_id
-                && socket
-                    .extensions
-                    .get::<crate::socketio::SioIdentity>()
-                    .is_some_and(|identity| identity.user_id == auth.user_id)
-        })
-    });
-    if !socket_matches {
+    let device = state
+        .socket_io()
+        .and_then(|io| io.sockets().into_iter().find(|socket| socket.id.to_string() == req.socket_id))
+        .and_then(|socket| socket.extensions.get::<crate::socketio::SioIdentity>().map(|identity| identity.clone()))
+        .filter(|identity| identity.user_id == auth.user_id)
+        .ok_or(MediaApiError::Forbidden)?;
+    // The identity names the socket's sign-in. A token asked for by another
+    // sign-in of the same account would stay in the call when that one is signed
+    // out. Tokens older than sign-in ids name none and are compared with nothing.
+    let asking = crate::state::RevocationStore::sign_in_of(&auth.jti);
+    if device.sign_in.as_deref().zip(asking).is_some_and(|(socket, asking)| socket != asking) {
         return Err(MediaApiError::Forbidden);
     }
     let voice_admission = crate::api::voice_policy::admission_for(
@@ -588,6 +585,10 @@ async fn create_livekit_token(
         &req.socket_id,
     )
     .ok_or(MediaApiError::Forbidden)?;
+    // Taken while the credential and the channel gate are held, so it is clearly
+    // before or after any sign-out or kick. The Media Node takes a device with a
+    // later admission for one Wabi let back in.
+    let admitted_at_ms = chrono::Utc::now().timestamp_millis();
 
     let room =
         ensure_media_room(&state, req.channel_id.clone(), default_max_participants()).await?;
@@ -637,7 +638,11 @@ async fn create_livekit_token(
     // Other callers see this name on the participant's tiles, so it is always
     // the caller's own account name; `req.display_name` is ignored.
     let display_name = auth.username.chars().take(128).collect::<String>();
-    let identity = livekit_device_identity(auth.user_id, &req.socket_id);
+    let identity = crate::api::media_permissions::livekit_device_identity(
+        auth.user_id,
+        device.sign_in.as_deref(),
+        &req.socket_id,
+    );
     let stable_user_id = format!("user-{}", auth.user_id);
 
     let job = submit_media_operation(
@@ -648,6 +653,7 @@ async fn create_livekit_token(
             "identity": identity.clone(),
             "displayName": display_name,
             "ttlSeconds": 60,
+            "admittedAtMs": admitted_at_ms,
             "grants": {
                 "canPublish": can_publish,
                 "canSubscribe": can_subscribe,
@@ -736,6 +742,9 @@ async fn create_livekit_token(
                 );
                 object.insert("serverMuted".into(), serde_json::json!(server_muted));
                 object.insert("serverDeafened".into(), serde_json::json!(server_deafened));
+                // While the guards above are held: a sign-out or a kick is either
+                // before this check or finds the device in the list.
+                crate::api::livekit_removal::remember_device(&state.config.data_dir, &identity, &room);
                 return Ok(Json(result));
             }
             JobStatus::DeadLettered | JobStatus::Failed | JobStatus::Cancelled => {

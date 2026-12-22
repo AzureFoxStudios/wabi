@@ -868,6 +868,34 @@ only. A kick spares a device Wabi admitted after its cut-off, a ban does not, a 
 lifts that account's bans in those rooms, and each watch lasts an hour so a returning device is removed again. A
 stale cut-off had been erasing a release, found by test (f) and fixed. The rest of round 8d is not built.
 
+The server's half of S1 (b) and L1 (a) was built on 22 December, on the branch `claude/livekit-removal` only (not merged, not deployed). It is experimental and was not tried against a real LiveKit server.
+
+| Task | Commit |
+|---|---|
+| `s1-media-token-jobs-claimed-first` | `671d038` |
+| `s1-app-livekit-call-not-rejoined-in-a-loop` | `2327916` |
+| `s1-livekit-identity-names-sign-in` | `3862066` |
+| `s1-cutoffs-queue-livekit-removal` | `5d1896b` |
+| `s1-authority-warns-when-removal-set-aside` | `3e82c67` |
+| `s1-recent-livekit-tokens-removed-too` | `9656600` |
+| `l1-token-job-carries-admission-time` | `20f303e` |
+| `l1-kick-queues-one-room-livekit-removal` | `8348841` |
+| `l1-channel-ban-queues-room-and-breakout-removal` and `l1-lift-channel-ban-releases-livekit-watch` | `4b9f5f4` |
+| The end-to-end tests | `12b3d8f` |
+
+What differs from the plan, and why:
+
+- The kick and the ban use their own job, `remove_room_participants`, and not the sign-out's `remove_participants`: a kick ends when Wabi lets the person back in, a ban ends when it is lifted, and an older Media Node refuses the unknown job instead of removing the wrong people.
+- The server remembers a device for a day, not for 75 seconds. The Media Node's review asked for the account's known devices, because a device whose connection just dropped is not on LiveKit's list.
+- Sign-outs of the same second share jobs, eight accounts in each, and a node is handed at most 256 removals at a time. The plan had one job per guest.
+- A person known to be in the call of a room that Wabi has closed or moved is removed from that call as well.
+- A join token is refused when it is asked for by another sign-in of the account than the connected device's.
+- The channel ban did not have to wait for `q19-breakout-livekit-and-roster-follow-main-room-mute` or `q15-peer-admin-channel-timeout-and-ban`. The list of breakouts is read from the stored rooms, and the removal is queued after whatever rank check the report action makes. The ban and its lift are one commit, because a ban without its lift would keep somebody out for an hour after staff let them back in.
+
+An independent AI reviewer then tried to break it. It found no way for one community to reach another's calls, no lock that hangs and no weakened check. It proved these, all repaired with a test: one member asking for join tokens without pause could hold back a ban for as long as they liked; about a thousand sign-outs by somebody else could make the Media Node forget a ban (a change in `scripts/wabi-media-node.py`); a guest whose account ended with their last connection stayed in the call; a lifted ban could be carried out after the node restarted; many later join tokens could hide the call of a closed room; and some rooms were skipped without a line in the log. Not repaired, only written in the guide: a second browser tab is refused a LiveKit token after signing out and in again in the first tab, until it is reloaded.
+
+What remains: an actual LiveKit call; "Sign out" in the web and desktop app, which does not tell the server (`f8-web-signout-tells-server`); the owner's single-token tool, which does not end the whole sign-in yet; the sign-out after a restored backup; and the cases that are with the owner as questions (a timeout, a deleted room, a role change that hides a room, leaving or being moved with an altered app).
+
 Owner, 2026-12-22, on the Project connector: "please make sure the MCP is for ANY wabi and not *ONLY MY WABI*", then "wait wait it's still only projects? shouldn't it be general server so it can swap between channels? And *we* use instruction safeguards pushing it away from human channels?"
 
 - Any Wabi: it already was; checked with two fresh servers, and a test now refuses names of one particular server in the connector's files.

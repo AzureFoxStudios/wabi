@@ -126,9 +126,10 @@ For every configured Authority it independently:
 7. mints short-lived LiveKit join tokens locally when the Authority requests
    `mint_token`;
 8. applies exact-room participant-permission updates for admitted moderation;
-9. reports the result using that Authority's own node credential.
+9. takes people out of a room after a ban, a kick or a sign-out (section 4c);
+10. reports the result using that Authority's own node credential.
 
-Before steps 6 to 8 the controller checks that the room belongs to the community
+Before steps 6 to 9 the controller checks that the room belongs to the community
 that pairing serves; see section 4a.
 
 After a successful first pairing, remove the consumed `pairingToken` from the
@@ -171,10 +172,8 @@ If `pairings.json` cannot be written, the controller keeps the id in memory, say
 so in its log and tries again with the next job. If it restarts before a save
 works, the first job decides again.
 
-The controller can also list the SFU's rooms and remove participants when a job
-asks (`remove_participants`, `remove_room_participants`). This is experimental.
-No Wabi server sends these jobs yet, so nothing is removed from a LiveKit room
-today.
+The controller can also take people out of LiveKit rooms when that Wabi server
+asks; see section 4c.
 
 ### Clear a saved community
 
@@ -326,6 +325,102 @@ one). The next join makes a new room and places it again. The rooms of a direct 
 group chat are private to its members: either person can close the room of a
 direct chat, and only the group's owner that of a group. This paragraph was read
 in the server's code, not tried.
+
+## 4c. Who has to leave a LiveKit call
+
+Status: experimental, built on the branches `claude/bold-pasteur-gfch5s` (this
+program) and `claude/livekit-removal` (the Wabi server), not merged and not
+deployed. It was not tried against a real LiveKit server: the tests run the real
+Wabi server and this program against a small stand-in that answers LiveKit's
+requests.
+
+**Update both programs.** The Wabi server asks and the Media Node carries it out.
+An older Media Node refuses the request and removes nobody. The Wabi server then
+tries twice more and writes a warning in its log: "a LiveKit removal was not carried
+out; the person may still be in a LiveKit call".
+
+### After a sign-out or a server ban (`remove_participants`)
+
+A LiveKit call runs between a person's device and the Media Node, so ending their
+connection to Wabi does not end it. The Wabi server therefore sends an experimental
+LiveKit removal job when it ends a sign-in:
+
+- **One sign-in ends** (a sign-out that reaches the server, or a refresh token that
+  was used twice): the devices of that sign-in are asked to leave.
+- **A whole account is signed out** (a server ban, a password reset by staff, "sign
+  out this account", handing over the ownership, closing guest access for each
+  guest, or a guest account that ends with its last connection): all its devices are asked to leave.
+- **A person changes their own password:** their other devices are asked to leave,
+  and the one they used stays.
+- **Everyone is signed out**, also when an owner recovers the server: everybody is
+  asked to leave.
+
+The job covers all rooms of that Wabi server on this node. Two sign-outs do not send
+one: "Sign out" in the web and desktop app, which does not tell the Wabi server yet,
+and the owner's tool that ends one single token.
+
+### After a voice kick (`remove_room_participants`, mode `kick`)
+
+A voice kick asks this experimental LiveKit node to remove that person's devices
+from that one room. A kick is not a ban: the person may join again through Wabi
+straight away, and then stays. A device that comes back without asking Wabi is
+removed again.
+
+### After a channel ban (modes `ban` and `release`)
+
+A channel ban on a voice room, placed from a report or by a word filter, asks this
+experimental LiveKit node to remove the person from the room and from its breakout
+rooms, and to keep removing them for one hour. When staff lift the ban, the node
+forgets it, except in rooms where another ban still holds. A direct or group chat
+call never uses LiveKit.
+
+### How long it holds
+
+- The node looks again every 10 to 30 seconds. Somebody who comes back without Wabi
+  can hear and speak until the next look, and is then removed again.
+- It keeps looking for one hour. After a sign-out or a ban it goes on for 12 minutes
+  after a device last came back.
+- A join token works for 60 seconds. The Wabi server remembers for a day which
+  devices it gave one to, and names them in the job. So a device whose connection
+  had just dropped, or that had not used its token yet, is covered too.
+- Both lists are only in memory. After a restart of the Wabi server it can name no
+  devices; the node still finds them by their account, except in the call of a room
+  that Wabi has closed or moved since. After a restart of the Media
+  Node nobody is looked for any more, and a device with a token that still works can
+  reconnect without showing in Wabi's room list.
+- Join tokens go before waiting removals, so joining a call does not get slower. After
+  four in a row the node gets one other job, so removals are never held back for good.
+  Bans go before single sign-outs. When many people are signed out at once, up to
+  eight share one job, and this node gets at most 256 of these jobs at a time.
+- The node watches at most 1024 devices, sign-ins and accounts in one room. Over that
+  it forgets single devices first, then single sign-ins, and accounts last.
+- While the node is offline the jobs wait. Somebody Wabi has let back in since then
+  is left alone.
+
+### When the Wabi server's log says the person may still be in a call
+
+The ban, kick or sign-out itself has worked. Only the LiveKit call may go on:
+
+1. If the line says `unsupported media operation`, update the Media Node program.
+2. If it says that a Media Node was revoked, or if the node is not running, that
+   LiveKit server gets no more requests from Wabi. Restart the LiveKit container to
+   end every call on it.
+3. If a removal could not be saved, check that the Wabi server's disk is not full.
+
+A join token is refused when the browser tab and its live connection belong to
+different sign-ins of one account. That can happen to a second tab after signing out
+and in again in the first one. Reload that tab.
+
+Not covered: a password changed from a sign-in made before the server knew sign-in
+ids (nobody is asked to leave, and the log says so), a timeout (the person can still listen), a voice room that is deleted, a
+role change that hides a room, somebody who leaves the room in Wabi with an altered
+app, and the sign-out of everybody after a backup is restored. Somebody who was in a
+call before the Wabi server was updated has an older device name; a ban or an
+account-wide sign-out finds it, the sign-out of one sign-in does not.
+
+Never tried on a real LiveKit server: whether a removed person really disappears from
+the call and how fast, whether LiveKit's lists and join times look as expected, and
+what happens when the clocks of the two machines differ.
 
 ## 5. Trust boundary
 

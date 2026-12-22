@@ -1651,6 +1651,27 @@ class MediaNodeRoomRemovalTests(unittest.TestCase):
         self.addCleanup(capture.stop)
         return lines
 
+    def test_many_ended_sign_ins_do_not_end_the_watch_on_a_banned_account(self):
+        """Anybody can sign in and out a thousand times while a friend is banned."""
+        device, now = "user:42:signin:00000000000000aa:device:a", int(time.time())
+        with mock.patch.object(media_node.time, "time", return_value=now) as clock:
+            people = {self.A: [{"identity": device, "joinedAt": now - 100}]}
+            with permission_server(rooms=[self.A], participants=people) as (endpoint, attempts):
+                session = self.session(endpoint)
+                clock.return_value = now + 1000
+                session.remove_livekit_participants(self.account_job(
+                    cutoffAt=now + 1000, identities=["user:42", device]))
+                people[self.A] = []
+                for number in range(130):
+                    clock.return_value = now + 1001 + number
+                    session.remove_livekit_participants(self.account_job(
+                        cutoffAt=now + 1001 + number, accountPrefixes=[],
+                        signInTags=[f"{number * 8 + one + 4096:016x}" for one in range(8)]))
+                people[self.A] = [{"identity": device, "joinedAt": now + 1300}]
+                clock.return_value = now + 1300
+                session.watch_pass()
+                self.assertEqual(self.removed(attempts), [device, device])
+
     def test_an_unreadable_join_time_removes_nobody_by_account_and_is_counted(self):
         """The node never removes on a guess, also seconds after the cut-off.
 

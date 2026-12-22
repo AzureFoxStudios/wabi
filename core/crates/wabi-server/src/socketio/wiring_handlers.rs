@@ -553,9 +553,12 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         exempt_jtis: vec![],
         clear_legacy: true,
     };
-    if let Err(error) = crate::auth_revocations::commit(
+    let committed = crate::auth_revocations::commit(
         state.app.wdb.engine(), false, vec![operation.clone()],
-    ).await {
+    ).await;
+    // Also when that failed: the ban itself is saved, and the account is cut off below.
+    state.app.livekit_removals().credentials_changed(&operation);
+    if let Err(error) = committed {
         warn!("[sio] could not durably revoke banned user sessions: {}", error);
         drop(revocations);
         crate::socketio::evict_server_user(&io, target_user_id);

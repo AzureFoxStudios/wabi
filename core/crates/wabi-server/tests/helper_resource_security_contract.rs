@@ -196,6 +196,26 @@ fn token(state: &AppState, id: u64, kind: &str, stepup: bool) -> String {
     .unwrap()
 }
 
+#[cfg(feature = "experimental-livekit-broker")]
+fn sign_in_token(state: &AppState, id: u64, sign_in: &str) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: id.to_string(),
+            username: format!("user-{id}"),
+            is_guest: false,
+            exp: now + 3600,
+            iat: now,
+            jti: format!("{sign_in}.{}", uuid::Uuid::new_v4()),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
 async fn request(
     app: &Router,
     method: &str,
@@ -627,7 +647,8 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             .as_str()
             .expect("broker request has an exact device identity")
             .to_owned();
-        assert!(expected_identity.starts_with(&format!("user:{user}:device:")));
+        // This fixture's token is older than sign-in ids.
+        assert!(expected_identity.starts_with(&format!("user:{user}:signin:none:device:")));
         assert_ne!(expected_identity, format!("user:{user}"));
         if change == "timeout_before_mint" {
             assert_eq!(job.payload["grants"]["canPublish"], false);
@@ -724,6 +745,20 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
             assert_eq!(body["canPublish"], true);
             assert_eq!(body["canPublishMicrophone"], true);
             assert_eq!(body["canSubscribe"], true);
+            // The device is remembered, so a later sign-out names it.
+            state.revoke_user(user as i64).await.unwrap();
+            let named = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let jobs = state.job_queue.list_jobs(None).await;
+                    if let Some(job) = jobs.iter().find(|job| job.payload["operation"] == "remove_participants") {
+                        break job.payload["identities"].clone();
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("a sign-out queued no removal");
+            assert_eq!(named, json!([format!("user:{user}"), expected_identity]));
         } else if change == "timeout_before_mint" {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body["token"], "fixture-media-token");
@@ -783,16 +818,30 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
             .mark_active(&room.room_id, &node_id, "wss://media.example".into())
             .await
             .unwrap();
-        let access = token(&state, user, "access", false);
+        let sign_in = uuid::Uuid::new_v4().to_string();
+        let access = sign_in_token(&state, user, &sign_in);
         let mut client = SocketClient::connect(&app, &access).await;
         client
             .emit("voice-channel-join", json!({"channelId": channel}))
             .await;
         client.event("voice-channel-admitted").await;
+        // Another sign-in of this account cannot ask for this device's token: the
+        // name in it would tell a later sign-out about the wrong sign-in.
+        let other = sign_in_token(&state, user, &uuid::Uuid::new_v4().to_string());
+        let (status, _) = request(
+            &app,
+            "POST",
+            "/media/livekit/token",
+            Some(&other),
+            json!({"channelId": channel, "socketId": client.socket_id.clone()}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
         let mut body = json!({"channelId": channel, "socketId": client.socket_id.clone()});
         if let Some(name) = body_name {
             body["displayName"] = json!(name);
         }
+        let asked_at = chrono::Utc::now().timestamp_millis();
         let pending = tokio::spawn(async move {
             request(&app, "POST", "/media/livekit/token", Some(&access), body).await
         });
@@ -814,6 +863,10 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         })
         .await
         .unwrap();
+        // When Wabi let the device in. Without it the Media Node cannot tell somebody
+        // who came back through Wabi from somebody who came back on their own.
+        let admitted_at = job.payload["admittedAtMs"].as_i64().expect("an admission time");
+        assert!((asked_at..=chrono::Utc::now().timestamp_millis()).contains(&admitted_at));
         // The name other callers see comes from the caller's own account,
         // never from the request body.
         assert_eq!(
@@ -824,7 +877,10 @@ async fn livekit_token_name_is_the_callers_username_not_the_body() {
         assert!(job.payload["identity"]
             .as_str()
             .unwrap()
-            .starts_with(&format!("user:{user}:device:")));
+            .starts_with(&wabi_server::api::media_permissions::livekit_sign_in_prefix(
+                user as i64,
+                Some(&sign_in)
+            )));
         pending.abort();
     }
 }

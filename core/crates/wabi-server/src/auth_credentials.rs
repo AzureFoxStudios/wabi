@@ -269,6 +269,7 @@ impl AppState {
                     state.wdb.invalidate_roster();
                     return Err(error.into());
                 }
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 *owner = Some(target);
                 state.wdb.invalidate_roster();
@@ -367,6 +368,7 @@ impl AppState {
                         }),
                 );
                 crate::auth_revocations::commit(state.wdb.engine(), false, operations).await?;
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 for (jti, expires_at) in expired {
                     if guard.jtis.get(&jti) == Some(&expires_at) {
@@ -534,6 +536,7 @@ impl AppState {
                     }],
                 )
                 .await?;
+                state.livekit_removals().credentials_changed(&operation);
                 publish_operation(&mut guard, operation);
                 // The cut this change made, read under the same write guard: a
                 // pair minted against it is refused if a later reset or
