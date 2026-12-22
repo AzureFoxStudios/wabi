@@ -17,6 +17,7 @@ try {
 	page.setDefaultNavigationTimeout(90_000);
 	await page.goto(process.env.WABI_SMOKE_ORIGIN || `http://127.0.0.1:${vite.httpServer.address().port}`);
 	const result = await page.evaluate(async () => {
+		await import('/@vite/client'); // sets the build constants app modules read, which the page may not have loaded yet
 		const { parseMessage } = await import('/src/lib/markdown.ts');
 		const source = '| Day | Gathering |\n| --- | --- |\n| Monday | Open studio |';
 		const chatFirst = parseMessage(source);

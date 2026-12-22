@@ -45,6 +45,7 @@ const noWatching = { name: 'wabi-no-watching', configResolved(config) { config.s
  * - The app's aliases, behind any the check sets itself, and every package the app imports bundled
  *   before the first page load. Vite otherwise finds packages while the page runs, and then either
  *   reloads it in the middle of a check or leaves it blank ("504 Outdated Optimize Dep").
+ *   The search follows a check's stand-ins, so the one behind the socket module is named.
  * - No file watching. SvelteKit rewrites .svelte-kit whenever a full-app server starts, and a
  *   watching neighbour then reloads its page in the middle of a check.
  * - A dependency cache of its own, because two servers must not rebuild one cache at the same time.
@@ -61,7 +62,7 @@ export function createServer(options) {
 		...options,
 		...(ownPage && { resolve: { ...options.resolve, alias: [...aliasList(options.resolve?.alias), ...aliasList(appAliases)] } }),
 		plugins: [noWatching, ...(ownPage ? [appPagePlugin] : []), ...(options.plugins ?? [])],
-		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'] } : undefined),
+		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'], include: ['socket.io-client'] } : undefined),
 		cacheDir: options.cacheDir ?? (lane ? join(lane, name) : undefined)
 	});
 }

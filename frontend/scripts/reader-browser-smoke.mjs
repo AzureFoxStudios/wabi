@@ -81,7 +81,10 @@ try {
 			{ find: '$lib/loreWorkspace', replacement: path.join(fixture, 'loreWorkspace.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
 		] },
-		optimizeDeps: { rolldownOptions: { tsconfig: false } },
+		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page
+		// for a late one, and a neighbouring check could be rebuilding the shared cache.
+		cacheDir: path.join(fixture, '.vite'),
+		optimizeDeps: { entries: ['main.js', 'src/**/*.{ts,svelte}'], rolldownOptions: { tsconfig: false } },
 		server: { host: '127.0.0.1', port: 0, fs: { allow: [frontend] } },
 		logLevel: 'warn'
 	});
