@@ -1972,3 +1972,68 @@ async fn a_channel_muted_member_cannot_post_forum_threads_over_rest() {
     .await;
     assert_eq!(status, StatusCode::OK, "{reply}");
 }
+
+/// A restart empties the in-memory copy of a room. What people see must come
+/// back from storage alone: files, GIF, reply, pin and edited mark.
+#[tokio::test]
+async fn a_room_loaded_from_storage_shows_what_was_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, _, channel) = seed(&state).await;
+    state.claim_ownership(owner as i64, "sender").await.unwrap();
+    let app = router(&state);
+    let mut client = Client::connect(&app, &token(&state, owner)).await;
+    client.join_channel(&channel).await;
+    let mut ids = Vec::new();
+    for (nonce, message) in [
+        ("several", json!({"type": "file", "text": "two files", "files": [
+            {"fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 3},
+            {"fileUrl": "/uploads/b.txt", "fileName": "b.txt", "fileSize": 4},
+        ]})),
+        ("one", json!({"type": "file", "text": "Shared: a.png", "fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 3})),
+        ("gif", json!({"type": "gif", "text": "", "gifUrl": "https://media.example.com/a.gif"})),
+        ("reply", json!({"type": "text", "text": "nice", "replyTo": "msg_parent"})),
+    ] {
+        let mut command = message;
+        command["channelId"] = json!(channel);
+        command["clientMessageId"] = json!(nonce);
+        client.emit("message", command).await;
+        ids.push(client.event("message-accepted").await["messageId"].as_str().unwrap().to_string());
+    }
+    client.emit("message", json!({"channelId": channel, "clientMessageId": "broken", "type": "file", "text": "lost?", "files": [{"fileName": "a.png"}]})).await;
+    assert_eq!(client.event("message-error").await["outcome"], "rejected", "a file that cannot be stored is not dropped in silence");
+    client.emit("toggle-pin-message", json!({"channelId": channel, "messageId": ids[0]})).await;
+    assert_eq!(client.event("message-pinned").await["isPinned"], true);
+    // An edit after the pin keeps the pin and the files.
+    client.emit("edit-message", json!({"channelId": channel, "messageId": ids[0], "newText": "two good files"})).await;
+    client.event("message-edited").await;
+
+    state.session_messages.write().await.clear();
+    client.emit("load-history", json!({"channelId": channel, "limit": 50, "requestId": "stored"})).await;
+    let history = client.event("history-loaded").await["messages"].clone();
+    client.emit("join-channel", json!(channel)).await;
+    let joined = client.event("channel-messages").await["messages"].clone();
+    for messages in [&history, &joined] {
+        let messages = messages.as_array().unwrap();
+        assert_eq!(messages.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ids);
+        assert_eq!(messages[0]["type"], "file");
+        assert_eq!(messages[0]["files"].as_array().unwrap().len(), 2);
+        assert_eq!(messages[0]["files"][1]["fileUrl"], "/uploads/b.txt");
+        assert_eq!(messages[0]["text"], "two good files");
+        assert_eq!(messages[0]["isPinned"], true);
+        assert_eq!(messages[0]["isEdited"], true);
+        assert_eq!((&messages[1]["type"], &messages[1]["fileUrl"]), (&json!("file"), &json!("/uploads/a.png")));
+        assert_eq!(messages[1]["isEdited"], false, "nothing but an edit reads as one");
+        assert_eq!((&messages[2]["type"], &messages[2]["gifUrl"]), (&json!("gif"), &json!("https://media.example.com/a.gif")));
+        assert_eq!(messages[3]["replyTo"], "msg_parent");
+    }
+
+    // A message only storage remembers can be unpinned; a deleted one can be
+    // neither pinned nor edited back into view.
+    client.emit("toggle-pin-message", json!({"channelId": channel, "messageId": ids[0]})).await;
+    assert_eq!(client.event("message-pinned").await["isPinned"], false);
+    state.wdb.delete_message(&ids[0], owner).await.unwrap();
+    assert_eq!(state.wdb.toggle_message_pin(&ids[0], owner).await.unwrap(), None);
+    assert!(state.wdb.edit_message(&ids[0], owner, "back again").await.is_err());
+    assert!(state.wdb.list_messages_typed(&channel, 50).await.unwrap().iter().all(|m| m.message_id != ids[0]));
+}

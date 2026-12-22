@@ -1910,8 +1910,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
 
     for (name, extra) in [
         ("free-text fileUrl", json!({"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x"})),
-        // `files[]` entries are decoded as snake_case records (see the PR notes:
-        // camelCase entries are dropped before this check ever sees them).
+        ("free-text files[] under the app's names", json!({"files":[{"fileUrl":format!("https://example.invalid/{m}"),"fileName":"x","fileSize":1}]})),
         ("free-text files[]", json!({"files":[{"file_url":format!("/uploads/{m} meet at noon"),"file_name":"x","file_size":1}]})),
         ("another room's upload", json!({"files":[{"file_url":foreign,"file_name":"x","file_size":1}]})),
         ("path escape", json!({"files":[{"file_url":format!("/uploads/../{m}"),"file_name":"x","file_size":1}]})),
@@ -1926,7 +1925,7 @@ async fn encrypted_messages_carry_only_server_issued_upload_references() {
     }
     let (event, body) = sio
         .send(json!({"channelId":room.ch,"clientMessageId":"issued","text":room.envelope(&app, &state, 0, 1).await,
-                     "files":[{"file_url":issued,"file_name":format!("{m}-original.pdf"),"file_size":12345}]}))
+                     "files":[{"fileUrl":issued,"fileName":format!("{m}-original.pdf"),"fileSize":12345}]}))
         .await;
     assert_eq!(event, "message-accepted", "{body}");
     let messages = state.wdb.list_messages_typed(&room.ch, 10).await.unwrap();

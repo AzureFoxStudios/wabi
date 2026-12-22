@@ -888,23 +888,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
                     .filter(|s| !s.is_empty())
                     .or_else(|| name_by_id.get(&m.author_user_id).cloned())
                     .unwrap_or_default();
-                json!({
-                    "id": m.message_id,
-                    "userId": format!("user-{}", m.author_user_id),
-                    "user": uname,
-                    "timestamp": m.created_at_micros / 1000,
-                    "text": m.content,
-                    "type": m.message_type,
-                    "authorDeviceId": m.author_device_id,
-                    "editedAt": m.edited_at_micros.map(|e| e / 1000),
-                    "commitSeq": m.commit_seq,
-                    "isDeleted": m.is_deleted,
-                    "isSpoiler": m.is_spoiler,
-                    "encrypted": crate::api::e2ee::is_ciphertext(&m.content),
-                    "files": m.files.iter().map(|f| json!({
-                        "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-                    })).collect::<Vec<_>>(),
-                })
+                crate::message_content::stored_message_view(&m, &uname)
             })
             .collect()
     };

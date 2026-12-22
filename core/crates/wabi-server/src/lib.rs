@@ -41,6 +41,7 @@ pub mod lan;
 pub mod listener;
 pub mod mdns;
 pub mod media;
+pub(crate) mod message_content;
 pub mod metrics;
 pub mod nodes;
 pub(crate) mod personal_planner;

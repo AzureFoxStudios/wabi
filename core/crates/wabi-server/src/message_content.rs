@@ -1,0 +1,157 @@
+//! The parts of a chat message between the app's field names and the stored
+//! record: what is read from a send, and what a stored message looks like when
+//! a room is loaded again after a restart.
+
+use serde_json::{json, Value};
+use wabidb::domain::Message;
+use wabidb::projections::messages::{FileAttachmentRecord, MessageExtras};
+
+const MAX_URL: usize = 4096;
+const MAX_NAME: usize = 512;
+const MAX_ENTITIES: usize = 200;
+const MAX_ENTITIES_JSON: usize = 64 * 1024;
+
+fn attachment(value: &Value) -> Option<FileAttachmentRecord> {
+    let text = |camel: &str, snake: &str| value.get(camel).or_else(|| value.get(snake)).and_then(Value::as_str);
+    let file_url = text("fileUrl", "file_url").filter(|url| !url.is_empty())?;
+    Some(FileAttachmentRecord {
+        file_url: file_url.to_string(),
+        file_name: text("fileName", "file_name")?.to_string(),
+        file_size: value.get("fileSize").or_else(|| value.get("file_size")).and_then(Value::as_u64).unwrap_or(0),
+    })
+}
+
+/// The files of a send. The app sends one file as top-level fields and several
+/// as `files`. An unreadable entry refuses the message: storing it without the
+/// file would lose the link for good, unnoticed until the next restart.
+pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'static str> {
+    const INVALID: &str = "The attached files could not be read. The message was not sent.";
+    let files = match command.get("files") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(entries)) => {
+            entries.iter().map(attachment).collect::<Option<Vec<_>>>().ok_or(INVALID)?
+        }
+        Some(_) => return Err(INVALID),
+    };
+    if !files.is_empty() {
+        return Ok(files);
+    }
+    Ok(attachment(command).into_iter().collect())
+}
+
+/// The reply, GIF, emoji and marked references of a send, bounded because they
+/// are stored.
+pub fn extras(command: &Value) -> Result<MessageExtras, &'static str> {
+    let text = |key: &str, limit: usize| -> Result<Option<String>, &'static str> {
+        match command.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()) {
+            Some(value) if value.len() > limit => Err("Part of the message is too long to store."),
+            value => Ok(value.map(str::to_string)),
+        }
+    };
+    let kind = command.get("type").and_then(Value::as_str).unwrap_or("text");
+    let mut extras = MessageExtras { reply_to: text("replyTo", MAX_NAME)?, ..Default::default() };
+    if kind == "gif" {
+        extras.gif_url = text("gifUrl", MAX_URL)?;
+    }
+    if kind == "emoji" {
+        extras.emoji_url = text("emojiUrl", MAX_URL)?;
+        extras.emoji_name = text("emojiName", MAX_NAME)?;
+    }
+    if let Some(Value::Array(entities)) = command.get("entities").filter(|value| value.as_array().is_some_and(|list| !list.is_empty())) {
+        // References the server does not know stay in the live message only.
+        let known: Vec<wabi_core::MessageEntity> =
+            entities.iter().filter_map(|entity| serde_json::from_value(entity.clone()).ok()).collect();
+        if !known.is_empty() {
+            let stored = serde_json::to_string(&known).map_err(|_| "The marked references could not be read.")?;
+            if known.len() > MAX_ENTITIES || stored.len() > MAX_ENTITIES_JSON {
+                return Err("The message marks too many places, pages or people.");
+            }
+            extras.entities_json = Some(stored);
+        }
+    }
+    Ok(extras)
+}
+
+pub fn file_views(message: &Message) -> Vec<Value> {
+    message.files.iter().map(|file| json!({
+        "fileUrl": file.file_url, "fileName": file.file_name, "fileSize": file.file_size,
+    })).collect()
+}
+
+/// The type the app draws. The envelope of an encrypted message always reads
+/// as text: what is inside is known only to the devices in the room.
+pub fn message_type(message: &Message) -> &str {
+    if crate::api::e2ee::is_ciphertext(&message.content) { "text" } else { &message.message_type }
+}
+
+/// A stored message in the shape a live one has, so a room looks the same when
+/// it is loaded from storage as when it was sent.
+pub fn stored_message_view(message: &Message, username: &str) -> Value {
+    let encrypted = crate::api::e2ee::is_ciphertext(&message.content);
+    let mut view = json!({
+        "id": message.message_id, "userId": format!("user-{}", message.author_user_id), "user": username,
+        "timestamp": message.created_at_micros / 1000, "text": message.content, "type": message_type(message),
+        "authorDeviceId": message.author_device_id, "editedAt": message.edited_at_micros.map(|micros| micros / 1000),
+        "isEdited": message.edited_at_micros.is_some(),
+        "commitSeq": message.commit_seq, "isDeleted": message.is_deleted, "isSpoiler": message.is_spoiler,
+        "isPinned": message.extras.is_pinned, "encrypted": encrypted,
+    });
+    let extras = &message.extras;
+    for (key, value) in [
+        ("replyTo", &extras.reply_to), ("gifUrl", &extras.gif_url),
+        ("emojiUrl", &extras.emoji_url), ("emojiName", &extras.emoji_name),
+    ] {
+        if let Some(value) = value { view[key] = json!(value); }
+    }
+    if let Some(entities) = extras.entities_json.as_deref().and_then(|stored| serde_json::from_str::<Value>(stored).ok()) {
+        view["entities"] = entities;
+    }
+    match message.files.as_slice() {
+        // The app draws one file from the top-level fields, several as a group.
+        [file] if !encrypted => {
+            view["fileUrl"] = json!(file.file_url);
+            view["fileName"] = json!(file.file_name);
+            view["fileSize"] = json!(file.file_size);
+        }
+        _ => view["files"] = json!(file_views(message)),
+    }
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_read_by_the_names_the_app_sends() {
+        let several = attachments(&json!({"files": [
+            {"fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 5, "mimeType": "image/png"},
+            {"fileUrl": "/uploads/b.txt", "fileName": "b.txt"},
+        ]})).unwrap();
+        assert_eq!(several.len(), 2);
+        assert_eq!((several[0].file_url.as_str(), several[0].file_size), ("/uploads/a.png", 5));
+        let one = attachments(&json!({"fileUrl": "/uploads/a.png", "fileName": "a.png", "fileSize": 5})).unwrap();
+        assert_eq!(one, several[..1]);
+        assert!(attachments(&json!({"text": "hi", "files": null})).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_refuses_the_message() {
+        for files in [json!([{"fileName": "a.png"}]), json!([{"fileUrl": "/uploads/a.png"}]), json!("a.png"), json!([7])] {
+            assert!(attachments(&json!({"files": files})).is_err(), "{files}");
+        }
+    }
+
+    #[test]
+    fn extras_are_bounded_and_belong_to_their_type() {
+        assert!(extras(&json!({"text": "plain", "entities": []})).unwrap().is_empty());
+        let stray = extras(&json!({"type": "text", "gifUrl": "https://media.example.com/a.gif"})).unwrap();
+        assert!(stray.is_empty(), "a text message never turns into a GIF");
+        assert!(extras(&json!({"type": "gif", "gifUrl": "x".repeat(MAX_URL + 1)})).is_err());
+        assert!(extras(&json!({"replyTo": "x".repeat(MAX_NAME + 1)})).is_err());
+        let place = json!({"kind": "place", "start": 0, "end": 4, "targetId": "pond", "label": "pond"});
+        assert!(extras(&json!({"entities": vec![place.clone(); MAX_ENTITIES + 1]})).is_err());
+        let kept = extras(&json!({"entities": [place, {"kind": "unknown"}]})).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept.entities_json.unwrap()).unwrap().as_array().unwrap().len(), 1);
+    }
+}

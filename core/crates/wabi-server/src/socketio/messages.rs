@@ -254,18 +254,16 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };
 
-    let mut files: Vec<wabidb::projections::messages::FileAttachmentRecord> = cmd
-        .get("files").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-    if files.is_empty() {
-        if let (Some(url), Some(name)) = (
-            cmd.get("fileUrl").and_then(|v| v.as_str()), cmd.get("fileName").and_then(|v| v.as_str()),
-        ) {
-            files.push(wabidb::projections::messages::FileAttachmentRecord {
-                file_url: url.to_string(), file_name: name.to_string(),
-                file_size: cmd.get("fileSize").and_then(|v| v.as_u64()).unwrap_or(0),
-            });
-        }
-    }
+    let mut files = match crate::message_content::attachments(&cmd) {
+        Ok(files) => files,
+        Err(error) => { fail("invalid_request", "rejected", error); return; }
+    };
+    // An encrypted message carries its reply and media inside the envelope.
+    let extras = if e2ee { Ok(Default::default()) } else { crate::message_content::extras(&cmd) };
+    let extras = match extras {
+        Ok(extras) => extras,
+        Err(error) => { fail("invalid_request", "rejected", error); return; }
+    };
     if e2ee {
         // Outside the envelope only a reference to an upload the server issued
         // for this conversation may ride along: never a free-text URL.
@@ -291,7 +289,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
     } else {
-        match state.app.wdb.send_message(&channel_id, user_id_num as u64, &text, is_spoiler, &files).await {
+        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
             Ok(wdb_id) => message_id = wdb_id,
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {
@@ -490,16 +488,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
             if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
             let uname = m.author_username.clone().filter(|s| !s.is_empty())
                 .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
-            let encrypted = crate::api::e2ee::is_ciphertext(&m.content);
-            json!({
-                "id": m.message_id, "userId": format!("user-{}", m.author_user_id), "user": uname,
-                "timestamp": m.created_at_micros / 1000, "text": m.content, "type": m.message_type,
-                "authorDeviceId": m.author_device_id, "editedAt": m.edited_at_micros.map(|e| e / 1000),
-                "commitSeq": m.commit_seq, "isDeleted": m.is_deleted, "encrypted": encrypted,
-                "files": m.files.iter().map(|f| json!({
-                    "fileUrl": f.file_url, "fileName": f.file_name, "fileSize": f.file_size,
-                })).collect::<Vec<_>>(),
-            })
+            crate::message_content::stored_message_view(&m, &uname)
         }).collect();
         (messages, has_more)
     };
