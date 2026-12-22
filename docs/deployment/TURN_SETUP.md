@@ -114,9 +114,9 @@ What `launch.sh` does on later runs (an ordinary run; the last item covers
   because a relay address may hold a login and a password.
 - Before the relay step, `launch.sh` reads `.env` with bash. A line bash cannot
   run (spaces around `=`, `KEY: value`, an unquoted space inside a value, or
-  `${VAR}` naming a variable that is not set) stops it there, and bash's error
-  may show part of that line. Write such lines as `KEY=value`, quoting a value
-  that has spaces.
+  `${VAR}` naming a variable that is not set) stops it there. The script names
+  the line number and does not show the line, because it may hold a secret.
+  Write such lines as `KEY=value`, quoting a value that has spaces.
 - When a `WABI_TURN_SECRET` you set differs from `TURN_HMAC_KEY`, the warning
   comes on a run that starts coturn. The "coturn would refuse the server's
   relay passwords" warning, with "set on, but calls cannot use it until those

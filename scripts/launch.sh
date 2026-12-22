@@ -1259,11 +1259,62 @@ fi
 CLI_WABI_MODE="${WABI_MODE-}"
 CLI_WABI_RUNTIME="${WABI_RUNTIME-}"
 
+# Reads what is printed while bash runs .env and passes it on, except bash's own
+# message about a line it cannot run: that repeats the line, which may hold a
+# secret. Such a message is replaced by one that gives the line's number, once
+# for each line. After the first one, nothing without bash's prefix is passed on,
+# because a value over several lines makes a message over several lines.
+hide_env_line_text() {
+  local LC_ALL=C message number name hint said=" "
+  while IFS= read -r message || [[ -n "$message" ]]; do
+    if [[ "$message" != "$ENV_FILE: "* ]]; then
+      [[ "$said" != " " ]] || printf '%s\n' "$message"
+      continue
+    fi
+    # The first number after the prefix; bash translates the word "line".
+    number="${message#"$ENV_FILE: "}"
+    number="${number#"${number%%[0-9]*}"}"
+    number="${number%%[!0-9]*}"
+    [[ "$said" != *" $number "* ]] || continue
+    said+="$number "
+    hint=""
+    if [[ "$number" == "1" && "$(head -c 3 "$ENV_FILE" | od -An -tx1 | tr -d ' \n')" == "efbbbf" ]]; then
+      hint=" The file starts with a byte-order mark; save it as UTF-8 without one."
+    elif [[ "$message" == *": readonly variable" ]]; then
+      # A name such as UID, which bash holds itself, so it is no secret.
+      name="${message%: readonly variable}"
+      hint=" bash does not let a script set ${name##* }; delete that line or give it another name."
+    fi
+    echo "[launch] bash cannot run line $number of .env. The line is not shown, because it may hold a secret. Write it as KEY=value with nothing round the =, and put single quotes round a value that has a space, a \$ or another special character, then run again.$hint"
+  done
+}
+
+# Waits until hide_env_line_text has printed the last message, for about two
+# seconds at most: a program that a .env line left running keeps it open.
+wait_for_env_messages() {
+  local tries
+  for (( tries = 0; tries < 100; tries++ )); do
+    kill -0 "$hide_env_line_text_pid" 2>/dev/null || return 0
+    sleep 0.02
+  done
+}
+
 if [[ -f "$ENV_FILE" ]]; then
+  # .env still runs in bash, so a line bash cannot run still stops the script
+  # here, with the same exit code, also when Compose would accept that line.
+  # The messages are filtered on the way and never kept in a file. The trap is
+  # for a stop inside .env.
+  exec {launch_stderr}>&2
+  exec 2> >(hide_env_line_text >&"$launch_stderr")
+  hide_env_line_text_pid="${!-}"
+  trap 'exec 2>&-; wait_for_env_messages' EXIT
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   set +a
+  trap - EXIT
+  exec 2>&"$launch_stderr" {launch_stderr}>&-
+  wait_for_env_messages
 fi
 
 if [[ -n "$CLI_WABI_MODE" ]]; then

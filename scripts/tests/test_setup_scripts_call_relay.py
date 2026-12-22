@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -1021,6 +1022,101 @@ class LaunchShCallRelayTest(unittest.TestCase):
 WINDOWS = ROOT / 'scripts' / 'setup-forWindows.ps1'
 
 
+class LaunchShEnvErrorTest(unittest.TestCase):
+    """launch.sh runs .env in bash. When bash cannot run a line, the script names
+    the line by its number only: bash's own message can show the value.
+
+    These tests run the real launch.sh in a temporary install, with a stand-in
+    docker. Every .env here stops the script at the step that reads .env or just
+    after it, so nothing is started. They cannot prove older or translated bash.
+    """
+
+    SECRET = 'zq-secret-word'
+    BYTE_ORDER_MARK = b'\xef\xbb\xbf'
+
+    def run_launch(self, env_text: bytes):
+        """Return (exit code, stdout, stderr) of launch.sh with this .env."""
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(root)]))
+        shutil.copytree(ROOT / 'scripts' / 'lib', root / 'scripts' / 'lib')
+        shutil.copy(ROOT / 'scripts' / 'launch.sh', root / 'scripts' / 'launch.sh')
+        shutil.copy(COMPOSE, root / 'docker-compose.yml')
+        (root / 'frontend').mkdir()
+        (root / 'frontend' / '.env').write_text('X=1\n')
+        (root / '.env').write_bytes(env_text)
+        (root / 'bin').mkdir()
+        (root / 'bin' / 'docker').write_text('#!/usr/bin/env bash\nexit 0\n')
+        (root / 'bin' / 'docker').chmod(0o755)
+        env = shell_environment(drop=('WABI_', 'USE_', 'COMPOSE_', 'PROFILE_', 'ZQ_'))
+        env['PATH'] = f'{root / "bin"}{os.pathsep}{env.get("PATH", "")}'
+        env['WABI_CONTAINER_RUNTIME'] = 'docker'
+        # Into files, so that only launch.sh itself is waited for.
+        with open(root / 'stdout', 'wb') as stdout, open(root / 'stderr', 'wb') as stderr:
+            result = subprocess.run(['bash', str(root / 'scripts' / 'launch.sh')], stdout=stdout, stderr=stderr,
+                                    cwd=str(root), env=env, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual((root / '.env').read_bytes(), env_text, '.env was changed')
+        return (result.returncode, (root / 'stdout').read_text(errors='replace'),
+                (root / 'stderr').read_text(errors='replace'))
+
+    def assert_named_by_number_only(self, stderr: str, *numbers: int):
+        self.assertTrue(self.SECRET not in stderr, 'the output shows the value of a .env line')
+        self.assertEqual(re.findall(r'bash cannot run line (\S*) of \.env\.', stderr), [str(n) for n in numbers], stderr)
+
+    def test_a_line_bash_cannot_run_is_named_by_number_only(self):
+        secret = self.SECRET.encode()
+        first = b'JWT_SECRET=zq-jwt-value\n'
+        cases = [
+            # (what is wrong, .env, line, the exit code launch.sh has always had)
+            ('a space after =', first + b'TURN_HMAC_KEY= ' + secret + b'\n', 2, 127),
+            ('a byte-order mark', self.BYTE_ORDER_MARK + b'JWT_SECRET=' + secret + b'\nX=1\n', 1, 127),
+            ('an unset variable', first + b'TURN_HMAC_KEY=${ZQ_NOT_SET}' + secret + b'\n', 2, 1),
+            ('a syntax error', first + b'TURN_HMAC_KEY=(' + secret + b')(x\n', 2, 2),
+            ('a value over two lines', first + b'X=1\nTURN_HMAC_KEY= "zq\n' + secret + b'"\n', 3, 127),
+        ]
+        for name, text, number, expected in cases:
+            with self.subTest(case=name):
+                code, stdout, stderr = self.run_launch(text)
+                self.assertTrue(self.SECRET not in stdout, 'the output shows the value of a .env line')
+                self.assert_named_by_number_only(stderr, number)
+                self.assertEqual(code, expected, stderr)
+                self.assertIn('Write it as KEY=value', stderr)
+                self.assertEqual('byte-order mark' in stderr, name == 'a byte-order mark', stderr)
+
+    def test_each_line_bash_cannot_run_is_named(self):
+        # The first line fails without stopping the script; the last one stops it.
+        secret = self.SECRET.encode()
+        code, _, stderr = self.run_launch(
+            b'export A=$(zq-missing-command ' + secret + b'; zq-missing-command ' + secret + b')\n'
+            b'X=1\nB= ' + secret + b'\n')
+        self.assert_named_by_number_only(stderr, 1, 3)
+        self.assertEqual(code, 127, stderr)
+
+    def test_what_a_line_prints_itself_is_still_shown(self):
+        code, _, stderr = self.run_launch(b'A=$(echo zq-note-one >&2; echo zq-note-two >&2)\nB= x\n')
+        self.assertEqual(stderr.splitlines()[:2], ['zq-note-one', 'zq-note-two'])
+        self.assert_named_by_number_only(stderr, 2)
+        self.assertEqual(code, 127)
+
+    def test_a_name_bash_keeps_for_itself_is_said(self):
+        # UID=1000 is common beside a compose file, and no quoting helps there.
+        code, _, stderr = self.run_launch(b'X=1\nUID=1000\n')
+        self.assert_named_by_number_only(stderr, 2)
+        self.assertIn('bash does not let a script set UID', stderr)
+        self.assertEqual(code, 1)
+
+    def test_a_program_a_line_leaves_running_does_not_hold_the_script(self):
+        started = time.monotonic()
+        code, _, stderr = self.run_launch(b'sleep 20 &\nB= x\n')
+        self.assertLess(time.monotonic() - started, 15, 'launch.sh waited for the program to end')
+        self.assert_named_by_number_only(stderr, 2)
+        self.assertEqual(code, 127)
+
+    def test_errors_after_env_is_read_are_shown_as_before(self):
+        code, _, stderr = self.run_launch(b'X=1\nWABI_RUNTIME=zq-runtime\n')
+        self.assertEqual(stderr, '[launch] Invalid WABI_RUNTIME: zq-runtime (expected rust)\n')
+        self.assertEqual(code, 1)
+
+
 class CallRelayLibraryTest(unittest.TestCase):
     """The relay rules live in scripts/lib/call-relay.sh (f3c-launch-relay-rules-in-one-file).
 
@@ -1529,6 +1625,8 @@ class CallRelayDocsTest(unittest.TestCase):
         self.assertIn('cannot be sure of', doc)
         self.assertIn('name the line and the reason, never the value', doc)
         self.assertIn('reads `.env` with bash', doc)
+        self.assertIn('names the line number and does not show the line', doc)
+        self.assertNotIn('may show part of that line', doc)
         # The coturn warning is only for a relay on this machine.
         self.assertIn('only when `WABI_TURN_URI` names this machine', doc)
         # TURN_HMAC_KEY is added only on a run that starts coturn.
