@@ -1732,6 +1732,67 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.assertIn('The server refuses to start unless it is true or false', done.stderr)
                     self.assertFalse(changed, '.env changed although the script stopped')
 
+    # A quoted value that runs over several lines
+
+    def test_an_answer_on_several_lines_is_left_alone_and_named(self):
+        # Compose reads the whole block; with only its first line replaced it
+        # refused the file.
+        blocks = {'in double quotes': 'ALLOWED_ORIGINS="http://a.example,\nhttp://b.example"',
+                  'in single quotes': "export ALLOWED_ORIGINS = 'http://a.example,\n\nhttp://b.example' # both",
+                  'past an escaped quote': 'ALLOWED_ORIGINS="http://a.example\\"\nhttp://b.example"',
+                  'past a backslash at the end': 'ALLOWED_ORIGINS="http://a.example\\\nhttp://b.example"'}
+        outs = self.run_all({name: {'env': f'{self.KEYS}{block}\nFOO=bar\n'} for name, block in blocks.items()})
+        for name, out in outs.items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assert_kept(out)
+                self.assertEqual(out['env'].count(b'ALLOWED_ORIGINS'), 1)
+                self.assertIn('ALLOWED_ORIGINS in .env runs over several lines; this script changed none of them.',
+                              out['text'])
+
+    def test_a_line_inside_a_quoted_text_is_not_a_setting(self):
+        inside = ('first\nPUBLIC_URL=inside\nWABI_TURN_ENABLED=maybe\nWABI_TURN_URI=turn:192.0.2.1:3478\n'
+                  'SETUP_WINDOWS_CALL_RELAY_URI=turn:192.0.2.1:3478\nJWT_SECRET=short\nTURN_EXTERNAL_IP: inside\nlast')
+        blocks = {'plain': f'NOTE="{inside}"', 'single quotes and a comment': f"NOTE='{inside}' # mine",
+                  'written with a colon': f'NOTE: "{inside}"', 'a name with a dot': f'my.note="{inside}"',
+                  'with another quote inside': f'NOTE="{inside}\n\'"'}
+        cases = {f'{name}, relay {"chosen" if turn else "not chosen"}': {
+            'env': f'{self.KEYS}{block}\nFOO=bar\n', 'enable_turn': turn, 'files': SEGMENT}
+            for name, block in blocks.items() for turn in (True, False)}
+        for name, out in self.run_all(cases).items():
+            with self.subTest(case=name):
+                self.ok(out)
+                self.assert_kept(out)
+                added = env_lines(out['env'][len(out['old']):])
+                self.assertEqual(added['PUBLIC_URL'], added['FRONTEND_URL'])
+                self.assertEqual(added['TURN_EXTERNAL_IP'], [self.PUBLIC])
+                self.assertEqual(added['WABI_TURN_ENABLED'], ['true' if cases[name]['enable_turn'] else 'false'])
+                self.assertEqual(out['result']['RelayOn'], cases[name]['enable_turn'])
+                self.assertNotIn('JWT_SECRET', added)
+
+    def test_this_scripts_own_lines_on_several_lines_are_left_alone(self):
+        address = 'TURN_EXTERNAL_IP="203.0.113.5\n"'
+        mark = f'SETUP_WINDOWS_CALL_RELAY_URI="{self.URI}\n"'
+        outs = self.run_all({
+            'relay address': {'env': f'{self.KEYS}{address}\n'},
+            'mark, relay not chosen': {'enable_turn': False, 'env': self.KEYS + self.OWN_RELAY.replace(
+                f'SETUP_WINDOWS_CALL_RELAY_URI={self.URI}', mark)},
+        })
+        # The relay would run at an address this script did not write.
+        self.assert_left_to_the_server(outs['relay address'], 'TURN_EXTERNAL_IP', relay_on=False)
+        out = self.ok(outs['mark, relay not chosen'])
+        self.assertIn(mark.encode(), out['env'])
+        self.assertIn('SETUP_WINDOWS_CALL_RELAY_URI in .env runs over several lines; this script changed none of them.',
+                      out['text'])
+        self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
+
+    def test_a_quote_that_is_never_closed_hides_no_later_line(self):
+        # Compose refuses such a file; podman-compose skips only that line.
+        env = f'{self.KEYS}NOTE="the cat\'s\nPUBLIC_URL=http://old.example\nTURN_EXTERNAL_IP=192.0.2.9\n'
+        out = self.ok(self.run_all({'one': {'env': env}})['one'])
+        self.assertEqual(env_lines(out['env'])['TURN_EXTERNAL_IP'], [self.PUBLIC])
+        self.assertEqual(env_lines(out['env'])['PUBLIC_URL'], env_lines(out['env'])['FRONTEND_URL'])
+
     # The relay key of an operator's own relay
 
     OUTSIDE = 'turn:relay.example:3478'

@@ -244,6 +244,24 @@ function Test-WabiPodmanReadsSame {
   return Test-WabiSameText (ConvertFrom-EnvValue $Value) ([regex]::Replace($Value, '\s+#.*$', '').Trim())
 }
 
+# How many lines the entry that starts on this line takes. Compose lets a quoted
+# value run on until its closing quote, over as many lines as it takes; a quote
+# after a backslash does not close it. A quote that is never closed counts as one
+# line: Compose refuses such a file, and podman-compose skips only that line.
+function Get-WabiEnvEntryLength {
+  param([string[]]$Lines, [int]$Index)
+  $open = [regex]::Match($Lines[$Index], '^\s*(?:export\s+)?[\w.\-\[\]]+\s*[=:]\s*(["''])')
+  if (-not $open.Success) { return 1 }
+  $quote = $open.Groups[1].Value
+  $closing = '^(?:\\.|[^\\' + $quote + '])*' + $quote
+  $rest = $Lines[$Index].Substring($open.Length)
+  for ($next = $Index + 1; $true; $next++) {
+    if ([regex]::IsMatch($rest, $closing)) { return $next - $Index }
+    if ($next -ge $Lines.Count) { return 1 }
+    $rest = $Lines[$next]
+  }
+}
+
 # Every line of a .env file as an object with Raw (the line exactly as
 # written), Name and Value (the text after the first '=', before
 # ConvertFrom-EnvValue). A line is named the way Compose names it: optional
@@ -252,22 +270,35 @@ function Test-WabiPodmanReadsSame {
 # written without '=': Compose also reads 'NAME: value', and takes the value of
 # a bare NAME from the environment it runs in, while podman-compose reads
 # neither. Such a line has no Name and no Value: it is noticed, never read.
+# LineCount is the number of lines the entry takes (see Get-WabiEnvEntryLength). The
+# lines after its first one are text inside quotes: they get no Name and no
+# OtherName, whatever they look like. Such an entry is never edited.
 # PodmanDiffers is true for a value podman-compose may read differently; it is
 # looked at only when Podman runs the stack ($Podman).
 # ReadAllLines handles a byte-order mark under Windows PowerShell 5.1 and
 # PowerShell 7; it needs a full path.
 function Read-WabiEnvLines {
   param([string]$Path, [bool]$Podman = $false)
-  foreach ($raw in [System.IO.File]::ReadAllLines($Path)) {
+  $lines = [System.IO.File]::ReadAllLines($Path)
+  $inside = 0
+  for ($index = 0; $index -lt $lines.Count; $index++) {
+    $raw = $lines[$index]
+    if ($inside -gt 0) {
+      $inside -= 1
+      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $null; PodmanDiffers = $false; LineCount = 1 }
+      continue
+    }
+    $length = Get-WabiEnvEntryLength $lines $index
+    $inside = $length - 1
     $match = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$')
     if ($match.Success) {
       $value = $match.Groups[2].Value
       $differs = $Podman -and -not (Test-WabiPodmanReadsSame $value)
-      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $value; OtherName = $null; PodmanDiffers = $differs }
+      [pscustomobject]@{ Raw = $raw; Name = $match.Groups[1].Value; Value = $value; OtherName = $null; PodmanDiffers = $differs; LineCount = $length }
     } else {
       $other = [regex]::Match($raw, '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::.*)?$')
       $otherName = if ($other.Success) { $other.Groups[1].Value } else { $null }
-      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName; PodmanDiffers = $false }
+      [pscustomobject]@{ Raw = $raw; Name = $null; Value = $null; OtherName = $otherName; PodmanDiffers = $false; LineCount = $length }
     }
   }
 }
@@ -308,6 +339,8 @@ function New-WabiOrdinalMap {
 # A key whose last line is written without '=' (OtherName in Read-WabiEnvLines) is
 # there, but not in a form this script reads: nothing is added, changed or left
 # out for it (OtherForm). An added line would win over the operator's own.
+# A quoted value that runs over several lines is never changed or left out either
+# (ManyLines): with only its first line gone, Compose refuses the whole file.
 # Every other line stays exactly as written, in place. Layout (template lines in
 # their order) gives the whole text of a missing file and the order of appended keys.
 function Get-WabiEnvKeysPlan {
@@ -340,6 +373,7 @@ function Get-WabiEnvKeysPlan {
   $changes = [System.Collections.Generic.List[object]]::new()
   $repeated = [System.Collections.Generic.List[object]]::new()
   $otherForm = [System.Collections.Generic.List[string]]::new()
+  $manyLines = [System.Collections.Generic.List[string]]::new()
   $exists = Test-Path -LiteralPath $Path -PathType Leaf
 
   if (-not $exists) {
@@ -359,7 +393,7 @@ function Get-WabiEnvKeysPlan {
     return [pscustomobject]@{
       Path = $Path; Label = $Label; Exists = $false; Differs = $true
       Lines = $newLines.ToArray(); NewLine = [Environment]::NewLine; EndsWithNewLine = $true
-      Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); Copy = $null
+      Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); ManyLines = $manyLines.ToArray(); Copy = $null
     }
   }
 
@@ -380,6 +414,11 @@ function Get-WabiEnvKeysPlan {
     $name = $entry.Name
     if ($null -eq $name) { $newLines.Add($entry.Raw); continue }
     if ($otherLast.Contains($name) -and -not $retiredSet.Contains($name)) { $newLines.Add($entry.Raw); continue }
+    if ($entry.LineCount -gt 1 -and ($retiredSet.Contains($name) -or $dropSet.Contains($name) -or $answerMap.ContainsKey($name))) {
+      if (-not $manyLines.Contains($name)) { $manyLines.Add($name) }
+      $newLines.Add($entry.Raw)
+      continue
+    }
     if ($retiredSet.Contains($name) -or ($dropSet.Contains($name) -and $count[$name] -eq 1)) {
       if ($removedNames.Add($name)) {
         $changes.Add([pscustomobject]@{ Name = $name; Old = (ConvertFrom-EnvValue $entry.Value); New = $null })
@@ -423,7 +462,7 @@ function Get-WabiEnvKeysPlan {
     Lines = $newLines.ToArray()
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
     EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
-    Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); Copy = $null
+    Changes = $changes.ToArray(); Repeated = $repeated.ToArray(); OtherForm = $otherForm.ToArray(); ManyLines = $manyLines.ToArray(); Copy = $null
   }
 }
 
@@ -435,7 +474,7 @@ function Get-WabiWholeFilePlan {
     return [pscustomobject]@{
       Path = $Path; Label = $Label; Exists = $false; Differs = $true
       Lines = $newLines; NewLine = [Environment]::NewLine; EndsWithNewLine = $true
-      Changes = @(); Repeated = @(); OtherForm = @(); Copy = $null
+      Changes = @(); Repeated = @(); OtherForm = @(); ManyLines = @(); Copy = $null
     }
   }
   $oldText = [System.IO.File]::ReadAllText($Path)
@@ -445,7 +484,7 @@ function Get-WabiWholeFilePlan {
     Lines = $newLines
     NewLine = $(if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" })
     EndsWithNewLine = ($oldText.Length -eq 0) -or $oldText.EndsWith("`n", [System.StringComparison]::Ordinal) -or $oldText.EndsWith("`r", [System.StringComparison]::Ordinal)
-    Changes = @(); Repeated = @(); OtherForm = @(); Copy = $null
+    Changes = @(); Repeated = @(); OtherForm = @(); ManyLines = @(); Copy = $null
   }
 }
 
@@ -594,6 +633,9 @@ function Write-WabiPlanReport {
   foreach ($repeated in @($Plan.Repeated)) {
     Write-Warn "$($repeated.Name) is on $($repeated.Count) lines in $($Plan.Label); this script changed none of them."
   }
+  foreach ($name in @($Plan.ManyLines)) {
+    Write-Warn "$name in $($Plan.Label) runs over several lines; this script changed none of them. Write it on one line if this script should keep it up to date."
+  }
   foreach ($name in @($Plan.OtherForm)) {
     Write-Warn "$name in $($Plan.Label) is written without '=' (as '${name}: value', or only the name). This script changed no $name line and added none. Write it as $name=value."
   }
@@ -626,14 +668,16 @@ function Test-WabiEnvValuePlain {
 # name. Plain is false when this script cannot be sure of that reading: see
 # Test-WabiEnvValuePlain, and PodmanDiffers in Read-WabiEnvLines.
 # OtherForm is true when the last line that names the key has no '=' (OtherName
-# in Read-WabiEnvLines), so Value may not be what Compose reads. Sure is true
-# when neither stands in the way; Why says what does, for a message.
+# in Read-WabiEnvLines), so Value may not be what Compose reads. ManyLines is true
+# when the last value runs over several lines; it is never plain then. Sure is
+# true when nothing stands in the way; Why says what does, for a message.
 function Get-WabiEnvKeyLines {
   param([object[]]$Entries, [string]$Name)
   $count = 0
   $last = $null
   $differs = $false
   $otherForm = $false
+  $manyLines = $false
   foreach ($entry in @($Entries)) {
     if ($null -eq $entry) { continue }
     if ($null -ne $entry.OtherName -and $entry.OtherName -ceq $Name) {
@@ -642,12 +686,14 @@ function Get-WabiEnvKeyLines {
       $count += 1
       $last = $entry.Value
       $differs = $entry.PodmanDiffers
+      $manyLines = $entry.LineCount -gt 1
       $otherForm = $false
     }
   }
-  $plain = (Test-WabiEnvValuePlain $last) -and -not $differs
+  $plain = (Test-WabiEnvValuePlain $last) -and -not ($differs -or $manyLines)
   $why = ""
   if ($otherForm) { $why = "it has no '=' (Compose also reads 'NAME: value', and a bare NAME from its own environment)" }
+  elseif ($manyLines) { $why = "it runs over several lines" }
   elseif ($differs) { $why = "Podman and Docker read it differently (a tab before '#', a '#' right after the blank behind '=', a `${NAME} inside single quotes, or text after a closing quote)" }
   elseif (-not $plain) { $why = "it has a `$, a backslash inside quotes or a quote that is not closed (Compose may replace `$NAME or read the backslash as an escape)" }
   return [pscustomobject]@{
@@ -656,6 +702,7 @@ function Get-WabiEnvKeyLines {
     Value = (ConvertFrom-EnvValue $last)
     Plain = $plain
     OtherForm = $otherForm
+    ManyLines = $manyLines
     Sure = ($plain -and -not $otherForm)
     Why = $why
   }
@@ -1072,7 +1119,7 @@ function Write-WabiEnvFiles {
     if (-not $lines.Sure) { $relayUnsure += $lines }
   }
   # Any other TURN_EXTERNAL_IP line is replaced by this run's plain address.
-  if ($externalIpLines.OtherForm) { $relayUnsure += $externalIpLines }
+  if ($externalIpLines.OtherForm -or $externalIpLines.ManyLines) { $relayUnsure += $externalIpLines }
 
   # Values the server refuses to start with stop the script before anything is written.
   if ($hasEnabled -and $enabledLines.Sure -and $enabledText -cnotmatch '^(?:true|false|1|0)\z') {
