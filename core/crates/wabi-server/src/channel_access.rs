@@ -83,6 +83,15 @@ pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id
     }
 }
 
+/// True for the id of a DM or group, also one that is gone. Read errors
+/// propagate, never "not private".
+pub async fn is_private_chat_id(state: &AppState, channel_id: &str) -> Result<bool> {
+    Ok(match state.wdb.get_channel(channel_id).await? {
+        Some(channel) => is_conversation(channel.channel_kind),
+        None => channel_id.starts_with("dm-") || channel_id.starts_with("group-"),
+    })
+}
+
 /// `private_chat_hidden_from`, and for an AI account also a human space it was
 /// never let into, or a room that is gone. A route that finds something by
 /// another id answers these like an id that does not exist.

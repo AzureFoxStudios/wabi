@@ -12,11 +12,13 @@
 //! post where it was not called has probably been steered by injected text.
 //! The log is best-effort operator diagnostics, not tamper evidence: whoever
 //! runs the server controls the file. It rotates once to `bot_audit.jsonl.1`
-//! when it passes `AUDIT_ROTATE_BYTES`.
+//! when it passes `AUDIT_ROTATE_BYTES`. The file always holds the ids of the
+//! chats; the owner's read of it masks private ones (`mask_private_chats`)
+//! unless the owner's `bot_activity_log` setting keeps them.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -210,6 +212,55 @@ impl BotPolicy {
     }
 }
 
+/// The log as the owner reads it with private chats masked. An entry of a
+/// private chat keeps only what is listed here, so a field a later writer adds
+/// cannot leak. Nothing tells two masked chats apart: the owner can make the
+/// log record any id, so a shared label would confirm a guess.
+pub fn mask_private_chats(
+    entries: Vec<serde_json::Value>,
+    private_ids: &HashSet<String>,
+    private_message_ids: &HashSet<String>,
+) -> Vec<serde_json::Value> {
+    use serde_json::{json, Map, Value};
+    // Longest first: one DM id can be the start of another.
+    let mut ids: Vec<&String> = private_ids.iter().filter(|id| !id.is_empty()).collect();
+    ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
+    entries
+        .into_iter()
+        .map(|entry| {
+            let Value::Object(mut entry) = entry else { return entry };
+            let private = match entry.get("channelId") {
+                None => false,
+                Some(Value::String(id)) => private_ids.contains(id),
+                Some(_) => true,
+            };
+            if private {
+                let mut kept = Map::new();
+                for key in ["atMicros", "botUserId", "event", "actorUserId", "reason"] {
+                    if let Some(value) = entry.remove(key) {
+                        kept.insert(key.into(), value);
+                    }
+                }
+                kept.insert("privateChat".into(), json!(true));
+                entry = kept;
+            } else {
+                for (key, mark) in [("replyTo", "replyToPrivateChat"), ("messageId", "messagePrivateChat")] {
+                    if entry.get(key).and_then(Value::as_str).is_some_and(|id| private_message_ids.contains(id)) {
+                        entry.remove(key);
+                        entry.insert(mark.into(), json!(true));
+                    }
+                }
+            }
+            if let Some(Value::String(reason)) = entry.get_mut("reason") {
+                for id in &ids {
+                    *reason = reason.replace(id.as_str(), "a private chat");
+                }
+            }
+            Value::Object(entry)
+        })
+        .collect()
+}
+
 /// True when `text` @-mentions `name` as a whole word: `@name` not followed by
 /// another handle character. Matching ignores ASCII case.
 pub fn mentions(text: &str, name: &str) -> bool {
@@ -348,5 +399,30 @@ mod tests {
         let entries = policy.read_audit(1, 10).await.unwrap();
         assert_eq!(entries.last().unwrap()["event"], "disabled");
         assert_eq!(entries.len(), 3);
+    }
+
+    #[test]
+    fn a_masked_entry_keeps_only_what_names_no_chat() {
+        use serde_json::json;
+        let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<HashSet<_>>();
+        let private = set(&["dm-user-1-user-2", "dm-user-1-user-23"]);
+        let masked = mask_private_chats(
+            vec![
+                json!({"atMicros":1,"botUserId":9,"event":"post","channelId":"dm-user-1-user-2","messageId":"m1","replyTo":"m0","boardId":"channel:dm-user-1-user-2"}),
+                json!({"atMicros":2,"botUserId":9,"event":"odd","channelId":7,"messageId":"m2"}),
+                json!({"atMicros":3,"botUserId":9,"event":"token_rotated","actorUserId":1}),
+                json!({"atMicros":4,"botUserId":9,"event":"post_refused","channelId":"ch_1","replyTo":"m1","messageId":"m3","reason":"not in dm-user-1-user-23"}),
+                json!({"atMicros":5,"botUserId":9,"event":"post","channelId":"ch_1","replyTo":"m4","messageId":"m1"}),
+            ],
+            &private,
+            &set(&["m1"]),
+        );
+        assert_eq!(masked, vec![
+            json!({"atMicros":1,"botUserId":9,"event":"post","privateChat":true}),
+            json!({"atMicros":2,"botUserId":9,"event":"odd","privateChat":true}),
+            json!({"atMicros":3,"botUserId":9,"event":"token_rotated","actorUserId":1}),
+            json!({"atMicros":4,"botUserId":9,"event":"post_refused","channelId":"ch_1","replyToPrivateChat":true,"messageId":"m3","reason":"not in a private chat"}),
+            json!({"atMicros":5,"botUserId":9,"event":"post","channelId":"ch_1","replyTo":"m4","messagePrivateChat":true}),
+        ]);
     }
 }

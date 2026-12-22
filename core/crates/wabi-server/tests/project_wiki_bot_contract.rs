@@ -2533,3 +2533,157 @@ async fn the_room_list_rechecks_the_key_after_a_wait_and_never_blocks_a_rotation
         .unwrap()
         .unwrap();
 }
+
+struct AuditFixture {
+    dir: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: Router,
+    owner: String,
+    member: String,
+    bot: u64,
+    bot_key: String,
+    owner_id: u64,
+    member_id: u64,
+    granted: String,
+    dm: String,
+    group: String,
+}
+
+/// An owner, a member and a bot that share one room, one DM and one group.
+async fn audit_fixture() -> AuditFixture {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner_id = state.wdb.create_user("log-owner", None, "test-hash").await.unwrap();
+    state.wdb.claim_owner(owner_id).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner_id as i64);
+    let member_id = state.wdb.create_user("log-member", None, "test-hash").await.unwrap();
+    let bot = state.wdb.create_user("logbot", Some("logbot"), "test-hash").await.unwrap();
+    let (token, _) = state.bot_registry.create(bot).await.unwrap();
+    let granted = state.wdb.create_channel("granted", ChannelKind::Text, owner_id, false).await.unwrap();
+    let dm = state.wdb.create_channel("dm-log", ChannelKind::Dm, member_id, false).await.unwrap();
+    let group = state.wdb.create_channel("secret circle", ChannelKind::GroupDm, member_id, false).await.unwrap();
+    for room in [&granted, &dm, &group] {
+        for user in [member_id, bot] {
+            state.wdb.add_channel_member(room, user, MemberRole::Member).await.unwrap();
+        }
+    }
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    AuditFixture { owner: jwt(&state, owner_id), member: jwt(&state, member_id), bot_key: format!("Bot {token}"), dir, state, app, bot, owner_id, member_id, granted, dm, group }
+}
+
+impl AuditFixture {
+    async fn log(&self) -> Value {
+        let (status, log) = request(&self.app, Method::GET, &format!("/bot/audit?botUserId={}", self.bot), &self.owner, json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{log}");
+        log
+    }
+    fn file(&self) -> Vec<u8> {
+        std::fs::read(self.dir.path().join("bot_audit.jsonl")).unwrap()
+    }
+    fn lines(&self) -> Vec<Value> {
+        String::from_utf8(self.file()).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["botUserId"] == json!(self.bot)).collect()
+    }
+}
+
+fn timeless(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    entry.as_object_mut().unwrap().remove("atMicros");
+    entry
+}
+
+/// The owner is not in the DMs and groups a bot is in. The log they read says
+/// that something happened in a private chat and not in which.
+#[tokio::test]
+async fn bot_audit_says_only_private_chat_unless_ids_are_kept() {
+    let s = audit_fixture().await;
+    let mut secret = vec![s.dm.clone(), s.group.clone()];
+    let mut dm_trigger = String::new();
+    for room in [&s.granted, &s.dm, &s.group] {
+        // The posts into the DM and group are written directly, as people's
+        // clients send encrypted there; the bot's answers use its own route.
+        let call = s.state.wdb.send_message(room, s.member_id, "@logbot hello", false, &[]).await.unwrap();
+        let _ = bot_reply(&s.app, &s.bot_key, room, "answer", Some(&call)).await;
+        if room != &s.granted { secret.push(call.clone()); }
+        if room == &s.dm { dm_trigger = call; }
+    }
+    assert_eq!(bot_reply(&s.app, &s.bot_key, &s.group, "uncalled", None).await, StatusCode::FORBIDDEN);
+    assert_eq!(bot_reply(&s.app, &s.bot_key, &s.granted, "crossed", Some(&dm_trigger)).await, StatusCode::FORBIDDEN);
+    let bytes = s.file();
+    secret.extend(s.lines().iter().filter(|line| [&s.dm, &s.group].contains(&&line["channelId"].as_str().unwrap_or("").to_owned()))
+        .filter_map(|line| line["messageId"].as_str().map(str::to_owned)));
+
+    let check_masked = |log: &Value| {
+        assert_eq!(log["privateChatIds"], "masked");
+        for id in &secret {
+            assert!(!log.to_string().contains(id.as_str()), "{id} is named: {log}");
+        }
+        let entries = log["entries"].as_array().unwrap();
+        let private: Vec<&Value> = entries.iter().filter(|entry| entry["privateChat"] == json!(true)).collect();
+        assert_eq!(private.len(), 3, "{log}");
+        for entry in &private {
+            assert!(entry.as_object().unwrap().keys().all(|key| ["atMicros", "botUserId", "event", "actorUserId", "reason", "privateChat"].contains(&key.as_str())), "{entry}");
+        }
+        assert_eq!(timeless(private[0]), timeless(private[1]), "a DM and a group look the same");
+        let ordinary: Vec<&Value> = entries.iter().filter(|entry| entry["channelId"] == json!(s.granted)).collect();
+        assert_eq!(ordinary.len(), 2);
+        assert!(ordinary[0]["messageId"].is_string() && ordinary[0]["replyTo"].is_string());
+        assert_eq!((&ordinary[1]["replyToPrivateChat"], ordinary[1].get("replyTo")), (&json!(true), None));
+    };
+    check_masked(&s.log().await);
+
+    let settings = s.dir.path().join("admin_policies.json");
+    std::fs::write(&settings, r#"{"bot_activity_log":{"keepPrivateChatIds":true}}"#).unwrap();
+    let kept = s.log().await;
+    assert_eq!(kept["privateChatIds"], "kept");
+    assert_eq!(kept["entries"].as_array().unwrap(), &s.lines());
+
+    for odd in ["not json", "[]", r#"{"bot_activity_log":true}"#, r#"{"bot_activity_log":{}}"#,
+        r#"{"bot_activity_log":{"keepPrivateChatIds":"true"}}"#, r#"{"bot_activity_log":{"keepPrivateChatIds":1}}"#, r#"{"other":1}"#] {
+        std::fs::write(&settings, odd).unwrap();
+        assert!(!s.state.bot_log_keeps_private_chat_ids().await, "{odd}");
+        check_masked(&s.log().await);
+    }
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    check_masked(&s.log().await);
+    std::fs::remove_dir(&settings).unwrap();
+    assert_eq!(s.file(), bytes, "reading changes nothing in the file");
+    for credential in [&s.member, &s.bot_key] {
+        assert_eq!(request(&s.app, Method::GET, &format!("/bot/audit?botUserId={}", s.bot), credential, json!(null)).await.0, StatusCode::FORBIDDEN);
+    }
+}
+
+/// The owner can make the log record any id. What comes back must not say
+/// whether that chat exists.
+#[tokio::test]
+async fn bot_audit_gives_no_way_to_check_a_guessed_private_chat() {
+    use std::io::Write;
+    let s = audit_fixture().await;
+    let missing = "dm-user-901-user-902";
+    let real = s.state.wdb.create_channel("dm-other", ChannelKind::Dm, s.member_id, false).await.unwrap();
+    for id in [real.as_str(), missing] {
+        assert_eq!(bot_reply(&s.app, &s.bot_key, id, "let me in", None).await, StatusCode::FORBIDDEN);
+    }
+    for id in [real.as_str(), missing, s.group.as_str()] {
+        let (status, reply) = request(&s.app, Method::POST, "/bot/unprompted", &s.owner, json!({"botUserId":s.bot, "channelId":id, "allow":false})).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    let mut file = std::fs::OpenOptions::new().append(true).open(s.dir.path().join("bot_audit.jsonl")).unwrap();
+    for line in [
+        json!({"atMicros":1,"botUserId":s.bot,"event":"workspace_write","channelId":s.group,"boardId":format!("channel:{}", s.group)}),
+        json!({"atMicros":2,"botUserId":s.bot,"event":"post_refused","reason":format!("Not a member of {missing}")}),
+    ] {
+        writeln!(file, "{line}").unwrap();
+    }
+    let log = s.log().await;
+    for id in [real.as_str(), missing, "dm-user-", s.group.as_str()] {
+        assert!(!log.to_string().contains(id), "{id}: {log}");
+    }
+    let of = |event: &str| -> Vec<Value> { log["entries"].as_array().unwrap().iter().filter(|entry| entry["event"] == event).map(timeless).collect() };
+    let removed = of("unprompted_removed");
+    assert_eq!(removed.len(), 3);
+    assert!(removed.iter().all(|entry| entry == &removed[0]), "{removed:?}");
+    assert_eq!(of("workspace_write"), [json!({"botUserId":s.bot,"event":"workspace_write","privateChat":true})]);
+    assert_eq!(of("post_refused").last().unwrap()["reason"], "Not a member of a private chat");
+}

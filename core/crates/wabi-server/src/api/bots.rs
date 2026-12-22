@@ -7,7 +7,8 @@
 //! - POST /api/bot/channel-access — owner-only, grants or removes one channel
 //! - GET  /api/bot/channel-access?botUserId= — owner-only, lists a bot's channels
 //! - POST /api/bot/unprompted — owner-only, allows untriggered posts in one channel
-//! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log
+//! - GET  /api/bot/audit?botUserId= — owner-only, the bot's audit log, private
+//!   chats masked unless the owner's setting keeps them
 //! - GET  /api/bot/rooms — bot keys only, the community rooms this key opens now
 //!
 //! Create, rotate and a grant (`allow: true`) also need the owner's password
@@ -452,7 +453,9 @@ struct BotAuditQuery {
 }
 
 /// GET /api/bot/audit?botUserId=&limit= — owner-only: the newest audit
-/// entries for one bot (default 100, at most 1000), oldest first.
+/// entries for one bot (default 100, at most 1000), oldest first. DMs and
+/// groups appear only as "a private chat", without ids, unless the owner's
+/// `bot_activity_log` setting keeps the ids; the file holds them either way.
 async fn handle_audit(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
@@ -467,7 +470,31 @@ async fn handle_audit(
         .read_audit(query.bot_user_id, query.limit.unwrap_or(100))
         .await
         .map_err(|error| AppError::Internal(format!("bot audit: {error}")))?;
-    Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries })))
+    if state.bot_log_keeps_private_chat_ids().await {
+        return Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries, "privateChatIds": "kept" })));
+    }
+    let strings = |entries: &[serde_json::Value], key: &str| -> std::collections::HashSet<String> {
+        entries.iter().filter_map(|entry| entry[key].as_str().map(str::to_owned)).collect()
+    };
+    let mut private_ids = std::collections::HashSet::new();
+    for id in strings(&entries, "channelId") {
+        if crate::channel_access::is_private_chat_id(&state, &id).await? {
+            private_ids.insert(id);
+        }
+    }
+    // An entry of an ordinary room can name a message of a private chat: a
+    // refused post keeps whatever the bot sent. A removed message still counts.
+    let mut private_message_ids = std::collections::HashSet::new();
+    for id in strings(&entries, "replyTo").into_iter().chain(strings(&entries, "messageId")) {
+        if let Some(message) = state.wdb.get_message_typed(&id).await? {
+            if crate::channel_access::is_private_chat_id(&state, &message.channel_id).await? {
+                private_ids.insert(message.channel_id);
+                private_message_ids.insert(id);
+            }
+        }
+    }
+    let entries = crate::bot_policy::mask_private_chats(entries, &private_ids, &private_message_ids);
+    Ok(Json(json!({ "botUserId": query.bot_user_id, "entries": entries, "privateChatIds": "masked" })))
 }
 
 /// POST /api/bot/send-message — send a message as the authenticated bot.

@@ -1163,6 +1163,29 @@ impl AppState {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
     }
 
+    /// The owner's `bot_activity_log` setting: whether the bot log the owner
+    /// reads keeps the ids of private chats. Only a stored `true` keeps them;
+    /// anything missing, unreadable or malformed masks them. It decides what
+    /// the read returns; the log file always holds the ids.
+    pub async fn bot_log_keeps_private_chat_ids(&self) -> bool {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, "bot_activity_log: policy file unreadable; private chats are masked");
+                return false;
+            }
+        };
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(policies) => policies["bot_activity_log"]["keepPrivateChatIds"] == serde_json::Value::Bool(true),
+            Err(error) => {
+                tracing::warn!(%error, "bot_activity_log: policy file is not valid JSON; private chats are masked");
+                false
+            }
+        }
+    }
+
     /// The owner's `bots_paused` switch ("Pause all bots"), read from
     /// `admin_policies.json` on every call. False when the file or the key is
     /// missing; true when the file cannot be read, is not a JSON object, or
