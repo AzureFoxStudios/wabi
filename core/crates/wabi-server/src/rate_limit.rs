@@ -212,7 +212,10 @@ impl RateLimitState {
                 IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
                 format!("{route}#{}", proof.user_id),
             ),
-            None => (self.trusted_proxies.client_ip(headers, peer), route.to_owned()),
+            None => (
+                address_group(self.trusted_proxies.client_ip(headers, peer)),
+                route.to_owned(),
+            ),
         };
         self.cleanup_if_due();
 
@@ -470,6 +473,23 @@ mod tests {
         state.trusted_proxies =
             TrustedProxyConfig::from_trusted_proxies(vec!["10.0.0.0/8".parse().unwrap()]);
         assert_eq!(state.trusted_proxies.client_ip(&headers, peer), peer.ip());
+    }
+
+    /// One IPv6 customer owns a whole /64 and could take a new address for
+    /// every request.
+    #[tokio::test]
+    async fn addresses_of_one_ipv6_network_share_one_allowance() {
+        let app = test_router(RateLimitState::new(1, 1));
+        for (peer, expected) in [
+            ("[2001:db8:1:1::1]:1234", StatusCode::OK),
+            ("[2001:db8:1:1:ffff::2]:1234", StatusCode::TOO_MANY_REQUESTS),
+            ("[2001:db8:1:2::1]:1234", StatusCode::OK),
+            ("[::ffff:192.0.2.1]:1234", StatusCode::OK),
+            ("192.0.2.1:1234", StatusCode::TOO_MANY_REQUESTS),
+            ("192.0.2.2:1234", StatusCode::OK),
+        ] {
+            assert_eq!(request(&app, "/api/users/one", peer).await, expected, "{peer}");
+        }
     }
 
     #[test]
