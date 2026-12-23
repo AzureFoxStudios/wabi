@@ -256,6 +256,11 @@ impl AppState {
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
                 // The actor is the owner, whom no ban stops. The owner's lock is held
                 // here, so the line is read as it stands.
+                if state.seen_files.is_waiting() || blacklist.is_unknown() {
+                    return Err(AppError::Conflict(
+                        "The server misses a file that says who is banned or who may go where. See to that first, in Admin › Rules overview, then hand it over".into(),
+                    ));
+                }
                 if blacklist.user_ban_line(target).await.is_some() {
                     return Err(AppError::BadRequest(
                         "This account is banned from the server. Lift the ban first".into(),

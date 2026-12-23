@@ -91,7 +91,11 @@ try {
   await page.evaluate(({ channelId, requestId, rows }) => window.__group.receive('history-loaded', {
     channelId, requestId, messages: rows, hasMore: true
   }), { channelId: channel.id, requestId: firstPageRequest.requestId, rows: pageRows });
-  await conversation.getByRole('button', { name: 'Load earlier messages' }).click();
+  await conversation.getByText(pageRows.at(-1).text, { exact: true }).waitFor();
+  // Reading back: the page before is asked for when somebody scrolls up to the first message.
+  await conversation.getByText(pageRows[0].text, { exact: true }).scrollIntoViewIfNeeded();
+  await page.waitForFunction(id => window.__group.sent().some(([event, request]) =>
+    event === 'load-history' && request.channelId === id && request.beforeMessageId), channel.id);
   const olderRequest = await page.evaluate(id => window.__group.sent().filter(([event, request]) =>
     event === 'load-history' && request.channelId === id && request.beforeMessageId).at(-1)?.[1], channel.id);
   assert.equal(olderRequest?.beforeMessageId, pageRows[0].id);
@@ -102,7 +106,12 @@ try {
   await page.evaluate(({ channelId, requestId, rows }) => window.__group.receive('history-loaded', {
     channelId, requestId, messages: rows, hasMore: false
   }), { channelId: channel.id, requestId: olderRequest.requestId, rows: olderRows });
-  await page.waitForFunction(id => window.__group.state().messages[id]?.length === 75, channel.id);
+  // All 75 rows, in order: each view of a chat has rows of its own.
+  await page.waitForFunction(() => {
+    const said = [...document.querySelectorAll('[aria-label="Center group conversation"] [data-message-id]')]
+      .map(row => Number(/group-page-(\d+)/.exec(row.textContent)?.[1]));
+    return said.length === 75 && said[0] === 0 && said.at(-1) === 124 && said.every((n, at) => !at || n > said[at - 1]);
+  });
 
   await conversation.getByRole('button', { name: 'Group settings' }).click();
   await conversation.getByRole('button', { name: 'Add', exact: true }).click();

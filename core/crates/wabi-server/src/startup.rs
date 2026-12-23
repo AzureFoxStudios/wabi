@@ -956,6 +956,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
             Ok(())
         }
     };
+    #[cfg(feature = "wabi-lore")]
+    crate::api::lore::end_changes().await;
     // The door's stop signal was sent, or its sender dropped with the future.
     let door_result = match door_task {
         Some(mut task) => match tokio::time::timeout(std::time::Duration::from_secs(1), &mut task).await {
@@ -973,6 +975,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         Some(publisher) => publisher.shutdown().await,
         None => Ok(()),
     };
+    // A settings file made in the last minute is missed too if it is gone at the next start.
+    state.seen_files.note();
     write_last_snapshot(&state).await;
     server_result?;
     door_result?;

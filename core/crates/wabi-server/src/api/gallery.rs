@@ -9,6 +9,13 @@ use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
+/// An edit writes the whole work again, so it and a delete take turns: otherwise
+/// the edit could bring back what was deleted at the same moment.
+fn work_locks() -> &'static crate::call_access::SessionLocks {
+    static LOCKS: std::sync::OnceLock<crate::call_access::SessionLocks> = std::sync::OnceLock::new();
+    LOCKS.get_or_init(Default::default)
+}
+
 pub(crate) async fn require_author_or_moderator(
     state: &AppState,
     auth: &AuthUser,
@@ -172,6 +179,7 @@ async fn edit_work(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_edit").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
+            let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
             let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
                 .filter(|work| !work.is_deleted)
@@ -211,6 +219,7 @@ async fn delete_work(
     admission
         .run(&operation_state, async move {
             crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "gallery_delete").await?;
+            let _work = work_locks().lock(&format!("{channel_id}:{work_id}")).await;
             let existing = work_for(&state, auth.user_id, &channel_id, &work_id)
                 .await?
                 .filter(|work| !work.is_deleted)
@@ -238,7 +247,7 @@ async fn list_feedback(
     axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, work_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    resolve_feedback_work(&state, auth.user_id, &channel_id, &work_id).await?;
+    resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
     let feedback = state
         .wdb
         .list_gallery_feedback(&channel_id, &work_id)
@@ -270,7 +279,7 @@ async fn add_feedback(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_feedback").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
-            resolve_feedback_work(&state, auth.user_id, &channel_id, &work_id).await?;
+            resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let feedback_id = state
                 .wdb
@@ -305,7 +314,7 @@ async fn delete_feedback(
     admission
         .run(&operation_state, async move {
             crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "gallery_feedback_delete").await?;
-            resolve_feedback_work(&state, auth.user_id, &channel_id, &work_id).await?;
+            resolve_feedback_work(&state, &auth, &channel_id, &work_id).await?;
             let feedback = state
                 .wdb
                 .list_gallery_feedback(&channel_id, &work_id)
@@ -356,19 +365,21 @@ fn parse_album_item_work_id(work_id: &str) -> Option<(String, String)> {
 /// middleware plus the album's own scope check. Unknown ids are 404.
 async fn resolve_feedback_work(
     state: &AppState,
-    user_id: i64,
+    auth: &AuthUser,
     channel_id: &str,
     work_id: &str,
 ) -> Result<(), AppError> {
     if let Some(work) = state.wdb.get_gallery_work(channel_id, work_id).await? {
         if !work.is_deleted
-            && !crate::channel_access::made_before_delete(state, user_id, channel_id, work.created_at_micros).await?
+            && !crate::channel_access::made_before_delete(state, auth.user_id, channel_id, work.created_at_micros).await?
         {
             return Ok(());
         }
         return Err(AppError::NotFound("gallery work not found".into()));
     }
     if let Some((album_id, item_id)) = parse_album_item_work_id(work_id) {
+        // What is said about a picture in an album opens only where the album does.
+        super::albums::refuse_ai_where_encrypted(state, auth, channel_id)?;
         // Scope-keyed: only an album owned by this channel resolves here.
         let album = state
             .wdb
@@ -376,7 +387,7 @@ async fn resolve_feedback_work(
             .await?
             .filter(|album| !album.is_deleted);
         let album = match album {
-            Some(album) if crate::channel_access::made_before_delete(state, user_id, channel_id, album.created_at_micros).await? => None,
+            Some(album) if crate::channel_access::made_before_delete(state, auth.user_id, channel_id, album.created_at_micros).await? => None,
             album => album,
         };
         if let Some(album) = album {

@@ -15,6 +15,7 @@ use crate::{
     conversation_hidden::{all_deleted, unseen_before},
     error::{AppError, Result},
     state::AppState,
+    upload_uses::{close_unused_of_chat, look_for_uses_outside_chat, ChatFiles, OutsideUse},
 };
 
 async fn people(state: &AppState, channel_id: &str) -> Result<Vec<u64>> {
@@ -62,29 +63,64 @@ const TURN: usize = 40;
 /// Call it with the membership gate held for writing: then no message, note or
 /// upload that was let in before is still on its way.
 pub async fn finish(state: &AppState, channel_id: &str) -> Result<bool> {
-    Ok(erase(state, channel_id, usize::MAX).await? == Turn::Done)
+    if !is_due(state, channel_id).await? {
+        return Ok(false);
+    }
+    // Rare: an erase that was cut short, or that is still under way.
+    let looked = look_for_uses_outside_chat(state, channel_id).await;
+    Ok(erase(state, channel_id, usize::MAX, Some(&looked)).await? == Turn::Done)
 }
 
 /// The first turn, for a caller that holds the gate already. Most chats are
-/// done with it.
-pub(crate) async fn finish_part(state: &AppState, channel_id: &str) -> Result<()> {
-    erase(state, channel_id, TURN).await.map(|_| ())
+/// done with it. `looked` is `look_before_delete`; without it, files that still
+/// open are left for `finish_in_turns`.
+pub(crate) async fn finish_part(state: &AppState, channel_id: &str, looked: Option<&ChatFiles<'_>>) -> Result<()> {
+    erase(state, channel_id, TURN, looked).await.map(|_| ())
+}
+
+/// Where the files of this DM are used, looked for before the gate is taken, when the
+/// delete of `user_id` will be the last one. It reads everything stored, so it is
+/// done for somebody in the DM only.
+pub(crate) async fn look_before_delete<'a>(state: &'a AppState, channel_id: &str, user_id: i64) -> Option<ChatFiles<'a>> {
+    let marks = state.conversation_hidden.marks(channel_id).ok()?;
+    let mut leaving = false;
+    for person in people(state, channel_id).await.ok()? {
+        if person as i64 == user_id {
+            leaving = true;
+        } else if !marks.contains_key(&person) && !state.is_bot_user(person).await {
+            return None;
+        }
+    }
+    if !leaving || state.wdb.get_channel_kind(channel_id).await.as_deref() != Some("dm") {
+        return None;
+    }
+    Some(look_for_uses_outside_chat(state, channel_id).await)
 }
 
 /// `finish` for a caller that does not hold the gate. It takes it for one turn
 /// at a time. Between two turns the marks keep the DM closed; if somebody opens
 /// a new chat there, `create-dm` ends the erase first, and this stops.
 pub async fn finish_in_turns(state: &AppState, channel_id: &str) -> Result<()> {
+    if !is_due(state, channel_id).await? {
+        return Ok(());
+    }
+    let mut looked = look_for_uses_outside_chat(state, channel_id).await;
     while is_due(state, channel_id).await? {
+        // Nobody can open the DM any more, so this does not go on for ever.
+        if !looked.is_complete(state, channel_id).await {
+            looked = look_for_uses_outside_chat(state, channel_id).await;
+        }
         let _membership = state.membership_gate.write().await;
-        if erase(state, channel_id, TURN).await? != Turn::More {
+        if erase(state, channel_id, TURN, Some(&looked)).await? != Turn::More {
             break;
         }
     }
     Ok(())
 }
 
-async fn erase(state: &AppState, channel_id: &str, mut left: usize) -> Result<Turn> {
+/// `looked`: what is known about the files. Without it an open file is left for
+/// the next turn.
+async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Option<&ChatFiles<'_>>) -> Result<Turn> {
     if !is_due(state, channel_id).await? {
         return Ok(Turn::NotDue);
     }
@@ -101,7 +137,9 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize) -> Result<Tu
     if there && !erase_rooms_tools(state, channel_id, actor, &mut left).await? {
         return Ok(Turn::More);
     }
-    if !erase_files(state, channel_id, actor, &mut left).await? {
+    // Before the files: a note of this DM that names one is no use outside it.
+    crate::api::conversation_notes::remove_channel_notes(&state.config.data_dir, channel_id)?;
+    if !erase_files(state, channel_id, actor, &mut left, looked).await? {
         return Ok(Turn::More);
     }
     state.upload_state.drop_channel(channel_id).await?;
@@ -109,7 +147,6 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize) -> Result<Tu
     crate::socketio::evict_channel_games(state, channel_id);
     crate::api::e2ee::forget_albums_agreement(&state.config.data_dir, channel_id)?;
     crate::api::workspace::unlink_channel(state, channel_id).await?;
-    crate::api::conversation_notes::remove_channel_notes(&state.config.data_dir, channel_id)?;
     state.conversation_bots.forget(channel_id).map_err(not_erased)?;
     {
         let _retention = state.retention_policy_lock.lock().await;
@@ -189,12 +226,13 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
     Ok(true)
 }
 
-/// Files uploaded to the DM: the address stops working, then the bytes go.
+/// Files uploaded to the DM: the address stops working, then the bytes go. One that
+/// is used outside the DM stays as it is, like the files of a deleted message or room.
 /// Not the store by fingerprint (`blobs`): the same bytes sent to another room
 /// share one entry there, and nothing tells that they were.
-async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize) -> Result<bool> {
+async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut usize, looked: Option<&ChatFiles<'_>>) -> Result<bool> {
     let folder = Path::new(&state.config.uploads_dir);
-    let mut removed = false;
+    let (mut open, mut going) = (Vec::new(), Vec::new());
     let mut all = true;
     for file in state.upload_registry.by_channel(channel_id).await {
         // The registry only holds names it made, but this deletes: look again.
@@ -205,14 +243,25 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
         if revoked && !folder.join(&file.filename).exists() {
             continue;
         }
-        if !one_more(left) {
+        let outside = looked.map_or(OutsideUse::Unknown, |looked| looked.about(&file.filename));
+        if !revoked && outside == OutsideUse::Used {
+            continue;
+        }
+        if (!revoked && outside == OutsideUse::Unknown) || !one_more(left) {
             all = false;
             break;
         }
-        if !revoked {
-            state.upload_registry.revoke_canonical(&file.filename, state.wdb.engine(), actor).await?;
+        if revoked { going.push(file.filename) } else { open.push(file.filename) }
+    }
+    if let Some(looked) = looked {
+        if !open.is_empty() && state.seen_files.is_waiting() {
+            return Err(AppError::ServiceUnavailable("a settings file is missing and may name the files of this chat".into()));
         }
-        match tokio::fs::remove_file(folder.join(&file.filename)).await {
+        going.extend(close_unused_of_chat(state, looked, channel_id, &open, actor).await?);
+    }
+    let mut removed = false;
+    for name in going {
+        match tokio::fs::remove_file(folder.join(&name)).await {
             Ok(()) => removed = true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),

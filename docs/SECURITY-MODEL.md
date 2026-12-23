@@ -141,6 +141,23 @@ On the audit branch, not in `main`.
 
 Contract: `tests/rooms_and_handovers_contract.rs`.
 
+#### The order of the locks
+
+On the audit branch, not in `main`.
+
+Names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key → owner → members' AIs → bot list. Three rules follow:
+
+- An event keeps the sign-in it checked to its end, so it never waits for the membership gate afterwards. A last step that must wait
+  uses `scoped_socket_event_then`.
+- Nothing asks for the sign-ins twice (`held_sign_ins`).
+- Everybody holds a sign-in or a key when they come to the retention lock (`retention_policy_lock`). So **whoever has that lock never waits for a sign-in or a
+  key**. A bot's chat post needs all three: it tries, and when a sign-in or a key is being changed it lets the lock go
+  and begins again (`lock_and_credential` in `api/bots.rs`).
+
+For files: `closing` → `gate` of `UploadWrites` → the messages in memory. `closing` is never held while waiting for the
+membership gate. Contracts: `an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_waiting`,
+`two_bots_and_a_new_key_do_not_stop_everybodys_messages`.
+
 #### Nobody waits for one slow person
 
 On the audit branch, not in `main`.
@@ -154,6 +171,8 @@ network or while a program runs:
 - **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves,
   one of each account at a time, so somebody who sends many waits behind themselves. A
   change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
+  An ordinary stop of the server waits up to 60 seconds for the change that runs, and begins no other. Whoever stops the
+  server must give it that time: `docker-compose.yml` does (`stop_grace_period`). A crash or a kill still cuts it off.
 - **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
 
 #### Blocked addresses
@@ -907,6 +926,16 @@ any other way in, and an address on the private network proves nothing about who
 - A ban does not lift or place a block on a device, and does not hide anything from whoever runs
   the machine.
 
+### Whiteboards: who may draw
+
+In a community room the owner sets who may draw. In a DM or group everybody in the chat draws, whatever rule
+a board carries: server rank gives no power there (audit branch, 24 December 2026, not in `main`). A save that
+would set a rule there is refused.
+
+"Desktop only" and "drawing on desktop only" are hints for the app, not locks. The app itself says
+whether it is the desktop app, and the server cannot check it. Whoever pretends gets nothing beyond what they
+may do in that room anyway.
+
 ### The desktop app's door to private access
 
 On the audit branch only (23 December 2026); not in a released app. The desktop app reaches the
@@ -1552,7 +1581,11 @@ plain links are on or off.
 **A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
-Office documents count too: their owner still opens them. Nothing is erased by this. Private chats are not deleted this way.
+Office documents count too: their owner still opens them. Nothing is erased by this. Closing breakout rooms deletes them, so
+their files close the same way.
+
+**A private chat that everybody in it deleted** takes its files with it: they close and their bytes go, whatever the owner's rule
+below says. A file that is used outside the chat, for example forwarded to a room or shown on a page, stays, by the same rules.
 
 ### Erasing the files of a deleted message
 
@@ -1654,6 +1687,25 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   admins" for guest access itself, because admins can always close it; the row
   "Who may turn guest access on" says who may open it.
 
+- The live connection has limits of its own (audit branch, 24 December 2026, not in `main`), because it
+  answers before the limiter above is asked. Code: `event_budget.rs`, `rate_limit.rs`.
+  - **What one account sends**, over all its connections together. What carries work (messages, edits, deletes,
+    reactions, saved boards) is never dropped for being too fast: it waits its turn, in order, before anything is
+    locked. 600 points are saved up and 100 come back each second; most events cost 1, a message 2, reading
+    history 3, an edit or a saved board 4, the snapshot at the start 30. What the next one replaces anyway (moves
+    on a board, cursors, typing) has a lane of its own, 800 saved up and 400 a second, and beyond that
+    is left out without a word; the saved board holds the last positions.
+  - **What may wait** is bounded: 5,000 events and 16 MB for an account, 256 MB for everybody together. The next one is
+    refused, and the sender is told which: `rate-limited` with the ids, and for a message or a board also its
+    ordinary error. The app keeps an unsaved board and saves it again after 3 seconds.
+  - **Sound and picture of calls** have a larger limit for each connection, asked before anything else.
+  - **New connections**: 200 at once from one address and 20 more each second. One that does not sign in is closed after 20 seconds.
+  - **Behind a tunnel or proxy without `WABI_TRUSTED_PROXIES`** everybody has one address. The server sees the
+    proxy's header and gives all of them together 2,000 at once and 200 more each second. So 300 people who come back
+    after a restart all get in at the first try. A proxy that sends no such header is not noticed: then 200 get in at
+    once and the other 100 in the seconds after it (worked out, not measured), because the app tries again by itself. A stranger can use up the shared
+    allowance and make others wait; naming the proxy ends that.
+
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`
   on `/uploads/` and SPA index.html responses.
@@ -1744,6 +1796,9 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening
+- Inside its own window the desktop app is one program: that page can read the sign-ins of every saved
+  server. What keeps script of others out is the content policy in `src-tauri/tauri.conf.json`, held by
+  `scripts/tests/test_desktop_content_policy.py`.
 - Replaced `csp: null` with pragmatic CSP.
 - `open_external_url` allowlists http, https, mailto and tel only; a mail link is rebuilt without fields that could attach a local file.
 

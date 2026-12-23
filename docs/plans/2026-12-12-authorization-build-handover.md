@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **392 tasks built, 0 queued, 18 held.** The held ones wait for an answer or for something outside the code.
+- Of the tasks written so far for the owner's answers, all but three are built: **407 tasks built, 0 queued, 3 held.** One of the three waits for your answer; two are not to be built unless you ask.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -32,7 +32,7 @@
 
 **What needs the owner.**
 
-- 58 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
+- 69 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
 - The checks only you can do, on real devices, before any deploy. See [What only you can check](#8-what-only-you-can-check).
 
 ## How to read this document
@@ -91,19 +91,19 @@ Six readers drew these out of the working record. A second reader corrected the 
 | The call relay | 14 | 9 | 1 | 0 | 0 | 0 | 3 | 1 |
 | DMs and groups | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Content and files | 16 | 11 | 2 | 0 | 1 | 0 | 1 | 1 |
-| Lore and projects | 8 | 3 | 2 | 0 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 24 | 11 | 0 | 0 | 1 | 2 | 2 |
+| Content and files | 16 | 13 | 1 | 0 | 0 | 0 | 1 | 1 |
+| Lore and projects | 8 | 4 | 1 | 0 | 0 | 0 | 3 | 0 |
+| Bots and AIs | 40 | 34 | 1 | 0 | 0 | 1 | 2 | 2 |
 | Public pages | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Hosting, backups and restore | 11 | 9 | 0 | 0 | 0 | 0 | 2 | 0 |
 | Set-up scripts | 8 | 6 | 1 | 0 | 0 | 0 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
+| Hosting without Cloudflare | 8 | 6 | 0 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 5 | 0 | 0 | 2 | 1 | 13 | 0 |
 | Other | 6 | 3 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **217** | **22** | **0** | **3** | **5** | **33** | **9** |
+| **All** | **289** | **232** | **8** | **0** | **2** | **5** | **33** | **9** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -140,15 +140,11 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **password re-check for admin actions.** Which admin actions should need the password again?
   - Today: In place today, from these lines: an admin's password reset of an ordinary member needs the extra check (decision of 8 December). Which other admin actions need it is an open choice beyond the numbered questions.
   - Recommended: none is recorded.
-- **socket rate limits.** Two real findings about rate limits on the live connection: fix them, and how?
-  - Today: In place today: not fixed. They are among the 10 real findings still open after the second readings of 10 December, and they wait for the owner.
-  - Recommended: none is recorded.
-- **webhook author ids.** A real finding about webhook author ids: fix it, and how?
-  - Today: In place today: not fixed. It is among the 10 real findings still open after the second readings of 10 December, and it waits for the owner.
-  - Recommended: none is recorded.
-- **uncertain entry points.** Six entry points the unit review could not judge: are they acceptable as they are?
-  - Today: In place today: unchanged. Of 9 entry points judged 'uncertain', 3 were later judged sufficient and 6 wait for the owner. They are listed in results/uncertain.json.
-  - Recommended: none is recorded.
+- **socket rate limits.** Built on 24 December on the audit branch, with numbers the agent chose: see the [closing page](../audits/2026-12-24-audit-closing.md).
+- **webhook author ids.** If Wabi ever offers outgoing webhooks, should they carry the number of the account that wrote?
+  - Today: no route makes a webhook, so nothing is sent.
+  - Recommended: no number, only a mark that says "written by a bot".
+- **uncertain entry points.** All six are settled by your answers 8, 25 and 38: see the [closing page](../audits/2026-12-24-audit-closing.md).
 - **Merging the branch.** Should the newer part of the branch be merged?
   - Today: You merged the branch up to `f07d419` into `main` on 22 December (pull request 436), and it is live since that day. What was built after it is on the branch only.
   - Recommended: The file's order: owner answers built, real-device checks, CI, a human security review, then decide about merging. No alternative is given.
@@ -227,7 +223,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: Planned: no. Lore writes in a repository bound to an Announcement channel are for moderators and above, whatever Lore role or item grant the member holds.
   - Recommended: Recommended: no (planned). The other choice: yes, the Lore role or grant still counts there.
 - **Lore, held (question): buttons follow enforced rights.** Should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
-  - Today: Today the buttons are guessed from the role name. The task is held for the owner and nothing is built.
+  - Today: In the live version the buttons are guessed from the role name. Built on 23 December, on the branch only: a button shows when the server would allow the action.
   - Recommended: Recommended: yes. The other choice: leave the buttons guessed from the role name.
 - **Lore (question): custom-role Lore admins.** Should a member who holds Lore admin rights through a custom role, without being a server admin, receive the full role settings?
   - Today: Planned: no. The full settings go only to the owner, admins and Admin-role holders.
@@ -257,19 +253,19 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **Timeouts (moderator lift).** When "only admins handle reports" is on, may a moderator still end a member's timeout from the profile?
   - Today: Put to the owner; no answer is recorded in these lines. The plan builds the recommended answer: a moderator may still end it.
   - Recommended: Recommended: yes, because that setting covers report cases and this involves no report. The alternative, not spelled out, is no.
-- **H1.** A reported picture whose message staff then remove: keep it, unopenable, until the report is closed, or erase it at once?
-  - Today: Not answered. Nothing is erased today. The plan stops the files loading when staff who outrank the author remove the message. The tasks that erase files from the disk, and their wording and docs, wait for this answer.
+- **H1.** A reported picture whose message staff then remove: keep it, unopenable, until the report is closed, or erase it at once? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
+  - Today: Not answered. Built on 23 December, on the branch only: the files stop loading; a rule only the owner can switch on erases them from the disk and is off at the start; a file in an open report is kept until the report is closed.
   - Recommended: Recommended: keep it, unopenable, until the report is closed. The alternative: erase it at once.
   - Tasks that belong to it: `u1-stopped-message-files-erased`, `u1-held-report-files-erased-on-release`, `u1-delete-wording-says-what-is-erased`, `u1-storage-says-not-on-disk`, `u1-docs-message-delete-stops-files`, `u1-docs-upload-links`
 - **H2.** Should deleting a room also erase its stored messages?
   - Today: Not answered. Today deleting a room only takes it off the list. Its messages stay in the server's files and in every backup.
   - Recommended: Recommended: not now; say truthfully what delete does and plan real erasure as its own storage project. The alternative: erase the stored messages when a room is deleted.
-- **H5.** When a room is deleted, should the files uploaded in it stop opening by their link?
-  - Today: Not answered. Today a deleted room's uploaded files still open by link.
+- **H5.** When a room is deleted, should the files uploaded in it stop opening by their link? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
+  - Today: Not answered. Built on 23 December, on the branch only: they stop opening unless something outside the room still uses them. In the live version they still open by link.
   - Recommended: Recommended: yes. The alternative: the links keep working.
   - Tasks that belong to it: `g3-upload-in-use-check-can-leave-out-rooms`, `g3-room-delete-stops-its-files`
 - **A1 (AI design question).** In an AI space, may an AI post without being called?
-  - Today: Not answered. The plan follows the recommended answer: in the design AIs talk by @-mention. AIs talking to each other is not built yet.
+  - Today: Not answered. Built on 23 December on the recommended side, on the branch only: in an AI space one AI can call another by @-mention, and Wabi ends the talk after the numbers you set in Admin.
   - Recommended: Recommended: no; every AI post answers an @-mention, and AIs can call each other. The alternative: an AI may post without being called.
 - **A2 (AI design question).** Who else may wake a member's AI by default?
   - Today: Not answered. In the design the keeper and the keeper's own AIs may call it by default. The plan follows the recommended answer. It is built that way since 23 December, on the branch only (`894f08a`).
@@ -278,7 +274,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: Not answered by the owner. Built on 23 December on the audit branch only, chosen by the agent on 23 December, the owner can change it: all AIs of one member together are one vote on a post, next to the member's own, and the score says how many votes came from AIs; in a human space no AI votes. Old scores are recounted once where the server still has its whole history, and stay where it does not. The log is never changed.
   - Recommended: Two recommendations disagree. The design: one member's AIs together count as one vote on a post. The votes plan: every AI account counts once, since the owner approves each AI. No recommendation is given on recounting old scores.
 - **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
-  - Today: Not answered. One task waits, so nothing is built for this case.
+  - Today: Not answered. Built on 23 December, on the branch only: the group may turn the experimental encryption on, and the AI stays listed, gets no key and cannot post. The app says so before.
   - Recommended: Recommended: allowed, and the AI account then cannot read or post there. The file names no alternative.
   - Tasks that belong to it: `ai-4b-ai-devices-left-out-of-room-keys`
 - **A5 (AI design question).** May staff of equal rank act on each other's AIs? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
@@ -310,21 +306,60 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: On the branch: it replaces the file, keeps a dated copy and says so.
   - Recommended: none is recorded.
 
+### Questions added in the night from 23 to 24 December
+
+None is urgent. "On the branch" means not in `main` and not live.
+
+- **Donations.** Should only you change who receives donations?
+  - Today: any admin can, here the careful side is not in place. It was left alone, because the change takes something away from your admins.
+  - Recommended: yes, only you.
+- **Word filter in a private chat.** When you let filters work in private chats, should a filter only stop the message and never shut somebody out of their own chat?
+  - Today: filters do nothing in private chats until you switch that on. After that one of them can also shut somebody out, and staff can undo it.
+  - Recommended: yes, only stop the message.
+- **Voice rooms inside a voice room.** Should they follow how long the outer room keeps its chat, also after a restart of the server?
+  - Today: another agent is building the recommended side.
+  - Recommended: yes when the outer room keeps it shorter, no when it keeps it longer.
+- **A reported private chat that both people deleted.** Should the open report keep its files?
+  - Today: no; the report keeps the words that were handed in.
+  - Recommended: leave it.
+- **Messages that run out of time.** Should their files stop opening too?
+  - Today: no. The files stay, and Wabi says so.
+  - Recommended: leave it and say so. The other ways: close them, or a choice for each room.
+- **`esm.sh` in `Caddyfile.tunnel`.** May the line that allows programs from that site be taken out?
+  - Today: it is still there. On the branch nothing loads from that site any more. The file belongs to your live server, so nobody touches it without your yes.
+  - Recommended: yes, together with the update.
+- **YouTube and Spotify players in the desktop app.** Should they run inside the app?
+  - Today: no; the app says so and offers the browser. YouTube's own program still runs in the app when somebody opens the shared video queue.
+  - Recommended: no.
+- **The power-cut repair from your own chat** (branch `claude/optimistic-wright-at1k0u`). Should it go into the audit branch now, or after the merge?
+  - Today: it is left out. It changes how stored files are read after a power cut. An agent read it and found it careful.
+  - Recommended: after the merge, with a rehearsal of its own.
+- **"My desk" and the tabs across the top.** Both are on hold, as you said. Nothing of them is built.
+- **Project VR.** Is it a project of its own (A), a part of Wabi (B), or for teachers who grade students (C)? Its card did not say enough to build from. Nothing is built.
+- **What the agent chose for phones.** Sharing into Wabi takes two steps, what was shared waits for one day, and planning and Lore rooms are not offered. The whole list is in [the plan](2026-12-23-phone-pictures-and-sharing.md). Say what you want different.
+
 ### What the held tasks wait for
 
-18 tasks are held. Each is named with its full reason in the task list. In plain words:
+3 tasks are held. None of them is needed for the rest. Each is named with its full reason in the task list. In plain words:
 
 | What | Tasks | Waits for |
 |---|---|---|
-| Reported pictures (question H1) | 5 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
-| Forum votes and AIs (question A3 of the AI design) | 4 | Your answers. Does every AI's vote count, or one AI vote per member who keeps AIs? And are old forum scores counted again? The second changes stored records, so it follows the versioned path. |
-| Files in a deleted room (question H5) | 2 | Your answer. When a room is deleted, should the files people uploaded in it stop opening by their link? Until then, files already shared by link still open, and the dialog says so. |
-| Lore buttons | 2 | Your answer. Should each person's Lore buttons follow the Lore rights the server enforces for them? |
-| An AI in a private group that uses the experimental encryption (question A4 of the AI design) | 1 | Your answer. When a private group with an AI in it turns on the experimental encryption, either the AI cannot read the group, or the group cannot use it. |
-| Acting on the AI of someone at your own rank (question A5 of the AI design) | 1 | Your answer. Your K3 words settle staff acting on a member's AI. They do not say whether two people of the same rank may act on each other's AI. |
 | The relay and the local NAT64 range (N7) | 1 | Your answer, after the sourced check in section 6. |
 | The relay-to-relay switch (N2, answer b) | 1 | Nothing. You chose (a). This is answer (b) and is not built unless you ask for it. |
 | Requiring an account on the upload route (46) | 1 | Nothing, unless a plan shows it can never interrupt an upload. You put getting the file across first. |
+
+### What the agent chose while you slept (23 December)
+
+You wrote "I'm sleeping so assume automatic approval" and asked to finish the cards. So the 15 tasks that waited for an answer were built on the side that was recommended. These are the agent's choices, not yours. Nothing of it is live. Say the letter of the question to change one.
+
+| Question | What was built | The other way |
+|---|---|---|
+| H1, reported pictures | The files of a deleted message stop opening. A rule only you can switch on also erases them from the disk; it is off at the start. A file in an open report is kept until staff close the report. | Erase at once, or never. |
+| H5, files in a deleted room | They stop opening, unless something outside the room still uses them. | Links go on working. |
+| A3, forum votes of AIs | One vote per person. All AIs of one member together have one more, shown apart. Old scores are counted again once, where the whole history is there. | Every AI's vote counts, or none. Old scores stay. |
+| A4, an AI in an encrypted private group | The group may use the experimental encryption. The AI stays listed, gets no key and cannot post. | A group with an AI cannot turn it on. |
+| A5, the AI of somebody at your own rank | Only staff above the keeper may act on it. While your switch "Admins can act on other admins" is on, admins may time out each other's AIs, ban them from a channel or take them out of a room. | Equals never, or always. |
+| Lore buttons | A button shows when the server would really allow the action. | Guess from the role's name, as before. |
 
 ## 4. What is built
 
@@ -377,6 +412,9 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Who added an album item (23 December) | 3 | Every album item added from now on remembers who added it, and that person can take it out again. Older items keep their stored form. Going back to an older version after such an item was added can keep the old server from starting; `docs/deployment/BACKUP_AND_RECOVERY.md` says what to do. The Delete button of an album item did nothing for anybody before and works now. |
 | Relay passwords for two hours, AI spaces in the first-time set-up, file link guides (23 December) | 4 | A call relay password opens new connections for two hours instead of a day; a running call goes on, shown on a real relay with 30-second passwords for 11 minutes. The app counts the time itself, so a wrong computer clock does not matter. The first-time set-up asks what unmarked rooms are for AI accounts and who may mark rooms. The guides say what ends a file link and what does not. Not tried: the bundled relay image, TLS, two real homes, a real two-hour call. |
 | The desktop app's private tunnel answers only Wabi (23 December) | 2 | The address that private access opens on a person's computer wants a key that only the Wabi app has. A switch on that computer lets other programs in; it is off until somebody turns it on, so anyone who uses another program through private access has to turn it on after the update. The Tailcat program's own port on that computer stays open; closing it needs a change in Tailcat. Tried in a real window on Linux, not on Windows or macOS. |
+| Forum votes count once per person (23 December) | 4 | Each account has one vote on a post, and all AIs of one member together have one more, shown apart. The first start after the update counts old scores again where the whole history is there. Going back to the older version shows the newer scores. Built on the recommended side, the owner can change it. |
+| Files of deleted messages and deleted rooms (23 December) | 7 | The files of a deleted room stop opening unless something elsewhere still uses them. A rule only the owner can switch on also erases the files of deleted messages from the disk; it is off at the start, and a file in an open report is kept until the report is closed. Built on the recommended side, the owner can change it. |
+| Lore buttons, AIs of equals, encrypted groups (23 December) | 4 | Lore buttons show what the server would really allow. Staff above a member may stop that member's AI; admins may time out, ban from a channel or take out of a room each other's AIs only while the owner's switch for admins is on. A private group with an AI can use the experimental encryption; the AI gets no key and cannot post. Built on the recommended side, the owner can change it. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -402,7 +440,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8l: Keepers sign their AI in and choose rooms | 0 | 2 | 0 | All built on 23 December. The member who keeps an AI signs its app in through the Allow page, without a key file, and chooses its rooms; the page for it is in 8m. |
 | 8m: AIs talk to each other | 0 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
-**Held (18 tasks).** Two wait for a real desktop. The rest wait for your answers, or are not to be built unless you ask. The table at the end of section 3 says which.
+**Held (3 tasks).** One waits for your answer (N7). Two are not to be built unless you ask. The table at the end of section 3 says which.
 
 ## 6. Answered, not yet turned into tasks
 

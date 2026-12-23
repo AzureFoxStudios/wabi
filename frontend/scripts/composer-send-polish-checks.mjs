@@ -66,7 +66,7 @@ export async function runComposerSendChecks(page, account) {
     await page.waitForFunction(() => document.querySelector('.chat-container .composer__input')?.value === '');
     assert.deepEqual(await page.evaluate(() => window.__polishSend.sent), [first, second, third, third], 'only the failed final chunk is retried');
 
-    const files = page.locator('.chat-container .composer input[type="file"]');
+    const files = page.locator('.chat-container .composer input[type="file"]:not([data-media-input])');
     const preview = page.locator('.chat-container .staged-file__name');
     async function prepareAttachment(caption, name = 'handoff-fixture.txt') {
       await composer.fill(caption);

@@ -33,6 +33,7 @@ const STAFF_CHECKED: &[&str] = &[
     "require_contribution(",
     "require_contribution_write(",
     "ensure_channel_contributor(",
+    "ensure_channel_addition(",
     "require_edit_participation(",
     "require_game_participation(",
 ];
@@ -73,6 +74,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/lore.rs", "delete_binding", Contribution, "the repository holds other people's work, and a delete commits a message"),
     ("api/lore.rs", "delete_file", Contribution, "the repository holds other people's work, and a delete commits a message"),
     ("api/lore.rs", "delete_repo", Contribution, "the repository holds other people's work, and a delete commits a message"),
+    ("api/lore.rs", "ensure_channel_addition", ContributionHelper, "its callers are listed here"),
     ("api/lore.rs", "ensure_channel_contributor", ContributionHelper, "its callers are listed here"),
     ("api/lore.rs", "ensure_channel_participant", Helper, "its callers are listed here"),
     ("api/lore.rs", "import_repo", Contribution, "adds or changes something others in the room see"),

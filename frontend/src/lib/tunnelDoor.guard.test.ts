@@ -7,6 +7,7 @@
  */
 import { expect, test } from 'bun:test';
 import { Glob } from 'bun';
+import { withoutComments } from './withoutComments';
 
 const SRC = new URL('../', import.meta.url).pathname;
 const COVERED = 'fetch, Request, XMLHttpRequest, WebSocket, img, source, video, audio, track, input, link, svg image and use, srcset, poster, style, url() set on a style, innerHTML, {@html}';
@@ -75,7 +76,7 @@ async function sources(): Promise<[string, string][]> {
 	for await (const path of new Glob('**/*.{ts,js,svelte,html}').scan(SRC)) {
 		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/__|\.d\.ts$/.test(path)) continue;
 		const text = await Bun.file(SRC + path).text();
-		all.push([path, text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '')]);
+		all.push([path, withoutComments(text)]);
 	}
 	return all.sort(([a], [b]) => (a < b ? -1 : 1));
 }

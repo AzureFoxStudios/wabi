@@ -258,6 +258,43 @@ async fn an_ended_direct_call_leaves_no_device_in_its_media_room() {
     assert!(!milo.saw("wabidb-media").await, "{:?}", milo.events);
 }
 
+/// Somebody on a call presses "call" on their other device. The app at the other end
+/// answers "busy" by itself, and the call that runs goes on.
+#[tokio::test]
+async fn a_second_device_that_hears_busy_does_not_end_the_running_call() {
+    let w = world().await;
+    let app = with_sockets(&w);
+    let (mut hana, mut phone) = (Client::connect(&app, &w.person(w.hana)).await, Client::connect(&app, &w.person(w.hana)).await);
+    let mut milo = Client::connect(&app, &w.person(w.milo)).await;
+    let (a, b) = (format!("user-{}", w.hana), format!("user-{}", w.milo));
+    let mut pair = [a.clone(), b.clone()];
+    pair.sort();
+    let session = format!("dm:{}:{}", pair[0], pair[1]);
+    hana.emit("call-initiate", json!({"targetUserId": b, "requestId": "c"})).await;
+    milo.event("call-incoming").await;
+    milo.emit("call-answer", json!({"callerId": a})).await;
+    hana.event("call-accepted").await;
+    for client in [&mut hana, &mut milo] {
+        client.emit("join-wabidb-call", json!({"sessionId": session, "requestId": "r"})).await;
+        client.settle().await;
+    }
+    phone.emit("call-initiate", json!({"targetUserId": b, "requestId": "p"})).await;
+    milo.event("call-incoming").await;
+    milo.emit("call-reject", json!({"callerId": a, "reason": "busy"})).await;
+    assert_eq!(phone.event("call-rejected").await["reason"], "busy");
+    hana.settle().await;
+    assert!(!hana.saw("call-rejected").await, "the device in the call would hang up");
+    for (n, from_hana) in [(5, true), (6, false)] {
+        let (from, to) = if from_hana { (&mut hana, &mut milo) } else { (&mut milo, &mut hana) };
+        from.emit("wabidb-media", json!({"sessionId": session, "kind": "audio", "seq": n, "data": "AAAA"})).await;
+        to.settle().await;
+        assert!(to.saw("wabidb-media").await, "the call went silent");
+    }
+    // A real "no" to the call still ends it.
+    milo.emit("call-reject", json!({"callerId": a})).await;
+    hana.event("call-rejected").await;
+}
+
 /// bot-reach#5: pictures a bot adds to the whole server's emoji count like its other files.
 #[tokio::test]
 async fn emoji_from_a_bot_count_for_its_write_limit() {

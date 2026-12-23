@@ -97,6 +97,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    # A stop lets a Lore change that runs end (up to 60 s) and writes the last
+    # snapshot. It is usually over in a few seconds.
+    stop_grace_period: 90s
     restart: unless-stopped
 
   # ---------------------------------------------------------- tunnels ----

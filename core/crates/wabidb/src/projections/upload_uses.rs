@@ -17,6 +17,14 @@ pub fn upload_name(url: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains('/') && !name.contains("..")).then_some(name)
 }
 
+/// Whether the last part of an address is this file name, whatever stands before it: a
+/// whole address, or a slash too few or too many. To find out what still shows a file,
+/// never to decide what to close.
+pub(crate) fn address_ends_in(url: &str, name: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    !name.is_empty() && path.rsplit('/').next() == Some(name)
+}
+
 /// Whether `needle` occurs in `haystack`. An empty needle occurs nowhere: a
 /// file without a name is in no record.
 pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {

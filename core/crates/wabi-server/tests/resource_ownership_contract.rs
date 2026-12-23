@@ -1136,7 +1136,9 @@ async fn pending_private_content_readers_recheck_after_membership_removal() {
             let value: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(value["channels"], json!([]));
         } else {
-            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            // An album asked by its number is not there for outsiders of a private chat.
+            let refused = if path.starts_with("/albums/") { StatusCode::NOT_FOUND } else { StatusCode::FORBIDDEN };
+            assert_eq!(response.status(), refused, "{path}");
         }
         let membership = state.membership_gate.write().await;
         state

@@ -274,7 +274,7 @@ async fn unique_channel(state: &AppState, name: &str, kind: ChannelKind, owner: 
 }
 
 async fn board(state: &AppState, owner: u64, members: &[u64]) -> String {
-    let channel = unique_channel(state, "policy board", ChannelKind::GroupDm, owner).await;
+    let channel = unique_channel(state, "policy board", ChannelKind::Whiteboard, owner).await;
     for &member in members {
         state
             .wdb

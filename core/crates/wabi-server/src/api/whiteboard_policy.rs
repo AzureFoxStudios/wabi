@@ -110,6 +110,21 @@ pub(crate) fn effective_policy(document: &Value) -> Result<Value> {
     }))
 }
 
+/// A private chat's board is everybody's in it, whatever rule it carries: server
+/// rank gives no power in a DM or group (rank rule 6).
+pub(crate) async fn in_private_chat(state: &AppState, board_id: &str) -> Result<bool> {
+    Ok(state.wdb.get_channel(&channel_id(board_id)).await?
+        .is_some_and(|channel| crate::channel_access::is_conversation(channel.channel_kind)))
+}
+
+/// A stored board as it is handed out: that of a private chat carries no rule.
+pub(crate) async fn without_private_rule(state: &AppState, board_id: &str, mut document: Value) -> Value {
+    if document.get("policy").is_some() && matches!(in_private_chat(state, board_id).await, Ok(true)) {
+        document["policy"] = json!({ "access": "open", "writeAccess": "anyone", "drawRole": "participants" });
+    }
+    document
+}
+
 pub(crate) fn role_can_draw(role: &str, rank: u8) -> bool {
     match role {
         "participants" => rank >= 1,
@@ -238,6 +253,18 @@ pub(crate) async fn require_write(
             .map_err(|_| AppError::Internal("Stored board policy is invalid".into()))?,
         None => json!({}),
     };
+    if in_private_chat(state, board_id).await? {
+        if let Some(next) = incoming {
+            let policy = effective_policy(next)?;
+            let unchanged = effective_policy(&current).is_ok_and(|stored| stored == policy);
+            if !unchanged && policy != effective_policy(&json!({}))? {
+                return Err(AppError::Forbidden(
+                    "Everybody in a private chat may draw on its board. That cannot be changed".into(),
+                ));
+            }
+        }
+        return Ok(());
+    }
     if !can_draw(state, user_id, &current).await {
         return Err(AppError::Forbidden(
             "This board is read-only for your role".into(),

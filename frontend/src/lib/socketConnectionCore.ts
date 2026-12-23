@@ -57,6 +57,7 @@ import {
 	selectedDmChannelId,
 	selectedGroupChannel
 } from './layoutStoreStates';
+import { forgetAccountPlaces } from './accountPlaces';
 
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
@@ -259,6 +260,11 @@ export class SocketManager {
 		this.heartbeat = new SocketHeartbeat(() => this.socketInstance?.disconnect());
 		this.reconnect = new SocketReconnectionManager();
 		onAuthSessionCleared((server) => {
+			// Asked by whose rooms are in memory: a sign-out may have ended the connection first.
+			if (this.messagesOf?.startsWith(`${server}|`)) {
+				this.keepMessagesFor(null);
+				forgetAccountPlaces();
+			}
 			if (normalizeServerUrl(this.currentServerUrl || '') !== server) return;
 			this.reconnect.cancelReconnect();
 			this.heartbeat.stop();
@@ -268,7 +274,6 @@ export class SocketManager {
 			this.currentServerUrl = null;
 			this.transition('disconnected');
 			this.clearAccountRoster();
-			this.keepMessagesFor(null);
 		});
 	}
 
@@ -404,6 +409,9 @@ export class SocketManager {
 					// use the previously captured session credential.
 					const liveToken = getAuthToken() || undefined;
 					this.authToken = liveToken || this.authToken;
+					// The attempt before this one is over; the guard against a second connect()
+					// at once must not swallow the retry, or nothing would ever try again.
+					this.lastConnectStartedAt = 0;
 					this.connect(this.username, this.authToken || undefined);
 				})();
 			}, delay)
