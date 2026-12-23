@@ -2,7 +2,7 @@
 
 `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
 that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is merged in up to
-`3ebafafd7`, and this branch is meant to go into it. The small branch
+`c6011e7ad`, and this branch is meant to go into it. The small branch
 `fix/desktop-questions-and-whiteboard` is already merged there.
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
@@ -18,6 +18,9 @@ This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 - Settings › My AI is drawn in this design (`123d212fd`). The member's own AI comes first and the four facts about
   cost and privacy after it; before there is an AI, the facts come first. "Check again" stands beside its answer, which
   used to appear out of sight at the top. No word and no request changed.
+- It is merged again up to `c6011e7ad` (`9cd8d2500`: lost clicks, album removal). Three files clashed. `MainLayout.svelte`
+  loses the listeners nothing ever sent to and keeps this branch's rule that Server home makes way when a workspace
+  is asked for. `componentEvents.test.ts` finds no lost listener in this branch's own components.
 - Changed tests: `settingsFrame.test.ts` passes "desktop app" and "can have an AI" by name instead of as a bare
   `true`, and `guestLoreAccess.test.ts` looks for this design's button.
 
@@ -62,16 +65,16 @@ and dock there.
 
 ## Results
 
-The app's code is final at `875788423`; later commits change checks and documents only.
+The app's code is final at `9cd8d2500`; later commits change checks and documents only.
 
 | What | Result |
 |---|---|
-| Unit tests | 4,575 pass (bun 1.4.4, as in CI) |
+| Unit tests | 4,614 pass (bun 1.4.4, as in CI) |
 | Type check | 0 errors, 65 warnings |
-| Python guards in `scripts/tests` | 715 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
-| Browser checks, all 59 together | 56 pass |
-| The other three, on their own | `dm-friends-end-to-end` and `pointer-effects` pass in a full browser with a screen, `build-identity` in a build stamped with its commit |
+| Python guards in `scripts/tests` | 717 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
+| Browser checks | all 61 pass: 59 together, with a server stamped with its commit, and `dm-friends-end-to-end` and `pointer-effects` in a full browser with a screen |
 | Terminal client | 74 tests pass |
+| Desktop app, its Rust tests | 98 pass; one of them fails now and then, see below |
 | Desktop app, `desktop-panel-windows-smoke` (new) | passes |
 | Desktop app, `desktop-dead-ends-smoke` | all but the system's save window (2 steps) |
 | Desktop app, `desktop-own-pages-smoke` | all but a mouse click in a second window (1 step) |
@@ -82,6 +85,11 @@ of `466b6a61f` itself, built and run the same way, stops at the same steps of th
 on a normal screen. The steps of `desktop-shell-native-smoke` behind "Maximize window" were only read: the window
 buttons are 44 by 35 pixels and named as it expects. The server's own tests were not run here: outside
 `core/crates/wabi-tui`, `core/` is the same as in the base.
+
+One Rust test of the desktop app is unsteady, here and in the base alike:
+`rollback_refuses_live_restored_or_original_tree_without_moving_either` failed in 21 of 200 runs of this branch and in 24
+of 200 runs of `466b6a61f`, always with "The Authority is running or safe locking is unavailable". It never failed in 40
+runs with one test at a time, so the tests seem to disturb each other. It was left as it is, for its author.
 
 An earlier version of this page said that `dm-friends`, `pointer-effects` and `build-identity` cannot pass on the test
 machine. That was wrong: they need the set-up above, and `dm-friends` also looked for the old badge's names.
