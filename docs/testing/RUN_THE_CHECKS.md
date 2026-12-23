@@ -9,7 +9,7 @@ node scripts/check.mjs unit     # only this one; several names are fine
 node scripts/check.mjs --list   # their names
 ```
 
-It ends with "7 of 7 passed" or names what failed, shows the last lines and says where the whole output is. It installs nothing, deletes nothing and never touches `data/`.
+It ends with "6 of 6 passed" or names what failed, shows the last lines and says where the whole output is. It installs nothing, deletes nothing and never touches `data/`.
 
 | Name | What it looks at | Needs |
 |---|---|---|
