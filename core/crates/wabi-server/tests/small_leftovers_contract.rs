@@ -107,21 +107,22 @@ async fn media_rooms_are_for_call_rooms_and_nobody_in_a_timeout() {
     assert_eq!((status, &made["room"]["maxParticipants"]), (200, &json!(1000)), "{made}");
 }
 
-async fn relay(w: &World, name: &str) -> (String, String) {
+async fn relay(w: &World, name: &str) -> String {
     let token = w.state.node_registry.create_pairing_token(name.into(), vec![NodeCapability::MediaRelay], Duration::from_secs(300)).await.unwrap().token;
     let node = w.state.node_registry.join_with_token(JoinNodeRequest {
         token, display_name: name.into(), public_key: "k".into(), reachability: NodeReachability::OutboundOnly, endpoint: None,
     }).await.unwrap();
-    (node.node.node_id, node.node_secret)
+    node.node.node_id
 }
 
-/// nodes#1: a revoked helper keeps no call room, and no advertisement that was on its way.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_revoked_helper_keeps_no_room_and_no_place_in_the_catalog() {
+/// nodes#1: a revoked helper keeps no call room. That an advertisement on its way
+/// is taken out again is tested in `src/api/nodes.rs`.
+#[tokio::test]
+async fn a_revoked_helper_keeps_no_room() {
     let w = world().await;
     let voice = w.room("voice", ChannelKind::Voice, &[w.hana]).await;
     let other = w.room("other", ChannelKind::Voice, &[w.hana]).await;
-    let ((bad, _), (good, _)) = (relay(&w, "bad").await, relay(&w, "good").await);
+    let (bad, good) = (relay(&w, "bad").await, relay(&w, "good").await);
     let rooms = &w.state.media_registry;
     let (one, two) = (rooms.create_room(voice, 5).await.unwrap().room_id, rooms.create_room(other, 5).await.unwrap().room_id);
     for (room, node) in [(&one, &bad), (&two, &good)] {
@@ -131,23 +132,6 @@ async fn a_revoked_helper_keeps_no_room_and_no_place_in_the_catalog() {
     let (freed, kept) = (rooms.get_room(&one).await.unwrap(), rooms.get_room(&two).await.unwrap());
     assert_eq!((freed.assigned_node_id, freed.sfu_endpoint, json!(freed.status)), (None, None, json!("pending")));
     assert_eq!(kept.assigned_node_id, Some(good), "another helper's room stays");
-
-    // Revoking and advertising at the same moment, many times.
-    for n in 0..60 {
-        let (id, secret) = relay(&w, &format!("racing-{n}")).await;
-        let advertise = {
-            let body = json!({"provider": "livekit", "endpoint": "wss://relay.invalid", "maxRooms": 10, "maxParticipants": 100});
-            let request = Request::post(format!("/nodes/{id}/media-advertisement")).header("content-type", "application/json")
-                .header("x-wabi-node-secret", secret).body(Body::from(body.to_string())).unwrap();
-            tokio::spawn(w.app.clone().oneshot(request))
-        };
-        for _ in 0..n % 6 { tokio::task::yield_now().await; }
-        assert_eq!(w.call(Method::POST, &format!("/nodes/{id}/revoke"), &w.person(w.owner), json!({})).await.0, 200);
-        let status = advertise.await.unwrap().unwrap().status().as_u16();
-        assert!([200, 401].contains(&status), "{status}");
-        let (_, catalog) = w.call(Method::GET, "/nodes/media-advertisements", &w.person(w.owner), Value::Null).await;
-        assert_eq!(catalog["mediaNodes"], json!([]), "round {n}: the revoked helper is offered for calls");
-    }
 }
 
 /// payments-2#1: the log names who lifted the block, not the person it was on.

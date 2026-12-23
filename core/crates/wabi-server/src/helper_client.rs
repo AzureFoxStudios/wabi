@@ -896,3 +896,21 @@ fn new_keypair_placeholder() -> String {
 async fn gather_load() -> NodeLoad {
     NodeLoad::default()
 }
+
+#[cfg(test)]
+mod address_tests {
+    /// node-secrets#3: which addresses would carry the pairing code over the internet in the clear.
+    #[test]
+    fn plain_http_is_refused_to_the_internet_and_not_at_home() {
+        for clear in ["http://community.example", "http://203.0.113.9:3001", "http://[2001:db8::1]:3001", "http://[::ffff:203.0.113.9]", "http://community.example.:3001"] {
+            assert!(super::sent_in_the_clear(clear), "{clear}");
+        }
+        for fine in [
+            "https://community.example", "http://localhost:3001", "http://127.0.0.1:3001", "http://192.168.1.4:3001", "http://10.0.0.2",
+            "http://100.80.1.2:3001", "http://[::1]:3001", "http://[fd00::1]", "http://[::ffff:10.0.0.2]", "http://wabi:3001", "http://nas.local:3001",
+            "http://box.tail1234.ts.net",
+        ] {
+            assert!(!super::sent_in_the_clear(fine), "{fine}");
+        }
+    }
+}

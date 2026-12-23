@@ -220,15 +220,23 @@ async fn record_media_advertisement(
     }
 
     let record = state.media_nodes.upsert(&node_id, req).await?;
-    // Revoked between the check and the entry: revoking has already cleared the
-    // catalog, so take this one out again.
-    if let Err(error) = state.node_registry.authenticate_node(&node_id, node_secret).await {
-        if let Err(error) = state.media_nodes.remove(&node_id).await {
-            tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
-        }
-        return Err(registry_error_to_app_error(error));
-    }
+    keep_only_if_admitted(&state.node_registry, &state.media_nodes, &node_id, node_secret).await?;
     Ok(Json(json!({ "ok": true, "mediaNode": record })))
+}
+
+/// Revoked between the check and the entry: revoking has already cleared the
+/// catalog, so what was entered since comes out again.
+async fn keep_only_if_admitted(
+    registry: &crate::nodes::NodeRegistry,
+    catalog: &super::media_node_catalog::MediaNodeCatalog,
+    node_id: &str,
+    node_secret: &str,
+) -> Result<()> {
+    let Err(refusal) = registry.authenticate_node(node_id, node_secret).await else { return Ok(()) };
+    if let Err(error) = catalog.remove(node_id).await {
+        tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
+    }
+    Err(registry_error_to_app_error(refusal))
 }
 
 async fn revoke_node(
@@ -284,5 +292,34 @@ fn registry_error_to_app_error(error: NodeRegistryError) -> AppError {
             AppError::Unauthorized(error.to_string())
         }
         NodeRegistryError::Persistence(_) => AppError::Internal(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{api::media_node_catalog::MediaNodeCatalog, nodes::{JoinNodeRequest, NodeReachability, NodeRegistry}};
+
+    /// The order of a revocation that falls between the check and the entry.
+    #[tokio::test]
+    async fn an_advertisement_entered_after_the_revocation_is_taken_out_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, catalog) = (NodeRegistry::new_in_memory("a".into()), MediaNodeCatalog::open(dir.path().to_str().unwrap()));
+        let token = registry.create_pairing_token("n".into(), vec![NodeCapability::MediaRelay], Duration::from_secs(60)).await.unwrap().token;
+        let node = registry.join_with_token(JoinNodeRequest {
+            token, display_name: "n".into(), public_key: "k".into(), reachability: NodeReachability::OutboundOnly, endpoint: None,
+        }).await.unwrap();
+        let (id, secret) = (node.node.node_id, node.node_secret);
+        let entry = || serde_json::from_value::<MediaNodeAdvertisement>(json!({ "provider": "livekit" })).unwrap();
+
+        catalog.upsert(&id, entry()).await.unwrap();
+        assert!(keep_only_if_admitted(&registry, &catalog, &id, &secret).await.is_ok());
+        assert!(catalog.get(&id).await.is_some(), "a helper in good standing stays");
+
+        registry.revoke_node(&id).await.unwrap();
+        catalog.remove(&id).await.unwrap();
+        catalog.upsert(&id, entry()).await.unwrap();
+        assert!(keep_only_if_admitted(&registry, &catalog, &id, &secret).await.is_err());
+        assert!(catalog.get(&id).await.is_none(), "the revoked helper is offered for calls");
     }
 }
