@@ -105,11 +105,10 @@ async fn a_banned_bot_is_not_told_of_a_new_human_space() {
     let s = Server::start().await;
     let room = s.room("room", ChannelKind::Text).await;
     s.state.get_blacklist().await.unwrap().restrict_channel(&room, s.bot as i64, "ban", None).await.unwrap();
-    let mut bot = s.connect(s.bot).await;
+    s.turned_away(s.bot).await;
     assert!(!s.list_of(s.bot).await.contains(&room));
     s.human(&room).await;
-    let heard = drain(&mut bot).await;
-    assert!(naming(&heard, &room).is_empty(), "{heard:?}");
+    s.turned_away(s.bot).await;
 }
 
 /// Somebody who loses the Admin role no longer gets the live messages of a breakout and of a room they only
@@ -163,7 +162,7 @@ async fn a_human_mark_leaves_the_peoples_game_alone() {
     std::env::set_var("WABI_GAME_SYNC_ENABLED", "true");
     let s = Server::start().await;
     let room = s.room("room", ChannelKind::Text).await;
-    let _bot = s.connect(s.bot).await;
+    s.turned_away(s.bot).await;
     let mut member = s.connect(s.member).await;
     member.emit("game:create", json!({"channelId": room, "size": 9})).await;
     assert_ne!(member.event("game:state").await["status"], json!("none"));
@@ -185,7 +184,7 @@ async fn no_event_of_any_name_mentions_a_hidden_room() {
     let ids = [staff.clone(), voice.clone(), "staffroom-zz".to_string(), "staffvoice-zz".to_string(), "renamed-zz".to_string()];
     for client in all.clients.values_mut() { drain(client).await; }
     macro_rules! quiet { ($what:expr) => {
-        for name in ["holder", "member", "guest", "bot", "ai"] {
+        for name in ["holder", "member", "guest"] {
             let heard = drain(all.of(name)).await;
             for id in &ids { assert!(naming(&heard, id).is_empty(), "{}: {name} heard {:?}", $what, naming(&heard, id)); }
         }
@@ -240,7 +239,6 @@ async fn nothing_waits_for_ever() {
         let ($s, $r) = (s.clone(), rooms.clone());
         tasks.spawn(async move { for $at in 0..$count { $body; } });
     }}; }
-    let _bots = (s.connect(s.bot).await, s.connect(s.ai).await);
     // A moderator moves a text room in and out of a human room: eviction of the bot under a shared gate.
     at_once!(25, |s, r, at| {
         let mut c = s.connect(s.owner).await;

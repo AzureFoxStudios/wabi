@@ -43,20 +43,7 @@
   {
    "name": "8j",
    "title": "Members' own AIs: request, approval and the refusals that bound them",
-   "ids": [
-    "ai-7-member-ai-request-store",
-    "ai-7-owner-approves-member-ai",
-    "ai-7-member-ai-sponsor-is-its-keeper",
-    "ai-7-owner-retires-member-ai",
-    "ai-9-member-ai-refused-where-keeper-is",
-    "ai-9-private-chats-only-through-keeper",
-    "ai-8-keeper-bot-operation",
-    "ai-8-keeper-pauses-ai",
-    "ai-9-member-ai-key-refused-when-keeper-banned",
-    "ai-20-report-actions-use-keeper-rank",
-    "ai-20-server-ban-uses-keeper-rank",
-    "ai-20-staff-remove-ai-from-room"
-   ]
+   "ids": []
   },
   {
    "name": "8k",
@@ -475,7 +462,19 @@
   "u1-app-markdown-css-and-copy-use-signed-links": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
   "u1-media-sinks-source-guard": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
   "u1-plain-upload-links-setting-ui": "built (931f2f7), merged at 67227e6 on 23 December; not in `main`, not live",
-  "u1-dash-upload-links-rows": "built (931f2f7), merged at 67227e6 on 23 December; not in `main`, not live"
+  "u1-dash-upload-links-rows": "built (931f2f7), merged at 67227e6 on 23 December; not in `main`, not live",
+  "ai-7-member-ai-request-store": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-7-owner-approves-member-ai": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-7-member-ai-sponsor-is-its-keeper": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-7-owner-retires-member-ai": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-8-keeper-bot-operation": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-8-keeper-pauses-ai": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-9-member-ai-refused-where-keeper-is": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-9-private-chats-only-through-keeper": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-9-member-ai-key-refused-when-keeper-banned": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-20-report-actions-use-keeper-rank": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-20-server-ban-uses-keeper-rank": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-20-staff-remove-ai-from-room": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

@@ -133,6 +133,8 @@ pub struct AppState {
     pub upload_state: UploadState,
     /// Core helper-node registry (authority-owned; not federation)
     pub node_registry: NodeRegistry,
+    /// What the helper machines for calls said about themselves
+    pub(crate) media_nodes: crate::api::media_node_catalog::MediaNodeCatalog,
     /// Job queue for helper-node worker offload
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
@@ -612,6 +614,7 @@ impl AppState {
             config.node_id.clone(),
             PathBuf::from(&config.data_dir).join("node_registry.json"),
         )?;
+        let media_nodes = crate::api::media_node_catalog::MediaNodeCatalog::open(&config.data_dir);
         let job_queue =
             JobQueue::new_persistent(PathBuf::from(&config.data_dir).join("job_queue.json"));
         let blob_registry = BlobRegistry::new_persistent(PathBuf::from(&config.data_dir));
@@ -867,6 +870,7 @@ impl AppState {
             recovery_codes,
             upload_state: UploadState::new(),
             node_registry,
+            media_nodes,
             job_queue,
             blob_registry,
             bot_registry,

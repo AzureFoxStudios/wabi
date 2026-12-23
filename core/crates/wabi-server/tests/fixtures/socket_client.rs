@@ -39,8 +39,9 @@ impl Client {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
 
-    /// Connect with a `Bearer …` credential and wait for the first state.
-    pub async fn connect(app: &Router, bearer: &str) -> Self {
+    /// Ask for a live connection with a `Bearer …` credential; the client and
+    /// what it was told.
+    pub async fn knock(app: &Router, bearer: &str) -> (Self, String) {
         let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
         let open: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let mut client =
@@ -60,6 +61,12 @@ impl Client {
             }
         })
         .await;
+        (client, answer.to_string())
+    }
+
+    /// Connect with a `Bearer …` credential and wait for the first state.
+    pub async fn connect(app: &Router, bearer: &str) -> Self {
+        let (mut client, answer) = Self::knock(app, bearer).await;
         client.socket_id = socket_connect::accepted_socket_id(&answer).unwrap_or_else(|| panic!("refused: {answer}"));
         client.emit("join", json!("ignored")).await;
         client.event("init").await;

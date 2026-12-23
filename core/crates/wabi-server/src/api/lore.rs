@@ -308,7 +308,8 @@ async fn can_edit_lore(state: &AppState, user_id: i64) -> bool {
 
 /// A guest changes nothing a Lore repo holds, whatever the default access or
 /// the guest's role, unless "Guests may change files" is on (owner's answer 5).
-/// Called first by every route that changes which files a repo holds.
+/// Called first by every route that changes a repo: its files, branches, file
+/// locks and settings, that it exists at all, and which chat rooms send to it.
 fn refuse_guest_lore_file_change(state: &AppState, auth: &AuthUser) -> Result<()> {
     if auth.is_guest && !state.lore_roles.guest_file_changes_allowed() {
         return Err(AppError::Forbidden("Guests cannot change Lore files".into()));
@@ -597,6 +598,7 @@ async fn create_repo(
     auth: AuthUser,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission
@@ -902,6 +904,7 @@ async fn update_repo(
     Path(channel_id): Path<i64>,
     Json(payload): Json<UpdateRepoPayload>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -976,6 +979,7 @@ async fn set_binding(
     Path(channel_id): Path<i64>,
     Json(payload): Json<SetBindingPayload>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -1043,6 +1047,7 @@ async fn delete_binding(
     auth: AuthUser,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -2982,6 +2987,7 @@ async fn lock_file(
     LoreWriteUser(auth): LoreWriteUser,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -3012,6 +3018,7 @@ async fn unlock_file(
     LoreWriteUser(auth): LoreWriteUser,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
@@ -3162,6 +3169,7 @@ async fn create_branch(
     Path(channel_id): Path<i64>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();

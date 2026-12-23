@@ -13,6 +13,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[path = "fixtures/reserved_port.rs"]
+mod reserved_port;
+use reserved_port::Port;
 use wabi_consensus::{
     model::{RecoveryPeer, StoreBinding},
     transport::Identity,
@@ -205,7 +208,9 @@ impl Process {
     }
 }
 
-fn configs(root: &Path) -> Vec<(PathBuf, RecoveryNodeConfig)> {
+/// The ports are held as long as the caller keeps them: the nodes start later,
+/// stop and start again.
+fn configs(root: &Path) -> (Vec<(PathBuf, RecoveryNodeConfig)>, Vec<Port>) {
     let community = "ab".repeat(32);
     let mut peers = BTreeMap::new();
     let mut ports = Vec::new();
@@ -217,7 +222,7 @@ fn configs(root: &Path) -> Vec<(PathBuf, RecoveryNodeConfig)> {
         }
         let identity = Identity::generate().unwrap();
         identity.persist_new(&node.join("identity")).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = Port::reserve();
         peers.insert(
             id,
             RecoveryPeer {
@@ -225,10 +230,10 @@ fn configs(root: &Path) -> Vec<(PathBuf, RecoveryNodeConfig)> {
                 community_id: community.clone(),
                 site_id: format!("fixture-site-{id}"),
                 public_key: identity.public_hex(),
-                rpc_address: listener.local_addr().unwrap().to_string(),
+                rpc_address: port.address.to_string(),
             },
         );
-        ports.push(listener);
+        ports.push(port);
     }
     let result = (1..=3)
         .map(|id| {
@@ -256,8 +261,7 @@ fn configs(root: &Path) -> Vec<(PathBuf, RecoveryNodeConfig)> {
             (config, value)
         })
         .collect();
-    drop(ports);
-    result
+    (result, ports)
 }
 fn inodes(value: &RecoveryNodeConfig) -> Vec<(PathBuf, u64)> {
     [
@@ -340,7 +344,7 @@ fn binary_refuses_conflicting_modes_and_maintenance_before_authority_artifacts()
 #[test]
 fn actual_three_binary_nodes_drain_and_reopen_original_keys_locks_and_enrollment() {
     let root = tempfile::tempdir().unwrap();
-    let mut configs = configs(root.path());
+    let (mut configs, _ports) = configs(root.path());
     let mut children = Vec::new();
     for index in [1, 2, 0] {
         let (path, value) = &configs[index];

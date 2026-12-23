@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use wabidb::engine::wabi_store::WabiStore;
 
 use crate::{
-    api::media_node_catalog,
     jobs::{JobKind, SubmitJobRequest},
     state::AppState,
 };
@@ -87,7 +86,7 @@ pub(crate) async fn refresh_room_permissions(
     let Some(node_id) = room.assigned_node_id.clone() else {
         return Ok(());
     };
-    let Some(record) = media_node_catalog::global(&state.config.data_dir)
+    let Some(record) = state.media_nodes
         .get(&node_id)
         .await
     else {

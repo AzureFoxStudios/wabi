@@ -129,6 +129,8 @@ The plan named notes, whiteboards and albums. Forum threads, wiki pages, gallery
 
 Turning it off waits for bot writes that were already let in, so after the answer no bot write lands. Every write that is let in and every refusal is a line in the bot activity log (`workspace_write`, `workspace_write_refused`), which masks private chats like every other line.
 
+Added on 23 December: uploading a file into the chat and starting, joining or signalling in a call follow the switch too (see [small gaps](2026-12-23-small-gaps.md)).
+
 The switch never gives a bot anything it did not have before this change. In the private chat with your own AI it adds nothing: the AI's connection has no tool for notes, boards or albums, on or off.
 
 A deleted DM loses its switch; a new one starts at off.
