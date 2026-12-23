@@ -59,7 +59,7 @@ class RulesOverviewDocs(unittest.TestCase):
         for code in [*ANSWER["blockedByCodes"], "ok", "malformed", "unreadable"]:
             self.assertIn(f"`{code}`", text)
 
-    def test_two_rules_that_are_still_to_come_are_named(self):
+    def test_a_rule_still_to_come_and_one_built_per_bot_are_named(self):
         text = section()
         for task in ["q32-g2-bot-sponsor-store-and-routes", "q45-tunnel-closed-by-default-with-a-local-switch"]:
             self.assertIn(task, text)

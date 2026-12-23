@@ -40,7 +40,13 @@ pub struct Worker {
     last_heartbeat: i64,
     /// How long to wait before asking again while bots are paused.
     paused_delay: Duration,
+    /// How long to wait before a step is sent again that met a limit (429).
+    limit_delay: Duration,
 }
+/// `http_json` for a request Wabi did not take because there were too many. Nothing was stored.
+const TOO_MANY: &str = "Request failed (429)";
+/// A step that met the limit for longer than its attempt lasts. The run is left as it is.
+const STILL_TOO_MANY: &str = "Too many writes in this room for now; the run can be resumed";
 /// What to do when Wabi refuses the worker between runs.
 #[derive(Debug, PartialEq)]
 enum AfterError {
@@ -135,6 +141,7 @@ impl Worker {
             clock_offset: 0,
             last_heartbeat: 0,
             paused_delay: Duration::from_secs(30),
+            limit_delay: Duration::from_secs(10),
         })
     }
     fn metadata(&self, value: &Value) -> Value {
@@ -195,8 +202,21 @@ impl Worker {
             .as_str()
             .filter(|s| valid_id(s))
             .ok_or("Invalid run ID")?;
-        self.request(&format!("/runs/{id}/step"), Some(b), cancel)
-            .await
+        let path = format!("/runs/{id}/step");
+        // Over the write limit of the room the run stays as it is. The very same step is sent again
+        // until it is taken, for as long as this attempt has the run. Its AI is not asked again.
+        loop {
+            let answer = self.request(&path, Some(b.clone()), cancel).await;
+            let lasts = safe_int(&run["leaseUntilMicros"]).unwrap_or(0) - self.authority_now();
+            if answer.as_ref().err().is_none_or(|error| error != TOO_MANY) {
+                return answer;
+            }
+            if lasts <= self.limit_delay.as_micros() as i64 {
+                return Err(STILL_TOO_MANY.into());
+            }
+            progress(json!({"runId":run["runId"],"status":"waiting_for_write_limit"}));
+            tokio::select! {_=cancel.cancelled()=>return answer,_=tokio::time::sleep(self.limit_delay)=>{}}
+        }
     }
     async fn heartbeat(&mut self, cancel: &CancellationToken) -> Result<()> {
         if let Some(id) = self.worker_id.clone() {
@@ -338,7 +358,13 @@ impl Worker {
     }
     if run["attempt"]==claimed_attempt&&active(&run,&run,self.authority_now()){run=self.action(&run,"fail",json!({"reply":"The bounded step budget was reached. Split the remaining work into smaller cards."}),cancel).await?}Ok(())
    }.await;
-            if let Err(e) = outcome {
+            if outcome.as_ref().is_err_and(|error| *error == STILL_TOO_MANY) {
+                // Nothing went wrong with the work: it is not reported as failed.
+                progress(json!({"runId":run["runId"],"status":"stopped_at_write_limit"}));
+                if once {
+                    return Err(STILL_TOO_MANY.into());
+                }
+            } else if let Err(e) = outcome {
                 // Unknown step outcome is reconciled from the Authority, never retried.
                 if let Ok(current) = self.current(&run["runId"], cancel).await {
                     if current["attempt"] == claimed_attempt
@@ -452,6 +478,7 @@ mod tests {
             clock_offset: 0,
             last_heartbeat: 0,
             paused_delay: Duration::from_millis(1),
+            limit_delay: Duration::from_millis(1),
         };
         let done = tokio::time::timeout(Duration::from_secs(10), worker.run(false, &cancel)).await;
         assert_eq!(done.expect("the worker never came back"), Ok(Value::Null));
@@ -459,6 +486,68 @@ mod tests {
         assert_eq!(seen.registrations, 2);
         assert_eq!(seen.claims, ["first", "second"]);
         assert_eq!(seen.models, 0, "no model was asked once the pause was met");
+    }
+    /// Three times over the limit, then taken: one step, one AI call, the same operation.
+    #[tokio::test]
+    async fn a_step_over_the_write_limit_is_sent_again_and_the_ai_is_asked_once() {
+        use std::sync::{Arc, Mutex};
+        let seen: Arc<Mutex<(Vec<Value>, usize)>> = Arc::default();
+        let record = seen.clone();
+        let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+            let record = record.clone();
+            async move {
+                let path = request.uri().path().to_string();
+                let body = axum::body::to_bytes(request.into_body(), 100_000).await.unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let mut seen = record.lock().unwrap();
+                let run = |status: &str| json!({"runId":"one","status":status,"revision":1,"attempt":1,"workerId":null,"mode":"work","prompt":"Hi","steps":[],"leaseUntilMicros":now()*1000+120_000_000});
+                let good = |v: Value| (axum::http::StatusCode::OK, axum::Json(v));
+                if path.ends_with("/step") {
+                    seen.0.push(body);
+                    return if seen.0.len() < 4 { (axum::http::StatusCode::TOO_MANY_REQUESTS, axum::Json(json!({"error":"later"}))) } else { good(run("completed")) };
+                }
+                if path.ends_with("/claim") {
+                    return good(run("running"));
+                }
+                if path.ends_with("/runs") {
+                    return good(json!({"runs":[run("running")]}));
+                }
+                seen.1 += 1;
+                good(json!({"choices":[{"message":{"content":"{\"tool\":\"create_card\",\"arguments\":{\"title\":\"T\"}}"}}]}))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut worker = Worker {
+            connector: Connector::new(json!({"version":1,"serverUrl":url,"channelId":"room","botToken":"fake-bot-key"})).unwrap(),
+            provider: url,
+            key: "fake-provider-key".into(),
+            model: "test".into(),
+            max_tokens: 512,
+            reasoning: None,
+            completion_path: "/v1/chat/completions".into(),
+            worker_id: None,
+            worker_name: String::new(),
+            clock_offset: 0,
+            last_heartbeat: 0,
+            paused_delay: Duration::from_millis(1),
+            limit_delay: Duration::from_millis(1),
+        };
+        let run = json!({"runId":"one","revision":1,"attempt":1,"leaseUntilMicros":now()*1000+120_000_000});
+        let cancel = CancellationToken::new();
+        let done = worker.action(&run, "create_card", json!({"title":"T"}), &cancel).await.unwrap();
+        assert_eq!(done["status"], "completed");
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!((seen.0.len(), seen.1), (4, 0));
+            assert!(seen.0.iter().all(|body| *body == seen.0[0]), "another operation could be done twice");
+        }
+        // An attempt that is about to lose the run does not wait: somebody else may get it.
+        seen.lock().unwrap().0.clear();
+        let late = json!({"runId":"one","revision":1,"attempt":1,"leaseUntilMicros":now()*1000});
+        assert_eq!(worker.action(&late, "create_card", json!({}), &cancel).await.unwrap_err(), STILL_TOO_MANY);
+        assert_eq!(seen.lock().unwrap().0.len(), 1);
     }
     #[test]
     fn lease_attempt_worker_pending_fence() {

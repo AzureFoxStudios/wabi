@@ -194,7 +194,7 @@
 						<label>{$_('ffxiv.kind_action')}<select class="w-field" bind:value={actionKind[report.id]}>
 							{#each choicesFor(report) as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
 						</select></label>
-						{#if caseActionScopeKey(chosenKind(report))}<p>{$_(caseActionScopeKey(chosenKind(report))!)}</p>{/if}
+						{#if caseActionScopeKey(chosenKind(report))}<p class="scope-hint">{$_(caseActionScopeKey(chosenKind(report))!)}</p>{/if}
 						{#if chosenKind(report) === 'channel_timeout'}<label>{$_('mod.minutes')}<input class="w-field" type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
 						<label>{$_('mod.reason')}<input class="w-field" bind:value={actionReason[report.id]} placeholder={report.reason} maxlength="280" /></label>
 						<button type="button" class="w-btn w-btn--sm" onclick={() => applyAction(report)} disabled={busy === report.id}>{$_('mod.apply_action')}</button>

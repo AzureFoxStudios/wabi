@@ -79,6 +79,16 @@ const serverBusy = 'Wabi limits how many requests it takes (429); nothing was do
 // person at this end is told then. The Rust helper compares and says the same.
 const botsPausedMessage = 'Bots are paused on this server: its owner turned the pause on, or the server cannot read its settings file. Nothing was deleted; this key works again once bots are resumed.';
 export const botsPaused = 'Bots are paused on this Wabi server: its owner turned the pause on, or the server cannot read its settings. Nothing was deleted; this connection works again once bots are resumed.';
+// Word for word what the server answers an AI that has to wait or that would overrule a person.
+// Only these are repeated from a refusal; nothing was stored for any of them. The Rust helper has the same list.
+export const limitRefusals = [
+  'Waiting for a person to write here; AIs have posted enough in a row in this thread',
+  'Waiting for a person to write here; AIs started enough threads in a row in this room, so a person has to start the next one',
+  'This AI account has reached its write limit in this room. Try again in a minute.',
+  'An AI account can raise a decision on a card but cannot change or clear one. A person does that.',
+  'This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.',
+  'This card is held by someone else or waits for a decision. An AI account cannot finish, scrap or archive it. A person does that.'
+];
 const invalid = 'Invalid Wabi response.';
 const badAnswer = 'Invalid Wabi response. For a write, check its outcome before retrying.';
 const unavailable = 'Wabi is unavailable; no data was read.';
@@ -131,14 +141,16 @@ const created = post => Number.isSafeInteger(post.created_at_micros) ? post.crea
 const longText = (value, offset = 0, length = 4000) => ({ text: value.slice(offset, offset + length), totalCharacters: value.length, nextTextOffset: offset + length < value.length ? offset + length : null });
 const pageSummary = raw => { const row = normalizePage(raw); return { pageId: row.page_id, title: row.title, updatedAtMicros: row.updated_at_micros }; };
 
-// At most 4 KiB of a 403, and only to see whether it is the pause of all bots.
-async function saysPaused(response) {
-  if (response.status !== 403 || !response.body) return false;
+// At most 4 KiB of a refusal, and only to see whether it is one of the server's own sentences above.
+async function knownRefusal(response) {
+  if (![403, 429].includes(response.status) || !response.body) return null;
   const reader = response.body.getReader(), chunks = [];
   try {
-    for (let bytes = 0;;) { const { done, value } = await reader.read(); if (done) break; if ((bytes += value.length) > 4096) return false; chunks.push(value); }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.error === botsPausedMessage;
-  } catch { return false; } finally { await reader.cancel().catch(() => {}); }
+    for (let bytes = 0;;) { const { done, value } = await reader.read(); if (done) break; if ((bytes += value.length) > 4096) return null; chunks.push(value); }
+    const error = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.error;
+    if (response.status === 403 && error === botsPausedMessage) return botsPaused;
+    return limitRefusals.find(said => said === error) ?? null;
+  } catch { return null; } finally { await reader.cancel().catch(() => {}); }
 }
 export function createConnector(raw, fetcher = fetch, { wholeServer = false } = {}) {
   const config = validateConfig(raw, { wholeServer }), available = wholeServer ? wholeServerTools : tools, words = wholeServer ? roomWords : projectWords;
@@ -154,7 +166,8 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
     } catch { throw new Error(uncertain ?? unavailable); }
     // Do not return arbitrary error bodies, which could reflect credentials.
     const { ok, status } = response;
-    if (await saysPaused(response)) throw new Error(botsPaused);
+    const known = await knownRefusal(response);
+    if (known) throw new Error(known);
     if (!ok) throw new Error(meanings[status] ?? (status === 409 ? 'Conflict: reload the current revision before editing.' : status === 401 || status === 403 ? words.refused : status === 429 ? serverBusy
       : uncertain && (status < 400 || status === 408 || status >= 500) ? uncertain : `Wabi request failed (${status}).`));
     let bytes = 0, chunks = [], tooLarge = false, answer;

@@ -159,7 +159,7 @@
 	.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 24px; }
 	.top p { flex: 1 1 260px; max-width: 70ch; }
 	p { margin: 0; color: var(--w-text); overflow-wrap: anywhere; }
-	h2 { margin: 12px 0 0; color: var(--w-text); font: 600 calc(16px * var(--w-fs, 1)) var(--w-sans); }
+	h2 { margin: 12px 0 0; color: var(--w-text); font: var(--w-t-heading); }
 	ul { margin: 0; padding: 0; list-style: none; }
 	.quiet, .note, .problem, .place { color: var(--w-mute); font: var(--w-t-small); }
 	.value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

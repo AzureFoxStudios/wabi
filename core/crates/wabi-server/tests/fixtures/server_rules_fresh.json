@@ -52,6 +52,11 @@
       "reason": "per_item"
     },
     {
+      "home": "none",
+      "id": "bot_sponsors",
+      "reason": "per_item"
+    },
+    {
       "home": "admin:ai",
       "id": "ai_connections",
       "reason": "per_item"
@@ -528,6 +533,36 @@
       ],
       "state": "ok",
       "value": 30,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 10,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_forum_wait",
+      "range": [
+        1,
+        100
+      ],
+      "state": "ok",
+      "value": 10,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 20,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_room_writes",
+      "range": [
+        1,
+        600
+      ],
+      "state": "ok",
+      "value": 20,
       "values": [],
       "whoMayChange": "owner",
       "youMayChange": true

@@ -1592,3 +1592,70 @@ async fn whatever_stops_an_ai_stops_its_private_chat() {
         }
     }
 }
+
+/// The limits for what an AI writes outside chat hold through an invite too, and
+/// the AI is told in words what to do.
+#[tokio::test]
+async fn the_limits_outside_chat_hold_for_an_invited_ai() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let limits = async |wait: u32, writes: u32| {
+        let body = json!({"forumWaitAfter": wait, "writesPerMinutePerRoom": writes});
+        assert_eq!(r.w.json(Method::POST, "/api/admin/policies/bot_surface_limits", &owner, body).await.0, StatusCode::OK);
+        r.w.state.bot_write_budget.pass_a_minute_for_tests();
+    };
+    let reply = json!({"roomId": r.forum, "threadId": r.thread["threadId"], "body": "Add salt"});
+    limits(3, 600).await;
+    // The AI began the thread; two more and it waits.
+    for _ in 0..2 {
+        r.tool("post_in_thread", reply.clone()).await;
+    }
+    let told = r.refused("post_in_thread", &reply).await;
+    assert!(told.contains("Waiting for a person to write here"), "{told}");
+    r.w.state.wdb.create_forum_post(&r.forum, r.thread["threadId"].as_str().unwrap(), "Go on", r.w.member, None).await.unwrap();
+    r.tool("post_in_thread", reply.clone()).await;
+
+    limits(100, 2).await;
+    let new = || json!({"roomId": r.w.project, "operationId": uuid::Uuid::new_v4().to_string(), "title": "Bean"});
+    r.tool("create_card", new()).await;
+    r.tool("create_wiki", json!({"roomId": r.w.project, "title": "T", "body": "B"})).await;
+    let edit = json!({"roomId": r.w.project, "pageId": r.page["pageId"], "expectedUpdatedAtMicros": r.page["updatedAtMicros"], "body": "Sow in June"});
+    for (name, args) in [("create_card", new()), ("create_wiki", json!({"roomId": r.w.project, "title": "T", "body": "B"})), ("update_wiki", edit)] {
+        let told = r.refused(name, &args).await;
+        assert!(told.contains("write limit in this room. Try again in a minute"), "{name}: {told}");
+    }
+    let kept = r.tool("read_wiki", json!({"roomId": r.w.project, "pageId": r.page["pageId"]})).await;
+    assert_eq!(kept["body"], "Sow in May", "nothing is half written");
+    // Reading goes on, and so does writing in another room.
+    r.tool("list_cards", json!({"roomId": r.w.project})).await;
+    r.tool("post_in_thread", reply).await;
+}
+
+/// An AI that works for a member leaves what people decided alone as well. It
+/// has no way to vote at all.
+#[tokio::test]
+async fn an_invited_ai_does_not_take_a_card_that_somebody_holds() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let cards = format!("/api/projects/{}/tasks", r.w.project);
+    let body = json!({"operationId": uuid::Uuid::new_v4(), "title": "Pond", "status": "todo", "priority": "low", "assigneeUserId": r.w.owner, "decision": {"question": "Fish?", "fallback": "", "deadlineMillis": null}});
+    let (status, card) = r.w.json(Method::POST, &cards, &owner, body).await;
+    assert_eq!(status, StatusCode::OK, "{card}");
+    r.refused("claim_card", &json!({"roomId": r.w.project, "taskId": card["taskId"], "expectedRevision": 1})).await;
+    // Working on it keeps its holder and its question.
+    r.tool("update_card", json!({"roomId": r.w.project, "taskId": card["taskId"], "expectedRevision": 1, "notes": "Dug"})).await;
+    let now = r.tool("read_card", json!({"roomId": r.w.project, "taskId": card["taskId"]})).await;
+    assert_eq!((&now["notes"], &now["assigneeUserId"], &now["decision"]["question"]), (&json!("Dug"), &json!(r.w.owner), &json!("Fish?")));
+}
+
+/// Who pays for a bot is asked for requests in the Project Assistant only. An
+/// invite works for the member who pressed Allow, whatever the mark says.
+#[tokio::test]
+async fn the_mark_for_who_pays_does_not_touch_an_invite() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    let (status, marked) = r.w.json(Method::POST, "/api/bot/sponsor", &owner, json!({"botUserId": r.bot, "sponsorUserId": r.w.owner})).await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
+    r.tool("create_wiki", json!({"roomId": r.w.project, "title": "T", "body": "B"})).await;
+}

@@ -5,6 +5,9 @@
  import { getServerUrl } from '$lib/serverUrl';
  import { fetchChannel } from '$lib/api/channelAccess';
  import ProjectAIConnection from './ProjectAIConnection.svelte';
+ import BotSponsorPanel from './BotSponsorPanel.svelte';
+ import { backupTargetsFor, mayMoveRun, resumeTargetsFor, usableBot } from './projectAssistantTargets';
+ import { bannerKey, checkpointKey, projectHasRunning, readBotsPaused, runWaitNoteKey } from './projectAssistantQueue';
  import { currentUser } from '$lib/presenceIdentity';
  import Icon from './ui/Icon.svelte';
  import LoadLine from './ui/LoadLine.svelte';
@@ -14,18 +17,20 @@
  import Tooltip from './ui/Tooltip.svelte';
  let { channelId }: { channelId: string } = $props();
  type Step = { operationId:string; tool:string; arguments:unknown; result:unknown };
- type Run = { runId:string; botUserId:number; createdByUserId:number; mode:string; prompt:string; reply:string; status:string; revision:number; attempt:number; leaseUntilMicros:number; provider:string; model:string; checkpoint:string; pending:Step|null; steps:Step[]; workerId?:string; targetWorkerId?:string; recoveryCount?:number; recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[];maxRecoveries:number} };
+ type Run = { runId:string; botUserId:number; createdByUserId:number; mode:string; prompt:string; reply:string; status:string; revision:number; attempt:number; leaseUntilMicros:number; provider:string; model:string; checkpoint:string; pending:Step|null; steps:Step[]; workerId?:string; targetWorkerId?:string; viewerMayMove?:boolean; recoveryCount?:number; recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[];maxRecoveries:number} };
  type Worker = {workerId:string;botUserId:number;name:string;harness:string;provider:string;model:string;lastSeenMicros:number};
- type Member = { id:number; name:string; isBot:boolean };
+ type Member = { id:number; name:string; isBot:boolean; usableByYou?:boolean };
  let runs:Run[] = $state([]), members:Member[] = $state([]);
  let workers:Worker[]=$state([]), workerId=$state(''), backups:string[]=$state([]), automatic=$state(false), resumeTargets:Record<string,string>=$state({});
  let clockOffset=$state(0), contactWindow=$state(180_000_000);
  let prompt = $state(''), bot = $state(''), mode = $state('chat'), consent = $state(false);
  let error = $state(''), loading = $state(true), busy = $state(false), epoch = 0;
- let operationId:string|null = null;
+ let operationId:string|null = null, botsPaused = $state(false);
  let bots = $derived(members.filter(m => m.isBot));
  let selectedWorker=$derived(workers.find(w=>w.workerId===workerId));
- let compatibleBackups=$derived(selectedWorker?workers.filter(w=>w.workerId!==selectedWorker.workerId && w.harness===selectedWorker.harness && w.provider===selectedWorker.provider && w.model===selectedWorker.model):[]);
+ let compatibleBackups=$derived(backupTargetsFor(selectedWorker,workers,members));
+ let botUsable=$derived(usableBot(members,Number(bot)));
+ let hasRunning=$derived(projectHasRunning(runs));
  const ready=(w:Worker)=>w.lastSeenMicros>Date.now()*1000+clockOffset-contactWindow;
  const expired=(r:Run)=>r.leaseUntilMicros<=Date.now()*1000+clockOffset;
  const workerName=(id?:string)=>workers.find(w=>w.workerId===id)?.name??$_('project_assistant.unregistered_worker');
@@ -47,13 +52,13 @@
   try {
    const [data, roster, computers] = await Promise.all([call('/runs'),call('/members'),call('/workers')]);
    if (current!==epoch) return;
-   runs=data.runs??[]; members=roster.members??[]; workers=computers.workers??[];clockOffset=computers.serverNowMicros-Date.now()*1000;contactWindow=computers.contactWindowMicros??180_000_000;
-   if (!bot && bots.length) bot=String(bots[0].id);
+   runs=data.runs??[]; botsPaused=readBotsPaused(data); members=roster.members??[]; workers=computers.workers??[];clockOffset=computers.serverNowMicros-Date.now()*1000;contactWindow=computers.contactWindowMicros??180_000_000;
+   if (!bot && bots.length) bot=String((bots.find(m=>usableBot(members,m.id))??bots[0]).id);
   } catch (cause) { if (current===epoch) { runs=[]; members=[]; workers=[]; error=cause instanceof Error?cause.message:$_('project_assistant.could_not_load'); } }
   finally { if (current===epoch) loading=false; }
  }
  async function send() {
-  if (busy || !consent || !prompt.trim() || !bot || automatic && (!workerId || !backups.length)) return;
+  if (busy || !consent || !prompt.trim() || !botUsable || automatic && (!workerId || !backups.length)) return;
   busy=true; error=''; operationId ??= crypto.randomUUID();
   try { await call('/runs',{operationId,botUserId:Number(bot),mode,prompt:prompt.trim(),providerConsent:consent,...(workerId?{workerId}:{}),...(automatic && workerId && backups.length?{recoveryPolicy:{automatic:true,backupWorkerIds:backups,maxRecoveries:1}}:{})}); prompt=''; operationId=null; consent=false; await load(); }
   catch (cause) { error=cause instanceof Error?cause.message:$_('project_assistant.could_not_send'); }
@@ -103,15 +108,16 @@
   </header>
   <p class="scope"><strong>{$_('project_assistant.scope_title')}</strong> {$_('project_assistant.scope_desc')}</p>
   <ProjectAIConnection {channelId} onConnected={() => void load()} />
+  <BotSponsorPanel {channelId} {members} onChanged={() => void load()} />
   {#if error}<Notice title={error} />{/if}
   {#if !loading}
   <div class="conversation" aria-label={$_('project_assistant.conversations_aria')}>
    {#if !runs.length && !error}<EmptyState icon="chat" as="h3" title={$_('project_assistant.empty_title')} text={$_('project_assistant.empty_hint')} />{/if}
-   {#each runs as run (run.runId)}<article class="run">
+   {#each runs as run (run.runId)}{@const waitNote=runWaitNoteKey(run,botsPaused,hasRunning)}{@const stopNote=checkpointKey(run)}<article class="run">
     <div class="run-heading"><strong>{name(run.botUserId)}</strong><span><span class="w-dot w-dot--{statusTone(run.status)}" aria-hidden="true"></span>{run.mode==='work'?$_('project_assistant.project_work'):$_('project_assistant.conversation')} · {run.status.replace('_',' ')}</span></div>
     <div class="said"><span>{name(run.createdByUserId)} {$_('project_assistant.asked')}</span><p>{run.prompt}</p></div>
     {#if run.reply}<div class="said reply"><span>{name(run.botUserId)}</span><p>{run.reply}</p></div>{/if}
-    <div class="checkpoint" role="status">{run.checkpoint}{#if run.workerId}<span> · {workerName(run.workerId)}</span>{/if}{#if run.status==='queued'}<span> · {$_('project_assistant.waiting_for', { values: { worker: run.targetWorkerId ? workerName(run.targetWorkerId) : $_('project_assistant.assigned_worker') } })}</span>{/if}{#if run.status==='running' && expired(run)}<span> · {$_('project_assistant.lease_expired')}</span>{/if}</div>
+    <div class="checkpoint" role="status">{stopNote?$_(stopNote):run.checkpoint}{#if run.workerId}<span> · {workerName(run.workerId)}</span>{/if}{#if waitNote}<span> · {$_(waitNote)}</span>{:else if run.status==='queued'}<span> · {$_('project_assistant.waiting_for', { values: { worker: run.targetWorkerId ? workerName(run.targetWorkerId) : $_('project_assistant.assigned_worker') } })}</span>{/if}{#if run.status==='running' && expired(run)}<span> · {$_('project_assistant.lease_expired')}</span>{/if}</div>
     {#if run.recoveryPolicy?.automatic}<p class="model">{$_('project_assistant.auto_recovery', { values: { count: run.recoveryCount??0, max: run.recoveryPolicy.maxRecoveries } })}</p>{/if}
     {#if run.provider}<p class="model">{run.provider} / {run.model} · {$_('project_assistant.attempt', { values: { n: run.attempt } })}</p>{/if}
     {#if run.steps.length || run.pending}<details><summary>{$_('project_assistant.recorded_steps', { values: { count: run.steps.length } })} {run.pending?$_('project_assistant.uncertain_pending'):''}</summary>{#each run.steps as step (step.operationId)}<div class="step"><strong>{stepTitle(step.tool)}</strong><p>{stepSentence(step.arguments, step.result)}</p></div>{/each}{#if run.pending}<Notice tone="warn" title={$_('project_assistant.review_before')}>{$_('project_assistant.check_pending')} {pendingSentence(run.pending)}</Notice>{/if}</details>{/if}
@@ -119,28 +125,31 @@
     {#if active(run) && !readOnly}<div class="run-controls">
      {#if run.status!=='paused'}<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void control(run,'pause')}>{$_('project_assistant.pause')}</button>{/if}
      {#if !run.pending && (run.status==='paused' || run.status==='running' && expired(run))}
-      <Select label={$_('project_assistant.resume_on')} ariaLabel={$_('project_assistant.resume_for', { values: { prompt: run.prompt } })} value={resumeTargets[run.runId] ?? ''} onchange={(value) => (resumeTargets[run.runId] = value)} options={[{ value: '', label: $_('project_assistant.prev_selected') }, ...workers.filter(w=>!run.provider || w.provider===run.provider && w.model===run.model).map(computerOption)]} />
+      <Select label={$_('project_assistant.resume_on')} ariaLabel={$_('project_assistant.resume_for', { values: { prompt: run.prompt } })} value={resumeTargets[run.runId] ?? ''} onchange={(value) => (resumeTargets[run.runId] = value)} options={[{ value: '', label: $_('project_assistant.prev_selected') }, ...resumeTargetsFor(run, workers, members).map(computerOption)]} />
       <button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void control(run,'resume')}>{$_('project_assistant.resume_saved')}</button>
+      {#if !mayMoveRun(run)}<span class="note">{$_('project_assistant.move_requester_only')}</span>{/if}
      {/if}
      <button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => void control(run,'takeover')}>{$_('project_assistant.takeover')}</button>
      <button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={() => void control(run,'cancel')}>{$_('project_assistant.cancel_run')}</button>
     </div>{/if}
    </article>{/each}
   </div>
+  {#if bannerKey(botsPaused, readOnly)}<div class="paused-banner"><Notice tone="warn" title={$_(bannerKey(botsPaused, readOnly) ?? '')} /></div>{/if}
   {#if readOnly}<p class="note" role="note">{$_('project_assistant.guests_read_only')}</p>{:else}
   <form onsubmit={(e) => {e.preventDefault();void send();}}>
    <h3>{$_('project_assistant.send_to_worker')}</h3>
    <p class="note">{$_('project_assistant.worker_note')}</p>
    {#if !bots.length}<p class="note">{$_('project_assistant.no_bot')}</p>{/if}
    <div class="options">
-    <div><span class="w-label">{$_('project_assistant.worker_service')}</span><Select class="assistant-select" ariaLabel={$_('project_assistant.worker_service')} value={bot} onchange={(value) => { bot=value; resetSelection(); }} disabled={!bots.length} options={bots.map((member) => ({ value: String(member.id), label: member.name }))} /></div>
+    <div><span class="w-label">{$_('project_assistant.worker_service')}</span><Select class="assistant-select" ariaLabel={$_('project_assistant.worker_service')} value={bot} onchange={(value) => { bot=value; resetSelection(); }} disabled={!bots.length} options={bots.map((member) => ({ value: String(member.id), label: usableBot(members, member.id) ? member.name : `${member.name} (${$_('project_assistant.bot_sponsored')})`, disabled: !usableBot(members, member.id) }))} /></div>
     <div><span class="w-label">{$_('project_assistant.what_it_can')}</span><Select class="assistant-select" ariaLabel={$_('project_assistant.what_it_can')} value={mode} onchange={(value) => { mode=value; operationId=null; consent=false; }} options={[{ value: 'chat', label: $_('project_assistant.reply_only') }, { value: 'work', label: $_('project_assistant.work_cards') }]} /></div>
     <div><span class="w-label">{$_('project_assistant.computer')}</span><Select class="assistant-select" ariaLabel={$_('project_assistant.worker_computer_aria')} value={workerId} onchange={(value) => { workerId=value; backups=[]; automatic=false; consent=false; operationId=null; }} options={[{ value: '', label: $_('project_assistant.service_default') }, ...workers.filter(w=>w.botUserId===Number(bot)).map(computerOption)]} /></div>
    </div>
+   {#if bot && !botUsable}<p class="note" role="note">{name(Number(bot))}: {$_('project_assistant.bot_sponsored')}.</p>{/if}
    {#if selectedWorker}<fieldset><legend class="w-label">{$_('project_assistant.recovery_legend')}</legend><p class="note">{$_('project_assistant.recovery_desc')}</p><label class="consent"><input class="w-check" type="checkbox" bind:checked={automatic} onchange={()=>{operationId=null;consent=false;}} /><span>{$_('project_assistant.auto_recovery_consent')}</span></label>{#if automatic}{#each compatibleBackups as computer (computer.workerId)}<label class="consent"><input class="w-check" type="checkbox" bind:group={backups} value={computer.workerId} disabled={!ready(computer)} onchange={()=>{operationId=null;consent=false;}} /><span>{computer.name} · {ready(computer)?$_('project_assistant.contact_reported'):$_('project_assistant.contact_lost_plain')}</span></label>{/each}{#if !compatibleBackups.length}<p class="note">{$_('project_assistant.no_compatible')}</p>{/if}{/if}</fieldset>{/if}
    <div><label class="w-label" for="assistant-prompt">{$_('project_assistant.your_request')}</label><textarea id="assistant-prompt" class="w-field" bind:value={prompt} maxlength="16000" rows="3" placeholder={$_('project_assistant.prompt_ph')} oninput={() => {operationId=null;}} required></textarea></div>
    <label class="consent"><input class="w-check" type="checkbox" bind:checked={consent} /><span>{mode==='work' ? $_('project_assistant.consent_work') : $_('project_assistant.consent_reply')}</span></label>
-   <div class="composer-footer"><span>{$_('project_assistant.composer_footer')}</span><button class="w-btn w-btn--primary" type="submit" disabled={busy || !bot || !prompt.trim() || !consent || automatic && !backups.length}>{busy?$_('project_assistant.sending'):mode==='work'?$_('project_assistant.start_work'):$_('project_assistant.send_request')}</button></div>
+   <div class="composer-footer"><span>{$_('project_assistant.composer_footer')}</span><button class="w-btn w-btn--primary" type="submit" disabled={busy || !botUsable || !prompt.trim() || !consent || automatic && !backups.length}>{busy?$_('project_assistant.sending'):mode==='work'?$_('project_assistant.start_work'):$_('project_assistant.send_request')}</button></div>
   </form>
   {/if}
   {/if}

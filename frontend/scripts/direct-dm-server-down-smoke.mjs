@@ -300,6 +300,10 @@ try {
 		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), pqLayer, `the ML-KEM layer is ${pqLayer} when the engine ${kem ? 'has' : 'lacks'} ML-KEM`);
 		assert.equal(await factValue(page, 'Route').innerText(), 'Direct (peer-to-peer)');
 	}
+	// The answering side speaks only when spoken to: what it sends first is sometimes lost.
+	const heard = (await bobPage.evaluate(() => window.__directDmRtc.channel)).map((line) => line.replace(/^\d+ms /, ''));
+	const [firstFrame, firstSend] = [heard.findIndex((line) => line.startsWith('message')), heard.findIndex((line) => line.startsWith('send'))];
+	assert.ok(firstFrame >= 0 && firstSend > firstFrame, `Bob answers Alice's first frame: ${heard.join(', ')}`);
 	assert.equal(await factValue(alicePage, 'Your device').innerText(), await factValue(bobPage, 'Their device').innerText(), 'Alice\'s fingerprint is what Bob sees');
 	assert.equal(await factValue(bobPage, 'Your device').innerText(), await factValue(alicePage, 'Their device').innerText(), 'Bob\'s fingerprint is what Alice sees');
 

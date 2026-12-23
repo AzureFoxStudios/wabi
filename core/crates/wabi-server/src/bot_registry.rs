@@ -215,6 +215,12 @@ impl BotRegistry {
             .contains(&bot_user_id)
     }
 
+    /// Every bot account there is, switched on or not. Never waits on the
+    /// registry lock, as `is_bot`.
+    pub fn ids(&self) -> Vec<u64> {
+        self.bot_ids.read().unwrap_or_else(PoisonError::into_inner).iter().copied().collect()
+    }
+
     /// Whether the owner has this bot's key switched on. Waits on the registry
     /// lock: never call it under a held `BotCredentialGuard`.
     pub(crate) async fn is_enabled(&self, bot_user_id: u64) -> bool {

@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
+use crate::bot_surface_limits::{admit_forum_post, admit_write};
+use crate::bot_work_log::{self, Target};
 use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
@@ -118,34 +120,36 @@ pub(super) async fn create_thread(
     Json(payload): Json<CreateThreadPayload>,
 ) -> Result<Json<Value>, AppError> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
-            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_thread").await?;
-            let _encryption_policy =
-                crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
-            let post_id = state
-                .wdb
-                .create_forum_thread(
-                    &channel_id,
-                    &payload.body,
-                    auth.user_id as u64,
-                    payload.title.as_deref(),
-                    payload.tags.as_deref(),
-                    payload.category.as_deref(),
-                )
-                .await?;
-            let post = state
-                .wdb
-                .get_forum_post(&channel_id, &post_id, &post_id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Internal("thread created but not found in projection".into())
-                })?;
-            Ok(Json(json!(post)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Answered("forum_post", "post_id");
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_thread_created", target, async move {
+        let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+        crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_thread").await?;
+        let _encryption_policy =
+            crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
+        // AIs start threads one after the other, so that two cannot both take the last turn.
+        let _order = if auth.is_bot { Some(thread_locks().lock(&format!("{channel_id}:new-thread")).await) } else { None };
+        admit_forum_post(&state, &auth, &channel_id, None).await?;
+        let post_id = state
+            .wdb
+            .create_forum_thread(
+                &channel_id,
+                &payload.body,
+                auth.user_id as u64,
+                payload.title.as_deref(),
+                payload.tags.as_deref(),
+                payload.category.as_deref(),
+            )
+            .await?;
+        let post = state
+            .wdb
+            .get_forum_post(&channel_id, &post_id, &post_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::Internal("thread created but not found in projection".into())
+            })?;
+        Ok(Json(json!(post)))
+    }).await
 }
 
 pub(super) async fn list_posts(
@@ -176,44 +180,44 @@ pub(super) async fn create_post(
     Json(payload): Json<CreatePostPayload>,
 ) -> Result<Json<Value>, AppError> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
-            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_post").await?;
-            let _encryption_policy =
-                crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
-            let _thread = thread_locks()
-                .lock(&format!("{channel_id}:{thread_id}"))
-                .await;
-            let cutoff = hidden_before(&state, &auth, &channel_id).await?;
-            state
-                .wdb
-                .get_forum_post(&channel_id, &thread_id, &thread_id)
-                .await?
-                .filter(|post| !post.is_deleted && post.is_thread_starter)
-                .filter(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
-                .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
-            let post_id = state
-                .wdb
-                .create_forum_post(
-                    &channel_id,
-                    &thread_id,
-                    &payload.body,
-                    auth.user_id as u64,
-                    payload.tags.as_deref(),
-                )
-                .await?;
-            let post = state
-                .wdb
-                .get_forum_post(&channel_id, &thread_id, &post_id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Internal("post created but not found in projection".into())
-                })?;
-            Ok(Json(json!(post)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Answered("forum_post", "post_id");
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_post_created", target, async move {
+        let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+        crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_post").await?;
+        let _encryption_policy =
+            crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
+        let _thread = thread_locks()
+            .lock(&format!("{channel_id}:{thread_id}"))
+            .await;
+        let cutoff = hidden_before(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .get_forum_post(&channel_id, &thread_id, &thread_id)
+            .await?
+            .filter(|post| !post.is_deleted && post.is_thread_starter)
+            .filter(|post| !crate::ai_spaces::is_hidden(cutoff, post.created_at_micros))
+            .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
+        admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+        let post_id = state
+            .wdb
+            .create_forum_post(
+                &channel_id,
+                &thread_id,
+                &payload.body,
+                auth.user_id as u64,
+                payload.tags.as_deref(),
+            )
+            .await?;
+        let post = state
+            .wdb
+            .get_forum_post(&channel_id, &thread_id, &post_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::Internal("post created but not found in projection".into())
+            })?;
+        Ok(Json(json!(post)))
+    }).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,55 +236,55 @@ async fn update_post(
     Json(payload): Json<UpdatePostPayload>,
 ) -> Result<Json<Value>, AppError> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
-            crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_edit").await?;
-            let _encryption_policy =
-                crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
-            let _thread = thread_locks()
-                .lock(&format!("{channel_id}:{thread_id}"))
-                .await;
-            let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
-            if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(&state, &auth, &channel_id, existing.author_user_id, None).await?
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("forum_post", post_id.clone());
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_post_edited", target, async move {
+        let channel = crate::channel_access::require_admitted_chat_participation(&state, &auth, &channel_id).await?;
+        crate::api::conversation_bots::admit_write(&state, auth.user_id, &channel, "forum_edit").await?;
+        let _encryption_policy =
+            crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Forum threads and posts").await?;
+        let _thread = thread_locks()
+            .lock(&format!("{channel_id}:{thread_id}"))
+            .await;
+        let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
+        if existing.author_user_id != auth.user_id as u64
+            && !can_moderate(&state, &auth, &channel_id, existing.author_user_id, None).await?
+        {
+            // The existing category organizer updates other members' thread
+            // metadata. It must not also replace text under their identity.
+            let channel =
+                crate::channel_access::require_access(&state, auth.user_id, &channel_id)
+                    .await?;
+            if crate::channel_access::is_conversation(channel.channel_kind)
+                || payload.body != existing.body
+                || payload.title.as_deref().is_some_and(|title| title != existing.title)
             {
-                // The existing category organizer updates other members' thread
-                // metadata. It must not also replace text under their identity.
-                let channel =
-                    crate::channel_access::require_access(&state, auth.user_id, &channel_id)
-                        .await?;
-                if crate::channel_access::is_conversation(channel.channel_kind)
-                    || payload.body != existing.body
-                    || payload.title.as_deref().is_some_and(|title| title != existing.title)
-                {
-                    return Err(AppError::Forbidden(
-                        "Only the author, or staff who outrank the author, can edit this post's text".into(),
-                    ));
-                }
+                return Err(AppError::Forbidden(
+                    "Only the author, or staff who outrank the author, can edit this post's text".into(),
+                ));
             }
-            state
-                .wdb
-                .update_forum_post(
-                    &channel_id,
-                    &thread_id,
-                    &post_id,
-                    &payload.body,
-                    auth.user_id as u64,
-                    payload.title.as_deref(),
-                    payload.tags.as_deref(),
-                    payload.category.as_deref(),
-                )
-                .await?;
-            let post = state
-                .wdb
-                .get_forum_post(&channel_id, &thread_id, &post_id)
-                .await?
-                .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
-            Ok(Json(json!(post)))
-        })
-        .await
+        }
+        admit_write(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .update_forum_post(
+                &channel_id,
+                &thread_id,
+                &post_id,
+                &payload.body,
+                auth.user_id as u64,
+                payload.title.as_deref(),
+                payload.tags.as_deref(),
+                payload.category.as_deref(),
+            )
+            .await?;
+        let post = state
+            .wdb
+            .get_forum_post(&channel_id, &thread_id, &post_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
+        Ok(Json(json!(post)))
+    }).await
 }
 
 async fn delete_post(
@@ -289,35 +293,35 @@ async fn delete_post(
     Path((channel_id, thread_id, post_id)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, AppError> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "forum_delete").await?;
-            let _thread = thread_locks()
-                .lock(&format!("{channel_id}:{thread_id}"))
-                .await;
-            let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
-            if existing.author_user_id != auth.user_id as u64
-                && !can_moderate(
-                    &state,
-                    &auth,
-                    &channel_id,
-                    existing.author_user_id,
-                    Some(crate::state::PeerAction::CommunityContent),
-                )
-                .await?
-            {
-                return Err(AppError::Forbidden(
-                    "Only the author, or staff who outrank the author, can delete this post".into(),
-                ));
-            }
-            state
-                .wdb
-                .delete_forum_post(&channel_id, &thread_id, &post_id, auth.user_id as u64)
-                .await?;
-            Ok(Json(json!({ "deleted": true })))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("forum_post", post_id.clone());
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_post_deleted", target, async move {
+        crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "forum_delete").await?;
+        let _thread = thread_locks()
+            .lock(&format!("{channel_id}:{thread_id}"))
+            .await;
+        let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
+        if existing.author_user_id != auth.user_id as u64
+            && !can_moderate(
+                &state,
+                &auth,
+                &channel_id,
+                existing.author_user_id,
+                Some(crate::state::PeerAction::CommunityContent),
+            )
+            .await?
+        {
+            return Err(AppError::Forbidden(
+                "Only the author, or staff who outrank the author, can delete this post".into(),
+            ));
+        }
+        admit_write(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .delete_forum_post(&channel_id, &thread_id, &post_id, auth.user_id as u64)
+            .await?;
+        Ok(Json(json!({ "deleted": true })))
+    }).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -335,6 +339,11 @@ async fn vote_post(
     // Owner decision (question 6, 2026-12-10): guests cannot vote on forum posts.
     if auth.is_guest {
         return Err(AppError::Forbidden("Guests cannot vote on forum posts".into()));
+    }
+    // Owner's answer K4: votes of AIs wait until an account's vote counts once.
+    // Not in the bot log: nothing was asked about the room yet.
+    if auth.is_bot {
+        return Err(AppError::Forbidden("AI accounts cannot vote on forum posts yet".into()));
     }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
@@ -376,38 +385,38 @@ async fn mark_solution(
     Path((channel_id, thread_id, post_id)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, AppError> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_solution").await?;
-            let _thread = thread_locks()
-                .lock(&format!("{channel_id}:{thread_id}"))
-                .await;
-            let target = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
-            let starter = Some(live_post(&state, &auth, &channel_id, &thread_id, &thread_id).await?)
-                .filter(|starter| starter.is_thread_starter)
-                .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
-            let caller = auth.user_id as u64;
-            if target.author_user_id == caller
-                || (starter.author_user_id != caller
-                    && !can_moderate(&state, &auth, &channel_id, starter.author_user_id, None).await?)
-            {
-                return Err(AppError::Forbidden(
-                    "Only the thread's author, or staff who outrank them, can choose its solution, and not on their own reply".into(),
-                ));
-            }
-            state
-                .wdb
-                .mark_forum_solution(&channel_id, &thread_id, &post_id, auth.user_id as u64)
-                .await?;
-            let post = state
-                .wdb
-                .get_forum_post(&channel_id, &thread_id, &post_id)
-                .await?
-                .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
-            Ok(Json(json!(post)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("forum_post", post_id.clone());
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_solution_marked", target, async move {
+        crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_solution").await?;
+        let _thread = thread_locks()
+            .lock(&format!("{channel_id}:{thread_id}"))
+            .await;
+        let target = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
+        let starter = Some(live_post(&state, &auth, &channel_id, &thread_id, &thread_id).await?)
+            .filter(|starter| starter.is_thread_starter)
+            .ok_or_else(|| AppError::NotFound("forum thread not found".into()))?;
+        let caller = auth.user_id as u64;
+        if target.author_user_id == caller
+            || (starter.author_user_id != caller
+                && !can_moderate(&state, &auth, &channel_id, starter.author_user_id, None).await?)
+        {
+            return Err(AppError::Forbidden(
+                "Only the thread's author, or staff who outrank them, can choose its solution, and not on their own reply".into(),
+            ));
+        }
+        admit_write(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .mark_forum_solution(&channel_id, &thread_id, &post_id, auth.user_id as u64)
+            .await?;
+        let post = state
+            .wdb
+            .get_forum_post(&channel_id, &thread_id, &post_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
+        Ok(Json(json!(post)))
+    }).await
 }
 
 #[cfg(test)]

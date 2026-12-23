@@ -578,6 +578,7 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     }
     // Before the sign-out below, which may fail while the ban stays.
     crate::api::tailcat::refresh_private_access(&state.app.tailcat);
+    state.app.bot_sponsors.end_shares_of(target_user_id);
 
     let operation = wabidb::projections::auth_revocations::Operation::UserFloor {
         user_id: target_user_id,

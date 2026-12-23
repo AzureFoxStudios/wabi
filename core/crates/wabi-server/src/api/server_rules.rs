@@ -62,6 +62,7 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("voice_rooms", "per_item", "none", &["voice_policies.json", "voice_listen_only_speakers.json"]),
     ("room_ai_marks", "per_item", "admin:ai", &["ai_spaces.json#rooms"]),
     ("bot_rooms", "per_item", "admin:ai", &["bot_post_policy.json"]),
+    ("bot_sponsors", "per_item", "none", &["bot_ai_sponsors.json"]),
     // A member's AI is that member's own sign-in to one of these; there is no
     // server-wide setting for members' AIs.
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
@@ -382,6 +383,16 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     ] {
         rows.push(Rule::new("ai", id, "admin_policies.json#ai_conversation_limits", "admin:ai")
             .number(default, now, most).read_as(limits_reading).owner_only());
+    }
+    use crate::bot_surface_limits::{self, Limits as SurfaceLimits};
+    let surface = bot_surface_limits::current(data_dir).await;
+    let surface_reading = policies.reading("bot_surface_limits", |saved| SurfaceLimits::read(saved).is_some());
+    for (id, default, now, most) in [
+        ("ai_forum_wait", SurfaceLimits::DEFAULT.forum_wait_after, surface.forum_wait_after, MAX_IN_A_ROW),
+        ("ai_room_writes", SurfaceLimits::DEFAULT.writes_per_minute_per_room, surface.writes_per_minute_per_room, MAX_PER_MINUTE),
+    ] {
+        rows.push(Rule::new("ai", id, "admin_policies.json#bot_surface_limits", "admin:ai")
+            .number(default, now, most).read_as(surface_reading).owner_only());
     }
     // The app has no switch for this one yet.
     rows.push(Rule::new("ai", "bot_blob_downloads", "admin_policies.json#bot_blob_downloads", "none")

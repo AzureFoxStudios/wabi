@@ -1,4 +1,6 @@
 //! A project bot uses the ordinary wiki API and channel permission boundary.
+#[path = "fixtures/guardrail_world.rs"]
+mod guardrail_world;
 #[path = "fixtures/writer_drain.rs"]
 mod writer_drain;
 
@@ -587,6 +589,55 @@ async fn manual_transfer_and_removed_registration_are_fenced() {
     );
 }
 
+/// Owner's question 32: only the member who asked, or staff who strictly outrank
+/// them, sends a request on to another bot. Everybody else keeps it where it is.
+#[tokio::test]
+async fn only_the_requester_or_higher_staff_moves_a_run_to_another_bot() {
+    let w = guardrail_world::world().await;
+    let (one, two) = (w.bot("one", &[&w.project]).await, w.bot("two", &[&w.project]).await);
+    let (here, also_here, there) = (w.computer(&one, &w.project).await, w.computer(&one, &w.project).await, w.computer(&two, &w.project).await);
+    let run = w.asked(w.hana, &one, json!({})).await;
+    assert_eq!(w.control(w.milo, &run, "pause", None).await.0, 200);
+    let before = w.stored(&run);
+    let (status, why) = w.control(w.milo, &run, "resume", Some(&there)).await;
+    assert_eq!((status, w.stored(&run)), (403, before), "{why}");
+    assert!(why.to_string().contains("Only the person who asked"), "{why}");
+    // On the bot it uses now, anybody may.
+    assert_eq!(w.control(w.milo, &run, "resume", None).await.1["botUserId"], one.id);
+    assert_eq!(w.control(w.milo, &run, "pause", None).await.0, 200);
+    assert_eq!(w.control(w.milo, &run, "resume", Some(&also_here)).await.1["botUserId"], one.id);
+    assert_eq!(w.control(w.milo, &run, "pause", None).await.0, 200);
+    assert_eq!(w.control(w.moderator, &run, "resume", Some(&there)).await.1["botUserId"], two.id);
+    // Rank is strict, also while admins may act on other admins.
+    std::fs::write(w.file("admin_policies.json"), r#"{"staff_peer_actions":{"adminsOnAdmins":true}}"#).unwrap();
+    let admin2 = w.state.wdb.create_user("admin2", None, "x").await.unwrap();
+    let given = json!({"userId": admin2, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": w.owner});
+    w.state.wdb.ingest_event("rbac", "assign_role", &given).await.unwrap();
+    w.join(&w.project, admin2).await;
+    for (asked, tries) in [(w.admin, w.moderator), (w.admin, admin2), (w.owner, w.admin)] {
+        let run = w.asked(asked, &one, json!({})).await;
+        assert_eq!(w.control(tries, &run, "pause", None).await.0, 200);
+        assert_eq!(w.control(tries, &run, "resume", Some(&there)).await.0, 403, "{tries} for {asked}");
+        assert_eq!(w.stored(&run)["botUserId"], one.id);
+    }
+    // A backup the requester chose is theirs to use, not everybody's.
+    let policy = json!({"workerId": here, "recoveryPolicy": {"automatic": true, "backupWorkerIds": [there], "maxRecoveries": 1}});
+    let backed = w.asked(w.hana, &one, policy).await;
+    assert_eq!(w.control(w.milo, &backed, "pause", None).await.0, 200);
+    assert_eq!(w.control(w.milo, &backed, "resume", Some(&there)).await.0, 403);
+    assert_eq!(w.control(w.hana, &backed, "resume", Some(&there)).await.0, 200);
+
+    let own = w.asked(w.milo, &one, json!({})).await;
+    let shown = |list: &Value, run: &Value| list["runs"].as_array().unwrap().iter().find(|r| r["runId"] == run["runId"]).unwrap()["viewerMayMove"].clone();
+    let path = format!("/projects/{}/runs", w.project);
+    let list = w.call(Method::GET, &path, &w.person(w.milo), json!({})).await.1;
+    assert_eq!((shown(&list, &run), shown(&list, &own)), (json!(false), json!(true)));
+    let list = w.call(Method::GET, &path, &w.person(w.moderator), json!({})).await.1;
+    assert_eq!(shown(&list, &run), json!(true));
+    let list = w.call(Method::GET, &path, &one.key, json!({})).await.1;
+    assert_eq!(shown(&list, &own), Value::Null, "a worker program gets the list it always got");
+}
+
 #[tokio::test]
 async fn independent_backup_services_require_the_pinned_model_safe_checkpoint_and_remaining_budget()
 {
@@ -1147,7 +1198,12 @@ async fn claim_assigns_the_authenticated_actor_and_preserves_card_details() {
         StatusCode::CONFLICT
     );
     let task_path = format!("{tasks}/{}", card["taskId"].as_str().unwrap());
-    let (s,reassigned)=request(&app,Method::PUT,&task_path,&b,json!({"expectedRevision":2,"title":"Claim me","description":"","status":"in_progress","priority":"medium","assigneeUserId":bot})).await;
+    // A bot does not take a card from the person who holds it; that person can hand it over.
+    let hand_over=json!({"expectedRevision":2,"title":"Claim me","description":"","status":"in_progress","priority":"medium","assigneeUserId":bot});
+    assert_eq!(request(&app,Method::PUT,&task_path,&b,hand_over.clone()).await.0, StatusCode::FORBIDDEN);
+    let (s,_)=request(&app,Method::PUT,&task_path,&h,hand_over).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s,reassigned)=request(&app,Method::PUT,&task_path,&b,json!({"expectedRevision":3,"title":"Claim me","description":"","status":"in_progress","priority":"medium","assigneeUserId":bot})).await;
     assert_eq!(s, StatusCode::OK, "{reassigned}");
     assert!(reassigned.get("humanEstimateMinutes").is_none());
     let (_, saved) = request(&app, Method::GET, &task_path, &h, Value::Null).await;
@@ -1159,7 +1215,7 @@ async fn claim_assigns_the_authenticated_actor_and_preserves_card_details() {
         .await
         .unwrap();
     assert_eq!(
-        request(&app, Method::POST, &path, &b, json!({"expectedRevision":3}))
+        request(&app, Method::POST, &path, &b, json!({"expectedRevision":4}))
             .await
             .0,
         StatusCode::FORBIDDEN

@@ -95,6 +95,11 @@ pub async fn admit_write(state: &AppState, user_id: i64, channel: &Channel, what
             Err(AppError::ServiceUnavailable(UNKNOWN.into()))
         }
     };
+    // A forum post or wiki page gets its line once it is written (`bot_work_log`):
+    // one of the limits can still say no.
+    if answer.is_ok() && (what.starts_with("forum_") || what.starts_with("wiki_")) {
+        return answer;
+    }
     let event = if answer.is_ok() { "workspace_write" } else { "workspace_write_refused" };
     state.bot_policy.record(AuditEvent::new(bot, event).channel(&channel.channel_id).reason(what)).await;
     answer

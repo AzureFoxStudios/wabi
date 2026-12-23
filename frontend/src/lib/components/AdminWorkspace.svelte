@@ -54,6 +54,7 @@
 	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
+	import BotSurfaceLimitsRow from './admin/BotSurfaceLimitsRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
 	import PaymentAccessPanel from './admin/PaymentAccessPanel.svelte';
@@ -934,6 +935,7 @@
 		<BotsPausedRow />
 		<AiSpacesServerRow />
 		<AiTalkRow />
+		<BotSurfaceLimitsRow />
 		<BotRoomsPanel />
 	{/if}
 {:else if section === 'gates'}

@@ -142,7 +142,7 @@
 	const label = (id: string) => { const room = offered.find((entry) => entry.id === id); return room ? botRoomLabel(room, offered, (key) => $_(key)) : id; };
 </script>
 
-<section class="server-ai" aria-labelledby="{uid}-title">
+<section class="sc-panel server-ai" aria-labelledby="{uid}-title">
 	<h2 id="{uid}-title">{$_('server_ai.title')}</h2>
 		<div class="body">
 			{#if !isOwner}
@@ -198,29 +198,25 @@
 </section>
 
 <style>
-	.server-ai { margin-bottom: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
-	h2 { margin: 0; padding: 16px 20px; font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); }
-	.which summary { padding: 6px 0; cursor: pointer; font-weight: 600; }
+	.body, form, .means { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+	.means { gap: 6px; }
+	p, li, .row span { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+	button[aria-pressed='true'] { border-color: var(--w-sig); background: var(--w-raise); }
+	.which summary { padding: 6px 0; font: var(--w-t-label); cursor: pointer; }
 	.which summary span { color: var(--w-accent); font-weight: 400; text-decoration: underline; }
 	.which summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.which > .row { margin: 8px 0 12px; }
-	.body, form, .means { display: grid; gap: 14px; min-width: 0; }
-	.means { gap: 8px; }
-	.body { padding: 0 20px 20px; }
-	p, .row span { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
-	.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-	button[aria-pressed='true'] { border-color: var(--w-accent); }
-	.field { display: grid; gap: 6px; max-width: 30rem; font-weight: 600; }
-	pre { margin: 0; padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: var(--w-bg); border-radius: calc(10px * var(--w-rs, 1)); user-select: all; }
-	.note { padding: 10px 12px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); color: var(--w-text); }
-	.problem { border-color: color-mix(in srgb, var(--w-danger) 60%, transparent); color: var(--w-danger); }
+	.field { display: grid; gap: 6px; max-width: 30rem; font: var(--w-t-label); }
+	/* The invite is copied whole, so one click takes all of it. */
+	pre { margin: 0; padding: 12px 14px; border: var(--w-bw) solid var(--w-line); border-radius: var(--radius-md); background: var(--w-sink); font: var(--w-t-small); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+	.note { padding: 2px 0 2px 12px; border-left: 2px solid var(--w-line-strong); color: var(--w-text); }
+	.problem { border-color: var(--w-danger); color: var(--w-danger); }
 	.note p, .note li { color: inherit; }
 	ul { margin: 0; padding-inline-start: 18px; }
 	form > button { justify-self: start; }
 	@media (max-width: 640px) {
-		h2 { padding: 14px; }
 		.which summary { padding: 12px 0; }
-		.body { padding: 0 14px 16px; }
 		.row button { min-height: 44px; }
 		form > button { justify-self: stretch; min-height: 44px; }
 	}
