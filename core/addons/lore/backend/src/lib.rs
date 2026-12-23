@@ -37,7 +37,7 @@ use tracing::{debug, info, warn};
 mod confined_fs;
 mod git_remote;
 mod unfinished;
-pub use unfinished::{ChangeKind, UnfinishedChange};
+pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
 pub use confined_fs::validate_path as validate_repo_path;
 

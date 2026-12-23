@@ -176,12 +176,13 @@ network or while a program runs:
 - **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves,
   one of each account at a time, so somebody who sends many waits behind themselves. Of reads two of each account run at a time, and of uploads
   two of each account are received or stored at a time; the others wait at the door, hold nothing, and are asked for their
-  rights when their turn comes. So at most two files of each account lie in the folder for temporary files, each up to `WABI_LORE_MAX_BLOB_MB`. A
+  rights when their turn comes. A live backup does not wait for them either. Downloads by a signed link are counted apart, for who made the link. So at most two files of each account lie in the folder for temporary files, each up to `WABI_LORE_MAX_BLOB_MB`. A
   change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
   An ordinary stop of the server waits up to 60 seconds for the change that runs, and begins no other. Whoever stops the
   server must give it that time: `docker-compose.yml` does (`stop_grace_period`). A crash or a kill still cuts it off. What was
   cut off, or refused by the Lore program after the file was in the project, is noted (`unfinished-<channel>.json` beside the projects) and brought to its end before the next change of that
-  project, under the name of the person who made it.
+  project, under the name of the person who made it. What the program still refuses stays noted and holds up nobody; the next commit can
+  then still take the file along. An upload that was meant for a review is given up instead and has to be sent again, so that nothing passes the review by.
 - **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
 
 #### Blocked addresses

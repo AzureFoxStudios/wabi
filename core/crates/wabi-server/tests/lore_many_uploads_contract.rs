@@ -38,6 +38,12 @@ async fn uploads_that_wait_do_not_fill_the_disk_and_none_is_lost() {
         let app = app.clone();
         tokio::spawn(async move { tower::ServiceExt::oneshot(app, request).await.unwrap().status().as_u16() })
     }).collect();
+    // A live backup does not wait for what stands at the door, only for what runs.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let quiet = tokio::time::timeout(Duration::from_secs(10), w.state.instance_operations.quiesce()).await;
+    assert!(quiet.is_ok(), "the uploads that wait hold up a live backup");
+    assert!(sent.iter().filter(|sent| !sent.is_finished()).count() >= 6, "nothing waited any more");
+    drop(quiet);
     let mut most = 0;
     while !sent.iter().all(|sent| sent.is_finished()) {
         let lying: u64 = std::fs::read_dir(temporary.path()).unwrap().flatten().filter_map(|entry| entry.metadata().ok()).filter(|found| found.is_file()).map(|found| found.len()).sum();

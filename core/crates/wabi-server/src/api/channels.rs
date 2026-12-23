@@ -205,7 +205,7 @@ fn default_channel_type() -> String { "text".to_string() }
 
 /// The voice rooms inside a voice room follow it when it keeps its chat shorter than they
 /// do, and never keep it longer because of it: a room somebody put there may have its own shorter time. The
-/// breakout rooms known to be open follow both ways, unless somebody gave one its own time.
+/// breakout rooms known to be open follow both ways, until somebody gives one its own time.
 /// After a restart they are not known any more, and count as any other room inside.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
@@ -217,17 +217,15 @@ pub(crate) async fn apply_channel_retention(
         Some(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => state.wdb.voice_descendants(channel_id).await?,
         _ => vec![],
     };
-    let guard = state.retention_policy_lock.lock().await;
-    let before = retention_label(state, channel_id).await?;
-    let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
-    drop(guard);
+    let label = keep_breakout_as(state, channel_id, raw_label).await?;
+    // From now on this one has its own time and is a room like any other.
+    state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).values_mut().for_each(|rooms| rooms.retain(|room| room != channel_id));
     let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned().unwrap_or_default();
     let mut followed = vec![];
     for room in breakouts.iter().chain(inside.iter().filter(|room| !breakouts.contains(room))) {
         let guard = state.retention_policy_lock.lock().await;
         let theirs = retention_label(state, room).await?;
-        let as_it_was = breakouts.contains(room) && theirs == before;
-        if theirs != label && (as_it_was || keeps_longer(&theirs, &label)) {
+        if theirs != label && (breakouts.contains(room) || keeps_longer(&theirs, &label)) {
             apply_to_one_channel(state, &guard, room, &label).await?;
             followed.push(room.as_str());
         }
@@ -239,6 +237,12 @@ pub(crate) async fn apply_channel_retention(
         }
     }
     Ok(label)
+}
+
+/// The time of one room, and of nothing inside it. For a new breakout room: it follows on.
+pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
+    let guard = state.retention_policy_lock.lock().await;
+    apply_to_one_channel(state, &guard, room, label).await
 }
 
 /// Whether a room with the first label keeps messages longer than one with the second.

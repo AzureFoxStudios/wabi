@@ -128,3 +128,57 @@ while they are changed, group calls, data really written by the live version, sw
 - **A real browser**, with the repaired app: findings 5, 6, 7 (reader and 3D viewer) and 14 are gone. It also showed that the first version of repair 6 did nothing although its test passed; that is
   repaired and its test now looks at the right thing. Lore files and the names of sent files were tested without a browser.
 - Not run: `power-loss`, the container install, the other browser checks of the repository.
+
+## The last nine
+
+Date: 24 December 2026. Branch: `claude/last-nine`, from `claude/bold-pasteur-gfch5s`. Not in `main`, not live. This is the end of the two tables above,
+"Open: proved, not repaired" (1 to 4) and "Suspected, not proved" (5 to 9). Built and attacked by AI agents. **No person has reviewed it.**
+
+**In plain words.** Four things were known to be wrong, and five were only a suspicion. For each suspicion a test was written that does exactly what was feared.
+All five really happened, so all nine are repaired now. For each there is a test that failed on the old code and passes on the new one.
+
+- **The one that mattered most was worse than suspected (6).** If the server started without one of its settings files, only you got in, as intended. But every guest was
+  signed out for good at once, and a minute later their account was deleted. Now everybody else hears "come again later", and goes on with the same sign-in afterwards.
+- **Your rules hold more strictly.** What is said in a room inside a voice room is not kept longer than you allow above it (2). A setting that the former owner was still
+  saving cannot land after you took over (7).
+- **One busy person no longer holds up the others in Lore** (3), and no longer fills the disk (8).
+- **Nothing stored was changed.** Messages from before keep the address they were stored with; see 4 for what that means.
+
+To learn from: three of the nine are the same mistake. The server asks "may you?", then has to wait, and then acts on the old answer. The cure is always the same: wait first, ask afterwards.
+
+| | Point | What was found | What holds now | Test | Commit |
+|---|---|---|---|---|---|
+| 1 | A clock that was wrong hides an old bot key | As described | A handover notes which key each bot has, by when it was made. That time is used as a name and never compared with a clock. No key and no hash is written. A note from before is read by its time, as until now. An older version starts with the new file as with any it cannot read (from its code, not run), and says: give each bot a new key | `a_wrong_clock_hides_no_old_bot_key_and_no_note_holds_a_key` | `971ee46` |
+| 2 | Open breakout rooms no longer follow after a restart | As described | Every voice room inside a voice room follows when the outer one keeps messages shorter than it does. Longer above changes nothing below. Until a restart breakout rooms follow both ways as before, except one that somebody gave its own time | `open_breakout_rooms_follow_a_shorter_time_also_after_a_restart`, `a_voice_room_inside_another_is_only_ever_made_shorter`, `a_breakout_room_made_shorter_by_hand_stays_so` | `969181d` |
+| 3 | One member who reads very much in Lore | A change waited for 40 of 40 reads | Two reads of each account at a time. The others wait, hold nothing, are not refused, and are asked for their rights when it is their turn | `many_reads_of_one_person_do_not_push_back_somebody_elses_change` | `446ecde` |
+| 4 | An attachment with the whole address of this server stays open | As described | It is stored with the short address and closes with its message. "This server" is the address the sender's program connected to, and the file has to be one of this server. Everything else stays as written | `a_whole_address_of_this_server_is_stored_short_and_closes_with_its_message` | `3583103` |
+| 5 | Connected AI apps are told that their sign-in is over | **It happened** | They are told "temporarily unavailable" and go on afterwards. A sign-in that really ended is still told so | `a_missing_settings_file_ends_no_sign_in_of_an_ai_app` | `ba7a58e` |
+| 6 | A guest's app ends their visit | **It happened**, and the server also signed out all guests for good and deleted their accounts | Nobody is signed out or deleted for it, and guests have five minutes to come back. Also seen in a real browser: the guest came back by themselves | `nobody_loses_their_sign_in_while_the_server_misses_a_file`, `a_guest_has_the_time_to_come_back_after_the_file_was_put_back` | `ba7a58e` |
+| 7 | A former owner's setting lands after the handover | **It happened** | A handover waits for settings that are being saved, up to 20 seconds, and then asks you to try again. Settings that come during it are asked afterwards who the owner is. A reset and a recovery wait 5 seconds and then go on, so that nobody is locked out | `a_setting_that_waited_over_a_handover_is_not_saved_after_it` | `cd50c5c` |
+| 8 | Many large Lore uploads fill the folder for temporary files | **It happened**: 14 uploads, 14 files | Two of each account at a time; the others wait before their file is received | `uploads_that_wait_do_not_fill_the_disk_and_none_is_lost` | `446ecde` |
+| 9 | A file that a kill left in a Lore project goes into the next person's snapshot | **It happened** with a stand-in program, and also without a kill when a commit failed once | A change is noted before it begins. What was cut off is finished before the next change, under the name of the person who made it, and the list of changes knows it | `a_change_that_a_kill_cut_off_does_not_go_into_the_next_persons`, `a_change_whose_commit_failed_does_not_go_into_the_next_persons` | `6635139` |
+
+**Attacked once more.** Another agent read the seven repairs and looked for new holes. It found no standstill, no way to more rights and no way to lock you out, but these weak places. All are
+repaired in a commit of their own, `Second look at the last nine`:
+
+- An upload that waited at the door held up every live backup (3, 8). Now a backup does not wait for it.
+- A file sent from a chat to Lore that failed before it arrived could later be listed as an upload (9). It is compared by its content now.
+- An upload meant for a review could have been finished without the review (9). It is given up and has to be sent again.
+- A breakout room with its own time could be made longer after the voice room once had the same time (2).
+- Bots were still told "wrong key" while a file is missing (5). A former owner's new room was not covered by the handover (7).
+
+**What stays as it is**
+
+- **Attachments stored with a whole address before this repair:** they still count as a use, so nobody else's file is lost. But **their file stays open when the message is deleted.** The same
+  holds where a proxy hides the address (`Host`) from the server, and for an address that a bot writes into its text.
+- **The real `lore` program was not tried (9).** It is in another repository that this session may not reach. The stand-in keeps a list of staged files and puts all of them into the next commit.
+- While the Lore program refuses a file again and again (9), the next person's commit can still take it along. The list of changes names the right person as soon as it works again.
+- The breakout rooms, the handover and the waiting were tried with made-up accounts on local servers, not with real devices.
+- Seen while reading, not touched: a Lore download keeps its temporary file until the receiver has read it, so many slow downloads can fill the same folder.
+- With 8, each account can still have two files waiting, each up to the size limit of Lore (1 GB unless you change it).
+
+**Chosen without asking**
+
+- Where the page and the code left room in 2, the side that keeps less was taken: a voice room inside also gets shorter when the outer one gets *longer* but still keeps less than it.
+- "At a time" is two for uploads too, so that one can arrive while the other is stored.
+- A Lore change whose commit failed is finished later although its sender saw an error: the file was in the project already.

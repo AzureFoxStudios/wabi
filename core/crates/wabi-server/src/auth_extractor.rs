@@ -115,9 +115,9 @@ struct RequestSlot {
 /// under the next owner. Not the handover itself, which waits for all of these, and not what
 /// the owner does to bots: that holds the owner itself (`owner_bot_operation`).
 fn changes_the_rules(method: &axum::http::Method, path: &str) -> bool {
-    const DOORS: &[&str] = &["/admin/", "/server-center/", "/invites", "/nodes", "/boosters", "/ai-connections", "/voice-policy", "/payments", "/addons", "/media", "/lan"];
+    const DOORS: &[&str] = &["/admin/", "/server-center/", "/invites", "/nodes", "/boosters", "/ai-connections", "/voice-policy", "/payments", "/addons", "/media", "/lan", "/channels"];
     let path = path.strip_prefix("/api").unwrap_or(path);
-    !method.is_safe() && path != "/admin/transfer-ownership" && !path.starts_with("/addons/lore/") && DOORS.iter().any(|door| path.starts_with(door))
+    !method.is_safe() && path != "/admin/transfer-ownership" && !path.starts_with("/addons/lore/") && path != "/media/livekit/token" && DOORS.iter().any(|door| path.starts_with(door))
 }
 
 async fn hold_the_owner(state: &AppState, slot: &RequestSlot) {
@@ -593,6 +593,8 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(bot_user_id as i64).await.is_some() {
+        // A bot that hears "wrong key" may stop for good.
+        if blacklist.only_the_owner_gets_in() { return Err(blacklist.refusal("")); }
         return Ok(None);
     }
     let username = match app_state.wdb.get_user(bot_user_id).await {

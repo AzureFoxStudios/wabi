@@ -91,7 +91,7 @@ async fn a_change_whose_commit_failed_does_not_go_into_the_next_persons() {
     let lore = Arc::new(wabi_lore::LoreService::new(wabi_lore::LoreConfig { enabled: true, lore_binary_path: program, lore_data_dir: w.file("lore"), ..Default::default() }));
     lore.create_repo(number, w.owner as i64, "repo").await.unwrap();
     wabidb::engine::wabi_store::WabiStore::lore_create_repo(&*w.state.wdb, number, "repo", "embedded://repo", w.owner as i64).await.unwrap();
-    w.state.set_lore_service(lore).await;
+    w.state.set_lore_service(lore.clone()).await;
     let base = format!("/addons/lore/repos/{number}");
     let send = async |who: u64, method: &str, rest: &str, body: &'static str| {
         let request = Request::builder().method(method).uri(format!("{base}{rest}")).header("authorization", w.person(who)).header("content-type", "application/json").body(Body::from(body)).unwrap();
@@ -119,4 +119,27 @@ async fn a_change_whose_commit_failed_does_not_go_into_the_next_persons() {
     assert_eq!(send(w.owner, "PUT", "/files/next.txt?message=next", "words").await, 200);
     assert_eq!(commits(&folder)[1..], ["admin-deletes: mine.txt", "next: next.txt"]);
     assert!(changes().await.contains(&("mine.txt".into(), "delete".into(), w.admin)));
+
+    // An upload that had to be reviewed first is not finished on the project's own branch.
+    lore.set_auto_branch_on_upload(number, true).await.unwrap();
+    std::fs::write(&broken, "").unwrap();
+    assert!(send(w.admin, "PUT", "/files/for-review.txt?message=for-review", "words").await >= 500);
+    std::fs::remove_file(&broken).unwrap();
+    let before = commits(&folder);
+    assert_eq!(send(w.owner, "POST", "/branches", r#"{"name":"side"}"#).await, 200);
+    assert_eq!(commits(&folder), before, "it passed the review by");
+    lore.set_auto_branch_on_upload(number, false).await.unwrap();
+
+    // One that failed before its file arrived is nobody's change, although a file is there.
+    let never = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, "next.txt", "never", w.admin as i64, Some("another content"));
+    lore.begin_change(number, never, None).await.unwrap();
+    assert!(lore.finish_changes(number).await.is_empty());
+    // One that is in the project and was not written down is, once.
+    let mut there = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, "late.txt", "late", w.admin as i64, Some("abc"));
+    there.revision = Some("a-revision".into());
+    lore.begin_change(number, there, None).await.unwrap();
+    for name in ["side-2", "side-3"] {
+        assert_eq!(send(w.owner, "POST", "/branches", if name == "side-2" { r#"{"name":"side-2"}"# } else { r#"{"name":"side-3"}"# }).await, 200);
+    }
+    assert_eq!(changes().await.iter().filter(|change| change.0 == "late.txt").count(), 1);
 }

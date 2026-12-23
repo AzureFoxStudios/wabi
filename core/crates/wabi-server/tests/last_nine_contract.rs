@@ -109,6 +109,11 @@ async fn a_breakout_room_made_shorter_by_hand_stays_so() {
     keep(&w, &one, "live").await;
     keep(&w, &above, "7d").await;
     assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("live", "7d"));
+    // Also when the voice room had that very time in between.
+    keep(&w, &one, "1d").await;
+    keep(&w, &above, "1d").await;
+    keep(&w, &above, "7d").await;
+    assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("1d", "7d"));
 }
 
 // ── A file that is missing after a restart ──────────────────────────────────
@@ -131,6 +136,7 @@ async fn nobody_loses_their_sign_in_while_the_server_misses_a_file() {
     let w = world().await;
     let hall = chat_room(&w, "hall", &[w.owner, w.hana]).await;
     let guest = w.guest("visitor", &hall).await;
+    let bot = w.bot("greeter", &[&hall]).await;
     let (visitor, hana, owner) = (w.as_guest(guest), w.person(w.hana), w.person(w.owner));
     assert_eq!(w.call(Method::GET, "/channels", &visitor, Value::Null).await.0, 200);
     ban(&w, w.milo).await;
@@ -149,6 +155,8 @@ async fn nobody_loses_their_sign_in_while_the_server_misses_a_file() {
             assert!(!answer.to_lowercase().contains(word), "the app gives up for good on {word}: {answer}");
         }
     }
+    assert_eq!(w.call(Method::GET, "/bot/rooms", &bot.key, Value::Null).await.0, 503, "a bot comes again too");
+    assert_eq!(w.call(Method::GET, "/bot/rooms", "Bot wbt_not_a_key", Value::Null).await.0, 401);
     assert_eq!(w.call(Method::GET, "/channels", &owner, Value::Null).await.0, 200, "the owner gets in");
     socket(&w, &app, w.owner).await;
     // Nor is their account taken away while they cannot come, or before they had the time to.
