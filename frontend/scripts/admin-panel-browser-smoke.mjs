@@ -91,7 +91,7 @@ try {
 	await page.locator('.admin-back-btn').click();
 	await page.locator('.admin-center-stage').waitFor({ state: 'detached' });
 	// The second way in: Settings, then a destination on its Admin page.
-	await page.getByRole('button', { name: 'Server settings', exact: true }).click();
+	await page.getByRole('button', { name: 'Your settings', exact: true }).click();
 	await page.getByText('Admin', { exact: true }).first().click();
 	await page.locator('.admin-destination').first().click();
 	try {

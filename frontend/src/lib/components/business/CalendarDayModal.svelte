@@ -29,7 +29,7 @@
 	}
 </script>
 
-<BaseModal isOpen onClose={closeModal} size="md" title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
+<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('common.close')} title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed day-detail-modal">
 		<div class="day-detail-content">

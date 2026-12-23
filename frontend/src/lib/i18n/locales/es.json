@@ -10342,5 +10342,8 @@
     "image_copied": "Imagen copiada.",
     "copy_failed": "No se pudo copiar.",
     "download_failed": "No se pudo descargar la imagen."
+  },
+  "hub": {
+    "your_settings": "Tus ajustes"
   }
 }

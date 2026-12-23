@@ -25,7 +25,7 @@
 	export let onSubmit: () => void = () => {};
 </script>
 
-<BaseModal isOpen onClose={onClose} size="md" title={editingProject ? $_('project_modal.edit_project') : $_('project_modal.new_project')}>
+<BaseModal isOpen onClose={onClose} size="md" closeLabel={$_('common.close')} title={editingProject ? $_('project_modal.edit_project') : $_('project_modal.new_project')}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={onSubmit}>

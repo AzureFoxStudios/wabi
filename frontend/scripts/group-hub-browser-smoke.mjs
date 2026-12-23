@@ -130,6 +130,7 @@ try {
   }), { request: addRequest, updated: withSecond });
   await conversation.getByRole('button', { name: 'Remove Second from group' }).waitFor();
   await conversation.getByRole('button', { name: 'Remove Second from group' }).click();
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Remove', exact: true }).click();
   const removeRequest = await page.evaluate(id => window.__group.sent().filter(([event, request]) =>
     event === 'kick-group-member' && request.channelId === id).at(-1)?.[1], channel.id);
   assert.equal(removeRequest?.targetUserId, 'user-2');

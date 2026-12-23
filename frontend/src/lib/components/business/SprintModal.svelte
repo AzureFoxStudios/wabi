@@ -19,7 +19,7 @@
 	export let onDeleteSprint: (sprint: Sprint) => void = () => {};
 </script>
 
-<BaseModal isOpen onClose={onClose} size="md" title={editingSprint ? $_('sprint_modal.edit_sprint') : $_('sprint_modal.new_sprint')}>
+<BaseModal isOpen onClose={onClose} size="md" closeLabel={$_('common.close')} title={editingSprint ? $_('sprint_modal.edit_sprint') : $_('sprint_modal.new_sprint')}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={onSubmit}>

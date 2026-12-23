@@ -72,12 +72,16 @@ try {
 
   await page.getByRole('button', { name: 'Remove Second from group', exact: true }).focus();
   await page.keyboard.press('Enter');
+  const answer = (name) => page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name, exact: true }).click();
+  assert.equal(await sent('kick-group-member'), undefined, 'nobody is removed before the question is answered');
+  await answer('Remove');
   const kicked = { ...added, members: ['user-1', 'user-3'], membershipRevision: '3' };
   await acknowledge('kick-group-member', 'kick', kicked);
   await page.getByText('2 members', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Remove Second from group', exact: true }).count(), 0);
   await page.evaluate(() => window.__group.seedViews());
   await page.getByRole('button', { name: 'Leave Group' }).click();
+  await answer('Leave group');
   const leave = await sent('leave-group');
   await page.getByText('Launch team', { exact: true }).waitFor();
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '4', reason: 'leave' });
