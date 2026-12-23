@@ -1497,7 +1497,7 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 
 ### WS-7 — Tauri hardening
 - Replaced `csp: null` with pragmatic CSP.
-- `open_external_url` allowlists http/https schemes only.
+- `open_external_url` allowlists http, https, mailto and tel only; a mail link is rebuilt without fields that could attach a local file.
 
 ### New environment variables
 | Variable | Purpose |

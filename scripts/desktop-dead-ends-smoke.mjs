@@ -307,6 +307,13 @@ const sections = {
     const title = await soon(() => windows('#general').at(-1), 6000);
     check(`"${item}" opens a window`, title, (await execute('return __watched.console')).filter((line) => /Detached|window/i.test(line)).join(' | ').slice(0, 300));
   },
+  async ownPage() {
+    await execute('document.querySelector(\'[aria-label="Settings"]\').click()');
+    await waitFor(() => execute('const tab = document.getElementById("settings-tab-privacy"); tab?.click(); return Boolean(document.querySelector("#settings-panel a[href=\\"/privacy\\"]"))'), 'the link to the privacy page');
+    const got = await newlyOpened(() => execute('document.querySelector("#settings-panel a[href=\\"/privacy\\"]").click()'));
+    check('a page of Wabi in a new tab opens in the browser', got.join() === `${origin}/privacy`, JSON.stringify(got));
+    await execute('document.querySelector(".wabi-settings-modal .settings-close").click()');
+  },
   async restart() {
     const layout = () => execute('return JSON.stringify(Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("wabi:dock-layout")).map((key) => [key, JSON.parse(localStorage[key])])))').then(JSON.parse);
     await soon(() => execute('const stub = document.querySelector(".stub[aria-label=People]"); stub?.click(); return Boolean(stub)'));

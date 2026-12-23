@@ -16,7 +16,7 @@ class FakeLink {
 }
 
 /** A window with just what the module uses; `later` runs what waits for the end of an event. */
-function page(options: { frames?: string[]; origin?: string; open?: () => Promise<unknown>; isFile?: (url: URL) => boolean } = {}) {
+function page(options: { frames?: string[]; origin?: string; open?: () => Promise<unknown>; isFile?: (url: URL) => boolean; server?: string } = {}) {
 	const listeners = new Map<string, (event: unknown) => void>();
 	const waiting: (() => void)[] = [];
 	const opened: string[] = [];
@@ -40,7 +40,8 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 		open: async (url) => { opened.push(url); await options.open?.(); },
 		failed: (place) => { failures.push(place); },
 		openFile: async (url, how) => { files.push([url, how]); },
-		isFile: options.isFile ?? (() => false)
+		isFile: options.isFile ?? (() => false),
+		server: () => options.server ?? ''
 	});
 	return {
 		view, opened, files, native, listeners, stop, originalOpen,
@@ -115,6 +116,15 @@ describe('clicks', () => {
 			expect(link.attributes).toEqual(attributes);
 		}
 		expect(at.opened).toEqual([]);
+	});
+
+	test('a page of ours in a new tab opens in the browser, at the server', () => {
+		const at = page({ server: 'https://home.example' });
+		at.click({ href: '/privacy?x=1#part', target: '_blank' });
+		expect(at.opened).toEqual(['https://home.example/privacy?x=1#part']);
+		for (const attributes of [{ href: '/privacy' }, { href: '#part', target: '_blank' }] as Attributes[]) at.click(attributes);
+		page().click({ href: '/privacy', target: '_blank' });
+		expect(at.opened.length).toBe(1);
 	});
 
 	test('a link that belongs to a frame in the page keeps going there', () => {

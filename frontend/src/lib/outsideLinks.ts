@@ -31,6 +31,7 @@ type Deps = {
 	failed: (place: LinkPlace) => void;
 	openFile: (url: string, options: { view: boolean; name?: string }) => Promise<void>;
 	isFile?: (url: URL) => boolean;
+	server?: () => string;
 };
 
 async function openNatively(url: string): Promise<void> {
@@ -54,6 +55,12 @@ export function installOutsideLinks(
 		try { return new URL(address.startsWith('/uploads/') ? currentServer() + address : address, doc.baseURI); } catch { return null; }
 	};
 	const place = (url: URL) => placeOf(url, view.location.origin, deps.isFile);
+	/** "A page of ours in a new tab": no tab opens here, and the server has the same page for the browser. */
+	const asOnServer = (url: URL): URL => {
+		const own = `${view.location.origin}/`, server = (deps.server ?? currentServer)();
+		if (!server || !url.href.startsWith(own) || url.href.split('#')[0] === doc.baseURI.split('#')[0]) return url;
+		return parse(`${server}/${url.href.slice(own.length)}`) ?? url;
+	};
 	const send = (url: URL, where: LinkPlace) => void deps.open(url.href).catch(() => deps.failed(where));
 
 	function onClick(event: MouseEvent): void {
@@ -61,14 +68,15 @@ export function installOutsideLinks(
 		if (event.button !== (event.type === 'click' ? 0 : 1)) return;
 		const link = event.composedPath().find((node) => (node as Element).matches?.('a[href],area[href]')) as Element | undefined;
 		if (!link) return;
-		const url = parse(link.getAttribute('href')!);
+		const written = parse(link.getAttribute('href')!);
+		const target = link.getAttribute('target');
+		const url = written && (target === '_blank' ? asOnServer(written) : written);
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return;
 		// "Save this file": the browser part ignores that wish for a file of another
 		// address, and the community's server is one here.
 		const download = link.getAttribute('download');
 		if (download !== null && where !== 'file') return;
-		const target = link.getAttribute('target');
 		if (target && Array.from(doc.querySelectorAll('iframe[name]')).some((frame) => frame.getAttribute('name') === target)) return;
 		// A new window never opens in the desktop app, so with this target the
 		// link does nothing by itself, even when a handler stops the event before
