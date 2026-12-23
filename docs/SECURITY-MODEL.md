@@ -118,7 +118,7 @@ in `private_chat_choices_contract.rs`.
 
 #### Hidden rooms and other people's private chats
 
-On the branch `claude/rooms-and-handovers`, not in `main`.
+On the audit branch, not in `main`.
 
 - **A room that somebody may not see because of its role answers like one that is not there** (404), on every
   route and live event, also for moderators and a room for admins. `channel_access::room_is_secret` decides it.
@@ -137,7 +137,7 @@ Contract: `tests/rooms_and_handovers_contract.rs`.
 
 #### Nobody waits for one slow person
 
-On the branch `claude/rooms-and-handovers`, not in `main`.
+On the audit branch, not in `main`.
 
 A ban, a role change and every action that needs a right share one gate. It is not held while the server sends to the
 network or while a program runs:
@@ -395,7 +395,7 @@ writing when the ban was saved is written. Contract: `tests/whole_branch_review_
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
 work.
 
-**What a former owner keeps (branch `claude/rooms-and-handovers`).** With every change of owner (a
+**What a former owner keeps (on the audit branch, not in `main`).** With every change of owner (a
 handover, the operator's reset, a recovery code) the unused invitations of the former owner end, and so do
 their unused pairing codes for helper machines of every kind and those of which nobody wrote
 down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an

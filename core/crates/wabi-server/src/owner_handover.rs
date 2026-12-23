@@ -85,6 +85,10 @@ impl OwnerHandover {
         }
     }
 
+    pub(crate) fn file_is_damaged(&self) -> bool {
+        self.store.is_damaged()
+    }
+
     /// "I know": nothing more is shown until the next handover.
     pub(crate) fn known(&self, owner: i64) -> std::result::Result<(), SidecarError> {
         self.store.update(|saved| if saved.owner_user_id == owner { saved.known = true })

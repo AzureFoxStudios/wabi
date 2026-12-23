@@ -78,6 +78,8 @@ pub const FILES: &[SmallFile] = &[
     file("lore_roles.json", "who may do what in Lore", "Saving a Lore role starts a new one.", |state| state.lore_roles.is_damaged()),
     file("node_registry.json", "the paired helper machines and the hashes of their secrets",
         "", |state| crate::nodes::file_is_damaged(&at(state, "node_registry.json"))),
+    file("owner_handover.json", "when the server last got another owner, for the notice about old bot keys",
+        "The next change of owner writes it anew. Until then, give each bot a new key to be sure.", |state| state.owner_handover.file_is_damaged()),
     file("service_endpoints.json", "the services on this machine that members may be given", "",
         |state| crate::api::service_access::file_is_damaged(&at(state, "service_endpoints.json"))),
     file("staff-password-resets-v1.json", "which passwords staff reset", "",
