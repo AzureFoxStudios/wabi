@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from 'bun:test';
-import { readable } from 'svelte/store';
+import { readable, writable } from 'svelte/store';
 
 class Storage {
 	private items = new Map<string, string>();
@@ -13,9 +13,10 @@ Object.assign(globalThis, { window: win, location, localStorage: new Storage(), 
 let desktop = false;
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isTauriRuntime: () => desktop }));
-mock.module('$lib/motion/animationQuality', () => ({ windowsEnabled: readable(true) }));
+const windows = writable(true);
+mock.module('$lib/motion/animationQuality', () => ({ windowsEnabled: windows }));
 mock.module('$lib/i18n', () => ({ _: readable((key: string) => key) }));
-const { canOpenInWindow, readDetachedPanel } = await import('./detachedPanels');
+const { canOpenDetachedPanel, canOpenInWindow, readDetachedPanel } = await import('./detachedPanels');
 const { setConfiguredServerUrl } = await import('./serverUrl');
 const { channelPanelManifest } = await import('./channelDockPanelIds');
 
@@ -40,4 +41,17 @@ test('the desktop app offers no window while only this one knows the server; a p
 		expect(canOpenInWindow(chat)).toBe(unremembered);
 	}
 });
-afterEach(() => { desktop = false; });
+
+// Settings › Layout & panels.
+test('"Keep panels inline" does what it says: no panel or room is offered a window of its own', () => {
+	const chat = channelPanelManifest({ id: 'c1', name: 'general' })!;
+	setConfiguredServerUrl('https://a.example', true);
+	for (const where of [true, false]) {
+		desktop = where;
+		windows.set(true);
+		expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([true, true]);
+		windows.set(false);
+		expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([false, false]);
+	}
+});
+afterEach(() => { desktop = false; windows.set(true); });

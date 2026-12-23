@@ -258,10 +258,6 @@ describe('Layout & panels', () => {
 		expect(layoutPage).toContain('dockLimitOptions(MAX_DOCK_STACK_LIMIT)');
 		expect(inEnglish(layoutPage)).toMatch(/<Select\s+ariaLabel="Panels pinned side by side"[\s\S]*?options=\{dockLimits\}/);
 	});
-
-	test('"Keep panels inline" does what it says: panels are not offered a window of their own', () => {
-		expect(read('../../detachedPanels.ts')).toContain('return standsAlone(panel) && get(windowsEnabled);');
-	});
 });
 
 describe('Chat background', () => {
