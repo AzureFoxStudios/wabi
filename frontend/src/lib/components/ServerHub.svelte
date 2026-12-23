@@ -31,7 +31,7 @@
 		<div class="server-hub-top">
 			<h2 id="server-hub-title" class="server-hub-title">{welcome ? $_('server_hub.welcome') : $_('server_hub.server_home')}</h2>
 			<div class="server-tools">
-				<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('settings')}>{$_('settings.title')}</button>
+				<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('settings')}>{$_('hub.your_settings')}</button>
 				{#if canManage}<button type="button" class="w-btn w-btn--sm" on:click={() => dispatch('manage')}>{$_('server_hub.manage_server')}</button>{/if}
 				{#if welcome}<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={finishWelcome}>{$_('server_hub.explore_server')}</button>{/if}
 			</div>
