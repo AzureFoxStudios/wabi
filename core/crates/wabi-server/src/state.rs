@@ -1705,7 +1705,10 @@ impl AppState {
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
-        self.revocations.read().await.is_revoked(jti, sub, iat)
+        match crate::socketio::held_sign_ins(self) {
+            Some(held) => held.is_revoked(jti, sub, iat),
+            None => self.revocations.read().await.is_revoked(jti, sub, iat),
+        }
     }
 
     // ─── Recovery-code legacy import path ───────────────────────────────────

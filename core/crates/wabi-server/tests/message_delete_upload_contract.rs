@@ -487,3 +487,41 @@ async fn a_removed_bot_post_closes_the_bots_own_files_it_names() {
     deleted(&server, server.anna, &room, &message).await;
     assert_eq!(opens(&server, &hers).await, StatusCode::OK);
 }
+
+/// Closing the files can take a while and ends with a wait for the membership
+/// gate. A ban holds that gate and then asks for the sign-ins: a delete that
+/// still held its own would stop the ban, and everybody behind it, for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_that_waits_to_tell_people_does_not_hold_up_the_sign_ins() {
+    let server = Arc::new(Server::start().await);
+    let room = community_room(&server, "ban-meets-delete").await;
+    let mut names = Vec::new();
+    for _ in 0..20 { names.push(server.upload(&room, server.anna, BYTES).await); }
+    let message = send_files(&server, server.anna, &room, &names.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let mut socket = server.socket(server.anna).await;
+    let state = server.state.clone();
+    let gate = state.membership_gate.clone();
+    // Somebody reading: the ban below waits for them, and the delete's last step behind the ban.
+    let reader = gate.clone().read_owned().await;
+    let ban = async {
+        while !state.wdb.get_message_typed(&message).await.unwrap().is_some_and(|row| row.is_deleted) {
+            tokio::time::sleep(Duration::from_micros(200)).await;
+        }
+        let writer = tokio::spawn(gate.clone().write_owned());
+        while gate.try_read().is_ok() { tokio::task::yield_now().await; }
+        for name in &names {
+            while !state.upload_registry.is_revoked(name).await { tokio::time::sleep(Duration::from_millis(2)).await; }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let free = tokio::time::timeout(Duration::from_secs(3), state.revocations.write()).await.is_ok();
+        drop(reader);
+        drop(writer.await.unwrap());
+        free
+    };
+    let (free, (event, answer)) = tokio::join!(
+        ban,
+        socket.ask("delete-message", json!({"channelId": room, "messageId": message}), &["message-deleted", "delete-error"])
+    );
+    assert_eq!(event, "message-deleted", "{answer}");
+    assert!(free, "the delete kept its sign-in check while it waited for the membership gate");
+}
