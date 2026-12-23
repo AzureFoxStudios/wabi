@@ -1647,8 +1647,6 @@
     "title": "{name} can’t be shown inside the desktop app",
     "text": "It opens in your own browser instead.",
     "open": "Open in browser",
-    "file_title": "The desktop app can’t show {name} files",
-    "file_text": "Save it, or open this community in your browser to look at it there.",
     "save_text": "Save it to look at it on this computer.",
     "save": "Save the file"
   },
@@ -4385,6 +4383,7 @@
     "changed_recently": "Changed recently"
   },
   "model_viewer": {
+    "part_elsewhere": "This model keeps a part of itself in another place. Wabi does not load that part.",
     "shaded": "Shaded",
     "normals": "Normals",
     "wireframe": "Wireframe",
@@ -5087,6 +5086,7 @@
     "lightbox_close_video": "Close video lightbox"
   },
   "model_tab": {
+    "sample_failed": "The sample could not be loaded. Try again.",
     "remote_model": "Remote model",
     "recent_models": "Recent models",
     "temp_suffix": " (temp)",

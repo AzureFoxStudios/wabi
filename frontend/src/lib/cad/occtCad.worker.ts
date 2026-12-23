@@ -1,7 +1,11 @@
 /// <reference lib="webworker" />
 
-const OCCT_MODULE_URL = 'https://esm.sh/@sunbox/occt-import-js@0.0.28';
-const OCCT_WASM_URL = 'https://cdn.jsdelivr.net/npm/@sunbox/occt-import-js@0.0.28/dist/occt-import-js.wasm';
+import openCascade from '@sunbox/occt-import-js';
+import wasmUrl from '@sunbox/occt-import-js/dist/occt-import-js.wasm?url';
+import { forbidTextAsCode } from './embindWithoutEval';
+
+// Before the library starts, and in this worker only: nothing else runs here.
+forbidTextAsCode(self as unknown as { Function: FunctionConstructor });
 
 interface ImportMessage {
 	id: string;
@@ -43,15 +47,9 @@ let occtPromise: Promise<any> | null = null;
 async function getOcct(): Promise<any> {
 	if (!occtPromise) {
 		occtPromise = (async () => {
-			const [module, wasmResponse] = await Promise.all([
-				import(/* @vite-ignore */ OCCT_MODULE_URL),
-				fetch(OCCT_WASM_URL)
-			]);
-			if (!wasmResponse.ok) throw new Error(`Could not load OpenCascade WASM (${wasmResponse.status}).`);
-			const factory = (module as any).default || module;
-			if (typeof factory !== 'function') throw new Error('OpenCascade importer module did not expose an initializer.');
-			const wasmBinary = await wasmResponse.arrayBuffer();
-			return factory({ wasmBinary });
+			const wasmResponse = await fetch(wasmUrl);
+			if (!wasmResponse.ok) throw new Error(`Could not load the OpenCascade reader from this Wabi server (${wasmResponse.status}).`);
+			return openCascade({ wasmBinary: await wasmResponse.arrayBuffer() });
 		})();
 		occtPromise.catch(() => { occtPromise = null; });
 	}

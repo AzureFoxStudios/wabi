@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
+import { onDemandAssets } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -50,6 +51,8 @@ if (env.STATIC_BUILD) {
 	await collect(immutable);
 	files.sort();
 	if (files.length === 0) throw new Error('[build] Static output has no immutable application assets');
+	const onDemand = onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8')));
+	const precached = files.filter(file => !onDemand.has(file));
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');
 	const shell = await readFile(join(output, 'index.html'));
@@ -59,7 +62,7 @@ if (env.STATIC_BUILD) {
 		throw new Error('[build] Service worker precache markers are missing');
 	}
 	const buildId = createHash('sha256').update(shell).update(JSON.stringify(files)).update(sw).digest('hex').slice(0, 16);
-	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(files)};`));
-	await writeFile(join(output, 'precache-manifest.json'), JSON.stringify({ buildId, assets: files }));
-	console.log(`[build] Prepared ${files.length} immutable assets for offline use (${buildId})`);
+	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(precached)};`));
+	await writeFile(join(output, 'precache-manifest.json'), JSON.stringify({ buildId, assets: precached, onDemand: files.filter(file => onDemand.has(file)) }));
+	console.log(`[build] Prepared ${precached.length} immutable assets for offline use, ${files.length - precached.length} more on demand (${buildId})`);
 }

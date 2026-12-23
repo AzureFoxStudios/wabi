@@ -13,9 +13,6 @@
   import DwgCadViewer from '$lib/components/cad/DwgCadViewer.svelte';
   import OcctCadViewer from '$lib/components/plugins/OcctCadViewer.svelte';
   import ThreeMFViewer from '$lib/components/plugins/ThreeMFViewer.svelte';
-  import EmbedNotice from '$lib/components/EmbedNotice.svelte';
-  import { embedsBlocked } from '$lib/desktopEmbeds';
-  import { getServerUrl } from '$lib/serverUrl';
   import ModelOpenMenu from '$lib/components/ModelOpenMenu.svelte';
   import { openModelAssetAt } from '$lib/modelOpenActions';
   import {
@@ -167,9 +164,6 @@
     {:else}
       <PreviewState mode="start" title={$_('model_launcher.activate_cad')} detail={$_('model_launcher.cad_layouts', { values: { name: fileName } })} onstart={() => (cadPreviewActive = true)} />
     {/if}
-  {:else if previewKind === 'cad-3d' && embedsBlocked()}
-    <!-- Their engine is a program of another site, which the desktop app's rules keep out. -->
-    <EmbedNotice name={ext.toUpperCase()} href={getServerUrl()} file={safeSrc} {fileName} />
   {:else if previewKind === 'cad-3d'}
     {#if ext === '3mf'}
       <ThreeMFViewer {src} {fileName} {height} {fullBleed} {lazyLoad} bind:hideUi />

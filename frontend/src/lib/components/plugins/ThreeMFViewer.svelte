@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { load3mfLoader, loadGltfExporter, readModel } from '$lib/threeEngine';
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { _ } from '$lib/i18n';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
 	import { onDestroy } from 'svelte';
@@ -21,7 +22,6 @@
 		hideUi?: boolean;
 	} = $props();
 
-	const THREE_BASE = 'https://esm.sh/three@0.181.1';
 	let started = $state(!lazyLoad);
 	let converting = $state(false);
 	let previewSrc = $state('');
@@ -46,23 +46,17 @@
 
 	function revokePreview(): void {
 		if (!previewSrc) return;
-		URL.revokeObjectURL(previewSrc);
+		revokeLocalFileUrl(previewSrc);
 		previewSrc = '';
 	}
 
-	async function convert3mf(source: string, sourceName: string, requestGeneration: number): Promise<void> {
+	async function convert3mf(source: string, sourceName: string, requestGeneration: number, signal: AbortSignal): Promise<void> {
 		let root: any = null;
 		try {
-			const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-			const [{ ThreeMFLoader }, { GLTFExporter }] = await Promise.all([
-				loadModule(`${THREE_BASE}/examples/jsm/loaders/3MFLoader`),
-				loadModule(`${THREE_BASE}/examples/jsm/exporters/GLTFExporter`)
-			]);
+			const [ThreeMFLoader, GLTFExporter, bytes] = await Promise.all([load3mfLoader(), loadGltfExporter(), readModel(source, signal)]);
 			if (requestGeneration !== generation) return;
 
-			const loader = new ThreeMFLoader();
-			root = await loader.loadAsync(await signedUploadUrl(source));
-			if (requestGeneration !== generation) return;
+			root = new ThreeMFLoader().parse(bytes);
 			root.name ||= sourceName;
 			root.updateMatrixWorld?.(true);
 
@@ -75,7 +69,7 @@
 			if (requestGeneration !== generation) return;
 			if (!(result instanceof ArrayBuffer)) throw new Error($_('three_mf.no_glb'));
 
-			previewSrc = URL.createObjectURL(new Blob([result], { type: 'model/gltf-binary' }));
+			previewSrc = localFileUrl(new Blob([result], { type: 'model/gltf-binary' }));
 		} catch (reason) {
 			if (requestGeneration === generation) {
 				error = reason instanceof Error ? reason.message : $_('three_mf.could_not_import');
@@ -106,9 +100,11 @@
 		revokePreview();
 		error = '';
 		converting = true;
-		void convert3mf(source, sourceName, requestGeneration);
+		const reading = new AbortController();
+		void convert3mf(source, sourceName, requestGeneration, reading.signal);
 
 		return () => {
+			reading.abort();
 			if (generation === requestGeneration) generation += 1;
 		};
 	});
