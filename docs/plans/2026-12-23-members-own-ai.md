@@ -146,7 +146,7 @@ keeper cannot open. Proved and repaired:
 - An older copy put in place while the server runs freed a known AI.
 - Repaired permissions were not noticed. The owner's pause was lost while the file was damaged.
 - Staff saw who had reported their own AI.
-- Lore repositories made by a member's AI did not count its keeper's rank. Found by reading; the test needs the Lore add-on.
+- Lore repositories made by a member's AI did not count its keeper's rank. Test: `tests/lore_member_ai_contract.rs`, with the Lore add-on.
 
 Kept, and written down: people can queue Project work for a paused AI that is shared with them; it waits. An admin cannot
 delete their own AI's messages as staff; the owner can. After a restart with an older or missing file a member's AI looks like the owner's.
