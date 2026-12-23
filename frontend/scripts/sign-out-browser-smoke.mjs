@@ -171,16 +171,63 @@ try {
 		await context.close();
 	});
 
-	step('a chat in a window of its own', async () => {
-		const here = await api.signIn('member_fixture');
+	/** A channel in a window of its own, opened by the app as a person does it. */
+	const channelWindow = async (page, person) => {
+		const channel = (await api('/channels', { token: person.token, method: 'GET' })).body.channels.find((one) => one.channel_type === 'text' || one.type === 'text' || one.kind === 'text');
+		const [popup] = await Promise.all([
+			page.waitForEvent('popup'),
+			page.evaluate(async (id) => (await import('/src/lib/detachedPanels.ts')).openChannelWindow({ id, name: 'not its name' }), channel.id)
+		]);
+		popup.setDefaultTimeout(60_000);
+		await composer(popup).first().waitFor();
+		return { popup, channel };
+	};
+	const composer = (popup) => popup.locator('textarea:visible, [contenteditable=true]:visible');
+	/** Nothing of the chat may stay on this screen, and it says why. */
+	const stopped = async (popup) => {
+		await popup.getByRole('alert').getByText('You are signed out').waitFor({ timeout: 30_000 });
+		assert.equal(await composer(popup).count(), 0, 'the chat is still on the screen');
+	};
+
+	for (const remember of [true, false]) step(`a chat in a window of its own, ${remember ? 'with a remembered sign-in' : 'with the one the main window lends'}`, async () => {
+		const here = await api.signIn('member_fixture'), somebody = await api.signIn('second_fixture');
 		const context = await app.device();
-		const page = await app.tab(context, here, { remember: true });
-		const channel = (await api('/channels', { token: here.token, method: 'GET' })).body.channels.find((one) => one.channel_type === 'text' || one.type === 'text' || one.kind === 'text').id;
-		const popup = await context.newPage();
-		await popup.goto(`${app.address}/detached?kind=channel-chat&channelId=${encodeURIComponent(channel)}`);
-		await popup.locator('textarea:visible, [contenteditable=true]:visible').first().waitFor({ timeout: 60_000 });
+		const page = await app.tab(context, here, { remember });
+		const { popup, channel } = await channelWindow(page, here);
+		await popup.getByRole('heading', { name: `#${channel.name}`, exact: true }).waitFor();
+		assert.equal(await popup.getByText('not its name').count(), 0, 'the name comes from the server');
+		assert.equal(await popup.evaluate(() => Object.keys(sessionStorage).some((key) => key.startsWith('wabi_refresh_token:') && !localStorage.getItem(key.replace('wabi_refresh_token:', 'wabi_persisted_refresh_token:')))), false, 'a borrowing window keeps nothing to renew with');
+		// Somebody else in this browser signs out: that is not this window's sign-in.
+		const theirs = await app.tab(context, somebody);
+		await signOut(theirs);
+		await loginPage(theirs).waitFor();
+		await popup.waitForTimeout(500);
+		assert.ok(await composer(popup).count(), 'another person’s sign-out closed this window');
 		await page.keyboard.press('Control+Shift+O');
-		await loginPage(popup).waitFor({ timeout: 30_000 });
+		await stopped(popup);
+		await app.picture(popup, `window-signed-out-${remember ? 'remembered' : 'lent'}`);
+		await context.close();
+	});
+
+	step('a window left open while the main one changes accounts', async () => {
+		const first = await api.signIn('member_fixture'), second = await api.signIn('second_fixture');
+		const context = await app.device();
+		const page = await app.tab(context, first);
+		const { popup } = await channelWindow(page, first);
+		// The sign-in changed where no panels are, so nobody told the window.
+		await page.evaluate((person) => {
+			const scope = encodeURIComponent(person.origin);
+			sessionStorage.setItem(`wabi_auth_token:${scope}`, person.token);
+			sessionStorage.setItem(`wabi_refresh_token:${scope}`, person.refresh);
+			localStorage.setItem(`wabi_username:${scope}`, person.name);
+			localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.id));
+		}, second);
+		await page.reload();
+		await page.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
+		assert.equal(await popup.evaluate(async () => (await import('/src/lib/api/authRefresh.ts')).tryRefresh()), false, 'it took the other account’s token');
+		await stopped(popup);
+		assert.equal(await popup.evaluate((origin) => sessionStorage.getItem(`wabi_auth_token:${encodeURIComponent(origin)}`), second.origin), null);
+		assert.equal(await api.signedIn(second), true, 'the main window’s sign-in is untouched');
 		await context.close();
 	});
 
