@@ -13,7 +13,6 @@ export const ALLOWED: { where: string; why: string }[] = [
 	{ where: 'lib/components/CallsPanel.svelte markup: person.picture', why: 'The list it is taken from is built with mediaUrl.' },
 	{ where: 'lib/components/VoiceView.svelte markup: person.picture', why: 'The list it is taken from is built with mediaUrl.' },
 	{ where: 'lib/components/admin/FrontendMetadataPanel.svelte markup: source', why: 'Set just above with resolveFrontendMetadataAssetUrl.' },
-	{ where: 'lib/components/ProfileMedia.svelte image: src', why: 'Every caller passes mediaUrl; it asks for a new link itself when one is refused.' },
 	{ where: 'lib/components/plugins/model-loader.worker.ts load: src', why: 'ModelViewer3D signs the address before it starts the worker.' },
 	{ where: 'lib/components/message/MessageFileContent.svelte markup: plainFileUrl', why: 'The model viewer remembers a file by its plain address and signs it when it loads.' },
 	{ where: 'lib/components/login/LaunchPanel.svelte markup', why: 'The banner of the server, which is public before sign-in.' },

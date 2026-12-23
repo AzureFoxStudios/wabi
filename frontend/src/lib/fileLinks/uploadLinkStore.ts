@@ -13,7 +13,7 @@ import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import * as serverUrl from '$lib/serverUrl';
 import {
-	batchNames, dropLongerThan, interpretSignResponse, linkEnd, markedPlainPath, needsRenewal, uploadNameOf,
+	batchNames, dropLongerThan, interpretSignResponse, isWaiting, linkEnd, markedPlainPath, needsRenewal, realUrl, uploadNameOf, waitingUrl,
 	type LinkEntry, type LinkMode, type SignAnswer
 } from './uploadLinks';
 
@@ -37,15 +37,24 @@ export type LinkDeps = {
 	/** Get a new sign-in token whatever the old one says. */
 	refresh: (server: string) => Promise<boolean>;
 	now: () => number;
+	/** How the server answers for a file now, without its bytes; 0 without an answer. */
+	probe: (url: string) => Promise<number>;
+	sleep: (ms: number) => Promise<unknown>;
 };
 
 const RETRY_MS = 20_000;
+/** A server that says nothing for this long gets the plain address meanwhile. */
+const PATIENCE_MS = 3_000;
+/** How often a file is tried again when the server says "too many requests". */
+const BUSY_TRIES = 12;
 const REQUEST_TIMEOUT_MS = 20_000;
 
 type Pending = { promise: Promise<void>; names: Set<string>; done: () => void };
 
 type Account = {
 	mode: LinkMode;
+	/** The first question has been under way for too long. */
+	impatient: boolean;
 	renewBeforeSeconds: number;
 	linkSeconds: number;
 	links: Map<string, LinkEntry>;
@@ -80,7 +89,7 @@ export function createUploadLinks(deps: LinkDeps) {
 		const key = JSON.stringify([server, accountOf(token)]);
 		let found = accounts.get(key);
 		if (!found) {
-			found = { mode: 'unknown', renewBeforeSeconds: 0, linkSeconds: 0, links: new Map(), next: null, asking: new Map(), notBefore: 0, replaced: new Map() };
+			found = { mode: 'unknown', impatient: false, renewBeforeSeconds: 0, linkSeconds: 0, links: new Map(), next: null, asking: new Map(), notBefore: 0, replaced: new Map() };
 			accounts.set(key, found);
 		}
 		return found;
@@ -123,6 +132,11 @@ export function createUploadLinks(deps: LinkDeps) {
 		for (const [name, entry] of answer.links) at.links.set(name, entry);
 	}
 
+	/** Whether a link for this file, or the first answer of its server, is on its way. */
+	function waits(at: Account): boolean {
+		return deps.now() >= at.notBefore && (at.mode === 'signed' || (at.mode === 'unknown' && !at.impatient));
+	}
+
 	/** Ask for links; everything asked for in one go travels in one request. */
 	function request(server: string, at: Account, name: string): Promise<void> {
 		const running = at.asking.get(name);
@@ -132,6 +146,11 @@ export function createUploadLinks(deps: LinkDeps) {
 			const promise = new Promise<void>((resolve) => { done = resolve; });
 			const next: Pending = { promise, names: new Set(), done };
 			at.next = next;
+			if (at.mode === 'unknown') void deps.sleep(PATIENCE_MS).then(() => {
+				if (at.mode !== 'unknown' || at.impatient) return;
+				at.impatient = true;
+				tell();
+			});
 			queueMicrotask(async () => {
 				at.next = null;
 				await Promise.all(batchNames(next.names).map((names) => ask(server, at, names)));
@@ -145,8 +164,11 @@ export function createUploadLinks(deps: LinkDeps) {
 		return at.next.promise;
 	}
 
-	/** The best address to show now, without waiting. */
-	function signedFor(server: string, path: string): string {
+	/**
+	 * The best address to show now, without waiting. Null while its link is on the
+	 * way: then the browser must not be sent to ask for the file yet.
+	 */
+	function signedFor(server: string, path: string): string | null {
 		const name = uploadNameOf(path);
 		if (!name) return path;
 		const at = account(server);
@@ -156,7 +178,7 @@ export function createUploadLinks(deps: LinkDeps) {
 		const link = held(at, name);
 		if (link) return link;
 		if (deps.now() >= at.notBefore) void request(server, at, name);
-		return markedPlainPath(name);
+		return waits(at) ? null : markedPlainPath(name);
 	}
 
 	/** An address that opens the file, waiting for a link if one is needed. */
@@ -164,19 +186,36 @@ export function createUploadLinks(deps: LinkDeps) {
 		const name = uploadNameOf(path);
 		const at = name ? account(server) : null;
 		if (name && at && (at.mode === 'unknown' || at.mode === 'signed') && !held(at, name)) await request(server, at, name);
-		return signedFor(server, path);
+		return signedFor(server, path) ?? markedPlainPath(name!);
 	}
 
 	/**
-	 * A file was refused at `failed`. A different address to try, or null when
-	 * there is none: then the file itself is the problem. A link is replaced once,
-	 * however many pictures used it.
+	 * A file did not load from `failed`. The address to try now, which can be the
+	 * same one, or null when there is none: then the file itself is the problem. A
+	 * link is replaced once, however many pictures used it.
 	 */
-	function resignAfterError(server: string, failed: string): Promise<string | null> {
+	async function resignAfterError(server: string, failed: string): Promise<string | null> {
 		const path = failed.startsWith('/') ? failed : failed.slice(server.length);
 		const name = uploadNameOf(path);
 		const at = name ? account(server) : null;
-		if (!name || !at || at.mode === 'old') return Promise.resolve(null);
+		if (!name || !at || at.mode === 'old') return null;
+		// A browser does not say why a picture failed. Many files at once reach the
+		// server's limit of requests: then the address is good and only has to wait.
+		const entry = at.links.get(name);
+		if (at.mode === 'open' || (entry?.path === path && entry.expiresAt > deps.now())) {
+			for (let turn = 1; ; turn += 1) {
+				const status = await deps.probe(`${server}${path}`);
+				if (status === 429 && turn <= BUSY_TRIES) {
+					await deps.sleep(turn * 400 + Math.random() * 1600);
+					continue;
+				}
+				if (account(server) !== at) return null;
+				if (status === 404 || status === 410) return null;
+				// It opens now. Who asks counts how often: the bytes can be the problem.
+				if (status >= 200 && status < 300) return path;
+				break;
+			}
+		}
 		const key = `${name}|${linkEnd(path) ?? 'plain'}`;
 		const known = at.replaced.get(key);
 		if (known) return known;
@@ -185,13 +224,13 @@ export function createUploadLinks(deps: LinkDeps) {
 			if (at.mode === 'signed' && before && before !== path) return before;
 			at.links.delete(name);
 			await request(server, at, name);
-			const after = signedFor(server, path);
 			if (at.notBefore > deps.now()) { at.replaced.delete(key); return null; }
-			return after === path || (at.mode === 'open' && linkEnd(path) === null) ? null : after;
+			const after = signedFor(server, path);
+			return after === null || after === path || (at.mode === 'open' && linkEnd(path) === null) ? null : after;
 		})();
 		at.replaced.set(key, answer);
-		// The same plain address may be refused again after the next change.
-		if (key.endsWith('|plain')) void answer.finally(() => setTimeout(() => at.replaced.delete(key), RETRY_MS));
+		// "No other address" and a refused plain address hold for a while only.
+		void answer.then((next) => { if (next === null || key.endsWith('|plain')) void deps.sleep(RETRY_MS).then(() => at.replaced.delete(key)); });
 		return answer;
 	}
 
@@ -239,7 +278,9 @@ export const uploadLinks: UploadLinks = createUploadLinks({
 	token: (server) => getAuthToken(server),
 	fresh: (server) => ensureFreshAccessToken(server),
 	refresh: (server) => tryRefresh(server),
-	now: () => Date.now()
+	now: () => Date.now(),
+	probe: (url) => fetch(url, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).then((response) => response.status, () => 0),
+	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 });
 
 onAuthSessionCleared((server) => uploadLinks.clear(server));
@@ -258,11 +299,17 @@ export function serverOf(url: string): string | null {
 
 /**
  * The address to show for a file address: signed or marked for a server this app
- * knows, everything else as it is. Never store or send the result.
+ * knows, everything else as it is. While a link is on its way it is an empty
+ * picture, which only the page's keeper replaces: code that loads or opens a file
+ * itself asks `signedUploadUrl`. Never store or send the result.
  */
-export function signUploadUrl(url: string): string {
+export function signUploadUrl(address: string): string {
+	const url = realUrl(address);
 	const server = serverOf(url);
-	return server ? `${server}${uploadLinks.signedFor(server, plainUploadPart(url, server))}` : url;
+	if (!server) return url;
+	const path = plainUploadPart(url, server);
+	const shown = uploadLinks.signedFor(server, path);
+	return shown === null ? waitingUrl(`${server}${path}`) : `${server}${shown}`;
 }
 
 /**
@@ -277,13 +324,16 @@ export function shownUrl(url: string | null | undefined): string | undefined {
 }
 
 /** As `signUploadUrl`, but it waits for a link. For code that loads the bytes itself. */
-export async function signedUploadUrl(url: string): Promise<string> {
+export async function signedUploadUrl(address: string): Promise<string> {
+	const url = realUrl(address);
 	const server = serverOf(url);
 	return server ? `${server}${await uploadLinks.requestSigned(server, plainUploadPart(url, server))}` : url;
 }
 
-/** Another address to try after `url` was refused, or null. */
-export async function replacementUrl(url: string): Promise<string | null> {
+/** The address to try after `url` did not load, or null. It can be the same one. */
+export async function replacementUrl(address: string): Promise<string | null> {
+	if (isWaiting(address)) return signedUploadUrl(address);
+	const url = address;
 	const server = serverOf(url);
 	const next = server ? await uploadLinks.resignAfterError(server, url) : null;
 	return next === null ? null : `${server}${next}`;

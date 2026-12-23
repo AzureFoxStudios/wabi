@@ -2496,6 +2496,7 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<String> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{encode_record, WikiPageRecord};
         let now = self.now_in(channel_id);
         let slug = if slug.is_empty() {
@@ -2543,6 +2544,7 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<()> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{
             self, encode_record, encode_revision_record, WikiPageRecord, WikiRevisionRecord,
         };
@@ -2739,6 +2741,7 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<String> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
         let now = self.now_in(channel_id);
         let record = ForumPostRecord {
@@ -2782,6 +2785,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
         tags: Option<&[String]>,
     ) -> Result<String> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
         let now = self.now_in(channel_id);
         let record = ForumPostRecord {
@@ -2828,6 +2832,7 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<()> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{self, encode_record, ForumPostRecord};
         let state = self.engine.projection_state();
         let existing = forum::ForumProjection::get_post(&state, channel_id, thread_id, post_id)?;

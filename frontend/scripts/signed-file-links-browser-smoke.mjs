@@ -137,8 +137,8 @@ try {
 	const send = (page, type, text, fields) => page.evaluate(async ({ room, type, text, fields }) => (await import('/src/lib/messageStore.ts')).sendMessage(room, text, type, fields), { room, type, text, fields });
 	const nameOf = (file) => file.fileUrl.split('/').pop();
 	/** The picture of this file is drawn, not only in the page. */
-	const drawn = (page, file, within = 'img') => page.waitForFunction(({ name, within }) => [...document.querySelectorAll(within)].some((img) => img.currentSrc.includes(name) && img.complete && img.naturalWidth > 0), { name: nameOf(file), within });
-	const signedNow = (page, file) => page.waitForFunction((name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.currentSrc.includes('lk=1') && img.naturalWidth > 0), nameOf(file));
+	const drawn = (page, file, within = 'img') => page.waitForFunction(({ name, within }) => [...document.querySelectorAll(within)].some((img) => img.currentSrc.includes(name) && img.complete && img.naturalWidth > 1), { name: nameOf(file), within });
+	const signedNow = (page, file) => page.waitForFunction((name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.currentSrc.includes('lk=1') && img.naturalWidth > 1), nameOf(file));
 	const shot = async (page, name) => { if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`) }); };
 	/** As if this page never heard that the setting changed. */
 	const deaf = (page) => page.evaluate(async () => { const { socket } = await import('/src/lib/socket.ts'); let now; socket.subscribe((value) => { now = value; })(); now.off('upload-links-updated'); });
@@ -164,11 +164,40 @@ try {
 	await signedNow(page, files.late);
 	done('a picture sent after the switch shows through a link, without a reload');
 
+	// ── Many pictures, and an address of somebody else's site ──────────────────
+	const many = (await ok('/channels', { method: 'POST', token: owner.token, body: { name: 'many-pictures', channel_type: 'text' } })).id;
+	const gallery = [];
+	for (let at = 0; at < 32; at += 1) gallery.push(await upload(owner, many, `p${at}.png`, 'image/png', picture('teal')));
+	const sayIn = (page, room, type, text, fields) => page.evaluate(async ({ room, type, text, fields }) => (await import('/src/lib/messageStore.ts')).sendMessage(room, text, type, fields), { room, type, text, fields });
+	await goToRoom(page, 'many-pictures');
+	for (let at = 0; at < gallery.length; at += 4) await sayIn(page, many, 'file', 'Shared 4 files', { files: gallery.slice(at, at + 4) });
+	const foreign = `http://127.0.0.1:9/steal,${files.red.fileUrl}`;
+	await sayIn(page, many, 'text', `read this ${foreign} please`, {});
+	const full = await open();
+	const askedBefore = full.fileAnswers.length;
+	await goToRoom(full, 'many-pictures');
+	await full.waitForFunction(async (names) => {
+		const list = document.querySelector('.messages-container, .message-list, .chat-surface');
+		for (const part of [0, 0.25, 0.5, 0.75, 1]) {
+			for (const box of [list, ...(list?.querySelectorAll('*') ?? [])]) if (box && box.scrollHeight > box.clientHeight + 200) box.scrollTop = box.scrollHeight * part;
+			await new Promise((resolve) => setTimeout(resolve, 60));
+		}
+		const shown = (name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.complete && img.naturalWidth > 1);
+		window.__shown = names.filter(shown).length;
+		return names.every(shown);
+	}, gallery.map(nameOf), { timeout: 45_000, polling: 500 }).catch(async (error) => { throw new Error(`only ${await full.evaluate(() => window.__shown)} of ${gallery.length} pictures show: ${error.message}`); });
+	assert.deepEqual(full.fileAnswers.slice(askedBefore).filter(([status]) => status === 401), [], 'no file is asked for before its link is there');
+	const written = await full.evaluate((start) => [...document.querySelectorAll('a[href]')].map((link) => link.getAttribute('href')).filter((href) => href.startsWith(start)), 'http://127.0.0.1:9/');
+	assert.ok(written.length > 0 && written.every((href) => !href.includes('ls=') && !href.includes('lk=')), `a link never goes into another site's address: ${written}`);
+	await full.context().close();
+	await goToRoom(page);
+	done('32 pictures in one room all show, and no other site is given a link');
+
 	const strict = await open();
 	const everything = async (page, label) => {
 		for (const file of [files.red, files.blue, files.green, files.late]) await drawn(page, file);
-		await page.waitForFunction(() => [...document.querySelectorAll('img.emote, img.emoji-inline')].some((img) => img.naturalWidth > 0));
-		await page.waitForFunction((name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.naturalWidth > 0), avatar.split('/').pop());
+		await page.waitForFunction(() => [...document.querySelectorAll('img.emote, img.emoji-inline')].some((img) => img.naturalWidth > 1));
+		await page.waitForFunction((name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.naturalWidth > 1), avatar.split('/').pop());
 		await page.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 1 && v.duration > 60; });
 		await page.waitForFunction(() => { const a = document.querySelector('audio'); return a && (a.readyState >= 1 || a.preload === 'none'); });
 		done(label);

@@ -203,7 +203,7 @@ On the branch `claude/signed-file-links` only (23 December 2026), not in `main` 
 | The file is missing, or nothing was saved | yes | at most 12 hours |
 | The file cannot be read | **no**, only signed in or with a signed link | at most 1 hour |
 
-**After a restore, look at Admin › Storage.** A backup without this file, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
+**After a restore, look at Admin › Storage.** A backup without this file, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; a copy of the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 

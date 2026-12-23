@@ -248,7 +248,9 @@ impl Link {
         let mut parts = std::collections::HashMap::new();
         for part in query.split('&') {
             let (key, value) = part.split_once('=')?;
-            if parts.insert(key, value).is_some() {
+            // Anything added is not part of a link: with it, what takes the
+            // signed part off an address might leave some behind.
+            if !["lk", "le", "lu", "lsi", "li", "ls"].contains(&key) || parts.insert(key, value).is_some() {
                 return None;
             }
         }

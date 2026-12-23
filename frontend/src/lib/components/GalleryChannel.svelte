@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
-	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy } from 'svelte';
 	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
 	import {
@@ -272,7 +272,7 @@
 			if (/\.(md|txt)$/i.test(picked.attachmentName)) {
 				void fetchUpload(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
 			} else {
-				window.open(shownUrl(resolvedUrl), '_blank', 'noopener');
+				void signedUploadUrl(resolvedUrl).then((url) => window.open(url, '_blank', 'noopener'));
 			}
 			return;
 		}

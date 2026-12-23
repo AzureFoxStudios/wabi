@@ -685,40 +685,45 @@ impl MessagesProjection {
         Ok(records)
     }
 
-    /// Whether a message other than `except_message_id`, in any room, still
-    /// names the uploaded file `name`: as a file, or in its text, picture or
-    /// marked references. Only the latest version of a message counts and only
+    /// For each uploaded file in `names`: whether a message other than
+    /// `except_message_id`, in any room, still names it: as a file, or in its
+    /// text, picture or marked references. Only the latest version of a message counts and only
     /// while it is not deleted. A row that names the file and cannot be read is
     /// an error, which the caller must take as "in use".
     ///
     /// Text of an encrypted room is unreadable here. The files of an encrypted
     /// message are named outside its envelope, so those are seen.
-    pub fn live_messages_naming_upload(
+    pub fn live_messages_naming_uploads(
         state: &ProjectionState,
-        name: &str,
+        names: &crate::projections::upload_uses::Names,
         except_message_id: &str,
-    ) -> Result<bool> {
-        let mut found = false;
+    ) -> Result<Vec<bool>> {
+        let mut used = vec![false; names.all().len()];
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
                 // Almost every row ends here, without being decoded.
-                if !crate::projections::upload_uses::contains(value, name.as_bytes()) {
+                let mut found = names.found_in(value);
+                found.retain(|&at| !used[at]);
+                if found.is_empty() {
                     return Ok(true);
                 }
                 let record = decode_record(value)?;
                 if record.is_deleted || record.message_id == except_message_id {
                     return Ok(true);
                 }
-                found = record.files.iter().any(|file| crate::projections::upload_uses::upload_name(&file.file_url) == Some(name))
-                    || std::iter::once(&record.encrypted_body_ref)
-                        .chain(&record.extras.gif_url)
-                        .chain(&record.extras.emoji_url)
-                        .chain(&record.extras.entities_json)
-                        .any(|text| text.contains(name));
-                Ok(!found)
+                for at in found {
+                    let name = names.all()[at].as_str();
+                    used[at] = record.files.iter().any(|file| crate::projections::upload_uses::upload_name(&file.file_url) == Some(name))
+                        || std::iter::once(&record.encrypted_body_ref)
+                            .chain(&record.extras.gif_url)
+                            .chain(&record.extras.emoji_url)
+                            .chain(&record.extras.entities_json)
+                            .any(|text| text.contains(name));
+                }
+                Ok(used.contains(&false))
             })
         })?;
-        Ok(found)
+        Ok(used)
     }
 
     /// Remove all soft-deleted messages: their latest row and every stored
@@ -2239,7 +2244,7 @@ mod tests {
             MessagesProjection.apply(&make_event(seq, kind, record), &state).unwrap();
         };
         let uses = |name: &str, except: &str| {
-            MessagesProjection::live_messages_naming_upload(&state, name, except).unwrap()
+            MessagesProjection::live_messages_naming_uploads(&state, &names(name), except).unwrap()[0]
         };
         let mut first = named("first", "room-a", &["/uploads/a.png"], "");
         let mut second = named("second", "room-b", &["/uploads/a.png?lk=1"], "");
@@ -2267,13 +2272,17 @@ mod tests {
         assert!(!uses("b.png", ""));
     }
 
+    fn names(name: &str) -> crate::projections::upload_uses::Names {
+        crate::projections::upload_uses::Names::new(vec![name.into()]).unwrap()
+    }
+
     #[test]
     fn a_row_that_names_the_file_and_cannot_be_read_is_an_error() {
         let state = ProjectionState::new();
         state.read_model().write(|conn| {
             read_model::put_message(conn, b"key", "room", "broken", 1, b"\xffnot a record /uploads/a.png")
         }).unwrap();
-        assert!(MessagesProjection::live_messages_naming_upload(&state, "a.png", "").is_err());
-        assert!(!MessagesProjection::live_messages_naming_upload(&state, "b.png", "").unwrap());
+        assert!(MessagesProjection::live_messages_naming_uploads(&state, &names("a.png"), "").is_err());
+        assert!(!MessagesProjection::live_messages_naming_uploads(&state, &names("b.png"), "").unwrap()[0]);
     }
 }

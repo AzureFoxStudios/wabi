@@ -375,3 +375,44 @@ async fn a_download_under_way_finishes() {
     assert_eq!(read, big.len());
     assert_eq!(opens(&server, &name).await, StatusCode::GONE);
 }
+
+/// One look for all of them: how long it takes must not grow with their number.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_with_many_files_closes_exactly_the_unused_ones() {
+    let server = Server::start().await;
+    let room = community_room(&server, "many").await;
+    let mut names = Vec::new();
+    for _ in 0..40 {
+        names.push(server.upload(&room, server.anna, BYTES).await);
+    }
+    let message = send_files(&server, server.anna, &room, &names.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    // Used in a message, in the words of another, on a page and as a picture.
+    send_files(&server, server.ben, &room, &[&names[3]]).await;
+    server.say(&room, server.ben, &format!("see /uploads/{} here", names[17])).await;
+    server.state.wdb.create_wiki_page(&room, "page", &format!("![](/uploads/{})", names[20]), server.ben, "", "", 0).await.unwrap();
+    std::fs::write(server.file("some_settings.json"), json!({"picture": format!("/uploads/{}", names[39])}).to_string()).unwrap();
+    deleted(&server, server.anna, &room, &message).await;
+    for (at, name) in names.iter().enumerate() {
+        let expected = if [3, 17, 20, 39].contains(&at) { StatusCode::OK } else { StatusCode::GONE };
+        assert_eq!(opens(&server, name).await, expected, "file {at}");
+    }
+}
+
+/// An address with an encoded letter opens the same file, so it is a use too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_encoded_name_counts_as_a_use() {
+    let server = Server::start().await;
+    let room = community_room(&server, "encoded").await;
+    for words in [false, true] {
+        let name = server.upload(&room, server.anna, BYTES).await;
+        let message = send_files(&server, server.anna, &room, &[&name]).await;
+        let encoded = name.replace('.', "%2e");
+        if words {
+            server.say(&room, server.ben, &format!("see /uploads/{encoded} here")).await;
+        } else {
+            send_files(&server, server.ben, &room, &[&encoded]).await;
+        }
+        deleted(&server, server.anna, &room, &message).await;
+        assert_eq!(opens(&server, &name).await, StatusCode::OK, "in words: {words}");
+    }
+}

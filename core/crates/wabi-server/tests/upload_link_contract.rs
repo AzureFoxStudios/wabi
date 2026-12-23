@@ -90,6 +90,57 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
         [&json!("/uploads/p.png"), &json!("/uploads/p.png"), &json!("/uploads/p.png"), &json!("/uploads/s.png")]);
 }
 
+/// "Copy picture address" in a browser gives a signed address; people paste it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_address_pasted_into_a_text_is_stored_without_its_key() {
+    let server = Server::start().await;
+    let room = room(&server).await;
+    let text = format!("look (https://chat.example/uploads/a.png{SIGNED}) and /uploads/b.png{SIGNED}&v=2");
+    let plain = "look (https://chat.example/uploads/a.png) and /uploads/b.png";
+    let mut anna = server.socket(server.anna).await;
+    let mut ben = server.socket(server.ben).await;
+    ben.emit("join-channel", json!(room)).await;
+    ben.drain().await;
+
+    let (event, answer) = anna.ask("message", json!({"channelId": room, "text": text, "clientMessageId": "c"}), &["message-accepted", "message-error"]).await;
+    assert_eq!(event, "message-accepted", "{answer}");
+    let id = answer["messageId"].as_str().unwrap();
+    assert_eq!(server.state.wdb.get_message_typed(id).await.unwrap().unwrap().content, plain);
+    assert_eq!(ben.first(&["message"]).await.1["message"]["text"], plain);
+    anna.emit("edit-message", json!({"channelId": room, "messageId": id, "newText": format!("again {text}")})).await;
+    assert_eq!(ben.first(&["message-edited"]).await.1["newText"], format!("again {plain}"));
+    assert_eq!(server.state.wdb.get_message_typed(id).await.unwrap().unwrap().content, format!("again {plain}"));
+
+    let id = server.say(&room, server.anna, &text).await;
+    assert_eq!(server.state.wdb.get_message_typed(&id).await.unwrap().unwrap().content, plain);
+
+    let page = server.state.wdb.create_wiki_page(&room, "page", &text, server.anna, "", "", 0).await.unwrap();
+    server.state.wdb.update_wiki_page(&room, &page, "page", &format!("new {text}"), server.anna, "", "", 0).await.unwrap();
+    let thread = server.state.wdb.create_forum_thread(&room, &text, server.anna, Some("t"), None, None).await.unwrap();
+    server.state.wdb.create_forum_post(&room, &thread, &text, server.anna, None).await.unwrap();
+    let dm = server.dm(server.anna, server.ben).await;
+    let note = json!({"title": "note", "text": text}).to_string();
+    let (status, saved) = server.call("POST", &format!("/conversation-notes/{dm}"), server.anna, json!({"content": note})).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    // Whatever was stored: the signature is nowhere in the data folder.
+    fn files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            if entry.path().is_dir() { files(&entry.path(), found) } else { found.push(entry.path()) }
+        }
+    }
+    let mut all = Vec::new();
+    files(&server.file("."), &mut all);
+    let mut texts = 0;
+    for path in all {
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        let has = |needle: &str| bytes.windows(needle.len()).any(|part| part == needle.as_bytes());
+        texts += usize::from(has("https://chat.example/uploads/a.png"));
+        assert!(!has("lsi=x"), "{}", path.display());
+    }
+    assert!(texts > 0, "the search reads what is stored");
+}
+
 const BYTES: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const SETTINGS: &str = "/api/admin/policies/upload_links";
 
@@ -423,6 +474,10 @@ async fn without_plain_links_a_file_needs_a_sign_in_or_a_link() {
     assert_eq!((status, body.as_slice()), (StatusCode::PARTIAL_CONTENT, b"cdef".as_slice()));
     assert_eq!(headers[header::CONTENT_RANGE], "bytes 2-5/26");
     assert_eq!(ask(&server, Method::GET, "/uploads/a.png", &[("range", "bytes=2-5")], Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    // Something added: then taking the signed part off could leave some of it.
+    for added in ["&v=2", "&", "&x"] {
+        assert_eq!(opens(&server, &format!("{link}{added}")).await, StatusCode::UNAUTHORIZED, "{added}");
+    }
     // Another file with this file's link.
     put_file(&server, "b.png");
     assert_eq!(opens(&server, &link.replace("a.png", "b.png")).await, StatusCode::UNAUTHORIZED);

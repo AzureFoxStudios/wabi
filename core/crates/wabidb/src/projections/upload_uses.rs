@@ -31,20 +31,53 @@ pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
+/// Several names looked for in one pass: the time does not grow with how many
+/// there are. A message can carry hundreds of files.
+pub struct Names {
+    names: Vec<String>,
+    finder: aho_corasick::AhoCorasick,
+}
+
+impl Names {
+    pub fn new(names: Vec<String>) -> Result<Self> {
+        let finder = aho_corasick::AhoCorasick::new(&names).map_err(|error| crate::error::WabiError::Validation {
+            command: "find_uploads".into(),
+            reason: error.to_string(),
+        })?;
+        Ok(Self { names, finder })
+    }
+
+    pub fn all(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Which names occur in `bytes`, each once. One name can lie inside another.
+    pub fn found_in(&self, bytes: &[u8]) -> Vec<usize> {
+        let mut found = Vec::new();
+        for hit in self.finder.find_overlapping_iter(bytes) {
+            let at = hit.pattern().as_usize();
+            if !self.names[at].is_empty() && !found.contains(&at) {
+                found.push(at);
+            }
+        }
+        found
+    }
+}
+
 impl ProjectionState {
-    /// Every stored row whose bytes contain `name`, in every index and in the
+    /// Every stored row whose bytes contain one of `names`, in every index and in the
     /// channels table, with the name of its index. Messages are left out: ask
     /// `MessagesProjection::live_messages_naming_upload`. `f` returns
     /// `Ok(false)` to stop. An index added later is read like all others.
     pub fn rows_naming(
         &self,
-        name: &str,
+        names: &Names,
         mut f: impl FnMut(&str, &[u8], &[u8]) -> Result<bool>,
     ) -> Result<()> {
         let mut going = true;
         self.read_model().read(|conn| {
             read_model::scan(conn, Table::Channels, &[], None, false, |key, value| {
-                going = !contains(value, name.as_bytes()) || f("channels", key, value)?;
+                going = names.found_in(value).is_empty() || f("channels", key, value)?;
                 Ok(going)
             })
         })?;
@@ -54,7 +87,7 @@ impl ProjectionState {
         self.for_each_index_row(|index, key, value| {
             // Collaborative documents keep their text in base64, so the name
             // cannot be looked for before that is undone.
-            if index != crate::projections::workspace::INDEX && !contains(value, name.as_bytes()) && !contains(key, name.as_bytes()) {
+            if index != crate::projections::workspace::INDEX && names.found_in(value).is_empty() && names.found_in(key).is_empty() {
                 return Ok(true);
             }
             f(index, key, value)
@@ -91,14 +124,24 @@ mod tests {
     }
 
     #[test]
+    fn many_names_are_found_in_one_pass_also_one_inside_another() {
+        let names = Names::new(vec!["b.png".into(), "extra-b.png".into(), "c.png".into(), String::new()]).unwrap();
+        let found = |text: &str| { let mut found = names.found_in(text.as_bytes()); found.sort(); found };
+        assert_eq!(found("x extra-b.png extra-b.png"), [0, 1]);
+        assert_eq!(found("b.pngc.png"), [0, 2]);
+        assert!(found("nothing").is_empty());
+    }
+
+    #[test]
     fn every_index_is_read_and_an_error_reaches_the_caller() {
         let state = ProjectionState::new();
         state.insert("some_future_index", b"k".to_vec(), b"... /uploads/a.png ...".to_vec(), 1);
         state.insert("another", b"k".to_vec(), b"nothing".to_vec(), 1);
+        let a = Names::new(vec!["a.png".into()]).unwrap();
         let mut seen = Vec::new();
-        state.rows_naming("a.png", |index, _, _| { seen.push(index.to_owned()); Ok(true) }).unwrap();
+        state.rows_naming(&a, |index, _, _| { seen.push(index.to_owned()); Ok(true) }).unwrap();
         assert_eq!(seen, ["some_future_index"]);
-        assert!(state.rows_naming("a.png", |_, _, _| Err(crate::error::WabiError::Corrupt {
+        assert!(state.rows_naming(&a, |_, _, _| Err(crate::error::WabiError::Corrupt {
             location: "test".into(), detail: "unreadable".into(),
         })).is_err());
     }

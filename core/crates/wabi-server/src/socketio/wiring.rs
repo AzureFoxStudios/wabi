@@ -139,7 +139,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_delete_message(socket, cmd, s, io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move {
+                        let closing = {
+                            let _membership = s.app.membership_gate.clone().read_owned().await;
+                            on_delete_message(socket, cmd, s.clone(), io.clone()).await
+                        };
+                        // Without the gate: a ban waits for it, and everybody behind the ban.
+                        if let Some(closing) = closing { closing.finish(&s, &io).await }
+                    })
                 }
             });
 

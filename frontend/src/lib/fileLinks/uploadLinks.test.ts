@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-	batchNames, dropLongerThan, interpretSignResponse, linkEnd, markedPlainPath, needsRenewal, plainUploadText, plainUploadUrl, uploadNameOf
+	batchNames, dropLongerThan, interpretSignResponse, isWaiting, linkEnd, markedPlainPath, needsRenewal, plainUploadText, plainUploadUrl, realUrl, uploadNameOf, waitingUrl
 } from './uploadLinks';
 import { createUploadLinks } from './uploadLinkStore';
 import { fetchUpload } from './fetchSigned';
@@ -42,9 +42,9 @@ describe('addresses', () => {
 
 	test('every file address in a style or srcset is rewritten, and nothing else', () => {
 		const sign = (url: string) => `<${url}>`;
-		expect(rewriteAddresses(`background-image: url("${A}/uploads/a.png?lk=0"); color: red`, sign)).toBe(`background-image: url("<${A}/uploads/a.png?lk=0>"); color: red`);
-		expect(rewriteAddresses('/uploads/a.png 1x, /uploads/b.png 2x', sign)).toBe('</uploads/a.png> 1x, </uploads/b.png> 2x');
-		expect(rewriteAddresses('url(https://elsewhere.example/x.png)', sign)).toBe('url(https://elsewhere.example/x.png)');
+		expect(rewriteAddresses('style', `background-image: url("${A}/uploads/a.png?lk=0"); color: red`, sign)).toBe(`background-image: url("<${A}/uploads/a.png?lk=0>"); color: red`);
+		expect(rewriteAddresses('srcset', '/uploads/a.png 1x, /uploads/b.png 2x', sign)).toBe('</uploads/a.png> 1x, </uploads/b.png> 2x');
+		expect(rewriteAddresses('style', 'url(https://elsewhere.example/x.png)', sign)).toBe('url(https://elsewhere.example/x.png)');
 	});
 });
 
@@ -84,6 +84,27 @@ test('what a server can answer', () => {
 	expect(answer.kind === 'links' && [answer.mode, [...answer.links]]).toEqual(['signed', [['a.png', { path: `/uploads/a.png${SIGNED}`, expiresAt: 1_060_000 }]]]);
 });
 
+test('a link is only ever put on a whole address, never into the middle of somebody else\'s', () => {
+	const change = (url: string) => (url.startsWith('/uploads/') || url.startsWith(`${A}/uploads/`) ? `${url}?KEY` : url);
+	const theirs = ['https://elsewhere.example/x,/uploads/a.png', "https://elsewhere.example/('/uploads/a.png", `https://elsewhere.example/?u=${A}/uploads/a.png`, 'https://elsewhere.example/x)/uploads/a.png'];
+	for (const url of theirs) {
+		for (const attribute of ['src', 'href', 'poster', 'srcset']) expect(rewriteAddresses(attribute, url, change)).toBe(url);
+		expect(rewriteAddresses('style', `background: url("${url}")`, change)).toBe(`background: url("${url}")`);
+	}
+	expect(rewriteAddresses('style', 'background: url("https://elsewhere.example/\\22 url(/uploads/a.png)")', change)).not.toContain('KEY');
+	expect(rewriteAddresses('style', "--a: url('/uploads/a.png'); --b: url( /uploads/b.png )", change)).toBe("--a: url('/uploads/a.png?KEY'); --b: url( /uploads/b.png?KEY )");
+	expect(rewriteAddresses('srcset', 'https://elsewhere.example/x,/uploads/a.png 1x, /uploads/b.png 2x', change)).toBe('https://elsewhere.example/x,/uploads/a.png 1x, /uploads/b.png?KEY 2x');
+});
+
+test('a waiting address loads nothing and still says which file it is', () => {
+	const waiting = waitingUrl(`${A}/uploads/a.png`);
+	expect([isWaiting(waiting), realUrl(waiting), plainUploadUrl(waiting)]).toEqual([true, `${A}/uploads/a.png`, `${A}/uploads/a.png`]);
+	expect(waiting).toContain('/uploads/a.png');
+	expect(rewriteAddresses('style', `background: url("${waiting}")`, realUrl)).toBe(`background: url("${A}/uploads/a.png")`);
+	expect(isWaiting(`${A}/uploads/a.png`)).toBe(false);
+	expect(plainUploadUrl(`${A}/uploads/a.png${SIGNED}&v=2`)).toBe(`${A}/uploads/a.png`);
+});
+
 /** A made-up server per address, with a clock the test moves. */
 function world() {
 	const tokenOf = (user: number) => `h.${btoa(JSON.stringify({ sub: `${user}` }))}.s`;
@@ -91,11 +112,14 @@ function world() {
 		now: 1_000_000_000,
 		tokens: { [A]: tokenOf(1), [B]: tokenOf(9) } as Record<string, string | null>,
 		plain: false, seconds: 12 * HOUR, status: 200, needsRefresh: 0, refreshed: 0,
+		probed: [] as string[], answers: [] as number[], slept: [] as number[],
 		asked: [] as { server: string; auth: string; names: string[] }[]
 	};
 	let serial = 0;
 	const links = createUploadLinks({
 		now: () => state.now,
+		probe: async (url) => { state.probed.push(url); return state.answers.shift() ?? 401; },
+		sleep: (ms) => { state.slept.push(ms); return ms < 3000 ? Promise.resolve() : new Promise(() => {}); },
 		token: (server) => state.tokens[server] ?? null,
 		fresh: async () => {},
 		refresh: async () => { state.refreshed += 1; return true; },
@@ -116,9 +140,9 @@ function world() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the links an app holds', () => {
-	test('many files, one request; the marked address until the link is there', async () => {
+	test('many files, one request; no address to load until the link is there', async () => {
 		const { state, links } = world();
-		expect(['a.png', 'b.png', 'a.png'].map((name) => links.signedFor(A, `/uploads/${name}`))).toEqual(['/uploads/a.png?lk=0', '/uploads/b.png?lk=0', '/uploads/a.png?lk=0']);
+		expect(['a.png', 'b.png', 'a.png'].map((name) => links.signedFor(A, `/uploads/${name}`))).toEqual([null, null, null]);
 		await settle();
 		expect(state.asked.map((ask) => ask.names)).toEqual([['a.png', 'b.png']]);
 		expect(links.signedFor(A, '/uploads/a.png')).toBe('/uploads/a.png?lk=1&le=1&ls=ab');
@@ -186,6 +210,28 @@ describe('the links an app holds', () => {
 		expect(state.asked).toHaveLength(2);
 	});
 
+	test('"too many requests" is waited out with the same address; a file that is gone is not', async () => {
+		const { state, links } = world();
+		const link = await links.requestSigned(A, '/uploads/a.png');
+		state.answers = [429, 429, 200];
+		expect(await links.resignAfterError(A, link)).toBe(link);
+		expect(state.probed).toEqual([`${A}${link}`, `${A}${link}`, `${A}${link}`]);
+		expect(state.slept.filter((ms) => ms >= 400 && ms < 3000)).toHaveLength(2);
+		for (const gone of [404, 410]) {
+			state.answers = [gone];
+			expect(await links.resignAfterError(A, link)).toBeNull();
+		}
+		expect(state.asked).toHaveLength(1);
+	});
+
+	test('with plain links on, too many requests at once are waited out too', async () => {
+		const { state, links } = world();
+		state.plain = true;
+		await links.requestSigned(A, '/uploads/a.png');
+		state.answers = [429, 200];
+		expect(await links.resignAfterError(A, '/uploads/a.png?lk=0')).toBe('/uploads/a.png?lk=0');
+	});
+
 	test('what is in the page is renewed in time; a failed request is not repeated at once', async () => {
 		const { state, links } = world();
 		await links.requestSigned(A, '/uploads/a.png');
@@ -208,7 +254,7 @@ describe('the links an app holds', () => {
 		await links.requestSigned(A, '/uploads/a.png');
 		state.seconds = HOUR;
 		await links.requestSigned(A, '/uploads/b.png');
-		expect(links.signedFor(A, '/uploads/a.png')).toBe('/uploads/a.png?lk=0');
+		expect(links.signedFor(A, '/uploads/a.png')).toBeNull();
 		await settle();
 		expect(links.signedFor(A, '/uploads/a.png')).toContain('lk=1');
 	});
@@ -218,7 +264,7 @@ describe('the links an app holds', () => {
 		await Promise.all([links.requestSigned(A, '/uploads/a.png'), links.requestSigned(B, '/uploads/b.png')]);
 		expect(state.asked.map(({ server, auth }) => [server, auth])).toEqual([[A, `Bearer ${tokenOf(1)}`], [B, `Bearer ${tokenOf(9)}`]]);
 		links.clear(A);
-		expect(links.signedFor(A, '/uploads/a.png')).toBe('/uploads/a.png?lk=0');
+		expect(links.signedFor(A, '/uploads/a.png')).toBeNull();
 		expect(links.signedFor(B, '/uploads/b.png')).toContain('lk=1');
 		await settle();
 		const mine = links.signedFor(A, '/uploads/a.png');

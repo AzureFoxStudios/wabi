@@ -559,18 +559,18 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
 }
 
 #[allow(dead_code)]
-async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
-    let channel_id = match cmd.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
-    let message_id = match cmd.get("messageId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "delete-error").await else { return; };
+async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) -> Option<DeletedMessage> {
+    let channel_id = match cmd.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return None };
+    let message_id = match cmd.get("messageId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return None };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "delete-error").await else { return None; };
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "delete_message") {
         warn!("[sio] local room delete refused: {error}");
         let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
-        return;
+        return None;
     }
     if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
-        return;
+        return None;
     }
     let user_id = identity.user_id;
     let is_private_conversation = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
@@ -597,11 +597,11 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         if !allowed && user_id > 0 {
             match state.app.wdb.get_message_typed(&message_id).await {
                 Ok(Some(m)) if m.author_user_id == user_id as u64 => allowed = true,
-                Ok(Some(_)) => { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Cannot delete others' messages"})); return; }
+                Ok(Some(_)) => { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Cannot delete others' messages"})); return None; }
                 _ => {}
             }
         }
-        if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return; }
+        if !allowed { let _ = socket.emit("delete-error", &json!({"messageId": message_id, "error": "Not allowed to delete this message"})); return None; }
     } else {
         // Staff delete another account's message only when they strictly
         // outrank its author. An author that cannot be resolved is left to
@@ -625,7 +625,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         };
         if !allowed {
             let _ = socket.emit("delete-error", &json!({"messageId": message_id, "code": "rank", "error": "You can only delete messages of members of lower rank"}));
-            return;
+            return None;
         }
     }
     // Live messages are session-only and use the reserved live_ ID prefix.
@@ -641,7 +641,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
                 "code": "persistence_unconfirmed",
                 "error": "Deletion could not be confirmed. Check history before retrying."
             }));
-            return;
+            return None;
         }
     }
     {
@@ -650,14 +650,45 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
             msgs.retain(|m| m.get("id").and_then(|v| v.as_str()) != Some(message_id.as_str()));
         }
     }
-    // Before anybody is told, so a message that is seen to go has its files
-    // closed. Without a known author no file can be matched, and none is.
-    if let Some(author) = author {
-        crate::upload_uses::close_files_of_deleted_message(&state.app, &channel_id, &message_id, author, user_id, files).await;
+    let deleted = DeletedMessage { channel_id, message_id, author, deleter: user_id, files, written, socket };
+    // Without a known author no file can be matched, and none is.
+    if deleted.author.is_none() || deleted.files.is_empty() {
+        deleted.tell(&state, &io).await;
+        return None;
     }
-    let payload = json!({"channelId": channel_id, "messageId": message_id});
-    let _ = socket.emit("message-deleted", &payload);
-    emit_to_who_sees(&io, &state.app, &channel_id, written, "message-deleted", &payload).await;
+    Some(deleted)
+}
+
+/// A message whose delete is saved and that had files.
+struct DeletedMessage {
+    channel_id: String,
+    message_id: String,
+    author: Option<i64>,
+    deleter: i64,
+    files: Vec<String>,
+    written: i64,
+    socket: SocketRef,
+}
+
+impl DeletedMessage {
+    /// Close its files before anybody is told, so a message that is seen to go
+    /// has its files closed.
+    async fn finish(mut self, state: &SioState, io: &SocketIo) {
+        if let Some(author) = self.author {
+            let files = std::mem::take(&mut self.files);
+            crate::upload_uses::close_files_of_deleted_message(
+                &state.app, &self.channel_id, &self.message_id, author, self.deleter, files,
+            ).await;
+        }
+        let _membership = state.app.membership_gate.clone().read_owned().await;
+        self.tell(state, io).await;
+    }
+
+    async fn tell(&self, state: &SioState, io: &SocketIo) {
+        let payload = json!({"channelId": self.channel_id, "messageId": self.message_id});
+        let _ = self.socket.emit("message-deleted", &payload);
+        emit_to_who_sees(io, &state.app, &self.channel_id, self.written, "message-deleted", &payload).await;
+    }
 }
 
 #[allow(dead_code)]

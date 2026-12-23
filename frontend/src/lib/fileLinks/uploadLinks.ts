@@ -10,6 +10,19 @@
 /** What makes up a signed address. Nothing else is taken off one. */
 const LINK_PARTS = new Set(['lk', 'le', 'lu', 'lsi', 'li', 'ls']);
 
+/**
+ * What the browser is given while a link is on its way: an empty picture that
+ * carries the real address behind the `#`. Without it every file would be asked
+ * for twice, once for nothing, and a room full of pictures would reach the
+ * server's limit of requests. `uploadKeeper` puts the link in its place.
+ */
+const WAITING = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==#';
+
+export const waitingUrl = (url: string): string => WAITING + url;
+export const isWaiting = (url: string): boolean => url.startsWith(WAITING);
+/** The file address behind a waiting one; every other address as it is. */
+export const realUrl = (url: string): string => (isWaiting(url) ? url.slice(WAITING.length) : url);
+
 /** The most names one request may carry. */
 export const MAX_NAMES = 200;
 
@@ -25,11 +38,15 @@ export function uploadNameOf(path: string | null | undefined): string | null {
 }
 
 /** An address without its signed part and without the mark; every other address as it is. */
-export function plainUploadUrl(url: string): string {
+export function plainUploadUrl(address: string): string {
+	const url = realUrl(address);
 	const at = url.indexOf('?');
 	if (at < 0 || !/(^|\/)uploads\/[^/?#]+$/.test(url.slice(0, at))) return url;
 	const query = url.slice(at + 1).split('#')[0];
-	return query && query.split('&').every((part) => LINK_PARTS.has(part.split('=')[0])) ? url.slice(0, at) : url;
+	const keys = query.split('&').map((part) => part.split('=')[0]);
+	// With something added to a link, the rest of it is still a key.
+	const link = (keys.includes('lk') && keys.includes('ls')) || (query !== '' && keys.every((key) => LINK_PARTS.has(key)));
+	return link ? url.slice(0, at) : url;
 }
 
 /** Take the signed part off every file address in a text somebody is about to send. */

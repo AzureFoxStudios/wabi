@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { replacementUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { replacementUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { profileMotionAllowed } from '$lib/profileAppearance';
 	let { src, alt = '', class: className = '', style = '', decorative = false }: {
 		src: string; alt?: string; class?: string; style?: string; decorative?: boolean;
@@ -35,7 +35,8 @@
 				if (next) image.src = next; else failed = true;
 			});
 		};
-		image.src = src;
+		// A picture of its own, not in the page: it needs the finished address.
+		void signedUploadUrl(src).then((url) => { if (!cancelled) image.src = url; });
 		return () => { cancelled = true; image.onload = null; image.onerror = null; image.src = ''; };
 	});
 </script>

@@ -57,6 +57,17 @@ from the disk**.
 - **The app keeps addresses plain in its data** and signs where something is
   drawn. One watcher for the whole page renews every file address before it runs
   out and repairs one that failed, so a picture cannot be forgotten by one screen.
+- **A file waits for its link.** Until the link is there the browser gets an empty
+  picture instead of the plain address. Asking twice for each file reached the
+  server's limit of 10 files a second (20 at once), and a room with 16 pictures
+  showed a third of them. A file refused because of that limit is tried again after
+  a pause, also while plain links are on.
+- **A link goes only on a whole address.** An address of another site that has
+  `/uploads/…` somewhere inside is left alone; a link put into it would be sent there.
+- **All files of a message are looked for in one pass**, outside the lock a ban
+  waits for. A message may carry 500 files.
+- **A damaged settings file stays in place until the new one replaces it.** Moved
+  away first, a repair cut short would have opened every file at the next start.
 - **"Copy link", share and reverse image search use the plain address.** A search
   site can therefore not fetch a file while plain links are off. Handing it a link
   that opens the file would give it a key.

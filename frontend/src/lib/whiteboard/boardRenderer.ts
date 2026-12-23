@@ -1,4 +1,5 @@
-import { replacementUrl, shownUrl } from '../fileLinks/uploadLinkStore';
+import { replacementUrl, shownUrl, signedUploadUrl } from '../fileLinks/uploadLinkStore';
+import { isWaiting } from '../fileLinks/uploadLinks';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
 import type { BBox, Handle } from './coords';
@@ -78,7 +79,9 @@ export function preloadImage(src: string): HTMLImageElement {
 			picture.addEventListener('error', () => {
 				void replacementUrl(picture.src).then((next) => { if (next) picture.src = next; });
 			}, { once: true });
-			picture.src = shownUrl(src);
+			const now = shownUrl(src);
+			if (isWaiting(now)) void signedUploadUrl(src).then((url) => { picture.src = url; });
+			else picture.src = now;
 		}
 		imageCache.set(src, img);
 	}
