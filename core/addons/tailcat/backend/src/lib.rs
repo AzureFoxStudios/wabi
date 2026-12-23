@@ -21,7 +21,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ use rand::RngCore;
 use serde::Serialize;
 use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex, Notify, RwLock};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use store::KEYS_UNREADABLE;
 pub use store::{AuditEntry, MemberKeyRecord, PersistedSettings, TailcatStore};
@@ -162,6 +162,8 @@ pub struct TailcatManager {
     /// The device keys as last read from keys.json, for the owner's devices
     /// while the file cannot be read.
     last_keys: std::sync::Mutex<Vec<MemberKeyRecord>>,
+    /// The log says once that keys.json cannot be read.
+    keys_reported: AtomicBool,
     /// First wait before an unreadable key owner is checked again, in ms.
     owner_recheck_delay_ms: AtomicU64,
     /// Runs `recheck_key_owners` one at a time and holds the allow list the
@@ -195,6 +197,7 @@ impl TailcatManager {
             key_owner_check: std::sync::OnceLock::new(),
             server_owner_check: std::sync::OnceLock::new(),
             last_keys: std::sync::Mutex::new(Vec::new()),
+            keys_reported: AtomicBool::new(false),
             owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
             recheck_lock: Mutex::new(None),
             recheck_requests: AtomicU64::new(0),
@@ -219,11 +222,19 @@ impl TailcatManager {
     async fn keys_for_access(&self) -> (Vec<MemberKeyRecord>, bool) {
         match self.store.try_load_keys() {
             Ok(keys) => {
+                self.keys_reported.store(false, Ordering::Relaxed);
                 *self.last_keys.lock().unwrap_or_else(|e| e.into_inner()) = keys.clone();
                 (keys, false)
             }
             Err(e) => {
-                warn!("[tailcat] {e}; only the owner's devices stay on");
+                // Asked at every connection; said once until it reads well again.
+                if !self.keys_reported.swap(true, Ordering::Relaxed) {
+                    error!(
+                        "[tailcat] {e}. Nobody new can use private access: at most the owner's devices that were already known stay on. \
+                         Restore tailcat/keys.json from a backup, or remove it and register the devices again. \
+                         The private access panel in Server Center shows this too"
+                    );
+                }
                 let mut known = self
                     .last_keys
                     .lock()
@@ -1333,6 +1344,59 @@ mod lifecycle_tests {
         for n in [1, 3] {
             assert!(unchecked_owners_message(n).starts_with(UNCHECKED_OWNERS_PREFIX));
         }
+    }
+
+    /// What was logged as an error, as text.
+    #[derive(Clone, Default)]
+    struct Errors(Arc<std::sync::Mutex<Vec<String>>>);
+    impl tracing::Subscriber for Errors {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool { *metadata.level() == tracing::Level::ERROR }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id { tracing::span::Id::from_u64(1) }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Text(String);
+            impl tracing::field::Visit for Text {
+                fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) { self.0 += &format!("{value:?}"); }
+            }
+            let mut text = Text(String::new());
+            event.record(&mut text);
+            self.0.lock().unwrap().push(text.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The owner is told in the log and on the screen, once and without a key.
+    #[tokio::test]
+    async fn an_unreadable_key_file_is_said_once_until_it_is_repaired() {
+        let errors = Errors::default();
+        let _logged = tracing::subscriber::set_default(errors.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let secret = "a".repeat(64);
+        TailcatManager::new(3001, dir.path()).store.save_keys(&[key("1", 7, &secret, true)]).unwrap();
+        let path = dir.path().join("tailcat/keys.json");
+        let whole = std::fs::read(&path).unwrap();
+        let damaged = &whole[..whole.len() - 3];
+        std::fs::write(&path, damaged).unwrap();
+        // A server that starts with the damaged file, and is asked again and again.
+        let manager = TailcatManager::new(3001, dir.path());
+        manager.inner.write().await.wanted = true;
+        for _ in 0..3 {
+            assert!(manager.allow_list().await.keys.is_empty());
+            assert!(manager.address_for(7).await.is_none());
+        }
+        assert!(manager.status().await.keys_unreadable);
+        assert!(manager.allow_list().await.incomplete().unwrap().contains("no device can connect"));
+        let said = errors.0.lock().unwrap().clone();
+        assert!(said.len() == 1 && said[0].contains("tailcat/keys.json"), "{said:?}");
+        assert!(!said[0].contains(&secret));
+        // Repaired, then damaged again: a new event.
+        std::fs::write(&path, &whole).unwrap();
+        assert!(!manager.allow_list().await.keys_unreadable);
+        std::fs::write(&path, damaged).unwrap();
+        manager.allow_list().await;
+        assert_eq!(errors.0.lock().unwrap().len(), 2);
     }
 
     /// While keys.json cannot be read the owner's devices stay on the list and

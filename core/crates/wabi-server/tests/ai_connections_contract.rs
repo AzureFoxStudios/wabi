@@ -376,6 +376,31 @@ async fn sign_ins_survive_a_restart_and_a_refresh_token_works_once() {
 }
 
 #[tokio::test]
+async fn a_used_refresh_token_ends_the_sign_in_it_came_from() {
+    let w = world().await;
+    let id = w.connection().await;
+    let (client, stolen) = w.sign_in(&id).await;
+    let (other_client, other) = w.sign_in(&id).await;
+    let first = stolen["refresh_token"].as_str().unwrap();
+    let second = w.renew(&id, &client, first).await.1;
+
+    // The answer got lost and the app asks again: refused, and nobody is signed out.
+    assert_eq!(w.renew(&id, &client, first).await, (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": "Sign in again"})));
+    assert_eq!(w.rpc(&id, second["access_token"].as_str().unwrap(), "tools/list", json!({})).await.0, StatusCode::OK);
+    let (status, third) = w.renew(&id, &client, second["refresh_token"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A token from before the latest one is no lost answer: two parties hold it.
+    assert_eq!(w.renew(&id, &client, first).await, (StatusCode::BAD_REQUEST, json!({"error": "invalid_grant", "error_description": "Sign in again"})));
+    assert_eq!(w.rpc(&id, third["access_token"].as_str().unwrap(), "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(w.renew(&id, &client, third["refresh_token"].as_str().unwrap()).await.0, StatusCode::BAD_REQUEST);
+
+    // The same member's other sign-in goes on.
+    assert_eq!(w.rpc(&id, other["access_token"].as_str().unwrap(), "tools/list", json!({})).await.0, StatusCode::OK);
+    assert_eq!(w.renew(&id, &other_client, other["refresh_token"].as_str().unwrap()).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn access_ends_with_the_members_place_the_bot_or_the_connection() {
     let w = world().await;
     let id = w.connection().await;

@@ -1689,3 +1689,43 @@ async fn guests_cannot_put_an_outside_repo_into_a_room_while_guest_files_are_off
     }
     assert!(f.state.wdb.lore_get_repo(numeric(&empty)).await.unwrap().is_none(), "no repo was attached");
 }
+
+/// The switch covers what stands around the files as well: an empty repo or branch,
+/// a file lock, a repo's settings, and which repo a chat room sends its files to.
+#[tokio::test]
+async fn guests_cannot_make_repos_branches_locks_or_links_while_guest_files_are_off() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    give_role(&f, guest, "admin").await;
+    let empty = f.state.wdb.create_channel("empty", ChannelKind::Lore, 1, false).await.unwrap();
+    f.state.wdb.add_channel_member(&empty, guest, MemberRole::Member).await.unwrap();
+    let base = format!("/addons/lore/repos/{}", f.repo);
+    let binding = format!("/addons/lore/binding/{}", chat_id(&f).await);
+    let before = f.state.wdb.lore_get_binding(chat_id(&f).await).await.unwrap().is_some();
+    let writes = [
+        (Method::POST, "/addons/lore/repos".to_string(), Some(json!({"channelId": numeric(&empty), "repoName": "planted"}))),
+        (Method::POST, format!("{base}/branches"), Some(json!({"name": "guest-branch"}))),
+        (Method::POST, format!("{base}/lock/assets/a.txt"), None),
+        (Method::DELETE, format!("{base}/lock/assets/a.txt"), None),
+        (Method::PATCH, base.clone(), Some(json!({"auto_branch_on_upload": false}))),
+        (Method::PUT, binding.clone(), Some(json!({"repo_channel_id": f.repo, "path": "/", "mode": "direct"}))),
+        (Method::DELETE, binding, None),
+    ];
+    let mut through = vec![];
+    for (method, uri, body) in writes.clone() {
+        let (status, body) = call(&f, "guest", method.clone(), &uri, body).await;
+        if (status, body["error"].as_str()) != (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)) {
+            through.push(format!("{method} {uri}: {status} {body}"));
+        }
+    }
+    assert!(through.is_empty(), "a guest got past the switch:\n{}", through.join("\n"));
+    assert!(f.state.wdb.lore_get_repo(numeric(&empty)).await.unwrap().is_none(), "no repo was made");
+    assert_eq!(f.state.wdb.lore_get_binding(chat_id(&f).await).await.unwrap().is_some(), before, "the link of the room stays");
+
+    // Where the switch is on, the guest's role decides as for everybody else.
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    for (method, uri, body) in writes {
+        let (status, body) = call(&f, "guest", method.clone(), &uri, body).await;
+        assert_eq!(status, StatusCode::OK, "{method} {uri}: {body}");
+    }
+}

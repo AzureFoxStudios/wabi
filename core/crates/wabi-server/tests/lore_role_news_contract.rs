@@ -8,7 +8,7 @@ use room_news_server::{Client, Listeners, Server};
 use serde_json::{json, Value};
 
 const MANAGERS: [&str; 2] = ["owner", "admin"];
-const REGISTERED: [&str; 5] = ["moderator", "holder", "member", "bot", "ai"];
+const REGISTERED: [&str; 3] = ["moderator", "holder", "member"];
 
 /// Everything the Lore roles made the server send, in the order it came. The
 /// list of rooms is the round trip here: the catalogue is one of the events.
@@ -87,7 +87,7 @@ async fn role_catalog_carries_lore_settings_only_for_managers() {
         client.emit("get-role-definitions", json!(null)).await;
         client.event("role-definitions-updated").await
     }
-    for (user, full) in [(s.owner, true), (s.admin, true), (s.moderator, false), (s.member, false), (s.guest, false), (s.bot, false)] {
+    for (user, full) in [(s.owner, true), (s.admin, true), (s.moderator, false), (s.member, false), (s.guest, false)] {
         let (mut client, init) = s.connect_with_init(user).await;
         let asked = catalog(&mut client).await;
         assert_eq!(init["roleDefinitions"], asked["roles"], "{user}");

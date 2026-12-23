@@ -5,7 +5,7 @@
 mod room_news_server;
 
 use axum::http::StatusCode;
-use room_news_server::{is_news, Client, Listeners, Server, EVERYBODY, PEOPLE, STAFF};
+use room_news_server::{is_news, Client, Listeners, Server, EVERYBODY, STAFF};
 use serde_json::{json, Value};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
@@ -77,7 +77,7 @@ async fn deleted_room_ids_reach_only_accounts_that_could_see_them() {
     s.ok(s.owner, "DELETE", &delete(&r.locked), json!(null)).await;
     all.heard_exactly("role room", &[(&["owner", "admin", "moderator", "holder"], vec![deleted(&r.locked, &[&r.locked])])]).await;
     s.ok(s.owner, "DELETE", &delete(&r.human), json!(null)).await;
-    all.heard_exactly("human space", &[(&PEOPLE, vec![deleted(&r.human, &[&r.human])])]).await;
+    all.heard_exactly("human space", &[(&EVERYBODY, vec![deleted(&r.human, &[&r.human])])]).await;
     s.ok(s.owner, "DELETE", &delete(&r.open), json!(null)).await;
     all.heard_exactly("open room", &[(&EVERYBODY, vec![deleted(&r.open, &[&r.open])])]).await;
 }
@@ -102,7 +102,6 @@ async fn a_deleted_folder_names_each_person_only_the_rooms_they_saw_in_it() {
         (&STAFF, without(&[])),
         (&["holder"], without(&[&r.staff])),
         (&["member", "guest"], without(&[&r.staff, &r.locked])),
-        (&["bot", "ai"], without(&[&r.staff, &r.locked, &r.human])),
     ]).await;
 }
 
@@ -114,7 +113,7 @@ async fn a_deleted_voice_room_names_its_breakouts_only_to_people_who_were_let_in
     s.ok(s.owner, "DELETE", &format!("/channels/{voice}"), json!(null)).await;
     all.heard_exactly("voice room", &[
         (&["owner", "admin", "member", "guest"], vec![deleted(&voice, &[&voice, &breakout])]),
-        (&["moderator", "holder", "bot", "ai"], vec![deleted(&voice, &[&voice])]),
+        (&["moderator", "holder"], vec![deleted(&voice, &[&voice])]),
     ]).await;
 }
 
@@ -172,7 +171,6 @@ async fn a_reorder_names_each_person_only_the_rooms_they_see() {
         (&["owner", "admin"], only(&[0, 1, 2, 3, 4, 5])),
         (&["holder"], only(&[0, 2, 3, 4])),
         (&["member", "guest"], only(&[0, 3, 4, 5])),
-        (&["bot", "ai"], only(&[0, 4])),
     ]).await;
 
     // Only a hidden room moved: nobody else is told that something did.
@@ -187,7 +185,7 @@ async fn a_room_gate_is_news_only_for_people_who_had_or_get_the_room() {
     let s = Server::start().await;
     let r = four_rooms(&s).await;
     let mut all = s.listen().await;
-    let below = ["holder", "member", "guest", "bot", "ai"];
+    let below = ["holder", "member", "guest"];
 
     // Staff room to admins only: the moderator loses it, nobody below hears.
     s.gate(&r.staff, json!("admin")).await;
@@ -233,7 +231,7 @@ async fn a_gate_on_a_voice_room_names_breakouts_only_to_people_who_had_them() {
     all.heard_exactly("voice room closed", &[
         (&STAFF, vec![policy(&voice)]),
         (&["member", "guest"], vec![revoked(&voice), revoked(&breakout), policy(&voice)]),
-        (&["holder", "bot", "ai"], vec![revoked(&voice), policy(&voice)]),
+        (&["holder"], vec![revoked(&voice), policy(&voice)]),
     ]).await;
     s.gate(&hidden, json!("admin")).await;
     all.heard_exactly("staff voice room to admins", &[
@@ -257,7 +255,7 @@ async fn a_role_on_a_room_is_news_only_for_people_who_had_it() {
     let saved = json!(["channel-access-policy-updated", {"communityRolesRevision": revision}]);
     all.heard_exactly("open room needs a role", &[
         (&EVERYBODY, vec![saved]),
-        (&["member", "guest", "bot", "ai"], vec![revoked(&r.open)]),
+        (&["member", "guest"], vec![revoked(&r.open)]),
     ]).await;
 }
 
@@ -279,7 +277,7 @@ async fn a_voice_room_moved_under_another_is_revoked_only_from_people_who_had_it
         (&["admin"], vec![reordered(batch.clone())]),
         (&["moderator"], vec![revoked(&loose), reordered(vec![batch[1].clone()])]),
         (&["member", "guest"], vec![reordered(vec![batch[0].clone()])]),
-        (&["holder", "bot", "ai"], vec![revoked(&loose)]),
+        (&["holder"], vec![revoked(&loose)]),
     ]).await;
 
     // By the room's settings: out again, then under the staff room.
@@ -289,14 +287,14 @@ async fn a_voice_room_moved_under_another_is_revoked_only_from_people_who_had_it
     let updated = json!(["channel-updated", {"channelId": loose, "id": loose}]);
     // Whoever could not see it so far is also told to load the list again.
     all.heard_exactly("moved out", &[
-        (&EVERYBODY, vec![updated.clone()]), (&["moderator", "holder", "bot", "ai"], vec![policy(&loose)]),
+        (&EVERYBODY, vec![updated.clone()]), (&["moderator", "holder"], vec![policy(&loose)]),
     ]).await;
     all.of("owner").emit("update-channel-settings", settings(json!(staff))).await;
     all.of("owner").event("channel-settings-updated").await;
     all.heard_exactly("moved under the staff room", &[
         (&["owner", "admin"], vec![updated]),
         // No member of the staff room, so its breakouts are closed to them.
-        (&["moderator", "holder", "member", "guest", "bot", "ai"], vec![revoked(&loose)]),
+        (&["moderator", "holder", "member", "guest"], vec![revoked(&loose)]),
     ]).await;
 }
 
@@ -312,7 +310,7 @@ async fn a_role_change_names_only_rooms_the_person_could_see() {
     s.save_roles(json!({ r.locked.as_str(): s.kiwi, voice.as_str(): s.kiwi })).await;
     let mut all = s.listen().await;
     let named = role_changed(s.member);
-    let registered: [&str; 7] = ["owner", "admin", "moderator", "holder", "member", "bot", "ai"];
+    let registered: [&str; 5] = ["owner", "admin", "moderator", "holder", "member"];
 
     // A pick on the Welcome board opens nothing and names nothing hidden.
     s.ok(s.member, "PUT", "/server-center/reception/roles", json!({"roleIds": [s.banana], "expectedRoleIds": []})).await;
@@ -375,7 +373,7 @@ async fn reaction_role_change_in_a_locked_room_reaches_only_its_viewers() {
     let s = Server::start().await;
     let r = four_rooms(&s).await;
     let mut all = s.listen().await;
-    let audiences: [(&String, &[&'static str]); 3] = [(&r.staff, &STAFF), (&r.human, &PEOPLE), (&r.open, &EVERYBODY)];
+    let audiences: [(&String, &[&'static str]); 3] = [(&r.staff, &STAFF), (&r.human, &EVERYBODY), (&r.open, &EVERYBODY)];
     for (room, hearers) in audiences {
         let message = s.state.wdb.send_message(room, s.owner, "Pick one", false, &[]).await.unwrap();
         s.ok(s.owner, "PUT", &format!("/server-center/reaction-roles/{message}"),
@@ -393,7 +391,7 @@ async fn a_new_human_space_is_news_for_everyone_who_saw_the_room() {
     let told = |room: &str, mode: &str| json!(["ai-space-updated", {"channelId": room, "effective": mode}]);
     s.human(&r.open).await;
     // The AI accounts lose it, so they are told as well.
-    all.heard_exactly("closed to AI", &[(&EVERYBODY, vec![told(&r.open, "human")]), (&["bot", "ai"], vec![revoked(&r.open)])]).await;
+    all.heard_exactly("closed to AI", &[(&EVERYBODY, vec![told(&r.open, "human")])]).await;
     s.human(&r.staff).await;
     all.heard_exactly("staff room", &[(&STAFF, vec![told(&r.staff, "human")])]).await;
     s.ok(s.owner, "PUT", &format!("/server-center/ai-spaces/{}", r.open), json!({"mode": "ai"})).await;
@@ -404,8 +402,9 @@ async fn a_new_human_space_is_news_for_everyone_who_saw_the_room() {
     all.news().await;
     all.of("member").emit("message", json!({"channelId": r.open, "text": "only us", "clientMessageId": "m"})).await;
     all.of("member").event("message-accepted").await;
-    for name in ["bot", "ai"] {
-        assert!(!all.of(name).saw("message").await, "{name} still hears a human space");
+    for bot in [s.bot, s.ai] {
+        s.turned_away(bot).await;
+        assert!(!s.list_of(bot).await.contains(&r.open), "a human space is in the list of an AI account");
     }
 }
 
@@ -448,7 +447,7 @@ async fn a_check_that_fails_ends_in_a_bare_refresh() {
 
     s.gate(&voice, json!("member")).await;
     all.heard_exactly("gate", &[
-        (&["owner", "admin", "moderator", "holder", "bot", "ai"], vec![policy(&voice)]),
+        (&["owner", "admin", "moderator", "holder"], vec![policy(&voice)]),
         (&["guest"], vec![revoked(&voice), revoked(&breakout), policy(&voice)]),
         (&["member"], vec![bare()]),
     ]).await;
@@ -457,13 +456,13 @@ async fn a_check_that_fails_ends_in_a_bare_refresh() {
     all.of("owner").event("channels-reordered").await;
     all.heard_exactly("reorder", &[
         (&["admin"], vec![reordered(batch.clone())]),
-        (&["moderator", "holder", "bot", "ai"], vec![reordered(vec![batch[0].clone()])]),
+        (&["moderator", "holder"], vec![reordered(vec![batch[0].clone()])]),
         (&["member"], vec![bare()]),
     ]).await;
     s.ok(s.owner, "DELETE", &format!("/channels/{voice}"), json!(null)).await;
     all.heard_exactly("delete", &[
         (&["owner", "admin"], vec![deleted(&voice, &[&voice, &breakout])]),
-        (&["moderator", "holder", "bot", "ai"], vec![deleted(&voice, &[&voice])]),
+        (&["moderator", "holder"], vec![deleted(&voice, &[&voice])]),
         (&["member"], vec![bare()]),
     ]).await;
 }

@@ -4,8 +4,8 @@
 //! Off unless a person in the chat switched it on. While it is off a bot there
 //! still reads and answers when it is called, but does not create, change or
 //! remove shared notes, whiteboards, albums, forum posts, wiki pages, gallery
-//! works or incidents. Community rooms are not asked: there the owner decides
-//! which bots are in.
+//! works or incidents, uploads no file and takes no part in a call. Community
+//! rooms are not asked: there the owner decides which bots are in.
 //!
 //! `<data_dir>/conversation_bot_workspace.json`. Missing: off everywhere.
 //! Unreadable: no bot writes, and people are not affected.
@@ -87,7 +87,22 @@ pub async fn admit_write(state: &AppState, user_id: i64, channel: &Channel, what
     if !channel_access::is_conversation(channel.channel_kind) || !state.bot_registry.is_bot(bot).await {
         return Ok(());
     }
-    let answer = match state.conversation_bots.allowed(&channel.channel_id) {
+    admit_bot(state, bot, &channel.channel_id, what).await
+}
+
+/// The same before a call: `channel_id` is the group, or the DM of the two people
+/// of a direct call, which need not exist. A bot has no sound or picture, so
+/// what it does to a call is a record the others see.
+pub async fn admit_call(state: &AppState, user_id: i64, channel_id: &str, what: &'static str) -> Result<()> {
+    let Some(bot) = u64::try_from(user_id).ok().filter(|id| *id > 0) else { return Ok(()) };
+    if !state.bot_registry.is_bot(bot).await || !channel_access::is_private_chat_id(state, channel_id).await? {
+        return Ok(());
+    }
+    admit_bot(state, bot, channel_id, what).await
+}
+
+async fn admit_bot(state: &AppState, bot: u64, channel_id: &str, what: &'static str) -> Result<()> {
+    let answer = match state.conversation_bots.allowed(channel_id) {
         Ok(true) => Ok(()),
         Ok(false) => Err(AppError::Forbidden(OFF.into())),
         Err(error) => {
@@ -101,7 +116,7 @@ pub async fn admit_write(state: &AppState, user_id: i64, channel: &Channel, what
         return answer;
     }
     let event = if answer.is_ok() { "workspace_write" } else { "workspace_write_refused" };
-    state.bot_policy.record(AuditEvent::new(bot, event).channel(&channel.channel_id).reason(what)).await;
+    state.bot_policy.record(AuditEvent::new(bot, event).channel(channel_id).reason(what)).await;
     answer
 }
 

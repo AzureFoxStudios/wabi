@@ -234,7 +234,7 @@ impl MediaNodeCatalog {
         }
         let bytes = serde_json::to_vec_pretty(data)
             .map_err(|e| format!("serialize media-node catalog: {e}"))?;
-        tokio::fs::write(&self.path, bytes)
+        crate::sidecar_store::write_whole_async(&self.path, bytes)
             .await
             .map_err(|e| format!("persist media-node catalog: {e}"))
     }
@@ -408,5 +408,20 @@ mod tests {
         let selected = catalog.select(&nodes, 10, Some("singapore")).await.unwrap();
         assert_eq!(selected.node_id, "roomy");
         let _ = tokio::fs::remove_file(path).await;
+    }
+
+    /// Whoever has the old file open still reads all of it: the new one was put in
+    /// its place, not written over it (`tests/settings_files_contract.rs`).
+    #[tokio::test]
+    async fn the_file_is_replaced_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("media_nodes.json");
+        let old = " ".repeat(4096) + "{}";
+        std::fs::write(&path, &old).unwrap();
+        let before = std::fs::File::open(&path).unwrap();
+        let catalog = MediaNodeCatalog::new_persistent(&path);
+        catalog.upsert("one", serde_json::from_str(r#"{"provider": "livekit"}"#).unwrap()).await.unwrap();
+        assert_eq!(std::io::read_to_string(before).unwrap(), old);
+        assert_eq!(MediaNodeCatalog::new_persistent(&path).list().await.len(), 1);
     }
 }
