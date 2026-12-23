@@ -186,3 +186,26 @@ async fn a_guest_has_the_time_to_come_back_after_the_file_was_put_back() {
     // The account is older than the time a new one has: after that it goes, as always.
     assert_eq!(sweep(&w, 600).await, 1);
 }
+
+// ── A setting that waited over a handover ───────────────────────────────────
+
+/// The former owner saves a setting that has to wait, and hands the server over meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_that_waited_over_a_handover_is_not_saved_after_it() {
+    let w = std::sync::Arc::new(world().await);
+    let held = w.state.node_registry.change_call_helper_rule().await;
+    let (mine, owner) = (w.clone(), w.person(w.owner));
+    let waiting = tokio::spawn(async move { mine.call(Method::POST, "/admin/policies/call_helper_machines", &owner, json!({"adminsMayAdd": true})).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished());
+    let (mine, owner, proof) = (w.clone(), w.person(w.owner), stepup(&w, w.owner, 0));
+    let handover = tokio::spawn(async move { post(&mine, &owner, "/admin/transfer-ownership", Some(proof), json!({"userId": mine.hana})).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let handed_over_first = handover.is_finished();
+    drop(held);
+    let ((saved, answer), (moved, told)) = (waiting.await.unwrap(), handover.await.unwrap());
+    assert_eq!(moved, 200, "{told}");
+    assert!(!(handed_over_first && saved == 200), "saved for the former owner after the handover: {answer}");
+    let (status, late) = w.call(Method::POST, "/admin/policies/call_helper_machines", &w.person(w.owner), json!({"adminsMayAdd": true})).await;
+    assert!([401, 403].contains(&status), "{late}");
+}

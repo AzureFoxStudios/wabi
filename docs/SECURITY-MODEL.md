@@ -145,7 +145,7 @@ Contract: `tests/rooms_and_handovers_contract.rs`.
 
 On the audit branch, not in `main`.
 
-Names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key → owner → members' AIs → bot list. Three rules follow:
+Settings being saved (`OwnerHandover::rule_saves`) → names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key → owner → members' AIs → bot list. These rules follow:
 
 - An event keeps the sign-in it checked to its end, so it never waits for the membership gate afterwards. A last step that must wait
   uses `scoped_socket_event_then`.
@@ -153,6 +153,11 @@ Names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key �
 - Everybody holds a sign-in or a key when they come to the retention lock (`retention_policy_lock`). So **whoever has that lock never waits for a sign-in or a
   key**. A bot's chat post needs all three: it tries, and when a sign-in or a key is being changed it lets the lock go
   and begins again (`lock_and_credential` in `api/bots.rs`).
+- A change of owner holds the sign-ins and the owner, so it never waits for the bot list. It reads which key each bot has from a copy
+  (`BotRegistry::keys_made`).
+- `rule_saves` is held for reading by a request that changes a setting, from when its body is there until it has answered. A handover takes it for
+  writing before everything else (contract: `a_setting_that_waited_over_a_handover_is_not_saved_after_it`). It waits 20 seconds and then refuses. A reset and a
+  recovery wait 5 seconds and go on, because they let somebody back in.
 
 For files: `closing` → `gate` of `UploadWrites` → the messages in memory. `closing` is never held while waiting for the
 membership gate. Contracts: `an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_waiting`,
@@ -169,10 +174,14 @@ network or while a program runs:
   while the answer flows. Somebody who does not read for five seconds is disconnected.
 - **Conversion of office files**: rights are checked before and after. A person banned meanwhile gets nothing.
 - **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves,
-  one of each account at a time, so somebody who sends many waits behind themselves. A
+  one of each account at a time, so somebody who sends many waits behind themselves. Of reads two of each account run at a time, and of uploads
+  two of each account are received or stored at a time; the others wait at the door, hold nothing, and are asked for their
+  rights when their turn comes. So at most two files of each account lie in the folder for temporary files, each up to `WABI_LORE_MAX_BLOB_MB`. A
   change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
   An ordinary stop of the server waits up to 60 seconds for the change that runs, and begins no other. Whoever stops the
-  server must give it that time: `docker-compose.yml` does (`stop_grace_period`). A crash or a kill still cuts it off.
+  server must give it that time: `docker-compose.yml` does (`stop_grace_period`). A crash or a kill still cuts it off. What was
+  cut off, or refused by the Lore program after the file was in the project, is noted (`unfinished-<channel>.json` beside the projects) and brought to its end before the next change of that
+  project, under the name of the person who made it.
 - **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
 
 #### Blocked addresses
@@ -1574,6 +1583,10 @@ plain links are on or off.
 - The files are looked for after the delete is saved and before anybody is told,
   one message at a time. For a moment the message is gone and its files still open.
   A server that is stopped in that moment finishes at its next start.
+- An attachment that a program stores with the whole address of this server (`https://…/uploads/<name>`) gets the short address when
+  the message is stored, so its file closes with it. This server's address is the one the program connected to (`Host`), and the
+  file has to be one of this server. Every other address stays as written, and so do the words of a message. Attachments stored with a whole address
+  before that, or while a proxy hides the address, are left as they are: they count as a use, and their file stays open when the message is deleted.
 - A use is found by the file's name. Somebody who writes the address of this server
   with a letter encoded (`https://…/uploads/a%2epng`) in a text is not noticed.
 - A download that has begun runs to its end, and copies people have already saved

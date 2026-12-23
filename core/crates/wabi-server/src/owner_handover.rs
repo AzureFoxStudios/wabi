@@ -15,7 +15,7 @@
 //! list cannot be given, and the next handover writes the file anew.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::MutexGuard;
 
 use crate::{
@@ -51,7 +51,16 @@ pub struct OwnerHandover {
     data_dir: String,
     nodes: NodeRegistry,
     bots: BotRegistry,
+    /// Held for reading by every request that changes the server's rules, from before it
+    /// asks who the owner is until it has answered (`signed_in_body_middleware`), and for
+    /// writing by a change of owner. It comes before every other lock.
+    pub(crate) rule_saves: Arc<tokio::sync::RwLock<()>>,
 }
+
+/// How long a handover waits for a setting that is being saved, and how long a reset or a
+/// recovery does. Those two go on afterwards all the same: they let somebody back in.
+pub(crate) const SAVES_AT_MOST: Duration = Duration::from_secs(20);
+const SAVES_BEFORE_A_RESCUE: Duration = Duration::from_secs(5);
 
 /// What was noted before, to be put back when the server did not change hands
 /// after all.
@@ -59,7 +68,21 @@ pub(crate) struct Before(Option<Handover>);
 
 impl OwnerHandover {
     pub(crate) fn open(data_dir: &str, nodes: NodeRegistry, bots: BotRegistry) -> Self {
-        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), nodes, bots }
+        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), nodes, bots, rule_saves: Default::default() }
+    }
+
+    /// No setting is being saved while this is held. `None`: one still is, after this long.
+    pub(crate) async fn no_rule_is_saved(&self, at_most: Duration) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        tokio::time::timeout(at_most, self.rule_saves.clone().write_owned()).await.ok()
+    }
+
+    /// `no_rule_is_saved` where the change of owner must not fail.
+    pub(crate) async fn no_rule_is_saved_or_go_on(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let held = self.no_rule_is_saved(SAVES_BEFORE_A_RESCUE).await;
+        if held.is_none() {
+            tracing::warn!("a setting was still being saved while the server got another owner; look through the settings");
+        }
+        held
     }
 
     /// Call this right before the new owner is saved. The caller holds the lock

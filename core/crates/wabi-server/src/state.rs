@@ -1074,6 +1074,7 @@ impl AppState {
         let tailcat = Arc::clone(&self.tailcat);
         let handover = Arc::clone(&self.owner_handover);
         self.instance_operations.spawn(async move {
+            let _saves = handover.no_rule_is_saved_or_go_on().await;
             // Names and invitations come first in the lock order.
             let grants = crate::api::invites::GRANTS.lock().await;
             let _revocations = revocations.write_owned().await;
