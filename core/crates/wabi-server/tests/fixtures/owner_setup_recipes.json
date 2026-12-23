@@ -165,6 +165,7 @@
     "word_filters": "There are no filters on day one; switching an empty list on does nothing.",
     "plain_upload_links": "While it is off, an app that was not updated shows no files. Best tried once the community's own apps are known; it is in Admin › Storage.",
     "upload_link_lifetime": "A number that matters only once files stop opening from a plain link.",
+    "erase_deleted_message_files": "Off at first, which is the careful side: what it erases cannot be brought back. Better chosen once it is known how backups are kept; it is in Admin › Storage.",
     "private_chat_word_filters": "Does nothing until there are word filters.",
     "report_snapshot_days": "There are no reports on day one. It is one of several privacy choices that are saved together.",
     "default_retention": "One of several privacy choices that are saved together; its page explains what is kept.",

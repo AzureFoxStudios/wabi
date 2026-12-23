@@ -72,6 +72,11 @@ async fn require_scope(state: &AppState, auth: &AuthUser, scope_type: &str, scop
     }
     // The channel's persisted kind decides privacy, not the caller's scopeType.
     crate::channel_access::require_access(state, auth.user_id, scope_id).await?;
+    // Albums are server-readable. Where messages are encrypted or wait for it, an AI
+    // account reads nothing, also not what was put there before it came.
+    if auth.is_bot && crate::api::e2ee::room_blocks_server_content(&state.config.data_dir, scope_id)? {
+        return Err(AppError::Forbidden("AI accounts cannot open albums in a conversation that uses experimental encryption or is waiting for it".into()));
+    }
     Ok(())
 }
 

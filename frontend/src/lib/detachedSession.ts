@@ -10,6 +10,7 @@ import { accountTokenSubject } from './apiRequest';
 import { installAuthKeepAlive } from './authKeepAlive';
 import { getAuthToken, getRememberedWebAuthPair, onAuthSessionCleared, setAuthToken, setTemporaryGuestSession } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import type { NativeExportInput } from './workspaces/fileExportCore';
 import { closeSelf, connectToMain, tokenMark, type MainLink, type ToWindow } from './windowing/windowLink';
 
 /** Why this window stopped: the sign-in ended, the main window moved to another server, or it is gone. */
@@ -25,6 +26,8 @@ const ASK_AGAIN_MS = 3_000;
 let link: MainLink | null = null;
 let requests = 0;
 const waiting = new Map<number, (message: Extract<ToWindow, { type: 'token' }>) => void>();
+/** Saves the main window was asked for. Each hears first that it is on it, then what came of it. */
+const saves = new Map<number, (message: Extract<ToWindow, { type: 'saving' | 'saved' }>) => void>();
 /**
  * Whose window this is, from the token it started with; undefined until it has one. The main window
  * can change accounts without this one hearing of it, and then lends the new account's token.
@@ -71,6 +74,35 @@ function askMain(server: string, refused: string | null): Promise<string | null>
 	});
 }
 
+/**
+ * The app's save window, asked for by the main window: this one may not (own_page.rs). Resolves with
+ * the app's own answer. Rejects when the app refused or the main window is not there; it says at
+ * once that it is on it, and after that the person has all the time they want.
+ */
+export function saveThroughMain(input: NativeExportInput): Promise<unknown> {
+	const line = link;
+	if (!line || get(detachedEnded)) return Promise.reject(new Error('No main window'));
+	const request = ++requests;
+	return new Promise((resolve, reject) => {
+		const fail = (): void => {
+			saves.delete(request);
+			reject(new Error('Not saved'));
+		};
+		const late = setTimeout(fail, ANSWER_MS);
+		saves.set(request, (message) => {
+			clearTimeout(late);
+			if (message.type === 'saving') return;
+			if (message.result === null) return fail();
+			saves.delete(request);
+			resolve(message.result);
+		});
+		if (!line.send({ type: 'save', id: line.id, request, input })) {
+			clearTimeout(late);
+			fail();
+		}
+	});
+}
+
 function endSession(server: string): void {
 	// This window's own copy only: what the browser or the system remembers belongs to the main window.
 	setAuthToken(null, server);
@@ -106,6 +138,7 @@ export async function startDetachedSession(server: string, panelId: string): Pro
 	};
 	link = await connectToMain((message) => {
 		if (message.type === 'token') waiting.get(message.request)?.(message);
+		else if (message.type === 'saving' || message.type === 'saved') saves.get(message.request)?.(message);
 		else if (message.type === 'close') void closeSelf();
 		else if (message.type === 'elsewhere') stopFor('other_server');
 		else if (normalizeServerUrl(message.server) === base) endSession(base);

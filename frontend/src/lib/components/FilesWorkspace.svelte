@@ -21,9 +21,9 @@
 	import { _ } from '$lib/i18n';
 	import { currentChannel, channels, currentUser, type Channel } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
-	import { isGuestAccount } from '$lib/guestAccount';
-	import { guestMayChangeLoreFiles } from '$lib/lore/guestLoreAccess';
-	import { fetchLoreGuestAccess, parseLoreChannelId, type LoreRepo, type LoreFileInfo } from '$lib/api/lore';
+	import { loreControls } from '$lib/lore/loreAccess';
+	import { myLoreAccess } from '$lib/lore/myLoreAccess';
+	import { parseLoreChannelId, type LoreRepo, type LoreFileInfo } from '$lib/api/lore';
 	import {
 		createFilesWorkspaceSession,
 		summarizeUploads,
@@ -225,14 +225,7 @@
 	let selectedSpace = $derived(selectedChannelId !== null ? spaces[selectedChannelId ?? -1] ?? null : null);
 	let mirror = $derived(mirrorInfo(selectedSpace?.class));
 	let isMirror = $derived(mirror !== null);
-	/** Asked for guests only: null until the server answered. */
-	let guestFiles = $state<boolean | null>(null);
-	$effect(() => {
-		if (!isGuestAccount($currentUser)) return;
-		const token = getAuthToken();
-		if (token) void fetchLoreGuestAccess(token).then((allowed) => { guestFiles = allowed; });
-	});
-	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror && guestMayChangeLoreFiles($currentUser, guestFiles));
+	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && loreControls($myLoreAccess, $currentUser, { mirror: isMirror }).canStage);
 
 	let spaceOptions = $derived(
 		Object.values(spaces)
@@ -412,7 +405,7 @@
 		if (list.length) handleUploadFiles(list);
 	}
 
-	let canDrop = $derived(!isMirror && !scopeAll);
+	let canDrop = $derived(canUpload);
 
 	function onDragOver(e: DragEvent) {
 		if (!canDrop) return;

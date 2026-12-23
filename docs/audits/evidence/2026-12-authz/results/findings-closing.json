@@ -66,13 +66,14 @@
    "id": "execution-proxy#2",
    "severity": "medium",
    "was": "confirmed",
-   "end": "closed",
-   "proof": "Bringing back an unlinked project needs Lore admin rights, by any spelling and by any of the four ways (owner, answer 35).",
+   "end": "repaired",
+   "proof": "Bringing back an unlinked project needs Lore admin rights, by any spelling and by any of the four ways (owner, answer 35). Until 24 December a mirror with the name of such a project opened it to a Developer; found by the independent attack.",
    "test": [
+    "attack_closing_contract.rs::a_mirror_with_the_name_of_a_detached_project_does_not_open_it",
     "lore_capability_enforcement_contract.rs::linking_a_detached_repo_of_another_channel_is_refused",
     "lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin"
    ],
-   "commit": "636f95a, adba6ca",
+   "commit": "636f95a, adba6ca, eaf39003",
    "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
@@ -117,12 +118,16 @@
    "severity": "medium",
    "was": "unverified",
    "end": "repaired",
-   "proof": "Each account has one budget for all its live connections. Too fast means waiting, far too fast means dropped and told.",
+   "proof": "Each account has one budget for all its live connections. Work waits its turn and is never dropped silently; moves and cursors beyond the limit are left out. Sound has its own limit.",
    "test": [
+    "audit_closing_contract.rs::a_big_drag_never_costs_the_drawing",
+    "audit_closing_contract.rs::five_hundred_messages_written_offline_all_arrive_in_order",
+    "audit_closing_contract.rs::a_flood_of_patches_and_cursors_reaches_nobody_in_full",
+    "attack_closing_contract.rs::sound_events_of_somebody_in_no_call_are_limited_too",
     "audit_closing_contract.rs::a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not",
     "event_budget.rs::connecting_again_brings_no_full_bucket_and_others_have_their_own"
    ],
-   "commit": "ba8468ce",
+   "commit": "ba8468ce, eaf39003",
    "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
@@ -559,7 +564,7 @@
     "restore_sign_out_contract.rs::a_plain_restore_signs_everyone_out_with_an_unchanged_environment_key"
    ],
    "commit": "e9c6e71, 9a5e52f",
-   "fails_without": "not repeated here; see the commit"
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-archive-export-restore-content#3",
@@ -661,24 +666,27 @@
    "severity": "low",
    "was": "unverified",
    "end": "repaired",
-   "proof": "What a person writes carries the name they have now, not the one in a sign-in up to 15 minutes old.",
+   "proof": "What a person writes carries the name they have now, not the one in a sign-in up to 15 minutes old. Open connections learn of a rename at once.",
    "test": [
+    "attack_closing_contract.rs::a_rename_over_rest_changes_the_name_on_the_open_connection",
     "audit_closing_contract.rs::an_old_sign_in_writes_under_the_name_of_now"
    ],
-   "commit": "ba8468ce",
-   "fails_without": "seen failing before the repair on 24 December"
+   "commit": "ba8468ce, eaf39003",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-socketio-outside-rate-limit#2",
    "severity": "low",
    "was": "unverified",
    "end": "repaired",
-   "proof": "New live connections are limited for each address, and one that does not sign in is closed after 20 seconds instead of 45.",
+   "proof": "New live connections are limited for each address, and one that does not sign in is closed after 20 seconds instead of 45. A made-up connection number does not get around it.",
    "test": [
+    "attack_closing_contract.rs::a_made_up_sid_opens_no_connection_past_the_limit",
+    "rate_limit.rs::people_behind_a_proxy_nobody_named_share_the_wider_limit",
     "rate_limit.rs::opening_live_connections_is_limited_and_open_ones_go_on"
    ],
-   "commit": "ba8468ce",
-   "fails_without": "not repeated here; see the commit"
+   "commit": "ba8468ce, eaf39003",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-socketio-outside-rate-limit#4",
@@ -1455,7 +1463,7 @@
     "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
    ],
    "commit": "6d174d8",
-   "fails_without": "not repeated here; see the commit"
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "uncertain:socket:p2p-answer",
@@ -1522,7 +1530,7 @@
     "audit_closing_contract.rs::an_album_of_a_private_chat_answers_outsiders_like_a_missing_one"
    ],
    "commit": "ba8468ce",
-   "fails_without": "not repeated here; see the commit"
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "whole-branch-review:payer-banned",
@@ -1538,12 +1546,13 @@
    "severity": "-",
    "was": "suspected",
    "end": "repaired",
-   "proof": "It was so: somebody banned from the room was shown as present and kept a place. They count as gone now.",
+   "proof": "It was so: somebody banned from the room was shown as present and kept a place. They count as gone now, in the live list too.",
    "test": [
+    "attack_closing_contract.rs::the_live_call_list_shows_nobody_who_was_put_out_either",
     "audit_closing_contract.rs::the_stored_call_list_shows_nobody_who_was_put_out"
    ],
-   "commit": "ba8468ce",
-   "fails_without": "not repeated here; see the commit"
+   "commit": "ba8468ce, eaf39003",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "whole-branch-review:crash-while-a-hidden-room-is-made",

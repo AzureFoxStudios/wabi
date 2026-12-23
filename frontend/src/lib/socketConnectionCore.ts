@@ -30,7 +30,9 @@ import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdate
 import { isCurrentUserProfile } from './profileIdentity';
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
-import { keepE2eeRead } from './e2eeEnvelope';
+import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
+import { isLocalRow } from './historyWindow';
+import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
@@ -38,13 +40,12 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
+import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
-	loadDmPreview, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival,
+	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
-import { isPrivateConversationType } from './privacy/privacyState';
-import { _forgetPins, _notePin, _setPins, loadPins } from './channelPins';
+import { _forgetPins, _notePin, _pinsLoaded, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
 import { recordSuccessfulServerConnection } from './savedServerActions';
@@ -274,7 +275,6 @@ export class SocketManager {
 	/** Another account or another server: nothing read before belongs to it. */
 	private keepMessagesFor(owner: string | null): void {
 		if (this.messagesOf !== null && this.messagesOf !== owner) {
-			channelMessages.set({});
 			_forgetHistory();
 			_forgetPins();
 		}
@@ -722,6 +722,8 @@ export class SocketManager {
 		// All channel-scoped content enters through this fence. Membership
 		// control events must bypass it so an explicit newer re-add can grant a
 		// fresh lifecycle; a delayed content event cannot do so.
+		/** Rooms deleted or closed for this person since the connection began. */
+		const gone = new Set<string>();
 		const controls = new Set(['group-created', 'group-channel-added', 'group-membership-updated', 'group-removed']);
 		const on = (event: string, listener: (...args: any[]) => void) => sock.on(event, (...args: any[]) => {
 			if (!currentConnection()) return;
@@ -753,7 +755,7 @@ export class SocketManager {
 			// A DM deleted on another device while this one was away: it is not in the
 			// list any more, so nothing of it may stay on the screen either.
 			if (Array.isArray(payload?.channels)) {
-				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages))];
+				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages)).filter((key) => !isRun(key))];
 				for (const id of new Set(open)) {
 					if (id?.startsWith('dm-') && !nextChannels.some((channel) => channel.id === id)) dropDm(id);
 				}
@@ -785,6 +787,11 @@ export class SocketManager {
 			} else {
 				currentChannel.set('');
 				persistLastChannel('');
+			}
+			// Every other room that is on screen, private chats above all: what came while the connection
+			// was down is not in it, and nothing would say so.
+			for (const id of new Set([...roomsInView(), get(centerDmChannelId), get(selectedDmChannelId)])) {
+				if (id && id !== get(currentChannel) && nextChannels.some((channel) => channel.id === id)) joinChannel(id);
 			}
 
 			_setUsers(payload?.users || []);
@@ -884,8 +891,8 @@ export class SocketManager {
 						}
 					}
 					channels.set(visible.map(channel => ({ ...previous.get(channel.id), ...channel })));
-					for (const id of Object.keys(get(channelMessages))) if (!allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
-					channelMessages.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => allowed.has(id))));
+					for (const id of Object.keys(get(channelMessages))) if (!isRun(id) && !allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
+					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();
 					const active = get(currentChannel);
 					if (!allowed.has(active)) {
@@ -919,9 +926,9 @@ export class SocketManager {
 				const revoked = payload.channelId;
 				const old = get(channels).find(channel => channel.id === revoked);
 				channels.update(current => current.filter(channel => channel.id !== revoked));
+				gone.add(revoked);
 				_forgetHistory(revoked);
 				_forgetPins(revoked);
-				channelMessages.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== revoked)));
 				if (get(currentChannel) === revoked) {
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
 					currentChannel.set(next); persistLastChannel(next);
@@ -998,6 +1005,7 @@ export class SocketManager {
 		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
 		const dropDm = (channelId: string) => {
 			const wasOpen = get(currentChannel) === channelId;
+			gone.add(channelId);
 			removeConversationView(channelId);
 			const next = get(currentChannel);
 			if (wasOpen && next) joinChannel(next);
@@ -1008,22 +1016,26 @@ export class SocketManager {
 
 		on('channel-messages', (payload: { channelId?: string; messages?: Message[]; hasMore?: boolean }) => {
 			if (!payload?.channelId) return;
-			if (!isPrivateConversationType(get(channels).find((channel) => channel.id === payload.channelId)?.type ?? null)) loadPins(payload.channelId);
-			// Somebody reading further back keeps their place.
-			if (!_acceptsSnapshot(payload.channelId)) return;
+			const channelId = payload.channelId;
+			// The answer to a visit, after the room was deleted or closed for this person meanwhile.
+			if (gone.has(channelId) && !get(channels).some((channel) => channel.id === channelId)) return;
+			loadPins(channelId);
 			const raw = Array.isArray(payload.messages) ? payload.messages : [];
 			const sanitized = dedupeMessagesKeepOrder(raw.map(scopedMessageCorrelation));
-			channelMessages.update((state) => {
-				const channelId = payload.channelId as string;
-				const previous = state[channelId] || [];
-				const serverIds = new Set(sanitized.map((m) => String(m.id || '').trim()).filter(Boolean));
-				const serverClientIds = new Set(
-					sanitized
-						.map((m) => m.clientMessageId)
-						.filter((id): id is string => Boolean(id && String(id).trim()))
-				);
+			const serverIds = new Set(sanitized.map((m) => String(m.id || '').trim()).filter(Boolean));
+			const serverClientIds = new Set(
+				sanitized
+					.map((m) => m.clientMessageId)
+					.filter((id): id is string => Boolean(id && String(id).trim()))
+			);
+			// A view whose reader is further back keeps its place.
+			const keys = runsOf(channelId).filter((key) => _acceptsSnapshot(key));
+			// The latest end first: a view that has no rows of its own yet begins with it.
+			for (const key of keys) channelMessages.update((state) => {
+				const previous = rowsAt(state, key) || [];
 				const pendingLocal = previous.filter((m) => {
-					if (!m.deliveryState) return false;
+					// Not a stored message with a change of ours still on its way: that one has its place in the room.
+					if (!isLocalRow(m)) return false;
 					const mid = String(m.id || '').trim();
 					if (mid && serverIds.has(mid)) return false;
 					if (m.clientMessageId && serverClientIds.has(m.clientMessageId)) return false;
@@ -1035,24 +1047,32 @@ export class SocketManager {
 					pendingLocal.length > 0
 						? dedupeMessagesKeepOrder([...readable, ...pendingLocal])
 						: readable;
-				return { ...state, [channelId]: merged };
+				return { ...state, [key]: merged };
 			});
-			_snapshotApplied(payload.channelId, sanitized, payload.hasMore === true);
+			for (const key of keys) _snapshotApplied(key, sanitized, payload.hasMore === true);
 		});
 
 		on('history-loaded', (payload: {
 			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean; hasNewer?: boolean
 		}) => {
-			if (!payload?.channelId) return;
-			const request = _completeHistoryRequest(payload.channelId, payload.requestId);
-			if (!request) return;
+			const channelId = payload?.channelId;
+			if (!channelId || !_awaitsHistory(channelId, payload.requestId)) return;
 			const incoming = dedupeMessagesKeepOrder(
 				(Array.isArray(payload.messages) ? payload.messages : []).map(scopedMessageCorrelation)
 			);
-			_applyHistoryPage(request, incoming, payload, mergeHistoryMessages);
+			const put = (page: Message[]) => {
+				const request = _completeHistoryRequest(channelId, payload.requestId);
+				if (request) _applyHistoryPage(request, page, payload, mergeHistoryMessages);
+			};
+			// The page still counts as on its way while this device opens it: the room, the account or
+			// the server may change meanwhile, and then nobody waits for it.
+			if (incoming.some((message) => isE2eeEnvelopeText(message.text))) void openEnvelopes(channelId, incoming).then(put);
+			else put(incoming);
 		});
 		on('pins-loaded', (payload: { channelId?: string; messages?: Message[] }) => {
-			if (payload?.channelId && Array.isArray(payload.messages)) _setPins(payload.channelId, payload.messages.filter(isRenderableMessage));
+			// An answer can come after the room was left or deleted here.
+			if (!payload?.channelId || !get(channels).some((channel) => channel.id === payload.channelId)) return;
+			if (Array.isArray(payload.messages)) void _pinsLoaded(payload.channelId, payload.messages.filter(isRenderableMessage));
 		});
 		on('history-error', (payload: { channelId?: string; requestId?: string; code?: string; error?: string }) => {
 			if (payload?.channelId) _refuseHistoryRequest(payload.channelId, payload.requestId, payload.code);
@@ -1067,26 +1087,21 @@ export class SocketManager {
 			}
 			const channelId = payload.channelId;
 			const message = scopedMessageCorrelation(payload.message);
-			const known = (get(channelMessages)[channelId] || []).some((candidate) => isSameMessageRow(candidate, message));
-			if (known) _noteArrival(channelId, message.id);
+			_noteArrival(channelId, message.id);
+			_dropOwnBelowGap(channelId, message.clientMessageId);
+			const at = (rows: Message[]) => rows.findIndex((candidate) => isSameMessageRow(candidate, message));
+			const before = get(channelMessages);
+			const inserted = !runsOf(channelId).some((key) => at(before[key] || []) >= 0);
 			// Not added below older rows while the ones between are not shown; still counted as unread.
-			const shown = known || _acceptsNewMessage(channelId, message.id);
-			let inserted = !shown;
-			if (shown) channelMessages.update((state) => {
-				const existing = state[channelId] || [];
-				const duplicateIndex = existing.findIndex((candidate) =>
-					isSameMessageRow(candidate, message)
-				);
-				const next =
-					duplicateIndex >= 0
-						? existing.map((candidate, index) =>
-								index === duplicateIndex ? mergeMessageRow(candidate, message) : candidate
-							)
-						: [...existing, message];
-				inserted = duplicateIndex < 0;
-				return { ...state, [channelId]: dedupeMessagesKeepOrder(next) };
-			});
-			if (inserted && shown) boundHistory(channelId);
+			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows, key) => {
+				const index = at(rows);
+				if (index < 0 && !_acceptsNewMessage(key)) return rows;
+				return dedupeMessagesKeepOrder(index >= 0
+					? rows.map((candidate, i) => (i === index ? mergeMessageRow(candidate, message) : candidate))
+					: [...rows, message]);
+			}));
+			// Also for a message of our own, which was drawn as it was written.
+			boundHistory(channelId);
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
@@ -1097,6 +1112,7 @@ export class SocketManager {
 			if (!payload) return;
 			messageDeliveries.settle(sock, payload);
 			_noteArrival(payload.channelId, payload.messageId);
+			_dropOwnBelowGap(payload.channelId, payload.clientMessageId);
 			const patch: Partial<Message> = {
 				id: payload.messageId,
 				timestamp: payload.timestamp,
@@ -1135,10 +1151,7 @@ export class SocketManager {
 		on('channel-messages-cleared', (payload: { channelId?: string }) => {
 			if (!payload?.channelId) return;
 			const channelId = payload.channelId;
-			channelMessages.update((state) => ({
-				...state,
-				[channelId]: []
-			}));
+			channelMessages.update((state) => inRuns(state, runsOf(channelId), () => []));
 			_historyCleared(channelId);
 			_setPins(channelId, []);
 		});
@@ -1175,6 +1188,7 @@ export class SocketManager {
 			for (const id of payload.channelIds || []) removed.add(id);
 			removed.add(deletedId);
 			channels.update((list) => list.filter((c) => !removed.has(c.id)));
+			for (const id of removed) { gone.add(id); _forgetHistory(id); _forgetPins(id); }
 			if (get(selectedDmChannelId) && removed.has(get(selectedDmChannelId) as string)) {
 				selectedDmChannelId.set(null);
 				dmOtherUser.set(null);
@@ -1285,10 +1299,9 @@ export class SocketManager {
 			if (!Number.isSafeInteger(payload.userId) || (payload.userId ?? 0) <= 0) return;
 			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			const userIdStr = `user-${payload.userId}`;
-			channelMessages.update((state) => {
-				const messages = state[payload.channelId!];
-				if (!messages) return state;
-				const next = messages.map((msg) => {
+			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId!), (messages) => {
+				if (!messages.some((msg) => msg.id === payload.messageId)) return messages;
+				return messages.map((msg) => {
 					if (msg.id !== payload.messageId) return msg;
 					const reactions = { ...(msg.reactions || {}) };
 					const users = reactions[payload.emojiId!] || [];
@@ -1297,8 +1310,7 @@ export class SocketManager {
 					}
 					return { ...msg, reactions };
 				});
-				return { ...state, [payload.channelId!]: next };
-			});
+			}));
 		});
 
 		on('emoji-reaction-removed', (payload: { channelId?: string; messageId?: string; userId?: number; emojiId?: string }) => {
@@ -1306,10 +1318,9 @@ export class SocketManager {
 			if (!Number.isSafeInteger(payload.userId) || (payload.userId ?? 0) <= 0) return;
 			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			const userIdStr = `user-${payload.userId}`;
-			channelMessages.update((state) => {
-				const messages = state[payload.channelId!];
-				if (!messages) return state;
-				const next = messages.map((msg) => {
+			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId!), (messages) => {
+				if (!messages.some((msg) => msg.id === payload.messageId)) return messages;
+				return messages.map((msg) => {
 					if (msg.id !== payload.messageId) return msg;
 					const reactions = { ...(msg.reactions || {}) };
 					const users = reactions[payload.emojiId!];
@@ -1322,8 +1333,7 @@ export class SocketManager {
 					}
 					return { ...msg, reactions };
 				});
-				return { ...state, [payload.channelId!]: next };
-			});
+			}));
 		});
 
 		on('typing', (payload: { channelId?: string; usernames?: string[]; userIds?: string[] }) => {

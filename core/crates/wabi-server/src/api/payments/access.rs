@@ -52,7 +52,7 @@ pub(super) async fn admit_payment(
     let is_owner = *owner == Some(auth.user_id);
     let is_admin = !auth.is_guest
         && (is_owner
-            || state.config.admin_user_ids.contains(&auth.user_id)
+            || state.is_configured_admin(auth.user_id).await
             || matches!(role.as_deref(), Some("Owner" | "Admin")));
     Ok(PaymentAdmission {
         membership,

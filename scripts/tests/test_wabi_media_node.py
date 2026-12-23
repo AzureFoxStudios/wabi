@@ -3792,5 +3792,14 @@ class MediaNodeRemovalWorkerTests(unittest.TestCase):
         self.assertEqual(watching, ["watch-node-a"])
 
 
+class PlainHttpTests(unittest.TestCase):
+    def test_only_public_addresses_count_as_sent_in_the_clear(self):
+        for url in ("http://community.example", "http://203.0.113.9:3001", "http://[2001:db8::1]:3001"):
+            self.assertTrue(media_node.sent_in_the_clear(url), url)
+        for url in ("https://community.example", "http://localhost:3001", "http://192.168.1.4:3001", "http://100.80.1.2",
+                    "http://[fd00::1]", "http://wabi:3001", "http://nas.local:3001", "http://127.0.0.1:3001"):
+            self.assertFalse(media_node.sent_in_the_clear(url), url)
+
+
 if __name__ == "__main__":
     unittest.main()

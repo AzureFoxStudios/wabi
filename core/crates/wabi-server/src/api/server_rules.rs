@@ -378,6 +378,11 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .number(upload_links::LINK_HOURS_DEFAULT as u32, file_links.link_hours() as u32, upload_links::LINK_HOURS_MAX as u32)
         .read_as(link_reading(file_links.hours_state))
         .owner_only());
+    let erased = state.deleted_message_files_are_erased().await;
+    rows.push(Rule::new("safety", "erase_deleted_message_files", "admin_policies.json#erase_deleted_message_files", "admin:storage")
+        .on_off(false, erased == Some(true))
+        .read_as(policies.switch("erase_deleted_message_files", "eraseFromDisk"))
+        .owner_only());
     let center = center.ok();
     rows.push(statement("analytics", "server_center.json#privacy.analyticsMode", &["off", "local_aggregate"],
         center.as_ref().map(|center| center.analytics_mode.as_str())));
@@ -621,7 +626,7 @@ mod tests {
     /// The same for fields of the files that hold settings too.
     const DATA_FIELDS: &[&str] = &[
         "server_center.json#reports", "server_center.json#rulesAcknowledged", "server_center.json#communityRolesRevision",
-        "server_center.json#memberActions",
+        "server_center.json#memberActions", "server_center.json#reportFiles",
         "server_center.json#memberCommunityRoles", "server_center.json#welcomePending",
         // Whether the owner went through the first-time set-up. Not named under
         // "Also set elsewhere", which admins read too.

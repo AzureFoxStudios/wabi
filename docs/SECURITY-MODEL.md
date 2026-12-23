@@ -192,6 +192,13 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A person's own Lore rights** (on the audit branch only): `GET /api/addons/lore/my-access`
+  answers any signed-in caller with their own rights and nothing else: no role, room,
+  repository or default. It asks the same function as the routes
+  (`my_access_says_exactly_what_the_routes_enforce_for_the_caller`). The app shows its Lore
+  buttons by it and asks again after news about roles, a new connection or a failed action; a
+  guest, who gets no such news, when they come back to the window. The buttons protect
+  nothing: every route checks as before. That the buttons follow the rights was chosen by the agent, the owner can change it.
 - **A closed parent is not named.** A visible room inside a closed one looks as if
   it stood by itself, in the room list, on its own route and in the first live
   state. A moderator who sorts such a room does not take it out of there
@@ -345,7 +352,8 @@ whether each service is set up (and whether the relay uses TLS). This does not
 make the relay address secret: every signed-in member and guest gets it, app
 files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
 the machine has it in the server's configuration. Guests are
-refused the two `/api/lan` routes too. `/api/lan/route` for a media room
+refused the two `/api/lan` routes too. On the audit branch the helper list
+holds paired helpers only, and a pass works only at the helper it names. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
 `call_helper_machines`; on the audit branch only): the
@@ -489,8 +497,10 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
 - A file counts once, when its upload begins. Files uploaded without a room, such as a profile picture, have a minute of their own with the same number.
 
-An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
-still vote on one post more than once. It can raise a decision on a card but not change or clear one,
+An account has one vote on a forum post and can switch it, not take it back; guests have none. AI accounts
+vote too, within the limit above, and all AI accounts of one member together count as one vote next to the
+member's own: the one that was given or switched last (pressing the same way again changes nothing, here too). The owner keeps the AI accounts no member keeps. A score says how many of its votes are from
+AI accounts, and in a human space they are left out. Contract: `tests/forum_one_vote_per_account_contract.rs`. An AI account can raise a decision on a card but not change or clear one,
 and cannot take or hand on a card that somebody else holds; it can still edit such a card, but not finish, scrap or archive it, or one that waits for a decision. It deletes a wiki page only while nobody else wrote on it, because a deleted page cannot be brought back. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
 `tests/wiki_restore_contract.rs` holds that a person brings an earlier wiki text back in one step after an AI wrote over it, and that the AI's text stays as a version.
 
@@ -733,7 +743,7 @@ write of an AI to a forum, wiki or card, with its own key, through an AI invite 
 `wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`.
 Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
 `write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
-most five lines an hour for each bot, then a count. Refused votes and refusals for other reasons are not in it. A line
+most five lines an hour for each bot, then a count. A forum vote is in it (`forum_post_voted`), without its direction. Refused votes and refusals for other reasons are not in it. A line
 that cannot be written never makes the write fail. Notes, whiteboards, albums and gallery works have no such line.
 A member's own AI adds: approved, paused, resumed, retired (`member_ai_*`), an address made, an app signed in or out (`ai_connected`, `ai_allowed`, `ai_disconnected`),
 and `wake_settings_changed` for who may call it. A room that is marked adds `ai_space_closed` or `ai_space_opened` for each bot in it.
@@ -784,6 +794,12 @@ gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` 
 also reaches channel timeouts and channel bans from a report, and ending timeouts
 from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
 the restriction or no record says who did.
+At all these sites except demotion the switch also reaches the AI that another admin
+keeps, because a member's AI counts as its keeper, and that AI can be taken out of a
+community room (`PeerAction::RemoveAiFromRoom`, `member_ai::staff_refusal_or_peer`).
+It never reaches the owner's AIs or the admin's own, and server bans, sign-outs and
+the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
+Contract: `tests/ai_keeper_rank_contract.rs`.
 
 **Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function
 answers "is this person timed out here", `channel_access::active_timeout`, and every
@@ -1524,10 +1540,9 @@ an emoji, a wiki page, branding, or any other stored row or settings file that
 names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.
 
-- **The file is refused, not erased from the disk.** Whoever runs the machine can
-  still read it, and backups keep it. That holds for every stored file, whatever the
-  settings above say. In a room with the experimental encryption, which nobody
-  independent has checked, what lies on the disk is scrambled.
+- **The file is refused. It is erased from the disk only while the owner's rule says so**
+  (see below). Otherwise it stays there. Whoever runs the machine can still read it then, and backups keep it in both cases. In a room with
+  the experimental encryption, which nobody independent has checked, what lies on the disk is scrambled.
 - Messages that run out by retention, a cleared channel and a deleted account
   close no file. Whether running out should is an open question for the owner
   ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).
@@ -1543,6 +1558,47 @@ plain links are on or off.
   with a letter encoded (`https://…/uploads/a%2epng`) in a text is not noticed.
 - A download that has begun runs to its end, and copies people have already saved
   are theirs.
+
+**A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
+the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
+something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
+Office documents count too: their owner still opens them. Nothing is erased by this. Private chats are not deleted this way.
+
+### Erasing the files of a deleted message
+
+On the audit branch only (23 December 2026). The owner's rule "When a message is deleted or removed, also erase its files
+from this server's disk" in Admin › Storage (`erase_deleted_message_files`) is **off** on every server until the owner
+turns it on with their password, also after an update. That it exists, that it starts off, and that a report holds a
+file were chosen by the agent; the owner can change them. While it is off everything is as described above.
+
+While it is on, a file that a deleted message closes is erased from the uploads folder right after it is closed:
+
+- **Only what was closed by that delete.** The rules above decide it, so a file that something still uses stays open and
+  on the disk. What those rules cannot see they cannot protect: a text inside an encrypted chat or note, a document
+  not saved yet, and an address with an encoded letter. A stored office document is read as it is shown, and one that
+  cannot be read counts as a use, so a single broken document keeps every file open. Such a file is then gone, not only closed.
+- **Who can cause it:** the author, and staff for a member below them. When an admin removes the message of another admin
+  (the owner's switch for that), the file is closed and stays on the disk. In private chats only the author can.
+- **An open report keeps it.** While a member's report about the message, or about another message with the same file, is
+  open or being reviewed and its evidence was neither removed nor ran out, the file stays on the disk. Nobody can open it
+  in Wabi, staff included, and the report does not name it. It is erased when the last such report is closed, when
+  the owner removes the evidence, or within about a minute after the evidence ran out. A flag raised by a word filter
+  holds nothing. Reopening a report brings nothing back. When something names the file by then, it stays on the disk and is
+  looked at again once a day, at each start and when another report ends.
+- **A missing `server_center.json` or other small file** that the server waits for may hold the reports: nothing is closed or
+  erased until the start after it is back, or after the owner chose to go on without it.
+- **Every erase is written down first** in `<data_dir>/erased_message_files.jsonl`: when, who deleted the message, who
+  wrote it, the message, the file, the room if it is a community room, and who closed the report or removed its evidence, if one held this file.
+  For a private chat no room is written. Without that line nothing is erased. Whoever runs the machine can read
+  and change the file. A line says that the erase was begun; after a stop there can be a second line for one file.
+- **A stop at any moment** leaves a file that does not open. What was still to be erased is noted beforehand in
+  `upload_closings.json` and done at the next start. When the disk refuses, it is tried again every ten minutes.
+- **Switching the rule** either way ends the waiting: what waits for a report then stays on the disk for good.
+- **Not erased:** files closed before the rule was on, files of messages that ran out, of a cleared channel or a deleted
+  room, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
+  Lore, on helper machines and experimental standby servers, in backups, and what people saved. The disk itself may
+  keep the bytes until it writes over them. The server's own copy of the message text is another matter:
+  see [the privacy stance](PRIVACY_STANCE.md).
 
 ## 15. Recent security remediation (2026-08-18)
 
@@ -1609,12 +1665,23 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   "Who may turn guest access on" says who may open it.
 
 - The live connection has limits of its own (audit branch, 24 December 2026, not in `main`), because it
-  answers before the limiter above is asked. An address may open 200 connections at once and 20 more each
-  second; one that does not sign in is closed after 20 seconds. An account has one budget for all its
-  connections: 600 points saved up, 100 back each second. Most events cost 1 point, reading history 3, a
-  message or an edit 4, the snapshot at the start 30. Whoever is too fast waits, before anything is locked;
-  only when 200 events of one account are waiting is the next one dropped, with `rate-limited` to the sender.
-  Sound and picture of calls keep their own, larger budget. Code: `event_budget.rs`, `rate_limit.rs`.
+  answers before the limiter above is asked. Code: `event_budget.rs`, `rate_limit.rs`.
+  - **What one account sends**, over all its connections together. What carries work (messages, edits, deletes,
+    reactions, saved boards) is never dropped for being too fast: it waits its turn, in order, before anything is
+    locked. 600 points are saved up and 100 come back each second; most events cost 1, a message 2, reading
+    history 3, an edit or a saved board 4, the snapshot at the start 30. What the next one replaces anyway (moves
+    on a board, cursors, typing) has a lane of its own, 800 saved up and 400 a second, and beyond that
+    is left out without a word; the saved board holds the last positions.
+  - **What may wait** is bounded: 5,000 events and 16 MB for an account, 256 MB for everybody together. The next one is
+    refused, and the sender is told which: `rate-limited` with the ids, and for a message or a board also its
+    ordinary error. The app keeps an unsaved board and saves it again after 3 seconds.
+  - **Sound and picture of calls** have a larger limit for each connection, asked before anything else.
+  - **New connections**: 200 at once from one address and 20 more each second. One that does not sign in is closed after 20 seconds.
+  - **Behind a tunnel or proxy without `WABI_TRUSTED_PROXIES`** everybody has one address. The server sees the
+    proxy's header and gives all of them together 2,000 at once and 200 more each second. So 300 people who come back
+    after a restart all get in at the first try. A proxy that sends no such header is not noticed: then 200 get in at
+    once and the other 100 in the seconds after it (worked out, not measured), because the app tries again by itself. A stranger can use up the shared
+    allowance and make others wait; naming the proxy ends that.
 
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`

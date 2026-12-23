@@ -37,6 +37,8 @@ export interface MessageMenuInput {
 	onQuickMention?: Action;
 	onTranslate?: Action;
 	onForward?: Action;
+	/** Present only where there is a share sheet (share/shareOut.ts). */
+	onShareOut?: Action;
 	onCopyText: Action;
 	onCopyQuote?: Action;
 	onCopyMessageLink?: Action;
@@ -83,6 +85,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 				: { id: 'forward', label: t('context_menu.forward'), icon: 'forward', onSelect: input.onForward }
 		);
 	}
+	if (input.onShareOut && (input.canCopyText || input.hasFile)) share.push({ id: 'share-out', label: t('phone_share.to_another_app'), icon: 'share', onSelect: input.onShareOut });
 	share.push({ id: 'copy', label: t('context_menu.copy_text'), icon: 'copy', disabled: !input.canCopyText, onSelect: input.onCopyText });
 	if (input.onCopyQuote) share.push({ id: 'copy-quote', label: t('context_menu.copy_quote'), icon: 'quote', onSelect: input.onCopyQuote });
 	if (input.onCopyMessageLink) share.push({ id: 'copy-link', label: t('context_menu.copy_message_link'), icon: 'link', onSelect: input.onCopyMessageLink });

@@ -359,6 +359,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
 
     {
+        // Kept nowhere else, so a delete that is closing a file must see it here.
+        let _names_upload = if is_live { state.app.wdb.upload_writes.begin("live_message", message_view.to_string().as_bytes()).await } else { None };
         let mut session = state.app.session_messages.write().await;
         let msgs = session.entry(channel_id.clone()).or_default();
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
@@ -546,6 +548,14 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         if typed_msgs.len() < found {
             // The page reached what this person deleted: for them it ends here.
             has_more = false;
+        } else if has_more && cutoff.is_some() && after.is_none() {
+            // Or just before it: then there is nothing older for them either.
+            if let Some(first) = typed_msgs.first() {
+                match state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(&first.message_id), 1).await {
+                    Ok((older, _)) => has_more = older.iter().any(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)),
+                    Err(error) => { unreadable(&error); return; }
+                }
+            }
         }
         let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
         if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
@@ -684,8 +694,17 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     let written = message_written(&state, &channel_id, &message_id).await;
     let files = crate::upload_uses::files_of_message(&state.app, &channel_id, &message_id).await;
     // Without a known author no file can be matched, and none is.
-    let closing = author.filter(|_| !files.is_empty()).map(|author| crate::upload_uses::Closing {
-        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files,
+    let author = author.filter(|_| !files.is_empty());
+    let community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
+    // Erasing cannot be undone: a peer's delete only closes the files, and so does
+    // one of staff in a room whose kind cannot be read.
+    let erase = match author {
+        Some(author) => (author == user_id || community && state.app.outranks(user_id, author).await)
+            && state.app.deleted_message_files_are_erased().await == Some(true),
+        None => false,
+    };
+    let closing = author.map(|author| crate::upload_uses::Closing {
+        channel_id: channel_id.clone(), message_id: message_id.clone(), author, deleter: user_id, files, erase, community,
     });
     if let Some(closing) = &closing { state.app.pending_closings.note(closing); }
     if !message_id.starts_with("live_") {

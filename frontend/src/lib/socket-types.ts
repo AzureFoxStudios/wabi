@@ -188,6 +188,8 @@ export interface Channel extends Omit<ProtocolChannelView, ChannelOptionalProtoc
   persistMessages?: Exclude<ProtocolChannelView['persistMessages'], null>;
   pinnedBy?: Exclude<ProtocolChannelView['pinnedBy'], null>;
   voiceSettings?: VoiceChannelSettings;
+  /** Voice rooms: whether this account has joined it. Older servers do not say. */
+  joined?: boolean;
   topic?: Exclude<ProtocolChannelView['topic'], null>;
   forceSpoiler?: boolean;
   sortOrder?: number;

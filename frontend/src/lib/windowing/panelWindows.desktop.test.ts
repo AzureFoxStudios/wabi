@@ -13,12 +13,14 @@ Object.assign(globalThis, { window: win, location, localStorage: new Storage(), 
 type Heard = { event: string; target: unknown; handler: (event: { payload: unknown }) => void };
 const heard: Heard[] = [];
 const asked: unknown[] = [];
-let answer: () => Promise<string> = async () => 'detached-1';
+const sent: Array<{ target: unknown; payload: any }> = [];
+let answer: () => Promise<unknown> = async () => 'detached-1';
 const listen = async (event: string, handler: Heard['handler'], options?: { target: unknown }) => { heard.push({ event, handler, target: options?.target }); return () => {}; };
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
 mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => true, isTauriRuntime: () => true }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: (command: string, args: unknown) => { asked.push([command, args]); return answer(); } }));
-mock.module('@tauri-apps/api/event', () => ({ listen, once: listen, emit: async () => {}, emitTo: async () => {} }));
+mock.module('@tauri-apps/api/event', () => ({ listen, once: listen, emit: async () => {}, emitTo: async (target: unknown, _event: string, payload: unknown) => { sent.push({ target, payload }); } }));
+mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setFocus: async () => { asked.push('main forward'); } }), Window: { getByLabel: async (label: string) => ({ unminimize: async () => {}, setFocus: async () => { asked.push(`${label} forward`); } }) } }));
 const { openWindow, startPanelWindows, isWindowed } = await import('./panelWindows');
 const { setConfiguredServerUrl } = await import('$lib/serverUrl');
 
@@ -49,4 +51,29 @@ test('a refusal of the app is a window that did not open', async () => {
 	answer = async () => { throw 'This is not a panel'; };
 	expect(await openWindow(request)).toBe(false);
 	console.error = told;
+});
+
+test('the main window opens the save window for a panel window it knows, and for no other', async () => {
+	const input = { protocol: 1, suggestedName: 'note.md', bytesBase64: 'aGk=', byteLength: 2 };
+	const stop = startPanelWindows(() => {});
+	await Bun.sleep(5);
+	const main = heard.findLast((one) => one.event === 'wabi-window')!;
+	const save = async (id: string, request: number) => {
+		sent.length = asked.length = 0;
+		main.handler({ payload: { type: 'save', id, request, input } });
+		await Bun.sleep(5);
+		return sent.map((one) => one.payload);
+	};
+	answer = async () => ({ status: 'cancelled' });
+	expect(await save('detached-3', 1)).toEqual([{ type: 'saved', request: 1, result: null }]);
+	expect(asked).toEqual([]);
+
+	main.handler({ payload: { type: 'hello', id: 'detached-3', panelId: 'notes', server: SERVER } });
+	expect(await save('detached-3', 2)).toEqual([{ type: 'saving', request: 2 }, { type: 'saved', request: 2, result: { status: 'cancelled' } }]);
+	expect(asked).toEqual(['main forward', ['workspace_export_file', { input }], 'detached-3 forward']);
+	expect(sent.every((one) => (one.target as { label: string }).label === 'detached-3')).toBe(true);
+
+	answer = async () => { throw 'Cannot use /home/someone'; };
+	expect((await save('detached-3', 3)).at(-1)).toEqual({ type: 'saved', request: 3, result: null });
+	stop();
 });

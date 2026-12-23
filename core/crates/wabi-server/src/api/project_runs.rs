@@ -267,7 +267,7 @@ async fn disable_worker(
                     "Cannot remove another bot's worker".into(),
                 ));
             }
-            if !auth.is_bot && !state.is_owner(auth.user_id).await {
+            if !auth.is_bot && (auth.is_guest || !state.is_owner(auth.user_id).await) {
                 return Err(AppError::Forbidden(
                     "Only the server owner can remove a computer registration".into(),
                 ));
@@ -449,7 +449,7 @@ const NO_PROGRAM: &str = "This AI cannot do Assistant work: that needs a program
 /// own AI and of a connected AI app was never shown to anybody, and an app that is
 /// signed in has no tool for requests: such a request would wait until somebody
 /// cancels it.
-async fn has_no_program(state: &AppState, bot: u64) -> bool {
+pub(super) async fn has_no_program(state: &AppState, bot: u64) -> bool {
     let Some(first) = state.bot_registry.first_key(bot).await else { return false };
     matches!(state.member_ais.of(bot), Ok(Some(_))) || state.ai_connections.holds_key(bot, &first).await
 }

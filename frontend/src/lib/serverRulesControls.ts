@@ -51,6 +51,7 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	word_filters_for_admins: { control: 'admin/SafetyAdminsModeRow.svelte', policyKey: 'safety_rules_for_admins' },
 	plain_upload_links: UPLOAD_LINKS,
 	upload_link_lifetime: UPLOAD_LINKS,
+	erase_deleted_message_files: { control: 'admin/EraseDeletedFilesRow.svelte', policyKey: 'erase_deleted_message_files', savedBy: SWITCHES },
 	private_chat_word_filters: PRIVACY,
 	report_snapshot_days: PRIVACY,
 	default_retention: PRIVACY,

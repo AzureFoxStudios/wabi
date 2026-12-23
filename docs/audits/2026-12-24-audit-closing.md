@@ -12,11 +12,13 @@ might let somebody do what they should not. Many were repaired since, but the li
 that nobody could judge, and 7 points that the review of 23 December left open. For each one the code of today was looked
 at, and the test that guards it was run. The smaller rest is in the other table below.
 
-**What was wrong.** Most had been repaired already. Eight were still open. Each was shown to work on a
-running server with made-up accounts, and was then repaired:
+**What was wrong.** Most had been repaired already. Nine things were still open, two of them found only because another AI
+attacked this page. All were tried on throwaway servers with made-up accounts, and are repaired:
 
 - **One person could keep the server busy.** Whoever was signed in, a guest too, could send live events without any limit, and
   a stranger could open connections without any limit.
+- **An unlinked Lore project could be opened by a trick:** a Developer who gave a mirror the project's name could link the project to a room. Only
+  a Lore admin may do that.
 - **You could lock others out of a private chat's board**, only because you own the server.
 - **An old name went on for up to 15 minutes** after somebody changed it, also when somebody else had taken it by then.
 - **A former admin went on seeing where people are** in a location session they had started. That feature is off by default.
@@ -24,12 +26,17 @@ running server with made-up accounts, and was then repaired:
 - **Albums in private chats could be counted** from outside. No names, no content.
 - **Somebody banned from a voice room was still shown** as sitting in its call, and kept a place in it.
 
+**One repair was wrong at first.** The first speed limit threw work away: of 500 messages written offline only 311 arrived, and a drawing
+could be lost after a big selection was moved. The chat that leads the audit saw it before it was merged. Now nothing somebody wrote is thrown
+away silently: it waits its turn, and tests hold both cases. On the way a fault in the app came to light: after one
+refused connection it never tried again until the page was loaded anew. That is repaired, too.
+
 No way was found to read a private chat one is not in, to become an admin or the owner, or to keep a power after losing the rank.
 
 **What holds now.** For the findings on this page: a ban, a timeout, a sign-out or a lost rank ends what it should end. Rank works only
 downwards, and gives nothing in private chats. Bots and guests have their own, smaller rights. Two things last a little longer on purpose: a
 password for the call relay works for up to two hours after a ban, and a former owner's bot keys work until you renew
-them (Server Center tells you). Each closed finding has a test, and for 48 findings the protection was taken out on purpose to see that its test really fails.
+them (Server Center tells you). Each closed finding has a test, and for 54 rows of the table the protection was taken out on purpose to see that its test really fails.
 
 **What is left, and why it is safe meanwhile.** Three questions wait for you. None is urgent:
 
@@ -48,8 +55,8 @@ them (Server Center tells you). Each closed finding has a test, and for 48 findi
 - The desktop app on Windows and macOS, above all its door to private access, and a release build of it.
 - LiveKit, if you ever switch it on: removing people was only tried with a stand-in.
 - A look at the board of a private chat: the button for its rules should be gone for you, too.
-- Whether the new speed limit of the live connection is ever felt. It should not be: a person would have to send
-  about 25 messages in a second for a while.
+- Whether the new speed limit of the live connection is ever felt. It should not be: 300 messages go through at once and 50
+  more each second. Try moving a very big selection on a board, and coming back after writing offline.
 
 ## How it was done
 
@@ -59,19 +66,24 @@ them (Server Center tells you). Each closed finding has a test, and for 48 findi
   `findings.json` was not changed.
 - "The rule" means: it is meant so, and the row says who decided it. An answer of the owner is quoted by its number in
   [the plan](../plans/2026-12-08-authorization-adjudication.md#answers-to-the-numbered-questions-owner-2026-12-10).
-- The proof of the tests: 48 findings had their protection taken out of the code in the night of this page, and their
+- The proof of the tests: 54 rows had their protection taken out of the code in the night of this page, and their
   tests failed. For most others the failing run before the repair is written down in `fix-results.json`. The field `fails_without` says
   which it is for each. One finding has two locks, one behind the other (`gap-name-canonicalisation#1`: the sign-up route and the
   database): with one gone the other still refuses.
-- A real server program was started too, with two made-up accounts over real connections: of 300 new connections at
-  once 206 were let in, and of 500 costly events of one member 57 were done in 12 seconds. Requests of others went on.
+- **An independent agent attacked twenty of the "closed" ones**, the most dangerous first. It proved five things, and each is repaired with
+  a test: the mirror trick above; a made-up connection number that got around the limit for new connections; sound events
+  without a limit for somebody in no call; offline messages thrown away; and one more list that showed banned people in a call. A sixth,
+  a rename that open connections did not notice, was named on a wrong test, but the gap was real and is closed. The other
+  findings held; most were checked by reading.
+- It also suspects, without proof: encryption of an old private chat is asked for a moment before a Lore file is written, so switching it on in just that
+  moment could let one file through; and three small events have no budget, which cost next to nothing.
 
 ### Chosen by the agent, not by the owner
 
 Each of these can be changed again without loss.
 
-- The numbers of the speed limit: 600 points saved up and 100 back each second for an account, 200 new connections at once for an
-  address. Whoever is too fast waits; only far beyond that is something dropped, and the sender is told.
+- The numbers of the speed limit, all in [SECURITY-MODEL](../SECURITY-MODEL.md): what one account may send, how much may wait, and how many
+  connections an address may open. Behind a tunnel the server was not told about, everybody shares a ten times wider limit.
 - In a private chat a board's rules are ignored, also ones that were set before. The next save of the board puts the ordinary rule in their place.
 - A field session goes on when its leader stops being an admin, for the people who walk. The former leader may only end it.
 - Lore goes on working in private chats made before September 2026, unless the chat is encrypted or waiting for it.
@@ -89,11 +101,11 @@ Each of these can be changed again without loss.
 | bot-reach#2 | medium | closed | A bot is refused before the room is even looked up. | `bot_member_cannot_change_conversation_retention` | `feb5593` |
 | broadcast-leaks#1 | medium | closed | News about a room goes only to accounts that may open it; new hidden rooms are hidden from the first moment. | `role_gated_channel_metadata_reaches_only_accounts_that_can_access_the_room` | `7275e13` |
 | dm-privacy#1 | medium | closed | Staff rank edits and renames nothing in a DM or group. Pinning there is for everybody in the chat (owner, answer 23). | `staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation` `everyone_in_a_dm_or_group_pins_and_server_rank_adds_nothing` | `0e7ed40` |
-| execution-proxy#2 | medium | closed | Bringing back an unlinked project needs Lore admin rights, by any spelling and by any of the four ways (owner, answer 35). | `linking_a_detached_repo_of_another_channel_is_refused` `recreating_a_detached_repo_needs_lore_admin` | `636f95a` `adba6ca` |
+| execution-proxy#2 | medium | **repaired** | Bringing back an unlinked project needs Lore admin rights, by any spelling and by any of the four ways (owner, answer 35). Until 24 December a mirror with the name of such a project opened it to a Developer; found by the independent attack. | `a_mirror_with_the_name_of_a_detached_project_does_not_open_it` `linking_a_detached_repo_of_another_channel_is_refused` `recreating_a_detached_repo_needs_lore_admin` | `636f95a` `adba6ca` `eaf39003` |
 | execution-proxy#5 | medium | closed | The bundled relay refuses private, loopback and Docker addresses, also in their IPv6 spellings. The test reads the relay's settings; the refusal was not tried against a running relay. | `coturn_relay_refuses_private_and_internal_peers_unless_listed` | `c117b1e` |
 | gap-guard-to-commit-atomicity#1 | medium | closed | Lore, office conversion and services ask for the rights, let go while the slow part runs, and ask again afterwards. | `no_lore_request_lets_others_wait_for_the_lore_program` `packing_a_big_project_holds_nobody_up_and_gives_a_banned_person_nothing` | `820ac47` |
 | gap-name-canonicalisation#1 | medium | closed | A handle must be well formed and unused at sign-up. Accounts that shared one before keep it; the owner sees them in a list. | `registration_refuses_duplicate_or_malformed_handles` | `4ae8e4e` |
-| gap-socketio-outside-rate-limit#1 | medium | **repaired** | Each account has one budget for all its live connections. Too fast means waiting, far too fast means dropped and told. | `a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not` `connecting_again_brings_no_full_bucket_and_others_have_their_own` | `ba8468ce` |
+| gap-socketio-outside-rate-limit#1 | medium | **repaired** | Each account has one budget for all its live connections. Work waits its turn and is never dropped silently; moves and cursors beyond the limit are left out. Sound has its own limit. | `a_big_drag_never_costs_the_drawing` `five_hundred_messages_written_offline_all_arrive_in_order` `a_flood_of_patches_and_cursors_reaches_nobody_in_full` `sound_events_of_somebody_in_no_call_are_limited_too` `a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not` `connecting_again_brings_no_full_bucket_and_others_have_their_own` | `ba8468ce` `eaf39003` |
 | guest-reach#1 | medium | closed | Guests are refused before the file is read. | `guest_cannot_publish_whiteboard_image_or_font` | `ef0a9c7` |
 | lore-1#1 | medium | closed | Linking a name another room holds needs membership of that room, in every spelling. | `linking_another_channels_repo_requires_membership_of_that_channel` `linking_another_channels_repo_by_an_equivalent_spelling_is_refused` | `c590da0` `636f95a` |
 | lore-3#1 | medium | closed | Lore writes ask for timeout, mute and rules like every other write. | `a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read` | `b5639fb` |
@@ -138,8 +150,8 @@ Each of these can be changed again without loss.
 | gap-guard-to-commit-atomicity#4 | low | closed | The key is held until the message is stored. | `a_bot_post_admitted_before_disable_does_not_land_after_disable_returns` | `f40b859` |
 | gap-name-canonicalisation#2 | low | closed | Names that only look like another are refused; invisible characters too (owner, answer 9). | `profile_rename_refuses_newlines_and_invisible_characters` `preflight_refuses_a_lookalike_but_replays_stored_lookalikes` | `4ae8e4e` `9363348` |
 | gap-name-canonicalisation#3 | low | **waits for the owner** | No route of the product makes such a webhook, so nothing is sent today. Names are unique and look-alikes refused, so the name is no longer a disguise. Question: If Wabi ever offers outgoing webhooks, should they carry the number of the account that wrote? Recommended: No: a mark that says "written by a bot", and no number, because the message goes to a stranger's server. |  |  |
-| gap-name-canonicalisation#4 | low | **repaired** | What a person writes carries the name they have now, not the one in a sign-in up to 15 minutes old. | `an_old_sign_in_writes_under_the_name_of_now` | `ba8468ce` |
-| gap-socketio-outside-rate-limit#2 | low | **repaired** | New live connections are limited for each address, and one that does not sign in is closed after 20 seconds instead of 45. | `opening_live_connections_is_limited_and_open_ones_go_on` | `ba8468ce` |
+| gap-name-canonicalisation#4 | low | **repaired** | What a person writes carries the name they have now, not the one in a sign-in up to 15 minutes old. Open connections learn of a rename at once. | `a_rename_over_rest_changes_the_name_on_the_open_connection` `an_old_sign_in_writes_under_the_name_of_now` | `ba8468ce` `eaf39003` |
+| gap-socketio-outside-rate-limit#2 | low | **repaired** | New live connections are limited for each address, and one that does not sign in is closed after 20 seconds instead of 45. A made-up connection number does not get around it. | `a_made_up_sid_opens_no_connection_past_the_limit` `people_behind_a_proxy_nobody_named_share_the_wider_limit` `opening_live_connections_is_limited_and_open_ones_go_on` | `ba8468ce` `eaf39003` |
 | gap-socketio-outside-rate-limit#4 | low | closed | Membership is asked before the wait. | `non_member_whiteboard_join_does_not_wait_on_the_channel_gate` | `eb013de` |
 | gap-tauri-ipc-boundary#1 | low | closed | The tunnel asks for a key that only the app has, new for each connection. Tried in a window on Linux, not on Windows or macOS. | `a_closed_door_needs_the_key` | `98d6861` |
 | gap-tauri-ipc-boundary#2 | low | closed | One gate in front of every native command lets only the app's own page in the main window through. | `an_outside_page_gets_nothing_in_any_window` | `e0700be1` |
@@ -213,13 +225,14 @@ Each of these can be changed again without loss.
 | whole-branch-review:who-receives-donations | low | **waits for the owner** | Any admin can today, which is not the careful side. It was left, because the change would take something away from admins. It matters only where payments or services are switched on. Question: Should only the owner change who receives donations, and give services to accounts? Recommended: Yes for donations; services stay with admins. |  |  |
 | whole-branch-review:albums-of-private-chats-counted | low | **repaired** | An album of a private chat answers an outsider like one that is not there. | `an_album_of_a_private_chat_answers_outsiders_like_a_missing_one` | `ba8468ce` |
 | whole-branch-review:payer-banned | - | the rule | Meant so: whoever is banned pays for nobody, and their shares end (docs/plans/2026-12-22-ai-guardrails.md). The owner can take the mark off. |  |  |
-| whole-branch-review:stored-call-list | - | **repaired** | It was so: somebody banned from the room was shown as present and kept a place. They count as gone now. | `the_stored_call_list_shows_nobody_who_was_put_out` | `ba8468ce` |
+| whole-branch-review:stored-call-list | - | **repaired** | It was so: somebody banned from the room was shown as present and kept a place. They count as gone now, in the live list too. | `the_live_call_list_shows_nobody_who_was_put_out_either` `the_stored_call_list_shows_nobody_who_was_put_out` | `ba8468ce` `eaf39003` |
 | whole-branch-review:crash-while-a-hidden-room-is-made | low | the rule | Known and said in docs/SECURITY-MODEL.md: after a crash in that moment, look at the new room. Read, not tried. |  |  |
 <!-- table:end -->
 
 ## The small leftovers
 
-The findings labelled "backlog" and "test-gap" are closed by another chat, on `claude/small-leftovers`. Its table belongs here.
+The 62 findings labelled "backlog" and "test-gap" were closed by another chat, on `claude/small-leftovers`. Their table is
+on a page of its own: [the small leftovers](2026-12-24-small-leftovers.md). It can also be put in the marked place here.
 
 <!-- small-leftovers: table goes here -->
 

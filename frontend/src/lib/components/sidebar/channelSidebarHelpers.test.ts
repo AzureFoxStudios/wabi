@@ -318,7 +318,7 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(channelNoun(undefined)).toBe('channel');
 	});
 
-	const stays = 'Files already shared by link still open by that link, and a copy stays in the server’s storage and backups.';
+	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.';
 
 	test('a voice room or group is never called a channel', () => {
 		const room = deleteConfirmCopy('voice room', 'Studio lounge', 0, t);

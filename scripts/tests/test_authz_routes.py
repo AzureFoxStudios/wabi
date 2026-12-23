@@ -62,7 +62,7 @@ class AuthzRouteTableTest(unittest.TestCase):
     def test_uncompiled_and_fixture_routers_stay_out(self):
         routes = json.loads(TABLE.read_text())["routes"]
         sources = {route["source"].rsplit(":", 1)[0] for route in routes}
-        # api/mesh.rs is not compiled; preview.rs test routers are fixtures.
+        # api/mesh.rs is gone; preview.rs test routers are fixtures.
         self.assertNotIn("core/crates/wabi-server/src/api/mesh.rs", sources)
         self.assertNotIn("/echo", {route["path"] for route in routes})
 

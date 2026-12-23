@@ -29,7 +29,7 @@ async fn bot_forum_wiki_and_card_writes_are_logged_with_ids_only() {
     good(Method::PUT, format!("{posts}/{post}"), &bot.key, json!({"body": "SECRET-E"})).await;
     good(Method::DELETE, format!("{posts}/{post}"), &bot.key, json!({})).await;
     good(Method::POST, format!("{posts}/{answer}/solution"), &bot.key, json!({})).await;
-    assert_eq!(w.call(Method::POST, &format!("{posts}/{answer}/vote"), &bot.key, json!({"direction": "up"})).await.0, 403);
+    good(Method::POST, format!("{posts}/{answer}/vote"), &bot.key, json!({"direction": "up"})).await;
     let pages = format!("/wiki/{}/pages", w.project);
     let page = good(Method::POST, pages.clone(), &bot.key, json!({"title": "SECRET-F", "body": "SECRET-G"})).await;
     let page_id = text(&page, "pageId");
@@ -52,6 +52,7 @@ async fn bot_forum_wiki_and_card_writes_are_logged_with_ids_only() {
         line("forum_post_edited", &forum, "forum_post", &post),
         line("forum_post_deleted", &forum, "forum_post", &post),
         line("forum_solution_marked", &forum, "forum_post", &answer),
+        line("forum_post_voted", &forum, "forum_post", &answer),
         line("wiki_page_created", project, "wiki_page", &page_id),
         line("wiki_page_edited", project, "wiki_page", &page_id),
         line("wiki_page_deleted", project, "wiki_page", &page_id),
@@ -61,7 +62,7 @@ async fn bot_forum_wiki_and_card_writes_are_logged_with_ids_only() {
     ]);
     let file = std::fs::read_to_string(w.file("bot_audit.jsonl")).unwrap();
     assert!(!file.contains("SECRET"), "{file}");
-    assert_eq!(file.lines().count(), 11, "people's writes leave no line");
+    assert_eq!(file.lines().count(), 12, "people's writes leave no line");
 }
 
 /// In a DM or group the switch of that chat already leaves a line, and the

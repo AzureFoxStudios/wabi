@@ -243,3 +243,27 @@ async fn a_request_for_a_paused_ai_says_that_it_waits() {
     // What is stored is as before: the words are only in the answer.
     assert!(w.stored(&before).get("aiPaused").is_none());
 }
+
+/// A member's own AI has no key, so no program could begin a request for it. The list of
+/// people says so to whoever could ask, before they write one; the request is refused.
+#[tokio::test]
+async fn an_ai_without_a_program_is_marked_before_anybody_asks_it() {
+    let w = world().await;
+    let (_, request) = ask(&w, w.hana, "robin").await;
+    let id = approve(&w, &request).await.1["botUserId"].as_u64().unwrap();
+    w.join(&w.project, id).await;
+    let plain = w.bot("helper", &[&w.project]).await;
+    let marked = async |who: &str, bot: u64| -> Value {
+        let (status, answer) = w.call(Method::GET, &format!("/projects/{}/members", w.project), who, Value::Null).await;
+        assert_eq!(status, 200, "{answer}");
+        let row = answer["members"].as_array().unwrap().iter().find(|row| row["id"] == json!(bot)).unwrap().clone();
+        row["noProgram"].clone()
+    };
+    let hana = w.person(w.hana);
+    assert_eq!((marked(&hana, id).await, marked(&hana, plain.id).await), (json!(true), Value::Null));
+    // Who may not use it learns nothing more, and a bot does not ask.
+    assert_eq!((marked(&w.person(w.milo), id).await, marked(&plain.key, id).await), (Value::Null, Value::Null));
+    let run = json!({"operationId": uuid::Uuid::new_v4().to_string(), "botUserId": id, "mode": "chat", "prompt": "When?", "providerConsent": true});
+    let (status, answer) = w.call(Method::POST, &format!("/projects/{}/runs", w.project), &hana, run).await;
+    assert!(status == 409 && answer.to_string().contains("cannot do Assistant work"), "{status} {answer}");
+}

@@ -3,6 +3,8 @@ import { get, writable } from 'svelte/store';
 import type { Message } from './socket-types';
 import { getSocket } from './socketConnection';
 import { withoutMoving } from './messagePagination';
+import { openEnvelopes } from './messageStore';
+import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 
 export const channelPins = writable<Record<string, Message[]>>({});
 
@@ -23,6 +25,24 @@ export function _setPins(channelId: string, messages: Message[]): void {
 	withoutMoving(channelId, () => channelPins.update((pins) => ({ ...pins, [channelId]: messages })));
 }
 
+/** The list whose envelopes are being opened; a newer one, or leaving the room, ends that. */
+const opening = new Map<string, symbol>();
+
+/** The server's list. Pins of an encrypted chat are opened on this device, and only kept in memory. */
+export async function _pinsLoaded(channelId: string, messages: Message[]): Promise<void> {
+	const known = new Map((get(channelPins)[channelId] ?? []).map((message) => [message.id, message]));
+	const mine = Symbol();
+	opening.set(channelId, mine);
+	_setPins(channelId, messages.map((message) => keepE2eeRead(known.get(message.id), message)));
+	const closed = get(channelPins)[channelId].filter((message) => isE2eeEnvelopeText(message.text));
+	const read = closed.length ? await openEnvelopes(channelId, closed, 60_000) : [];
+	if (opening.get(channelId) !== mine) return;
+	opening.delete(channelId);
+	if (!read.length) return;
+	const byId = new Map(read.map((message) => [message.id, message]));
+	_setPins(channelId, (get(channelPins)[channelId] ?? []).map((message) => byId.get(message.id) ?? message));
+}
+
 /** A message was pinned, unpinned, changed or removed. */
 export function _notePin(channelId: string, messageId: string, how: 'pinned' | 'changed' | 'gone'): void {
 	const known = get(channelPins)[channelId];
@@ -33,6 +53,7 @@ export function _notePin(channelId: string, messageId: string, how: 'pinned' | '
 }
 
 export function _forgetPins(channelId?: string): void {
-	if (channelId === undefined) channelPins.set({});
-	else channelPins.update(({ [channelId]: _gone, ...rest }) => rest);
+	if (channelId === undefined) { opening.clear(); channelPins.set({}); return; }
+	opening.delete(channelId);
+	channelPins.update(({ [channelId]: _gone, ...rest }) => rest);
 }

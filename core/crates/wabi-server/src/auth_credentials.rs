@@ -550,10 +550,10 @@ impl AppState {
                         .get_user_role("default-workspace", target as u64)
                         .await?;
                     let admin = *owner == Some(actor.user_id)
-                        || state.config.admin_user_ids.contains(&actor.user_id)
+                        || state.is_configured_admin(actor.user_id).await
                         || matches!(actor_role.as_deref(), Some("Owner" | "Admin"));
                     // Only the owner may reset another administrator.
-                    let target_admin = state.config.admin_user_ids.contains(&target)
+                    let target_admin = state.is_configured_admin(target).await
                         || target_role.as_deref() == Some("Admin");
                     if !admin
                         || actor.user_id == target

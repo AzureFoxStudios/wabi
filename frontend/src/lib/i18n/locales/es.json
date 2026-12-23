@@ -320,6 +320,7 @@
       "placeholder": "Escribe un mensaje",
       "add_media": "Agregar contenido",
       "upload_file": "Subir archivo",
+      "photos_videos": "Fotos y vídeos",
       "take_photo": "Tomar foto",
       "record_audio": "Grabar audio",
       "add_emoji": "Agregar emoji",
@@ -454,7 +455,7 @@
     "confirm": {
       "delete_title": "¿Eliminar este mensaje?",
       "delete_message": "No se puede deshacer.",
-      "delete_message_with_uploads": "También se eliminan sus archivos subidos ({count}). No se puede deshacer.",
+      "delete_message_with_uploads": "Sus archivos ({count}) dejan de abrirse, salvo los que otra cosa siga usando o los que su autor no subió en esta sala. Si el propietario del servidor lo activó, también pueden borrarse del disco del servidor; un archivo de un reporte abierto, solo cuando el reporte se cierre. Quedan las copias guardadas y las copias de seguridad. No se puede deshacer.",
       "delete_confirm": "Eliminar mensaje"
     },
     "role_gate": {
@@ -517,7 +518,7 @@
     "copy_text": "Copiar texto",
     "delete_message": "Eliminar mensaje",
     "delete_message_uploads": "Eliminar mensaje y archivos…",
-    "delete_message_uploads_hint": "También elimina los archivos adjuntos",
+    "delete_message_uploads_hint": "Sus archivos también dejan de abrirse",
     "delete_message_unavailable_hint": "Solo puedes eliminar tus propios mensajes",
     "add_to_gallery": "Añadir a la galería",
     "role_reactions": "Reacciones de rol…"
@@ -1057,7 +1058,10 @@
     "edited_times": "Editado {count} veces",
     "empty_title": "Aún no hay hilos en {channel}",
     "empty_body": "Aquí viven las conversaciones largas, para que no se pierdan al desplazarse.",
-    "vote_locked": "Tu voto está contado. Un voto no se puede cambiar ni retirar.",
+    "vote_locked": "Tu voto está contado. Puedes cambiarlo, pero no retirarlo.",
+    "ai_votes": "{count, plural, one {# de estos votos es de cuentas de IA.} other {# de estos votos son de cuentas de IA.}}",
+    "ai_votes_left_out": "Los votos de cuentas de IA no se cuentan en este espacio humano.",
+    "votes_unattributed": "{count, plural, one {# voto anterior no tiene votante conocido y puede ser de una cuenta de IA o estar repetido.} other {# votos anteriores no tienen votante conocido y pueden incluir cuentas de IA y repeticiones.}}",
     "search_placeholder": "Buscar hilos",
     "search_in_channel": "Buscar hilos en {channel}",
     "category": "Categoría",
@@ -2867,6 +2871,7 @@
     "no_channel": "Sin canal asociado",
     "on_disk": "En disco",
     "bytes_missing": "Bytes ausentes",
+    "not_on_disk": "No está en disco",
     "revoked": "Revocado",
     "revoke": "Revocar",
     "delete_bytes": "Eliminar bytes",
@@ -3959,6 +3964,7 @@
     "scope_ro": "solo lectura",
     "minting": "Generando…",
     "mint": "Generar",
+    "no_right": "Tu rol de Lore no te permite crear un token. Aun así puedes revocar los que creaste antes.",
     "hint_tokens": "Los tokens los genera el servidor y se guardan con hash; el texto en claro se muestra una sola vez, aquí mismo.",
     "hint_copy_now": "Cópialo ahora; no se volverá a mostrar.",
     "hint_scopes": "Los alcances se aplican solo a la API de Lore y heredan tu acceso al canal.",
@@ -4517,7 +4523,10 @@
     "waiting_unreadable": "En espera: el servidor no puede leer quién paga cada bot. La persona propietaria del servidor puede repararlo en esta página.",
     "bots_paused_banner": "Los bots están en pausa en este servidor. Aun así puedes enviar una petición: se guarda y espera. Podrá empezar cuando los bots se reanuden y haya en marcha un programa de trabajo para el bot de este Proyecto. Puedes cancelar una petición en espera en cualquier momento. La persona propietaria del servidor decide cuándo se reanudan los bots.",
     "bots_paused_banner_readonly": "Los bots están en pausa en este servidor. Las peticiones en espera podrán empezar cuando se reanuden.",
-    "ai_paused_note": "{ai} está en pausa ahora mismo. Aun así puedes enviar una petición: se guarda y espera, y podrá empezar cuando {ai} vuelva a funcionar. Puedes cancelarla en cualquier momento.",
+    "ai_paused_title": "{ai} está en pausa ahora mismo.",
+    "ai_paused_note": "Aun así puedes enviar una petición: se guarda y espera, y podrá empezar cuando {ai} vuelva a funcionar. Puedes cancelarla en cualquier momento.",
+    "no_program_title": "{ai} no puede recibir peticiones aquí.",
+    "no_program_note": "Para eso una IA necesita un programa propio, y esta no tiene ninguno. Pregúntale en una sala de chat en la que esté, o elige otra IA.",
     "waiting_ai_paused": "En espera: esta IA está en pausa.",
     "waiting_bots_paused": "En espera: los bots están en pausa en este servidor.",
     "running_bots_paused": "Los bots están en pausa en este servidor. Este trabajo no avanza. Un miembro del Proyecto puede cancelarlo, hacerse cargo de él o reanudarlo cuando indique que se perdió el contacto. Mientras figure en marcha, no empieza nada más en este Proyecto.",
@@ -6482,7 +6491,8 @@
     "unicode_preview": "Vista previa Unicode: {text}",
     "gif_caption_preview": "Vista previa del pie del GIF: {text}",
     "gif_caption_placeholder": "Pie del GIF (se usa al enviar desde el selector de GIF)",
-    "gif_caption_label": "Pie del GIF"
+    "gif_caption_label": "Pie del GIF",
+    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -6843,9 +6853,9 @@
     "badges_how": "(abre un miembro y luego «Insignias»). Las marcas de propietario y personal provienen del rol de personal del miembro y se configuran en Marca.",
     "fixed_badges": "Este servidor incluye una lista fija de insignias, así que aún no se pueden crear nuevas aquí.",
     "peer_label": "Los administradores pueden actuar sobre otros administradores",
-    "peer_hint": "Desactivado de forma predeterminada. Cuando está activado, un administrador puede hacer estas cosas a otro administrador: quitarle el rol de administrador (solo a Moderador o Miembro); silenciarlo, ensordecerlo, expulsarlo o moverlo en canales de voz (un silencio también le impide publicar en ese canal: chat, archivos, wiki, pizarras y juegos); levantar un silencio o ensordecimiento de voz que puso otra persona (uno sin autor registrado sigue siendo tuyo); suspenderlo temporalmente o expulsarlo de un canal de la comunidad desde un reporte, y levantar esa suspensión o expulsión, o terminar suspensiones desde el perfil del miembro, si la puso otra persona (una sin autor registrado sigue siendo tuya); cerrar las salas de grupos en las que esté; terminar su presentación en un canal de la comunidad; y borrar o fijar sus mensajes y borrar sus publicaciones del foro, obras de la galería, comentarios y álbumes en canales de la comunidad. Nunca se aplica a ti, nunca convierte a nadie en administrador y nunca se aplica en mensajes directos ni grupos. Todo lo demás sobre un administrador sigue siendo tuyo: expulsiones del servidor, restablecimientos de contraseña, cierres de sesión, estado de los reportes, edición de su contenido, archivos subidos, emoji, dispositivos, pagos, roles listados y de servicio, e insignias. Las apps todavía no ofrecen un control para terminar la presentación de otra persona.",
+    "peer_hint": "Desactivado de forma predeterminada. Cuando está activado, un administrador puede hacer estas cosas a otro administrador: quitarle el rol de administrador (solo a Moderador o Miembro); silenciarlo, ensordecerlo, expulsarlo o moverlo en canales de voz (un silencio también le impide publicar en ese canal: chat, archivos, wiki, pizarras y juegos); levantar un silencio o ensordecimiento de voz que puso otra persona (uno sin autor registrado sigue siendo tuyo); suspenderlo temporalmente o expulsarlo de un canal de la comunidad desde un reporte, y levantar esa suspensión o expulsión, o terminar suspensiones desde el perfil del miembro, si la puso otra persona (una sin autor registrado sigue siendo tuya); cerrar las salas de grupos en las que esté; terminar su presentación en un canal de la comunidad; borrar o fijar sus mensajes y borrar sus publicaciones del foro, obras de la galería, comentarios y álbumes en canales de la comunidad; y hacer lo mismo con una cuenta de IA que mantenga ese administrador, o sacarla de una sala de la comunidad. Nunca se aplica a ti, nunca convierte a nadie en administrador y nunca se aplica en mensajes directos ni grupos. Todo lo demás sobre un administrador sigue siendo tuyo: expulsiones del servidor (también de sus cuentas de IA), restablecimientos de contraseña, cierres de sesión, estado de los reportes, edición de su contenido, archivos subidos, emoji, dispositivos, pagos, roles listados y de servicio, e insignias. Las apps todavía no ofrecen un control para terminar la presentación de otra persona.",
     "peer_warning": "Una vez degradado a Moderador o Miembro, se le trata como a cualquier moderador o miembro: cualquier administrador puede entonces expulsarlo del servidor, cerrar su sesión o restablecer su contraseña e iniciar sesión como él, lo que muestra sus mensajes privados legibles por el servidor. Los mensajes cifrados experimentales que recibió antes de ese inicio de sesión se quedan en sus dispositivos, pero las apps de los demás añaden sin preguntar el dispositivo del nuevo inicio de sesión, así que los mensajes cifrados que reciba después también se pueden leer. Los mensajes, publicaciones, obras de la galería, comentarios y álbumes borrados no se pueden restaurar, y borrar el álbum o la obra de la galería de otro administrador también elimina lo que otros, tú incluido, añadieron. Activa esto solo si confías en cada administrador con cada uno de los demás. Activarlo pide tu contraseña; desactivarlo surte efecto en la siguiente acción.",
-    "peer_hint_admin": "Desactivado de forma predeterminada. Solo el propietario del servidor puede activarlo. Cuando está activado, cualquier administrador puede hacer estas cosas a otro administrador, tú incluido: quitarle el rol de administrador (solo a Moderador o Miembro); silenciarlo, ensordecerlo, expulsarlo o moverlo en canales de voz (un silencio también le impide publicar en ese canal: chat, archivos, wiki, pizarras y juegos); levantar un silencio o ensordecimiento de voz que no puso el propietario del servidor (uno sin autor registrado sigue siendo del propietario); suspenderlo temporalmente o expulsarlo de un canal de la comunidad desde un reporte, y levantar esa suspensión o expulsión, o terminar suspensiones desde el perfil del miembro, si no la puso el propietario del servidor (una sin autor registrado sigue siendo del propietario); cerrar las salas de grupos en las que esté; terminar su presentación en un canal de la comunidad; y borrar o fijar sus mensajes y borrar sus publicaciones del foro, obras de la galería, comentarios y álbumes en canales de la comunidad. Nunca se aplica al propietario del servidor, nunca convierte a nadie en administrador y nunca se aplica en mensajes directos ni grupos. Todo lo demás sobre un administrador sigue siendo del propietario del servidor: expulsiones del servidor, restablecimientos de contraseña, cierres de sesión, estado de los reportes, edición de su contenido, archivos subidos, emoji, dispositivos, pagos, roles listados y de servicio, e insignias. Las apps todavía no ofrecen un control para terminar la presentación de otra persona.",
+    "peer_hint_admin": "Desactivado de forma predeterminada. Solo el propietario del servidor puede activarlo. Cuando está activado, cualquier administrador puede hacer estas cosas a otro administrador, tú incluido: quitarle el rol de administrador (solo a Moderador o Miembro); silenciarlo, ensordecerlo, expulsarlo o moverlo en canales de voz (un silencio también le impide publicar en ese canal: chat, archivos, wiki, pizarras y juegos); levantar un silencio o ensordecimiento de voz que no puso el propietario del servidor (uno sin autor registrado sigue siendo del propietario); suspenderlo temporalmente o expulsarlo de un canal de la comunidad desde un reporte, y levantar esa suspensión o expulsión, o terminar suspensiones desde el perfil del miembro, si no la puso el propietario del servidor (una sin autor registrado sigue siendo del propietario); cerrar las salas de grupos en las que esté; terminar su presentación en un canal de la comunidad; borrar o fijar sus mensajes y borrar sus publicaciones del foro, obras de la galería, comentarios y álbumes en canales de la comunidad; y hacer lo mismo con una cuenta de IA que mantenga ese administrador, o sacarla de una sala de la comunidad. Nunca se aplica al propietario del servidor, nunca convierte a nadie en administrador y nunca se aplica en mensajes directos ni grupos. Todo lo demás sobre un administrador sigue siendo del propietario del servidor: expulsiones del servidor (también de sus cuentas de IA), restablecimientos de contraseña, cierres de sesión, estado de los reportes, edición de su contenido, archivos subidos, emoji, dispositivos, pagos, roles listados y de servicio, e insignias. Las apps todavía no ofrecen un control para terminar la presentación de otra persona.",
     "peer_warning_admin": "Si te degradan a Moderador o Miembro, se te trata como a cualquier moderador o miembro: cualquier administrador puede entonces expulsarte del servidor, cerrar tu sesión o restablecer tu contraseña e iniciar sesión como tú, lo que muestra tus mensajes privados legibles por el servidor. Los mensajes cifrados experimentales que recibiste antes de ese inicio de sesión se quedan en tus dispositivos, pero las apps de los demás añaden sin preguntar el dispositivo del nuevo inicio de sesión, así que los mensajes cifrados que recibas después también se pueden leer. Los mensajes, publicaciones, obras de la galería, comentarios y álbumes borrados no se pueden restaurar, y borrar el álbum o la obra de la galería de un administrador también elimina lo que otros añadieron.",
     "peer_owner_only": "Solo el propietario del servidor puede cambiar esto.",
     "peer_changed": "Último cambio por {name} el {date}.",
@@ -7326,6 +7336,7 @@
     "save_failed": "No se pudo guardar el fondo en tu cuenta"
   },
   "spb": {
+    "assignee_hint": "Aparecen las personas que han abierto este Proyecto.",
     "load_failed_status": "No se pudo cargar el tablero compartido ({status}).",
     "load_failed": "No se pudo cargar el tablero compartido.",
     "sign_in_view": "Inicia sesión para ver este proyecto.",
@@ -8122,7 +8133,9 @@
     "signout_not_confirmed_guest": "Has salido en este navegador o aplicación. El servidor no lo confirmó, así que tu visita de invitado puede seguir abierta allí un tiempo.",
     "staff_reset_title": "Un miembro del equipo restableció tu contraseña",
     "staff_reset_message": "Un miembro del equipo restableció tu contraseña en este servidor el {date}. Si no lo pediste, avisa al propietario del servidor y elige una contraseña nueva. Verás este aviso cada vez que inicies sesión hasta que elijas tu propia contraseña.",
-    "signed_out_in_another_tab": "Cerraste la sesión en otra pestaña."
+    "signed_out_in_another_tab": "Cerraste la sesión en otra pestaña.",
+    "shared_lost": "Lo que compartiste no llegó o se guardó demasiado tiempo. Compártelo de nuevo.",
+    "shared_sign_in_first": "Lo que compartiste espera en este dispositivo. Inicia sesión para seguir."
   },
   "switcher": {
     "remove_title": "¿Quitar {name} de los servidores guardados?",
@@ -8297,12 +8310,14 @@
     "apply_new_messages": "Se aplica a los mensajes nuevos. No verificado de forma independiente.",
     "apply_lifetime": "Se aplica a los mensajes nuevos. Los mensajes anteriores conservan su propia duración.",
     "keep_new_for": "Conservar los mensajes nuevos durante",
+    "ai_before": "Cuentas de IA aquí: {names}. Si activas el cifrado experimental, siguen en la lista de miembros pero no reciben clave: no pueden leer los mensajes nuevos ni publicar aquí.",
+    "ai_choose": "Lo que se envió antes de forma legible por el servidor sigue siendo legible para ellas. El cifrado no se puede volver a desactivar.",
+    "ai_after": "Cuentas de IA aquí: {names}. No tienen clave, así que no pueden leer los mensajes cifrados ni publicar aquí.",
+    "ai_confirm_title": "¿Activar el cifrado experimental sin las cuentas de IA?",
     "encryption_wait": "El cifrado empieza cuando {who} {verb} un dispositivo actualizado. Hasta entonces, los mensajes nuevos siguen siendo legibles por el servidor.",
     "every_participant": "todos los participantes",
     "verb_have": "tengan",
     "verb_has": "tenga",
-    "load_loading": "Cargando mensajes anteriores…",
-    "load_earlier": "Cargar mensajes anteriores",
     "group_empty": "Una conversación con {names} empieza aquí.",
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",
@@ -9003,6 +9018,7 @@
     "waiting": "Has aceptado. Esperando a {n} miembro(s) más.",
     "agree": "Aceptar álbumes aquí",
     "withdraw": "Retirar mi acuerdo",
+    "closed_by_ai": "Hay una cuenta de IA en esta conversación. Podría leer los álbumes, así que permanecen cerrados mientras esté aquí.",
     "asked_title": "Alguien ha pedido activar los álbumes aquí",
     "asked_text": "Los álbumes se guardan de forma legible por el servidor (el operador del servidor podría verlos). Se abren cuando todos los miembros aceptan. Los mensajes no se ven afectados.",
     "details": "Detalles",
@@ -9620,6 +9636,7 @@
     "rule_ai_forum_wait": "Mensajes seguidos de IA en un foro antes de que deba escribir un miembro",
     "rule_ai_room_writes": "Escrituras por minuto en foros, wikis, tarjetas, notas, pizarras, álbumes y galerías, por cada IA en una sala",
     "rule_bot_blob_downloads": "Los bots pueden descargar un archivo por su huella",
+    "rule_erase_deleted_message_files": "Borrar del disco los archivos de los mensajes eliminados",
     "rule_bot_activity_log": "Chats privados en el registro de bots del propietario",
     "value_bot_activity_log_masked": "Aparecen solo como «un chat privado»",
     "value_bot_activity_log_shown": "Aparecen con su identificador",
@@ -9859,10 +9876,17 @@
     "gone_with_rooms": "{name} y {count, plural, one {la sala que contiene} other {las # salas que contiene}} se quitan para todos, con sus mensajes. Nadie podrá abrirlas de nuevo en Wabi. No se puede deshacer.",
     "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o eliminarlos con ella.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
-    "stays": "Los archivos ya compartidos por enlace se siguen abriendo con ese enlace, y queda una copia en el almacenamiento y las copias de seguridad del servidor."
+    "stays": "Los archivos subidos en lo que elimines dejan de abrirse, salvo los que se sigan usando en otro lugar. Queda una copia en el almacenamiento y las copias de seguridad del servidor."
   },
   "member_ai_placement": {
     "hint": "Primero apruebas tú la IA de cada miembro. Su responsable, el miembro a quien pertenece, solo puede dejarla entrar en salas en las que está, nunca en un espacio humano. Al desactivarlo no entran más; las IA que ya están en salas se quedan hasta que su responsable o el equipo las saque."
+  },
+  "erase_files": {
+    "label": "Cuando se elimina o se retira un mensaje, borrar también sus archivos del disco de este servidor",
+    "hint": "Vale para un mensaje que elimina su autor y para uno que el equipo retira a un miembro de rango inferior. Un archivo que otra cosa siga usando se queda. Un archivo de un reporte abierto se queda en el disco, sin que nadie pueda abrirlo en Wabi, hasta que el reporte se cierre o venza su evidencia.",
+    "warning": "Un archivo borrado no se puede recuperar. No se borran las copias de seguridad ni las copias que la gente guardó. Los archivos que se cerraron antes de activar esto se quedan en el disco. Cada borrado se anota en el servidor con quién lo causó.",
+    "on": "Activado: los archivos de los mensajes eliminados se borran del disco de este servidor.",
+    "off": "Desactivado: los archivos de los mensajes eliminados dejan de abrirse y se quedan en el disco de este servidor."
   },
   "bot_blob": {
     "hint": "Activado: un bot que hayas añadido puede obtener cualquier archivo guardado, y quién lo subió, su sala y su nombre, si conoce la huella del archivo (un código largo hecho a partir de su contenido). No afecta a personas, invitados ni máquinas auxiliares.",
@@ -9904,6 +9928,7 @@
     "more_ai_marking": "Las salas se marcan una a una, en los ajustes de cada sala. Un administrador que pueda hacerlo puede abrir una sala a las cuentas de IA y cerrársela.",
     "unreadable_ai": "El servidor no puede leer sus ajustes de IA, así que aquí no se puede guardar nada. Se pueden restablecer en {place}.",
     "about_bot_blob_downloads": "Una huella es un código largo hecho a partir del contenido de un archivo. Con ella un bot puede obtener ese archivo, también de una sala en la que no está.",
+    "about_erase_deleted_message_files": "Si está desactivado, los archivos de un mensaje eliminado dejan de abrirse y se quedan en el disco del servidor. Si está activado, también se borran de él. Los archivos que otra cosa siga usando se quedan.",
     "default_mark": "Predeterminado",
     "now_mark": "Ahora",
     "not_strictest": "La opción predeterminada no es la más estricta. Más estricta: {choice}.",
@@ -10201,5 +10226,20 @@
     "by_you": "por ti",
     "room_gone": "en una sala que no está en tu lista ({id})",
     "unnamed": "Bot {id}"
+  },
+  "phone_share": {
+    "title": "Compartir en Wabi",
+    "hint": "Todavía no se envía nada. Esto va al cuadro de mensaje de la sala que elijas. Allí puedes verlo otra vez y enviarlo.",
+    "text": "Texto compartido",
+    "continue": "Continuar en la sala",
+    "left_out": "No se pudo tomar, por ser demasiado grande o por haber demasiados: {names}",
+    "to_another_app": "Compartir con otra aplicación",
+    "getting_ready": "Preparando el archivo…",
+    "ready_title": "¿Compartir ahora?",
+    "ready_body": "El archivo está listo. Tu teléfono pide una pulsación más antes de abrir el menú para compartir.",
+    "saved_instead": "Esto no se puede compartir desde aquí, así que se guardó en tus descargas.",
+    "copied_instead": "Esto no se puede compartir desde aquí, así que se copió.",
+    "failed": "No se pudo compartir.",
+    "file_failed": "No se pudo leer el archivo, así que no se compartió nada."
   }
 }

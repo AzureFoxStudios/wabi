@@ -1782,3 +1782,61 @@ async fn a_private_chat_that_waits_for_encryption_takes_no_lore_files() {
         }
     }
 }
+
+/// Each person's own Lore rights, as the app asks for them: exactly what the routes
+/// then allow, also after the roles, the default or the guest switch changed, and
+/// not a word about roles, rooms, repositories or the default.
+#[tokio::test]
+async fn my_access_says_exactly_what_the_routes_enforce_for_the_caller() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    f.state.lore_roles.set_default_policy("view").unwrap();
+    let mine = async |f: &Fixture, who: &str| {
+        let (status, body) = call(f, who, Method::GET, "/addons/lore/my-access", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+        body["capabilities"].as_array().unwrap().iter().map(|cap| cap.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let base = format!("/addons/lore/repos/{}", f.repo);
+    let chat = chat_id(&f).await;
+    let agree = async |f: &Fixture, who: &str| {
+        let mine = mine(f, who).await;
+        let has = |cap: &str| mine.iter().any(|held| held == cap);
+        let edit = has("lore.commit") || has("lore.manage-binding");
+        for (may, method, uri, body) in [
+            (has("lore.stage"), Method::PUT, format!("{base}/files/assets/{who}.txt"), Some(json!("bytes"))),
+            (has("lore.lock"), Method::POST, format!("{base}/lock/assets/{who}.txt"), None),
+            (has("lore.lock"), Method::DELETE, format!("{base}/lock/assets/{who}.txt"), None),
+            (edit, Method::POST, format!("{base}/branches"), Some(json!({"name": "side"}))),
+            (edit, Method::POST, format!("{base}/snapshot"), Some(json!({"message": "side"}))),
+            (has("lore.approve"), Method::POST, format!("{base}/review/uploads-x/approve"), None),
+            (has("lore.approve"), Method::POST, format!("{base}/review/uploads-x/reject"), None),
+            (has("lore.manage-binding"), Method::DELETE, format!("/addons/lore/binding/{chat}"), None),
+            (has("lore.admin"), Method::PATCH, base.clone(), Some(json!({"auto_branch_on_upload": false}))),
+        ] {
+            let (status, answer) = call(f, who, method.clone(), &uri, body).await;
+            assert_eq!(status != StatusCode::FORBIDDEN, may, "{who} has {mine:?}, but {method} {uri}: {status} {answer}");
+        }
+        mine
+    };
+
+    for (role, caps) in ROLES {
+        assert_eq!(agree(&f, role).await, caps, "{role}");
+    }
+    assert_eq!(agree(&f, "owner").await.len(), 6);
+    assert_eq!(agree(&f, "nobody").await, Vec::<String>::new());
+    give_role(&f, guest, "almost-admin").await;
+    assert_eq!(agree(&f, "guest").await, Vec::<String>::new(), "guests may not change files here");
+
+    // It follows every change of the settings at once.
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    assert_eq!(agree(&f, "guest").await.len(), 5);
+    f.state.lore_roles.set_default_policy("open").unwrap();
+    assert_eq!(agree(&f, "nobody").await.len(), 5, "everything but lore.admin");
+    f.state.lore_roles.upsert(LoreRoleDef { id: "stager".into(), name: "stager".into(), description: String::new(), capabilities: vec!["lore.lock".into()] }).unwrap();
+    assert_eq!(agree(&f, "stager").await, ["lore.lock"]);
+
+    // Somebody who is not signed in is told nothing.
+    let request = Request::builder().uri("/addons/lore/my-access").body(Body::empty()).unwrap();
+    assert_eq!(f.app.clone().oneshot(request).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}

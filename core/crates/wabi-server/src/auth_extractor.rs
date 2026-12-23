@@ -483,7 +483,7 @@ pub async fn authenticate_access_token(
             "Invalid or revoked account token".into(),
         ));
     }
-    let account = human_account(state, uid).await?;
+    let username = current_human_name(state, uid).await?;
     let blacklist = state
         .get_blacklist()
         .await
@@ -493,8 +493,9 @@ pub async fn authenticate_access_token(
             "Account banned from this server".into(),
         ));
     }
-    // The name of now. The sign-in may be older than the last rename.
-    Ok(AuthUser { username: account.username, ..AuthUser::from_claims(claims)? })
+    // The name in the token is the one at sign-in. After a rename somebody else
+    // may carry it, so what is published goes under the name of today.
+    Ok(AuthUser { username, ..AuthUser::from_claims(claims)? })
 }
 
 /// A valid signature cannot authenticate a deleted or inactive account.
@@ -503,15 +504,15 @@ pub(crate) async fn ensure_active_principal(
     state: &AppState,
     user_id: i64,
 ) -> Result<(), AppError> {
-    active_account(state, user_id).await.map(|_| ())
+    active_name(state, user_id).await.map(|_| ())
 }
 
-async fn active_account(state: &AppState, user_id: i64) -> Result<wabidb::domain::User, AppError> {
+async fn active_name(state: &AppState, user_id: i64) -> Result<String, AppError> {
     if user_id <= 0 {
         return Err(AppError::Unauthorized("Invalid account".into()));
     }
     match state.wdb.get_user(user_id as u64).await? {
-        Some(user) if user.is_active => Ok(user),
+        Some(user) if user.is_active => Ok(user.username),
         _ => Err(AppError::Unauthorized("Account is unavailable".into())),
     }
 }
@@ -519,18 +520,18 @@ async fn active_account(state: &AppState, user_id: i64) -> Result<wabidb::domain
 /// Bot registration is sticky across rotation/disable. It must not be
 /// bypassed by supplying a signed human JWT for the same database user ID.
 pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Result<(), AppError> {
-    human_account(state, user_id).await.map(|_| ())
+    current_human_name(state, user_id).await.map(|_| ())
 }
 
-/// `ensure_human_principal`, with the account as it is now.
-pub(crate) async fn human_account(state: &AppState, user_id: i64) -> Result<wabidb::domain::User, AppError> {
-    let account = active_account(state, user_id).await?;
+/// `ensure_human_principal`, and the name the account carries now.
+pub(crate) async fn current_human_name(state: &AppState, user_id: i64) -> Result<String, AppError> {
+    let name = active_name(state, user_id).await?;
     if state.bot_registry.is_bot(user_id as u64).await {
         return Err(AppError::Unauthorized(
             "Human account authentication required".into(),
         ));
     }
-    Ok(account)
+    Ok(name)
 }
 
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and

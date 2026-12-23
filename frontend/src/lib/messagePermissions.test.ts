@@ -103,7 +103,7 @@ describe('who may pin a message (group_members_messages.rs, on_toggle_pin)', () 
 		expect(list).toContain('handlePin={contextMenuMessage && $canPinIn(activeChannelId, contextMenuMessage) ? handlePin : undefined}');
 		expect(read('./components/chat/ChatHeader.svelte')).toContain('{#if $canPinIn(channelId, message)}');
 		expect(read('./components/PinnedMessagesModal.svelte')).toContain('{#if $canPinIn(channelId, message)}');
-		expect(read('./components/PinnedMessages.svelte')).toContain('{#if $canPinIn($currentChannel, message)}');
+		expect(read('./components/PinnedMessages.svelte')).toContain('{#if $canPinIn(channelId, message)}');
 		const actions = render(MessageItemActions as any, { props: {
 			message, ownMessage: false, quickReactionEmojis: [], mobileActionsMessageId: null, canPin: false,
 			displayEnhancementSettingsStore: { messageUtilitiesEnabled: true }, onReply: noop, onQuickMention: noop, onContextMenu: noop,

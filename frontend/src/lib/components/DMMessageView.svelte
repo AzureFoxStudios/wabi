@@ -15,15 +15,18 @@
 	import { get } from 'svelte/store';
 	import { getAuthToken } from '$lib/authSession';
 	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
+	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
+	import { confirmAction } from '$lib/confirm';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import { getLineDmResolvedProfile, lineDmAddonStore } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
-	import { channelMessagesStore, channelHasMoreHistory, channelHistoryLoading, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadOlderHistory, markChannelAsRead, sendMessage, syncNewerMessages, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
+	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
-	import { normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
 	import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
@@ -35,6 +38,10 @@
 	import { fileDropZone } from './chat/fileDropZone';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
 	import { filterMessages } from './chat/search';
+	import { createHistoryReader } from '$lib/historyView';
+	import { isNearMessageBottom } from '$lib/messageViewport';
+	import { channelPins, pinnedIn } from '$lib/channelPins';
+	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import { formatTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
 	import SharedConversationNotes from './SharedConversationNotes.svelte';
@@ -71,17 +78,31 @@
 	let e2eeError: DmActionError | null = null;
 	let mounted = true;
 	let followLatest = true;
-	let showJumpToLatest = false;
+	$: showJumpToLatest = (!followLatest || Boolean($channelHasNewerHistory[historyKey])) && messages.length > 0;
+	$: missedMessages = $channelMissedMessages[historyKey] || 0;
 	let lastMessageKey = '';
-	let olderAnchor: { channelId: string; firstId: string; height: number; top: number } | null = null;
+	let lastMessages: Message[] | null = null;
+	let showPins = false;
 
 	$: activeChannel = $channels.find((entry) => entry.id === channelId) || channel;
 	$: isGroup = activeChannel?.type === 'group';
 	$: displayName = isGroup ? activeChannel?.name || 'Group message' : otherUser?.username || 'Direct message';
-	$: messagesForChannel = channelMessagesStore(channelId);
+	// Reading back, as in a community room: this view has rows of its own (historyView.ts). A live
+	// conversation keeps nothing to page through.
+	const historyReader = createHistoryReader({
+		container: () => messagesContainer,
+		following: () => followLatest,
+		follow: (latest) => { followLatest = latest; },
+		reveal: () => { showNotes = false; }
+	});
+	$: historyPages = Boolean(channelId) && !isLiveRetention(activeChannel?.autoDeleteAfter);
+	let historyKey = '';
+	$: historyKey = historyReader.read(historyPages && channelId ? channelId : '') || channelId || '';
+	onDestroy(() => historyReader.stop());
+	$: messagesForChannel = channelMessagesStore(historyKey);
 	$: messages = $messagesForChannel || [];
 	$: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
-	$: pinnedMessages = messages.filter((message: Message) => message.isPinned);
+	$: pinnedMessages = pinnedIn(messages, $channelPins[channelId]);
 	$: selectedRetention = dmRetentionChoice(activeChannel);
 	// The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
 	let retentionValue = '';
@@ -96,7 +117,7 @@
 		keepCase: true,
 		onSelect: () => void setRetention(option.value)
 	}) as MenuEntry);
-	$: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
+	$: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
 	// per conversation state, and a failure leaves the gate and its button in place.
 	const autoGateTried = new Set<string>();
@@ -117,14 +138,15 @@
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
 	$: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
-	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && e2eeStatus.missingUserIds.length === 0 && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
-	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0);
+	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
+		...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
 		{ id: 'map', label: 'Open map', icon: 'map', onSelect: () => void openPreferredMapSurface() },
 		{ id: 'pay', label: 'Request a payment', icon: 'send', disabled: !paymentButtonEnabled, hint: paymentButtonEnabled ? undefined : 'Registered accounts only', onSelect: () => openPaymentSheet() },
 		...(canEncrypt
-			? [{ id: 'encrypt', label: e2eeBusy ? 'Turning on…' : 'Turn on experimental encryption', icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry]
+			? [{ id: 'encrypt', label: e2eeBusy ? 'Turning on…' : 'Turn on experimental encryption', icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry]
 			: [])
 	];
 
@@ -137,23 +159,33 @@
 	function runGateAction(id: DmSendGateActionId): void {
 		if (id === 'rekey') void updateEncryptionKeys();
 		else if (id === 'server-readable') void useServerReadable();
+		else if (id === 'enable') void enableE2ee(aiToLeaveOut);
 		else void loadE2eeStatus(channelId, { reportFailure: true });
 	}
 
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
 	$: lineDmProfile = getLineDmResolvedProfile(channelId, $lineDmAddonStore);
-	$: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
+	$: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
+	// AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);
+	// once it is on, a line under the header says it (`aiWithoutKey`).
+	$: aiToLeaveOut = aiAccountsToLeaveOut(e2eeStatus);
+	$: aiWithoutKey = aiAccountsWithoutKey(e2eeStatus);
+	$: aiNames = missingDeviceParticipantLabel(aiToLeaveOut.length ? aiToLeaveOut : aiWithoutKey, [...$serverMembers, ...$users]);
+	$: aiWords = aiToLeaveOut.length ? {
+		before: $_('dmconv.ai_before', { values: { names: aiNames } }),
+		choose: $_('dmconv.ai_choose'),
+		turnOn: $_('dmconv.turn_on_encryption'),
+		turningOn: $_('dmconv.turning_on')
+	} : null;
 	$: wallpaperUrl = $lineDmAddonStore.enabled && lineDmProfile.wallpaperUrl ? `url("${lineDmProfile.wallpaperUrl}")` : 'none';
-	$: if (channelId && channelId !== joinedChannelId) {
+	$: if (channelId && historyKey && channelId !== joinedChannelId) {
 		joinedChannelId = channelId;
 		showNotes = false;
 		notesMounted = false;
-		olderAnchor = null;
+		showPins = false;
 		joinChannel(channelId);
-		loadHistory(channelId, { limit: 50 });
-		void syncNewerMessages(channelId);
+		loadHistory(historyKey, { limit: 50 });
 		followLatest = true;
-		showJumpToLatest = false;
 	}
 	$: if (channelId && channelId !== statusChannelId) {
 		const requestedChannelId = channelId;
@@ -230,13 +262,20 @@
 		paymentSheetOpen = true;
 	}
 
-	async function enableE2ee(): Promise<void> {
+	/** The button in the header: with an AI account here the person first reads what it loses. */
+	async function chooseEncryption(): Promise<void> {
+		const [told, words, targetChannelId] = [aiToLeaveOut, aiWords, channelId];
+		if (words && !(await confirmAction({ title: $_('dmconv.ai_confirm_title'), body: `${words.before} ${words.choose}`, confirm: words.turnOn, cancel: $_('common.cancel') }))) return;
+		if (channelId === targetChannelId) await enableE2ee(told);
+	}
+
+	async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
 		if (e2eeBusy || !channelId) return;
 		const targetChannelId = channelId;
 		e2eeBusy = true;
 		e2eeError = null;
 		try {
-			const status = await turnOnE2ee(targetChannelId);
+			const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
 			if (!mounted || targetChannelId !== channelId) return;
 			if (status) e2eeStatus = status;
 			else e2eeError = failed('enable', null);
@@ -280,52 +319,34 @@
 		if (showNotes) notesMounted = true;
 	}
 
-	function handleScroll(): void {
-		if (!messagesContainer) return;
-		followLatest = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 80;
-		showJumpToLatest = !followLatest && messages.length > 0;
-		if (messagesContainer.scrollTop < 72) loadEarlier();
-	}
-
-	function loadEarlier(): void {
-		if (!channelId || !messagesContainer || olderAnchor || !$channelHasMoreHistory[channelId] || $channelHistoryLoading[channelId]) return;
-		const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-		if (!firstId) return;
-		olderAnchor = { channelId, firstId, height: messagesContainer.scrollHeight, top: messagesContainer.scrollTop };
-		followLatest = false;
-		loadOlderHistory(channelId);
-	}
-
 	function markVisibleMessagesRead(): void {
 		if (channelId && document.visibilityState === 'visible' && messagesContainer?.getClientRects().length) {
 			markChannelAsRead(channelId);
 		}
 	}
 
+	function handleScroll(): void {
+		if (!messagesContainer) return;
+		followLatest = isNearMessageBottom(messagesContainer, 80) && !$channelHasNewerHistory[historyKey];
+		historyReader.scrolled(messagesContainer);
+	}
+
 	async function scrollToLatest(): Promise<void> {
+		if ($channelHasNewerHistory[historyKey]) { loadLatestHistory(historyKey); return; }
 		followLatest = true;
-		showJumpToLatest = false;
 		await tick();
 		messagesContainer?.scrollTo({ top: messagesContainer.scrollHeight, behavior: 'smooth' });
 		markVisibleMessagesRead();
 	}
 
 	afterUpdate(() => {
-		if (olderAnchor && olderAnchor.channelId !== channelId) olderAnchor = null;
-		if (olderAnchor && messagesContainer) {
-			const firstId = messages.find((message: Message) => message.id && !message.id.startsWith('optimistic:'))?.id;
-			if (firstId && firstId !== olderAnchor.firstId) {
-				messagesContainer.scrollTop = olderAnchor.top + messagesContainer.scrollHeight - olderAnchor.height;
-				olderAnchor = null;
-			} else if (!$channelHistoryLoading[channelId]) {
-				olderAnchor = null;
-			}
-		}
 		const newest = messages.at(-1);
 		const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+		// Also when nothing was added: an encrypted message gets its height when it is opened.
+		if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight; });
+		lastMessages = messages;
 		if (nextKey !== lastMessageKey) {
 			lastMessageKey = nextKey;
-			if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight;
 			markVisibleMessagesRead();
 		}
 	});
@@ -393,20 +414,19 @@
 		{#if waitingForDevices}
 			<p class="dm-tool-wait" role="status">Encryption starts when {missingDeviceLabel || 'every participant'} {missingDeviceLabel.includes(',') ? 'have' : 'has'} an updated device. Until then new messages stay server-readable.</p>
 		{/if}
+		{#if aiWithoutKey.length}
+			<p class="dm-tool-wait dm-ai-without-key" role="status">{$_('dmconv.ai_after', { values: { names: aiNames } })}</p>
+		{/if}
 	</div>
 
 	<div class="dm-conversation-content" class:with-notes={showNotes}>
 		<div class="dm-conversation-main" use:fileDropZone={fileDrop}>
 			{#if isDraggingFiles}<FileDropOverlay />{/if}
 			<div class="dm-conversation-messages" bind:this={messagesContainer} on:scroll={handleScroll}>
-				{#if $channelHasMoreHistory[channelId]}
-					<button type="button" class="w-btn w-btn--quiet w-btn--sm dm-load-earlier" aria-busy={$channelHistoryLoading[channelId]} disabled={$channelHistoryLoading[channelId]} on:click={loadEarlier}>
-						{$channelHistoryLoading[channelId] ? 'Loading earlier messages…' : 'Load earlier messages'}
-					</button>
-				{/if}
 				<ChatMessagesPane
 					currentChannel={channelId}
 					messageDomScope="dm-right"
+					historyKey={historyPages ? historyKey : ''}
 					searchInput=""
 					channelDisplayName={displayName}
 					{filteredMessages}
@@ -434,8 +454,8 @@
 				/>
 			</div>
 			{#if showJumpToLatest}
-				<button type="button" class="dm-jump-latest" aria-label="Jump to the latest messages" on:click={() => void scrollToLatest()}>
-					Latest<Icon name="chevDown" size={16} />
+				<button type="button" class="dm-jump-latest" aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')} on:click={() => void scrollToLatest()}>
+					{missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
 				</button>
 			{/if}
 			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)}>
@@ -495,6 +515,8 @@
 		{/if}
 	</div>
 </div>
+
+{#if showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={displayName} />{/if}
 
 <PaymentSheet
 	isOpen={paymentSheetOpen}
@@ -604,10 +626,6 @@
 		min-height: 0;
 		overflow-x: hidden;
 		overflow-y: auto;
-	}
-	.dm-load-earlier {
-		display: flex;
-		margin: 8px auto 12px;
 	}
 	.dm-conversation-composer {
 		flex-shrink: 0;

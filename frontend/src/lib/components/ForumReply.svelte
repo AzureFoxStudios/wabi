@@ -8,7 +8,7 @@
 	import { currentUser } from '$lib/presenceIdentity';
 	import type { ForumPost } from '$lib/forumStore';
 	import { formatForumTime, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } from '$lib/forumStore';
-	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteState } from '$lib/forumView';
+	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteSourceNote, forumVoteState } from '$lib/forumView';
 	import { forumShareItems } from '$lib/forumMenus';
 	import { inkFor } from '$lib/theme/identity';
 	import { slugify } from '$lib/objectRefRegistry';
@@ -23,8 +23,6 @@
 	export let channelId: string;
 	export let onDelete: () => void = () => {};
 	export let deleting = false;
-	/** The vote cast on this reply from this view, if any (the server does not report it). */
-	export let myVote: 'up' | 'down' | undefined = undefined;
 	export let voting = false;
 	export let canVote = true;
 	/** False for a guest, whose votes the server refuses: the score shows without buttons. */
@@ -39,8 +37,10 @@
 	export let draftSurface = 'center';
 
 	let actionsEl: HTMLElement | null = null;
-	$: up = forumVoteState('up', myVote, voting);
-	$: down = forumVoteState('down', myVote, voting);
+	$: myVote = reply.my_vote;
+	$: voteNote = forumVoteSourceNote(reply, $_);
+	$: up = forumVoteState('up', myVote, voting, reply.vote_final);
+	$: down = forumVoteState('down', myVote, voting, reply.vote_final);
 	$: noteId = `forum-vote-note-${draftSurface}-${reply.post_id}`;
 
 	/** The notice lands in view: the reading pane scrolls only if it would fall outside. */
@@ -138,7 +138,7 @@
 						disabled={!canVote}
 						on:click={() => onVote('down')}
 					><Icon name="chevDown" size={16} /></button>
-					{#if myVote}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
+					{#if myVote && !reply.vote_final}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
 				</div>
 			{:else}
 				<p class="forum-score">{$_('forum.score', { values: { count: score } })}</p>
@@ -153,6 +153,7 @@
 				<Icon name="more" />
 			</Menu>
 		</div>
+		{#if voteNote}<p class="forum-vote-source">{voteNote}</p>{/if}
 		{#if notice}
 			<div class="forum-post-notice" use:reveal>
 				<Notice title={notice.title} text={notice.text} error={notice.error} ondismiss={() => onDismissNotice(actionsEl)} />

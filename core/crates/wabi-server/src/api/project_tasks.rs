@@ -311,8 +311,14 @@ async fn list_members(
                 if is_bot {
                     // Whether the caller's Assistant requests may use it, not whose it is.
                     row["aiPaused"] = json!(crate::member_ai::is_paused(&state, user.user_id));
-                    row["usableByYou"] = json!(!auth.is_guest
-                        && crate::bot_sponsor::may_use(&state, user.user_id, auth.user_id as u64, &channel_id).await.unwrap_or(false));
+                    let usable = !auth.is_guest
+                        && crate::bot_sponsor::may_use(&state, user.user_id, auth.user_id as u64, &channel_id).await.unwrap_or(false);
+                    row["usableByYou"] = json!(usable);
+                    // Said before anybody writes a request that is refused. A bot asks for nothing,
+                    // and must not read the bot list while its own key is held.
+                    if usable && !auth.is_bot && super::project_runs::has_no_program(&state, user.user_id).await {
+                        row["noProgram"] = json!(true);
+                    }
                 }
                 members.push(row);
             }

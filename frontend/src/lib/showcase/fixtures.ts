@@ -271,6 +271,9 @@ export function forumPosts(now: number) {
     tags: id === thread ? ["Discussion"] : [],
     votes_up: id === thread ? 7 - index : 2,
     votes_down: 0,
+    ai_votes: 0,
+    ai_votes_left_out: false,
+    unattributed_votes: 0,
     is_solution: false,
     category: "Discussion",
   });

@@ -1701,11 +1701,23 @@ async fn resolve_identity_under(
         return None;
     }
 
-    let Ok(account) = crate::auth_extractor::human_account(&state.app, user_id).await else {
+    // The name of today, not the one the sign-in was made with: after a rename
+    // somebody else may carry the old one.
+    let Ok(username) = crate::auth_extractor::current_human_name(&state.app, user_id).await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
         cut_off(socket.clone());
         return None;
     };
+
+    // What is drawn from the list of connected people shows that name too. Only
+    // tried: whoever holds the list may be waiting for what is held here.
+    let socket_id = socket.id.to_string();
+    let renamed = state.connected_users.try_read().is_ok_and(|connected| connected.get(&socket_id).is_some_and(|user| user.username != username));
+    if renamed {
+        if let Ok(mut connected) = state.connected_users.try_write() {
+            if let Some(user) = connected.get_mut(&socket_id) { user.username = username.clone(); }
+        }
+    }
 
     // Banned users are rejected at the socket-event level too (not just REST).
     let Some(blacklist) = state.app.get_blacklist().await else {
@@ -1722,7 +1734,7 @@ async fn resolve_identity_under(
     Some(SocketIdentity {
         user_id,
         // The name of now. The sign-in may be older than the last rename.
-        username: account.username,
+        username,
         is_guest,
         jti: String::new(),
         iat: 0,

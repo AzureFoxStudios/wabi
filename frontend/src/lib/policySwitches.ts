@@ -64,3 +64,5 @@ export const deskVisibility = wired('reference_desk_visibility', 'beforeSignIn')
 export const botBlobDownloads = wired('bot_blob_downloads', 'botsMayDownload', 'bot-blob-downloads-updated');
 /** "Members may let their own AI into rooms"; the owner changes it, turning it on with their password. */
 export const memberAiPlacement = wired('member_ai_placement', 'membersMayPlace', 'member-ai-placement-updated');
+/** "Also erase the files of a deleted message from the disk"; the owner changes it, turning it on with their password. */
+export const eraseDeletedFiles = wired('erase_deleted_message_files', 'eraseFromDisk', 'erase-deleted-files-updated');

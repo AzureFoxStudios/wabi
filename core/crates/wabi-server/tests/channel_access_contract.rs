@@ -4954,8 +4954,8 @@ async fn outsider_typing_is_refused_and_never_broadcast() {
     // must be the member's.
     let seen = observer.event("typing").await;
     assert_eq!(seen["channelId"], group);
-    // The account's name of now; the sign-in of this fixture says `user-<id>`.
-    assert_eq!(seen["usernames"], json!(["member"]), "{seen}");
+    let name = state.wdb.get_user(member).await.unwrap().unwrap().username;
+    assert_eq!(seen["usernames"], json!([name]), "{seen}");
 }
 
 #[tokio::test]

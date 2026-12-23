@@ -120,7 +120,7 @@ pub(super) fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
 
 /// Require that the authenticated user is the server owner.
 pub(super) async fn require_owner(state: &AppState, auth: &AuthUser) -> Result<()> {
-    if auth.is_bot || !state.is_owner(auth.user_id).await {
+    if auth.is_bot || auth.is_guest || !state.is_owner(auth.user_id).await {
         return Err(AppError::Forbidden(
             "Only the server owner can manage bots".into(),
         ));

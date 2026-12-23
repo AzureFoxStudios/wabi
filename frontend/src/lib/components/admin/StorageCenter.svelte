@@ -7,6 +7,7 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { currentUser, serverMembers } from '$lib/socket';
 	import { storageListNote } from '$lib/storageListNote';
+	import { isDiskProblem, storageDiskLabelKey } from './storageFileState';
 	import { canOfferUploadRevoke, removeWithPrivateChatConfirm } from '$lib/adminRankAffordances';
 
 	type StorageFile = { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string; revoked:boolean; onDisk:boolean };
@@ -54,7 +55,7 @@
 			<div class="files">{#each visibleFiles as file (file.filename)}<article>
 				<div class="file-main"><div class="icon">{file.kind.slice(0,1).toUpperCase()}</div><div><strong>{file.originalName}</strong><span>{file.filename}</span><small>{file.channelId ? $_('storage_center.channel_label', { values: { id: file.channelId } }) : $_('storage_center.no_channel')} · {new Date(file.createdAt).toLocaleString()}</small></div></div>
 				<div class="file-size"><strong>{formatBytes(file.size)}</strong><span>{file.kind}</span></div>
-				<div class="state"><span class:bad={!file.onDisk}>{file.onDisk?$_('storage_center.on_disk'):$_('storage_center.bytes_missing')}</span>{#if file.revoked}<span class="bad">{$_('storage_center.revoked')}</span>{/if}</div>
+				<div class="state"><span class:bad={isDiskProblem(file)}>{$_(storageDiskLabelKey(file))}</span>{#if file.revoked}<span class="bad">{$_('storage_center.revoked')}</span>{/if}</div>
 				<div class="actions">{#if !file.revoked && offerRevoke(file)}<button type="button" class="w-btn w-btn--sm" onclick={()=>revoke(file)} disabled={busy===file.filename}>{$_('storage_center.revoke')}</button>{/if}{#if isOwner && file.onDisk}<button type="button" class="w-btn w-btn--sm w-btn--danger" onclick={()=>deleteBytes(file)} disabled={busy===file.filename}>{$_('storage_center.delete_bytes')}</button>{/if}</div>
 			</article>{/each}</div>
 		{/if}

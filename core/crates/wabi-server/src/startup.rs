@@ -725,6 +725,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                         last_full_sweep = Some(std::time::Instant::now());
                         // Chats everyone deleted whose erase was cut short.
                         crate::conversation_erase::finish_pending(&state).await;
+                        crate::upload_uses::sweep_waiting(&state).await;
                         let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)

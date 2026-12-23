@@ -165,6 +165,26 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.screenshot({ path: '/tmp/wabi-lore-connect-narrow.png' });
 	assert.equal(await page.locator('.lore-connect-body').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'credential controls fit the narrow panel');
+	// Over private access other programs are turned away, and wabi-sync is one: the address says so.
+	const shot = (name) => process.env.WABI_SMOKE_SCREENSHOTS && page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/${name}.png` });
+	assert.equal(await page.getByText('connected through private access').count(), 0);
+	await page.getByRole('button', { name: 'Close connect panel' }).click();
+	await page.evaluate(async () => (await import('/src/lib/tunnelDoor.ts')).useDoor({ origin: location.origin, key: 'c0'.repeat(32), open: false }));
+	await page.evaluate(() => window.__loreConnect.selectChannel('ch_65'));
+	const closed = page.locator('.turned-away');
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		for (const code of ['en', 'es', 'th']) {
+			await page.evaluate(async (code) => (await import('/src/lib/i18n/index.ts')).setAppLocale(code), code);
+			await closed.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(200);
+			await shot(`lore-tunnel-closed-${width}-${code}`);
+			const box = await closed.boundingBox();
+			assert.ok(box.x >= 0 && box.x + box.width <= width && box.width >= 280, `${code} at ${width}: ${JSON.stringify(box)}`);
+			assert.ok(box.y < (await page.locator('.lore-connect-cmd-code').first().boundingBox()).y, 'said before the commands that would fail');
+		}
+	}
+	result.push('the closed private tunnel is explained before the commands, readable on a phone too');
 	console.log(JSON.stringify({ status: 'passed', checks: result }, null, 2));
 } finally {
 	for (const resolve of pending) resolve();

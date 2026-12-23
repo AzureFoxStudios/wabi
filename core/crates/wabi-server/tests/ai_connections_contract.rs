@@ -1505,6 +1505,82 @@ async fn an_ai_writes_first_to_its_own_person_and_reads_the_answer() {
     assert!(!rooms.to_string().contains(&chat), "{rooms}");
 }
 
+/// Seen by its person only, in every list and after a restart. The owner is in the
+/// community too and gets nothing of it.
+#[tokio::test]
+async fn only_its_person_sees_the_private_chat_also_after_a_restart() {
+    let r = rooms().await;
+    let chat = private_chat(r.w.member, r.bot);
+    r.tool("message_my_person", json!({"text": "The beans are planted"})).await;
+    let Rooms { w, id, access, .. } = r;
+    let World { _dir, state, app, owner, member, outsider, project } = w;
+    // What is on the disk now, as after the power went: the running server keeps its folder.
+    let copy = tempfile::tempdir().unwrap();
+    let done = std::process::Command::new("cp").arg("-r").arg(format!("{}/.", _dir.path().display())).arg(copy.path()).status().unwrap();
+    assert!(done.success());
+    drop((state, app));
+    let state = server(copy.path()).await;
+    let _dir = copy;
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let app = build_app_router(state.clone());
+    let w = World { _dir, state, app, owner, member, outsider, project };
+    for who in [member, owner, outsider] {
+        let bearer = token(&w.state, who, false, false);
+        let (_, list) = w.json(Method::GET, "/api/channels", &bearer, json!(null)).await;
+        let (status, said) = w.json(Method::GET, &format!("/api/messages/{chat}"), &bearer, json!(null)).await;
+        let theirs = who == member;
+        assert_eq!(list.to_string().contains(&chat), theirs, "{list}");
+        assert_eq!((status == StatusCode::OK, said.to_string().contains("beans are planted")), (theirs, theirs), "{who}: {status} {said}");
+    }
+    assert!(w.tool(&id, &access, "read_my_private_chat", json!({})).await.to_string().contains("beans are planted"));
+}
+
+/// A chat the two already have keeps its encryption: the AI is told so, writes
+/// nothing and reads nothing, and the chat is not made readable for it.
+#[tokio::test]
+async fn an_encrypted_private_chat_stays_closed_to_the_ai() {
+    let r = rooms().await;
+    let w = &r.w;
+    let chat = private_chat(w.member, r.bot);
+    let people = [w.member, r.bot].map(|id| format!("user-{id}"));
+    w.state.wdb.create_dm_channel(&chat, "DM", Some(&people), w.member as i64).await.unwrap();
+    let file = w._dir.path().join("e2ee_state.json");
+    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {&chat: {"mode": "pending_encryption", "createdAt": "2026-12-01T00:00:00Z", "chosenByUserId": null, "consentingUserIds": []}}});
+    std::fs::write(&file, pending.to_string()).unwrap();
+    assert!(r.refused("message_my_person", &json!({"text": "Hello"})).await.contains("set to be encrypted"));
+    assert_eq!(r.tool("read_my_private_chat", json!({})).await["items"], json!([]));
+    assert!(w.state.wdb.list_messages_typed(&chat, 10).await.unwrap().is_empty());
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept["newRoomPolicies"][&chat], pending["newRoomPolicies"][&chat]);
+}
+
+/// A message wakes its person's devices, as one from a friend does, and nobody
+/// else's; the next ones of a burst do not. That the words stay out of a
+/// notification is `payloads_never_carry_message_text_and_route_to_the_right_place`.
+#[tokio::test]
+async fn a_message_of_the_ai_wakes_its_person_once_for_a_burst() {
+    use wabi_server::api::push::{woken_recently, PushKind::DirectMessage};
+    let w = world().await;
+    // The other tests of this program have chats of the first few accounts, and one memory for all.
+    for n in 0..9 {
+        w.state.wdb.create_user(&format!("somebody-{n}"), None, "x").await.unwrap();
+    }
+    let (id, bot) = w.server_connection().await;
+    let (_, tokens) = w.sign_in(&id).await;
+    let chat = private_chat(w.member, bot);
+    assert!(!woken_recently(w.member as i64, DirectMessage, &chat));
+    w.tool(&id, tokens["access_token"].as_str().unwrap(), "message_my_person", json!({"text": "One"})).await;
+    // The notification is sent beside the answer, not before it.
+    for _ in 0..100 {
+        if woken_recently(w.member as i64, DirectMessage, &chat) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(woken_recently(w.member as i64, DirectMessage, &chat), "a second one now would be left out");
+    for other in [w.owner, w.outsider, bot] {
+        assert!(!woken_recently(other as i64, DirectMessage, &chat));
+    }
+}
+
 #[tokio::test]
 async fn people_who_share_an_invite_have_separate_private_chats() {
     let r = rooms().await;
@@ -1653,7 +1729,7 @@ async fn whatever_stops_an_ai_stops_its_private_chat() {
     }
     w.pause(false).await;
     r.tool("read_my_private_chat", json!({})).await;
-    for ending in ["ban", "sign out", "remove", "disable"] {
+    for ending in ["ban", "sign out", "remove", "disable", "new key"] {
         let r = rooms().await;
         let w = &r.w;
         r.tool("message_my_person", json!({"text": "Hello"})).await;
@@ -1661,6 +1737,7 @@ async fn whatever_stops_an_ai_stops_its_private_chat() {
             "ban" => w.state.get_blacklist().await.unwrap().add_user(w.member as i64, "out", None).await.unwrap(),
             "sign out" => w.state.revoke_user(w.member as i64).await.unwrap(),
             "remove" => { w.state.ai_connections.remove(&r.id).await.unwrap(); }
+            "new key" => { w.state.bot_registry.rotate(r.bot).await.unwrap(); }
             _ => { w.state.bot_registry.disable(r.bot).await.unwrap(); }
         }
         for (name, args) in &calls {

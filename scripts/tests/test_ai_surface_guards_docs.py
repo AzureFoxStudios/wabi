@@ -36,7 +36,7 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
         self.assertNotIn("have no such limit. ", between(SECURITY, "- Forum threads, wiki pages and cards have", "above."))
         text = between(SECURITY, "**How much an AI writes outside chat**", "**Whose paid AI a bot is**")
         for words in ("audit branch only", "never for a person", "a restart begins the minute again", "guest's post",
-                      "429", "403", "1 and 1", "cannot vote", "uses up its own account"):
+                      "429", "403", "1 and 1", "one vote on a forum post", "together count as one vote", "in a human space they are left out", "uses up its own account"):
             self.assertIn(words, text)
 
     def test_who_pays(self):
@@ -59,7 +59,7 @@ class AiSurfaceGuardsDocs(unittest.TestCase):
             self.assertIn(words, text)
 
     def test_votes_assistant_and_status(self):
-        self.assertIn("AI accounts cannot vote on forum posts", words_of("docs/architecture/ROLES.md"))
+        self.assertIn("An account has one vote on a forum post", words_of("docs/architecture/ROLES.md"))
         text = between("docs/features/PROJECT_ASSISTANT.md", "## Whose AI pays", "## Human spaces")
         for words in ("write limit", "429", "stays exactly as it was", "In chat rooms a marked bot answers only that member and their own AIs", "**paused**"):
             self.assertIn(words, text)

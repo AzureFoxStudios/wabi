@@ -44,7 +44,7 @@ use crate::{
     error::{AppError, Result},
     member_ai::{Refused, Request, StaffRefusal, Status, Unknown, MAX_NOTE, UNREADABLE},
     sidecar_store::SidecarError,
-    state::AppState,
+    state::{AppState, PeerAction},
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -399,13 +399,13 @@ pub(super) async fn remove_from_room(State(state): State<Arc<AppState>>, _signed
         Ok(staff) => staff,
         Err(response) => return response,
     };
-    match take_out_as_staff(state, actor, bot, input).await {
+    match take_out_as_staff(state, actor, bot, input, Some(PeerAction::RemoveAiFromRoom)).await {
         Ok(removed) => Json(json!({ "removed": removed })).into_response(),
         Err(refused) => refused.into_response(),
     }
 }
 
-async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: TakeOut) -> Result<bool> {
+async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: TakeOut, peer: Option<PeerAction>) -> Result<bool> {
     let reason = super::user::profile_text(&json!(input.reason), "Reason", 280, false).map_err(AppError::BadRequest)?;
     if i64::try_from(bot).is_err() || !state.bot_registry.is_bot(bot).await {
         return Err(AppError::NotFound("Not an AI account".into()));
@@ -421,7 +421,7 @@ async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: Ta
     let removed = state.instance_operations.spawn(async move {
         let _membership = membership;
         // Asked under the gate, so the rank is that of this moment.
-        if let Some(refusal) = crate::member_ai::staff_refusal(&worker, actor, bot as i64).await {
+        if let Some(refusal) = crate::member_ai::staff_refusal_or_peer(&worker, actor, bot as i64, peer).await {
             return Err(match refusal {
                 StaffRefusal::Unknown => AppError::ServiceUnavailable(refusal.text().into()),
                 _ => AppError::Forbidden(refusal.text().into()),

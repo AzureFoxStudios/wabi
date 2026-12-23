@@ -68,6 +68,7 @@ fn kind_of(event: &str) -> &'static str {
         "forum_post_edited" => "forum_edit",
         "forum_post_deleted" => "forum_delete",
         "forum_solution_marked" => "forum_solution",
+        "forum_post_voted" => "forum_vote",
         "wiki_page_created" => "wiki_create",
         "wiki_page_edited" => "wiki_edit",
         "wiki_page_deleted" => "wiki_delete",

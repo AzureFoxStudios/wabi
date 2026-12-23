@@ -17,7 +17,9 @@
 	} from '$lib/api/lore';
 
 	/** W6b: External-tool Connect — server-minted tokens + wabi-sync quick start. */
-	let { channelKey, repoName, onclose }: {
+	let { channelKey, repoName, mayMakeKey = true, onclose }: {
+		/** Keys made before can always be taken back. */
+		mayMakeKey?: boolean;
 		channelKey: string;
 		repoId: number | null;
 		repoName: string | null;
@@ -179,6 +181,7 @@
 	<div class="lore-connect-body">
 		<section>
 			<h3>{$_('lpanel.token_label')}</h3>
+			{#if mayMakeKey}
 			<div class="line">
 				<Segmented label={$_('lpanel.scope_aria')} options={[{ value: 'write', label: $_('lpanel.scope_rw') }, { value: 'read', label: $_('lpanel.scope_ro') }]} value={tokenScopes} disabled={minting} onchange={(value) => tokenScopes = value as 'read' | 'write'} />
 				<button type="button" class="w-btn w-btn--primary" onclick={mintToken} disabled={minting || !!revoking || channelId == null}>{minting ? $_('lpanel.minting') : $_('lpanel.mint')}</button>
@@ -189,6 +192,7 @@
 				{@render copy(token, 'token', $_('lpanel.token_label'))}
 			</div>
 			<p>{$_('lpanel.hint_tokens')}{#if tokenJustMinted}{' '}<strong>{$_('lpanel.hint_copy_now')}</strong>{/if}{' '}{$_('lpanel.hint_scopes')}</p>
+			{:else}<p>{$_('lpanel.no_right')}</p>{/if}
 			{#if mintError}<p role="alert" class="bad">{mintError}</p>{/if}
 		</section>
 
@@ -214,6 +218,7 @@
 		<section>
 			<h3>{$_('lpanel.sync_title')}</h3>
 			<p><code>wabi-sync</code> {$_('lpanel.sync_desc_1')} {$_('lpanel.sync_desc_2')}</p>
+			{#if turnedAway}<p class="turned-away" role="status">{$_('lpanel.tunnel_closed')}</p>{/if}
 			<ol>
 				{#each syncCommands as cmd (cmd.label)}
 					<li><span>{cmd.label}</span><div class="value"><code class="lore-connect-cmd-code">{cmd.code}</code>{@render copy(cmd.code, cmd.label, cmd.label)}</div></li>
@@ -222,7 +227,6 @@
 			<div class="facts">
 				<label for="lore-connect-server">{$_('lpanel.server_url')}</label>
 				<div class="value"><input id="lore-connect-server" type="url" placeholder="https://example.com" bind:value={serverUrl} />{@render copy(serverUrl, 'server', $_('lpanel.server_url'))}</div>
-				{#if turnedAway}<p class="wide">{$_('lpanel.tunnel_closed')}</p>{/if}
 				<label for="lore-connect-repo">{$_('server_policy.channel_id')}</label>
 				<div class="value"><input id="lore-connect-repo" type="text" placeholder={repoName ? $_('lpanel.repo_prefix', { values: { name: repoName } }) : $_('lpanel.repo_id_ph')} value={repoIdText} readonly />{@render copy(repoIdText, 'repo', $_('server_policy.channel_id'))}</div>
 			</div>
@@ -240,6 +244,7 @@
 	p { max-width: 64ch; margin: 0; color: var(--w-mute); font: var(--w-t-small); text-wrap: pretty; }
 	p strong { color: var(--w-text); font-weight: 600; }
 	.bad { color: var(--w-danger); }
+	.turned-away { color: var(--w-text); }
 	p code { color: var(--w-text); font: var(--w-t-mono); }
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 	/* A value to copy: one sunk line with its buttons inside it. */
@@ -255,5 +260,4 @@
 	li { display: grid; gap: 6px; font: var(--w-t-label); }
 	.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: center; }
 	.facts label { color: var(--w-mute); font: var(--w-t-small); }
-	.facts .wide { grid-column: 2; }
 </style>

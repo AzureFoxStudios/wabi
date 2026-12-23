@@ -545,7 +545,6 @@ fn assert_absent(list: &Value, id: &str, leaks: &[&str]) {
 fn assert_full_view(view: &Value, r: &Ranked, snapshot: &str, staff_comment: &str) {
     assert!(view.get("aboutYou").is_none(), "{view}");
     assert_eq!(view["reporterUserId"], r.member_u, "{view}");
-    // The name of now; the sign-in of this fixture says `account-<id>`.
     assert_eq!(view["reporterUsername"], "member-u", "{view}");
     assert_eq!(view["comment"], "from member-u", "{view}");
     assert_eq!(view["messageSnapshot"], snapshot, "{view}");

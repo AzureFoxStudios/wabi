@@ -13,6 +13,8 @@
 	import Login from '$lib/components/Login.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import SharedInHost from '$lib/share/SharedInHost.svelte';
+	import { dropAllShared } from '$lib/share/sharedInbox';
 	import { showToast } from '$lib/toast';
 	import { followFileRules } from '$lib/fileLinks/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
@@ -580,6 +582,8 @@
 		clearAuthSession();
 		clearStoredIdentity();
 		if (!browserRemembersSignIn()) localStorage.removeItem('wabi_has_logged_in');
+		// What another app shared and nobody sent goes with the person who signs out.
+		void dropAllShared().catch(() => {});
 		// Finding 5: drop SW media cache so uploads don't outlive the session
 		if (typeof caches !== 'undefined') {
 			void caches.keys().then((keys) =>
@@ -619,6 +623,7 @@
 </script>
 
 {#if !isBootstrapping}
+	<SharedInHost {loggedIn} />
 	<!-- Performance auto-detect toast -->
 	{#if perfToastVisible && loggedIn}
 		<div class="perf-toast">
