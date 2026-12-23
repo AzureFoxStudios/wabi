@@ -941,7 +941,7 @@ impl AppState {
         guard.clone()
     }
 
-    /// Effective runtime state of a compiled-in add-on: env → persisted → default.
+    /// Effective runtime state of a compiled-in add-on: see `AddonSwitches::resolve`.
     pub async fn addon_enabled(&self, id: &str, env_var: Option<&str>, default: bool) -> bool {
         self.addon_switches
             .read()
@@ -952,8 +952,7 @@ impl AppState {
     /// Persist an in-app add-on switch change (owner action).
     pub async fn set_addon_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
         let mut guard = self.addon_switches.write().await;
-        guard.set(id, enabled);
-        guard.save(&self.config.data_dir)
+        guard.switch(&self.config.data_dir, id, enabled)
     }
 
     /// Set the Lore service (called during startup)

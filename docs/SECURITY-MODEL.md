@@ -318,8 +318,15 @@ password again. It covers these two routes only: not uploads, and not
 403 for guests, members and moderators. Every value comes from the function that
 enforces the rule. A settings file that cannot be read is named, with what the server
 does meanwhile. The answer holds code words, numbers and times: no name, account, chat,
-address, key or filter word. It changes no setting. Two damaged files are not reported,
-only logged: `addons.json` (counts as nothing saved) and `lore_roles.json` (the strict side).
+address, key or filter word. It changes no setting. One damaged file is not reported,
+only logged: `lore_roles.json` (the strict side).
+
+**Damaged list files (audit branch only).** `addons.json`, `media_rooms.json`, `media_nodes.json`
+and `blob_registry.json` that cannot be read are named on that page and in one error line at the
+start. The server starts, does not write over them, and takes the careful side: every add-on is
+off unless the environment says otherwise, calls keep their rooms and helpers in memory only,
+and `POST /api/blobs/upload` answers 503. Switching an add-on keeps a copy of the damaged
+`addons.json` and starts a new one, so nobody is locked out. Contract: `tests/settings_files_contract.rs`.
 
 **The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
 new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).

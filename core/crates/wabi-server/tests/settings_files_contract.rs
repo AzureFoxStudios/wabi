@@ -118,3 +118,72 @@ async fn a_server_stopped_while_it_takes_its_first_picture_starts_again() {
         .await.unwrap_err();
     UploadRegistry::new_for_authority(s.dir.path(), &uploads).expect("the next start");
 }
+
+const DAMAGED: [&str; 4] = [r#"{"switches":{"steam":fal"#, "", "[]", "null"];
+const LISTS: [&str; 4] = ["addons.json", "media_rooms.json", "media_nodes.json", "blob_registry.json"];
+
+/// A list that cannot be read is not an empty one: it switches nothing on, stays
+/// as it is for whoever repairs it, and calls go on meanwhile.
+#[tokio::test]
+async fn a_damaged_list_switches_nothing_on_and_is_not_written_over() {
+    for damaged in DAMAGED {
+        let dir = tempfile::tempdir().unwrap();
+        for name in LISTS {
+            std::fs::write(dir.path().join(name), damaged).unwrap();
+        }
+        let kept = |name: &str| std::fs::read(dir.path().join(name)).unwrap() == damaged.as_bytes();
+
+        let switches = AddonSwitches::load(dir.path().to_str().unwrap());
+        assert!(!switches.resolve("an-add-on-that-is-usually-on", None, true), "{damaged:?}");
+
+        // A call still gets its room, and finds it again.
+        let rooms = MediaRoomRegistry::new_persistent(dir.path());
+        let room = rooms.create_room("a".into(), 4).await.unwrap();
+        rooms.assign_room(&room.room_id, "helper", None).await.unwrap();
+        assert_eq!(rooms.find_by_channel("a").await.unwrap().room_id, room.room_id);
+        assert!(kept("media_rooms.json"), "media_rooms.json {damaged:?}");
+
+        // A file is not taken when its label would be gone after a restart.
+        let blobs = BlobRegistry::new_persistent(dir.path());
+        assert!(blobs.store_blob(b"one", "1".into(), "text/plain".into(), None, None, None, None).await.is_err(), "{damaged:?}");
+        assert!(kept("blob_registry.json"), "blob_registry.json {damaged:?}");
+        assert!(!dir.path().join("blobs").exists());
+    }
+}
+
+#[tokio::test]
+async fn an_admin_sees_damaged_lists_and_the_owner_is_not_locked_out() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+    let s = Server::start().await;
+    assert_eq!(s.call("POST", "/addons/steam/switch", s.owner, json!({"enabled": true})).await.0, StatusCode::OK);
+    assert_eq!(s.get("/admin/server-rules", s.admin).await.1["unreadableFiles"], json!([]));
+    for name in LISTS {
+        std::fs::write(s.file(name), "half a fi").unwrap();
+    }
+    let s = s.after_a_crash().await;
+    let (status, rules) = s.get("/admin/server-rules", s.admin).await;
+    assert_eq!((status, &rules["unreadableFiles"]), (StatusCode::OK, &json!(LISTS)));
+    let steam = |addons: serde_json::Value| addons["addons"].as_array().unwrap().iter().find(|addon| addon["id"] == "steam").unwrap()["enabled"] == true;
+    assert!(!steam(s.get("/addons", s.owner).await.1));
+
+    // The owner's own click counts. What was in the file is kept beside it.
+    assert_eq!(s.call("POST", "/addons/steam/switch", s.owner, json!({"enabled": true})).await.0, StatusCode::OK);
+    assert!(steam(s.get("/addons", s.owner).await.1));
+    let copies: Vec<_> = std::fs::read_dir(s.dir.path()).unwrap().map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("addons.json.damaged-")).collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(std::fs::read(&copies[0]).unwrap(), b"half a fi");
+    assert_eq!(s.get("/admin/server-rules", s.admin).await.1["unreadableFiles"], json!(LISTS[1..]));
+    let s = s.after_a_crash().await;
+    assert!(steam(s.get("/addons", s.owner).await.1));
+}
+
+/// A switch that could not be saved did not happen.
+#[tokio::test]
+async fn a_switch_that_is_not_saved_is_not_on() {
+    let s = Server::start().await;
+    std::fs::create_dir(s.file("addons.json")).unwrap();
+    assert!(s.state.set_addon_enabled("steam", true).await.is_err());
+    assert!(!s.state.addon_enabled("steam", None, false).await);
+}

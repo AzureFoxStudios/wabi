@@ -180,7 +180,8 @@ Not a rule, so without a row. The page names these under "Also set elsewhere":
 
 **What the page cannot show:** the add-on rows and the two Lore rows say what the server
 does now, with state `ok`, also when `addons.json` or `lore_roles.json` was damaged when the
-server started. Only the server's log says so.
+server started. A damaged `addons.json` is named at the top of the page; of `lore_roles.json`
+only the server's log says so.
 
 **For builders:** a new server-wide setting adds a row whose value comes from the function
 that enforces it, or a line with a reason. `every_setting_has_a_row_or_a_reason` reads the

@@ -72,19 +72,7 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
             Ok(before) => return self.save(Some(before), change),
             Err(reason) => reason,
         };
-        let mut aside = self.path.clone().into_os_string();
-        aside.push(format!(".damaged-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S%3f")));
-        let kept = std::fs::copy(&self.path, &aside).and_then(|_| std::fs::File::open(&aside)?.sync_all());
-        let saved = match kept {
-            Ok(()) => self.save(None, change),
-            Err(error) => Err(SidecarError::NotSaved(error.to_string())),
-        };
-        if saved.is_ok() {
-            tracing::warn!(%reason, kept = %Path::new(&aside).display(), "a damaged settings file was replaced; a copy is kept");
-        } else {
-            let _ = std::fs::remove_file(&aside);
-        }
-        saved
+        replacing_damaged(&self.path, &reason, || self.save(None, change), |error| SidecarError::NotSaved(error.to_string()))
     }
 
     /// Change the content and save it. Without a difference nothing is written.
@@ -124,6 +112,34 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
         };
         *self.current.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Ok(Arc::new(content));
         Ok(replaced)
+    }
+}
+
+/// Keep a copy of a damaged file as `<name>.damaged-<time>`, then let `save` put a
+/// new one in its place. Without the copy nothing is saved.
+pub(crate) fn replacing_damaged<R, E>(path: &Path, reason: &str, save: impl FnOnce() -> Result<R, E>, failed: impl FnOnce(std::io::Error) -> E) -> Result<R, E> {
+    let mut aside = path.to_owned().into_os_string();
+    aside.push(format!(".damaged-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S%3f")));
+    let kept = std::fs::copy(path, &aside).and_then(|_| std::fs::File::open(&aside)?.sync_all());
+    let saved = kept.map_err(failed).and_then(|()| save());
+    if saved.is_ok() {
+        tracing::warn!(%reason, kept = %Path::new(&aside).display(), "a damaged settings file was replaced; a copy is kept");
+    } else {
+        let _ = std::fs::remove_file(&aside);
+    }
+    saved
+}
+
+/// Read a list that is kept in memory and saved whole. A missing file is an empty
+/// list. For one that cannot be read the reason is given and logged once; the
+/// caller must then not save over it.
+pub(crate) fn read_list<T: Default + DeserializeOwned>(path: &Path, meanwhile: &str) -> (T, Option<String>) {
+    match read(path) {
+        Ok(list) => (list, None),
+        Err(reason) => {
+            tracing::error!(file = %path.display(), %reason, "a list file cannot be read. It is left as it is. {meanwhile} Repair the file or put a backup back, then restart the server");
+            (T::default(), Some(reason))
+        }
     }
 }
 
