@@ -739,7 +739,7 @@ impl MessagesProjection {
                 }
                 for at in found {
                     let name = names.all()[at].as_str();
-                    used[at] = record.files.iter().any(|file| file.file_url.contains(name))
+                    used[at] = record.files.iter().any(|file| crate::projections::upload_uses::address_ends_in(&file.file_url, name))
                         || std::iter::once(&record.encrypted_body_ref)
                             .chain(&record.extras.gif_url)
                             .chain(&record.extras.emoji_url)
@@ -2296,6 +2296,11 @@ mod tests {
         assert!(uses("a.png", ""));
         apply(7, "message_created", &named("near", "room-b", &["/uploads/extra-b.png"], ""));
         assert!(!uses("b.png", ""));
+        // The app shows an attachment with any of these addresses.
+        for (n, address) in ["https://chat.example/uploads/c1.png", "uploads/c2.png", "//uploads/c3.png?v=2", "c4.png"].iter().enumerate() {
+            apply(8 + n as u64, "message_created", &named(&format!("odd{n}"), "room-b", &[address], ""));
+            assert!(uses(&format!("c{}.png", n + 1), ""), "{address}");
+        }
     }
 
     #[test]
