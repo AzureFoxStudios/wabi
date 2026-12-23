@@ -40,6 +40,7 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
     let mut anna = server.socket(server.anna).await;
     let mut ben = server.socket(server.ben).await;
     ben.emit("join-channel", json!(room)).await;
+    ben.first(&["channel-messages"]).await;
     ben.drain().await;
     for (address, stored) in [
         (format!("/uploads/a.png{SIGNED}"), "/uploads/a.png"),
@@ -100,6 +101,7 @@ async fn a_signed_address_pasted_into_a_text_is_stored_without_its_key() {
     let mut anna = server.socket(server.anna).await;
     let mut ben = server.socket(server.ben).await;
     ben.emit("join-channel", json!(room)).await;
+    ben.first(&["channel-messages"]).await;
     ben.drain().await;
 
     let (event, answer) = anna.ask("message", json!({"channelId": room, "text": text, "clientMessageId": "c"}), &["message-accepted", "message-error"]).await;
