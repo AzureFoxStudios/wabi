@@ -258,7 +258,7 @@ async fn admins_on_admins(w: &World, on: bool) {
 }
 
 /// While the owner's "Admins can act on other admins" is on, an admin also acts on
-/// another admin's AI, as far as on that admin: not on what the owner placed, not on
+/// another admin's AI: time it out, ban it from a channel, take it out of a room. Not on what the owner placed, not on
 /// the case, not on their own AI, and moderators gain nothing.
 #[tokio::test]
 async fn admins_act_on_each_others_ais_only_while_the_owner_lets_them() {
@@ -297,7 +297,9 @@ async fn admins_act_on_each_others_ais_only_while_the_owner_lets_them() {
     assert_eq!(r.resolve(r.admin2, r.admins.id).await.0, 403);
 
     for (action, who, bot, may) in [
-        (CommunityContent, r.admin2, &r.admins, true), (VoiceModeration, r.admin2, &r.admins, true),
+        (ChannelRestriction, r.admin2, &r.admins, true), (RemoveAiFromRoom, r.admin2, &r.admins, true),
+        // Only those two: not its posts, and not in voice.
+        (CommunityContent, r.admin2, &r.admins, false), (VoiceModeration, r.admin2, &r.admins, false),
         (CommunityContent, w.admin, &r.admins, false), (RemoveAiFromRoom, w.admin, &r.admins, false),
         (RemoveAiFromRoom, r.mod2, &r.mods, false), (ChannelRestriction, w.moderator, &r.admins, false),
     ] {
