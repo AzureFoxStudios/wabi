@@ -1,0 +1,304 @@
+// Settings › My AI from beginning to end, in the real app and with an empty server of its own: a
+// member asks for an AI, the owner approves it, the member connects a pretend AI app on the Allow
+// page, gives it a room, people call it, the member pauses it and signs the app out. A guest does
+// not see the page. Also: what only the owner can end, an older server, a damaged file, the
+// keyboard alone, and every language at 1440 and 360 pixels in a light and a dark theme.
+// No real AI is called. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { AiAppClient } from './ai-app-client.mjs';
+import { startApp } from './signed-in-page.mjs';
+import { openAdmin, openSettings } from './smoke-shell.mjs';
+
+const app = await startApp(chromium);
+const { api, server } = app;
+const WIDE = { width: 1440, height: 900 }, NARROW = { width: 360, height: 780 };
+const ok = (what) => console.log(`ok  ${what}`);
+async function done(answer, what) {
+	const { status, body } = await answer;
+	assert.ok(status < 300, `${what}: ${status} ${JSON.stringify(body)}`);
+	return body;
+}
+/** At both widths, in every language and in a light and a dark theme: nothing sticks out, no text key shows. */
+async function everywhere(page, name) {
+	const theme = (id) => page.evaluate(async (id) => (await import('/src/lib/theme/themeStore.ts')).themeStore.setThemeId(id), id);
+	const before = await page.evaluate(async () => { let id; (await import('/src/lib/theme/themeStore.ts')).themeStore.subscribe((value) => { id = value.themeId; })(); return id; });
+	for (const size of [NARROW, WIDE]) {
+		await page.setViewportSize(size);
+		await page.waitForTimeout(300);
+		// The phone's list of pages covers the page after the width has changed.
+		const tab = page.locator('#settings-tab-my_ai');
+		if (!(await page.locator('.my-ai').isVisible())) await tab.click();
+		for (const language of await app.languages(page)) {
+			await app.setLanguage(page, language);
+			await page.waitForTimeout(150);
+			const seen = await page.locator('.my-ai').evaluate((node) => ({
+				out: [...node.querySelectorAll('*')].filter((child) => child.getClientRects().length && !child.closest('.sr-only') && child.getBoundingClientRect().right > Math.min(innerWidth, node.getBoundingClientRect().right) + 1).map((child) => child.outerHTML.slice(0, 120)),
+				small: innerWidth > 400 ? [] : [...node.querySelectorAll('button, summary, .rooms label')].filter((child) => child.getClientRects().length && !child.matches('.w-switch, .w-btn--sm, .w-btn--quiet') && child.getBoundingClientRect().height < 32).map((child) => child.outerHTML.slice(0, 120)),
+				text: node.innerText
+			}));
+			assert.deepEqual([seen.out, seen.small], [[], []], `${name} at ${size.width}px in ${language}`);
+			assert.doesNotMatch(seen.text, /\b(my_ai|pai|common)\.[a-z_]+|\{\w+\}/i, `${name} in ${language}`);
+			if (size === NARROW || language === 'en') await tall(page, `${name}-${size.width}-${language}`);
+		}
+		await app.setLanguage(page, 'en');
+		for (const id of ['light', 'dark']) { await theme(id); await page.waitForTimeout(200); await tall(page, `${name}-${size.width}-${id}`); }
+		await theme(before);
+	}
+}
+/** A picture of the whole page, not only the part in view. */
+async function tall(page, name) {
+	if (!process.env.WABI_SMOKE_SCREENSHOTS) return;
+	const size = page.viewportSize();
+	const height = await page.locator('.settings-content').evaluate((node) => node.scrollHeight);
+	await page.setViewportSize({ width: size.width, height: Math.min(4000, Math.max(size.height, height + 260)) });
+	await page.waitForTimeout(100);
+	await app.picture(page, name);
+	await page.setViewportSize(size);
+}
+
+try {
+	const owner = await api.register('garden_owner'), hana = await api.register('hana_fixture'), milo = await api.register('milo_fixture');
+	await done(api('/admin/policies/auth_policy', { token: owner.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } }), 'guests may come');
+	const visitor = await done(api('/auth/guest', { body: { username: 'visitor_fixture' } }), 'guest');
+	const guest = { id: visitor.user.id, name: visitor.user.username, token: visitor.accessToken, refresh: visitor.refreshToken ?? '', origin: server.origin };
+	const room = async (name, people) => {
+		const { id } = await done(api('/channels', { token: owner.token, body: { name, channel_type: 'text' } }), name);
+		for (const person of people) await done(api(`/channels/${id}/join`, { token: person.token, body: {} }), `join ${name}`);
+		return id;
+	};
+	const beans = await room('beans', [hana, milo, guest]), hearth = await room('hearth', [hana]);
+	await room('attic', [milo]);
+	await done(api(`/server-center/ai-spaces/${hearth}`, { token: owner.token, method: 'PUT', body: { mode: 'human' } }), 'a human space');
+	for (const person of [owner, hana, milo]) await done(api('/server-center/reception/complete', { token: person.token, body: {} }), 'welcomed');
+	const errors = [];
+	const open = async (person, viewport = WIDE, options) => {
+		const page = await app.tab(await app.device({ viewport, permissions: ['clipboard-read', 'clipboard-write'] }), person, options);
+		page.on('pageerror', (error) => errors.push(error.message));
+		return page;
+	};
+
+	// ── Who sees the page ───────────────────────────────────────────────────
+	const guestPage = await open(guest, WIDE, { guest: true });
+	const guestSettings = await openSettings(guestPage, 'Appearance');
+	assert.equal(await guestSettings.getByRole('tab', { name: 'My AI' }).count(), 0);
+	await guestPage.getByRole('combobox', { name: 'Search settings' }).fill('claude');
+	assert.equal(await guestPage.getByRole('option').count(), 0, 'nor does the search name it');
+	for (const [path, body] of [['mine'], ['rooms?botUserId=1'], ['request', { username: 'guest_ai' }]]) assert.equal((await api(`/bot/member-ai/${path}`, { token: guest.token, method: body ? 'POST' : 'GET', body })).status, 403);
+	await guestPage.close();
+	ok('a guest has no such page, and the server refuses a guest who asks it directly');
+
+	// ── Asking, with the keyboard alone ─────────────────────────────────────
+	const page = await open(hana);
+	const settings = await openSettings(page, 'My AI', { timeout: 90_000 });
+	const mine = page.locator('.my-ai');
+	await mine.getByRole('heading', { name: 'Ask for an AI' }).waitFor({ timeout: 60_000 });
+	for (const text of ['You pay for it.', 'The server and its owner can read what your AI reads and writes here', 'It carries your name.', 'never in a human space']) assert.ok((await mine.innerText()).includes(text), text);
+	await everywhere(page, '1-empty');
+	await mine.getByLabel('Its name').focus();
+	await page.keyboard.type('garden_owner');
+	await page.keyboard.press('Tab');
+	await page.keyboard.type('It keeps my seed list tidy.');
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	await mine.getByRole('alert').filter({ hasText: 'Nothing was changed. The server says:' }).waitFor();
+	assert.equal(await mine.getByLabel('What it is for').inputValue(), 'It keeps my seed list tidy.', 'what was typed stays');
+	await mine.getByLabel('Its name').fill('wren_fixture');
+	await page.keyboard.press('Enter');
+	await mine.getByText('Your request for wren_fixture was sent.').waitFor();
+	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
+	assert.equal(await mine.locator('.news').first().evaluate((node) => node === document.activeElement), true, 'the focus is on what came of it');
+	assert.equal(await mine.getByRole('button', { name: 'Send the request' }).count(), 0, 'one request at a time');
+	await everywhere(page, '2-waiting');
+	ok('a member asks with the keyboard; a name that is taken is said and nothing typed is lost');
+
+	// ── The owner says no once, then yes ────────────────────────────────────
+	const ownerPage = await open(owner);
+	const pages = await openAdmin(ownerPage);
+	await pages.filter({ hasText: /^\s*AI\b/ }).first().click();
+	const panel = ownerPage.locator('.member-ais'), question = ownerPage.getByRole('alertdialog');
+	await panel.getByText('It keeps my seed list tidy.').waitFor({ timeout: 60_000 });
+	assert.doesNotMatch(await panel.innerText(), /no page where members ask/);
+	await panel.getByRole('button', { name: 'Deny wren_fixture' }).click();
+	await question.getByRole('button', { name: 'Deny', exact: true }).click();
+	await panel.getByText('wren_fixture is denied.').waitFor();
+	const check = () => mine.getByRole('button', { name: 'Check again' }).click();
+	await check();
+	await mine.getByRole('heading', { name: 'The owner said no' }).waitFor();
+	await app.picture(page, '3-refused');
+	await mine.getByLabel('Its name').fill('wren_fixture');
+	await mine.getByRole('button', { name: 'Send the request' }).click();
+	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
+	await panel.getByRole('button', { name: 'Check again' }).click();
+	await panel.getByRole('button', { name: 'Approve wren_fixture' }).click();
+	await question.locator('input[type="password"]').fill(app.password);
+	await ownerPage.keyboard.press('Enter');
+	await panel.getByText('wren_fixture is approved.').waitFor();
+	await check();
+	const card = mine.locator('.ai');
+	await card.getByText('Not paused').waitFor();
+	await card.getByText('No AI app is connected yet').waitFor();
+	ok('a refusal is shown and the member can ask again; then the owner approves on their own page');
+
+	// ── A pretend AI app ────────────────────────────────────────────────────
+	await card.getByRole('button', { name: 'Codex' }).click();
+	await card.getByRole('button', { name: 'Show the address' }).click();
+	const address = card.getByLabel('Address for Codex');
+	await address.waitFor();
+	const line = await address.inputValue();
+	assert.match(line, /^codex mcp add \S+ --url http:\/\/127\.0\.0\.1:\d+\/mcp\/\S+$/);
+	await card.getByText('Codex: the address is made, but no app has signed in with it yet').waitFor();
+	await card.getByRole('button', { name: 'Copy', exact: true }).click();
+	await card.getByText('Copied.').waitFor();
+	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), line);
+	const client = new AiAppClient(line.split(' ').at(-1));
+	const start = await client.start();
+	// The Allow page belongs to the server's own address. This server has no built app in it, so
+	// the browser gets the page's files from the one that is being worked on.
+	const context = page.context();
+	await context.route(`${server.origin}/**`, async (route) => {
+		const { pathname, search } = new URL(route.request().url());
+		if (/^\/(api|mcp|socket\.io|\.well-known|uploads)\b/.test(pathname)) return route.continue();
+		return route.fulfill({ response: await route.fetch({ url: app.address + pathname + search }) });
+	});
+	const allow = await context.newPage();
+	allow.on('pageerror', (error) => errors.push(error.message));
+	await allow.route(`${client.back}*`, (route) => route.fulfill({ body: 'back' }));
+	await allow.goto(start, { timeout: 90_000 });
+	await allow.locator('#ai-name').fill('hana_fixture');
+	await allow.locator('#ai-password').fill(app.password);
+	await allow.getByRole('button', { name: 'Sign in' }).click();
+	await allow.getByRole('heading', { name: 'Connect Codex to your AI @wren_fixture?' }).waitFor();
+	await allow.getByLabel('Your Wabi password').fill(app.password);
+	await allow.getByRole('button', { name: 'Allow', exact: true }).click();
+	await allow.waitForURL(/45997\/callback\?code=/);
+	await client.finish(allow.url());
+	await allow.close();
+	await page.bringToFront();
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await card.getByText(/^Codex: connected since /).waitFor();
+	assert.deepEqual((await client.tool('list_rooms')).items, []);
+	ok('the page gives an address, the app signs in on the Allow page, and the page says it is connected');
+
+	// ── Its rooms ───────────────────────────────────────────────────────────
+	const box = card.getByRole('checkbox', { name: '#beans' });
+	assert.equal(await box.isChecked(), false);
+	await box.focus();
+	await page.keyboard.press('Space');
+	await card.getByText('wren_fixture is now in #beans.').waitFor();
+	assert.equal(await box.evaluate((node) => node === document.activeElement), true, 'the keyboard keeps its place');
+	assert.deepEqual((await client.tool('list_rooms')).items.map((item) => item.name), ['beans']);
+	assert.equal(await card.getByRole('checkbox', { name: /hearth|attic/ }).count(), 0);
+	await card.getByText(/^Not available \(\d+\)$/).click();
+	const closed = await card.locator('.closed').innerText();
+	assert.match(closed, /#hearth\s+It is a human space\. No AI may enter\./);
+	assert.match(closed, /#attic\s+You are not in this room\./);
+	await everywhere(page, '4-connected');
+	ok('it goes into a room its member is in; a human space and a room they are not in say why not');
+
+	// ── Who may call it ─────────────────────────────────────────────────────
+	const says = async (person, content) => (await done(api('/messages', { token: person.token, body: { channel_id: beans, content } }), content)).id;
+	const answers = async (to, text) => client.tool('send_chat_message', { roomId: beans, replyTo: to, text });
+	const own = await answers(await says(hana, '@wren_fixture which beans?'), 'The brown ones.');
+	assert.ok(!own.refused, own.refused);
+	const refused = await answers(await says(milo, '@wren_fixture and the peas?'), 'The green ones.');
+	assert.match(refused.refused, /Only this AI's keeper/);
+	const people = card.getByRole('switch', { name: 'Other people in its rooms' });
+	assert.deepEqual([await card.getByRole('switch', { name: 'My other AIs' }).getAttribute('aria-checked'), await people.getAttribute('aria-checked'), await card.getByRole('switch', { name: 'Other members’ AIs' }).getAttribute('aria-checked')], ['true', 'false', 'false']);
+	await card.getByText('Guests can never call it.').waitFor();
+	await people.focus();
+	await page.keyboard.press('Space');
+	await card.getByText('Saved.').waitFor();
+	assert.equal(await people.evaluate((node) => node === document.activeElement), true);
+	const now = await answers(await says(milo, '@wren_fixture and the peas?'), 'The green ones.');
+	assert.ok(!now.refused, now.refused);
+	const byGuest = await answers(await says(guest, '@wren_fixture and me?'), 'Hello.');
+	assert.match(byGuest.refused, /guest/i);
+	ok('it answers its member; other people after the switch; a guest never');
+
+	// ── The owner closes something ──────────────────────────────────────────
+	const { requests } = await done(api('/bot/member-ai/mine', { token: hana.token, method: 'GET' }), 'mine');
+	const bot = requests.at(-1).botUserId;
+	await done(api('/bot/member-ai/wake', { token: owner.token, body: { botUserId: bot, myOtherAis: true, people: false, otherMembersAis: false } }), 'the owner closes');
+	for (const [key, value] of [['member_ai_placement', { membersMayPlace: false }], ['bot_wake', { ownerBotsWakeEachOther: false }]]) await done(api(`/admin/policies/${key}`, { token: owner.token, body: value }), key);
+	await check();
+	await card.getByText('The server owner changed this last').waitFor();
+	await card.getByText('The server owner has turned off that AIs answer each other.').waitFor();
+	await card.getByText('The server owner has turned off that members let their AIs into rooms.').waitFor();
+	assert.equal(await people.getAttribute('aria-checked'), 'false');
+	assert.equal(await box.isDisabled(), false, 'taking it out still works');
+	assert.equal(await card.getByRole('checkbox', { name: '#general' }).isDisabled().catch(() => true), true);
+	ok('what the owner closed is said, and only what the server accepts is offered');
+
+	// ── What it did ─────────────────────────────────────────────────────────
+	await card.getByRole('button', { name: 'Show what it did' }).click();
+	const log = card.getByRole('list', { name: 'What it did' });
+	await log.getByText('Wrote a message · #beans').first().waitFor();
+	const told = await log.innerText();
+	for (const text of ['Was not allowed to write a message', 'Was let into a room · #beans · by you', 'Who may call it was changed · by the server owner or staff', 'An AI app signed in']) assert.ok(told.includes(text), `${text}\n${told}`);
+	assert.doesNotMatch(told, /brown|peas/, 'no text of a message');
+	await everywhere(page, '5-closed-by-owner');
+	ok('its log says what it did and who changed what, without any message');
+
+	// ── Pause ───────────────────────────────────────────────────────────────
+	await card.getByRole('button', { name: 'Pause wren_fixture' }).click();
+	await card.getByText('wren_fixture is paused.').waitFor();
+	assert.match(JSON.stringify(await client.rpc('tools/call', { name: 'list_rooms', arguments: {} })), /pause/i);
+	const dialog = page.getByRole('alertdialog');
+	await card.getByRole('button', { name: 'Let wren_fixture continue' }).click();
+	await dialog.locator('input[type="password"]').fill('not it');
+	await page.keyboard.press('Enter');
+	await dialog.getByText('That password is not right.').waitFor();
+	await app.picture(page, '6-continue');
+	await done(api('/bot/member-ai/pause', { token: owner.token, body: { botUserId: bot, paused: true } }), 'the owner pauses too');
+	await dialog.locator('input[type="password"]').fill(app.password);
+	await page.keyboard.press('Enter');
+	await card.getByText('Paused by the server owner. Only the owner can lift this.').waitFor();
+	assert.equal(await card.getByRole('button', { name: /continue/i }).count(), 0, 'nothing offers to lift the owner’s pause');
+	assert.match(JSON.stringify(await client.rpc('tools/call', { name: 'list_rooms', arguments: {} })), /pause/i);
+	await done(api('/bot/member-ai/pause', { token: owner.token, headers: { 'X-Stepup-Token': await api.stepup(owner.token) }, body: { botUserId: bot, paused: false } }), 'the owner lifts it');
+	assert.equal((await client.tool('list_rooms')).items.length, 1, 'after the pause the app is still signed in');
+	ok('the member pauses it and lets it continue with their password; the owner’s pause stays until the owner lifts it');
+
+	// ── Signing the app out ─────────────────────────────────────────────────
+	await check();
+	await card.getByRole('button', { name: 'Sign Codex out' }).click();
+	await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await card.getByText('Codex is signed out.').waitFor();
+	assert.ok((await client.rpc('tools/list')).status >= 400, 'its sign-in is over');
+	await card.getByText('No AI app is connected yet').waitFor();
+	ok('the member signs the app out, and it can do nothing any more');
+
+	// ── Nothing of it stays in the browser ──────────────────────────────────
+	const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]));
+	assert.ok(!kept.includes(client.url) && !kept.includes(app.password) && !kept.includes(client.tokens.access_token));
+
+	// ── An older server, a damaged file, no answer ──────────────────────────
+	const answersWith = async (reply, text) => {
+		await page.route('**/api/bot/member-ai/mine', reply);
+		await check();
+		await mine.getByText(text).waitFor();
+		assert.equal(await card.count() + await mine.getByRole('button', { name: 'Send the request' }).count(), 0, 'nothing is claimed about the AI');
+		await page.unroute('**/api/bot/member-ai/mine');
+	};
+	await answersWith((route) => route.abort(), 'Your AIs could not be loaded');
+	await server.restart((data) => writeFile(join(data, 'bot_requests.json'), '{'));
+	await check();
+	await mine.getByText('The server cannot read its list of members’ AIs right now.').waitFor({ timeout: 30_000 });
+	await app.picture(page, '7-damaged');
+	await page.route('**/api/bot/member-ai/mine', (route) => route.fulfill({ status: 404, body: '' }));
+	await check();
+	await mine.getByText('This server is older than the app').waitFor();
+	await app.picture(page, '7-old');
+	await settings.getByRole('tab', { name: 'Emojis' }).waitFor({ state: 'attached' });
+	ok('an older server, a damaged file and no answer each have their own words');
+	assert.deepEqual(errors, []);
+	console.log('my-ai: ok');
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+}

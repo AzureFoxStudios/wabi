@@ -200,7 +200,7 @@ async fn an_ai_of_somebody_else_calls_it_only_when_its_keeper_allows_that() {
         "replyTo": w.state.wdb.send_message(&room, w.milo, "@wren ask robin", false, &[]).await.unwrap()})).await.1;
     assert!(answer(&w, &room, &hers, call["messageId"].as_str().unwrap(), "Yes?").await.is_ok());
 
-    // The other way round there is no switch yet, so it is no; the owner's own AIs go on as before.
+    // The other way round the owner has a switch, off at first (`bot_wake_rules_contract`); the owner's own AIs go on as before.
     assert_eq!(answer(&w, &room, &plain, &says(hers.id, "@helper hello").await.unwrap(), "Yes?").await.unwrap_err(), NOT_THE_OWNERS);
     let start = w.state.wdb.send_message(&room, w.milo, "@helper ask second", false, &[]).await.unwrap();
     let first = answer(&w, &room, &plain, &start, "@second hello").await.unwrap();

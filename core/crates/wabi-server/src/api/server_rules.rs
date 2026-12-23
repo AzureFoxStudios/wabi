@@ -390,10 +390,15 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .words(&["ai", "human"], "ai", ai_spaces.as_ref().map_or("human", |spaces| spaces.default.as_str()))
         .read_as(if ai_spaces.is_ok() { Reading::Ok } else { Reading::Unreadable })
         .owner_only());
-    let (may_talk, limits) = state.ai_talk_policy().await;
+    let crate::state::AiTalkPolicy { on: may_talk, members_call_owners, limits } = state.ai_talk_policy().await;
     rows.push(Rule::new("ai", "bot_wake", "admin_policies.json#bot_wake", "admin:ai")
         .on_off(true, may_talk)
         .read_as(policies.switch("bot_wake", "ownerBotsWakeEachOther"))
+        .owner_only());
+    rows.push(Rule::new("ai", "member_ais_call_server_ais", "admin_policies.json#bot_wake", "admin:ai")
+        .on_off(false, members_call_owners)
+        // Left out in what an older server saved.
+        .read_as(policies.reading("bot_wake", |saved| saved.get("ownerBotsWakeEachOther").is_some_and(Value::is_boolean) && saved.get("memberAisWakeOwnerBots").is_none_or(Value::is_boolean)))
         .owner_only());
     rows.push(Rule::new("ai", "member_ai_placement", "admin_policies.json#member_ai_placement", "admin:ai")
         .on_off(true, state.member_ai_placement_allowed().await)

@@ -12,7 +12,7 @@
 //! - POST /api/bot/member-ai/connect, /disconnect, GET /connections: the keeper
 //!   signs it in; see `super::member_ai_connect`
 //! - POST /api/bot/member-ai/channel-access              the keeper chooses its
-//!   rooms; see `super::member_ai_rooms`
+//!   rooms, GET /rooms?botUserId= lists them; see `super::member_ai_rooms`
 //! - GET  /api/bot/member-ai/audit?botUserId=            its log for its keeper;
 //!   see `super::member_ai_log`
 //! - POST /api/bot/member-ai/wake                        who may call it; see
@@ -59,6 +59,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/connections", get(super::member_ai_connect::connections))
         .route("/disconnect", post(super::member_ai_connect::disconnect))
         .route("/channel-access", post(super::member_ai_rooms::channel_access))
+        .route("/rooms", get(super::member_ai_rooms::rooms))
         .route("/audit", get(super::member_ai_log::audit))
         .route("/wake", post(super::member_ai_wake::wake))
 }
@@ -117,15 +118,22 @@ async fn request(State(state): State<Arc<AppState>>, auth: AuthUser, Json(ask): 
 
 async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
     require_member(&state, &auth).await?;
+    let switched_off = state.bot_registry.switched_off().await;
     let own: Vec<Value> = all(&state)?.iter()
         .filter(|request| request.member_user_id == auth.user_id as u64)
         .map(|request| {
             let mut row = view(request);
             row["lastUsedAt"] = json!(request.bot_user_id.and_then(|bot| state.member_ai_use.last(bot)));
+            row["switchedOff"] = json!(request.bot_user_id.is_some_and(|bot| switched_off.contains(&bot)));
             row
         })
         .collect();
-    Ok(Json(json!({ "requests": own })))
+    Ok(Json(json!({
+        "requests": own,
+        // What the owner set for every AI and a member cannot read elsewhere.
+        "allAisPaused": state.bots_paused().await,
+        "aisMayTalk": state.ai_talk_policy().await.on,
+    })))
 }
 
 fn view(request: &Request) -> Value {

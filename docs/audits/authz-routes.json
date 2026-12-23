@@ -969,6 +969,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/member-ai/rooms",
+   "handler": "super::member_ai_rooms::rooms",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/member-ai/wake",
    "handler": "super::member_ai_wake::wake",

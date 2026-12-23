@@ -1100,7 +1100,8 @@ fn is_called(bot: &wabidb::domain::User, text: &str) -> bool {
 
 /// What an answer to an AI's message is held to, or why no AI's message may be
 /// answered here.
-type AiTalk = std::result::Result<(Limits, Floor), &'static str>;
+/// Last: whether the owner lets members' AIs call their own.
+type AiTalk = std::result::Result<(Limits, Floor, bool), &'static str>;
 
 /// Whether AIs may answer each other in this room, and what its latest messages
 /// say about whose turn it is. Reads files and up to a hundred messages with
@@ -1118,8 +1119,8 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         return Ok(Err(NOT_MARKED));
     }
     // One switch for all AIs. Whose may call whose is asked in `require_trigger`.
-    let (allowed, limits) = state.ai_talk_policy().await;
-    if !allowed {
+    let crate::state::AiTalkPolicy { on, members_call_owners, limits } = state.ai_talk_policy().await;
+    if !on {
         return Ok(Err(SWITCHED_OFF));
     }
     // Reading the room is the costly part. A bot that tries again and again what
@@ -1132,7 +1133,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         && state.wdb.get_user(bot).await?.is_some_and(|bot| is_called(&bot, &call.content));
     let first = Call::Ai { message, at, limits, floor: &Floor::default() };
     if !calls || !matches!(state.bot_conversations.look(bot, &channel.channel_id, first, now), Ok(()) | Err(crate::bot_conversation::WAIT_FOR_PERSON)) {
-        return Ok(Ok((limits, Floor::unknown())));
+        return Ok(Ok((limits, Floor::unknown(), members_call_owners)));
     }
     let posts_so_far = state.bot_conversations.posts_so_far(&channel.channel_id);
     let messages = state.wdb.list_messages_typed(&channel.channel_id, READ as u64).await?;
@@ -1145,7 +1146,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
         }
     }
     let messages: Vec<_> = messages.iter().map(|message| (message.author_user_id, message.created_at_micros)).collect();
-    Ok(Ok((limits, crate::bot_conversation::floor(posts_so_far, &messages, READ, &people, &bots))))
+    Ok(Ok((limits, crate::bot_conversation::floor(posts_so_far, &messages, READ, &people, &bots), members_call_owners)))
 }
 
 /// A bot may post only in reply to a recent message, in the same channel, that
@@ -1195,7 +1196,7 @@ async fn require_trigger<'a>(
     let by_bot = credential.is_bot_user(state, trigger.author_user_id).await;
     // Also with the exception: it is for posts that nobody called for, not for
     // answers that somebody else's AI would pay for.
-    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot);
+    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, matches!(ai_talk, Ok((.., true))));
     if unprompted {
         if let Some(why) = not_theirs {
             return refuse(why);
@@ -1241,7 +1242,7 @@ async fn require_trigger<'a>(
     }
     Ok(match limited {
         None => Call::Person { message: reply_to, at },
-        Some((limits, floor)) => Call::Ai { message: reply_to, at, limits: *limits, floor },
+        Some((limits, floor, _)) => Call::Ai { message: reply_to, at, limits: *limits, floor },
     })
 }
 

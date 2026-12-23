@@ -1,5 +1,5 @@
 /**
- * AIs that answer each other: the owner's switch (`bot_wake`) and the four limits
+ * AIs that answer each other: the owner's two switches (`bot_wake`) and the four limits
  * (`ai_conversation_limits`). The server decides and enforces both (`bot_conversation.rs`); these
  * helpers read what it saved the way it does, so the screen never shows more than holds.
  */
@@ -12,12 +12,19 @@ export const AI_TALK_LIMITS = [
 
 export type AiTalkField = (typeof AI_TALK_LIMITS)[number]['field'];
 export type AiTalkLimits = Record<AiTalkField, number>;
-export type AiTalk = { on: boolean; limits: AiTalkLimits; /** Something saved makes no sense, so its strict side holds. */ damaged: boolean };
+export type AiTalk = {
+	on: boolean;
+	/** Members' AIs may call the server's AIs; null when this server is older and has no such switch. */
+	membersCall: boolean | null;
+	limits: AiTalkLimits;
+	/** Something saved makes no sense, so its strict side holds. */
+	damaged: boolean;
+};
 
 const all = (value: (limit: (typeof AI_TALK_LIMITS)[number]) => number) => Object.fromEntries(AI_TALK_LIMITS.map((limit) => [limit.field, value(limit)])) as AiTalkLimits;
 export const USUAL_LIMITS: AiTalkLimits = all((limit) => limit.usual);
 /** What holds while the settings cannot be read. */
-export const STRICT: AiTalk = { on: false, limits: all(() => 1), damaged: true };
+export const STRICT: AiTalk = { on: false, membersCall: false, limits: all(() => 1), damaged: true };
 
 const inRange = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
 
@@ -30,9 +37,14 @@ export function readLimits(value: unknown): AiTalkLimits | null {
 
 /** The two settings as the server answers them; with nothing saved it answers the usual ones. */
 export function readAiTalk(wake: unknown, limits: unknown): AiTalk {
-	const on = (wake as { ownerBotsWakeEachOther?: unknown } | null)?.ownerBotsWakeEachOther;
+	const { ownerBotsWakeEachOther: on, memberAisWakeOwnerBots: members = null } = (wake ?? {}) as { ownerBotsWakeEachOther?: unknown; memberAisWakeOwnerBots?: unknown };
 	const read = readLimits(limits);
-	return { on: on === true, limits: read ?? STRICT.limits, damaged: typeof on !== 'boolean' || read === null };
+	return {
+		on: on === true,
+		membersCall: members === null ? null : members === true && typeof on === 'boolean',
+		limits: read ?? STRICT.limits,
+		damaged: typeof on !== 'boolean' || (members !== null && typeof members !== 'boolean') || read === null
+	};
 }
 
 /** Which fields cannot be saved as typed. An emptied number field holds null or undefined. */

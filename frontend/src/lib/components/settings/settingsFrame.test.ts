@@ -45,6 +45,15 @@ describe('settings nav', () => {
 		expect(settingsTabOrder(true)).toContain('admin');
 	});
 
+	test('My AI is only listed for people who can have one, whoever manages the community', () => {
+		expect(settingsNavGroups('Common Ground', false, true)[2].pages.map((page) => page.id)).toEqual(['emojis', 'storage', 'my_ai']);
+		expect(settingsNavGroups('Common Ground', true, true)[2].pages.map((page) => page.id)).toEqual(['emojis', 'storage', 'my_ai', 'admin']);
+		for (const admin of [false, true]) expect(settingsTabOrder(admin)).not.toContain('my_ai');
+		expect(settingsTabOrder(false, true)).not.toContain('admin');
+		expect(searchSettings('my ai', true)).toEqual([]);
+		expect(searchSettings('my ai', false, 8, true)[0].tab).toBe('my_ai');
+	});
+
 	test('an unnamed community still gets a kicker', () => {
 		expect(settingsNavGroups('  ', false)[2].label).toBe('This community');
 	});

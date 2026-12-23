@@ -6,13 +6,23 @@
 //! `member_ai_placement` in the settings; taking out works all the same. A room ban
 //! of the AI keeps it out; without one its keeper can let it in again after staff
 //! took it out.
+//!
+//! GET /api/bot/member-ai/rooms?botUserId=: the community rooms in the keeper's own room
+//! list, whether the AI is there, and why it cannot be let in, asked with the same
+//! function as letting it in.
 
 use std::sync::Arc;
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wabidb::{domain::MemberRole, engine::wabi_store::WabiStore};
+use wabidb::{
+    domain::{Channel, MemberRole},
+    engine::wabi_store::WabiStore,
+};
 
 use super::{
     bots::{refuse_human_space, take_out},
@@ -75,22 +85,77 @@ async fn refuse_private_chat(state: &AppState, room: &str) -> Result<()> {
     Ok(())
 }
 
-/// Every reason why this AI may not be let into the room. What concerns the keeper
-/// is asked first, so that the rest says nothing about a room closed to them.
+/// Every reason why this AI may not be let into the room.
 async fn require_placeable(state: &AppState, keeper: i64, bot: u64, room: &str) -> Result<()> {
-    let no = |why: &str| Err(AppError::Forbidden(why.into()));
     if !state.member_ai_placement_allowed().await {
-        return no("The server owner has turned off that members let their AI into rooms");
+        return Err(AppError::Forbidden("The server owner has turned off that members let their AI into rooms".into()));
     }
     refuse_private_chat(state, room).await?;
-    let channel = channel_access::require_participation(state, keeper, room).await?;
-    if channel_access::reached_only_by_staff_bypass(state, keeper, &channel).await? {
-        return no("Join this room before you let your AI in");
+    if state.wdb.get_channel(room).await?.is_none() {
+        return Err(AppError::NotFound("Channel not found".into()));
     }
-    refuse_human_space(state, &channel).await?;
+    room_refusal(state, keeper, bot, room).await?.map_or(Ok(()), |(_, why)| Err(why))
+}
+
+/// Why this AI may not be let into this community room, as a word for the page and
+/// as the refusal. What concerns the keeper is asked first, so that the rest says
+/// nothing about a room closed to them.
+async fn room_refusal(state: &AppState, keeper: i64, bot: u64, room: &str) -> Result<Option<(&'static str, AppError)>> {
+    let no = |code, why: &str| Ok(Some((code, AppError::Forbidden(why.into()))));
+    // `None`: it has passed. A failure of the server is no reason to show.
+    let told = |code, checked: Result<()>| match checked {
+        Ok(()) => Ok(None),
+        Err(why @ (AppError::Forbidden(_) | AppError::Restricted { .. } | AppError::NotFound(_) | AppError::BadRequest(_) | AppError::Conflict(_))) => Ok(Some((code, why))),
+        Err(error) => Err(error),
+    };
+    let is_in = channel_access::is_member(state, keeper, room).await?;
+    let channel: Channel = match channel_access::require_participation(state, keeper, room).await {
+        Ok(channel) => channel,
+        Err(why) => return told(if is_in { "no_writing" } else { "not_joined" }, Err(why)),
+    };
+    // Staff see a room without being in it.
+    if !is_in {
+        return no("not_joined", "Join this room before you let your AI in");
+    }
+    let space = if crate::ai_spaces::load(&state.config.data_dir).is_err() { "marks_unreadable" } else { "human_space" };
+    if let Some(refused) = told(space, refuse_human_space(state, &channel).await)? {
+        return Ok(Some(refused));
+    }
     let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
     if bans.is_channel_banned(room, bot as i64).await.is_some() || !channel_access::channel_role_allows(state, bot as i64, room).await? {
-        return no("Your AI cannot open this room");
+        return no("ai_barred", "Your AI cannot open this room");
     }
-    Ok(())
+    Ok(None)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Which {
+    bot_user_id: u64,
+}
+
+pub(super) async fn rooms(State(state): State<Arc<AppState>>, auth: AuthUser, Query(which): Query<Which>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    // Look at the file before any lock.
+    state.member_ais.refresh();
+    let _membership = state.membership_gate.read().await;
+    let _credential = auth.admit_current(&state).await?;
+    let (keeper, bot) = (auth.user_id, which.bot_user_id);
+    state.member_ais.of(bot).map_err(|_| unreadable())?.filter(|ai| ai.keeper as i64 == keeper && !ai.retired).ok_or_else(not_yours)?;
+    let mut rooms = Vec::new();
+    // Their own room list: a room they may not know of is not named.
+    for channel in channel_access::discoverable_channels(&state, keeper).await? {
+        if !crate::ai_spaces::can_be_marked(channel.channel_kind) {
+            continue;
+        }
+        let id = &channel.channel_id;
+        rooms.push(json!({
+            "channelId": id,
+            "name": channel.name,
+            "kind": super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage),
+            "here": channel_access::is_member(&state, bot as i64, id).await?,
+            "why": room_refusal(&state, keeper, bot, id).await?.map(|(code, _)| code),
+        }));
+    }
+    Ok(Json(json!({ "botUserId": bot, "membersMayPlace": state.member_ai_placement_allowed().await, "rooms": rooms })))
 }
