@@ -52,9 +52,12 @@ describe('an address', () => {
 			'https://chat.invalid/', `https://evil.invalid/?next=${DOOR}/api`, 'tauri://localhost/x', '/uploads/a.png', 'data:text/plain,x', ''
 		]) expect([other, keyedUrl(other)]).toEqual([other, other]);
 	});
-	test('is as it was without a tunnel', () => {
+	test('of a tunnel that is gone loads nothing, and any other is as it was', () => {
 		useDoor(null);
-		expect(keyedUrl(`${DOOR}/api`)).toBe(`${DOOR}/api`);
+		expect(keyedAttribute({ localName: 'img' }, 'src', `${DOOR}/uploads/a.png?ls=key`)).toBe('data:,');
+		expect(keyedAttribute({ localName: 'div' }, 'style', `background:url("${DOOR}/a.png")`)).toBe('background:url("data:,")');
+		expect(keyedAttribute({ localName: 'a' }, 'href', `${DOOR}/a.png`)).toBe(`${DOOR}/a.png`);
+		expect(keyedUrl('http://127.0.0.1:41999/api')).toBe('http://127.0.0.1:41999/api');
 	});
 });
 
@@ -80,7 +83,7 @@ test('every way out of the page adds the key at the door and takes it off elsewh
 	const socket = new view.WebSocket('ws://127.0.0.1:41000/socket.io/');
 	socket.send(`${KEYED}/a`);
 	expect(went).toEqual([
-		`fetch ${KEYED}/api/x`, `fetch ${KEYED}/api/url`, `fetch POST ${KEYED}/api/y`,
+		`fetch ${KEYED}/api/x`, `fetch ${KEYED}/api/url`, `fetch ${KEYED}/api/y [object ArrayBuffer]`,
 		`fetch https://other.invalid/?u=${DOOR}/x see ${DOOR}/uploads/a.png`,
 		`xhr ${KEYED}/socket.io/ true`, `xhr body 42["message","${DOOR}/a"]`,
 		`socket ws://127.0.0.1:41000/_wabi-tunnel/${KEY}/socket.io/`, `socket data ${DOOR}/a`

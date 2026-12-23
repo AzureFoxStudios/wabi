@@ -52,6 +52,7 @@ try {
 		seen.fetch = (await fetch(`${DOOR}/fetch`)).url;
 		seen.request = (await fetch(new Request(`${DOOR}/request`))).url;
 		await fetch(`${DOOR}/posted`, { method: 'POST', body: 'x', headers: { 'content-type': 'application/json' } });
+		await fetch(new Request(`${DOOR}/request-body`, { method: 'POST', body: 'words' }));
 		await new Promise((done) => { const xhr = new XMLHttpRequest(); xhr.open('GET', `${DOOR}/xhr`); xhr.onloadend = () => { seen.xhr = xhr.responseURL; done(); }; xhr.send(); });
 		await new Promise((done) => { const socket = new WebSocket(`${DOOR.replace('http', 'ws')}/socket`); seen.socket = socket.url; socket.onclose = done; });
 		const image = add('img', (element) => { element.src = `${DOOR}/img-property`; }); await settled(image.decode()); seen.img = [image.src, image.currentSrc, image.getAttribute('src'), image.attributes[0].value, image.outerHTML];
@@ -78,7 +79,7 @@ try {
 		await new Promise((done) => setTimeout(done, 1200));
 		return seen;
 	}, { DOOR, OTHER, KEY });
-	const wanted = ['fetch', 'request', 'posted', 'xhr', 'socket', 'img-property', 'img-attribute', 'img-srcset', 'new-image', 'video-src', 'video-poster', 'audio-src', 'source-src', 'inner-html', 'template', 'template-style', 'style-text', 'style-property', 'style-attribute', 'style-variable', 'link.css', 'svg-image'];
+	const wanted = ['fetch', 'request', 'request-body', 'posted', 'xhr', 'socket', 'img-property', 'img-attribute', 'img-srcset', 'new-image', 'video-src', 'video-poster', 'audio-src', 'source-src', 'inner-html', 'template', 'template-style', 'style-text', 'style-property', 'style-attribute', 'style-variable', 'link.css', 'svg-image'];
 	assert.deepEqual(atDoor.filter(({ url }) => !url.startsWith(`/_wabi-tunnel/${KEY}/`)), [], 'a request came without the key');
 	assert.deepEqual(wanted.filter((name) => !atDoor.some(({ url }) => url === `/_wabi-tunnel/${KEY}/${name}`)), [], 'something was not asked for');
 	assert.ok(!JSON.stringify(read).includes(KEY), `the page can read the key: ${JSON.stringify(read)}`);

@@ -2,6 +2,8 @@
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { setConfiguredServerUrl } from '$lib/serverUrl';
+	import { forgetTunnelAddress } from '$lib/tunnelDoor';
+	import { clearAuthSession, clearStoredIdentity } from '$lib/authSession';
 	import { brandConfig, brandName } from '$lib/branding';
 	import Icon from '$lib/components/ui/Icon.svelte';
 
@@ -20,6 +22,8 @@
 		connectionError = '';
 		try {
 			const normalized = setConfiguredServerUrl(serverDomain, rememberServer);
+			// An old address of the private tunnel, typed for another server: its sign-in is not for that one.
+			if (forgetTunnelAddress(normalized)) { clearAuthSession(normalized); clearStoredIdentity(normalized); }
 			serverDomain = normalized;
 			dispatch('applied', { serverDomain: normalized });
 		} catch (err) {

@@ -1,8 +1,8 @@
 /**
  * Over private access a request without the key is turned away. `tunnelDoor.ts`
  * adds it to every kind of request in `COVERED`. This reads the source text and
- * fails when the app starts to load something another way, which would work
- * everywhere except over the tunnel. Teach `tunnelDoor.ts` the new way, or list
+ * fails when one of the other ways in `OTHER_WAYS` appears, which would work
+ * everywhere except over the tunnel. It knows only their usual spellings. Teach `tunnelDoor.ts` the new way, or list
  * the place in `EXPLAINED` with the reason it never loads from the server.
  */
 import { expect, test } from 'bun:test';
@@ -20,11 +20,15 @@ const OTHER_WAYS: { way: string; find: RegExp }[] = [
 	{ way: 'font by address', find: /new FontFace\([^,]+,\s*[`'"]url|new FontFace\([^,]+,\s*(?!buffer)\w+/ },
 	{ way: 'frame', find: /<(?:iframe|embed)\b|<object\s+\w+=|createElement\(['"](?:iframe|embed|object|script)['"]/ },
 	{ way: 'markup past innerHTML', find: /insertAdjacentHTML|createContextualFragment|document\.write\(|setHTMLUnsafe|\.outerHTML\s*=[^=]|shadowRoot\.innerHTML|attachShadow/ },
-	{ way: 'style property', find: /\.style\.(?!setProperty|cssText)\w+\s*=[^=;]*url\(|\.style\.background(?:Image)?\s*=[^=]/ },
+	{ way: 'style property', find: /\.style\.(?!setProperty|cssText)\w+\s*=[^=;]*url\(|\.style\s*=\s*[`'"]|\.style\.background(?:Image)?\s*=[^=]/ },
 	{ way: 'style sheet', find: /insertRule|replaceSync|adoptedStyleSheets|new CSSStyleSheet|createElement\(['"]style['"]/ },
 	{ way: 'import by address', find: /\bimport\((?:\/\*.*?\*\/\s*)?(?!\s*(?:\/\*.*?\*\/\s*)?['"`])\s*\w/ },
 	{ way: 'importScripts', find: /importScripts\(/ },
 	{ way: 'worklet', find: /\.addModule\(/ },
+	{ way: 'svg address property', find: /\.baseVal\s*=[^=]/ },
+	{ way: 'form', find: /\.action\s*=[^=]|<form[^>]*\baction=|\.submit\(\)/ },
+	{ way: 'media session picture', find: /new MediaMetadata\(/ },
+	{ way: 'style by Object.assign', find: /Object\.assign\([\w.]*\.style\b/ },
 	{ way: 'page address', find: /location\.(?:href\s*=[^=]|assign\(|replace\()/ },
 	{ way: 'fetch kept before the key', find: /=\s*(?:window|globalThis)\.fetch\b|\bfetch\.bind\(/ },
 	{ way: 'media track', find: /new MediaSource\(|registerProtocolHandler|setSinkId\(\s*['"]http/ }
@@ -33,6 +37,7 @@ const ownFile = 'It loads a part of the app itself, not of a server.';
 const ownPage = 'It goes to a page of the app itself.';
 /** `where` starts the line the test prints. */
 const EXPLAINED: { where: string; why: string }[] = [
+	{ where: 'lib/callBackgroundSupport.ts: media session', why: 'It names the call and has no picture.' },
 	{ where: 'lib/cad/occtCad.worker.ts: import', why: 'The 3D engine, from its own site.' },
 	{ where: 'lib/components/Chat.svelte: page', why: ownPage },
 	{ where: 'lib/components/GlanceHost.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
@@ -55,6 +60,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },
 	{ where: 'lib/styleNonce.ts: style sheet', why: 'It marks the style elements of the app; it writes no address.' },
 	{ where: 'lib/workspaces/present/files.ts: style sheet', why: 'The print page, with its pictures inside it as data:.' },
+	{ where: 'lib/workspaces/present/sceneExport.ts: style by', why: 'Sizes and colours; its pictures are loaded with an img.' },
 	{ where: 'lib/wabidbMediaRelay.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },

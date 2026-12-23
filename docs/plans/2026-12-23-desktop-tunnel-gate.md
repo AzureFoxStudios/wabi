@@ -25,7 +25,7 @@ Every connection gets 256 random bits. The door lets a request through when its 
 `/_wabi-tunnel/<key>`, takes that off and asks the server. The rest of the app
 knows nothing of it: `frontend/src/lib/tunnelDoor.ts` sits where requests leave the page (fetch, XHR,
 WebSocket, pictures, sound, video, styles, markup) and writes the key in at the last moment. What
-the page reads back, copies or sends has it taken off again.
+the page reads back in the ways the app uses, copies or sends has it taken off again.
 
 | Way | Places that can forget it | Why (not) |
 |---|---|---|
@@ -39,8 +39,8 @@ the page reads back, copies or sends has it taken off again.
 It is only switched on in the desktop app, and only once private access was used there. For
 everybody else no code runs differently.
 
-`frontend/src/lib/tunnelDoor.guard.test.ts` fails when the app starts to load something in a way
-the module does not see (a worker, a frame, a font by address, …).
+`frontend/src/lib/tunnelDoor.guard.test.ts` fails when the usual spelling of another way to
+load appears (a worker, a frame, a font by address, …). It reads text and cannot see everything.
 
 ## Who gets what
 
@@ -67,7 +67,8 @@ next connection.
 server gets the same address again, and with it its sign-in and settings. If the port is taken or
 the server's Tailcat address is new, there is a new port and a new sign-in, as before. While the
 tunnel is not there, the app sends nothing to such an address, because another program can take
-the port. Choosing the address by hand for a server of your own lifts that.
+the port. Typing the address for a server of your
+own, or hosting there, lifts that; picking an old entry in the server list does not.
 
 ## What it does not protect
 
@@ -123,3 +124,23 @@ Not tried: Windows, macOS, a call with sound over the tunnel, a video file, a dr
 whiteboard, an AI answer, a custom emoji. They use the same ways out of the page.
 
 ## Review
+
+Another AI agent tried to get in from another program and from a web page, to find the key, and to
+find something that stopped working. It did not get through the closed door and found the key in no
+log, link or message. What it proved wrong is repaired and has a test or a step in the check:
+
+- when the tunnel died by itself, the app kept sending the key and the sign-in to whatever took the
+  port. The card now tells the page, and the app goes back to the usual address;
+- an old entry of the tunnel in the server list did the same with one click;
+- a browser part that keeps connections (Chromium, so probably Windows) was refused after
+  connecting again. No connection outlives its tunnel now;
+- "Download" in Lore saved Wabi's own start page under the file's name. It had a wrong address
+  before this work and saved nothing. It saves the file now; tried with another file of the server,
+  not with a Lore project;
+- a download link to the door could replace Wabi with the 403 text;
+- closing the switch did not end a download of another program;
+- the test that watches for new ways to load promised more than it does.
+
+Left as it is: if the app is killed, its Tailcat program goes on running with its port open. That
+was so before. If the tunnel dies, the app notices it when the card is opened or the page loads
+again, not at that moment; until then its port stays taken by the app.

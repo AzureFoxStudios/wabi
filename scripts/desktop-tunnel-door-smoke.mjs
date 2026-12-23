@@ -373,6 +373,35 @@ try {
   check('they go over the WebSocket, not by asking again and again', polled > 0 && (await polls()) === polled, `${polled} then ${await polls()}`);
   await keepRequests();
 
+  // The page may not go to the door: it would be turned away, and Wabi would be gone.
+  await execute('location.href = arguments[0]', `${door}/x`);
+  await sleep(1000);
+  check('the window does not go to the door', (await execute('return location.href')).startsWith('tauri://localhost'));
+  const fromServer = await promised('return await fetch(args[0]).then(async (one) => (await one.text()).length)', `${door}/api/public/auth-policy`);
+  const beforeSave = (await readdir(join(scratch, 'home/Downloads'))).length;
+  await execute('const link = document.createElement("a"); link.href = arguments[0]; link.download = "policy.json"; link.click()', `${door}/api/public/auth-policy`);
+  const window_ = await soon(() => new Promise((done) => execFile('xdotool', ['search', '--onlyvisible', '--name', 'Save a file from Wabi'], (_error, out) => done(out.trim().split('\n')[0]))));
+  await sleep(700);
+  if (window_) await new Promise((done) => execFile('xdotool', ['windowfocus', window_, 'key', 'Return'], () => done()));
+  const savedFile = await soon(async () => (await readdir(join(scratch, 'home/Downloads'))).length > beforeSave);
+  await new Promise((done) => execFile('xdotool', ['keyup', 'Return'], () => done()));
+  check('a file the server makes for saving is saved whole', savedFile && (await stat(join(scratch, 'home/Downloads/policy.json'))).size === fromServer);
+
+  // The tunnel dies by itself, and another program takes its port.
+  const listed = await execute('return JSON.stringify(localStorage)');
+  await new Promise((done) => execFile('pkill', ['-f', `socks --listen=127.0.0.1:${second.socksPort} `], () => done()));
+  await openCard().catch(() => {});
+  check('a dead tunnel is noticed, and the usual address is back', await soon(() => execute('return !sessionStorage.getItem("wabi.serverUrlSession") && localStorage.getItem("wabi.serverUrl") === arguments[0]', server.origin), 20_000));
+  outsider = createServer((asked, response) => { outsider.asked = (outsider.asked ?? []).concat(`${asked.url} ${asked.headers.authorization ? 'with a sign-in' : ''}`); response.end('mine'); });
+  await new Promise((done) => outsider.listen(second.proxyPort, '127.0.0.1', done));
+  await openRoom();
+  if (listed.includes(door)) {
+    // As the server list does it: an old entry of the tunnel, still with its sign-in.
+    await execute('sessionStorage.setItem("wabi.serverUrlSession", arguments[0]); localStorage.setItem("wabi.serverUrlRemember", "false"); localStorage.removeItem("wabi.serverUrl"); location.assign("/")', door);
+    await sleep(6000);
+  }
+  check('a program that takes the port of a dead tunnel gets nothing', !outsider.asked, JSON.stringify(outsider.asked?.slice(0, 3)));
+
   // What the page really asked for.
   const own = keptRequests.filter((name) => name.startsWith(door));
   const bare = own.filter((name) => !name.includes('/_wabi-tunnel/')).map((name) => name.slice(door.length).split('?')[0]);

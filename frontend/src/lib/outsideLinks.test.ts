@@ -256,6 +256,20 @@ describe('a save button', () => {
 		expect(await (await at.saved[0][1]).text()).toBe('hi');
 		expect(await (await at.saved[1][1]).text()).toBe(`${OWN}/profile-art/guide%20one.svg`);
 	});
+	test('takes a file of the server through the app, and never saves a start page in its place', async () => {
+		const at = page({ server: 'http://127.0.0.1:41000' });
+		const address = 'http://127.0.0.1:41000/api/addons/lore/file?path=a%2Fpart.bin&sig=1';
+		expect(at.click({ href: address, download: 'part.bin' }).cancelled).toBe(true);
+		at.view.open(address, '_blank');
+		expect(at.saved.map(([name]) => name)).toEqual(['part.bin', 'part.bin']);
+		expect(at.opened).toEqual([]);
+		// The app answers what it does not have with its own page.
+		at.click({ href: '/api/addons/lore/file', download: 'x.bin' });
+		expect(at.saved.length).toBe(2);
+		at.view.fetch = async () => new Response('<html>', { headers: { 'content-type': 'text/html' } });
+		at.click({ href: '/profile-art/gone.svg', download: '' });
+		expect(await Promise.resolve(at.saved[2][1]).then(() => 'saved', () => 'failed')).toBe('failed');
+	});
 	test('leaves what is too big for the save window to the browser part', () => {
 		const at = page();
 		const big = Object.defineProperty(new Blob(['x']), 'size', { value: 33 * 1024 * 1024 });

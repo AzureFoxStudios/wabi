@@ -39,6 +39,7 @@ const ends = (rest: string): boolean => rest === '' || /^[/?#]/.test(rest);
 
 /** The same address with the key, if it is at the door. Every other address as it is. */
 export function keyedUrl(url: string): string {
+	if (abandoned(url)) return NOTHING;
 	if (!door) return url;
 	const start = url.length - url.trimStart().length;
 	for (const origin of [door.origin, door.origin.replace('http:', 'ws:')]) {
@@ -102,6 +103,8 @@ function abandoned(url: string): boolean {
 	const origin = /^\s*(?:http|ws)(:\/\/127\.0\.0\.1:\d+)(?=[/?#]|$)/i.exec(url);
 	return origin !== null && `http${origin[1]}` !== door?.origin && addresses.has(`http${origin[1]}`);
 }
+/** What a picture gets in place of an address nothing may be sent to. */
+const NOTHING = 'data:,';
 const NOT_CONNECTED = 'Private access is not connected';
 
 function readAddresses(): Set<string> {
@@ -122,12 +125,13 @@ function keepAddress(origin: string): void {
 }
 
 /** Somebody chose this address for a server of its own, so it is no longer one of ours. */
-export function forgetTunnelAddress(url: string): void {
+export function forgetTunnelAddress(url: string): boolean {
 	const origin = /^http:\/\/127\.0\.0\.1:\d+/.exec(url)?.[0];
-	if (!origin || origin === door?.origin) return;
+	if (!origin || origin === door?.origin) return false;
 	addresses = readAddresses();
-	if (!addresses.delete(origin)) return;
+	if (!addresses.delete(origin)) return false;
 	try { localStorage.setItem(ADDRESSES_KEY, JSON.stringify([...addresses])); } catch { /* This window still knows it. */ }
+	return true;
 }
 
 let hooked = false;
@@ -145,7 +149,11 @@ export function hookRequests(view: Window & typeof globalThis = window): void {
 		const address = keyedUrl(url);
 		const options = typeof init?.body === 'string' ? { ...init, body: withoutKey(init.body) } : init;
 		if (address === url) return nativeFetch.call(view, request ?? withoutUnlessDoor(url), options);
-		return nativeFetch.call(view, request ? new view.Request(address, request) : address, options);
+		if (!request?.body) return nativeFetch.call(view, request ? new view.Request(address, request) : address, options);
+		// Copied with its body, a request would send it as a stream, which Chromium refuses here.
+		return request.arrayBuffer().then((body) => nativeFetch.call(view, address, {
+			method: request.method, headers: request.headers, signal: request.signal, credentials: request.credentials, mode: request.mode, cache: request.cache, redirect: request.redirect, body, ...options
+		}));
 	} as typeof fetch;
 
 	const xhr = view.XMLHttpRequest.prototype;
@@ -196,8 +204,8 @@ function wrap(owner: object, name: string, write?: Change): void {
 function hookElements(view: Window & typeof globalThis): void {
 	const element = view.Element.prototype;
 	const nativeGet = element.getAttribute, nativeSet = element.setAttribute, nativeSetNS = element.setAttributeNS;
-	element.setAttribute = function (name, value) { nativeSet.call(this, name, door ? keyedAttribute(this, String(name), String(value)) : value); };
-	element.setAttributeNS = function (space, name, value) { nativeSetNS.call(this, space, name, door ? keyedAttribute(this, String(name), String(value)) : value); };
+	element.setAttribute = function (name, value) { nativeSet.call(this, name, keyedAttribute(this, String(name), String(value))); };
+	element.setAttributeNS = function (space, name, value) { nativeSetNS.call(this, space, name, keyedAttribute(this, String(name), String(value))); };
 	const nativeGetNS = element.getAttributeNS;
 	const clean = (value: string | null) => (value === null ? null : withoutKey(value));
 	element.getAttribute = function (name) { return clean(nativeGet.call(this, name)); };
@@ -231,7 +239,8 @@ function hookElements(view: Window & typeof globalThis): void {
 		...html,
 		get() { return withoutKey(html.get!.call(this)); },
 		set(this: Element, markup: unknown) {
-			if (!door || !String(markup ?? '').includes(door.origin)) { html.set!.call(this, markup); return; }
+			const text = String(markup ?? '');
+			if (![door?.origin, ...addresses].some((origin) => origin && text.includes(origin))) { html.set!.call(this, markup); return; }
 			if (this instanceof view.HTMLTemplateElement) { html.set!.call(this, markup); fill(this.content); return; }
 			const copy = inert.createElementNS(this.namespaceURI, this.localName);
 			html.set!.call(copy, markup);
@@ -287,7 +296,8 @@ function hookCopies(view: Window & typeof globalThis): void {
 			event.dataTransfer.setData('text/html', node.outerHTML);
 			return;
 		}
-		const copy = selected();
+		// A card that is dragged says itself what it carries, whatever is selected.
+		const copy = node instanceof view.Element && node.closest('[draggable="true"]') ? null : selected();
 		if (!copy) return;
 		event.dataTransfer.setData('text/html', copy.html);
 		event.dataTransfer.setData('text/plain', copy.text);

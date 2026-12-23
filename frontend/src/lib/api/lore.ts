@@ -406,7 +406,8 @@ export async function getSignedLoreUrl(
 	}
 	const payload = (await res.json()) as { url?: string; expiresAt?: number };
 	if (!payload.url) throw new Error('Signed URL response missing url');
-	return payload.url;
+	// The server gives a path of its own; in the desktop app the page is somewhere else.
+	return new URL(payload.url, `${loreUrl('').replace(/\/api\/.*$/, '')}/`).href;
 }
 
 export async function deleteLoreFile(

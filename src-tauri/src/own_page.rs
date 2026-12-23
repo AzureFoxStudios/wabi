@@ -87,7 +87,11 @@ pub(crate) fn only_own_pages<R: Runtime>(
 /// A file dropped on a window opens in it where the page does not stop that, and
 /// Wabi would be gone. No page of ours ever goes to a file.
 pub(crate) fn never_show_files<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("never-show-files").on_navigation(|_, url| may_show(url)).build()
+    tauri::plugin::Builder::new("never-show-files").on_navigation(|webview, url| {
+        use tauri::Manager;
+        // Nor to the door of the private tunnel: it would turn the window away, and Wabi would be gone.
+        may_show(url) && webview.try_state::<crate::tailcat::TailcatState>().is_none_or(|door| door.key_header(url).is_none())
+    }).build()
 }
 
 fn may_show(url: &Url) -> bool {

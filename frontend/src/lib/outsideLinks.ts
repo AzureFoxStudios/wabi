@@ -96,11 +96,23 @@ export function installOutsideLinks(
 		const known = bytesAt(url.href);
 		// What is too big for the save window goes the browser's way, which works everywhere but on macOS.
 		if (known && known.size > MAX_NATIVE_EXPORT_BYTES) return false;
-		const own = !known && url.href.startsWith(`${view.location.origin}/`);
-		if (!known && !own) return false;
-		const bytes = known ?? view.fetch(url.href).then((answer) => { if (!answer.ok) throw new Error('not there'); return answer.blob(); });
-		void deps.save!(name || decodeURIComponent(url.pathname.split('/').pop() ?? '') || 'file', bytes);
+		if (!known && !savesFrom(url)) return false;
+		void deps.save!(name || lastPart(url.pathname) || 'file', known ?? download(url));
 		return true;
+	};
+	const lastPart = (path: string) => { const part = path.split('/').pop() ?? ''; try { return decodeURIComponent(part); } catch { return part; } };
+	const isPage = (kind: string | null) => /^text\/html/i.test(kind ?? '');
+	/** What the server made for saving, such as a file of a Lore project. Files of messages have a way of their own. */
+	const fromServer = (url: URL): boolean => {
+		const server = (deps.server ?? currentServer)();
+		return server !== '' && url.href.startsWith(`${server}/api/`);
+	};
+	/** A file that comes with the app, or one of the server. `/api/` is never in the app: it would answer with its start page. */
+	const savesFrom = (url: URL): boolean => fromServer(url) || (url.href.startsWith(`${view.location.origin}/`) && !/^\/(api|uploads)\//.test(url.pathname));
+	const download = async (url: URL): Promise<Blob> => {
+		const answer = await view.fetch(url.href);
+		if (!answer.ok || (isPage(answer.headers.get('content-type')) && !fromServer(url) && !/\.html?$/i.test(url.pathname))) throw new Error('not there');
+		return answer.blob();
 	};
 	rememberBlobUrls(view);
 	// A link that never was in the page is clicked by code, and no listener hears that.
@@ -160,6 +172,11 @@ export function installOutsideLinks(
 	const windowOpen = view.open;
 	view.open = function (address?: string | URL, target?: string, features?: string) {
 		const url = address ? parse(String(address)) : null;
+		// Its address is a key for that file, so it goes to no other program.
+		if (url && fromServer(url) && deps.save) {
+			void deps.save(lastPart(url.searchParams.get('path') ?? url.pathname) || 'file', download(url));
+			return null;
+		}
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return windowOpen.call(view, address, target, features);
 		// `_self` and its like would put the other site in the app's window.

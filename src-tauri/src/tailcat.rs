@@ -276,14 +276,13 @@ pub async fn tailcat_connect(
     let target = format!("server.tailcat:{pipe_port}");
     let open_to_local_programs = settings_file(&app, ACCESS_FILE).is_some_and(|file| read_open(&file));
     state.open.send_replace(open_to_local_programs);
-    let door = Door::new(proxy_port, key.clone(), state.open.subscribe());
+    let door = Door::new(proxy_port, key.clone(), state.open.subscribe(), rx);
     let forwarder = tokio::spawn(async move {
         if let Err(e) = crate::tailcat_proxy::run(
             proxy_listener,
             target,
             socks_port,
             door,
-            rx,
         )
         .await
         {

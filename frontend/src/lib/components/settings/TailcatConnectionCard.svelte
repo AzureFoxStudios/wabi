@@ -14,7 +14,7 @@
 	import { clearAuthSession, clearStoredIdentity, getAuthToken } from '$lib/authSession';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { getServerUrl, setConfiguredServerUrl } from '$lib/serverUrl';
-	import { clearTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
+	import { clearTailcatConnection, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import {
 		getTailcatConnectInfo,
 		registerTailcatKey,
@@ -23,12 +23,11 @@
 	} from '$lib/api/tailcat';
 	import { tailcatCardState } from '$lib/tailcatCardState';
 	import { tailcatRegisterErrorKey } from '$lib/tailcatRegisterError';
-	import { doorIsOpen, doorOf, useDoor } from '$lib/tunnelDoor';
+	import { doorIsOpen, doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
 	import Switch from '../ui/Switch.svelte';
 
 	let info: TailcatConnectInfo | null = $state(null);
-	let tunnel: { connected: boolean; socksPort: number | null; proxyPort: number | null } | null =
-		$state(null);
+	let tunnel: TunnelStatus | null = $state(null);
 	/** This computer's choice: other programs may use the tunnel. null while not known. */
 	let othersAllowed: boolean | null = $state(null);
 	let busy = $state(false);
@@ -62,9 +61,17 @@
 		error = '';
 		try {
 			if (desktop) {
-				tunnel = await invoke<{ connected: boolean; socksPort: number | null; proxyPort: number | null }>(
+				tunnel = await invoke<TunnelStatus>(
 					'tailcat_status'
 				);
+				// Asked about a tunnel that died, the app gives its port back, and any program
+				// can take that. From here on nothing may go there.
+				const status = tunnel;
+				useDoor(doorOf(status));
+				if (await recoverStoppedTailcatConnection(async () => status)) {
+					window.location.reload();
+					return;
+				}
 				othersAllowed = await invoke<boolean>('tailcat_access_get').catch(() => null);
 			}
 			info = await getTailcatConnectInfo(getAuthToken());
