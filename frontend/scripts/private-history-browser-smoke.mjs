@@ -240,6 +240,15 @@ try {
 		assert.ok(now && Math.abs(now.top - place.top) <= 2, `${name}: the place is kept over a reconnect (${place.top}, ${now?.top})`);
 		await view.everyRowOnce(lines, `${name}, after a reconnect`);
 
+		// The same with the reader at the end: what was written while the connection was down is there.
+		await view.toLatest(channelId);
+		await page.locator(`${CENTER} [data-message-id="${lines.at(-1)}"]`).waitFor();
+		await page.evaluate(async () => (await import('/src/lib/socketConnection.ts')).getSocket().io.engine.close());
+		for (const n of [0, 1, 2]) lines.push(await benOnline.say(channelId, `missed ${n}, ${name}`));
+		await text(`missed 2, ${name}`);
+		await page.waitForTimeout(500);
+		assert.deepEqual((await view.everyRowOnce(lines, `${name}, after missing some`)).slice(-3), lines.slice(-3));
+
 		// 9. The chat is deleted on another device, or the group is left: nothing of it stays in memory.
 		if (kind === 'dm') {
 			const elsewhere = await personOnline(app.server.origin, anna, 'private_anna');

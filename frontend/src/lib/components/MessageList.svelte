@@ -1999,9 +1999,9 @@
 		lastObservedLastMessageId = latestMessageId;
 	}
 	$: {
-		// The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. Only
-		// search results can be longer than that.
-		const boundedLimit = !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
+		// The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. Search
+		// results can be longer than that, and a live chat keeps what it has: those show the last ones first.
+		const boundedLimit = historyKey && !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
 			: Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH);
 		messageRenderLimit = Math.max(boundedLimit, MESSAGE_RENDER_BATCH);
 		visibleMessageStart = Math.max(0, messages.length - boundedLimit);

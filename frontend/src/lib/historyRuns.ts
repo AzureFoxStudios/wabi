@@ -28,6 +28,9 @@ export function closeRun(key: string): void {
 /** The latest end of the room, and the rows of each view of it. */
 export const runsOf = (channelId: string): string[] => [channelId, ...(open.get(channelId) ?? [])];
 
+/** Rooms somebody has open in a view that can read back. */
+export const roomsInView = (): string[] => [...open.keys()];
+
 type Rows = Record<string, Message[]>;
 
 /** The rows behind a key. A view that has none of its own yet shows the latest end of its room. */

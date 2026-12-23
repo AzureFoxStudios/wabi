@@ -12,7 +12,7 @@
 	import { channelPins, loadPins, pinnedIn } from '$lib/channelPins';
 	import { openMessage } from '$lib/messageLinks';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
-	import { rowsAt } from '$lib/historyRuns';
+	import { isRun, rowsAt } from '$lib/historyRuns';
 	import { showMessage } from '$lib/messagePagination';
 	import { _ } from '$lib/i18n';
 	import BaseModal from './BaseModal.svelte';
@@ -41,7 +41,9 @@
 		closeModal();
 		// Wait for the dialog to close (focus returns to the opener) before scrolling.
 		setTimeout(() => {
-			if (historyKey) showMessage(historyKey, messageId);
+			if (isRun(historyKey)) showMessage(historyKey, messageId);
+			// A live chat has no pages: what there is of it is on screen.
+			else if (historyKey) [...document.querySelectorAll<HTMLElement>('.dm-conversation [data-message-id], .dm-message-view [data-message-id]')].find((row) => row.dataset.messageId === messageId)?.scrollIntoView({ block: 'center' });
 			else openMessage(channelId, messageId);
 		}, 100);
 	}

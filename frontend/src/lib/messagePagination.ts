@@ -14,8 +14,8 @@ import { writable, get, type Writable } from 'svelte/store';
 import { tick } from 'svelte';
 import { getSocket } from './socketConnection';
 import { channelMessages, placeOwnMessages } from './messageStore';
-import { closeRun, isRun, openRun, roomOf, rowsAt, runsOf } from './historyRuns';
-import { cutWindow, HISTORY_PAGE, OPENING_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
+import { closeRun, inRuns, isRun, openRun, roomOf, rowsAt, runsOf } from './historyRuns';
+import { cutWindow, FOLLOWING_ROWS, FOLLOWING_SLACK, HISTORY_PAGE, OPENING_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
 import type { Message } from './socket-types';
 
 // ============================================================================
@@ -207,7 +207,7 @@ function attach(key: string): void {
 	if (!isRun(key)) return;
 	// What was written elsewhere and is not sent yet, or was refused, stands at the end here too.
 	const rows = rowsOf(key);
-	const known = new Set(rows.flatMap((row) => [row.id, row.clientMessageId]));
+	const known = new Set(rows.flatMap((row) => [row.id, row.clientMessageId]).filter(Boolean));
 	const own = (get(channelMessages)[roomOf(key)] || []).filter((row) => isLocalRow(row) && !known.has(row.id) && !known.has(row.clientMessageId));
 	if (own.length) setRows(key, [...rows, ...own]);
 }
@@ -231,6 +231,8 @@ function show(key: string, messageId: string | null): void {
 // ============================================================================
 
 export function loadHistory(key: string, options?: HistoryOptions, purpose: HistoryPurpose = {}): void {
+	// The view closed meanwhile: nothing may be kept for it any more.
+	if (isRun(key) && !historyViews.has(key)) return;
 	const requestKey = buildHistoryRequestKey(key, options);
 	const same = pendingHistoryRequests.get(requestKey);
 	if (same) { Object.assign(same.purpose, purpose); return; }
@@ -397,9 +399,14 @@ export function keepAround(key: string, messageId: string | null): void {
 export function boundHistory(channelId: string): void {
 	for (const key of runsOf(channelId)) {
 		const rows = get(channelMessages)[key] || [];
-		if (rows.length <= WINDOW_ROWS + WINDOW_SLACK) continue;
+		if (rows.length <= FOLLOWING_ROWS + FOLLOWING_SLACK) continue;
 		const view = historyViews.get(key);
 		const place = view?.place();
+		if (view && !place && !view.gathers?.()) {
+			cutEnd(key, 'newest', FOLLOWING_ROWS);
+			continue;
+		}
+		if (rows.length <= WINDOW_ROWS + WINDOW_SLACK) continue;
 		const at = place ? rows.findIndex((row) => row.id === place) : -1;
 		// The reader stands nearer to the oldest rows: the newest go, and are loaded again on the way down.
 		holding([view], () => cut(key, at >= 0 && at < rows.length / 2 ? 'oldest' : 'newest'));
@@ -411,7 +418,10 @@ export function boundHistory(channelId: string): void {
 placeOwnMessages((channelId) => {
 	const runs = runsOf(channelId);
 	const behind = runs.filter((key) => get(channelHasNewerHistory)[key]);
-	const elsewhere = runs.some((key) => historyViews.get(key)?.writing?.()) ? behind.filter((key) => !historyViews.get(key)?.writing?.()) : [];
+	const views = viewedIn(channelId);
+	// Written from a dialog, say: that is about no view in particular, so only the center goes to it.
+	const from = views.filter((key) => historyViews.get(key)?.writing?.())[0] ?? views.find((key) => historyViews.get(key)?.center) ?? views[0];
+	const elsewhere = behind.filter((key) => key !== from);
 	for (const key of behind) if (!elsewhere.includes(key)) loadLatestHistory(key);
 	return runs.filter((key) => !elsewhere.includes(key));
 });
@@ -502,7 +512,9 @@ export function _applyHistoryPage(
 
 /** Load the rows again around the message somebody is reading. False when nobody reads further back. */
 function renewAroundReader(key: string): boolean {
-	const place = historyViews.get(key)?.place();
+	const view = historyViews.get(key);
+	// A search stands among all it gathered, not at one place.
+	const place = view?.gathers?.() ? null : view?.place();
 	if (!place || !rowsOf(key).some((row) => row.id === place)) return false;
 	setFor(channelHasNewerHistory, key, true);
 	loadHistory(key, { aroundMessageId: place, limit: 100 }, { renew: true });
@@ -569,6 +581,11 @@ export function _refuseHistoryRequest(channelId: string, requestId: string | nul
 export function _acceptsSnapshot(key: string): boolean {
 	const coming = pendingOf(key).find((request) => request.kind === 'around');
 	if (coming) { coming.purpose.owed = true; return false; }
+	if (historyViews.get(key)?.gathers?.()) {
+		// What a search gathered is kept; the latest messages are added to it.
+		loadHistory(key, { limit: OPENING_PAGE });
+		return false;
+	}
 	return !renewAroundReader(key);
 }
 
@@ -592,6 +609,20 @@ export function _acceptsNewMessage(key: string): boolean {
 	if (!get(channelHasNewerHistory)[key]) return true;
 	channelMissedMessages.update((state) => ({ ...state, [key]: (state[key] || 0) + 1 }));
 	return false;
+}
+
+/**
+ * A message of our own is stored now. Below a part of the room from further back it was drawn only
+ * while it was being sent: left there, a gap would stand before it that nothing marks. The way to
+ * the latest messages, asked for as it was written, brings it back. */
+export function _dropOwnBelowGap(channelId: string, clientMessageId: string | null | undefined): void {
+	if (!clientMessageId) return;
+	const behind = viewedIn(channelId).filter((key) => get(channelHasNewerHistory)[key]);
+	if (!behind.length) return;
+	channelMessages.update((state) => inRuns(state, behind, (rows) => {
+		const kept = rows.filter((row) => !(isLocalRow(row) && row.clientMessageId === clientMessageId));
+		return kept.length === rows.length ? rows : kept;
+	}));
 }
 
 /** Tell pages on their way that a message was removed or changed after they were read. */

@@ -16,7 +16,7 @@ import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_OBSERVED, E2EE_READ, rememberE2eeRead } from './e2eeEnvelope';
+import { E2EE_OBSERVED, E2EE_READ, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
@@ -64,7 +64,8 @@ channelMessages.subscribe((state) => {
 								(Boolean(candidate.clientMessageId) && candidate.clientMessageId === message.clientMessageId);
 							if (!sameIdentity || candidate.text !== ciphertext) return candidate;
 							changed = true;
-							return prepared;
+							// What happened to the row while it was being opened, a reaction or a pin, stays.
+							return isE2eeRead(prepared) ? keepE2eeRead(prepared, candidate) : { ...prepared, reactions: candidate.reactions, isPinned: candidate.isPinned };
 						});
 						return changed ? next : list;
 					}));
@@ -464,17 +465,17 @@ export async function editMessage(channelId: string, messageId: string, newText:
 }
 
 /** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */
-const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { index: number; nextId?: string }> }>();
+const pendingDeletes = new Map<string, { channelId: string; row: Message; places: Map<string, { nextId?: string; previousId?: string }> }>();
 
 function rememberPendingDelete(channelId: string, messageId: string): void {
 	const state = get(channelMessages);
 	const row = findRow(state, channelId, messageId);
 	if (!row) return;
-	const places = new Map<string, { index: number; nextId?: string }>();
+	const places = new Map<string, { nextId?: string; previousId?: string }>();
 	for (const key of runsOf(channelId)) {
 		const rows = state[key] || [];
 		const index = rows.findIndex((m) => m.id === messageId);
-		if (index >= 0) places.set(key, { index, nextId: rows[index + 1]?.id });
+		if (index >= 0) places.set(key, { nextId: rows[index + 1]?.id, previousId: rows[index - 1]?.id });
 	}
 	pendingDeletes.set(messageId, { channelId, row, places });
 }
@@ -492,8 +493,11 @@ export function rejectPendingDelete(messageId: string, error?: string): boolean 
 	channelMessages.update((msgs) => inRuns(msgs, [...pending.places.keys()].filter((key) => msgs[key]), (rows, key) => {
 		const place = pending.places.get(key)!;
 		if (rows.some((m) => m.id === messageId)) return rows;
-		const after = place.nextId ? rows.findIndex((m) => m.id === place.nextId) : -1;
-		const at = after >= 0 ? after : Math.min(place.index, rows.length);
+		const next = place.nextId ? rows.findIndex((m) => m.id === place.nextId) : -1;
+		const previous = place.previousId ? rows.findIndex((m) => m.id === place.previousId) : -1;
+		// The view may show another part of the room by now. Then the row is not among what it shows.
+		if (next < 0 && previous < 0 && rows.length) return rows;
+		const at = next >= 0 ? next : previous + 1;
 		return [...rows.slice(0, at), pending.row, ...rows.slice(at)];
 	}));
 	showToast(error || 'Message was not deleted.', 'error');

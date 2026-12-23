@@ -7,10 +7,13 @@ mock.module('$app/environment', () => ({ browser: false, dev: false, building: f
 type Asked = { requestId: string; channelId: string; beforeMessageId?: string; afterMessageId?: string; aroundMessageId?: string; limit?: number };
 let asked: Asked[] = [];
 mock.module('./groupAccess', () => ({ groupMembership: { acceptsContent: () => true } }));
+const opens = new Map<string, () => void>();
+const realE2ee = await import('./e2ee');
+mock.module('./e2ee', () => ({ ...realE2ee, prepareIncomingE2eeMessage: (_room: string, message: Message) => new Promise((done) => opens.set(message.id, () => done({ ...message, text: `opened ${message.id}` }))) }));
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => null }));
 mock.module('./socketConnection', () => ({ connected: { subscribe: (told: (yes: boolean) => void) => (told(true), () => {}) }, getSocket: () => ({ connected: true, emit: (event: string, request: Asked) => { if (event === 'load-history') asked.push(request); } }) }));
 
-const { addOwnRow, channelMessages, _removeOptimisticMessage, _updateOptimisticMessage } = await import('./messageStore');
+const { deleteMessage, rejectPendingDelete, addOwnRow, channelMessages, _removeOptimisticMessage, _updateOptimisticMessage } = await import('./messageStore');
 const pages = await import('./messagePagination');
 const { cutWindow, replaceWindow } = await import('./historyWindow');
 const { historyRun, inRuns, runsOf } = await import('./historyRuns');
@@ -423,5 +426,126 @@ describe('what an attack on the first version found', () => {
 		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'gone');
 		await settled();
 		expect(asked.at(-1)!.aroundMessageId).toBe('m121');
+	});
+});
+
+const holes = (key = RUN) => { const now = ids(key).filter((n) => n < 900000); return now.slice(1).flatMap((n, at) => (n !== now[at] + 1 ? [`${now[at]}->${n}`] : [])); };
+const own = (n: number) => row(n, { id: `optimistic:${n}`, clientMessageId: `optimistic:${n}`, deliveryState: 'sending' } as Partial<Message>);
+/** The server took a message written here (socketConnectionCore, `message-accepted`). */
+const accept = (n: number) => {
+	pages._noteArrival(ROOM, `m${n}`);
+	pages._dropOwnBelowGap(ROOM, `optimistic:${n}`);
+	_updateOptimisticMessage(ROOM, (message) => message.clientMessageId === `optimistic:${n}`, { id: `m${n}`, deliveryState: undefined });
+};
+
+describe('what an attack on the views of their own found', () => {
+	test('a refused delete does not put the row in the part the reader jumped to', async () => {
+		snapshot(run(400, 450));
+		await deleteMessage(ROOM, 'm420');
+		pages.showMessage(RUN, 'm20');
+		answer(run(0, 50), { hasNewer: true });
+		rejectPendingDelete('m420', 'no');
+		expect(ids().includes(420) ? ids().slice(ids().indexOf(420) - 1, ids().indexOf(420) + 2) : []).toEqual([]);
+	});
+	test('a refused delete of the last message after an older page came in puts it back at its place', async () => {
+		snapshot(run(400, 450));
+		pages.loadOlderHistory(RUN);
+		await deleteMessage(ROOM, 'm449');
+		answer(run(370, 400), { hasMore: true });
+		rejectPendingDelete('m449', 'no');
+		expect(holes()).toEqual([]);
+	});
+	test('a message sent just before a jump does not stand below the old ones once it is accepted', () => {
+		snapshot(run(400, 450));
+		addOwnRow(ROOM, own(450));
+		pages.showMessage(RUN, 'm20');
+		answer(run(0, 50), { hasNewer: true });
+		accept(450);
+		expect(holes()).toEqual([]);
+	});
+	test('nor is it where the next page goes on from', () => {
+		snapshot(run(400, 450));
+		addOwnRow(ROOM, own(450));
+		pages.showMessage(RUN, 'm20');
+		answer(run(0, 50), { hasNewer: true });
+		accept(450);
+		_removeOptimisticMessage(ROOM, 'm49'); pages._noteHistoryChange(ROOM, 'm49', 'gone');
+		pages.loadNewerHistory(RUN);
+		const cursor = asked.at(-1)!.afterMessageId;
+		// What the server answers for that cursor.
+		if (cursor === 'm450') answer([], { hasMore: false }); else answer(run(50, 80), { hasMore: true });
+		expect([cursor, get(pages.channelHasNewerHistory)[RUN], holes()]).toEqual(['m48', true, ['48->50']]); // 49 is the one that was removed
+	});
+	test('nor does it stay below a gap when going to the latest fails', () => {
+		snapshot(run(400, 450));
+		pages.showMessage(RUN, 'm20');
+		answer(run(0, 50), { hasNewer: true });
+		addOwnRow(ROOM, own(450)); // asks for the latest
+		accept(450);
+		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'failed');
+		expect(holes()).toEqual([]);
+	});
+	test('a view that searches keeps what it gathered when the room is joined again', () => {
+		let searching = false;
+		leave(); enter({ gathers: () => searching, place: () => null });
+		snapshot(run(600, 1000));
+		searching = true;
+		for (let f = 500; f >= 0; f -= 100) { pages.loadOlderHistory(RUN); answer(run(f, f + 100), { hasMore: f > 0 }); }
+		expect(ids().length).toBe(1000);
+		snapshot(run(950, 1000)); // the same room opened beside it: join-channel -> channel-messages
+		expect(ids().length).toBe(1000);
+	});
+	test('a reaction or a pin that comes while an envelope opens late is kept', async () => {
+		snapshot([...run(0, 3), row(3, { text: 'wabi-e2ee-v1:x' })]);
+		channelMessages.update((all) => inRuns(all, runsOf(ROOM), (rows) => rows.map((m) => m.id === 'm3' ? { ...m, reactions: { a: ['user-1'] }, isPinned: true } as any : m)));
+		opens.get('m3')!(); await settled();
+		const last = get(channelMessages)[RUN].at(-1) as any;
+		expect([last.text, last.reactions, last.isPinned]).toEqual(['opened m3', { a: ['user-1'] }, true]);
+	});
+	test('written from a dialog, with two views far back: only the center goes to the latest', async () => {
+		leave(); enter({ center: true, writing: () => false });
+		const beside = historyRun(ROOM);
+		const stop = pages.registerHistoryView(beside, { ...view(), show: () => false, writing: () => false });
+		snapshot(run(400, 450));
+		for (const key of [RUN, beside]) { pages.showMessage(key, 'm20'); answer(run(0, 50), { hasNewer: true }); }
+		const before = asked.length;
+		addOwnRow(ROOM, own(450));
+		stop();
+		expect(asked.length - before).toBe(1);
+	});
+	test('a directions card from elsewhere stands at the end here too', () => {
+		snapshot(run(400, 450));
+		pages.showMessage(RUN, 'm20');
+		answer(run(0, 50), { hasNewer: true });
+		channelMessages.update((all) => inRuns(all, [ROOM], (rows) => [...rows, row(900001, { localCard: {} } as any)]));
+		pages.loadLatestHistory(RUN);
+		answer(run(400, 450), { hasMore: true });
+		expect(ids().at(-1)).toBe(900001);
+	});
+	test('rows under a closed view do not outlive access', async () => {
+		channelMessages.set({}); snapshot(run(0, 50)); place = 'm5'; snapshot(run(500, 550));
+		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'gone');
+		const old = RUN; leave(); leave = () => {}; // closed in the same task
+		await settled();
+		const late = asked.at(-1)!; if (!late.aroundMessageId) answer(run(500, 550), {}, late);
+		pages._forgetHistory(ROOM);
+		expect(Object.keys(get(channelMessages)).map((k) => k === old ? 'closed view' : k)).toEqual([]);
+	});
+	test('850 new messages while somebody reads near the oldest row: the place is kept', () => {
+		snapshot(run(0, 50)); place = 'm10';
+		for (let n = 50; n < 900; n++) { live(row(n)); pages.boundHistory(ROOM); }
+		expect(ids()).toContain(10); expect(holes()).toEqual([]); expect(ids().length).toBeLessThanOrEqual(400); expect(ids(ROOM).length).toBeLessThanOrEqual(401);
+	});
+	test('own messages alone stay bounded too', () => {
+		snapshot(run(0, 50));
+		for (let n = 50; n < 1200; n++) { addOwnRow(ROOM, own(n)); accept(n); pages.boundHistory(ROOM); }
+		expect(ids().length).toBeLessThanOrEqual(400);
+	});
+	test('messages that come while a gap is being filled are all there', () => {
+		snapshot(run(400, 450)); pages.showMessage(RUN, 'm20'); answer(run(0, 50), { hasNewer: true });
+		pages.loadLatestHistory(RUN); for (let n = 450; n < 700; n++) live(row(n));
+		answer(run(400, 450), { hasMore: true });
+		while (asked.at(-1)!.afterMessageId) { const from = Number(asked.at(-1)!.afterMessageId!.slice(1)) + 1;  if (!answer(run(from, Math.min(707, from + 100)), { hasMore: from + 100 < 707 })) break; }
+		expect(holes()).toEqual([]);
 	});
 });
