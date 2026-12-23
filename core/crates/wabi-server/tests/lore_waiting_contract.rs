@@ -141,7 +141,11 @@ async fn a_change_that_a_ban_overtakes_is_finished_and_not_answered() {
     let r = repo().await;
     std::fs::write(r.w.file("slow"), "0.6").unwrap();
     let admin = r.w.person(r.w.admin);
-    let (status, ..) = while_asking(&r, "PUT", "/files/mine.txt", &admin, "words", ban(&r.w, r.w.admin)).await;
+    let (status, ..) = while_asking(&r, "PUT", "/files/mine.txt", &admin, "words", async {
+        // It has begun: its file is in the project, and the program still runs.
+        while !r.tree.join("mine.txt").exists() { tokio::time::sleep(Duration::from_millis(5)).await; }
+        ban(&r.w, r.w.admin).await;
+    }).await;
     assert!([401, 403].contains(&status), "a banned person got {status}");
     assert_eq!(std::fs::read(r.tree.join("mine.txt")).unwrap(), b"words");
     let (_, told) = r.w.call(Method::GET, &format!("{}/changes", r.base), &r.w.person(r.w.owner), Value::Null).await;

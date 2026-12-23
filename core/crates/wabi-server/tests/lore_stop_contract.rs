@@ -1,9 +1,11 @@
 //! What a stop of the server does to a Lore change that runs. The Lore program is a stand-in.
 #![cfg(all(unix, feature = "wabi-lore"))]
+#[path = "fixtures/fake_program.rs"]
+mod fake_program;
 #[path = "fixtures/stopped_server.rs"]
 mod stopped_server;
 use serde_json::{json, Value};
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 use stopped_server::Running;
 
 /// Lore's program changes a whole project. Stopped halfway it leaves a file that nobody
@@ -12,8 +14,7 @@ use stopped_server::Running;
 async fn a_stop_waits_for_the_lore_change_that_runs_and_begins_no_other() {
     let dir = tempfile::tempdir().unwrap();
     let (program, slow, lore) = (dir.path().join("lore-stand-in"), dir.path().join("slow"), dir.path().join("lore"));
-    std::fs::write(&program, format!("#!/bin/sh\nif [ \"$1\" = \"--offline\" ]; then shift 2; fi\ncase \"$1\" in\n commit) sleep \"$(cat '{}' 2>/dev/null || echo 0)\"; printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n *) exit 0 ;;\nesac\n", slow.display())).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_program::install_program(&program, format!("#!/bin/sh\nif [ \"$1\" = \"--offline\" ]; then shift 2; fi\ncase \"$1\" in\n commit) sleep \"$(cat '{}' 2>/dev/null || echo 0)\"; printf 'Revision  : 1\\nSignature : abcdef0123456789abcdef0123456789\\nDate      : Mon, 07 Sep 2026 00:00:00 +0000\\n    fixture\\nCommit succeeded\\n' ;;\n branch) [ \"$2\" = list ] && echo '* main' ; exit 0 ;;\n *) exit 0 ;;\nesac\n", slow.display()));
     let settings: [(&str, &Path); 4] = [("WABI_LORE_ENABLED", Path::new("true")), ("WABI_LORE_MODE", Path::new("embedded")),
         ("WABI_LORE_BINARY_PATH", &program), ("WABI_LORE_DATA_DIR", &lore)];
     let mut s = Running::start_with(dir, &settings).await;
