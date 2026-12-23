@@ -366,12 +366,17 @@ async fn assign_room(
                 return Err(MediaRoomError::AlreadyPlaced.into());
             }
             let nodes = state.node_registry.list_nodes().await;
-            if !nodes.iter().any(|node| {
+            let Some(node) = nodes.iter().find(|node| {
                 node.node_id == req.node_id
                     && node.status != NodeStatus::Revoked
                     && node.capabilities.contains(&NodeCapability::MediaRelay)
-            }) {
+            }) else {
                 return Err(MediaRoomError::InvalidNode.into());
+            };
+            if let Some(address) = &req.sfu_endpoint {
+                if !is_address_of(&state, node, address).await {
+                    return Err(MediaApiError::UnknownAddress);
+                }
             }
             let room = state
                 .media_registry
@@ -382,6 +387,16 @@ async fn assign_room(
             Ok(Json(RoomResponse { room }))
         })
         .await
+}
+
+/// Whether the helper machine itself said that it can be reached there. Everybody
+/// in the room is given the address as the place of the call, so nobody types one.
+async fn is_address_of(state: &AppState, node: &crate::nodes::HelperNode, address: &str) -> bool {
+    let plain = |address: &str| address.trim().trim_end_matches('/').to_owned();
+    let advertised = state.media_nodes.get(&node.node_id).await.and_then(|record| record.advertisement.sfu_endpoint);
+    let known = [advertised, node.endpoint.clone(), node.lan_reachable_at.clone()];
+    let address = plain(address);
+    known.iter().flatten().any(|known| plain(known) == address)
 }
 
 async fn mark_active(
@@ -1001,6 +1016,8 @@ pub enum MediaApiError {
     Unavailable,
     RoomCheckUnavailable,
     Internal,
+    /// The helper machine never named this address as its own.
+    UnknownAddress,
 }
 
 impl From<MediaRoomError> for MediaApiError {
@@ -1034,6 +1051,10 @@ impl IntoResponse for MediaApiError {
                 (StatusCode::INTERNAL_SERVER_ERROR, "registry io error")
             }
             MediaApiError::Forbidden => (StatusCode::FORBIDDEN, "not authorized for media action"),
+            MediaApiError::UnknownAddress => (
+                StatusCode::BAD_REQUEST,
+                "sfuEndpoint is not an address this helper machine reported; leave it out or use that one",
+            ),
             MediaApiError::Unavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "media node unavailable")
             }
