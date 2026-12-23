@@ -96,7 +96,9 @@ export async function loadOwnerAiRequests(place: Place): Promise<OwnerAiList> {
 }
 
 export type OwnerAiAction =
-	| { kind: 'approve' | 'deny'; requestId: string }
+	| { kind: 'approve'; requestId: string }
+	/** `reason` is for the member who asked. */
+	| { kind: 'deny'; requestId: string; reason?: string }
 	| { kind: 'pause' | 'resume' | 'retire'; botUserId: number };
 /** Letting something start again asks for the password; taking away does not. */
 export const asksPassword = (kind: OwnerAiAction['kind']): boolean => kind === 'approve' || kind === 'resume';
@@ -128,8 +130,10 @@ export async function decideOwnerAi(place: Place, action: OwnerAiAction, passwor
 			return { outcome: 'failed', key: 'member_ai.not_sent' };
 		}
 	}
+	const reasonGiven = action.kind === 'deny' ? action.reason?.trim() : '';
 	const [path, body] = 'requestId' in action
-		? [action.kind, { requestId: action.requestId }]
+		// An older server knows no reason, so none is sent when there is none.
+		? [action.kind, { requestId: action.requestId, ...(reasonGiven ? { reason: reasonGiven } : {}) }]
 		: action.kind === 'retire' ? ['retire', { botUserId: action.botUserId }] : ['pause', { botUserId: action.botUserId, paused: action.kind === 'pause' }];
 	let response: Response;
 	try {

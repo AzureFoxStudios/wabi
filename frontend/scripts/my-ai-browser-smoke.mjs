@@ -114,6 +114,15 @@ try {
 	assert.equal(await mine.getByRole('button', { name: 'Send the request' }).count(), 0, 'one request at a time');
 	await everywhere(page, '2-waiting');
 	ok('a member asks with the keyboard; a name that is taken is said and nothing typed is lost');
+	await mine.getByRole('button', { name: 'Take the request back' }).focus();
+	await page.keyboard.press('Enter');
+	await mine.getByText('Your request for wren_fixture is taken back.').waitFor();
+	assert.equal(await mine.locator('.news').first().evaluate((node) => node === document.activeElement), true, 'the focus is on what came of it');
+	await mine.getByLabel('Its name').fill('wren_fixture');
+	await mine.getByLabel('What it is for').fill('It keeps my seed list tidy.');
+	await mine.getByRole('button', { name: 'Send the request' }).click();
+	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
+	ok('an open request is taken back, and the member can ask again at once');
 
 	// ── The owner says no once, then yes ────────────────────────────────────
 	const ownerPage = await open(owner);
@@ -122,13 +131,16 @@ try {
 	const panel = ownerPage.locator('.member-ais'), question = ownerPage.getByRole('alertdialog');
 	await panel.getByText('It keeps my seed list tidy.').waitFor({ timeout: 60_000 });
 	assert.doesNotMatch(await panel.innerText(), /no page where members ask/);
+	await panel.getByLabel('Reason if you deny it').fill('Not this month. Ask again in May, please.');
+	await app.picture(ownerPage, '2-owner-reason');
 	await panel.getByRole('button', { name: 'Deny wren_fixture' }).click();
 	await question.getByRole('button', { name: 'Deny', exact: true }).click();
 	await panel.getByText('wren_fixture is denied.').waitFor();
 	const check = () => mine.getByRole('button', { name: 'Check again' }).click();
 	await check();
 	await mine.getByRole('heading', { name: 'The owner said no' }).waitFor();
-	await app.picture(page, '3-refused');
+	assert.ok((await mine.innerText()).includes('Not this month. Ask again in May, please.'), 'the reason reaches the member');
+	await everywhere(page, '3-refused');
 	await mine.getByLabel('Its name').fill('wren_fixture');
 	await mine.getByRole('button', { name: 'Send the request' }).click();
 	await mine.getByRole('heading', { name: 'Waiting for the owner' }).waitFor();
