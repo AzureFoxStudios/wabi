@@ -448,7 +448,11 @@ fn temporary_path(path: &Path) -> PathBuf {
 /// a file elsewhere, that file is replaced and the link stays.
 fn write_whole(path: &Path, temporary: &Path, text: &str, private: bool) -> std::io::Result<()> {
     use std::io::Write;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| match std::fs::read_link(path) {
+        // A link to a file that is not there yet: make it there.
+        Ok(to) => path.parent().map(|folder| folder.join(&to)).unwrap_or(to),
+        Err(_) => path.to_path_buf(),
+    });
     let linked = std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink());
     let temporary = if linked { temporary_path(&target) } else { temporary.to_path_buf() };
     let mut options = std::fs::OpenOptions::new();
@@ -468,7 +472,18 @@ fn write_whole(path: &Path, temporary: &Path, text: &str, private: bool) -> std:
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temporary, &target)?;
+        match std::fs::rename(&temporary, &target) {
+            // The file is itself mounted, as in a container: it cannot be replaced, only written.
+            Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
+                std::fs::write(&target, text)?;
+                #[cfg(unix)]
+                if private {
+                    std::fs::set_permissions(&target, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+                }
+                std::fs::remove_file(&temporary)?;
+            }
+            done => done?,
+        }
         #[cfg(unix)]
         if let Some(parent) = target.parent() {
             // Not every file system can do this; the file is whole either way.
@@ -636,7 +651,11 @@ mod tests {
             sign_in("third");
             assert!(std::fs::symlink_metadata(&login).unwrap().file_type().is_symlink());
             assert!(std::fs::read_to_string(&elsewhere).unwrap().contains("third"));
+            // Also when that file is not there yet.
             std::fs::remove_file(&elsewhere).unwrap();
+            sign_in("fourth");
+            assert!(std::fs::symlink_metadata(&login).unwrap().file_type().is_symlink());
+            assert!(std::fs::read_to_string(&elsewhere).unwrap().contains("fourth"));
         }
         // Nothing is left behind that would be synced or found later.
         std::env::remove_var("XDG_CONFIG_HOME");
