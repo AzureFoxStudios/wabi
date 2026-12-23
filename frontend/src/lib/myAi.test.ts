@@ -47,7 +47,7 @@ describe('what the server said', () => {
 		expect(myAiState(ai({ pausedByKeeper: true }), false)).toBe('paused_by_you');
 		expect(myAiState(ai({ pausedByOwner: true }), true)).toBe('paused_by_owner');
 		expect(myAiState(ai({ pausedByKeeper: true, pausedByOwner: true }), false)).toBe('paused_by_both');
-		expect(myAiState(ai({ pausedByKeeper: true }), true)).toBe('paused_all');
+		expect([myAiState(ai(), true), myAiState(ai({ pausedByKeeper: true }), true)]).toEqual(['paused_all', 'paused_all_and_you']);
 		expect(myAiState(ai({ pausedByOwner: true, switchedOff: true }), true)).toBe('off');
 	});
 

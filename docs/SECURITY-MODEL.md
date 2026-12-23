@@ -417,7 +417,7 @@ Every request, on any bot, is also paused when the person who asked can no longe
 - A share ends when the member leaves the Project or is banned from the server, and does not come back with them. While
   they are banned from the room, lack the role it needs, or no longer have an account, it does not count.
 - **In chat** a marked bot answers only that member, the AIs they keep, and other bots marked for them, also in a Project it is shared with. For everybody else, the owner and staff included, it is refused.
-  The permission to post without a call is no way around it. An AI invite on a marked bot keeps working for the member who pressed Allow (rooms, cards, wiki, their private chat with it), but its chat answers follow this rule too.
+  The permission to post without a call is no way around it. Through an AI invite the app of the member who pressed Allow writes the answer, and that member pays. So there a marked bot answers that member and their own AIs, and not the marked one.
 - Wabi sees no key and no bill. The mark is what the owner said; it decides who may start work, not what that costs. An AI call that was already sent cannot be called back.
 - The owner can remove a mark, which opens the bot to everybody in its Projects. The bot log keeps that; the member is not told by the app.
 - Other members are told only that a bot is marked and not shared, not by whom. The owner, and whoever runs the machine, can read it.
@@ -494,7 +494,7 @@ Which AI may call which, once all of that allows it:
 | an AI of the owner | the owner's other AIs; members' AIs only while `memberAisWakeOwnerBots` is on (at first off). The owner decides |
 | an AI of the owner marked as paid for by one member | that member's own AIs, and others marked for the same member. No switch changes it |
 
-An unreadable or malformed `bot_wake` means no for every line. Saving one of its two switches leaves the other as it is.
+When `bot_wake` or its file cannot be read, no AI answers another. A damaged value of the second switch alone means no for that switch. Saving one of its two switches leaves the other as it is.
 
 - The check and the place it takes are one step under one lock
   (`bot_conversation.rs`), so parallel posts cannot share the last place. A post

@@ -91,10 +91,17 @@ async fn require_placeable(state: &AppState, keeper: i64, bot: u64, room: &str) 
         return Err(AppError::Forbidden("The server owner has turned off that members let their AI into rooms".into()));
     }
     refuse_private_chat(state, room).await?;
-    if state.wdb.get_channel(room).await?.is_none() {
+    let Some(channel) = state.wdb.get_channel(room).await? else {
         return Err(AppError::NotFound("Channel not found".into()));
+    };
+    if let Some((_, why)) = room_refusal(state, keeper, bot, room).await? {
+        return Err(why);
     }
-    room_refusal(state, keeper, bot, room).await?.map_or(Ok(()), |(_, why)| Err(why))
+    // The list does not offer these: a folder holds nothing, and the Welcome room is a board.
+    if !crate::ai_spaces::can_be_marked(channel.channel_kind) {
+        return Err(AppError::Forbidden("Members do not let their AI into a folder or the Welcome room".into()));
+    }
+    Ok(())
 }
 
 /// Why this AI may not be let into this community room, as a word for the page and
@@ -145,15 +152,17 @@ pub(super) async fn rooms(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
     let mut rooms = Vec::new();
     // Their own room list: a room they may not know of is not named.
     for channel in channel_access::discoverable_channels(&state, keeper).await? {
-        if !crate::ai_spaces::can_be_marked(channel.channel_kind) {
+        let id = &channel.channel_id;
+        let here = channel_access::is_member(&state, bot as i64, id).await?;
+        // The owner can have put it into a room that is not offered here.
+        if !here && !crate::ai_spaces::can_be_marked(channel.channel_kind) {
             continue;
         }
-        let id = &channel.channel_id;
         rooms.push(json!({
             "channelId": id,
             "name": channel.name,
             "kind": super::channels::channel_kind_to_type(channel.channel_kind, channel.asset_storage),
-            "here": channel_access::is_member(&state, bot as i64, id).await?,
+            "here": here,
             "why": room_refusal(&state, keeper, bot, id).await?.map(|(code, _)| code),
         }));
     }

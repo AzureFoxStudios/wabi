@@ -59,7 +59,11 @@ impl Wake {
 /// is called by this member, by the AIs they keep, and by others they are marked as
 /// paying for. No switch opens it to more, and a share with a Project does not either:
 /// that is about the Assistant.
-pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, members_call_owners: bool) -> Option<&'static str> {
+///
+/// `invited`: the person whose sign-in this answer comes through, for an AI invite. Then
+/// their own AI app writes the answer and they pay for it, whoever the mark names. So a
+/// marked bot answers them there, and not the marked member.
+pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
     if author == bot {
         return None; // Another rule stops an AI that answers itself.
     }
@@ -72,7 +76,13 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
     };
     match (called, caller) {
         (None, caller) => {
-            let Ok(payer) = state.bot_sponsors.marked(bot) else { return Some(PAYER_UNKNOWN) };
+            let payer = match (state.bot_sponsors.marked(bot), invited) {
+                (Ok(None), _) => None,
+                // Unreadable: it may be marked, and then this is who pays.
+                (_, Some(person)) => Some(person),
+                (Ok(marked), None) => marked,
+                (Err(_), None) => return Some(PAYER_UNKNOWN),
+            };
             let keeper = caller.flatten().map(|ai| ai.keeper);
             match payer {
                 Some(member) => {

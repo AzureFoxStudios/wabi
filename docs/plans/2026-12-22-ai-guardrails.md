@@ -47,7 +47,7 @@ computer, resume, claim, recovery. Differences from the record:
   different: then no bot is marked.
 
 When this was built the mark covered Assistant requests only. Since 23 December a marked bot also answers in chat only its member
-and their AIs ([how](2026-12-23-members-own-ai.md#the-owners-second-switch)). An AI invite works for the member who pressed Allow, apart from chat answers.
+and their AIs ([how](2026-12-23-members-own-ai.md#the-owners-second-switch)). An AI invite works for the member who pressed Allow, whatever the mark says.
 
 ## 3. How much an AI writes outside chat
 

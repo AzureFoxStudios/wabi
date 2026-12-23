@@ -198,3 +198,20 @@ async fn an_unreadable_mark_stops_the_owners_bots_and_no_members_ai() {
     assert_eq!(w.call(Method::POST, "/bot/sponsors/reset", &w.person(w.owner), json!({})).await.0, 200);
     assert!(calls(&w, &room, w.owner, &plain, "helper").await.is_ok());
 }
+
+/// The page sends only what its member changed, so it does not open again what the owner closed.
+#[tokio::test]
+async fn one_changed_switch_leaves_the_others_as_they_are_now() {
+    let w = world().await;
+    let hers = ai_of(&w, w.hana, "robin", &[]).await;
+    let set = async |who: u64, change: Value| {
+        let mut body = json!({"botUserId": hers.id});
+        body.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        post(&w, &w.person(who), "/bot/member-ai/wake", None, body).await
+    };
+    assert_eq!(set(w.hana, json!({"people": true})).await.1["wake"], json!({"myOtherAis": true, "people": true, "otherMembersAis": false}));
+    assert_eq!(set(w.owner, json!({"people": false})).await.0, 200);
+    assert_eq!(set(w.hana, json!({"myOtherAis": false})).await.1["wake"], json!({"myOtherAis": false, "people": false, "otherMembersAis": false}));
+    assert_eq!(set(w.owner, json!({"otherMembersAis": true})).await.0, 403);
+    assert_eq!(set(w.hana, json!({})).await.0, 400);
+}

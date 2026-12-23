@@ -77,7 +77,7 @@ class AiSpaceDocs(unittest.TestCase):
             "answers of all bots together that lead back to one person's message (10)",
             "(10), posts of one bot in one room (6) and on the whole server (30) in a minute",
             "hold neither for answers to people nor for posts without a call",
-            "An unreadable or malformed `bot_wake` means no for every line",
+            "When `bot_wake` or its file cannot be read, no AI answers another",
             "After a restart no bot message from before it can be answered by another bot",
             "A guest never calls it", "`wake_settings_changed`", "`ai_space_closed`", "`ai_space_opened`",
         ]:

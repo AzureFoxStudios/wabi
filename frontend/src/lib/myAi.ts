@@ -119,12 +119,12 @@ export async function loadMyAis(place: MyAiPlace): Promise<MyAisView> {
 	return { view: 'error' };
 }
 
-export type MyAiState = 'off' | 'paused_by_both' | 'paused_by_owner' | 'paused_all' | 'paused_by_you' | 'on';
+export type MyAiState = 'off' | 'paused_by_both' | 'paused_by_owner' | 'paused_all' | 'paused_all_and_you' | 'paused_by_you' | 'on';
 /** The one thing to say first. What only the owner can end comes before the keeper's own pause. */
 export function myAiState(ai: MyAi, allPaused: boolean): MyAiState {
 	if (ai.switchedOff) return 'off';
 	if (ai.pausedByOwner) return ai.pausedByKeeper ? 'paused_by_both' : 'paused_by_owner';
-	if (allPaused) return 'paused_all';
+	if (allPaused) return ai.pausedByKeeper ? 'paused_all_and_you' : 'paused_all';
 	return ai.pausedByKeeper ? 'paused_by_you' : 'on';
 }
 

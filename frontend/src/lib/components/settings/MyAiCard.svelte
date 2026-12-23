@@ -83,9 +83,12 @@
 	}
 
 	// ---------------------------------------------------------------------------- reading
+	/** The latest question of each kind; an older answer that comes late is dropped. */
+	const asked = { connections: 0, rooms: 0, wake: 0 };
 	async function loadConnections(): Promise<void> {
+		const ticket = ++asked.connections;
 		const answer = await scope().send(`connections?botUserId=${bot}`);
-		if (!answer) return;
+		if (!answer || ticket !== asked.connections) return;
 		const read = answer.kind === 'ok' ? readConnections(answer.data) : null;
 		connectionsProblem = read ? null : answer.kind === 'old' ? 'part_old' : 'part_failed';
 		// The first time, show the app that is there already.
@@ -93,15 +96,17 @@
 		connections = read;
 	}
 	async function loadRooms(): Promise<void> {
+		const ticket = ++asked.rooms;
 		const answer = await scope().send(`rooms?botUserId=${bot}`);
-		if (!answer) return;
+		if (!answer || ticket !== asked.rooms) return;
 		rooms = answer.kind === 'ok' ? readMyAiRooms(answer.data) : null;
 		roomsProblem = rooms ? null : answer.kind === 'old' ? 'part_old' : 'part_failed';
 	}
 	/** Whether the last to change who may call it was the owner stands in the log; if it cannot be read, nothing is claimed. */
 	async function loadWakeAuthor(): Promise<void> {
+		const ticket = ++asked.wake;
 		const answer = await scope().send(`audit?botUserId=${bot}&limit=1`);
-		if (answer) wakeSetByOwner = answer.kind === 'ok' && readMyAiLog(answer.data)?.wakeSetByOwner === true;
+		if (answer && ticket === asked.wake) wakeSetByOwner = answer.kind === 'ok' && readMyAiLog(answer.data)?.wakeSetByOwner === true;
 	}
 	function loadAll(): void { void loadConnections(); void loadRooms(); void loadWakeAuthor(); }
 	// Also after "Check again", which brings a new `ai`; what the server says replaces what is on screen.
@@ -138,7 +143,7 @@
 		let problem = '';
 		for (;;) {
 			const password = await promptPassword({
-				title: say('resume_title'), body: [problem, say(ai.pausedByOwner ? 'resume_body_other' : 'resume_body')].filter(Boolean).join(' '),
+				title: say('resume_title'), body: [problem, say(ai.pausedByOwner ? 'resume_body_other' : allPaused ? 'resume_body_all' : 'resume_body')].filter(Boolean).join(' '),
 				label: $_('my_ai.password'), confirm: $_('my_ai.resume_confirm'), cancel: $_('common.cancel')
 			});
 			if (!password || !work.here()) return;
@@ -220,8 +225,11 @@
 	/** One room at a time, in the order they were ticked. */
 	let line_up: Promise<void> = Promise.resolve();
 	let waiting = 0;
+	/** What was refused since the first of the rooms that are waiting. */
+	let refusals: string[] = [];
 	function place(room: MyAiRoom, box: HTMLInputElement): void {
 		const work = scope(), allow = box.checked;
+		if (!waiting) refusals = [];
 		waiting += 1;
 		busy = 'rooms';
 		note = null;
@@ -230,10 +238,17 @@
 			waiting -= 1;
 			if (!answer) return;
 			const ok = tell('rooms', answer, say(allow ? 'room_in' : 'room_out', { room: room.name }));
-			if (!ok) box.checked = !allow;
+			if (!ok) {
+				box.checked = !allow;
+				refusals.push(`#${room.name}: ${note?.text ?? ''}`);
+			}
+			// One that works does not hide one that was refused before it.
+			if (refusals.length) note = { part: 'rooms', text: refusals.join(' '), error: true };
 			if (waiting) return;
 			// What it says afterwards is the server's word.
 			await loadRooms();
+			const now = rooms?.open.find((entry) => entry.id === room.id);
+			if (now) box.checked = now.here;
 			if (busy === 'rooms') busy = null;
 		});
 	}
@@ -242,17 +257,21 @@
 	let savingWake = false;
 	async function saveWake(): Promise<void> {
 		// A second change while the first is on its way goes with the next round.
-		if (savingWake) return;
+		if (savingWake || WAKE_ROWS.every((row) => wake[row] === ai.wake[row])) return;
 		const work = scope();
 		savingWake = true;
 		busy = 'wake';
 		note = null;
 		let answer: MyAiAnswer | null;
-		let sent: string;
+		// Only what the member changed is sent: the owner may have closed something meanwhile.
+		let known = { ...ai.wake };
+		let changed = WAKE_ROWS.filter((row) => wake[row] !== known[row]);
 		do {
-			sent = JSON.stringify(wake);
-			answer = await work.send('wake', { botUserId: bot, ...wake });
-		} while (answer?.kind === 'ok' && JSON.stringify(wake) !== sent);
+			const sent = { ...wake };
+			answer = await work.send('wake', { botUserId: bot, ...Object.fromEntries(changed.map((row) => [row, sent[row]])) });
+			known = sent;
+			changed = WAKE_ROWS.filter((row) => wake[row] !== known[row]);
+		} while (answer?.kind === 'ok' && changed.length);
 		savingWake = false;
 		if (!answer) return;
 		await reload();
@@ -312,7 +331,7 @@
 				{:else}<p>{say('app_none')}</p>{/if}
 				<p>{ai.lastUsedAt ? say('used', { date: new Date(ai.lastUsedAt / 1000).toLocaleString($currentLocale || undefined, { dateStyle: 'medium', timeStyle: 'short' }) }) : $_('my_ai.not_used')}</p>
 
-				{#if works || connection}
+				{#if works || connections.length}
 					<p id="{uid}-pick" class="strong">{$_('my_ai.app_pick')}</p>
 					<div class="choices" role="group" aria-labelledby="{uid}-pick">
 						{#each APPS as entry (entry)}<button type="button" class="w-btn" aria-pressed={app === entry} onclick={() => { app = entry; note = null; }}>{shownApp(entry)}</button>{/each}
@@ -334,6 +353,7 @@
 						</ol>
 						<p>{$_('my_ai.app_safe')} {$_('my_ai.app_again')}</p>
 						</details>
+					{:else if !works}<p>{$_('my_ai.app_stopped')}</p>
 					{:else}
 						<div><button type="button" class="w-btn w-btn--primary" aria-disabled={busy !== null} onclick={() => void makeAddress()}>{$_('my_ai.app_get')}</button></div>
 					{/if}

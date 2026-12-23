@@ -1767,10 +1767,13 @@ async fn save_policy(
             Ok(saved) => whole_bot_wake(saved),
             Err(error) => return policy_unavailable(&error),
         };
+        // Without a readable first switch both are off now (`ai_talk_policy`).
+        let whole = saved[BOT_WAKE_SWITCHES[0]].is_boolean();
         let mut value = json!({ "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
         for name in BOT_WAKE_SWITCHES {
             // A damaged value is off, and stays off.
-            value[name] = json!(sent.get(name).unwrap_or(&saved[name]).as_bool().unwrap_or(false));
+            let kept = saved[name].as_bool().unwrap_or(false) && whole;
+            value[name] = json!(sent.get(name).and_then(Value::as_bool).unwrap_or(kept));
         }
         if let Err(error) = store.set(key.clone(), value.clone()) {
             return policy_unavailable(&error);

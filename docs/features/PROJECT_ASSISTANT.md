@@ -94,7 +94,7 @@ A worker program uses the AI account of whoever runs it. The owner can mark its 
 
 A **member's own AI** (on the audit branch only; the member runs it on Settings › My AI) always counts as paid for by the member who keeps it: it works for its keeper, and for Projects the keeper shares it with. The owner cannot give it to somebody else. A retired one works for nobody.
 
-In chat rooms a marked bot answers only that member and their own AIs when it is called with @, also in a Project it is shared with. The mark does **not** cover what an AI invite does outside chat answers (that works for the member who pressed Allow), or webhooks. Wabi sees no bill: the mark decides who may start work, not what it costs.
+In chat rooms a marked bot answers only that member and their own AIs when it is called with @, also in a Project it is shared with. The mark does **not** cover an AI invite (that works for, and answers, the member who pressed Allow, because their app does the work), or webhooks. Wabi sees no bill: the mark decides who may start work, not what it costs.
 
 A step that writes a card or a wiki page counts for the room's write limit (usual 20 a minute for each AI account, shared with everything else that account writes there). Over it the step gets 429 and the run stays exactly as it was. The two worker programs in this repository wait ten seconds and send the same step again, without asking their AI again, until it is taken or their two minutes with the run are nearly over; then they let go of it without reporting a failure, and a member can resume it. An older worker reports the run as failed.
 

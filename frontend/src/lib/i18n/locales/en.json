@@ -5740,7 +5740,9 @@
     "did_card": "Worked on a card",
     "did_other": "Other: {event}",
     "did_space_closed": "A room it is in became a human space",
-    "did_space_opened": "A room it is in opened to AIs again"
+    "did_space_opened": "A room it is in opened to AIs again",
+    "state_paused_all_and_you": "The server owner has paused all AIs on this server, and you paused this one yourself.",
+    "resume_body_all": "The server owner has paused all AIs, so it stays paused until they lift that."
   },
   "ai_space": {
     "human": "Human space",

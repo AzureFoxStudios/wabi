@@ -5740,7 +5740,9 @@
     "did_card": "Trabajó en una tarjeta",
     "did_other": "Otro: {event}",
     "did_space_closed": "Una sala en la que está pasó a ser un espacio humano",
-    "did_space_opened": "Una sala en la que está volvió a abrirse a las IA"
+    "did_space_opened": "Una sala en la que está volvió a abrirse a las IA",
+    "state_paused_all_and_you": "La persona propietaria del servidor ha puesto en pausa todas las IA de este servidor, y tú también pusiste esta en pausa.",
+    "resume_body_all": "La persona propietaria del servidor ha puesto en pausa todas las IA, así que seguirá en pausa hasta que ella la quite."
   },
   "ai_space": {
     "human": "Espacio humano",

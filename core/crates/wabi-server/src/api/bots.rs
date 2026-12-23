@@ -1066,7 +1066,7 @@ async fn authorize_bot_post<'a>(
     let call = if own_chat {
         Call::None
     } else {
-        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, &ai_talk).await?
+        require_trigger(state, &credential, bot, &channel, answer.reply_to, hidden_before, &ai_talk, person.map(|person| person.id as u64)).await?
     };
     let now = crate::bot_policy::now_micros();
     let refuse = |why: &str| AppError::Forbidden(why.into());
@@ -1162,6 +1162,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
 /// whose author is gone; a bot with the exception could still answer a guest by
 /// posting without `replyTo`. Another bot's message is a call only where
 /// `ai_talk` says so.
+#[allow(clippy::too_many_arguments)]
 async fn require_trigger<'a>(
     state: &AppState,
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
@@ -1170,6 +1171,7 @@ async fn require_trigger<'a>(
     reply_to: Option<&'a str>,
     hidden_before: Option<i64>,
     ai_talk: &'a AiTalk,
+    invited: Option<u64>,
 ) -> Result<Call<'a>> {
     let channel_id = channel.channel_id.as_str();
     let unprompted = !crate::channel_access::is_conversation(channel.channel_kind)
@@ -1196,10 +1198,14 @@ async fn require_trigger<'a>(
     let by_bot = credential.is_bot_user(state, trigger.author_user_id).await;
     // Also with the exception: it is for posts that nobody called for, not for
     // answers that somebody else's AI would pay for.
-    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, matches!(ai_talk, Ok((.., true))));
+    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, matches!(ai_talk, Ok((.., true))), invited);
     if unprompted {
         if let Some(why) = not_theirs {
-            return refuse(why);
+            // Where AIs do not answer each other at all, that is the reason, not a switch.
+            return refuse(match ai_talk {
+                Err(first) if why == crate::member_ai_wake::NOT_THE_OWNERS => first,
+                _ => why,
+            });
         }
         // Nor may a guest use up what a member pays for, or an author who is gone.
         if !by_bot && !matches!(state.member_ais.of(bot_user_id), Ok(None)) {

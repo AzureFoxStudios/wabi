@@ -10,7 +10,7 @@
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 	import { askMyAi, groupMyAis, loadMyAis, type MyAi, type MyAiAnswer, type MyAisView } from '$lib/myAi';
 	import { myAiProblem } from '$lib/myAiProblem';
-	import { activeServerUrl } from '$lib/serverUrl';
+	import { activeServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 	import MyAiCard from './MyAiCard.svelte';
 	import MyAiLog from './MyAiLog.svelte';
@@ -63,7 +63,12 @@
 	}
 	function clear(): void { epoch += 1; list = null; reading = false; sending = false; note = null; name = ''; purpose = ''; }
 	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
-	onMount(() => onAuthSessionCleared(() => { clear(); list = { view: 'signed_out' }; }));
+	onMount(() => onAuthSessionCleared((server) => {
+		// Another saved server is none of this page's business.
+		if (normalizeServerUrl(server) !== normalizeServerUrl($activeServerUrl)) return;
+		clear();
+		list = { view: 'signed_out' };
+	}));
 	onDestroy(clear);
 
 	/** The button keeps the focus, and the answer is also said when nothing changed. */

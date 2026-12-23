@@ -243,7 +243,7 @@ The private chat with its keeper works as it does for an invited AI. Its keeper 
 ## Who may call it
 
 `wake` in the entry of `bot_requests.json`: `{myOtherAis, people, otherMembersAis}`. With nothing saved: yes, no, no.
-`POST /api/bot/member-ai/wake {botUserId, myOtherAis, people, otherMembersAis}`: the keeper sets all three, the owner only from yes to no.
+`POST /api/bot/member-ai/wake {botUserId, myOtherAis, people, otherMembersAis}`: one or more of the three, the others stay as they are. The keeper sets them, the owner only from yes to no.
 
 - Asked in `require_trigger`, under the locks, from memory; so `may_i_answer` gives the same answer as posting.
 - The keeper always. A guest never, whatever is set. Other people only with `people`.
@@ -307,7 +307,7 @@ For a registered member; Settings does not list it for a guest or a bot, and eve
 (one AI), `MyAiLog.svelte`, and `myAi.ts`, which reads the server's answers. What it did not clearly say is shown as a problem, never as "no AI" or "allowed".
 
 - **New: `GET /api/bot/member-ai/rooms?botUserId=`**, for the keeper alone. The community rooms of their own room list, whether the AI is there (`here`) and why it cannot be let in
-  (`why`: `human_space`, `not_joined`, `no_writing`, `ai_barred`, `marks_unreadable`). It asks the function that letting it in asks (`room_refusal`), so the two cannot differ. The owner's switch is said once (`membersMayPlace`).
+  (`why`: `human_space`, `not_joined`, `no_writing`, `ai_barred`, `marks_unreadable`). It asks the function that letting it in asks (`room_refusal`), so the two agree. Folders and the Welcome room are not offered and refused, but one where the owner put the AI is listed. The owner's switch is said once (`membersMayPlace`).
 - `/mine` also says `allAisPaused`, `aisMayTalk` and, for each AI, `switchedOff`. `/audit` says `wakeSetByOwner`: whether the owner was the last to change who may call it. That comes from the log, so nothing new is stored; when the log was cut, it says no.
 - Signing an app out is the route `disconnect` that was there. It removes the address too.
 - The page shows an address, never a key. Nothing of it is kept in the browser.
@@ -319,7 +319,7 @@ What the page does not offer, because the server has no way for it: taking an op
 `bot_wake` has a second field, `memberAisWakeOwnerBots`: members' AIs may call the owner's. Off while nothing is saved, or when it cannot be read. It is in the same row as "AIs may answer each other"
 and works only while that is on. Saving one leaves the other as it is, so an app from before it changes nothing by accident.
 
-**A bot marked as paid for by one member** answers in chat only that member, the AIs they keep and other bots marked for them. Before, it answered everybody. That is the owner's rule for paid bots, but people who called such a bot will notice.
+**A bot marked as paid for by one member** answers in chat only that member, the AIs they keep and other bots marked for them. Before, it answered everybody. Through an AI invite the app of the person who pressed Allow does the work, so there it answers that person whatever the mark says. That is the owner's rule for paid bots, but people who called such a bot will notice.
 
 ## Chosen without asking
 
@@ -334,6 +334,19 @@ and works only while that is on. Saving one leaves the other as it is, so an app
 Not built again. `AiTalkRow.svelte` has the chain, the wait for a person and the two chat budgets; `BotSurfaceLimitsRow.svelte` has the wait in forums and the writes a minute.
 Those are all six numbers the task names, each with its usual value and its range. Two things differ from it: only the owner changes them (a later decision), and while the file cannot be read
 the rows say that no AI answers another and that every bot is paused, not that each number is 1.
+
+## What the independent review of part three found (23 December)
+
+One reviewer attacked it (`tests/my_ai_attacks_contract.rs`, `frontend/scripts/my-ai-attacks-browser-smoke.mjs`). No way was found to a room the member may not know of, to somebody else's AI, or around
+the owner's pause. Proved and repaired:
+
+- A marked bot no longer answered the member who had signed their own app in to it through an invite.
+- The page sent all three choices of "who may call it", and so opened again what the owner had closed since it was loaded.
+- Repairing a damaged first switch of `bot_wake` turned the second one on.
+- A refused room was hidden by the next one that worked; an older list of rooms replaced a newer one; while the AI was paused the choice of apps could vanish.
+- Signing out of another saved server ended this page. Two texts about pauses promised too much. An AI in the Welcome room was not listed.
+
+Kept, and written down: what a member wrote just before they were banned can still be answered by a bot marked for them, for 15 minutes at most. The page reads each room one after the other; with hundreds of rooms that was not measured.
 
 ## Tests of part three
 
