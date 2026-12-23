@@ -126,7 +126,7 @@ Room access is decided in `channel_access.rs` (`own_channel_role_allows`).
 
 ## Who hears that a role or a room changed
 
-On the branch `claude/room-news` only.
+On the audit branch only, not live.
 
 - When somebody's roles change, their own apps are told which rooms they lost, and only rooms they had. They are not told about rooms they still cannot open.
 - When a room gets another role or staff minimum, only people who had the room or now have it are told.

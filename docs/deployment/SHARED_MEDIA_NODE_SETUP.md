@@ -350,7 +350,7 @@ group chat are private to its members: either person can close the room of a
 direct chat, and only the group's owner that of a group. This paragraph was read
 in the server's code, not tried.
 
-On the branch `claude/room-news` only: the room record of a direct or group chat
+On the audit branch only, not live: the room record of a direct or group chat
 also closes by itself after about 5 minutes without anybody in that chat's call.
 The Media Node is not told. Community voice rooms never close this way.
 

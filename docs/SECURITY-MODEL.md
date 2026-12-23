@@ -112,7 +112,7 @@ in `private_chat_choices_contract.rs`.
 
 #### Live news about rooms and roles
 
-On the branch `claude/room-news` only, not in `main` and not live. The design is
+On the audit branch only, not in `main` and not live. The design is
 in [the plan](plans/2026-12-22-room-news.md); the tests are in
 `room_news_contract.rs` and `lore_role_news_contract.rs`.
 

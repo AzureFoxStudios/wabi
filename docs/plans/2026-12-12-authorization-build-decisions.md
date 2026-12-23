@@ -195,23 +195,23 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 6.** Are guests told live of staff actions on named members (bans, role changes, voice mutes)?
   - You said: "6unsure, open to either."
   - Decided (the agent's choice, open to your correction): The owner was unsure and open to either. Agent's choice: registered members only, which was the recommended answer. It can be reversed.
-  - Stands: Queued: 1 task; 1 queued (8e). Tasks are in the build order; nothing built is named.
+  - Stands: Built: 1 task (`83d9efc`, 23 December; on the audit branch, not in `main`, not live). A guest hears of a staff action only when it is about itself. The agent's choice; one function decides it (`staff_action_reaches`).
 - **Fifth reply, question 7.** How much of the live member list does a guest receive?
   - You said: "7a"
   - Decided (your decision): (a): only members in rooms the guest shares.
   - Stands: Built: 11 tasks, on 22 December (server `1293bda`, `d6f4ca3`; app `9efb902`, `4706fd2`). A guest is told only about people in rooms the guest has joined: in the first list, live, over REST and in voice rooms. Still open: live events about a staff action on a named member still carry that member's id to guests (task `f6-staff-actions-on-named-members-skip-guests`). Merged into the branch the same day. Live since 22 December, not in `main` yet. Not tried on a real phone.
 - **Guests and staff actions (6).** Which staff actions are kept from guests?
   - Decided (the agent's choice, open to your correction): Unbans count with bans, and voice deafen with voice mute. A guest still gets events about its own account. Staff-given badges are left as they are.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live): server bans and unbans, server roles, roles given by staff, and voice mute, unmute, deafen and undeafen.
 - **Guests and the member list (7).** What does 'shares a room' mean for a guest's member list?
   - Decided (the agent's choice, open to your correction): 'Shares a room' means rooms the guest has joined, not rooms it could open. The rule covers the first list, live updates, voice rosters and the REST directory. Staff are not an exception.
   - Stands: Built on 22 December (`1293bda`, `d6f4ca3`). Live since 22 December, not in `main` yet.
 - **Where two plans disagreed: role changes and guests.** Is a role change sent to guests?
   - Decided (the agent's choice, open to your correction): Settled by the agent: a role change that staff make on a member is not sent to guests (answer 6). One a member makes themselves is sent to guests who share a joined room with them (answer 7).
-  - Stands: Partly built on 22 December (`1293bda`): a guest is told of a role change only for itself and for people in rooms it has joined. Still queued: leaving out changes that staff make (`f6-staff-actions-on-named-members-skip-guests`). Live since 22 December, not in `main` yet.
+  - Stands: Built. Since 22 December (`1293bda`, live) a guest is told of a role change only for itself and for people in rooms it has joined; changes that staff make are left out too (`83d9efc`, 23 December; on the audit branch, not in `main`, not live).
 - **Where two plans disagreed: mutes inside a call.** Does a guest in a call see who is muted?
   - Decided (the agent's choice, open to your correction): Settled by the agent: inside a call a guest has joined, it still sees who is muted, because it hears that anyway.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live). In a voice room the guest has joined, the list of people still shows who is muted, because the guest hears that anyway.
 - **16 (choices the agent took).** May a guest start a media room, and where does a guest get a room's helper address?
   - Decided (the agent's choice, open to your correction): Starting a media room alerts nobody (no live event, push or ring), so answer 3 (guests do not ring members) does not apply and starting one is left as it is. A guest gets a room and its helper address in a Text, Forum or Announcement channel they are in, and a refusal with no address in one they cannot open.
   - Stands: Built. Pinned by a test in 7f60476; no code change.
@@ -336,7 +336,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built as D3 says (`776388b`, 22 December; on the audit branch, not in `main`, not live): one lift ends every community timeout of that member. The task f2-case-lift-reports-remaining is dropped.
 - **Found while planning: a voice-room ban names breakouts (real, low).** What is a person banned from a voice room through a report told about its breakouts?
   - Decided (the agent's choice, open to your correction): Today the banned person is sent the ids, not the names, of that room's breakouts, including ones they could no longer open. Fix planned: only breakouts they could open before the ban.
-  - Stands: Queued: 1 task; 1 queued (8d). In the build order, not built yet.
+  - Stands: Built: 1 task (`83d9efc`, 23 December; on the audit branch, not in `main`, not live).
 - **D3.** Should staff who outrank a member be able to end a word-filter timeout early, and should lifting from one report end every community timeout on that member?
   - You said: "D3a."
   - Decided (your decision): (a): staff who outrank the member can end a word-filter timeout early, and lifting a timeout ends every community timeout on that member. Before this answer nothing could end a word-filter timeout, and server-wide it would block the member everywhere for up to seven days.
@@ -519,10 +519,10 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Closing a group's media room.** Who may close a group's media room, and does it also close by itself?
   - You said: "a + all leave"
   - Decided (your decision): Only the group's owner closes it by hand; that is already built. A private chat's media room also closes by itself once everyone has left it. Agent's reading: a short empty period comes first, so a dropped connection that returns does not end the room. The planning round sets the length from the code.
-  - Stands: Partly built. Closing by the group's owner is built. Closing by itself is planned and in the build order; no build is named. The owner confirmed it as D2 in the eighth reply.
+  - Stands: Built. Closing by the group's owner is live; closing by itself: `83d9efc`, 23 December; on the audit branch, not in `main`, not live. The owner confirmed it as D2 in the eighth reply. Whether five minutes, DMs included, is what the owner meant is open.
 - **Private media rooms (fourth reply).** How does a private chat's media room close by itself?
   - Decided (the agent's choice, open to your correction): 'All leave' is read as 'the room closes by itself once everyone has left', after five minutes, for DMs and groups alike. The wait is a fixed number, not a setting. Closing tells the helper machine nothing, as closing by hand does today. No app screen makes these rooms yet, so nothing visible changes.
-  - Stands: Queued. Planned; nothing built is named. The owner confirmed this reading as D2.
+  - Stands: Built: 3 tasks (`83d9efc`, 23 December; on the audit branch, not in `main`, not live). After five minutes without anybody in that chat's call. The helper machine is not told. No app screen makes such rooms today.
 - **D2.** Did 'all leave' mean the room closes by itself once everyone has left, or that everyone is taken out of the call when the group's owner closes it?
   - You said: "D2a - same exact rules as discord."
   - Decided (your decision): (a): a private chat's media room closes by itself about five minutes after everyone has left, as planned. On Discord a private call ends when everyone has left and no one person can end it for the others.
@@ -672,13 +672,13 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 9.** Are the Lore role settings pushed to everyone when they change?
   - You said: "9github protocol"
   - Decided (your decision): Agent's reading of 'github protocol': on GitHub a project's access settings are shown to its admins only and everyone else sees their own access. So admins receive the settings and everyone else receives only a signal that something changed.
-  - Stands: Queued and held: 4 tasks; 2 queued (8e), 2 held. Tasks are in the build order; nothing built is named.
+  - Stands: Partly built: 4 tasks; 2 built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live), 2 held.
 - **Bot activity log (fourth reply): promoting into Lore.** Can promoting a message into Lore name a private chat to someone outside it?
   - Decided (the agent's choice, open to your correction): One refusal the owner did not ask for: promoting a message into Lore no longer names a private chat to a person outside it.
   - Stands: Built: 1 task (22 December, `dce4d5a`, merged at `3021627`). Live since 22 December, not in `main` yet.
 - **Lore role settings (9).** Who receives the Lore role settings when they change?
   - Decided (the agent's choice, open to your correction): The full settings go to whoever may open the Lore role editor today: the owner, admins and Admin-role holders. Other registered members get an empty 'changed' signal. Guests get nothing.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live): the owner, configured admins and holders of the Admin role. Other members only learn that something changed; guests get nothing.
 
 ### Bots and AIs
 
@@ -693,7 +693,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (your decision): Design first. The owner's direction: members stay free to pick their own bot or harness for their own requests, and nobody's paid AI allowance should be used up by others. A guardrail design for AI use returns to the owner before anything is built. L189 says the owner chose a guardrail in the fifth reply, below the table.
     - This replaces an earlier reading: L189: 32 was the one question not settled on 10 December; the fifth reply later chose a guardrail.
   - Then (the agent's choice, open to your correction): Agent's reading of the minimum: only the requester or an admin moves a request to another bot; others may pause or cancel.
-  - Stands: Queued: 6 tasks; 6 queued (8e, 8f). Settled as a design. These lines name no build for it.
+  - Stands: Built: 6 tasks (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live). Not tried with a real AI app or worker program.
 - **Sixth reply, question 15.** Should a bot's key keep counting as signed in for file download by fingerprint?
   - You said: "15 make a setup decision so servers can be anti-bots."
   - Decided (your decision): When it was asked: a bot's key counted as signed in for file download by fingerprint. The owner answered on 11 December (sixth reply). The answer itself is recorded with that reply, outside these lines.
@@ -706,19 +706,19 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 1.** What guardrails apply to assistant work (the design for question 32)?
   - You said: "1a"
   - Decided (your decision): (a): only the member who asked for assistant work, or staff above them, moves it to another bot. A bot can be marked as paid for by one member; after that it works only for that member and for projects they share it with. There is no per-member daily limit.
-  - Stands: Queued: 6 tasks; 6 queued (8e, 8f). This released the held question-32 tasks. They are in the build order and stay there after the AI direction was mapped. The file names nothing built.
+  - Stands: Built: 6 tasks (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live).
 - **Bot activity log (fourth reply).** How does hiding private chat ids in the bot activity log work?
   - Decided (the agent's choice, open to your correction): Masked is the default. Groups are masked as well as DMs. A masked entry also drops its message ids, which could be turned back into a chat id. Masking happens when the log is read; the server's log file keeps every id, so the choice can be undone and whoever runs the machine can still read it. Only the owner changes the setting, with no second password.
   - Stands: Built (22 December, `a30247c`, `2ebac98`, `a60b3e1`, merged at `3021627`; the switch is in Admin, Privacy). Live since 22 December, not in `main` yet. Still open: whether the server should also stop writing the ids to its log file.
 - **Assistant guardrails (fifth reply, 1): staff above them.** Who counts as 'staff above them' for moving someone's assistant run?
   - Decided (the agent's choice, open to your correction): 'Staff above them' uses the strict rank rule. So an equal rank cannot move someone's run, and the admins switch does not apply.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): staff who strictly outrank the member who asked. "Admins can act on other admins" does not count here.
 - **Assistant guardrails (fifth reply, 1): the paid-for mark.** Who sets a bot's 'paid for by' mark and who shares the bot?
   - Decided (the agent's choice, open to your correction): Only the owner marks a bot as paid for by a member or removes the mark. Only that member shares the bot with a project. A run already going is not stopped when a share is withdrawn.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live). The owner sets the mark; only the marked member shares the bot, Project by Project, and a share ends when they leave.
 - **Assistant guardrails (fifth reply, 1): what the mark cannot stop.** What does the paid-for mark not stop?
   - Decided (the agent's choice, open to your correction): The mark can only stop project assistant runs. A marked bot admitted to a chat channel can still be mentioned there by anyone, and the docs say so.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live), and the screen says it: the mark covers Assistant requests only, so everybody who may call the bot in a chat room still can.
 - **Found while planning: the bot list lock (real, medium).** Can the server stop answering because of how bot requests read the bot list?
   - Decided (the agent's choice, open to your correction): Yes, until it is restarted. Some bot requests read the bot list twice while holding it. If the owner creates, renews or disables a bot key in the few milliseconds between, both wait on each other and every sign-in queues behind them. Only the owner's own action can set it off, and nobody gains access. Fix planned: reading 'is this a bot' never waits on that lock.
   - Stands: Built: 1 task; 1 built (22 December, `169afca`). Merged and live since that day. A rarer hang through the owner record was repaired separately (`ece69f0`), live since 22 December, not in `main` yet.
@@ -767,7 +767,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Resuming runs the queue. There is no extra "hold" button.
   - Then (the agent's choice, open to your correction): No. Waiting requests do not expire.
   - Then (the agent's choice, open to your correction): In the file's words, a run that was half-done at the pause still needs a member. I read it as: it does not carry on by itself after a resume.
-  - Stands: Partly built: requests wait, can be cancelled, and the owner sees how many wait before resuming (22 December, merged at `3021627`). Queued: the sentence in the members' Assistant panel (`p4-assistant-ui-waiting-says-bots-paused`). Live since 22 December, not in `main` yet.
+  - Stands: Built: requests wait, can be cancelled, and the owner sees how many wait before resuming (22 December, live, not in `main` yet); the sentence in the members' Assistant panel at `a1df3d4`, 22 December; on the audit branch, not in `main`, not live.
 - **AI design.** How does an AI take part in a server, and who is responsible for it?
   - Decided (the agent's choice, open to your correction): Each AI has its own account and works under the same room rules as a person. A member asks for one. The owner approves it once, with a password. That member is its keeper: they hold its key, choose its rooms, decide who may wake it, and can pause it.
   - Then (the agent's choice, open to your correction): An AI never reaches further than its keeper. It is refused wherever the keeper is refused (not in the room, banned, timed out, muted). Only the keeper can put it in a room or bring it into a private chat. A keeper who is banned takes their AI with them.
@@ -790,25 +790,25 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
 - **ai-3.** Which gap, open today, does first slice ai-3 close?
   - Decided (the agent's choice, open to your correction): Today the word filters do not run on bot chat posts. Slice ai-3 closes this.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): word filters cover a bot's chat posts.
 - **ai-4.** Which gap, open today, does first slice ai-4 close?
   - Decided (the agent's choice, open to your correction): Today a bot can register an encryption device, and room keys are handed to every device of a room's members. Slice ai-4 closes this.
   - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
 - **ai-5.** Which gap, open today, do slices ai-5 and ai-18 deal with?
   - Decided (the agent's choice, open to your correction): Today one account can vote on a forum post again and again through the server, because the one-vote lock is only in the screen. This is true for people too. ai-5 keeps bots from voting until it is fixed. The fix, ai-18, changes how stored votes are counted, so old scores with repeat votes would drop. It needs the versioned path and the owner's yes.
-  - Stands: Planned, not queued. Design slices; not in the build order. ai-18 needs the owner's yes; K4 (ninth reply) says that fix comes first.
+  - Stands: Partly built: an AI account cannot vote on forum posts (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live). ai-18, one vote per account, is held for the owner's yes.
 - **ai-6.** Which gap, open today, does first slice ai-6 close?
   - Decided (the agent's choice, open to your correction): Today bot writes in forums, the wiki and cards are not in the bot log. Slice ai-6 closes this.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): one line, ids only, for each forum, wiki and card write of a bot.
 - **ai-19.** Which gap, open today, does first slice ai-19 close?
   - Decided (the agent's choice, open to your correction): Today two bots in one forum thread can answer each other without end, and nothing limits bot writes on the wiki and cards. Slice ai-19 closes this.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): AIs wait for a person after ten AI posts in a row in a forum, and one AI writes at most twenty times a minute in one room. Only the owner changes the numbers.
 - **ai-7 to ai-18, ai-20.** What do the thirteen later AI slices build?
   - Decided (the agent's choice, open to your correction): The request and approval; the keeper's key and pause; the keeper checks; room placement; who may wake an AI; labels and the room notice; the screens; an "after this message" marker for cheaper reading; AI-to-AI chat; two card refusals; a one-step wiki restore; staff acting on a member's AI; and one vote per account.
   - Stands: Planned, not queued. Design slices; not in the build order. Each gets its own plan and second reader after the owner says yes.
 - **question-32 tasks.** How does the AI design change the six planned question-32 tasks?
   - Decided (the agent's choice, open to your correction): The six question-32 tasks stay as planned. If the owner approves the design, two change: the store keeps its "set the mark" function callable from server code and refuses to move the mark of a member's AI; and the owner's picker is hidden for a member's AI.
-  - Stands: Queued. Both changes carry a note in the build order. These lines do not name the six tasks.
+  - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live).
 - **pl-bot-status-read-never-waits-on-registry-lock.** Does the AI design affect the task about reading bot status without waiting on the registry lock?
   - Decided (the agent's choice, open to your correction): Yes. That task assumes only the owner writes the bot registry. The design makes keepers writers too. So a second reader re-checks that analysis before the keeper's key slice is planned.
   - Stands: Built: 1 task; 1 built (22 December, `169afca`). The re-check before the keeper's key slice is planned still has to be done.
@@ -819,20 +819,20 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)"
   - Decided (your decision): (a) and (b) together. Agent's reading: out of the box AIs may talk in every community channel they are in. The owner or an admin can mark a channel as a human space, where AIs do not talk on their own, and can change it back. One server-wide choice sets how a channel starts. In forum threads the wait-for-a-person rule applies whatever the answer.
   - Then (your decision): The owner's answers became the final AI design (see the entries labelled "The AI design"). It was planned as 67 tasks in seven groups: chat guards 5; guards on forums, wiki and cards 7; keeper 10; reach 12; conversation 14; votes, cards and wiki 7; screens 12.
-  - Stands: Partly built: 67 tasks; 13 built (22 December), 47 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
+  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
 - **K2.** Who may wake a member's AI with an @-mention?
   - You said: "and they want the two talking. shouldn't it be both bots literalliy talking to each other?"
   - Decided (your decision): Neither option as written. Agent's reading: AIs must be able to talk to each other directly, one AI's message waking another, at least between AIs of the same keeper, inside the limits already designed (the wait-for-a-person rule and each AI's budget). Who else may wake a member's AI is designed again around that in the read-only round.
-  - Stands: Partly built: 67 tasks; 13 built (22 December), 47 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. Who may wake a member's own AI waits until members can have one. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
+  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. Who may wake a member's own AI waits until members can have one. The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
 - **K3.** When staff time out, ban or remove a member's AI, whose rank counts?
   - You said: "K3 if the keeper is a member then moderators/admin/owners out rank them since they RUN the community. if it's a moderator then there's some tension but if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose"
   - Decided (your decision): (a): the keeper's rank. Staff who outrank the keeper can time out, ban or remove the AI. A moderator's AI can be silenced by admins and the owner. Today any moderator can act on any bot, an admin's included.
   - Then (your decision): Staff time out, ban or remove an AI only when they outrank its keeper.
-  - Stands: Partly built: 67 tasks; 13 built (22 December), 47 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6.
+  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. What is built is human spaces, not this. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). The owner's own bots are open question A6.
 - **K4.** May AIs vote in forums?
   - You said: "K4 b+c we should have \"ai this is a human space\" notes. if toggled then just humans if not then people should expect ai's."
   - Decided (your decision): (b) and (c), by place. Agent's reading: the same per-channel mark as K1. In a human space only people vote. Elsewhere AI votes count like people's, once one account can only vote once. That fix (ai-18) comes first and changes how stored votes are counted.
-  - Stands: Partly built: 67 tasks; 13 built (22 December), 47 queued (8c, 8d, 8e, 8f, 8j, 8k, 8l, 8m), 7 held. The human space notes in the room header are built, and an AI account cannot vote in a human space. One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
+  - Stands: Partly built: 67 tasks; 26 built (22 December), 34 queued (8c, 8d, 8j, 8k, 8l, 8m), 7 held. The human space notes in the room header are built, and an AI account cannot vote anywhere (`a1df3d4`, on the branch only). One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
 - **The AI design.** Which rooms are open to AI accounts, and who can change that?
   - You said: "Lazy is anywhere"
   - You said: "if toggled then just humans"
@@ -1263,10 +1263,10 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 5.** When a hidden room is deleted or its access rule changes, who is sent its id?
   - You said: "5a"
   - Decided (your decision): (a): only people who could see the room. Everyone else gets at most a bare 'refresh your room list' signal.
-  - Stands: Queued: 6 tasks; 6 queued (8d). Tasks are in the build order; nothing built is named.
+  - Stands: Built: 6 tasks (`83d9efc`, 23 December; on the audit branch, not in `main`, not live). Not tried in a browser by its builder or on real devices.
 - **Hidden rooms (5).** What does 'could see the room' mean, and which events follow it?
   - Decided (the agent's choice, open to your correction): 'Can see' is the rule the room list already uses. Deleting a room, changing its gate and role changes tell only accounts that could see the room.
-  - Stands: Queued. Planned; nothing built is named.
+  - Stands: Built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live): the rule of the room list itself decides, for deleting, moving, locking and opening rooms, role changes, channel bans and breakout rooms. Known and older: the room list still carries the id of a hidden room above a visible one.
 
 ## Every hands-on check the working record names
 
