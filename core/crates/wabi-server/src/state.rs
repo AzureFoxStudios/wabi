@@ -783,6 +783,7 @@ impl AppState {
             blacklist.nobody_was_banned_yet().await;
         }
         blacklist.hold(seen_files.is_waiting() && has_accounts);
+        if seen_files.wait_is_over { blacklist.note_opening(); }
         if !ban_list_was_there && has_accounts {
             tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
         }

@@ -458,7 +458,7 @@ impl AuthUser {
             .await
             .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
         if blacklist.is_user_banned(self.user_id).await.is_some() {
-            return Err(AppError::Unauthorized("Credential is no longer valid".into()));
+            return Err(blacklist.refusal("Credential is no longer valid"));
         }
         Ok(CurrentAuthorizationGuard {
             _credential: credential,
@@ -505,9 +505,7 @@ pub async fn authenticate_access_token(
         .await
         .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
     if blacklist.is_user_banned(uid).await.is_some() {
-        return Err(AppError::Unauthorized(
-            "Account banned from this server".into(),
-        ));
+        return Err(blacklist.refusal("Account banned from this server"));
     }
     // The name in the token is the one at sign-in. After a rename somebody else
     // may carry it, so what is published goes under the name of today.

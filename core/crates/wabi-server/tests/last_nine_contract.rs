@@ -110,3 +110,79 @@ async fn a_breakout_room_made_shorter_by_hand_stays_so() {
     keep(&w, &above, "7d").await;
     assert_eq!((keeps(&w, &one).await.as_str(), keeps(&w, &two).await.as_str()), ("live", "7d"));
 }
+
+// ── A file that is missing after a restart ──────────────────────────────────
+
+/// What the server does each minute about guests, so many minutes from now. How many went.
+async fn sweep(w: &World, minutes: i64) -> usize {
+    let now = chrono::Utc::now().timestamp_micros() + minutes * 60_000_000;
+    let state = wabi_server::socketio::SioState {
+        app: w.state.clone(), connected_users: Default::default(), voice_channels: Default::default(), group_call_sessions: Default::default(),
+        breakout_rooms: Default::default(), roster_cache: Default::default(), event_budgets: Default::default(),
+    };
+    wabi_server::guest_departure::enforce_guest_admission_at(&w.state, now).await;
+    wabi_server::socketio::reap_disconnected_guests_at(&state, now).await
+}
+
+/// While only the owner gets in, nobody is told that their sign-in is over: their app would
+/// throw it away, and a temporary guest has nothing to come back with.
+#[tokio::test]
+async fn nobody_loses_their_sign_in_while_the_server_misses_a_file() {
+    let w = world().await;
+    let hall = chat_room(&w, "hall", &[w.owner, w.hana]).await;
+    let guest = w.guest("visitor", &hall).await;
+    let (visitor, hana, owner) = (w.as_guest(guest), w.person(w.hana), w.person(w.owner));
+    assert_eq!(w.call(Method::GET, "/channels", &visitor, Value::Null).await.0, 200);
+    ban(&w, w.milo).await;
+    std::fs::write(w.dir.path().join("admin_policies.json"), r#"{"auth_policy":{"mode":"open","allowRegister":true,"allowGuest":true}}"#).unwrap();
+    std::fs::write(w.dir.path().join("seen_files.json"), r#"{"seen":["server_center.json"]}"#).unwrap();
+    let _ = std::fs::remove_file(w.dir.path().join("server_center.json"));
+    let w = w.restart().await;
+    let app = with_sockets(&w);
+    for who in [&visitor, &hana] {
+        let (status, said) = w.call(Method::GET, "/channels", who, Value::Null).await;
+        assert_eq!(status, 503, "the app takes {status} for the end of the sign-in: {said}");
+        let (_, answer) = Client::knock(&app, who).await;
+        assert!(!answer.contains("auth-failed"), "the app ends the visit: {answer}");
+        assert!(!answer.contains("\"sid\""), "let in: {answer}");
+        for word in ["401", "403", "404", "unauthorized", "forbidden", "invalid token"] {
+            assert!(!answer.to_lowercase().contains(word), "the app gives up for good on {word}: {answer}");
+        }
+    }
+    assert_eq!(w.call(Method::GET, "/channels", &owner, Value::Null).await.0, 200, "the owner gets in");
+    socket(&w, &app, w.owner).await;
+    // Nor is their account taken away while they cannot come, or before they had the time to.
+    assert_eq!(sweep(&w, 600).await, 0);
+
+    let answer = w.proven(Method::POST, "/admin/server-rules/start-again", json!({"file": "server_center.json"})).await;
+    assert_eq!(answer.0, 200, "{}", answer.1);
+    assert_eq!(sweep(&w, 4).await, 0);
+    let app = with_sockets(&w);
+    for who in [&visitor, &hana] {
+        assert_eq!(w.call(Method::GET, "/channels", who, Value::Null).await.0, 200);
+        assert!(Client::knock(&app, who).await.1.contains("\"sid\""), "the same sign-in goes on");
+    }
+    // Later a guest who does not come back goes, as always.
+    let gone = w.guest("gone", &hall).await;
+    assert!(sweep(&w, 600).await >= 1);
+    assert!(!wabidb::engine::wabi_store::WabiStore::get_user(&*w.state.wdb, gone).await.unwrap().is_some_and(|user| user.is_active));
+    // Somebody who is banned hears that, as always.
+    assert_eq!(w.call(Method::GET, "/channels", &w.person(w.milo), Value::Null).await.0, 401);
+    assert!(Client::knock(&app, &w.person(w.milo)).await.1.contains("auth-failed"));
+}
+
+/// The same when the file is put back and the server started again.
+#[tokio::test]
+async fn a_guest_has_the_time_to_come_back_after_the_file_was_put_back() {
+    let w = world().await;
+    let hall = chat_room(&w, "hall", &[w.owner]).await;
+    let guest = w.guest("visitor", &hall).await;
+    std::fs::write(w.dir.path().join("admin_policies.json"), r#"{"auth_policy":{"mode":"open","allowRegister":true,"allowGuest":true}}"#).unwrap();
+    std::fs::write(w.dir.path().join("server_center.json"), "{}").unwrap();
+    std::fs::write(w.dir.path().join("seen_files.json"), r#"{"seen":["server_center.json"],"waiting":{"server_center.json":false}}"#).unwrap();
+    let w = w.restart().await;
+    assert_eq!(w.call(Method::GET, "/channels", &w.as_guest(guest), Value::Null).await.0, 200);
+    assert_eq!(sweep(&w, 4).await, 0);
+    // The account is older than the time a new one has: after that it goes, as always.
+    assert_eq!(sweep(&w, 600).await, 1);
+}

@@ -25,31 +25,31 @@ use wabidb::{
 const ORIGIN: &str = "https://wabi.example";
 const BACK: &str = "http://127.0.0.1:36085/callback";
 
+fn config_for(path: &Path) -> ServerConfig {
+    ServerConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        data_dir: path.to_string_lossy().into_owned(),
+        uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+        jwt_secret: "ai-connections-test-only".into(),
+        turn_enabled: false,
+        turn_uri: None,
+        turn_secret: None,
+        node_id: "test".into(),
+        is_primary: true,
+        server_role: ServerRole::Authority,
+        authority_url: None,
+        admin_user_ids: vec![],
+        blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+        max_body_size: None,
+        mesh_enabled: false,
+        mesh_peers: vec![],
+        lore: LoreAddonConfig::default(),
+    }
+}
+
 async fn server(path: &Path) -> Arc<AppState> {
-    Arc::new(
-        AppState::new(ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
-            data_dir: path.to_string_lossy().into_owned(),
-            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
-            jwt_secret: "ai-connections-test-only".into(),
-            turn_enabled: false,
-            turn_uri: None,
-            turn_secret: None,
-            node_id: "test".into(),
-            is_primary: true,
-            server_role: ServerRole::Authority,
-            authority_url: None,
-            admin_user_ids: vec![],
-            blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
-            max_body_size: None,
-            mesh_enabled: false,
-            mesh_peers: vec![],
-            lore: LoreAddonConfig::default(),
-        })
-        .await
-        .unwrap(),
-    )
+    Arc::new(AppState::new(config_for(path)).await.unwrap())
 }
 
 fn token(state: &AppState, uid: u64, guest: bool, stepup: bool) -> String {
@@ -1839,4 +1839,44 @@ async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_wa
     };
     let answer = tokio::time::timeout(std::time::Duration::from_secs(20), async { tokio::join!(r.tool("reply_in_chat", args), others).0 }).await;
     assert!(answer.expect("the answer never ended")["messageId"].is_string(), "it is stored when its turn comes");
+}
+
+/// While the server misses a settings file only the owner gets in. The AI app of a member is
+/// asked to come again: told that its sign-in is over, it would throw it away.
+#[tokio::test]
+async fn a_missing_settings_file_ends_no_sign_in_of_an_ai_app() {
+    let w = world().await;
+    let id = w.connection().await;
+    let (client, tokens) = w.sign_in(&id).await;
+    let (access, refresh) = (tokens["access_token"].as_str().unwrap().to_owned(), tokens["refresh_token"].as_str().unwrap().to_owned());
+    let (gone_client, gone) = w.sign_in_as(&id, w.member).await;
+    let gone = gone["refresh_token"].as_str().unwrap().to_owned();
+    w.form(&format!("/mcp/{id}/revoke"), &[("token", &gone)]).await;
+    // A new server on a copy of the folder, without the file.
+    let dir = tempfile::tempdir().unwrap();
+    fn copy(from: &Path, to: &Path) {
+        for entry in std::fs::read_dir(from).unwrap() {
+            let (entry, target) = entry.map(|entry| { let target = to.join(entry.file_name()); (entry.path(), target) }).unwrap();
+            if entry.is_dir() { std::fs::create_dir_all(&target).unwrap(); copy(&entry, &target); } else { std::fs::copy(entry, target).unwrap(); }
+        }
+    }
+    copy(w._dir.path(), dir.path());
+    std::fs::write(dir.path().join("seen_files.json"), r#"{"seen":["server_center.json"]}"#).unwrap();
+    let _ = std::fs::remove_file(dir.path().join("server_center.json"));
+    let state = server(dir.path()).await;
+    *state.owner_user_id.write().await = Some(w.owner as i64);
+    let w = World { app: build_app_router(state.clone()), _dir: dir, state, ..w };
+    let (status, said) = w.rpc(&id, &access, "ping", json!({})).await;
+    assert_eq!((status, &said["error"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("temporarily_unavailable")), "{said}");
+    let (status, said) = w.renew(&id, &client, &refresh).await;
+    assert_eq!((status, &said["error"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("temporarily_unavailable")), "{said}");
+    // What is really over is told as always.
+    assert_eq!(w.renew(&id, &gone_client, &gone).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(w.rpc(&id, "not-a-token", "ping", json!({})).await.0, StatusCode::UNAUTHORIZED);
+
+    let (status, said) = w.proven(Method::POST, "/api/admin/server-rules/start-again", json!({"file": "server_center.json"})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(w.rpc(&id, &access, "ping", json!({})).await.0, StatusCode::OK);
+    let (status, said) = w.renew(&id, &client, &refresh).await;
+    assert_eq!(status, StatusCode::OK, "the member has to allow the app again: {said}");
 }
