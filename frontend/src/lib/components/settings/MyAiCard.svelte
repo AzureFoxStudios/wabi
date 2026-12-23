@@ -243,7 +243,7 @@
 				refusals.push(`#${room.name}: ${note?.text ?? ''}`);
 			}
 			// One that works does not hide one that was refused before it.
-			if (refusals.length) note = { part: 'rooms', text: refusals.join(' '), error: true };
+			if (refusals.length) note = { part: 'rooms', text: [...refusals, ok ? note?.text : ''].filter(Boolean).join(' '), error: true };
 			if (waiting) return;
 			// What it says afterwards is the server's word.
 			await loadRooms();

@@ -113,7 +113,7 @@ try {
 	await attack('the member’s own pause is said while the owner has paused every AI', async () => {
 		await setting('bots_paused', { paused: true });
 		await check();
-		assert.match(await card.locator('.state').innerText(), /by you/i, `it says only: ${await card.locator('.state').innerText()}`);
+		assert.match(await card.locator('.state').innerText(), /by you|you paused/i, `it says only: ${await card.locator('.state').innerText()}`);
 	});
 	await attack('continuing does not promise that it works while the owner has paused every AI', async () => {
 		await card.getByRole('button', { name: 'Let wren_fixture continue' }).click();

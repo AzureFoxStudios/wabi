@@ -152,6 +152,10 @@ pub(super) async fn rooms(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
     let mut rooms = Vec::new();
     // Their own room list: a room they may not know of is not named.
     for channel in channel_access::discoverable_channels(&state, keeper).await? {
+        // Private chats are the business of the people in them.
+        if channel_access::is_conversation(channel.channel_kind) {
+            continue;
+        }
         let id = &channel.channel_id;
         let here = channel_access::is_member(&state, bot as i64, id).await?;
         // The owner can have put it into a room that is not offered here.
