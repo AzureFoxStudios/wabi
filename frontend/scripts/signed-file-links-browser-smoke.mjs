@@ -268,17 +268,16 @@ try {
 
 	// ── What leaves the page ───────────────────────────────────────────────────
 	await strict.locator(`img[src*="${nameOf(files.red)}"]`).first().click();
-	await strict.locator('.toolbar-btn').first().waitFor();
+	const viewer = strict.getByRole('dialog').filter({ has: strict.getByRole('button', { name: 'More actions' }) });
+	await viewer.waitFor();
+	const opened = viewer.locator(`img[src*="${nameOf(files.red)}"]`);
+	await opened.evaluate((img) => img.decode());
+	assert.match(await opened.evaluate((img) => img.currentSrc), /[?&]ls=/, 'the viewer shows the picture through its link');
 	await shot(strict, 'picture-open');
-	const copied = await strict.evaluate(async (name) => {
-		const buttons = [...document.querySelectorAll('button')];
-		buttons.find((b) => b.closest('.toolbar-more-wrap'))?.click();
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		const copy = [...document.querySelectorAll('.toolbar-more-wrap button')].find((b) => /copy.*link/i.test(b.textContent));
-		copy.click();
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		return navigator.clipboard.readText();
-	});
+	await viewer.getByRole('button', { name: 'More actions' }).click();
+	await strict.getByRole('menuitem', { name: /copy.*link/i }).click();
+	await strict.waitForTimeout(300);
+	const copied = await strict.evaluate(() => navigator.clipboard.readText());
 	assert.equal(copied, `${backend}${files.red.fileUrl}`);
 	await strict.keyboard.press('Escape');
 	await send(strict, 'text', `look: ${oldLink}`, {});

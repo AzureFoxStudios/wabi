@@ -21,6 +21,14 @@ async function signOut(page) {
 	await settings.locator('.settings-signout').click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out' }).click();
 }
+/** The screen does not wait for the server, so the server gets a moment to finish. */
+async function ends(person) {
+	for (let tries = 0; tries < 50; tries++) {
+		if (!await api.signedIn(person)) return true;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	return false;
+}
 /** The steps share the server and the browser, and nothing else: they run three at a time. */
 const steps = [];
 const step = (name, run) => steps.push([name, run]);
@@ -44,7 +52,7 @@ try {
 		await loginPage(two).waitFor();
 		assert.equal(sent.length, 1, 'one request ends the sign-in');
 		assert.equal(sent[0][0], `${app.server.origin}/api/auth/logout`);
-		assert.equal(await api.signedIn(here), false, 'the server still accepts the signed-out sign-in');
+		assert.equal(await ends(here), true, 'the server still accepts the signed-out sign-in');
 		assert.equal(await api.canRenew(here), false, 'the signed-out sign-in can still be renewed');
 		await one.waitForTimeout(500);
 		assert.equal(await warning(one).count(), 0, 'a confirmed sign-out warns about nothing');
