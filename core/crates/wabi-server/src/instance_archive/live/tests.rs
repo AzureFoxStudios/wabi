@@ -205,6 +205,15 @@ fn live_restore_keeps_the_checkpoint_signing_key_and_stays_fenced() {
     assert!(fs::symlink_metadata(data.join(super::super::RESTORE_SIGN_OUT_MARKER)).is_err());
     assert!(super::super::rotate_signing_key(&data).is_err());
     assert!(fs::symlink_metadata(data.join(super::super::RESTORE_SIGN_OUT_MARKER)).is_err());
+    // It cannot be served, also when somebody removed the writer fence by
+    // hand, and the refusal names the old sign-in key.
+    for _ in 0..2 {
+        let refused = crate::state::ensure_authority_not_fenced(data.to_str().unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("old sign-in key") && refused.contains("live-checkpoint-v1"), "{refused}");
+        let _ = fs::remove_file(data.join("wabidb").join(WRITER_FENCE_MARKER));
+    }
     assert_eq!(
         fs::read_to_string(data.join("jwt_secret")).unwrap(),
         "fixture-active-key"

@@ -343,6 +343,14 @@ async fn register_device(
             "Guests cannot register E2EE devices".into(),
         ));
     }
+    // Clients wrap room keys for the devices listed here without anybody
+    // choosing each one, so a bot's device would read a room nobody gave it.
+    // A bot account without its key is refused by the extractor already.
+    if auth.is_bot {
+        return Err(AppError::Forbidden(
+            "AI accounts cannot register encryption devices".into(),
+        ));
+    }
     input.device_id = input.device_id.trim().to_string();
     input.encryption_public_key = input.encryption_public_key.trim().to_string();
     input.signing_public_key = input.signing_public_key.trim().to_string();

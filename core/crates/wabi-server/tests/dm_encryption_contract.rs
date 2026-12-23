@@ -2697,3 +2697,38 @@ async fn albums_in_an_encrypted_room_need_every_members_own_agreement() {
     let outsider = user(&state, "album-agree-outsider").await;
     assert_ne!(agree(outsider, true).await.0, StatusCode::OK);
 }
+
+/// Clients wrap room keys for the devices the server lists, so a device
+/// registered with a bot key would be given them without anyone deciding it.
+/// Refusing it changes nothing about a private chat people already have.
+#[tokio::test]
+async fn bot_key_cannot_register_an_encryption_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let room = encrypted_group(&app, &state, "bot-device", &["one", "two"]).await;
+    let before = room_status(&app, &state, room.users[0], &room.ch).await;
+    let sidecar = || {
+        let files = files_containing(dir.path(), &room.devices[0]);
+        assert_eq!(files.len(), 1, "one file holds the devices: {files:?}");
+        std::fs::read(&files[0]).unwrap()
+    };
+    let stored = sidecar();
+
+    let bot = user(&state, "device-bot").await;
+    let (key, _) = state.bot_registry.create(bot).await.unwrap();
+    let bundle = |device: &str| json!({"deviceId":device,"label":"contract","encryptionPublicKey":opaque_key(),"signingPublicKey":opaque_key()});
+    let (status, body) =
+        request(&app, Method::POST, "/e2ee/devices", &format!("Bot {key}"), bundle("bot-device-one")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "AI accounts cannot register encryption devices", "{body}");
+    // The same account with an account token instead of its key.
+    let (status, body) =
+        request(&app, Method::POST, "/e2ee/devices", &bearer(&state, bot), bundle("bot-device-two")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(sidecar(), stored, "a refused registration wrote something");
+
+    // The people's chat is as it was, and a person can still add a device.
+    assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await, before);
+    register_device(&app, &state, room.users[1], &device_id(room.users[1], 2)).await;
+}

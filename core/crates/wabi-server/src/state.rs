@@ -21,10 +21,18 @@ use crate::upload_registry::UploadRegistry;
 use wabidb::engine::wabi_store::WabiStore;
 
 pub(crate) fn ensure_authority_not_fenced(data_dir: &str) -> anyhow::Result<()> {
+    // Asked first: such a copy carries the writer fence as well, and this is
+    // the reason that matters. It keeps the checkpoint's sign-in key (owner's
+    // answer 42), so whatever makes one serve must first write a new key and
+    // the sign-out marker (`instance_archive`); the environment's key would
+    // keep old sign-ins alive without the marker. Nothing does so today.
     for (name, status) in [
+        (
+            "live-checkpoint-v1",
+            "an inactive live checkpoint that still has its old sign-in key, so old sign-ins would work again. No command turns it into a serving server; restore a backup that was exported from a stopped server instead (docs/deployment/BACKUP_AND_RECOVERY.md) and leave this copy as it is",
+        ),
         ("writer-fenced-v1", "writer-fenced"),
         ("activation-pending-v1", "activation-pending"),
-        ("live-checkpoint-v1", "inactive live checkpoint"),
     ] {
         let marker = Path::new(data_dir).join("wabidb").join(name);
         match std::fs::symlink_metadata(&marker) {
