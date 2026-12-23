@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openAdmin as openAdminPages, openSettings, resizeWindow, waitForAppShell } from './smoke-shell.mjs';
+import { openAdmin as openAdminPages, openSettings, resizeWindow, runInPage, waitForAppShell } from './smoke-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const password = 'Local-fixture-only-3200!';
@@ -106,10 +106,8 @@ try {
 		await waitForAppShell(page);
 		return page;
 	}
-	// The page keeps the promise until it has settled. The debugging link holds it only weakly, and a busy
-	// GitHub machine once lost one: "Resulting promise was garbage collected".
-	const show = (page, id) => page.evaluate((id) => (window.__step = import('/src/lib/channelStore.ts').then((store) => store.switchChannel(id))), id);
-	const language = (page, code) => page.evaluate((code) => (window.__step = import('/src/lib/i18n/index.ts').then((i18n) => i18n.setAppLocale(code))), code);
+	const show = (page, id) => runInPage(page, (id) => import('/src/lib/channelStore.ts').then((store) => store.switchChannel(id)), id);
+	const language = (page, code) => runInPage(page, (code) => import('/src/lib/i18n/index.ts').then((i18n) => i18n.setAppLocale(code)), code);
 	const noSideways = async (page, where) => assert.equal(
 		await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${where} runs off the side`);
 	const desktop = { width: 1440, height: 900 }, phone = { width: 390, height: 780 };
