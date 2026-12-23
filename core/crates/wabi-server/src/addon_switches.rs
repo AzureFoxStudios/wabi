@@ -60,6 +60,12 @@ impl AddonSwitches {
     /// Switch one add-on and save. Nothing changes when it cannot be saved.
     pub fn switch(&mut self, data_dir: &str, id: &str, enabled: bool) -> anyhow::Result<()> {
         let mut next = self.clone();
+        if self.is_damaged() {
+            // Somebody may have repaired or removed the file since the start.
+            if let Ok(repaired) = crate::sidecar_store::read::<Self>(&Self::path(data_dir)) {
+                next = repaired;
+            }
+        }
         next.set(id, enabled);
         next.save(data_dir)?;
         next.damaged = None;

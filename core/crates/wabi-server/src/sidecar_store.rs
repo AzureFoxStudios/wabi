@@ -143,7 +143,7 @@ pub(crate) fn read_list<T: Default + DeserializeOwned>(path: &Path, meanwhile: &
     }
 }
 
-fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T, String> {
+pub(crate) fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T, String> {
     match std::fs::metadata(path) {
         Ok(found) if found.len() > MAX_BYTES => return Err("the file is too large".into()),
         Ok(_) => {}

@@ -187,3 +187,25 @@ async fn a_switch_that_is_not_saved_is_not_on() {
     assert!(s.state.set_addon_enabled("steam", true).await.is_err());
     assert!(!s.state.addon_enabled("steam", None, false).await);
 }
+
+/// Whoever repairs or removes the damaged list while the server runs is not in the way
+/// of a switch in the app, and loses nothing by it.
+#[tokio::test]
+async fn a_list_repaired_while_the_server_runs_is_used_at_the_next_switch() {
+    for repaired in [Some(r#"{"switches":{"steam":true}}"#), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        let path = AddonSwitches::path(data_dir);
+        std::fs::write(&path, "half a fi").unwrap();
+        let mut switches = AddonSwitches::load(data_dir);
+        match repaired {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        switches.switch(data_dir, "game-sync", true).unwrap();
+        for now in [&switches, &AddonSwitches::load(data_dir)] {
+            assert_eq!((now.get("steam"), now.get("game-sync")), (repaired.map(|_| true), Some(true)));
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing damaged is kept: there was nothing");
+    }
+}

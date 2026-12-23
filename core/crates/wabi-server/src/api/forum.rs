@@ -264,7 +264,15 @@ async fn update_post(
                 ));
             }
         }
-        admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+        // Sorting somebody else's post by tag or category says nothing in the thread.
+        let only_sorts = existing.author_user_id != auth.user_id as u64
+            && payload.body == existing.body
+            && payload.title.as_deref().is_none_or(|title| title == existing.title);
+        if only_sorts {
+            admit_write(&state, &auth, &channel_id).await?;
+        } else {
+            admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
+        }
         state
             .wdb
             .update_forum_post(

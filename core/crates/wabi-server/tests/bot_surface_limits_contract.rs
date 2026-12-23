@@ -396,5 +396,12 @@ async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
     for _ in 0..2 {
         post(&w, &forum, &t, &bot.key).await;
     }
+    // A moderator's AI still sorts people's threads, but puts no words into them.
+    let given = json!({"userId": bot.id, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": w.owner});
+    w.state.wdb.ingest_event("rbac", "assign_role", &given).await.unwrap();
+    let sorted = |body: &str| json!({"body": body, "tags": ["garden"], "category": "help"});
+    let (status, why) = w.call(Method::PUT, &at(&t), &bot.key, sorted("Words")).await;
+    assert_eq!(status, 200, "{why}");
+    assert_eq!(w.call(Method::PUT, &at(&t), &bot.key, sorted("Other words")).await.0, 403);
     assert_eq!(w.call(Method::PUT, &at(&mine), &milo, json!({"body": "Edited"})).await.0, 200);
 }

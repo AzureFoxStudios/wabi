@@ -327,7 +327,8 @@ and `blob_registry.json` that cannot be read are named on that page and in one e
 start. The server starts, does not write over them, and takes the careful side: every add-on is
 off unless the environment says otherwise, calls keep their rooms and helpers in memory only,
 and `POST /api/blobs/upload` answers 503. Switching an add-on keeps a copy of the damaged
-`addons.json` and starts a new one, so nobody is locked out. Contract: `tests/settings_files_contract.rs`.
+`addons.json` and starts a new one, so nobody is locked out. An empty file counts as damaged too; the other
+three can be removed by hand to start again. Contract: `tests/settings_files_contract.rs`.
 
 **The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
 new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).
@@ -401,13 +402,13 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
   An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
-  ones. It can still remove them, which counts as a write.
+  ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
 - *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums
   and gallery works with their comments, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
 - An unreadable or malformed setting means 1 and 1.
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
-- Incidents have no such limit.
+- Incidents, and files an AI uploads without putting them on a board, have no such limit.
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
