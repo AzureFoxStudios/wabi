@@ -1,0 +1,27 @@
+/**
+ * Which bots and computers the Project Assistant offers this person. The server decides and refuses;
+ * this only keeps the screen from offering what it would refuse. What the server did not say counts
+ * as no.
+ */
+export type AssistantMember = { id: number; name: string; isBot: boolean; usableByYou?: boolean };
+export type AssistantWorker = { workerId: string; botUserId: number; harness: string; provider: string; model: string };
+type AssistantRun = { botUserId: number; provider: string; model: string; viewerMayMove?: boolean };
+
+/** Not usable: marked as paid for by a member who did not share it with this Project. */
+export const usableBot = (members: AssistantMember[], botUserId: number): boolean =>
+	members.some((member) => member.id === botUserId && member.isBot && member.usableByYou === true);
+
+/** Only the person who asked, or staff above them, sends a request on to another bot. */
+export const mayMoveRun = (run: AssistantRun): boolean => run.viewerMayMove === true;
+
+export function resumeTargetsFor<W extends AssistantWorker>(run: AssistantRun, workers: W[], members: AssistantMember[]): W[] {
+	return workers.filter((worker) => (!run.provider || (worker.provider === run.provider && worker.model === run.model))
+		&& (mayMoveRun(run) || worker.botUserId === run.botUserId)
+		&& usableBot(members, worker.botUserId));
+}
+
+export function backupTargetsFor<W extends AssistantWorker>(selected: W | undefined, workers: W[], members: AssistantMember[]): W[] {
+	if (!selected) return [];
+	return workers.filter((worker) => worker.workerId !== selected.workerId && worker.harness === selected.harness
+		&& worker.provider === selected.provider && worker.model === selected.model && usableBot(members, worker.botUserId));
+}
