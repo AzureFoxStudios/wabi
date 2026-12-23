@@ -76,12 +76,20 @@ try {
 		await lab.connect(bob, ann); await bob.hangUp(); await lab.ended(ann, bob);
 	});
 	await step('both ring each other at the same moment: nobody is stuck', async () => {
-		await Promise.all([ann.ring(bob), bob.ring(ann)]);
-		await until('both are free again or talk', async () => {
+		// Both are told, or the slower one sees the other's ring in place of the own call and can answer it.
+		await Promise.all([ann.ring(bob), bob.ring(ann)].map((start) => start.catch((error) => assert.match(error.message, /already active or ringing/))));
+		const rings = (one, other, from) => one.outgoing === 'ringing' && other.incoming === from.stable && !other.outgoing;
+		let left;
+		await until('both are free again, or one can answer the other', async () => {
 			const [a, b] = [await ann.state(), await bob.state()];
-			return (a.inCall && b.inCall) || (!a.outgoing && !b.outgoing && !a.incoming && !b.incoming) || [a, b];
+			left = rings(a, b, ann) ? bob : rings(b, a, bob) ? ann : null;
+			return Boolean(left) || (!a.outgoing && !b.outgoing && !a.incoming && !b.incoming) || [a, b];
 		});
-		for (const one of [ann, bob]) await one.hangUp();
+		if (left) {
+			await left.answer();
+			await ann.sees(bob, { sound: true }, 'after both rang'); await bob.sees(ann, { sound: true }, 'after both rang');
+			await ann.hangUp();
+		}
 		await lab.ended(ann, bob);
 		await lab.connect(ann, bob); await ann.hangUp(); await lab.ended(ann, bob);
 	});
