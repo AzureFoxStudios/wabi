@@ -32,6 +32,7 @@ pub const NAMES: &[&str] = &[
     "media_nodes.json",
     "media_rooms.json",
     "node_registry.json",
+    "owner_handover.json",
     "recovery_codes.json",
     "revocations.json",
     "server_center.json",

@@ -312,12 +312,22 @@ impl NodeRegistry {
     /// Cancel every call helper code nobody has used yet, by ending it now.
     /// Returns how many. Nothing changes when the registry cannot be saved.
     pub async fn expire_unused_call_helper_tokens(&self) -> Result<usize, NodeRegistryError> {
+        self.expire_unused(NodePairingToken::grants_call_relay).await
+    }
+
+    /// Cancel every unused code this account made, of any kind, and those of
+    /// which nobody wrote down who made them.
+    pub async fn expire_unused_tokens_of(&self, maker: i64) -> Result<usize, NodeRegistryError> {
+        self.expire_unused(|token| token.created_by.is_none_or(|by| by == maker)).await
+    }
+
+    async fn expire_unused(&self, which: impl Fn(&NodePairingToken) -> bool) -> Result<usize, NodeRegistryError> {
         let now = Utc::now();
         let mut data = self.inner.write().await;
         let mut next = data.clone();
         let mut cancelled = 0;
         for token in next.pairing_tokens.iter_mut().filter(|token| {
-            token.used_at.is_none() && token.expires_at > now && token.grants_call_relay()
+            token.used_at.is_none() && token.expires_at > now && which(token)
         }) {
             token.expires_at = now;
             cancelled += 1;

@@ -10,6 +10,7 @@ import { socket, connected } from './socketConnection';
 import { getSocket } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
+import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
@@ -162,10 +163,12 @@ export async function createChannel(
 	assetStorage?: boolean,
 	parentId?: string | null,
 	/** Let AI in. `refused` hears why when the channel was made without it. */
-	ai?: { refused: (why: string) => void }
+	ai?: { refused: (why: string) => void },
+	/** Who may open it. `ignored` hears that an older server made it open to everybody. */
+	access?: NewRoomAccess & { ignored: () => void }
 ): Promise<string | null> {
 	try {
-		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId, Boolean(ai));
+		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId, Boolean(ai), access);
 		if (created?.id) {
 			const nestedParent = created.parent_id || (parentId && parentId.trim() ? parentId.trim() : undefined) || undefined;
 			const next: Channel = {
@@ -181,6 +184,7 @@ export async function createChannel(
 				: [...list, next]);
 			_updatePinnedChannels();
 			if (created.ai_refused) ai?.refused(created.ai_refused);
+			if ((access?.minRole && created.min_role !== access.minRole) || (access?.aiSpace && created.ai_space !== access.aiSpace)) access.ignored();
 			return created.id;
 		}
 		return null;
