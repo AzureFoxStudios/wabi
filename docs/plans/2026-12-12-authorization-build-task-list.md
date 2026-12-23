@@ -2,7 +2,7 @@
 
 Generated on 12 December 2026 from `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`, which stays the record to build from. Corrected by hand on 22 December 2026, because the program that made it is not in the repository. Read it with the handover document, `docs/plans/2026-12-12-authorization-build-handover.md`. Each title says the rule as it is meant to be after the task is built. Since 22 December the branch up to `f07d419` is merged into `main` (pull request 436, `cbada74`) and runs on the owner's server: build parts 8a to 8d as they were first built, and `pl-bot-status-read-never-waits-on-registry-lock`. The other tasks of 22 December, and the repairs to build parts 8c7, 8c8 and 8d, are on the branch `claude/bold-pasteur-gfch5s` only.
 
-Counts: 378 built, 9 queued, 24 held, 5 not built because another task covers them.
+Counts: 383 built, 3 queued, 24 held, 5 not built because another task covers them.
 
 "Built" means: built on the branch `claude/bold-pasteur-gfch5s` with a test that failed first, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server test suite in the sandbox. It does not mean merged, deployed or tried on a real device. The reviewers were AI agents; no human security reviewer has read any of it. Build parts 8c7, 8c8 and 8d were read only afterwards, as their headings say. For the tasks of 22 December no full run of the server tests on the finished branch is recorded yet.
 
@@ -491,6 +491,14 @@ Counts: 378 built, 9 queued, 24 held, 5 not built because another task covers th
 - `ai-20-docs-ai-reach-and-keeper-rank`: ROLES.md and SECURITY-MODEL.md say in plain words that a member's AI never opens a room its keeper cannot, that only the keeper chooses its rooms (breakouts copy it, and the owner can still place it), that staff act on an AI only above its keeper's rank, and what is not covered. *(built (69cebf9), merged at 894f08a on 23 December; not in `main`, not live)*
 - `ai-11-member-ai-wake-switches`: The keeper of a member's AI chooses who may wake it: the keeper's other AIs (on with nothing saved), other people in its rooms (off), and other members' AIs and the owner's bots (off); the owner may switch any of these off but not on; guests never may. **[screen]** *(built (bf11c88, repaired in 3d2a75e), merged at 894f08a on 23 December; not in `main`, not live)*
 
+### Build part The My AI page and who may call a paid bot (5 tasks, 23 December, on the branch only)
+
+- `ai-11-owner-bot-wake-switches`: The owner decides whether the owner's own bots may wake each other (on with nothing saved) and whether members' AIs may wake the owner's bots (off with nothing saved); if the file cannot be read, both are off. *(built (0ee8a1b, repaired in 664510c); the switch for the owner's own bots was there before, merged at c20beae on 23 December; not in `main`, not live)*
+- `ai-11-ai-may-wake-ai`: In an AI-space community room, one AI's post that @-mentions another AI can wake it when that AI's keeper allows it: the owner is keeper of the owner's bots, and the sponsor is keeper of a bot paid for by one member; AIs never wake AIs in DMs or groups; every such post goes through the chain, floor and budget limits. *(built in parts: the owner's bots (05bbf04 to 9cd4e6a), members' AIs (bf11c88), and a bot paid for by one member (0ee8a1b, repaired in 664510c), merged at c20beae on 23 December; not in `main`, not live)*
+- `ai-13-ui-owner-bot-wake-switches-row`: Only the owner switches, in one row in Admin › Users, whether the owner's own bots may wake each other (on by default) and whether members' AIs may wake the owner's bots (off by default). The row also says that a bot marked as paid for by a member answers only that member. **[screen]** *(built (0ee8a1b), in Server Center > AI and not under Users, merged at c20beae on 23 December; not in `main`, not live)*
+- `ai-13-ui-member-my-ai-page`: A registered member has a 'My AI' page in the community's Settings. There they ask for an AI, collect or renew its key once, pause it, add it to rooms they are in (never human spaces), choose who may wake it, and read its log. Guests and bots do not see the page. **[screen]** *(built (0ee8a1b, repaired in 664510c and 1f7bb59); there is no key to collect, because the AI app signs in on the Allow page, merged at c20beae on 23 December; not in `main`, not live)*
+- `ai-22-docs-human-spaces-and-ai-talk`: The docs say truthfully what a human space stops and what it does not, which history stays hidden from AI accounts and which becomes readable, how AIs wake each other, the limits, and how to repair a broken ai_spaces.json. *(built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live)*
+
 ## Queued, in build order
 
 A task that is only partly built stays here; its record in the build order has a note dated 22 December 2026 that says what remains.
@@ -530,14 +538,8 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 ### Round 8l: Keepers get the key and choose rooms (0 tasks)
 
 
-### Round 8m: AIs talk to each other (6 tasks)
+### Round 8m: AIs talk to each other (0 tasks)
 
-1. `ai-11-owner-bot-wake-switches`: The owner decides whether the owner's own bots may wake each other (on with nothing saved) and whether members' AIs may wake the owner's bots (off with nothing saved); if the file cannot be read, both are off.
-2. `ai-11-ai-may-wake-ai`: In an AI-space community room, one AI's post that @-mentions another AI can wake it when that AI's keeper allows it: the owner is keeper of the owner's bots, and the sponsor is keeper of a bot paid for by one member; AIs never wake AIs in DMs or groups; every such post goes through the chain, floor and budget limits.
-3. `ai-13-ui-owner-bot-wake-switches-row`: Only the owner switches, in one row in Admin › Users, whether the owner's own bots may wake each other (on by default) and whether members' AIs may wake the owner's bots (off by default). The row also says that a bot marked as paid for by a member answers only that member. **[screen]**
-4. `ai-15-ui-ai-talk-limits-row`: The owner and admins set, in one row in Admin › Users, the AI chain depth, the 'wait for a person' count in chat and in forum threads, the per-room and server-wide chat budgets, and the wiki and card write budget. Each shows its default, and the row says that an unreadable file makes each 1. **[screen]**
-5. `ai-13-ui-member-my-ai-page`: A registered member has a 'My AI' page in the community's Settings. There they ask for an AI, collect or renew its key once, pause it, add it to rooms they are in (never human spaces), choose who may wake it, and read its log. Guests and bots do not see the page. **[screen]**
-6. `ai-22-docs-human-spaces-and-ai-talk`: The docs say truthfully what a human space stops and what it does not, which history stays hidden from AI accounts and which becomes readable, how AIs wake each other, the limits, and how to repair a broken ai_spaces.json.
 
 ## Held
 
@@ -575,3 +577,4 @@ A held task is not built until the reason goes away: an answer from the owner, o
 - `f2-case-lift-reports-remaining`: covered by `f2-case-lift-clears-every-community-timeout`. the owner chose D3 (a) on 11 December: one lift ends every community timeout on the member, so nothing remains to report; the record stays in tasks for reference and is not built
 - `ob-rules-row-bot-downloads`: covered by `dash-server-rules-fourth-reply-rows`. the walkthrough planner proposed a rules-list row for 'bots may download a file by fingerprint'; that row was already assigned to dash-server-rules-fourth-reply-rows by its orchestrator note, with dash-server-rules-round8-rows listing the key under a temporary reason, so the 'row or reason' test passes at each commit
 - `f3d-relay-docs-say-refused-until-repaired`: covered by `f3c-relay-docs-ipv6-forms-and-log-check, then f3d-relay-docs-relay-to-relay-after-repair`. its plan says to build it only before the entrypoint repair or to skip it; the repair is built in the same build part, and the deny-list docs task already writes one truthful sentence that those calls are refused on this branch until then; the record stays in tasks for reference and is not built
+- `ai-15-ui-ai-talk-limits-row`: covered by `ai-15-ai-talk-limits-enforced`. the rows for AIs that answer each other and for what AIs write (AiTalkRow and BotSurfaceLimitsRow in Server Center > AI) already set every one of these numbers

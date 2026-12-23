@@ -58,14 +58,7 @@
   {
    "name": "8m",
    "title": "AIs talk to each other",
-   "ids": [
-    "ai-11-owner-bot-wake-switches",
-    "ai-11-ai-may-wake-ai",
-    "ai-13-ui-owner-bot-wake-switches-row",
-    "ai-15-ui-ai-talk-limits-row",
-    "ai-13-ui-member-my-ai-page",
-    "ai-22-docs-human-spaces-and-ai-talk"
-   ]
+   "ids": []
   }
  ],
  "held": {
@@ -472,7 +465,12 @@
   "ai-10-keeper-places-ai-in-rooms": "built (bf11c88), merged at 894f08a on 23 December; not in `main`, not live",
   "ai-10-ui-member-ai-placement-switch": "built (bbd9f87), in Server Center > AI and not under Users, merged at 894f08a on 23 December; not in `main`, not live",
   "ai-20-docs-ai-reach-and-keeper-rank": "built (69cebf9), merged at 894f08a on 23 December; not in `main`, not live",
-  "ai-11-member-ai-wake-switches": "built (bf11c88, repaired in 3d2a75e), merged at 894f08a on 23 December; not in `main`, not live"
+  "ai-11-member-ai-wake-switches": "built (bf11c88, repaired in 3d2a75e), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-11-owner-bot-wake-switches": "built (0ee8a1b, repaired in 664510c); the switch for the owner's own bots was there before, merged at c20beae on 23 December; not in `main`, not live",
+  "ai-11-ai-may-wake-ai": "built in parts: the owner's bots (05bbf04 to 9cd4e6a), members' AIs (bf11c88), and a bot paid for by one member (0ee8a1b, repaired in 664510c), merged at c20beae on 23 December; not in `main`, not live",
+  "ai-13-ui-owner-bot-wake-switches-row": "built (0ee8a1b), in Server Center > AI and not under Users, merged at c20beae on 23 December; not in `main`, not live",
+  "ai-13-ui-member-my-ai-page": "built (0ee8a1b, repaired in 664510c and 1f7bb59); there is no key to collect, because the AI app signs in on the Allow page, merged at c20beae on 23 December; not in `main`, not live",
+  "ai-22-docs-human-spaces-and-ai-talk": "built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
@@ -15175,6 +15173,11 @@
    "id": "f3d-relay-docs-say-refused-until-repaired",
    "covered_by": "f3c-relay-docs-ipv6-forms-and-log-check, then f3d-relay-docs-relay-to-relay-after-repair",
    "why": "its plan says to build it only before the entrypoint repair or to skip it; the repair is built in the same build part, and the deny-list docs task already writes one truthful sentence that those calls are refused on this branch until then; the record stays in tasks for reference and is not built"
+  },
+  {
+   "id": "ai-15-ui-ai-talk-limits-row",
+   "covered_by": "ai-15-ai-talk-limits-enforced",
+   "why": "the rows for AIs that answer each other and for what AIs write (AiTalkRow and BotSurfaceLimitsRow in Server Center > AI) already set every one of these numbers"
   }
  ]
 }
