@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction } from '$lib/confirm';
 	import { onMount } from 'svelte';
 	import { users, serverMembers, currentUser, kickGroupMember, addGroupMember, leaveGroup } from '$lib/socket';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
@@ -67,7 +68,9 @@
 			if (channel?.id === id) operationError = error instanceof Error ? error.message : $_('group_settings.confirm_failed');
 		} finally { busy = false; }
 	}
-	function handleKick(member: User) {
+	async function handleKick(member: User) {
+		const sure = await confirmAction({ title: $_('group_settings.remove_title', { values: { name: member.username } }), body: $_('group_settings.remove_body'), confirm: $_('group_settings.remove_confirm'), danger: true });
+		if (!sure) return;
 		return perform(() => kickGroupMember(channel.id, getDmDirectoryKey(member)));
 	}
 	function handleAdd(user: User) {
@@ -76,7 +79,9 @@
 			addSearchQuery = '';
 		});
 	}
-	function handleLeave() {
+	async function handleLeave() {
+		const leave = await confirmAction({ title: $_('dm.leave_group_title'), body: $_('dm.leave_group_body', { values: { name: channel.name || $_('dm.this_group') } }), confirm: $_('dm.leave_group_confirm'), danger: true });
+		if (!leave) return;
 		// The authoritative removal closes only this group's selected surfaces.
 		return perform(() => leaveGroup(channel.id));
 	}

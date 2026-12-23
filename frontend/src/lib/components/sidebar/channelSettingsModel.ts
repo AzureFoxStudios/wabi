@@ -75,7 +75,7 @@ export function retentionOptions(t: Translate): SelectOption[] {
 		{ value: FOREVER_VALUE, label: t('privacy.retention.forever') },
 		...MESSAGE_RETENTION_PRESETS.map((preset) => ({
 			value: preset,
-			label: retentionLabel(preset) ?? preset,
+			label: retentionLabel(preset, t) ?? preset,
 			group: t('chset_model.group_timed')
 		}))
 	];

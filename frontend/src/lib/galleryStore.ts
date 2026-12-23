@@ -305,8 +305,9 @@ export function createGalleryWorkspace() {
 		};
 	}
 
-	async function loadGallery(channelId: string): Promise<void> {
-		if (disposed) return;
+	/** `quiet`: looking again while the pictures are shown. */
+	async function loadGallery(channelId: string, quiet = false): Promise<void> {
+		if (disposed || (quiet && get(galleryChannelId) !== channelId)) return;
 		if (typeof membership.realm === 'function') membership.realm();
 		if (get(galleryChannelId) !== channelId) clear();
 		const requestId = ++loadRequestId;
@@ -330,9 +331,11 @@ export function createGalleryWorkspace() {
 
 		galleryChannelId.set(channelId);
 		const isCurrent = capture(channelId);
-		galleryLoading.set(true);
-		galleryError.set(null);
-		galleryWarning.set(null);
+		if (!quiet) {
+			galleryLoading.set(true);
+			galleryError.set(null);
+			galleryWarning.set(null);
+		}
 
 		try {
 			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);

@@ -4,6 +4,7 @@
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
+	import { showToast } from '$lib/toast';
 	import { socket as socketState } from '$lib/socketConnectionState';
 	import { createAdminBadgeMutation, type AdminBadgeMutationState } from '$lib/adminBadgeMutation';
 	import { createAdminRoleCatalog, type AdminRoleDefinition } from '$lib/adminRoleCatalog';
@@ -356,6 +357,8 @@
 		} catch (error) {
 			if (!isCurrent()) return;
 			roleActionError = roleChangeErrorText(error, 'Could not change this member’s role.');
+			// The line for it stands above a long list; the person looks at the row they changed.
+			showToast(roleActionError, 'error');
 		} finally {
 			if (!isCurrent()) return;
 			roleBusyUserIds = roleBusyUserIds.filter((id) => id !== userId);

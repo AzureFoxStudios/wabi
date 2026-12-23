@@ -726,3 +726,13 @@
 		padding-inline: var(--w-gutter);
 	}
 }
+
+/* A Welcome room is a page, not a stream: the same margins as Server home. */
+.reception-page {
+	padding: 24px var(--w-gutter, 32px) 40px;
+}
+@media (max-width: 600px) {
+	.reception-page {
+		padding: 16px;
+	}
+}

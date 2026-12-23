@@ -25,9 +25,24 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { tick } from 'svelte';
+	import { get } from 'svelte/store';
+	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
+	import { _removeOptimisticMessage, isUnsentRow } from '$lib/messageStore';
+	import { showToast } from '$lib/toast';
 
 	export let message: Message;
 	export let messageDomId = '';
+	$: notOnServer = isUnsentRow(message);
+	const removeRow = () => _removeOptimisticMessage(currentChannel, message.id);
+	/** The text goes back into the message box; the row goes once the box has it. */
+	async function takeBack(): Promise<void> {
+		try { stageComposerHandoff(currentChannel, message.text, () => true); } catch { showToast($_('delivery.box_closed'), 'error'); return; }
+		const waiting = get(composerHandoff);
+		await tick();
+		if (waiting && get(composerHandoff)?.id === waiting.id) { dismissComposerHandoff(waiting.id); showToast($_('delivery.box_closed'), 'error'); return; }
+		removeRow();
+	}
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
@@ -220,6 +235,7 @@
 				<span>{deletionModeDeleting ? $_('msg_item.deleting') : $_('msg_item.delete')}</span>
 			</button>
 		{/if}
+		{#if !notOnServer}
 		<MessageItemActions
 			{message}
 			{ownMessage}
@@ -240,6 +256,7 @@
 			{onHandleUtilityPinToggle}
 			{onHandleUtilityEdit}
 		/>
+		{/if}
 
 	<!-- Time gutter + retention wick (laid out by styles/stream.css; the phone row shows the time in the header) -->
 	<time class="msg-time" datetime={new Date(message.timestamp).toISOString()} title={formatTimeTooltip(message.timestamp)}>{formatGutterTime(message.timestamp, $currentLocale)}</time>
@@ -360,6 +377,8 @@
 			{ownMessage}
 			deliveryState={message.deliveryState}
 			deliveryError={message.deliveryError}
+			onTakeBack={notOnServer && message.text?.trim() ? takeBack : undefined}
+			onRemove={notOnServer ? removeRow : undefined}
 		/>
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow
@@ -367,7 +386,7 @@
 				persistenceError={message.persistenceError}
 			/>
 		{/if}
-		<MessageReactions {message} {currentUser} {users} {emojis} {canReact} {onToggleReaction} />
+		<MessageReactions {message} {currentUser} {users} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
 	</div>
 </div>
 {/if}

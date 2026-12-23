@@ -40,7 +40,7 @@
 		for (const user of $users) byId.set(String(user.dbUserId ?? user.id), user);
 		return [...byId.values()];
 	});
-	const onlineMembers = $derived($users.filter((user) => user.status === 'active' || user.status === 'away' || user.status === 'busy').length);
+	const onlineMembers = $derived(new Set($users.filter((user) => user.status === 'active' || user.status === 'away' || user.status === 'busy').map((user) => user.dbUserId ?? user.id)).size);
 	const offlineMembers = $derived(Math.max(0, roster.length - onlineMembers));
 	const textChannels = $derived($channels.filter((channel) => channel.type === 'text' || channel.type === 'public' || channel.type === 'thread_public').length);
 	const voiceChannels = $derived($channels.filter((channel) => channel.type === 'voice' || channel.type === 'stage').length);

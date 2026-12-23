@@ -152,7 +152,7 @@ mod tests {
             .await
             .is_err());
         assert!(store
-            .workspace_put(uid, "artifact:test", 1, uid + 1, value)
+            .workspace_put(uid, "artifact:test", 1, uid + 1, value.clone())
             .await
             .is_err());
         assert_eq!(
@@ -160,6 +160,12 @@ mod tests {
             first
         );
         assert_eq!(store.workspace_list("artifact:").unwrap().len(), 1);
+        // A place on a slide, as the mouse or an imported file gives it: saved is saved, digit for digit.
+        let mut place = 0.123_456_789_012_3_f64;
+        for number in 0..200 {
+            place = (place * 1_103.515_245 + 0.12345).fract();
+            store.workspace_put(uid, &format!("session:{number}"), 0, uid, serde_json::json!({ "x": place })).await.unwrap();
+        }
         let d = WorkspaceDelta {
             key: first.key,
             expected_revision: 1,

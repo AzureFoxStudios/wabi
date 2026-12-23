@@ -44,7 +44,6 @@ const LEDGER: Record<string, Partial<Record<Rule, number>>> = {
 	'styles/components/main-layout-part1.css': { hex: 3, rgb: 4, legacy: 10, named: 1 },
 	'styles/components/ml-directions.css': { legacy: 10 },
 	'styles/components/ml-mobile.css': { legacy: 7 },
-	'styles/components/ml-spoiler.css': { rgb: 1, legacy: 1 },
 	'styles/components/ml-translated.css': { legacy: 1 },
 	'styles/components/reader-tab.css': { hex: 19 },
 	'styles/components/settings-mobile.css': { rgb: 1 },

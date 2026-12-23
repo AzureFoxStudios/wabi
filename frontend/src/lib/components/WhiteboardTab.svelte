@@ -214,7 +214,8 @@
 				errorMessage = '';
 			},
 			onError(payload) {
-				showTransientError(payload.message || 'Whiteboard error');
+				// The line above the board says that one in words; the message only holds two numbers.
+				if (payload.code !== 'VERSION_CONFLICT') showTransientError(payload.message || 'Whiteboard error');
 			}
 		});
 	}

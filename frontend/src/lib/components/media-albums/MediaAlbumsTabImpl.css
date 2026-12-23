@@ -270,6 +270,16 @@
 	padding-block: 10px;
 	border-top: var(--w-bw) solid var(--w-line);
 }
+@media (max-width: 600px) {
+	/* What it is on one line, its size and keys under it: side by side they lay over each other. */
+	.media-albums-tab .item-row {
+		grid-template-columns: 64px minmax(0, 1fr);
+	}
+	.media-albums-tab .item-meta {
+		grid-column: 2;
+		flex-wrap: wrap;
+	}
+}
 .media-albums-tab .item-row:first-child {
 	border-top: 0;
 }

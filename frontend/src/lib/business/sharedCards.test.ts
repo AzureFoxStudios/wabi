@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cardDraft, cardFields, draftChanged, type ProjectCard } from './sharedCards';
+import { cardDraft, cardFields, draftChanged, mergeCardDraft, type ProjectCard } from './sharedCards';
 
 const noon = (day: string) => new Date(`${day}T12:00:00`).getTime();
 const card: ProjectCard = {
@@ -46,4 +46,15 @@ describe('shared card drafts', () => {
 		expect(draftChanged(draft, cardDraft(card))).toBe(true);
 		expect(draftChanged(cardDraft(card), cardDraft(card))).toBe(false);
 	});
+});
+
+test('two people edit one card: each keeps what only they changed, and the same field is named', () => {
+	const base = cardDraft(null);
+	const opened = { ...base, title: 'Poster', description: 'A4', notes: '' };
+	const mine = { ...opened, description: 'A3, in colour', notes: 'ask Lin' };
+	const theirs = { ...opened, title: 'Poster for May', description: 'A2' };
+	const { draft, both } = mergeCardDraft(opened, mine, theirs);
+	expect(draft).toEqual({ ...opened, title: 'Poster for May', description: 'A3, in colour', notes: 'ask Lin' });
+	expect(both).toEqual(['description']);
+	expect(mergeCardDraft(opened, theirs, theirs).both).toEqual([]);
 });

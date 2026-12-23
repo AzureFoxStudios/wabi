@@ -918,7 +918,7 @@
 				<div class="w-srow w-profile__password">
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="profile-password-label">{$_('login.auth.password_placeholder')}</p>
-						<p class="w-srow__hint">{$_('profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
+						<p class="w-srow__hint">{$_($currentUser.highestRole === 'owner' ? 'profile_settings.no_email_recovery_owner' : 'profile_settings.no_email_recovery', { values: { community: communityName } })}</p>
 						{#if mustChangeOwnPassword}
 							<p class="w-profile__warn"><span class="w-dot w-dot--warn" aria-hidden="true"></span>{$_('profile_settings.temp_password_warn')}</p>
 						{/if}

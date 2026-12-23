@@ -10,6 +10,10 @@
 	let invitation = $state<JoinInvitation | null>(null);
 	let error = $state('');
 	let username = $state('');
+	/** The permanent name, as on the sign-in page: suggested from the display name until it is typed in. */
+	let handle = $state('');
+	let handleTyped = $state(false);
+	$effect(() => { if (!handleTyped) handle = username.replace(/\s+/g, '').toLowerCase(); });
 	let password = $state('');
 	let repeated = $state('');
 	let busy = $state(false);
@@ -25,12 +29,14 @@
 	async function accept() {
 		if (!invitation || busy) return;
 		if (password.length < 8 || password !== repeated) { error = $_('join_page.password_rule'); return; }
+		const cleanHandle = handle.replace(/^@/, '').trim().toLowerCase();
+		if (!/^[a-z][a-z0-9_]{1,31}$/.test(cleanHandle)) { error = $_('login.errors.handle_invalid'); return; }
 		const target = invitation; busy = true; error = '';
 		try {
 			await checkCommunityForJoin(target.server);
 			const response = await fetch(`${target.server}/api/auth/register`, {
 				method: 'POST', headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ username: username.trim(), password, inviteToken: target.token }),
+				body: JSON.stringify({ username: username.trim(), handle: cleanHandle, password, inviteToken: target.token }),
 				redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(15000)
 			});
 			const result = await response.json();
@@ -60,7 +66,8 @@
 			<p>{$_('join_page.belongs_to')} <strong>{invitation.server}</strong>. {$_('join_page.confirm_community')}</p>
 			{#if invitation.server.startsWith('http:')}<div class="w-notice w-notice--warn" role="note"><Icon name="alert" /><p class="w-notice__text">{$_('join_page.unencrypted')}</p></div>{/if}
 			<form onsubmit={(event) => { event.preventDefault(); void accept(); }}>
-				<label class="w-label" for="new-name">{$_('join_page.username')}</label><input class="w-field" id="new-name" bind:value={username} required minlength="2" maxlength="64" autocomplete="username" autocapitalize="none" />
+				<label class="w-label" for="new-name">{$_('settings.sections.display_name')}</label><input class="w-field" id="new-name" bind:value={username} required minlength="2" maxlength="64" autocomplete="name" />
+				<label class="w-label" for="new-handle">{$_('login.field_handle')}</label><input class="w-field" id="new-handle" bind:value={handle} oninput={() => (handleTyped = true)} required minlength="2" maxlength="33" autocomplete="username" autocapitalize="none" spellcheck="false" />
 				<label class="w-label" for="new-password">{$_('login.auth.password_placeholder')}</label><input class="w-field" id="new-password" type="password" bind:value={password} required minlength="8" autocomplete="new-password" />
 				<label class="w-label" for="repeat-password">{$_('join_page.repeat_password')}</label><input class="w-field" id="repeat-password" type="password" bind:value={repeated} required minlength="8" autocomplete="new-password" />
 				<div class="actions"><button class="w-btn w-btn--primary" disabled={busy}>{busy ? $_('login.guest.joining') : $_('join_page.accept')}</button></div>

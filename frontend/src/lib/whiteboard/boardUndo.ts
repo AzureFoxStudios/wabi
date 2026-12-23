@@ -96,3 +96,39 @@ export function buildBoardStateFromDocument(doc: BoardDocument) {
 		isDirty: false
 	};
 }
+
+type Things = { id: string }[];
+const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** `kept` with what somebody else changed between `before` and `after`. */
+function carried<T extends { id: string }>(kept: T[], before: T[], after: T[]): T[] {
+	const was = new Map(before.map((one) => [one.id, one])), is = new Map(after.map((one) => [one.id, one]));
+	const held = new Set(kept.map((one) => one.id));
+	const next = kept.filter((one) => is.has(one.id) || !was.has(one.id))
+		.map((one) => { const now = is.get(one.id), then = was.get(one.id); return now && then && !same(now, then) ? now : one; });
+	// Something this person made later is not in an older step; only what is new to both belongs there.
+	for (const one of after) if (!was.has(one.id) && !held.has(one.id)) next.push(one);
+	return next;
+}
+
+/**
+ * Undo steps are pictures of the whole board. What another person draws, changes or erases goes into
+ * every one of them, so that stepping back takes away one's own last step and nothing of theirs.
+ */
+export function carryOthersChanges(stack: UndoEntry[], before: Pick<UndoEntry, 'elements' | 'layers'>, after: Pick<UndoEntry, 'elements' | 'layers'>): UndoEntry[] {
+	if (!stack.length) return stack;
+	return stack.map((entry) => {
+		const elements = carried(entry.elements, before.elements, after.elements), layers = carried(entry.layers, before.layers, after.layers);
+		return { elements, layers, activeLayerId: resolveWhiteboardLayerId(layers, entry.activeLayerId), estimatedBytes: estimateBytes(elements) + estimateLayerBytes(layers) };
+	});
+}
+
+/** The single changes that turn `before` into `after`, for those who watch. */
+export function stepChanges(before: BoardElement[], after: BoardElement[]): { made: BoardElement[]; changed: BoardElement[]; gone: string[] } {
+	const was = new Map(before.map((one) => [one.id, one])), ids = new Set((after as Things).map((one) => one.id));
+	return {
+		made: after.filter((one) => !was.has(one.id)),
+		changed: after.filter((one) => was.has(one.id) && !same(was.get(one.id), one)),
+		gone: before.filter((one) => !ids.has(one.id)).map((one) => one.id)
+	};
+}

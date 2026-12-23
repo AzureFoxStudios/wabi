@@ -16,7 +16,7 @@ import { brandName } from './branding';
 import { showToast } from './toast';
 import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, setWabidbSpatialPosition, wabidbStopRemoteVideo } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
-import { rightPanelMode } from './layoutStoreStates';
+import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
 	configureLivekitTokenRefresh
 } from './callingLivekitTokenRefresh';
@@ -3706,7 +3706,8 @@ function autoOpenChannelCallPanel(): void {
 function summonCallsStubOnJoin(): void {
 	try {
 		addStub('calls');
-		if (get(rightPanelMode) === 'none') {
+		// On a phone a panel is a sheet over everything, and the voice strip already says it.
+		if (get(rightPanelMode) === 'none' && !get(isMobile)) {
 			peekPanel('calls');
 		}
 	} catch {

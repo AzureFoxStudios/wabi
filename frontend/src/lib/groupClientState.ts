@@ -1,5 +1,6 @@
 import { get, type Writable } from 'svelte/store';
 import { groupMembership } from './groupAccess';
+import { landingRoom } from './channelTypes';
 import { channels, currentChannel, channelLoadedArchives, channelAvailableArchives, channelLoadingOlder,
   _updatePinnedChannels, persistLastChannel } from './channelStore';
 import { channelUnreadCounts, unreadCount } from './messageStore';
@@ -38,10 +39,9 @@ export function removeConversationView(id: string): void {
   if (get(centerGroupChannel)?.id === id) centerGroupChannel.set(null);
   _updatePinnedChannels();
   if (get(currentChannel) === id) {
-    const remaining = get(channels);
-    const fallback = remaining.find(channel => channel.type !== 'dm' && channel.type !== 'group') || remaining[0];
-    currentChannel.set(fallback?.id || '');
-    persistLastChannel(fallback?.id || '');
+    const next = landingRoom(get(channels));
+    currentChannel.set(next);
+    persistLastChannel(next);
   }
 }
 

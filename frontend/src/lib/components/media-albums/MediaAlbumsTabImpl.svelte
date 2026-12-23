@@ -342,6 +342,8 @@
 	}
 
 	async function openAlbumViewer(albumId: number, preferredIndex = 0): Promise<void> {
+		// The list and its buttons below belong to the chosen album: it changes together with its items.
+		await ensureAlbumSelected(albumId);
 		const loadedItems = await loadAlbumItems(albumId);
 		const mediaItems = getAlbumViewerItems(loadedItems);
 		const album = albums.find((entry) => entry.id === albumId) || null;

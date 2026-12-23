@@ -30,6 +30,7 @@
 -->
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
+	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import PrivacyPopover from '$lib/components/PrivacyPopover.svelte';
@@ -88,8 +89,8 @@
 	const subject = $derived(resolvePrivacySubject({ state: givenState, input, conversation }));
 	const current = $derived<PrivacyState>(subject.state);
 	const inConversation = $derived(subject.conversation);
-	const desktop = $derived(privacyWords(current, { surface: 'desktop', conversation: inConversation }));
-	const phone = $derived(privacyWords(current, { surface: 'phone', conversation: inConversation }));
+	const desktop = $derived(privacyWords(current, { surface: 'desktop', conversation: inConversation, t: $_ }));
+	const phone = $derived(privacyWords(current, { surface: 'phone', conversation: inConversation, t: $_ }));
 
 	const phoneShell = new MediaQuery('max-width: 768px', false);
 	const shortOnly = $derived(surface === 'phone' || (surface === 'auto' && phoneShell.current));
@@ -97,8 +98,8 @@
 
 	const keptSource = $derived(retention === undefined ? (input?.policy ?? null) : retention);
 	const keptShown = $derived((showRetention ?? variant === 'colophon') && retentionChipVisible(keptSource));
-	const kept = $derived(keptShown ? retentionLabel(keptSource) : null);
-	const keptTitle = $derived(keptShown ? retentionTitle(keptSource) : null);
+	const kept = $derived(keptShown ? retentionLabel(keptSource, $_) : null);
+	const keptTitle = $derived(keptShown ? retentionTitle(keptSource, $_) : null);
 
 	// ---- colophon fit: measured on the width the row gives it, never on the viewport.
 	let rest = $state<HTMLElement | null>(null);

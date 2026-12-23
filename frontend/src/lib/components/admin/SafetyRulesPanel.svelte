@@ -33,8 +33,10 @@
 		return data;
 	}
 	async function load() { loading = true; error = ''; try { policy = (await request()).policy; } catch (cause) { error = cause instanceof Error ? cause.message : $_('safety.load_failed'); } finally { loading = false; } }
-	async function save() { saving = true; error = ''; saved = ''; try { policy = (await request({ method: 'PUT', body: JSON.stringify(policy) })).policy; saved = $_('safety.rules_saved'); } catch (cause) { error = cause instanceof Error ? cause.message : $_('safety.save_failed'); } finally { saving = false; } }
+	async function save() { saving = true; error = ''; saved = ''; try { policy = (await request({ method: 'PUT', body: JSON.stringify(policy) })).policy; saved = $_(policy.enabled || !policy.rules.length ? 'safety.rules_saved' : 'safety.rules_saved_paused'); } catch (cause) { error = cause instanceof Error ? cause.message : $_('safety.save_failed'); } finally { saving = false; } }
 	function addRule() {
+		// Whoever writes the first rule wants it to work; the switch for all of them starts off.
+		if (!policy.rules.length) policy.enabled = true;
 		policy.rules = [...policy.rules, { id: crypto.randomUUID(), enabled: true, name: $_('safety.new_rule'), pattern: '', match: 'contains', caseSensitive: false, action: 'flag', timeoutMinutes: 10, reason: null }];
 	}
 	function removeRule(id: string) { policy.rules = policy.rules.filter(rule => rule.id !== id); }
@@ -48,7 +50,7 @@
 <div class="safety-center">
 	<section class="sc-hero">
 		<div><h2>{$_('safety.hero_title')}</h2><p>{$_('safety.hero_desc')} <code>{$_('safety.example_rule')}</code>.</p></div>
-		<label class="master"><input type="checkbox" bind:checked={policy.enabled} /><span>{policy.enabled ? $_('safety.rules_active') : $_('safety.rules_paused')}</span></label>
+		<label class="master"><input type="checkbox" bind:checked={policy.enabled} /><span>{$_('safety.rules_switch')}</span></label>
 	</section>
 	<section class="sc-note"><strong>{$_('safety.principle_title')}</strong><span>{$_('safety.principle_desc')}</span></section>
 	<section class="sc-note"><strong>{$_('safety.scope_title')}</strong><span>{$_('safety.scope_desc_1')} <b>{$_('pc.eyebrow')}</b>{$_('safety.scope_desc_2')}</span></section>

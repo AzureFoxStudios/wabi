@@ -240,11 +240,12 @@ fn upload_byte_range(value: &str, total: u64) -> Option<(u64, u64)> {
 #[exclude = "*.gitkeep"]
 struct StaticAssets;
 
-/// Whether this is a read of an emoji file that is really in this build.
+/// Whether this is a read of an emoji or sticker file that is really in this build.
+/// The picker shows dozens of them at once.
 pub(crate) fn is_embedded_emoji_file(method: &Method, uri: &Uri) -> bool {
     let path = uri.path().trim_start_matches('/');
     (method == Method::GET || method == Method::HEAD)
-        && path.starts_with("openmoji/")
+        && (path.starts_with("openmoji/") || path.starts_with("stickers/"))
         && !path.contains("..")
         && StaticAssets::get(path).is_some()
 }

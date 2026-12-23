@@ -25,9 +25,8 @@ function parseStl(bytes: ArrayBuffer): WorkerResponse {
   try {
     const geometry = new STLLoader().parse(bytes);
 
-    if (!geometry.getAttribute('normal')) {
-      geometry.computeVertexNormals();
-    }
+    // Many programs write 0 0 0 for every normal, which would leave the model black.
+    geometry.computeVertexNormals();
 
     const positionAttr = geometry.getAttribute('position');
     const normalAttr = geometry.getAttribute('normal');

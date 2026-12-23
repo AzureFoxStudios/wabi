@@ -126,7 +126,14 @@
       "title": "Galleries",
       "label": "Add to gallery from private conversations",
       "hint": "Lets you copy images and video from DMs and groups, including those with experimental encryption, into a gallery. Galleries are server-readable, so the copy can be seen by the gallery's members and the server operator. Off by default; this device only."
-    }
+    },
+    "all_settings": "All settings",
+    "privacy_who_reads": "Who can read your messages",
+    "dm_sending": "Sending in DMs and groups",
+    "auto_keys": "Update encryption keys automatically",
+    "auto_keys_hint": "When someone's devices change, a conversation with experimental encryption needs a new key. On: Wabi accepts the devices the server lists and updates the key without asking. Off: sending pauses until you choose \"Trust devices and update keys\".",
+    "readable_default": "Start new conversations server-readable",
+    "readable_default_hint": "On: a new DM or group does not wait for encryption. Your messages there are sent server-readable, so the server operator can read them, and the conversation says \"Server-readable by choice\". Other members choose for themselves. Conversations that already use experimental encryption are not changed."
   },
   "login": {
     "tabs": {
@@ -375,7 +382,8 @@
       "click_enlarge_with_options": "Click to enlarge, right-click for options",
       "audio_not_supported": "Your browser does not support the audio element.",
       "embedded_image_alt": "Embedded image",
-      "model_fallback_name": "3D model"
+      "model_fallback_name": "3D model",
+      "show_more_files": "{count, plural, one {Show # more file} other {Show # more files}}"
     },
     "zip_preview": {
       "show": "Preview ZIP contents",
@@ -925,7 +933,13 @@
     "shared_role": "Shared · {role}",
     "draft_kept": "Draft kept on this device",
     "scope_device": "Saved on this device · not shared",
-    "scope_community": "Visible to members of {community}"
+    "scope_community": "Visible to members of {community}",
+    "scope_appearance": "Theme and background image follow your account",
+    "scope_layout": "Navigation side and the server rail follow your account.",
+    "scope_layout_presets": "Navigation side, the server rail and layout presets follow your account.",
+    "scope_profile": "Your profile is visible to members of {community}",
+    "scope_admin": "Changes here apply to everyone in {community}",
+    "this_community": "this community"
   },
   "states": {
     "loading": "Loading…",
@@ -1125,7 +1139,19 @@
     "revision_replaced_by": "Replaced by {name}",
     "revision_until": "Until {time}",
     "revision_viewing": "Viewing the version that was replaced on {time}",
-    "revision_user": "User #{id}"
+    "revision_user": "User #{id}",
+    "changed_while_writing": "Somebody changed this page while you were writing. Your text is still here. Save again to put it in place of theirs (theirs stays in the page history), or cancel to read theirs first.",
+    "not_saved_because": "Not saved: {reason} Your draft is still here.",
+    "not_created": "The page could not be created. Your draft is still here.",
+    "needs_title": "Give the page a title to save it.",
+    "status_saving": "Saving…",
+    "status_failed": "Save failed. Your draft is still here.",
+    "status_unsaved": "Unsaved changes",
+    "status_saved": "Saved",
+    "status_unchanged": "No changes yet",
+    "status_creating": "Creating…",
+    "status_unsaved_draft": "Unsaved draft",
+    "status_new_draft": "New draft"
   },
   "planner": {
     "new_task": "New task",
@@ -1936,7 +1962,8 @@
     "cause_bio": "The server did not accept that About me.",
     "cause_other": "The server did not save it. Try again in a moment.",
     "not_confirmed": "Not confirmed.",
-    "not_saved": "Not saved."
+    "not_saved": "Not saved.",
+    "no_email_recovery_owner": "There is no email recovery, and nobody else can reset the owner's password. Keep recovery codes: you make them in Admin › People."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -2270,7 +2297,7 @@
   "message_content": {
     "album_deleted_status": "Deleted",
     "album_uploading_status": "Uploading",
-    "album_items_count": "{count} items",
+    "album_items_count": "{count, plural, one {# item} other {# items}}",
     "album_empty_status": "Empty album",
     "album_deleted_support": "This album was deleted. The chat message remains for history.",
     "album_uploading_support": "Uploading files into this shared album now.",
@@ -4326,7 +4353,8 @@
     "reload": "Reload",
     "staff_rank_note": "Staff rank. Given in People, never self-picked.",
     "self_pick": "Members can pick this role themselves in Welcome",
-    "rooms_note": "Only people holding the role can see and use the room. Moderators, admins and the owner can always open it. For a room moderators must not see, set its minimum rank to Admin in Channels instead."
+    "rooms_note": "Only people holding the role can see and use the room. Moderators, admins and the owner can always open it. For a room moderators must not see, set its minimum rank to Admin in Channels instead.",
+    "voice_room": "Voice room"
   },
   "compression": {
     "na": "n/a",
@@ -4987,9 +5015,11 @@
     "owner": "Owner",
     "you": "You",
     "remove_aria": "Remove {name} from group",
-    "remove_title": "Remove from group",
+    "remove_title": "Remove {name} from the group?",
     "confirm_failed": "Could not confirm the group change",
-    "leave": "Leave Group"
+    "leave": "Leave Group",
+    "remove_body": "They no longer get new messages here. Somebody in the group can add them again.",
+    "remove_confirm": "Remove"
   },
   "transfer_center": {
     "someone": "Someone not on this server",
@@ -6495,7 +6525,8 @@
     "gif_caption_preview": "GIF caption preview: {text}",
     "gif_caption_placeholder": "GIF caption (used when sending from the GIF picker)",
     "gif_caption_label": "GIF caption",
-    "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out."
+    "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out.",
+    "reference_too_long": "The reference does not fit after the text in the message box. Send or shorten that first."
   },
   "dm_hub": {
     "and_more": " and {count} more",
@@ -6954,7 +6985,8 @@
     "discussion_desc": "Messages shared with the people in this project.",
     "no_project": "No project yet",
     "no_project_desc": "Create a Planning channel to share cards and wiki pages with your team and authorized agents.",
-    "create": "Create project"
+    "create": "Create project",
+    "no_project_member": "This server has no project yet. The owner or an admin can create one."
   },
   "qsp": {
     "conflict": "Conflicting changes",
@@ -7344,7 +7376,7 @@
     "load_failed": "Could not load the shared board.",
     "sign_in_view": "Sign in to view this project.",
     "history_failed": "Could not load estimate history.",
-    "card_changed": "This card changed to {status} by member #{id}. Your draft is still here; review before saving again.",
+    "card_changed": "{name} changed this card while you had it open, so it was not saved yet. Your text is still here. Look it over, then save again.",
     "card_removed": "This card changed or was removed. Your draft is still here; refresh before saving again.",
     "no_edit_access": "You no longer have access to edit this project.",
     "save_failed_status": "Could not save the card ({status}).",
@@ -7410,7 +7442,10 @@
     "sum_working": "in progress",
     "sum_done": "done",
     "discard_title": "Discard your changes to this card?",
-    "discard_body": "They have not been saved."
+    "discard_body": "They have not been saved.",
+    "both_changed": "You both changed the following. Saving keeps yours and replaces theirs:",
+    "archive_title": "Archive “{title}”?",
+    "archive_body": "It leaves the board for everyone. The app has no way to bring it back; it stays in the history."
   },
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
@@ -7629,7 +7664,8 @@
     "place_kept": "Your place is kept.",
     "place_kept_desc": "Reading position, bookmarks, and notes are saved on this device. Reopen the same document to continue.",
     "place_kept_local": "Local files are not uploaded. Documents remain available in Recent reads for this session.",
-    "image_viewer": "Image viewer"
+    "image_viewer": "Image viewer",
+    "not_text": "The Reader opens text, Markdown and HTML. It cannot open {name}."
   },
   "ucl": {
     "in_room": "In {name}",
@@ -7689,7 +7725,7 @@
     "added_other": "Added {n} files to \"{album}\".",
     "add_failed": "Couldn’t add the files to the album. Nothing was added.",
     "added_status": "Added {n}",
-    "items_count": "{n} items",
+    "items_count": "{n, plural, one {# item} other {# items}}",
     "click_upload": "Click to upload",
     "open_albums_latest": "Open Albums to browse the latest additions or add more files.",
     "upload_done": "Upload finished. Open Albums to browse what was added or click again to add more.",
@@ -7843,7 +7879,7 @@
     "scope_desc_1": "These rules apply to community spaces. DMs and private groups are reports-only unless an admin explicitly opts them into automation under",
     "scope_desc_2": ". Messages sent with experimental encryption are outside server-side scanning.",
     "loading": "Loading safety rules…",
-    "rules_count": "{count} rules",
+    "rules_count": "{count, plural, one {# rule} other {# rules}}",
     "first_match": "First matching enabled rule wins.",
     "add_rule": "+ Add rule",
     "rule_name_label": "Rule name",
@@ -7871,7 +7907,9 @@
     "admins_mode_owner_only": "Only the server owner can change this.",
     "admins_mode_saved": "Saved.",
     "admins_mode_load_failed": "Could not load this setting.",
-    "admins_mode_error": "Could not save. Nothing changed."
+    "admins_mode_error": "Could not save. Nothing changed.",
+    "rules_switch": "Use these rules",
+    "rules_saved_paused": "Saved, but none of these rules works yet: “Use these rules” is off."
   },
   "detached": {
     "opening": "Opening…",
@@ -8286,7 +8324,8 @@
     "entry_mode_hint": "Counts from the next time somebody joins.",
     "listen_only_speakers_label": "Who can speak when the room is listen-only",
     "listen_only_speakers_hint": "Used only while the room is listen-only, from the next time somebody joins. The owner can always speak.",
-    "listen_only_owner_hint": "Only the owner can choose “Only the owner” or change away from it."
+    "listen_only_owner_hint": "Only the owner can choose “Only the owner” or change away from it.",
+    "who_change_text_kept": "Name, description{extra}."
   },
   "dmconv": {
     "group_message": "Group message",
@@ -9812,7 +9851,10 @@
     "sending": "Sending…",
     "unconfirmed": "Delivery not confirmed. Check this conversation before sending again.",
     "save_unconfirmed": "Earlier save status is unconfirmed.",
-    "check_history": "Check this conversation’s history before sending again."
+    "check_history": "Check this conversation’s history before sending again.",
+    "take_back": "Back to the message box",
+    "remove": "Remove",
+    "box_closed": "The message box cannot take it right now. The text stays here."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"
@@ -9914,7 +9956,7 @@
     "intro_admins": "Admins help you run the server. Only you make somebody an admin, so you can also decide this later.",
     "intro_moderators": "Moderators look after the rooms day to day and rank below admins.",
     "intro_guests": "Guests are visitors without an account. Whether they may come in at all is under {place}.",
-    "intro_bots": "Bots are accounts for programs. A new server has none; you add them yourself.",
+    "intro_bots": "Bots are accounts for programs. A new server has one, hermes-bot, which does nothing until you connect a program to it.",
     "about_staff_peer_actions": "Off: an admin cannot mute another admin, time them out or take their role away; only you can. On: they can do it to each other, never to you.",
     "about_channel_deletion": "Deleting a channel takes it and its messages away for everyone, and the app cannot bring it back.",
     "about_word_filters_for_admins": "Word filters act on messages with words you list under {place}. A new server has none, so this matters once you add some.",
@@ -10244,5 +10286,61 @@
     "copied_instead": "This cannot be shared from here, so it was copied.",
     "failed": "That could not be shared.",
     "file_failed": "The file could not be read, so nothing was shared."
+  },
+  "device_keys": {
+    "title": "Your device keys",
+    "about": "Each browser and each installed app keeps its own key for experimental encryption in DMs and groups. Changing network, Wi-Fi or hotspot never makes a new one. Clearing site data, a private window, another browser or the desktop app does. Up to {count} can be active at once.",
+    "unnamed": "Unnamed device",
+    "loading": "Loading your devices…",
+    "load_failed": "Your devices could not be loaded",
+    "retry": "Try again",
+    "none": "No device keys yet. One is made the first time this device opens a DM or group.",
+    "name": "Device name",
+    "save": "Save",
+    "cancel": "Cancel",
+    "rename": "Rename",
+    "remove": "Remove",
+    "remove_ask": "Remove…",
+    "keep": "Keep",
+    "this_device": "This device",
+    "dates": "Last opened {opened} · added {added}",
+    "fingerprint": "Key fingerprint",
+    "removing": "Removing a device stops it receiving new messages' keys. It cannot be undone, and a removed device makes a new key if it opens Wabi again. Your conversations ask for a key update before the next message is sent.",
+    "remove_stale": "{count, plural, one {Remove # not opened in {days} days} other {Remove # not opened in {days} days}}",
+    "remove_others": "Remove all {count} other devices",
+    "remove_others_ask": "Remove all other devices…",
+    "removed": "Removed {name}.",
+    "removed_stale": "{count, plural, one {Removed # unused device.} other {Removed # unused devices.}}",
+    "removed_others": "Removed every other device.",
+    "removed_some": "Removed {done} of {count}. The rest could not be removed; try again.",
+    "remove_failed": "That device could not be removed. Try again.",
+    "rename_failed": "The name could not be saved. Try again.",
+    "unknown": "unknown",
+    "today": "today",
+    "yesterday": "yesterday",
+    "days_ago": "{count} days ago"
+  },
+  "connection_badge": {
+    "offline": "Offline",
+    "connecting": "Connecting…",
+    "reconnecting": "Reconnecting…",
+    "unreachable": "Server unreachable",
+    "keeps_trying": "Wabi keeps trying and connects by itself when the server answers. What you typed stays here."
+  },
+  "rdw": {
+    "discard_title": "Discard this draft?",
+    "discard_body": "What you changed in this text is deleted from this device. The original stays."
+  },
+  "server": {
+    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown."
+  },
+  "audience_ws": {
+    "to_decks": "Go to presentations"
+  },
+  "image_viewer": {
+    "link_copied": "Link copied.",
+    "image_copied": "Picture copied.",
+    "copy_failed": "That could not be copied.",
+    "download_failed": "The picture could not be downloaded."
   }
 }

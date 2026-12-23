@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
@@ -28,37 +29,9 @@
 	}
 </script>
 
-<div
-	class="modal-overlay"
-	role="button"
-	tabindex="0"
-	on:click={closeModal}
-	on:keydown={(event) => {
-		const tag = (event.target as HTMLElement).tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-		if (event.key === 'Enter' || event.key === ' ') {
-			event.preventDefault();
-			closeModal();
-		}
-	}}
->
-	<div
-		class="modal day-detail-modal"
-		role="button"
-		tabindex="0"
-		on:click|stopPropagation
-		on:keydown|stopPropagation={(event) => {
-			const tag = (event.target as HTMLElement).tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-			}
-		}}
-	>
-		<div class="modal-header">
-			<h2>{new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
-			<button type="button" class="w-ibtn" aria-label={$_('common.close')} title={$_('common.close')} on:click={closeModal}><Icon name="x" /></button>
-		</div>
+<BaseModal isOpen onClose={closeModal} size="md" title={new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
+	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
+	<div class="planner-dialog planner"><div class="modal modal--framed day-detail-modal">
 		<div class="day-detail-content">
 			{#if selectedDayEvents.length > 0}
 				<div class="detail-section">
@@ -134,5 +107,5 @@
 				<Icon name="plus" size={14} />{$_('day_modal.add_event')}
 			</button>
 		</div>
-	</div>
-</div>
+	</div></div>
+</BaseModal>

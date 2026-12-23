@@ -58,17 +58,20 @@
 <details class="sc-panel rules-editor" open={startOpen}>
 	<summary><strong>{$_('crp.title')}</strong><span>{$_('crp.summary_hint')}</span></summary>
 	{#if error}<p class="sc-error" role="alert">{error}</p>{/if}
-	{#if saved}<p class="sc-note" role="status">{saved}</p>{/if}
 	{#if loading}<p>{$_('crp.loading')}</p>{:else}
 		<label class="text">{$_('crp.rules_text')}<textarea class="w-field" bind:value={text} rows="9" maxlength="12000" placeholder={$_('crp.rules_ph')}></textarea></label>
 		<p class="sc-hint">{$_('crp.hint')}</p>
 		<label class="check"><input type="checkbox" bind:checked={requireAckBeforePosting} /> {$_('crp.ack')}</label>
 		<label class="check"><input type="checkbox" bind:checked={materialChange} /> {$_('crp.material')}</label>
 		<div class="actions"><span>{$_('crp.published_rev', { values: { revision: published?.revision ?? 0 } })}</span><button type="button" class="w-btn" onclick={save} disabled={saving || (!text.trim() && requireAckBeforePosting)}>{saving ? $_('crp.publishing') : $_('crp.publish')}</button></div>
+		{#if saved}<p class="sc-note" role="status">{saved}</p>{/if}
 	{/if}
 </details>
 
 <style>
+	summary { display: grid; gap: 2px; cursor: pointer; }
+	summary strong { color: var(--w-text); font: var(--w-t-subhead); }
+	summary span { color: var(--w-mute); font: var(--w-t-small); }
 	.text {
 		display: grid;
 		gap: 4px;

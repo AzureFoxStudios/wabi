@@ -473,3 +473,37 @@ describe('truthful vocabulary (§9.2)', () => {
 		expect(popover).toContain('aria-labelledby={titleId}');
 	});
 });
+
+/** The catalog a screen reads from (`t: $_`): its English is the wording checked above. */
+describe('the words come from the catalog when a screen passes its translator', () => {
+	const load = (code: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../i18n/locales/${code}.json`, import.meta.url)), 'utf8'));
+	const translator = (code: string) => {
+		const catalog = load(code);
+		return (key: string, options?: { values?: Record<string, unknown> }) => {
+			const text = key.split('.').reduce((node, part) => node?.[part], catalog);
+			if (typeof text !== 'string') throw new Error(`${code} has no ${key}`);
+			return text.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
+		};
+	};
+	const everything = (t?: ReturnType<typeof translator>) => PRIVACY_STATES.flatMap((state) => [false, true].flatMap((conversation) => [
+		...(['desktop', 'phone'] as const).flatMap((surface) => {
+			const { word, sentence, title } = privacyWords(state, { surface, conversation, t });
+			return [word, sentence, title];
+		}),
+		privacyPopoverBody(state, { conversation, t }),
+		...privacyFacts(state, { conversation, room: '#a', retention: '24h', t }).flatMap(({ term, value }) => [term, value])
+	])).concat(['live', 'forever', '1h', '7d', '30s', '5m'].flatMap((kept) => [retentionLabel(kept, t) ?? '', retentionTitle(kept, t) ?? '', retentionFact(kept, t) ?? '']));
+
+	test('English says the same with and without it', () => {
+		expect(everything(translator('en'))).toEqual(everything());
+		expect(translator('en')('privacy.explanation')).toBe(PRIVACY_EXPLANATION);
+		expect(translator('en')('privacy.link')).toBe(PRIVACY_LINK_LABEL);
+	});
+	test('Spanish and Thai say all of it in their own words', () => {
+		const english = everything();
+		for (const code of ['es', 'th']) {
+			const words = everything(translator(code));
+			words.forEach((text, index) => { if (english[index] && english[index] !== '#a') expect(text).not.toBe(english[index]); });
+		}
+	});
+});
