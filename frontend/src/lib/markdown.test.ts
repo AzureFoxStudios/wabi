@@ -4,6 +4,7 @@ import { unknownTagsAsText } from './markdown';
 test('what only looks like a tag stays readable, and HTML stays HTML', () => {
 	expect(unknownTagsAsText('List<String> of <name>')).toBe('List&lt;String&gt; of &lt;name&gt;');
 	expect(unknownTagsAsText('<A href="x">hi</a> <br/>')).toBe('<A href="x">hi</a> <br/>');
+	expect(unknownTagsAsText('<image src="x">')).toBe('<image src="x">');
 	expect(unknownTagsAsText('<b-c d>e</b-c>')).toBe('&lt;b-c d&gt;e&lt;/b-c&gt;');
 });
 
