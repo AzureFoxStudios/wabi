@@ -5,6 +5,9 @@
 	import ReactionPickerPopover from './ReactionPickerPopover.svelte';
 	import MessageContextMenu from '../MessageContextMenu.svelte';
 	import ReportMessageDialog from '../ReportMessageDialog.svelte';
+	import { offeredRemoval, type AiRemoval } from '$lib/aiRoomRemoval';
+	import { askAndRemoveAi } from '$lib/aiRoomRemovalPrompt';
+	import { roomAiListOf } from '$lib/roomAiPlace';
 	import ForwardDialog from '../ForwardDialog.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import ImageLightbox from '../ImageLightbox.svelte';
@@ -85,6 +88,11 @@
 		contextMenuVisible = false;
 		showReportDialog = true;
 	}
+	$: aiRemoval = offeredRemoval($roomAiListOf(reportChannelId), contextMenuMessage);
+	function handleRemoveAi(removal: AiRemoval) {
+		contextMenuVisible = false;
+		void askAndRemoveAi(removal, reportChannelId);
+	}
 	function closeReport() {
 		showReportDialog = false;
 		reportMessage = null;
@@ -145,6 +153,7 @@
 		onAddReaction={handleAddReaction}
 		onTranslate={handleTranslate}
 		onReport={handleReport}
+		onRemoveAi={aiRemoval ? () => aiRemoval && handleRemoveAi(aiRemoval) : undefined}
 		roomKeepReason={contextMenuKeepReason}
 		quickMentionEnabled={quickMentionEnabled}
 		personalPinsEnabled={personalPinsEnabled}

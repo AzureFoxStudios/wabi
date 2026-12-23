@@ -75,7 +75,7 @@
     "dompurify": "3.5.1",
     "katex": "0.18.4",
     "livekit-client": "2.22.1",
-    "maplibre-gl": "5.20.0",
+    "maplibre-gl": "5.24.2",
     "marked": "18.0.12",
     "motion": "13.2.0",
     "opus-recorder": "8.0.5",

@@ -425,8 +425,7 @@ Every request, on any bot, is also paused when the person who asked can no longe
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
-**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). In the app there are
-the Allow page and the owner's switch for rooms; for asking, approving, pausing, connecting, rooms, "who may call it" and the log there is no screen yet.
+**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). The page where a member asks for one and runs it is not built yet.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
 The member is then the AI's keeper. Nobody is given its key, the keeper included, and the owner's "new key" route refuses it.
@@ -463,12 +462,16 @@ The member is then the AI's keeper. Nobody is given its key, the keeper included
   answer 503, and **every** bot is refused, because the server cannot tell whose it is. The owner can still switch off any bot, retire, and act
   as staff. Damaged, taken away or replaced by a copy that lacks a known AI while the server runs: members' AIs are refused, the owner's go on.
   A pause by the owner in that time is kept in memory and saved after the repair; a restart in between forgets it.
+- **Who learns whose it is.** `GET /api/channels/{id}/ai-accounts` answers whoever can open the room. Registered people read the keeper's
+  name. A guest, and an AI, reads "a member's AI" without a name or an id, also when the keeper is in the same room. Who pays for one of the owner's
+  AIs is not said, and an AI whose keeper cannot be read is "unknown", never the owner's. Only staff read which AIs they could take out of
+  the room now; that also tells them whether they rank above its keeper. An AI that left the room is not in the list, so its old messages say "Bot".
 - **What it does not stop:** a file whose fingerprint or open `/uploads` link the AI knows, as for every signed-in account; what the
   AI already read, which the maker of the AI has too; what the AI's own program does unasked, such as writing in a forum of a room it is in; whoever runs the server, who can read and change every file here. A room's list still names the AI while its keeper is away.
 
 Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.md#ai-accounts-who-stands-above-them), design in
 [the plan](plans/2026-12-23-members-own-ai.md). Contracts: `tests/member_ai_contract.rs`, `tests/member_ai_reach_contract.rs`,
-`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/member_ai_sign_in_contract.rs`,
+`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/room_ai_accounts_contract.rs`, `tests/member_ai_sign_in_contract.rs`,
 `tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`.
 
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not

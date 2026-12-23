@@ -38,6 +38,7 @@ pub mod instance_sidecars;
 pub mod instance_operations;
 pub mod instance_checkpoint;
 pub mod checkpoint_jobs;
+pub mod game_rooms;
 #[cfg(target_os = "linux")]
 pub mod recovery_peer_jobs;
 #[cfg(target_os = "linux")]

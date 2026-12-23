@@ -1124,6 +1124,13 @@
   },
   {
    "method": "GET",
+   "path": "/channels/ai-states",
+   "handler": "super::room_ai_accounts::states",
+   "source": "core/crates/wabi-server/src/api/channels.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/channels/{channel_id}/reactions",
    "handler": "list_channel_reactions",
    "source": "core/crates/wabi-server/src/api/channels.rs",
@@ -1147,6 +1154,13 @@
    "method": "PATCH",
    "path": "/channels/{id}",
    "handler": "update_channel",
+   "source": "core/crates/wabi-server/src/api/channels.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/channels/{id}/ai-accounts",
+   "handler": "super::room_ai_accounts::accounts",
    "source": "core/crates/wabi-server/src/api/channels.rs",
    "gate": null
   },

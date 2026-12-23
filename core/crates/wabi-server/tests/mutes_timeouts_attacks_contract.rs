@@ -210,7 +210,7 @@ async fn nobody_sees_a_timed_out_person_typing() {
     w.s.state.set_addon_enabled("game-sync", true).await.unwrap();
     let mut watcher = w.client(w.s.owner).await;
     let mut m = w.client(w.s.member).await;
-    for c in [&watcher, &m] { c.emit("join-channel", json!(w.text)).await; c.emit("game:join", json!({"channelId": w.text})).await; }
+    for c in [&mut watcher, &mut m] { c.emit("join-channel", json!(w.text)).await; c.event("channel-messages").await; c.emit("game:join", json!({"channelId": w.text})).await; }
     m.settle().await; watcher.settle().await;
     w.s.state.get_blacklist().await.unwrap().restrict_channel(&w.main, w.s.member as i64, "x", Some(now() + 600)).await.unwrap();
     m.emit("typing", json!({"channelId": w.text})).await;

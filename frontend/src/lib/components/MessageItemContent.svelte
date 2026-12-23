@@ -17,6 +17,8 @@
 	import MessageReactions from './message/MessageReactions.svelte';
 	import { messageItemTransition } from './message/messageItemAnimation';
 	import MessageHeader from './message/MessageHeader.svelte';
+	import { accountOf, whoseAi } from '$lib/roomAiAccounts';
+	import { isAiAuthor, roomAiListOf, wantAiAuthor } from '$lib/roomAiPlace';
 	import MessageEditForm from './message/MessageEditForm.svelte';
 	import MessagePersistenceRow from './message/MessagePersistenceRow.svelte';
 	import MessageDeliveryRow from './message/MessageDeliveryRow.svelte';
@@ -114,6 +116,9 @@
 	};
 
 
+	$: writtenByAi = $isAiAuthor(message, author);
+	$: if (writtenByAi) wantAiAuthor(currentChannel, message.userId);
+	$: aiWhose = writtenByAi ? whoseAi($_, accountOf($roomAiListOf(currentChannel), message.userId)) : null;
 	$: forwardBlocked = serverReadableActionBlock(
 		'forward',
 		message,
@@ -316,6 +321,8 @@
 			{displayUsername}
 			{message}
 			{deletionLabel}
+			isBot={writtenByAi}
+			{aiWhose}
 			{isPersonalPinned}
 			{groupedWithPrevious}
 			{displayEnhancementSettingsStore}

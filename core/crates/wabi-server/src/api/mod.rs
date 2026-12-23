@@ -55,6 +55,7 @@ pub mod project_tasks;
 pub mod project_runs;
 pub mod public;
 pub mod retention_policy;
+mod room_ai_accounts;
 pub mod routes;
 pub mod server_center;
 pub mod server_rules;

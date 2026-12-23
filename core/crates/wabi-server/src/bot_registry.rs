@@ -245,6 +245,12 @@ impl BotRegistry {
         .await
     }
 
+    /// The bots whose key is switched off. Waits for the registry: hold no bot
+    /// credential.
+    pub async fn switched_off(&self) -> HashSet<u64> {
+        self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
+    }
+
     /// True if `bot_user_id` has a bot account (enabled or disabled). Never
     /// waits on the registry lock, so it is safe under a held
     /// `BotCredentialGuard`. A read that overlaps a create sees the list as it

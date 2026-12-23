@@ -10,6 +10,10 @@
 	export let displayUsername: string;
 	export let message: Message;
 	export let deletionLabel: string | null;
+	/** An AI account wrote this. */
+	export let isBot = false;
+	/** Whose AI wrote this ("hana's AI"), for a message by an AI; null when it is not known. */
+	export let aiWhose: string | null = null;
 	export let isPersonalPinned: boolean;
 	export let groupedWithPrevious: boolean;
 	export let displayEnhancementSettingsStore: any;
@@ -25,8 +29,8 @@
 	export let formatTimeTooltip: (timestamp: number) => string;
 
 	/** The role word after a name (D5): a word, never a glyph, never accent or seal. */
-	function roleWord(user: User | undefined, bot: boolean): { word: string; title: string } | null {
-		if (bot) return { word: 'Bot', title: 'Bot account' };
+	function roleWord(user: User | undefined, bot: boolean, t: (key: string) => string): { word: string; title: string } | null {
+		if (bot) return { word: t('room_ai.bot'), title: t('room_ai.title_bot') };
 		if (!user) return null;
 		const tone = getTopRoleBadgeTone(user);
 		const shown = shouldShowStaffTag(user) || (tone === 'owner' && Boolean(getTopRoleBadgeLabel(user)));
@@ -37,7 +41,7 @@
 		return null;
 	}
 
-	$: role = roleWord(author, Boolean(author?.isBot || message.isBot));
+	$: role = roleWord(author, isBot, $_);
 	// Compact is the clock the gutter already shows; Complete and Detailed carry the date as well,
 	// so that stamp is shown after the name at every width (styles/stream.css).
 	$: fullStamp = Boolean(displayEnhancementSettingsStore?.timestampDisplayMode && displayEnhancementSettingsStore.timestampDisplayMode !== 'compact');
@@ -64,6 +68,8 @@
 			{/if}
 			{#if role}
 				<span class="w-role" title={role.title}>{role.word}</span>
+				<!-- Not in the role's capitals: a name is shown as it is written. -->
+				{#if aiWhose && isBot}<span class="ai-whose"><span class="ai-whose__dot" aria-hidden="true">·</span><bdi>{aiWhose}</bdi></span>{/if}
 			{/if}
 			<RoleBadge user={author} size="sm" mode="custom" />
 			<SteamStatusBadge user={author} />
@@ -90,3 +96,16 @@
 		</span>
 	</div>
 {/if}
+
+<style>
+	.ai-whose {
+		min-width: 0;
+		margin-inline-start: -3px;
+		overflow-wrap: anywhere;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.ai-whose__dot {
+		margin-inline-end: 5px;
+	}
+</style>

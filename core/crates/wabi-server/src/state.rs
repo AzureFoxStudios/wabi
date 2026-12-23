@@ -135,6 +135,7 @@ pub struct AppState {
     pub node_registry: NodeRegistry,
     /// What the helper machines for calls said about themselves
     pub(crate) media_nodes: crate::api::media_node_catalog::MediaNodeCatalog,
+    pub(crate) game_rooms: crate::game_rooms::GameRooms,
     /// Job queue for helper-node worker offload
     pub job_queue: JobQueue,
     /// Content-addressed blob registry
@@ -871,6 +872,7 @@ impl AppState {
             upload_state: UploadState::new(),
             node_registry,
             media_nodes,
+            game_rooms: Default::default(),
             job_queue,
             blob_registry,
             bot_registry,

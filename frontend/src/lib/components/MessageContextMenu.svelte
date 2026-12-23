@@ -35,6 +35,7 @@
 	export let onQuickMention: (() => void) | undefined = undefined;
 	export let onTogglePersonalPin: (() => void) | undefined = undefined;
 	export let onReport: (() => void) | undefined = undefined;
+	export let onRemoveAi: (() => void) | undefined = undefined;
 	export let quickMentionEnabled = true;
 	export let personalPinsEnabled = true;
 	export let isPersonalPinned = false;
@@ -73,9 +74,9 @@
 	// `visible` is intentionally an explicit dependency. Translator settings live
 	// in localStorage, so reopening the menu must rebuild actions after an Add-ons
 	// settings change without requiring a page reload.
-	$: items = buildItems(visible, message, roomKeepReason, hasGalleryMedia, $privateMediaToGallery, albumsAgreed);
+	$: items = buildItems(visible, message, roomKeepReason, hasGalleryMedia, $privateMediaToGallery, albumsAgreed, onRemoveAi);
 
-	function buildItems(_menuVisible: boolean, _message: Message, _room: KeepReason | null, galleryMedia: boolean, galleryAllowed: boolean, albumsOpen: boolean): MenuEntry[] {
+	function buildItems(_menuVisible: boolean, _message: Message, _room: KeepReason | null, galleryMedia: boolean, galleryAllowed: boolean, albumsOpen: boolean, removeAi: (() => void) | undefined): MenuEntry[] {
 		return buildMessageMenu({
 			t: get(_),
 			isOwn: isOwnMessageByIdentity,
@@ -109,6 +110,7 @@
 			onPin,
 			onTogglePersonalPin,
 			onReport,
+			onRemoveAi: removeAi,
 			onDelete
 		});
 	}

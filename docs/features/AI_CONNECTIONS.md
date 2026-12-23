@@ -178,7 +178,7 @@ lasts a minute. Other sites cannot show the page in a frame.
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
 that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
-may do. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
+may do. The owner answers in Server Center › AI. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
 
 The Allow page works for such an AI. The steps before it have **no screen yet** and are requests to the server:
 

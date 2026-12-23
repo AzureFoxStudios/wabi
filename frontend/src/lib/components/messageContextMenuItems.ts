@@ -56,6 +56,8 @@ export interface MessageMenuInput {
 	onPin?: Action;
 	onTogglePersonalPin?: Action;
 	onReport?: Action;
+	/** Present only while the server would let this person take this AI out of the room (aiRoomRemoval.ts). */
+	onRemoveAi?: Action;
 	onDelete: Action;
 }
 
@@ -127,6 +129,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 
 	const moderate: MenuEntry[] = [];
 	if (input.onReport && !input.isOwn) moderate.push({ id: 'report', label: 'Report message', icon: 'flag', seal: true, onSelect: input.onReport });
+	if (input.onRemoveAi) moderate.push({ id: 'remove-ai', label: t('room_ai.remove'), icon: 'logout', seal: true, onSelect: input.onRemoveAi });
 
 	const list: MenuEntry[] = [];
 	[respond, share, edit, moderate].forEach((group, index) => {

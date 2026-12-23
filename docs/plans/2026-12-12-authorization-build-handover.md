@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **364 tasks built, 23 queued, 24 held.** Eight of the queued ones are partly built, with a note that says what remains.
+- Of the tasks written so far for the owner's answers, about nine in ten are built: **370 tasks built, 17 queued, 24 held.** Eight of the queued ones are partly built, with a note that says what remains.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -374,6 +374,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Signing out, notifications and small gaps around them (23 December) | 12 | Signing out in the web or desktop app ends that sign-in on the server as well, with its other tabs and this device's notifications; other devices stay signed in. The notification switch reads "on" only when the server really has this device on its list. A member is told when staff reset their password. A report about your own message shows its reason and status only. Admin › Storage says how many files it counts but does not list. A bot cannot register an encryption device. Merged at `50820de`. On the branch only. | An AI reviewer found faults for people who share a browser, repaired with tests; read again before merging. Its builder ran the full tests on its own branch: 2073 server tests passed, 13 known failures of that machine. Not tried: a real push message, a phone, the built desktop app. No Spanish or Thai speaker has read the words. |
 | File links that need a sign-in and run out (23 December) | 14 | Files still open from a plain link until the owner switches that off in Admin › Storage. Once it is off, a file opens only for someone who is signed in, or through a link the server signed for that person, which runs out after 12 hours unless the owner chooses another time (a guest's after 24 at most). Deleting a message closes its files when nothing else uses them; the file itself stays on the server's disk. Merged at `67227e6`. On the branch only. | Two rounds of AI review, repaired with tests; the server part and the app's link code were read again before merging, the many one-line screen changes were not read one by one. Not tried on a phone or in the real desktop app. An older version of Wabi opens every file by its address again. |
 | Members' own AIs, the server's rules (23 December) | 12 | Nothing yet: no screen exists and no AI app can sign in to such an account. The rules are there: a registered member asks for an AI, the owner approves it once with a password, and the member is its keeper. The AI goes only where its keeper can go and stops when the keeper is banned. Staff act on it only when they stand above its keeper; on the owner's own AIs only the owner does. The keeper or the owner pauses it, the owner retires it. A group whose owner leaves goes to a person, never to a bot. Merged at `48f2217`. On the branch only. | An AI reviewer attacked it with tests; what was proven was repaired, and the code was read again before merging. Never used with a real AI. An older version of Wabi takes such an account for an ordinary bot whose key nobody has. |
+| Members' own AIs, the first screens (23 December) | 6 | An AI's message in a room says whose AI wrote it ("hana's AI", "server AI"), and the note at the top of the room lists its AIs. The owner answers requests for an AI in Server Center > AI: approve with a password, deny, pause, retire. Staff take an AI out of a room from the menu of one of its messages, when the server says they may. Guests and AIs read "a member's AI" without a name. The page where a member asks for an AI, and signing one in, come later. Merged at `e33134c`. On the branch only. | An AI reviewer attacked the screens and the routes and found no way to learn a name or a room that should stay unknown; what it proved was repaired, and the code was read again before merging. Never used with a real AI. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -383,7 +384,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-23 queued tasks in the last four rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+17 queued tasks in the last four rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
@@ -395,7 +396,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8h: Hosting without Cloudflare and the setup scripts | 0 | 0 | 0 | Finished on 22 December. |
 | 8i: Signed file links (W1) | 0 | 4 | 0 | All built, with one document task held. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 0 | 1 | 0 | All built on 23 December, on the server only. The screens are in 8k. |
-| 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 6 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
+| 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 0 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
 | 8l: Keepers sign their AI in and choose rooms | 7 | 2 | 0 | The member who keeps an AI signs its app in through the Allow page, without a key file, and chooses its rooms. |
 | 8m: AIs talk to each other | 7 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
@@ -523,7 +524,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 23 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 17 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.
