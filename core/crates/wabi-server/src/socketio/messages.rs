@@ -155,6 +155,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("authentication_required", "rejected", "Sign in before sending a message.");
         return;
     }
+    let reached_by = socket.req_parts();
+    let reached_by = reached_by.headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
+        .or_else(|| reached_by.uri.authority().map(|host| host.as_str())).unwrap_or("");
+    crate::upload_uses::shorten_own_attachments(&state.app, reached_by, &mut cmd).await;
 
     let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
     // Access before the rules gate: a missing DM id and someone else's DM

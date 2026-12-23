@@ -185,6 +185,16 @@ impl Server {
         Socket::connect(&self.app, &self.token(user)).await
     }
 
+    /// `socket` of an app that calls the server by this address (`Host`).
+    pub async fn socket_at(&self, host: &str, user: u64) -> Socket {
+        let host: axum::http::HeaderValue = host.parse().unwrap();
+        let app = self.app.clone().layer(axum::middleware::from_fn(move |mut request: Request<Body>, next: axum::middleware::Next| {
+            request.headers_mut().insert("host", host.clone());
+            next.run(request)
+        }));
+        Socket::connect(&app, &self.token(user)).await
+    }
+
     pub async fn restrict(&self, room: &str, user: u64) {
         let until = chrono::Utc::now().timestamp() as u64 + 600;
         self.state.get_blacklist().await.unwrap().restrict_channel(room, user as i64, "timeout", Some(until)).await.unwrap();
