@@ -123,12 +123,15 @@ fn view(request: &Request) -> Value {
 async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
     require_owner(&state, &auth).await?;
     let all = all(&state)?;
+    let switched_off = state.bot_registry.switched_off().await;
     let mut rows = Vec::with_capacity(all.len());
     for request in &all {
         let member = request.member_user_id;
         let mut row = view(request);
         row["memberUserId"] = json!(member);
         row["memberName"] = json!(state.wdb.get_user(member).await?.map(|user| user.username));
+        // Its key was switched off with `/bot/disable`. No new one is given for it.
+        row["switchedOff"] = json!(request.bot_user_id.is_some_and(|bot| switched_off.contains(&bot)));
         // Whether the member could keep an AI today.
         row["memberInGoodStanding"] = json!(is_member_in_good_standing(&state, member).await?);
         row["keptByMember"] = json!(all.iter().filter(|other| other.member_user_id == member && other.status == Status::Approved).count());
@@ -366,7 +369,16 @@ async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: Ta
             return Err(AppError::Forbidden("Staff access required".into()));
         }
         crate::channel_access::require_access(&worker, actor, &room_id).await?;
-        take_out(&worker, bot, &room_id).await
+        let was_in = crate::channel_access::is_member(&worker, bot as i64, &room_id).await?;
+        match take_out(&worker, bot, &room_id).await {
+            // Out of the room, and only its "may write without being asked" mark could
+            // not be saved: what was asked for has happened, so it is said and logged.
+            Err(error) if was_in && !crate::channel_access::is_member(&worker, bot as i64, &room_id).await? => {
+                tracing::error!(%error, bot, room = %room_id, "an AI was taken out of a room, but its post policy could not be saved");
+                Ok(true)
+            }
+            answer => answer,
+        }
     }).await.map_err(|_| AppError::Internal("taking an AI out of a room failed".into()))??;
     if removed {
         state.bot_policy.record(AuditEvent::new(bot, "channel_revoked").channel(&room).actor(actor).reason(&reason)).await;

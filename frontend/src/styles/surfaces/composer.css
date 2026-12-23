@@ -184,6 +184,11 @@
 	flex: 0 0 auto;
 	max-width: 100%;
 }
+.composer .composer__ai {
+	flex: none;
+	color: var(--w-mute);
+	font: var(--w-t-caption);
+}
 .composer .composer__hint {
 	display: flex;
 	flex: 0 1 auto;
@@ -597,6 +602,12 @@
 		min-height: calc(32px * var(--w-fs));
 		margin: 0;
 		padding-left: 14px;
+		/* "Human space" goes under the badge: it has no room beside it, and nothing is cut. */
+		flex-wrap: wrap;
+		row-gap: 0;
+	}
+	.composer .composer__ai {
+		padding-bottom: 4px;
 	}
 	/* Phone keyboards have their own return key; the Shift Enter hint means nothing there. */
 	.composer .composer__hint {
