@@ -220,6 +220,14 @@ async fn record_media_advertisement(
     }
 
     let record = state.media_nodes.upsert(&node_id, req).await?;
+    // Revoked between the check and the entry: revoking has already cleared the
+    // catalog, so take this one out again.
+    if let Err(error) = state.node_registry.authenticate_node(&node_id, node_secret).await {
+        if let Err(error) = state.media_nodes.remove(&node_id).await {
+            tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
+        }
+        return Err(registry_error_to_app_error(error));
+    }
     Ok(Json(json!({ "ok": true, "mediaNode": record })))
 }
 
@@ -236,6 +244,10 @@ async fn revoke_node(
         .map_err(registry_error_to_app_error)?;
     if let Err(error) = state.media_nodes.remove(&node_id).await {
         tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
+    }
+    let released = state.media_registry.release_node(&node_id).await;
+    if released > 0 {
+        tracing::info!(node_id, released, "call rooms of the revoked helper wait for another one");
     }
     Ok(Json(json!({ "ok": true, "node": node })))
 }

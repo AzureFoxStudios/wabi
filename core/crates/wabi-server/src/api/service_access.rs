@@ -149,7 +149,7 @@ async fn effective_role(state: &AppState, uid: i64) -> ApiResult<&'static str> {
     if state.is_owner(uid).await {
         return Ok("owner");
     }
-    if state.config.admin_user_ids.contains(&uid) || stored.as_deref() == Some("Admin") {
+    if state.is_configured_admin(uid).await || stored.as_deref() == Some("Admin") {
         return Ok("admin");
     }
     Ok(match stored.as_deref() {

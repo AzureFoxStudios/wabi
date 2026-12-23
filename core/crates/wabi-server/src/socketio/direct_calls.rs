@@ -712,7 +712,12 @@ async fn on_call_end(socket: SocketRef, data: Value, state: SioState, io: Socket
         // its mic to the "ended" call.
         for participant_id in &authorized_peers {
             let room = format!("wabidb-call-{}", dm_media_room_key(&my_stable_id, participant_id));
-            let _ = socket.leave(room.clone());
+            // Everybody's device, not only this one: the other side's would go on
+            // receiving from whoever joins the room again without a call.
+            for device in io.within(room.clone()).sockets() {
+                device.leave(room.clone());
+            }
+            socket.leave(room.clone());
             info!(
                 "[sio] Socket {} left wabiDB media room {} (call ended)",
                 socket.id, room

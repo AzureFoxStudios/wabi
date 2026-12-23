@@ -429,6 +429,27 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
 
     let children: Vec<_> = created.iter().map(|room| room.id.clone()).collect();
     let mut prepared = crate::api::server_center::inherit_channel_gates(&state.app, &parent_channel_id, &children).await.is_ok();
+    // Their chat is kept as long as that of the voice room, and not at all when
+    // it is Live there. Before anybody is let in.
+    if prepared {
+        let label = match state.app.channel_auto_delete_label.read().await.get(&parent_channel_id).cloned() {
+            Some(label) => Ok(label),
+            None => crate::api::server_center::privacy_default_retention(&state.app.config.data_dir),
+        };
+        match label {
+            Ok(label) => for room in &children {
+                if let Err(error) = crate::api::channels::apply_channel_retention(&state.app, room, &label).await {
+                    warn!("[sio] create-breakout-rooms could not set how long {room} keeps its chat: {error}");
+                    prepared = false;
+                    break;
+                }
+            },
+            Err(error) => {
+                warn!("[sio] create-breakout-rooms could not read how long chat is kept: {error}");
+                prepared = false;
+            }
+        }
+    }
     if prepared {
         for room in &created {
             for member in &parent_members {

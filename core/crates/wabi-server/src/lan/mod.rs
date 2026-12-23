@@ -98,7 +98,7 @@ pub fn sign_token(jwt_secret: &str, token: &mut SignedLocalRouteToken) {
 pub fn verify_token(jwt_secret: &str, token: &SignedLocalRouteToken) -> bool {
     let mut test = token.clone();
     sign_token(jwt_secret, &mut test);
-    test.signature == token.signature
+    crate::secret_compare::same_secret(&test.signature, &token.signature)
 }
 
 /// Find the best LAN-reachable helper for a user from the node list.

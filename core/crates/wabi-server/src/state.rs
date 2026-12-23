@@ -1173,10 +1173,23 @@ impl AppState {
         if self.is_owner(user_id).await {
             return true;
         }
-        if self.config.admin_user_ids.contains(&user_id) {
+        if self.is_configured_admin(user_id).await {
             return true;
         }
         self.has_role(user_id, "Admin").await
+    }
+
+    /// Whether the operator named this account in `WABI_ADMIN_USER_IDS`. An id
+    /// written there before anybody had it can fall to a guest: guests are never
+    /// admins, so a row without a password does not count, nor does one that
+    /// cannot be read.
+    pub async fn is_configured_admin(&self, user_id: i64) -> bool {
+        self.config.admin_user_ids.contains(&user_id)
+            && match self.wdb.get_user(user_id as u64).await {
+                Ok(Some(user)) => !user.password_hash.is_empty(),
+                Ok(None) => true,
+                Err(_) => false,
+            }
     }
 
     /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
@@ -1194,7 +1207,7 @@ impl AppState {
         if owner == Some(user_id) {
             return Some(3);
         }
-        if self.config.admin_user_ids.contains(&user_id) {
+        if self.is_configured_admin(user_id).await {
             return Some(2);
         }
         match self
