@@ -209,9 +209,9 @@ async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value])
     (channels, hidden)
 }
 
-/// Whether every room that gets another place in the tree, and that place, are ones
-/// this person is shown. An entry that only repeats where a room stands moves nothing;
-/// neither do the parents that `with_hidden_parents` filled in.
+/// Whether every room in the list, and every new place in the tree, are ones this person
+/// is shown. A parent that only repeats where a room stands is not asked about: it may be
+/// one that `with_hidden_parents` filled in.
 async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Value]) -> bool {
     let Some(blacklist) = state.app.get_blacklist().await else { return false };
     for entry in channels {
@@ -219,11 +219,9 @@ async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Va
         // One that is not there is for the other checks.
         let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue };
         let parent = entry.get("parentId").and_then(Value::as_str);
-        if parent == channel.parent_id.as_deref() {
-            continue;
-        }
+        let moved = parent != channel.parent_id.as_deref();
         let mut concerned = vec![channel];
-        if let Some(parent) = parent {
+        if let Some(parent) = parent.filter(|_| moved) {
             concerned.extend(state.app.wdb.get_channel(parent).await.ok().flatten());
         }
         for channel in &concerned {

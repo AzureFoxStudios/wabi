@@ -204,7 +204,7 @@ impl BlacklistManager {
                     if crate::address_block::may_be_a_proxy(address) {
                         tracing::warn!("blacklist line {} blocks {address}, an address of this machine or of a private network. If visitors come through a proxy or tunnel there, this shuts out everybody but the owner. Set WABI_TRUSTED_PROXIES to that proxy instead and block the visitor's own address (docs/NETWORKING.md)", line_num + 1);
                     }
-                    value = address.to_string();
+                    value = address.to_canonical().to_string();
                 }
                 BlacklistType::ChannelBan | BlacklistType::ChannelTimeout => {
                     let valid = value.rsplit_once(':').is_some_and(|(channel, user)| {
