@@ -34,8 +34,9 @@ class CaddyfileProxyTest(unittest.TestCase):
     def test_the_page_policy_is_the_tunnels_without_the_analytics_script(self):
         def policy(name):
             return re.search(r'(?m)^\s*Content-Security-Policy "(.*)"$', (ROOT / name).read_text()).group(1)
-        self.assertEqual(policy('Caddyfile.proxy'),
-                         policy('Caddyfile.tunnel').replace(' https://static.cloudflareinsights.com', ''))
+        # esm.sh: nothing loads from there any more; the owner decides when Caddyfile.tunnel changes.
+        tunnel = policy('Caddyfile.tunnel').replace(' https://static.cloudflareinsights.com', '')
+        self.assertEqual(policy('Caddyfile.proxy'), tunnel.replace(' https://esm.sh', ''))
 
 
 class ComposeProxyTextTest(unittest.TestCase):

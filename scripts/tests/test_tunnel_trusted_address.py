@@ -15,7 +15,8 @@ class TunnelEdgeTest(unittest.TestCase):
         self.text = (ROOT / 'docker-compose.tunnel-edge.yml').read_text()
 
     def test_the_caddyfile_differs_in_one_line(self):
-        plain = (ROOT / 'Caddyfile.tunnel').read_text().splitlines()
+        # Nothing loads from esm.sh any more; the owner decides when it leaves Caddyfile.tunnel.
+        plain = (ROOT / 'Caddyfile.tunnel').read_text().replace(' https://esm.sh;', ';').splitlines()
         edge = (ROOT / 'Caddyfile.tunnel-edge').read_text().splitlines()
         self.assertEqual(len(plain), len(edge))
         differ = [(a.strip(), b.strip()) for a, b in zip(plain, edge) if a != b]

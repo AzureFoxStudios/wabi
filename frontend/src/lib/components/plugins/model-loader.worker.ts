@@ -1,6 +1,8 @@
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+
 type ParseStlRequest = {
   type: 'parse-stl';
-  src: string;
+  bytes: ArrayBuffer;
 };
 
 type WorkerRequest = ParseStlRequest;
@@ -19,21 +21,9 @@ type WorkerFailure = {
 
 type WorkerResponse = WorkerSuccess | WorkerFailure;
 
-async function parseStlInWorker(src: string): Promise<WorkerResponse> {
+function parseStl(bytes: ArrayBuffer): WorkerResponse {
   try {
-    const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-    const threeBase = 'https://esm.sh/three@0.181.1';
-    await loadModule(threeBase);
-    const { STLLoader } = await loadModule(`${threeBase}/examples/jsm/loaders/STLLoader`);
-
-    const response = await fetch(src);
-    if (!response.ok) {
-      return { ok: false, error: `Failed to fetch STL (${response.status})` };
-    }
-
-    const raw = await response.arrayBuffer();
-    const loader = new STLLoader();
-    const geometry = loader.parse(raw);
+    const geometry = new STLLoader().parse(bytes);
 
     if (!geometry.getAttribute('normal')) {
       geometry.computeVertexNormals();
@@ -61,14 +51,14 @@ async function parseStlInWorker(src: string): Promise<WorkerResponse> {
 
 const workerSelf = self as any;
 
-workerSelf.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+workerSelf.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const payload = event.data;
   if (!payload || payload.type !== 'parse-stl') {
     workerSelf.postMessage({ ok: false, error: 'Unsupported worker request' } satisfies WorkerFailure);
     return;
   }
 
-  const result = await parseStlInWorker(payload.src);
+  const result = parseStl(payload.bytes);
   if (!result.ok) {
     workerSelf.postMessage(result);
     return;

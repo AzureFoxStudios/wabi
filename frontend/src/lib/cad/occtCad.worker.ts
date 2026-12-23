@@ -1,7 +1,11 @@
 /// <reference lib="webworker" />
 
-const OCCT_MODULE_URL = 'https://esm.sh/@sunbox/occt-import-js@0.0.28';
-const OCCT_WASM_URL = 'https://cdn.jsdelivr.net/npm/@sunbox/occt-import-js@0.0.28/dist/occt-import-js.wasm';
+import openCascade from '@sunbox/occt-import-js';
+import wasmUrl from '@sunbox/occt-import-js/dist/occt-import-js.wasm?url';
+import { forbidTextAsCode } from './embindWithoutEval';
+
+// Before the library starts, and in this worker only: nothing else runs here.
+forbidTextAsCode(self as unknown as { Function: FunctionConstructor });
 
 interface ImportMessage {
 	id: string;
@@ -18,18 +22,18 @@ interface RawNode {
 interface RawFace {
 	first?: number;
 	last?: number;
-	color?: number[] | null;
+	color?: ArrayLike<number> | null;
 }
 
 interface RawMesh {
 	name?: string;
-	color?: number[];
+	color?: ArrayLike<number>;
 	brep_faces?: RawFace[];
 	attributes?: {
-		position?: { array?: number[] };
-		normal?: { array?: number[] };
+		position?: { array?: ArrayLike<number> };
+		normal?: { array?: ArrayLike<number> };
 	};
-	index?: { array?: number[] };
+	index?: { array?: ArrayLike<number> };
 }
 
 interface RawResult {
@@ -43,24 +47,23 @@ let occtPromise: Promise<any> | null = null;
 async function getOcct(): Promise<any> {
 	if (!occtPromise) {
 		occtPromise = (async () => {
-			const [module, wasmResponse] = await Promise.all([
-				import(/* @vite-ignore */ OCCT_MODULE_URL),
-				fetch(OCCT_WASM_URL)
-			]);
-			if (!wasmResponse.ok) throw new Error(`Could not load OpenCascade WASM (${wasmResponse.status}).`);
-			const factory = (module as any).default || module;
-			if (typeof factory !== 'function') throw new Error('OpenCascade importer module did not expose an initializer.');
-			const wasmBinary = await wasmResponse.arrayBuffer();
-			return factory({ wasmBinary });
+			const wasmResponse = await fetch(wasmUrl);
+			if (!wasmResponse.ok) throw new Error(`Could not load the OpenCascade reader from this Wabi server (${wasmResponse.status}).`);
+			return openCascade({ wasmBinary: await wasmResponse.arrayBuffer() });
 		})();
 		occtPromise.catch(() => { occtPromise = null; });
 	}
 	return occtPromise;
 }
 
+/** The library gives numbers as typed arrays; its older versions gave plain ones. */
+function isNumberList(value: unknown): value is ArrayLike<number> {
+	return Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
+}
+
 function finiteColor(value: unknown): [number, number, number] | null {
-	if (!Array.isArray(value) || value.length < 3) return null;
-	const color = value.slice(0, 3).map(Number);
+	if (!isNumberList(value) || value.length < 3) return null;
+	const color = Array.from(value).slice(0, 3).map(Number);
 	if (!color.every(Number.isFinite)) return null;
 	return [color[0], color[1], color[2]];
 }
@@ -79,15 +82,15 @@ function normalizeResult(result: RawResult): { root: ReturnType<typeof normalize
 	const meshes = result.meshes.map((mesh, meshIndex) => {
 		const positionValues = mesh.attributes?.position?.array;
 		const indexValues = mesh.index?.array;
-		if (!Array.isArray(positionValues) || positionValues.length < 3 || positionValues.length % 3 !== 0) {
+		if (!isNumberList(positionValues) || positionValues.length < 3 || positionValues.length % 3 !== 0) {
 			throw new Error(`Imported mesh ${meshIndex + 1} has invalid vertex data.`);
 		}
-		if (!Array.isArray(indexValues) || indexValues.length < 3 || indexValues.length % 3 !== 0) {
+		if (!isNumberList(indexValues) || indexValues.length < 3 || indexValues.length % 3 !== 0) {
 			throw new Error(`Imported mesh ${meshIndex + 1} has invalid triangle data.`);
 		}
 		const position = new Float32Array(positionValues);
 		const normalsRaw = mesh.attributes?.normal?.array;
-		const normal = Array.isArray(normalsRaw) && normalsRaw.length === positionValues.length
+		const normal = isNumberList(normalsRaw) && normalsRaw.length === positionValues.length
 			? new Float32Array(normalsRaw)
 			: null;
 		const index = new Uint32Array(indexValues);

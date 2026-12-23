@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
+	import { loadGltfExporter, loadThree } from '$lib/threeEngine';
 	import { onDestroy, untrack } from 'svelte';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
 	import { _ } from '$lib/i18n';
@@ -21,7 +23,6 @@
 		hideUi?: boolean;
 	} = $props();
 
-	const THREE_BASE = 'https://esm.sh/three@0.181.1';
 	const MAX_SOURCE_BYTES = 60 * 1024 * 1024;
 	const IMPORT_TIMEOUT_MS = 90_000;
 
@@ -64,7 +65,7 @@
 
 	function revokePreview(): void {
 		if (!previewSrc) return;
-		URL.revokeObjectURL(previewSrc);
+		revokeLocalFileUrl(previewSrc);
 		previewSrc = '';
 	}
 
@@ -118,7 +119,7 @@
 				if (event.data?.id !== id) return;
 				finish(null, event.data);
 			});
-			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || 'OpenCascade worker failed.')), { once: true });
+			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || $_('model_viewer.engine_missing'))), { once: true });
 			worker.postMessage({ id, format, buffer }, [buffer]);
 		});
 	}
@@ -223,11 +224,7 @@
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			if (!parsed.ok) throw new Error(parsed.error || `OpenCascade could not import this ${sourceLabel} file.`);
 
-			const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-			const [THREE, { GLTFExporter }] = await Promise.all([
-				loadModule(THREE_BASE),
-				loadModule(`${THREE_BASE}/examples/jsm/exporters/GLTFExporter`)
-			]);
+			const [THREE, GLTFExporter] = await Promise.all([loadThree(), loadGltfExporter()]);
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			root = buildScene(parsed, THREE);
 			root.name ||= sourceName;
@@ -237,7 +234,7 @@
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 			if (!(exported instanceof ArrayBuffer)) throw new Error(`${sourceLabel} import did not produce a binary glTF preview.`);
 			revokePreview();
-			previewSrc = URL.createObjectURL(new Blob([exported], { type: 'model/gltf-binary' }));
+			previewSrc = localFileUrl(new Blob([exported], { type: 'model/gltf-binary' }));
 		} catch (reason) {
 			if (requestGeneration === generation && !controller.signal.aborted) {
 				error = reason instanceof Error ? reason.message : `Could not import this ${sourceLabel} model.`;

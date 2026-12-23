@@ -184,6 +184,10 @@ Translator Assist is a curated frontend-only addon: it is disabled by default, l
 
 The old `mesh` addon is legacy compatibility material, **not** the production multi-node mechanism. See [Addons & plugins](docs/ADDONS.md) and [`plugins/README.md`](plugins/README.md).
 
+## Made by others
+
+Wabi is MIT licensed. The 3D viewer contains three.js (MIT) and, for STEP and IGES drawings, facilities of the Open CASCADE Technology software (LGPL 2.1). Names, versions, licences and where the source is: [`3d-viewer.txt`](frontend/static/licenses/3d-viewer.txt), which every Wabi server also serves at `/licenses/3d-viewer.txt`.
+
 ## Documentation
 
 Start with:

@@ -38,7 +38,6 @@ const ownPage = 'It goes to a page of the app itself.';
 /** `where` starts the line the test prints. */
 const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/callBackgroundSupport.ts: media session', why: 'It names the call and has no picture.' },
-	{ where: 'lib/cad/occtCad.worker.ts: import', why: 'The 3D engine, from its own site.' },
 	{ where: 'lib/components/Chat.svelte: page', why: ownPage },
 	{ where: 'lib/components/GlanceHost.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/LinkPreview.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
@@ -47,11 +46,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/components/plugins/SpotifyControlsEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/plugins/YouTubeWatchEmbed.svelte: frame', why: 'The desktop app lets in no frame of a server or of another site; the web version has no tunnel.' },
 	{ where: 'lib/components/LoreChannel.svelte: frame', why: 'A blob: address; the file was fetched before.' },
-	{ where: 'lib/components/plugins/ModelViewer3D.svelte: worker', why: 'It gives the worker its address with `urlForWorker` (checked below).' },
-	{ where: 'lib/components/plugins/ModelViewer3D.svelte: import', why: 'The 3D engine, from its own site.' },
-	{ where: 'lib/components/plugins/OcctCadViewer.svelte: import', why: 'The 3D engine, from its own site.' },
-	{ where: 'lib/components/plugins/ThreeMFViewer.svelte: import', why: 'The 3D engine, from its own site.' },
-	{ where: 'lib/components/plugins/model-loader.worker.ts: import', why: 'The 3D engine, from its own site.' },
+	{ where: 'lib/components/plugins/ModelViewer3D.svelte: worker', why: 'It gives the worker the bytes of the model, not an address.' },
 	{ where: 'lib/components/plugins/OcctCadViewer.svelte: worker', why: 'It gives the worker the bytes of the drawing, not an address.' },
 	{ where: 'lib/components/plugins/SteamJoinButton.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
@@ -72,8 +67,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 
 /** The requests of a worker leave without the page, so each worker that loads is named. */
 const WORKERS_THAT_LOAD: Record<string, string> = {
-	'lib/components/plugins/model-loader.worker.ts': 'ModelViewer3D gives it the address with `urlForWorker`.',
-	'lib/cad/occtCad.worker.ts': 'The engine of the drawings, from its own site.'
+	'lib/cad/occtCad.worker.ts': 'The reader of the drawings, a part of the app itself.'
 };
 
 async function sources(): Promise<[string, string][]> {
@@ -93,11 +87,9 @@ test(`nothing loads but by a way that adds the key (${COVERED})`, async () => {
 	expect(EXPLAINED.filter(({ where }) => !found.some((line) => line.startsWith(where))).map(({ where }) => where)).toEqual([]);
 });
 
-test('a worker that loads gets its address from the page', async () => {
+test('no worker loads from a server', async () => {
 	const loading = (await sources()).filter(([path, text]) => /worker\.ts$/i.test(path) && /\bfetch\(|XMLHttpRequest|WebSocket\(/.test(text)).map(([path]) => path);
 	expect(loading).toEqual(Object.keys(WORKERS_THAT_LOAD).sort());
-	const viewer = await Bun.file(`${SRC}lib/components/plugins/ModelViewer3D.svelte`).text();
-	expect(viewer).toMatch(/postMessage\(\{ type: 'parse-stl', src: urlForWorker\(/);
 });
 
 test('the key is asked for before the app sends anything', async () => {

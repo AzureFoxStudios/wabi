@@ -60,6 +60,10 @@ try {
   assert.ok(result.cacheKeys.some(key => key.startsWith('shell-cache-')), 'PWA shell cache exists');
   const precache = await page.evaluate(async () => fetch('/precache-manifest.json').then(response => response.json()));
   assert.ok(precache.assets.length > 100, 'static build listed lazy application assets');
+  // The 3D engine and the STEP/IGES reader are downloaded when somebody opens a model, not at the first visit.
+  const reader = precache.onDemand.find(path => /\/occt-import-js[^/]*\.wasm$/.test(path));
+  assert.ok(reader, 'the build names the STEP/IGES reader as loaded on demand');
+  assert.deepEqual(precache.onDemand.filter(path => precache.assets.includes(path)), [], 'nothing on demand is in the first download');
   // The first navigation can finish before the worker takes control. Reload
   // through the worker so the entry JS/CSS is cached, then prove it loads when
   // the test origin is unreachable.
@@ -73,6 +77,11 @@ try {
     };
   }, precache.assets);
   assert.equal(assetCount, precache.assets.length, 'all lazy application assets were cached');
+  const stored = async () => page.evaluate(async path => !!(await caches.match(path)), reader);
+  assert.equal(await stored(), false, 'the STEP/IGES reader is not stored at the first visit');
+  assert.equal(await page.evaluate(async path => (await (await fetch(path)).arrayBuffer()).byteLength > 1_000_000, reader), true);
+  for (let tries = 0; tries < 40 && !await stored(); tries++) await page.waitForTimeout(50);
+  assert.equal(await stored(), true, 'once used, it is there offline as well');
   assert.ok(unvisitedAsset, 'a lazy chunk had not yet been visited');
   await context.setOffline(true);
   // A file counts as missing when it never arrived. The browser may break off one request for a

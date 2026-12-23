@@ -25,9 +25,17 @@
 	let linkError = '';
 	$: hostedModel = sketchfabSource($modelViewportSelection?.src || '');
 
-	const SAMPLE_MODEL_URL =
-		'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/main/2.0/DamagedHelmet/glTF-Binary/DamagedHelmet.glb';
-	const SAMPLE_MODEL_NAME = 'DamagedHelmet (sample).glb';
+	// Made by scripts/make-sample-model.mjs and part of the app, not of a server.
+	const SAMPLE_MODEL_NAME = 'Flanged bearing (sample).glb';
+	async function openSample(): Promise<void> {
+		try {
+			const response = await fetch('/sample-model.glb');
+			if (!response.ok) throw new Error(String(response.status));
+			openTemporaryModelViewport(new File([await response.arrayBuffer()], SAMPLE_MODEL_NAME, { type: 'model/gltf-binary' }));
+		} catch {
+			linkError = $_('model_tab.sample_failed');
+		}
+	}
 
 	function recalcHeight(): void {
 		if (!host) return;
@@ -117,7 +125,7 @@
 				<form class="link" on:submit|preventDefault={() => loadFromUrl(modelUrl)}>
 					<input class="w-field" type="url" placeholder="https://example.com/model.glb" aria-label={$_('model_tab.file_or_url')} bind:value={modelUrl} />
 					<button class="w-btn" type="submit" disabled={!modelUrl.trim()}>{$_('model_tab.open_link')}</button>
-					<button class="w-btn w-btn--quiet" type="button" on:click={() => loadFromUrl(SAMPLE_MODEL_URL, SAMPLE_MODEL_NAME)}>{$_('model_tab.try_sample')}</button>
+					<button class="w-btn w-btn--quiet" type="button" on:click={openSample}>{$_('model_tab.try_sample')}</button>
 				</form>
 				<p class="help">{$_('model_tab.link_help')}</p>
 			{/if}

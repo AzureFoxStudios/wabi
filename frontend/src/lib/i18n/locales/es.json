@@ -1651,8 +1651,6 @@
     "title": "{name} no se puede mostrar dentro de la aplicación de escritorio",
     "text": "Se abre en tu propio navegador.",
     "open": "Abrir en el navegador",
-    "file_title": "La aplicación de escritorio no puede mostrar archivos {name}",
-    "file_text": "Guárdalo o abre esta comunidad en tu navegador para verlo allí.",
     "save_text": "Guárdalo para verlo en este equipo.",
     "save": "Guardar el archivo"
   },
@@ -4391,6 +4389,8 @@
     "changed_recently": "Cambiado recientemente"
   },
   "model_viewer": {
+    "engine_missing": "No se pudo cargar el visor 3D. Comprueba tu conexión. Si Wabi se actualizó con esta página abierta, vuelve a cargarla.",
+    "part_elsewhere": "Este modelo guarda una parte en otro lugar. Wabi no carga esa parte.",
     "shaded": "Sombreado",
     "normals": "Normales",
     "wireframe": "Alámbrico",
@@ -4794,6 +4794,8 @@
     "save_failed": "Error al guardar."
   },
   "about_settings": {
+    "licences": "Licencias",
+    "licences_3d": "Nombres y licencias de lo que otros hicieron para el visor 3D",
     "community": "Comunidad",
     "default_blurb": "Comunicación y colaboración autoalojadas.",
     "server_blurb": "El servidor al que está conectada esta app, gestionado por sus propios operadores.",
@@ -5096,6 +5098,7 @@
     "lightbox_close_video": "Cerrar visor de vídeo"
   },
   "model_tab": {
+    "sample_failed": "No se pudo cargar el ejemplo. Inténtalo de nuevo.",
     "remote_model": "Modelo remoto",
     "recent_models": "Modelos recientes",
     "temp_suffix": " (temporal)",
