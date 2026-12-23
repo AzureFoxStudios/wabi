@@ -133,6 +133,10 @@
 	display: flex;
 	gap: 6px;
 }
+.media-albums-tab .album-meta span:first-child {
+	white-space: nowrap;
+}
+
 .media-albums-tab .album-meta span + span::before {
 	content: '·';
 	margin-inline-end: 6px;

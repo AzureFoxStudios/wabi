@@ -155,7 +155,7 @@
 				<h3 class="settings-block__title" id="{uid}-open">{$_('my_ai.waiting')}</h3>
 				<p class="settings-block__hint">{$_('my_ai.waiting_text', { values: { ai: open.username, date: date(open.createdAt) } })}</p>
 				{#if open.note}<p class="settings-block__hint said"><bdi>{open.note}</bdi></p>{/if}
-				<div><button type="button" class="w-btn" aria-disabled={sending} onclick={() => void takeBack(open)}>{$_('my_ai.take_back')}</button></div>
+				<div class="act"><button type="button" class="w-btn" aria-disabled={sending} onclick={() => void takeBack(open)}>{$_('my_ai.take_back')}</button></div>
 			</section>
 		{:else}
 			{#if groups.denied}
@@ -211,6 +211,7 @@
 	/* Four facts side by side, each under its own rule. */
 	.know { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0 32px; margin: 12px 0 0; padding: 0; list-style: none; }
 	.know li { padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-mute); font: var(--w-t-small); text-wrap: pretty; overflow-wrap: anywhere; }
+	.my-ai .said { margin-top: 8px; }
 	.said { white-space: pre-line; padding-inline-start: 12px; border-inline-start: 2px solid var(--w-line-strong); }
 	.check { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 	.check:not(:has(button, p)) { display: none; }
@@ -218,8 +219,9 @@
 	.check > button { margin-inline-start: -10px; }
 	.news { flex: 1 1 12rem; min-width: 0; outline: none; }
 	.my-ai .is-error { color: var(--w-danger); }
+	.act { margin-top: 16px; }
 	form { display: grid; gap: 16px; max-width: 30rem; margin-top: 16px; }
-	form p { margin-top: 6px; }
+	.my-ai form p { margin-top: 6px; }
 	form .w-field { width: 100%; box-sizing: border-box; }
 	form button { justify-self: start; }
 	summary { list-style: none; }
