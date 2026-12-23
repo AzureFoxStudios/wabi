@@ -100,16 +100,17 @@ README names it, and Settings › About links to it. This is the agent's reading
 
 ## How it was tried
 
-`frontend/scripts/model-engine-browser-smoke.mjs` runs by itself on GitHub. It opens the built app on a
-real server, behind the rules of `Caddyfile.example` made as strict as the desktop app's about files
-made in the page, refuses and records every other host, and at desktop and phone width:
+`model-engine-browser-smoke.mjs` and `model-engine-trouble-browser-smoke.mjs` in `frontend/scripts` run by
+themselves on GitHub. They use the built app on a real server, behind the rules of `Caddyfile.example` made
+as strict as the desktop app's about files made in the page. Every other host is refused and written down.
+At desktop and at phone width they
 
-- opens glb, gltf, obj, stl, 3mf (plain, with a picture, with a broken picture), step, stp and igs, one of them an assembly of 18 parts, and checks
-  the number of triangles and what is drawn;
-- goes from a drawing to a mesh and back without closing;
-- opens a model from the device, the sample, and a glTF file that names another site;
-- opens a broken file of six types, 23 MB of triangles, and a STEP file above the limit of 60 MB;
-- closes the viewer at four moments of loading three kinds of file; no worker is left and the next
+- open glb, gltf, obj, stl, 3mf (plain, with a picture, with a broken picture), step, stp and igs,
+  one of them an assembly of 18 parts, and check the number of triangles and what is drawn;
+- go from a drawing to a mesh and back without closing;
+- open a model from the device, the sample, and a glTF file that names another site;
+- open a broken file of six types, 23 MB of triangles, and a STEP file above the limit of 60 MB;
+- close the viewer at four moments of loading three kinds of file; no worker is left and the next
   model opens.
 
 **Not tried:** the packaged desktop app (only its web part was built here, and

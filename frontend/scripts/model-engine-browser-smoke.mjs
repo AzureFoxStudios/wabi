@@ -3,7 +3,8 @@
 // Wabi ships: Caddyfile.example, and as in the desktop app no `fetch` of a blob: address. Every other
 // host is refused and written down. Desktop and phone width.
 //
-//   STATIC_BUILD=1 npm run build && node scripts/model-engine-browser-smoke.mjs [desktop|phone] [types|trouble]
+//   STATIC_BUILD=1 npm run build && node scripts/model-engine-browser-smoke.mjs [desktop|phone]
+// The second half, broken and large files and closing early, is model-engine-trouble-browser-smoke.mjs.
 // WABI_SMOKE_SERVER_BINARY, WABI_SMOKE_CHROMIUM_PATH; WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -22,7 +23,7 @@ import { waitForState } from './office-state-wait.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
-const [onlyWidth, part] = process.argv.slice(2);
+const [onlyWidth, part = 'types'] = process.argv.slice(2);
 const began = Date.now();
 const done = (name) => console.log(`ok   ${name} (${Math.round((Date.now() - began) / 1000)} s)`);
 const ELSEWHERE = 'https://elsewhere.example';
