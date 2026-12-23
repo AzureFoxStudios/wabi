@@ -80,6 +80,9 @@ export async function rehearseOwner({ root, older, newer, say, report, spoil }) 
 	assert.equal((await recover(server, { code: later.codesOfThird[0], userId: later.third })).status, 200, 'the old version takes a code the new one made');
 	await stop(server);
 	server = await start(newer, home);
+	// asLeftByNew gave the bot a new key in the old version, which knows nothing of the note about old keys.
+	const old = await (await back('made_up_third', server)).ok('/api/bot/keys-after-handover');
+	if (JSON.stringify(old).includes(String(later.bot))) tell('a bot key renewed in the old version', [`it is still called an old key: ${JSON.stringify(old)}`]);
 	tell('the owner after going forward again', await asLeftByNew(later, server));
 	assert.equal((await recover(server, { code: later.codesOfThird[0], userId: later.third })).status, 401, 'a code used in the old version is used');
 	await stop(server);
