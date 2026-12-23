@@ -16,6 +16,7 @@
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
 	import { dropAllShared } from '$lib/share/sharedInbox';
 	import { showToast } from '$lib/toast';
+	import { withRetries, withStyles } from '$lib/withRetries';
 	import { followFileRules } from '$lib/fileLinks/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
 		import {
@@ -107,22 +108,13 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
-	/** A slow line drops a file now and then: asked for again twice before anybody is told. */
-	async function withRetries<Result>(load: () => Promise<Result>, pauses = [1000, 3000]): Promise<Result> {
-		for (const pause of pauses) {
-			try { return await load(); }
-			catch (error) { console.warn('[App] A part of the app did not arrive, trying again:', error); }
-			await new Promise((resolve) => setTimeout(resolve, pause));
-		}
-		return load();
-	}
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
 			window.__wabiFetchApp?.(); // names every file of the app at once, its styles too (src/app.html)
 			// All at once: each of these waiting for the one before cost seconds on a slow line.
 			layoutRouterPromise = Promise.all([
-				withRetries(() => import('$lib/components/LayoutRouter.svelte')),
+				withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
 				withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
 				withRetries(loadAllMessages)
 			])

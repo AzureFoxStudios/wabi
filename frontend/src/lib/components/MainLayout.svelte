@@ -613,7 +613,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
 	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
 	onMount(() => {
-		const target = sessionStorage.getItem('wabi.pendingActivityServer');
+		let target: string | null = null;
+		try { target = sessionStorage.getItem('wabi.pendingActivityServer'); }
+		catch { return; } // storage blocked: an error here kept the rooms from appearing
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
 		sessionStorage.removeItem('wabi.pendingActivityServer');
 		activeView = 'chat';
