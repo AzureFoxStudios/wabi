@@ -1273,8 +1273,10 @@ impl AppState {
     /// refuses, it allows `actor` on `target` only if both rank exactly admin
     /// (2), they are different accounts, neither is the owner, and the owner's
     /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
-    /// A member's AI counts as its keeper here too, so the switch reaches the AI
-    /// of another admin, never the actor's own and never one of the owner's.
+    /// For timeouts and bans in a channel and for taking an AI out of a room a
+    /// member's AI counts as its keeper here too, so the switch reaches the AI of
+    /// another admin, never the actor's own and never one of the owner's. For every
+    /// other action it does not reach AIs.
     ///
     /// It reads `owner_user_id`, so it must never be called from a fn that
     /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
@@ -1286,8 +1288,10 @@ impl AppState {
         if self.outranks_with_owner(owner, actor, target).await {
             return true;
         }
+        let reaches_ais = matches!(action, PeerAction::ChannelRestriction | PeerAction::RemoveAiFromRoom);
         let target = match crate::member_ai::behind(self, target).await {
-            Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+            Ok(Some(ai)) if reaches_ais => ai.keeper as i64,
+            Ok(_) => target,
             Err(crate::member_ai::Unknown) => return false,
         };
         if actor == target || owner == Some(target) || owner == Some(actor) {

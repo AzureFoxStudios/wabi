@@ -794,11 +794,11 @@ gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` 
 also reaches channel timeouts and channel bans from a report, and ending timeouts
 from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
 the restriction or no record says who did.
-At all these sites except demotion the switch also reaches the AI that another admin
-keeps, because a member's AI counts as its keeper, and that AI can be taken out of a
-community room (`PeerAction::RemoveAiFromRoom`, `member_ai::staff_refusal_or_peer`).
-It never reaches the owner's AIs or the admin's own, and server bans, sign-outs and
-the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
+For timeouts and channel bans the switch also reaches the AI that another admin keeps,
+and that AI can be taken out of a community room (`PeerAction::RemoveAiFromRoom`,
+`member_ai::staff_refusal_or_peer`). Nothing else on it: not its posts, not voice, not
+its roles. It never reaches the owner's AIs or the admin's own, and server bans,
+sign-outs and the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
 Contract: `tests/ai_keeper_rank_contract.rs`.
 
 **Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function

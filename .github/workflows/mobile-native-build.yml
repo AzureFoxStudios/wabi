@@ -76,6 +76,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          # Kept between runs, so Maven Central is not asked for the same files each time.
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -140,7 +145,17 @@ jobs:
         run: npm run desktop:android:init -- --ci --skip-targets-install
 
       - name: Build Android debug APK
-        run: npm run desktop:android:build -- --apk --target aarch64 --debug
+        shell: bash
+        run: |
+          set -uo pipefail
+          for pause in 60 180 0; do
+            if npm run desktop:android:build -- --apk --target aarch64 --debug 2>&1 | tee "$RUNNER_TEMP/apk.log"; then exit 0; fi
+            # Only a package server that is too busy or away is asked again. Every other failure is ours.
+            grep -qE "Received status code (429|5[0-9]{2}) from server|Could not (GET|HEAD) .*(timed out|refused|reset)" "$RUNNER_TEMP/apk.log" || exit 1
+            [ "$pause" -gt 0 ] || exit 1
+            echo "::warning::A package server did not answer. Trying again in $pause seconds."
+            sleep "$pause"
+          done
 
       - name: Locate APK
         id: apk

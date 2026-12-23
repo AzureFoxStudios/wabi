@@ -20,7 +20,7 @@ class AiReachDocs(unittest.TestCase):
                       "Word filters act on every AI's chat posts", "breakout room takes no AI along", "timed out or muted",
                       "Files fetched by fingerprint", "audit branch only",
                       # What admins may do to each other's AIs while the owner's switch is on, and what not.
-                      "the AI that another admin keeps", "what the owner placed stays the owner's", "server bans, sign-outs",
+                      "the AI that another admin keeps", "Its posts, voice, roles and badges are not covered", "what the owner placed stays the owner's", "server bans, sign-outs",
                       "nobody reaches their own AI or an AI of the owner this way", "chosen by the agent, the owner can change it"):
             self.assertIn(words, text)
 
