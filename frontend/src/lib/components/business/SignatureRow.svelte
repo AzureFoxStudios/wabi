@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import type { ItemSignature } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -80,7 +81,7 @@
 	<div class="sig-chips">
 		{#each legacySignedBy && allSignatures.length === 0 ? [{ by: legacySignedBy, name: legacySignedBy, at: 0 }] : allSignatures as sig (sig.by + ':' + sig.at)}
 			<span class="sig-chip" title={sig.at ? $_('sig_row.signed_at', { values: { time: new Date(sig.at).toLocaleString() } }) : $_('sig_row.signed_legacy')}>
-				<PlannerAvatar name={sig.name} color={sigColor(sig.name, sig.by)} src={sigAvatarUrl(sig.name, sig.by)} size="xs" />
+				<PlannerAvatar name={sig.name} color={sigColor(sig.name, sig.by)} src={shownUrl(sigAvatarUrl(sig.name, sig.by))} size="xs" />
 				<span>{sig.name}</span>
 				{#if sig.at}<small>{relTime(sig.at)}</small>{/if}
 			</span>

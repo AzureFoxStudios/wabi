@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -440,7 +441,7 @@
 			<div class="columns">
 				<section class="where" aria-label={$_('field.schematic_label')}>
 					<div class="schematic" class:drawn={!mapImage}>
-						{#if mapImage}<img src={mapImage} alt="" />{/if}
+						{#if mapImage}<img src={shownUrl(mapImage)} alt="" />{/if}
 						<button type="button" class="map-hit" aria-label={$_('field.choose_point')} title={$_('field.tap_set')} onclick={chooseMapPoint} disabled={busy || !ownParticipant?.consented}></button>
 						{#each positioned as person (person.userId)}
 							{@const point = markerPosition(person)}

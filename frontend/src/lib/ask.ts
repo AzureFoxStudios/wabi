@@ -8,7 +8,7 @@
  * - One at a time: a new request supersedes the open one, which resolves null.
  * - For yes or no use $lib/confirm. Never use window.confirm / alert / prompt: the desktop app
  *   replaces window.confirm with one that answers later, so `if (!window.confirm(...))` never
- *   stops anything there (askContracts.test.ts guards this).
+ *   stops anything there (ask.test.ts guards this).
  */
 export interface AskTextOptions {
 	title: string;

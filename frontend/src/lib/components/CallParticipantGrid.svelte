@@ -4,6 +4,7 @@
 	 * With a camera or a shared screen: what is being looked at fills the stage, everyone else is a
 	 * strip of small tiles under it; with nothing singled out, the tiles share the stage evenly.
 	 */
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import type { RenderTile } from '$lib/callRenderModel';
 	import type { CallLayoutTemplate } from '$lib/callLayoutManager';
@@ -74,7 +75,7 @@
 				{@const muted = mutedOf(tile)}
 				<li class="cstage-person" class:speaking class:muted>
 					<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(avatarUrl)} style={$inkFor(color)}>
-						{#if avatarUrl}<img class="cstage-stamp__img" src={avatarUrl} alt="" />
+						{#if avatarUrl}<img class="cstage-stamp__img" src={shownUrl(avatarUrl)} alt="" />
 						{:else}<span class="cstage-stamp__initial" aria-hidden="true">{initial}</span>{/if}
 						{#if muted}<span class="cstage-mark cstage-mark--muted" aria-hidden="true"><Icon name="micOff" size={14} /></span>{/if}
 					</span>

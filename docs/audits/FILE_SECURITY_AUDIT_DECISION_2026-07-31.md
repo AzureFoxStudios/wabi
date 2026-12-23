@@ -192,3 +192,16 @@ the upload pipeline. These are Phase 0/1 items per the accepted decision:
 - `upload_group_avatar` requires non-guest AND channel membership.
 - `upload_simple` (branding) requires `state.is_admin`.
 - `upload_profile_picture` requires non-guest.
+
+---
+
+## Addendum (2026-12-23): signed links, on the audit branch only
+
+The owner answered the upload question on 11 December 2026 with "a + b": the
+link is still needed, the person must also be signed in, and deleting a message
+stops its files being served. Built on that branch, not in `main`, not live:
+signed links that run out (the signed-URL project section 5 names), an owner
+switch that is on (as before) until the owner changes it, and a deleted message
+that closes its files. Room membership is still not checked when a file is read.
+A closed file is refused, not erased. What holds now is in
+[the security model](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).

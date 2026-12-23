@@ -38,6 +38,7 @@ try {
     await writeFile(path.join(fixture,'loreWorkspace.js'),'export const openLoreSurface=()=>{};');
     await writeFile(path.join(fixture,'serverUrl.js'),`import {writable,get} from 'svelte/store';export const activeServerUrl=writable('https://one.example');export const getServerUrl=()=>get(activeServerUrl);`);
     await writeFile(path.join(fixture,'presenceIdentity.js'),`import {writable} from 'svelte/store';export const currentUser=writable({dbUserId:7});`);
+    await writeFile(path.join(fixture,'uploadLinkStore.js'),'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
         export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
@@ -67,7 +68,7 @@ try {
         };
     `);
     await writeFile(path.join(fixture,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#app{height:100%;width:100%;margin:0}body{background:#101221;font-family:system-ui}:root{--text-secondary:#d8dbea;--surface-base:#e7e1d2;--text-warning:#ffcc44;--font-sans:system-ui;--accent:#7774e7}</style></head><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>');
-    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
+    const overrides={ '$app/environment':'environment.js','$lib/mobileTabQueue':'tabQueue.js','$lib/channelStore':'channelStore.js','$lib/loreWorkspace':'loreWorkspace.js','$lib/serverUrl':'serverUrl.js','$lib/presenceIdentity':'presenceIdentity.js','$lib/authSession':'authSession.js','$lib/fileLinks/uploadLinkStore':'uploadLinkStore.js','$lib/notes/scope':'notesScope.js','$lib/notes/db':'notesDb.js','$lib/notes/readerBridge':'notesBridge.js','$lib/notesWorkspace':'notesWorkspace.js'};
     server=await createServer({configFile:false,root:fixture,plugins:[svelte({configFile:false})],resolve:{dedupe:['svelte'],alias:[...Object.entries(overrides).map(([find,name])=>({find,replacement:path.join(fixture,name)})),{find:'$lib',replacement:path.join(fixture,'src/lib')}]},cacheDir:path.join(fixture,'.vite'),optimizeDeps:{entries:['main.js','src/**/*.{ts,svelte}'],rolldownOptions:{tsconfig:false}},server:{host:'127.0.0.1',port:0,fs:{allow:[frontend]}},logLevel:'warn'});
     await server.listen();const origin=server.resolvedUrls.local[0];
     browser=await chromium.launch({headless:false,executablePath:process.env.READER_CHROMIUM_PATH,args:['--no-sandbox']});

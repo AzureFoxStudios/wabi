@@ -4,6 +4,7 @@
 		space it will take is held, so the conversation does not jump.
 	*/
 	import { _ } from '$lib/i18n';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 
 	let { src, fileName, height = 320 }: { src: string; fileName: string; height?: number } = $props();
 </script>
@@ -13,7 +14,7 @@
 {:then module}
 	<module.default {src} {fileName} {height} />
 {:catch}
-	<p class="model-missing"><a href={src} download={fileName}>{fileName}</a> <span>{$_('panel_host.failed_hint')}</span></p>
+	<p class="model-missing"><a href={shownUrl(src)} download={fileName}>{fileName}</a> <span>{$_('panel_host.failed_hint')}</span></p>
 {/await}
 
 <style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Emoji } from '$lib/socket-types';
 
 	export let suggestions: Emoji[] = [];
@@ -10,7 +11,7 @@
 <div class="emoji-suggestions" bind:this={container}>
 	{#each suggestions as emoji, index (emoji.id)}
 		<button type="button" class="emoji-suggestion" class:selected={index === selectedIndex} on:mousedown|preventDefault={() => void onApply(index)}>
-			<img src={emoji.url} alt="" loading="lazy" decoding="async" />
+			<img src={shownUrl(emoji.url)} alt="" loading="lazy" decoding="async" />
 			<span>:{emoji.name}:</span>
 		</button>
 	{/each}

@@ -1764,12 +1764,21 @@ fn render_login(frame: &mut Frame, app: &App) {
     put(frame, row(area, 8), vec![foot]);
 }
 
+/// Every reset by staff is recorded (server: `staff_resets.rs`).
+const STAFF_RESET_NOTE: &str = "They will be told at sign-in; the owner can see it.";
+
 fn render_prompt(frame: &mut Frame, app: &App) {
     let secret = matches!(
         app.prompt_kind,
         Some(PromptKind::ResetPassword | PromptKind::ResetPasswordOwn)
     );
-    let area = dialog(frame, "Set a new password", 48, 5, None);
+    let area = dialog(
+        frame,
+        "Set a new password",
+        if secret { 54 } else { 48 },
+        if secret { 7 } else { 5 },
+        None,
+    );
     let value = if secret {
         bullets(&app.prompt)
     } else {
@@ -1783,9 +1792,16 @@ fn render_prompt(frame: &mut Frame, app: &App) {
         "",
         app.error.is_none(),
     );
+    if secret {
+        put(
+            frame,
+            row(area, 4),
+            vec![Line::from(span(STAFF_RESET_NOTE, fg(p().mute)))],
+        );
+    }
     put(
         frame,
-        row(area, 4),
+        row(area, if secret { 6 } else { 4 }),
         vec![keys(&[("enter", "confirm"), ("esc", "cancel")])],
     );
 }

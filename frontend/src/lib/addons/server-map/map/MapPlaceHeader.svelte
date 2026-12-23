@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { formatMapPlaceMeta } from '../mapWorkspaceHelpers';
@@ -85,7 +86,7 @@
 				{#if modelViewerAvailable}
 					<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('openPlaceModelViewport')}>{$_('mp.open_3d')}</button>
 				{/if}
-				<a class="w-btn w-btn--sm" href={modelUrl} target="_blank" rel="noreferrer noopener">{$_('mp.open_model')}</a>
+				<a class="w-btn w-btn--sm" href={shownUrl(modelUrl)} target="_blank" rel="noreferrer noopener">{$_('mp.open_model')}</a>
 			{/if}
 		</div>
 	</div>

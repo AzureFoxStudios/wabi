@@ -3,6 +3,7 @@
  * Core message state and operations
  */
 
+import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
@@ -177,6 +178,20 @@ export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
 	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' };
 
+/** Message fields as they may be sent and stored: plain addresses only. */
+function plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
+	const plain = (fields: Record<string, unknown>): Record<string, unknown> => {
+		const next = { ...fields };
+		for (const key of ['fileUrl', 'gifUrl', 'emojiUrl']) if (typeof next[key] === 'string') next[key] = plainUploadUrl(next[key] as string);
+		return next;
+	};
+	const next = plain(options);
+	if (Array.isArray(next.files)) next.files = next.files.map((file) => (file && typeof file === 'object' ? plain(file) : file));
+	// Marked places are positions in the text as it was.
+	if (textChanged) delete next.entities;
+	return next;
+}
+
 export async function sendMessage(
 	channelId: string,
 	content: string,
@@ -184,7 +199,9 @@ export async function sendMessage(
 	options: Record<string, unknown> = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
-	const trimmed = content.trim();
+	// The secret part of a file link never leaves this device inside a message.
+	const trimmed = plainUploadText(content.trim());
+	options = plainOutgoing(options, trimmed !== content.trim());
 	if (!trimmed && type === 'text') return { ok: false, reason: 'empty' };
 
 	const server = normalizeServerUrl(getServerUrl());
@@ -379,6 +396,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	const sock = getSocket();
 	if (!sock) return;
 	const matches = (m: Message) => m.id === messageId;
+	newText = plainUploadText(newText);
 
 	let wireText = newText;
 	if (await shouldAttemptE2eeForChannel(channelId)) {

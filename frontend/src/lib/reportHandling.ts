@@ -7,3 +7,12 @@
 export function caseControlsShown(report: { aboutYou?: boolean }, youMayHandleReports?: boolean): boolean {
 	return report.aboutYou !== true && youMayHandleReports !== false;
 }
+
+/**
+ * Whether the case may be drawn whole. False only for a report the server marks as about the reader's
+ * own message: then only its reason and status are shown (OwnReportCase.svelte). The owner's reports
+ * never carry that mark.
+ */
+export function caseOpenToViewer(report: { aboutYou?: boolean }): boolean {
+	return report.aboutYou !== true;
+}

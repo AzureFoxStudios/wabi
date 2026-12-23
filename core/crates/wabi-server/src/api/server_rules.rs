@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 use std::{path::Path, sync::Arc};
 
 use super::{addons, auth, boosters, payments, server_center, user, workspace};
-use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}};
+use crate::{addon_switches::env_override, state::{AppState, SafetyAdminMode}, upload_links};
 
 const POLICIES: &str = "admin_policies.json";
 const CENTER: &str = "server_center.json";
@@ -356,6 +356,23 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         })
         .read_as(center_reading));
     rows.push(default_retention(data_dir, center_reading));
+    // One setting with two values: saved under its policy name, in a file of its
+    // own. Each row names one of the two.
+    let file_links = state.upload_links.policy();
+    if file_links.worst_state() == upload_links::FieldState::Unreadable { unreadable.push(upload_links::FILE); }
+    let link_reading = |state| match state {
+        upload_links::FieldState::Ok => Reading::Ok,
+        upload_links::FieldState::Malformed => Reading::Malformed,
+        upload_links::FieldState::Unreadable => Reading::Unreadable,
+    };
+    rows.push(Rule::new("safety", "plain_upload_links", "admin_policies.json#upload_links", "admin:storage")
+        .on_off(true, file_links.plain_links_work)
+        .read_as(link_reading(file_links.plain_state))
+        .owner_only());
+    rows.push(Rule::new("safety", "upload_link_lifetime", upload_links::FILE, "admin:storage")
+        .number(upload_links::LINK_HOURS_DEFAULT as u32, file_links.link_hours() as u32, upload_links::LINK_HOURS_MAX as u32)
+        .read_as(link_reading(file_links.hours_state))
+        .owner_only());
     let center = center.ok();
     rows.push(statement("analytics", "server_center.json#privacy.analyticsMode", &["off", "local_aggregate"],
         center.as_ref().map(|center| center.analytics_mode.as_str())));

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
@@ -230,9 +231,9 @@
 
 {#snippet media(item: GalleryItem)}
 	{#if item.attachmentMime?.startsWith('video/')}
-		<video src={item.attachmentUrl} controls autoplay><track kind="captions" /></video>
+		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
 	{:else}
-		<img src={item.attachmentUrl} alt={item.attachmentName} />
+		<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} />
 	{/if}
 {/snippet}
 

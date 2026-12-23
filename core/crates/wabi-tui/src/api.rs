@@ -200,6 +200,14 @@ struct LoginResponse {
     user: Option<UserResponse>,
     #[serde(default, rename = "deviceProof")]
     device_proof: Option<String>,
+    /// Older servers send none.
+    #[serde(default, rename = "staffPasswordReset")]
+    staff_password_reset: Option<StaffPasswordReset>,
+}
+
+#[derive(Deserialize)]
+struct StaffPasswordReset {
+    at: i64,
 }
 
 #[derive(Deserialize)]
@@ -230,6 +238,9 @@ pub struct LoginResult {
     pub highest_role: Option<String>,
     /// Older servers send none.
     pub device_proof: Option<String>,
+    /// When staff reset this account's password (milliseconds), until the
+    /// member chooses one of their own.
+    pub staff_reset_at_ms: Option<i64>,
 }
 
 /// What a refusal says to a person: the server's own sentence (after too many
@@ -526,6 +537,7 @@ impl ApiClient {
             username: uname,
             highest_role: role,
             device_proof: data.device_proof,
+            staff_reset_at_ms: data.staff_password_reset.map(|reset| reset.at),
         })
     }
 
@@ -1050,6 +1062,23 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    /// The server names a staff reset at sign-in until the member chooses a
+    /// password of their own. Servers from before that send nothing.
+    #[test]
+    fn login_response_carries_staff_reset_notice() {
+        let parse = |extra: &str| -> Option<i64> {
+            serde_json::from_str::<LoginResponse>(&format!(
+                r#"{{"token":"T","user":{{"id":1,"username":"member"}}{extra}}}"#
+            ))
+            .expect("a login answer")
+            .staff_password_reset
+            .map(|reset| reset.at)
+        };
+        assert_eq!(parse(r#","staffPasswordReset":{"at":1766000000000}"#), Some(1_766_000_000_000));
+        assert_eq!(parse(r#","staffPasswordReset":null"#), None);
+        assert_eq!(parse(""), None);
     }
 
     const TOO_MANY: &str = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 30\r\nConnection: close\r\n\r\n{\"error\":\"Too many wrong passwords were tried here. Wait 30 seconds, then try again.\",\"type\":\"TooManyAttempts\",\"retryAfter\":30}";

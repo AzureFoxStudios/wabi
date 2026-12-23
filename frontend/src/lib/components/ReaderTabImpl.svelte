@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
@@ -615,7 +616,7 @@
 	{#if importPanelOpen}<ReaderImportSheet bind:importTitle bind:importContent bind:importFormat onClose={closeImport} onSubmit={submitImport} />{/if}
 	{#if lightboxIndex !== null && images[lightboxIndex]}
 		<dialog bind:this={lightbox} class="reader-lightbox" aria-label={$_('rti.image_viewer')} oncancel={() => { lightboxIndex = null; }} onclick={(e) => { if (e.target === lightbox) lightboxIndex = null; }}>
-			<div class="reader-lightbox-image"><img src={images[lightboxIndex].url} alt={images[lightboxIndex].alt} /></div>
+			<div class="reader-lightbox-image"><img src={shownUrl(images[lightboxIndex].url)} alt={images[lightboxIndex].alt} /></div>
 			<div class="reader-lightbox-toolbar"><button type="button" class="reader-secondary-button" disabled={lightboxIndex === 0} onclick={() => { lightboxIndex = Math.max(0, (lightboxIndex || 0) - 1); }}>{$_('messages.viewer.previous')}</button><span>{lightboxIndex + 1} / {images.length}</span><button type="button" class="reader-secondary-button" disabled={lightboxIndex === images.length - 1} onclick={() => { lightboxIndex = Math.min(images.length - 1, (lightboxIndex || 0) + 1); }}>{$_('login.wizard.next')}</button><button type="button" class="reader-secondary-button" onclick={() => { lightboxIndex = null; }}>{$_('common.close')}</button></div>
 		</dialog>
 	{/if}

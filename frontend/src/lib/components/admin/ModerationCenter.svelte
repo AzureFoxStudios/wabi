@@ -5,7 +5,8 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentUser } from '$lib/socket';
 	import { caseActionScopeKey, liftedMessage } from './timeoutScope';
-	import { caseControlsShown } from '$lib/reportHandling';
+	import { caseControlsShown, caseOpenToViewer } from '$lib/reportHandling';
+	import OwnReportCase from './OwnReportCase.svelte';
 	import { onServerEvent } from '$lib/policySwitches';
 	import { caseActionChoices, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
@@ -167,6 +168,9 @@
 	<div class="queue">
 		{#each reports as report (report.id)}
 			{@const canHandle = caseControlsShown(report, mayHandle)}
+			{#if !caseOpenToViewer(report)}
+				<OwnReportCase status={report.status} reason={report.reason} />
+			{:else}
 			<article class:closed={report.status === 'resolved' || report.status === 'dismissed'}>
 				<header>
 					<div class="report-title"><span class="status {report.status}">{$_('mod.status_' + report.status)}</span><strong>{report.reason}</strong><span>{reportRoomLabel(report.channelId, $channels, $_)}</span></div>
@@ -220,6 +224,7 @@
 					</section>
 				{/if}
 			</article>
+			{/if}
 		{/each}
 	</div>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
@@ -155,7 +156,8 @@
 	$: activeMapLayer =
 		stageMapLayers.find((layer) => layer.id === selectedLayerId) || stageMapLayers[0] || null;
 	$: mapImageUrl = resolvePlaceAssetUrl(activeMapLayer?.imageUrl || stagePlace?.mapImageUrl);
-	$: modelUrl = resolvePlaceAssetUrl(stagePlace?.modelUrl);
+	// Plain: the viewer remembers a model by it, and signs it when it loads.
+	$: modelUrl = resolvePlaceAssetUrl(stagePlace?.modelUrl) && plainUploadUrl(resolvePlaceAssetUrl(stagePlace?.modelUrl)!);
 	$: surfaceHasCustom = Boolean(mapImageUrl);
 	$: surfaceHasOsm = Boolean(embedUrl);
 	$: allStagePois = stagePlace?.pois || [];

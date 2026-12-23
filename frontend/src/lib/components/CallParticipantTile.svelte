@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** One camera, shared screen or person without a camera on a direct or group call's stage. */
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { watchCameraFrames } from '$lib/cameraFrames';
@@ -81,7 +82,7 @@
 	{/if}
 	{#if tile.kind === 'avatar' || !tile.stream || still}
 		<span class="stamp" style={$inkFor(person.color)}>
-			{#if person.avatarUrl}<img src={person.avatarUrl} alt="" />
+			{#if person.avatarUrl}<img src={shownUrl(person.avatarUrl)} alt="" />
 			{:else}<span aria-hidden="true">{person.initial}</span>{/if}
 		</span>
 	{/if}

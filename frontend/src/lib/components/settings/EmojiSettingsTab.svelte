@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { get } from 'svelte/store';
 	import { _ as t } from '$lib/i18n';
 	import { emojis, getSocket, connected } from '$lib/socket';
@@ -390,7 +391,7 @@
 					<ul class="emoji-grid">
 						{#each group.entries as emoji (emoji.id)}
 							<li class="emoji-item">
-								<img src={emoji.url} alt="" class="emoji-item__img" />
+								<img src={shownUrl(emoji.url)} alt="" class="emoji-item__img" />
 								<span class="emoji-item__text">
 									<span class="emoji-item__code">:{emoji.name}:</span>
 									<span class="emoji-item__meta">{labelFor(emoji)} · {(emoji.type || 'emoji') === 'sticker' ? 'Sticker' : 'Emoji'}{#if emoji.artist} · {$t('emoji_tab.by', { values: { artist: emoji.artist } })}{/if}</span>

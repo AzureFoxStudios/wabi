@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { projects, sprints, todos } from '$lib/business/store';
 	import type { Project, Sprint, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -118,7 +119,7 @@
 							<div class="due">
 								{#each row.due.slice(0, MAX_MARKS) as todo (todo.id)}
 									<span class="mark mark--{todo.priority}" class:done={todo.status === 'done'} style:left={`${at(todo.dueDate as number)}%`} title={dueWords(todo)}>
-										<PlannerAvatar name={getPlannerUserName($plannerUserById, who(todo))} color={getPlannerUserColor($plannerUserById, who(todo))} src={getPlannerUserAvatarUrl($plannerUserById, who(todo))} size="xs" />
+										<PlannerAvatar name={getPlannerUserName($plannerUserById, who(todo))} color={getPlannerUserColor($plannerUserById, who(todo))} src={shownUrl(getPlannerUserAvatarUrl($plannerUserById, who(todo)))} size="xs" />
 									</span>
 								{/each}
 							</div>

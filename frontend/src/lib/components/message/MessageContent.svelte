@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
 	import { _, currentLocale } from '$lib/i18n';
@@ -363,10 +364,10 @@
 		<div class="gif-message-block">
 			{#if contentOnDevice && !isWabiServerMediaUrl(message.gifUrl)}
 				<RemoteMediaGate url={message.gifUrl}>
-					<img src={message.gifUrl} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+					<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 				</RemoteMediaGate>
 			{:else}
-				<img src={message.gifUrl} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+				<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 			{/if}
 				{#if messageText}
 					<!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -432,10 +433,10 @@
 	{:else if message.type === 'emoji' && message.emojiUrl}
 		{#if contentOnDevice && !isWabiServerMediaUrl(message.emojiUrl)}
 			<RemoteMediaGate url={message.emojiUrl}>
-				<img src={message.emojiUrl} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
+				<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} decoding="async" referrerpolicy="no-referrer" />
 			</RemoteMediaGate>
 		{:else}
-			<img src={message.emojiUrl} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
+			<img src={shownUrl(message.emojiUrl)} alt={message.emojiName || $_('message_content.emoji_alt')} class="emoji-large {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 		{/if}
 	{:else if isLongReaderMessage && !showTranslation}
 	<!-- A translated long message shows as clamped plain text below; the Reader renders markdown. -->

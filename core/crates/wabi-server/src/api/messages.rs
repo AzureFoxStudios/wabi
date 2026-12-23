@@ -197,8 +197,9 @@ struct SendMessageRequest {
 async fn send_message(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
-    Json(req): Json<SendMessageRequest>,
+    Json(mut req): Json<SendMessageRequest>,
 ) -> Result<Json<MessageResponse>> {
+    req.content = crate::upload_uses::plain_upload_text(&req.content);
     // Bots post only through /api/bot/send-message, where the trigger rule
     // and the bot audit log apply. Accepting a bot token here would bypass both.
     if auth.is_bot {

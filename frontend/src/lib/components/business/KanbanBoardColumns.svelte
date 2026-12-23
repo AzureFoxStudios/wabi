@@ -17,6 +17,7 @@
 	 * - Keyboard (only while a card has focus): the cards are one roving tab stop; arrows move
 	 *   between cards, Enter opens, M opens "Move task…", [ and ] move one lane.
 	 */
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { tick } from 'svelte';
 	import { visibleKanbanColumns } from '$lib/business';
 	import type { KanbanColumn, Todo, TodoStatus } from '$lib/business/types';
@@ -356,7 +357,7 @@
 										<PlannerAvatar
 											name={getAssigneeName(aid)}
 											color={getAssigneeColor(aid) || undefined}
-											src={getAssigneeAvatarUrl(aid)}
+											src={shownUrl(getAssigneeAvatarUrl(aid))}
 											size="sm"
 										/>
 										<span class="sr-only">Assigned to {getAssigneeName(aid) || 'a member'}</span>

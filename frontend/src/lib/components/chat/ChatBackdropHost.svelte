@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { themeStore, backgroundImageSetting, resolveEffectiveBackgroundImage } from '$lib/theme/themeStore';
 	import { onMount } from 'svelte';
 	import ChatBackdrop from './ChatBackdrop.svelte';
@@ -29,8 +30,8 @@
 
 <div class="chat-backdrop-host" aria-hidden="true">
 {#if settings.scene === 'image' && bg?.url}
-	{#if video}<video src={bg.url} autoplay muted loop playsinline style:opacity={bg.opacity ?? 0.3} style:filter={`blur(${bg.blur ?? 0}px)`} style:mix-blend-mode={bg.blend ?? 'normal'}></video>
-	{:else}<div class="image" style:background-size={bg.size ?? 'cover'} style:background-position={(bg.position ?? 'center').replaceAll('-', ' ')} style:background-repeat={bg.repeat ?? 'no-repeat'} style:background-image={`url(${JSON.stringify(bg.url)})`} style:opacity={bg.opacity ?? 0.3} style:filter={`blur(${bg.blur ?? 0}px)`} style:mix-blend-mode={bg.blend ?? 'normal'}></div>{/if}
+	{#if video}<video src={shownUrl(bg.url)} autoplay muted loop playsinline style:opacity={bg.opacity ?? 0.3} style:filter={`blur(${bg.blur ?? 0}px)`} style:mix-blend-mode={bg.blend ?? 'normal'}></video>
+	{:else}<div class="image" style:background-size={bg.size ?? 'cover'} style:background-position={(bg.position ?? 'center').replaceAll('-', ' ')} style:background-repeat={bg.repeat ?? 'no-repeat'} style:background-image={`url(${JSON.stringify(shownUrl(bg.url))})`} style:opacity={bg.opacity ?? 0.3} style:filter={`blur(${bg.blur ?? 0}px)`} style:mix-blend-mode={bg.blend ?? 'normal'}></div>{/if}
 {/if}
 <ChatBackdrop
 	scene={settings.scene}

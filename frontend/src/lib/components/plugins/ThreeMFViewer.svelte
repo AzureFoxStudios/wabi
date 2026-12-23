@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
 	import { onDestroy } from 'svelte';
@@ -60,7 +61,7 @@
 			if (requestGeneration !== generation) return;
 
 			const loader = new ThreeMFLoader();
-			root = await loader.loadAsync(source);
+			root = await loader.loadAsync(await signedUploadUrl(source));
 			if (requestGeneration !== generation) return;
 			root.name ||= sourceName;
 			root.updateMatrixWorld?.(true);

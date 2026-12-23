@@ -3,6 +3,7 @@
 		A group's picture: its own if it has one, else two of the people in it, else its initial.
 		People are drawn with their identity stamp (§7.12), as everywhere else.
 	*/
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { currentUser } from '$lib/socket';
 	import type { Channel, User } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -27,7 +28,7 @@
 
 <span class="group-avatar" class:pair={!channel.avatar && people.length > 1} style:--size="{size}px" role="img" aria-label={channel.name}>
 	{#if channel.avatar}
-		<img src={channel.avatar} alt="" />
+		<img src={shownUrl(channel.avatar)} alt="" />
 	{:else if people.length > 1}
 		{@render stamp(people[0])}
 		{@render stamp(people[1])}

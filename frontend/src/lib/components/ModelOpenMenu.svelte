@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
   import ContextMenu, { type MenuAnchor, type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -48,7 +49,7 @@
     { id: 'file', type: 'separator' },
     ...(onStopPreview ? [{ id: 'stop', label: $_('model_menu.stop_preview'), icon: 'x', onSelect: () => runFileAction(onStopPreview) } satisfies MenuEntry] : []),
     ...(onDownload ? [{ id: 'download', label: $_('model_menu.download_original'), icon: 'download', onSelect: () => runFileAction(onDownload) } satisfies MenuEntry]
-      : showSourceLink && sourceUrl ? [{ id: 'source', label: $_('model_menu.view_source'), icon: 'externalLink', onSelect: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); } } satisfies MenuEntry] : [])
+      : showSourceLink && sourceUrl ? [{ id: 'source', label: $_('model_menu.view_source'), icon: 'externalLink', onSelect: () => { void signedUploadUrl(sourceUrl).then((url) => window.open(url, '_blank', 'noopener,noreferrer')); } } satisfies MenuEntry] : [])
   ]);
 </script>
 

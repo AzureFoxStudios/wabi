@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { createEventDispatcher } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import type { Emoji } from '$lib/socket';
@@ -54,7 +55,7 @@
 					title={`${name}${emoji.artist ? ` · ${emoji.artist}` : ''}`}
 					aria-label={$_(stickerMode ? 'emoji_ui.send_sticker' : 'emoji_ui.use_emoji', { values: { name } })}
 				>
-					<img src={emoji.url} alt="" loading="lazy" decoding="async" />
+					<img src={shownUrl(emoji.url)} alt="" loading="lazy" decoding="async" />
 					{#if stickerMode}<span>{name}</span>{/if}
 				</button>
 				<button

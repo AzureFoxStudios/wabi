@@ -5,7 +5,7 @@ let base = 'https://synthetic.invalid';
 mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/utils', () => ({ getApiBase: () => base }));
-const { subscribeWebPush, autoSubscribePush, unsubscribeWebPush } = await import('./pushClient');
+const { subscribeWebPush, autoSubscribePush, unsubscribeWebPush, getPushSubscriptionState } = await import('./pushClient');
 const syntheticKey = btoa(String.fromCharCode(4) + '\0'.repeat(64)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const saved = new Map<string, PropertyDescriptor | undefined>();
 let calls: string[], subscribe: ReturnType<typeof mock>, permission: ReturnType<typeof mock>;
@@ -169,4 +169,79 @@ test('an expired access token is renewed once and the subscription retried', asy
     mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => { token = 'renewed-account'; return true; } }));
     expect(await subscribeWebPush()).toEqual({ ok: true, endpoint: 'https://synthetic-push.invalid' });
     expect(postTokens).toEqual(['Bearer synthetic-account', 'Bearer renewed-account']);
+});
+function heldSubscription() {
+    const unsubscribe = mock(async () => true);
+    const sub = { endpoint: 'https://synthetic-push.invalid/secret-address', toJSON: () => ({ endpoint: 'https://synthetic-push.invalid/secret-address', keys: {} }), unsubscribe };
+    manager.getSubscription = async () => sub as unknown as PushSubscription;
+    return unsubscribe;
+}
+type Sent = { url: string; method?: string; bearer: string; body: string };
+function answerWith(...answers: (Response | (() => Response))[]) {
+    const sent: Sent[] = [];
+    globalValue('fetch', mock(async (url: string, init?: RequestInit) => {
+        sent.push({ url, method: init?.method, bearer: String((init?.headers as Record<string, string>)?.Authorization), body: String(init?.body) });
+        const next = answers[Math.min(sent.length, answers.length) - 1];
+        return typeof next === 'function' ? next() : next;
+    }));
+    return sent;
+}
+const asked = 'https://synthetic.invalid/api/push/device-status';
+test('the held subscription is checked with the server once, by body, and nothing is registered', async () => {
+    heldSubscription();
+    const sent = answerWith(Response.json({ registered: false, eligible: true }));
+    expect(await getPushSubscriptionState()).toEqual({ permission: 'granted', subscribed: true, server: 'not-registered', eligible: true });
+    expect(sent).toEqual([{ url: asked, method: 'POST', bearer: 'Bearer synthetic-account', body: JSON.stringify({ endpoint: 'https://synthetic-push.invalid/secret-address' }) }]);
+});
+test('a browser without a subscription asks the server nothing', async () => {
+    const sent = answerWith(Response.json({}));
+    expect(await getPushSubscriptionState()).toEqual({ permission: 'granted', subscribed: false, server: 'unknown', eligible: null });
+    expect(sent).toEqual([]);
+});
+test('the check renews an expired sign-in once', async () => {
+    heldSubscription();
+    mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => { token = 'renewed-account'; return true; } }));
+    const sent = answerWith(new Response('{}', { status: 401 }), Response.json({ registered: true, eligible: true }));
+    expect((await getPushSubscriptionState()).server).toBe('registered');
+    expect(sent.map((s) => s.bearer)).toEqual(['Bearer synthetic-account', 'Bearer renewed-account']);
+});
+test('an answer for another server, another account or no answer at all is unknown', async () => {
+    heldSubscription();
+    answerWith(() => { base = 'https://other.invalid'; return Response.json({ registered: true, eligible: true }); });
+    expect((await getPushSubscriptionState()).server).toBe('unknown');
+    base = 'https://synthetic.invalid';
+    answerWith(() => { token = 'other-account'; return Response.json({ registered: true, eligible: true }); });
+    expect((await getPushSubscriptionState()).server).toBe('unknown');
+    answerWith(() => { throw new Error('offline'); });
+    expect((await getPushSubscriptionState()).server).toBe('unknown');
+    mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
+    const sent = answerWith(new Response('{}', { status: 401 }));
+    expect((await getPushSubscriptionState()).server).toBe('unknown');
+    expect(sent).toHaveLength(1);
+});
+test('an older server that does not know the question is told apart', async () => {
+    heldSubscription();
+    answerWith(new Response('Not Found', { status: 404 }));
+    expect((await getPushSubscriptionState()).server).toBe('older-server');
+});
+test('the browser subscription stays when the server says it belongs to another account', async () => {
+    installLocalStorage();
+    const unsubscribe = heldSubscription();
+    answerWith(new Response('{}', { status: 403 }));
+    await unsubscribeWebPush();
+    expect(unsubscribe).not.toHaveBeenCalled();
+});
+test('unsubscribe talks to the server the token belongs to, even after a server switch', async () => {
+    installLocalStorage();
+    heldSubscription();
+    let release!: (value: typeof registration) => void;
+    globalValue('navigator', { userAgent: 'synthetic-test', serviceWorker: { ready: new Promise((resolve) => (release = resolve)) } });
+    const sent = answerWith(Response.json({ ok: true }));
+    const pending = unsubscribeWebPush('bearer-captured-at-logout');
+    base = 'https://other.invalid';
+    release(registration);
+    await pending;
+    const later = unsubscribeWebPush('bearer-captured-at-logout', 'https://synthetic.invalid');
+    await later;
+    expect(sent.map((s) => s.url)).toEqual(['https://synthetic.invalid/api/push/subscribe', 'https://synthetic.invalid/api/push/subscribe']);
 });

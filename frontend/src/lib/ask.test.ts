@@ -69,6 +69,19 @@ describe('splitQuestion', () => {
 	});
 });
 
+/** The text without every stretch from `start` up to and with `end`; one that never ends (`image/*`) stays. */
+function without(text: string, start: string, end: string): string {
+	let kept = '';
+	let from = 0;
+	for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, from)) {
+		const stop = text.indexOf(end, at + start.length);
+		if (stop < 0) break;
+		kept += text.slice(from, at);
+		from = stop + end.length;
+	}
+	return kept + text.slice(from);
+}
+
 /**
  * The desktop app's dialog plugin replaces window.confirm with an async function: its promise is
  * always truthy, so `if (!window.confirm(...)) return` lets a ban or a delete straight through.
@@ -79,7 +92,7 @@ describe('nothing asks with a browser box', () => {
 		'components/LoreChannel.svelte', 'components/map/mapDraftHelpers.ts', 'addons/server-map/map/mapDraftHelpers.ts',
 		'components/settings/admin/AdminSettingsCommunityNodes.svelte', 'components/settings/admin/AdminSettingsPayments.svelte'
 	]);
-	const code = (text: string) => text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+	const code = (text: string) => without(without(text, '<!--', '-->'), '/*', '*/').replace(/^\s*\/\/.*$/gm, '');
 
 	test('no window.confirm, alert or prompt in the app', () => {
 		const root = import.meta.dir;

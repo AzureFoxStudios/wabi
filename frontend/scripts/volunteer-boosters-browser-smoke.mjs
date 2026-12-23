@@ -52,7 +52,7 @@ try{
         const p=await context.newPage();p.on('pageerror',e=>report.pageErrors.push(e.message));await p.goto(ui);await p.waitForFunction(()=>window.fixtureReady);return p;
     }
     const source=await page(volunteer);const target=await page(recipient);const admin=await page(owner,'admin');const ports=await page(owner,'tailcat');
-    let originDownloads=0;let peerTickets=0;target.on('request',r=>{if(r.url()===fileUrl)originDownloads++;if(r.url()===origin+'/api/boosters/tickets')peerTickets++;});
+    let originDownloads=0;let peerTickets=0;target.on('request',r=>{if(r.url().split('?')[0]===fileUrl)originDownloads++;if(r.url()===origin+'/api/boosters/tickets')peerTickets++;});
     async function download(p){return p.evaluate(async url=>{const bytes=await(await window.booster.downloadWithBoosters(url)).arrayBuffer();const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');return {hash,size:bytes.byteLength,state:window.boostStatus()};},fileUrl);}
     await check('Origin download works with no volunteers',async()=>{const result=await download(target);assert.equal(result.hash,hash);assert.equal(originDownloads,1);});
     await check('Explicit opt-in starts a bounded volunteer; no automatic traffic claim',async()=>{

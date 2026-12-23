@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { askText } from '$lib/ask';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
@@ -115,7 +116,7 @@
 	{#if !image.digest}<p class="annotation-note">{$_('rann.import_note')}</p>{/if}
 	{#if saveError}<Notice title={saveError} />{/if}
 	<div class="annotation-image-wrap">
-		<button type="button" class="annotation-image-button" aria-label={$_('rann.open_image', { values: { n: pageIndex + 1, alt: image.alt || $_('wb.export_image') } })} onclick={() => { if (mode === 'read') dispatch('open'); }}><img src={image.url} alt={image.alt || $_('rann.image_n', { values: { n: pageIndex + 1 } })} width={image.width} height={image.height} decoding="async" onload={(event) => { naturalWidth = (event.currentTarget as HTMLImageElement).naturalWidth; naturalHeight = (event.currentTarget as HTMLImageElement).naturalHeight; }} /></button>
+		<button type="button" class="annotation-image-button" aria-label={$_('rann.open_image', { values: { n: pageIndex + 1, alt: image.alt || $_('wb.export_image') } })} onclick={() => { if (mode === 'read') dispatch('open'); }}><img src={shownUrl(image.url)} alt={image.alt || $_('rann.image_n', { values: { n: pageIndex + 1 } })} width={image.width} height={image.height} decoding="async" onload={(event) => { naturalWidth = (event.currentTarget as HTMLImageElement).naturalWidth; naturalHeight = (event.currentTarget as HTMLImageElement).naturalHeight; }} /></button>
 		{#if naturalWidth && naturalHeight}<svg bind:this={svg} class:interactive={mode !== 'read'} viewBox={`0 0 ${naturalWidth} ${naturalHeight}`} preserveAspectRatio="none" aria-label={$_('rann.annotations_label')} onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerEnd} onpointercancel={pointerEnd}>
 			{#each [...marks, ...(drawing ? [drawing] : [])] as mark (mark.id)}
 				{#if mark.kind === 'note'}<text x={mark.x} y={mark.y} fill={mark.color} font-size="20" stroke="black" stroke-width="0.4" onclick={() => erase(mark.id)}>{mark.text}</text>{:else}<path d={path(mark)} fill="none" stroke={mark.color} stroke-width={mark.kind === 'highlight' ? mark.width * 5 : mark.width} stroke-opacity={mark.kind === 'highlight' ? 0.35 : 1} stroke-linecap="round" stroke-linejoin="round" onclick={() => erase(mark.id)} />{/if}

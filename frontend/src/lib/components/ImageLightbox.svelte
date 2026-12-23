@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { buildReverseImageSearchUrl, getReverseImageSearchProvider } from '$lib/imageUtilities';
 	import MediaViewer from './message/MediaViewer.svelte';
@@ -18,9 +21,9 @@
 	const MAX_ZOOM = 5;
 
 	const set = $derived(imageUrl ? (gallery.length > 0 ? gallery : [imageUrl]) : []);
-	/** The picture on screen: the one that was opened, until the person moves along the set. */
+	/** The picture on screen: the one that was opened, until the person moves along the set. Without a signed link, so it can be copied and shared. */
 	let index = $derived(imageUrl ? Math.max(0, set.indexOf(imageUrl)) : 0);
-	const shown = $derived(set[index] ?? null);
+	const shown = $derived(set[index] ? plainUploadUrl(set[index]) : null);
 
 	let zoom = $state(1);
 	let pan = $state({ x: 0, y: 0 });
@@ -44,7 +47,7 @@
 		if (!url) return;
 		const stop = new AbortController();
 		// Already in the browser's cache; pictures from elsewhere may refuse, and then have no size.
-		fetch(url, { signal: stop.signal })
+		fetchUpload(url, { signal: stop.signal })
 			.then(async (response) => { if (response.ok) bytes = (await response.blob()).size; })
 			.catch(() => {});
 		return () => stop.abort();
@@ -114,7 +117,7 @@
 	async function copyImage(): Promise<void> {
 		if (!shown || !navigator.clipboard || typeof ClipboardItem === 'undefined') return copyLink();
 		try {
-			const response = await fetch(shown);
+			const response = await fetchUpload(shown);
 			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
 			const blob = await response.blob();
 			await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
@@ -151,7 +154,7 @@
 			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
 			<span class="part" aria-hidden="true"></span>
 			{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}
-			<a class="w-ibtn" href={shown} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
+			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
 			<Menu
 				label={$_('messages.viewer.more_actions')}
 				triggerLabel={$_('messages.viewer.more_actions')}
@@ -167,7 +170,7 @@
 		{/snippet}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keys + - 0 and the bar do the same) -->
 		<img
-			src={shown}
+			src={shownUrl(shown)}
 			alt={name}
 			draggable="false"
 			class:zoomed={zoom > 1}

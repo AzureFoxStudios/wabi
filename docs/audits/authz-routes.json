@@ -2047,6 +2047,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/push/device-status",
+   "handler": "device_status",
+   "source": "core/crates/wabi-server/src/api/push.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/push/preferences",
    "handler": "get_preferences",
@@ -2526,6 +2533,13 @@
    "method": "POST",
    "path": "/upload/group-avatar",
    "handler": "upload_group_avatar",
+   "source": "core/crates/wabi-server/src/api/upload.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/upload/links",
+   "handler": "super::upload_links::sign",
    "source": "core/crates/wabi-server/src/api/upload.rs",
    "gate": null
   },

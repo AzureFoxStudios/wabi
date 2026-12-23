@@ -5962,6 +5962,7 @@ name = "wabidb"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "aho-corasick",
  "argon2",
  "async-trait",
  "blake3",
