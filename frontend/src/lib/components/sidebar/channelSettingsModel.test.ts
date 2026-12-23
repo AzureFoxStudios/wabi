@@ -27,7 +27,8 @@ import {
 } from './channelSettingsModel';
 import en from '../../i18n/locales/en.json';
 import type { Translate } from '../../i18n/translate';
-const tr: Translate = (id) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id);
+const tr: Translate = (id, options) => String(id.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) ?? id)
+	.replace(/\{(\w+)\}/g, (_, name) => String(options?.values?.[name]));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const modalSource = readFileSync(join(here, 'ChannelSettingsModal.svelte'), 'utf8');

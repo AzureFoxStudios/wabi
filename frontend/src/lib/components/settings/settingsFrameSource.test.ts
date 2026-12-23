@@ -83,7 +83,7 @@ describe('Settings frame', () => {
 	});
 
 	test('Privacy & security says "Not independently verified" with experimental encryption (§9.2)', () => {
-		expect(settings).toContain('PRIVACY_EXPLANATION');
+		expect(settings).toContain("$t('privacy.explanation')");
 		expect(settings).toMatch(/state === 'experimental-encryption'\}\{words\.sentence\}/);
 	});
 
@@ -239,7 +239,7 @@ describe('Layout & panels', () => {
 	test('each locality fact is said once: the header for the theme and image, this page for its account rows', () => {
 		expect(appearance).not.toContain('Synced to server');
 		expect(backdrop).not.toContain('follows your account');
-		expect(layoutPage).toContain('layoutScopeHint(signedIn, nativeApp)');
+		expect(layoutPage).toContain('layoutScopeHint(signedIn, nativeApp, $t)');
 		const head = layoutPage.slice(layoutPage.indexOf('id="layout-navigation-title"'), layoutPage.indexOf('id="layout-open-to"'));
 		expect(head).toContain('{#if scopeHint}');
 		// Settings tells the page whether an account is signed in (the same test as its header note).

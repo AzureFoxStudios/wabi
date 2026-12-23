@@ -4,6 +4,8 @@
  * can find. Settings.svelte renders this; the tests pin it.
  */
 
+import type { Translate } from '$lib/i18n/translate';
+
 export type SettingsTab =
 	| 'profile'
 	| 'privacy'
@@ -150,11 +152,11 @@ export const APPEARANCE_ACCOUNT_SCOPE_NOTE = 'Theme and background image follow 
  * stay in this browser, as the page's nav group says. Signed out nothing leaves the device, which
  * the page header says instead (settingsScopeNote), so there is no line.
  */
-export function layoutScopeHint(signedIn: boolean, layoutPresets: boolean): string {
+export function layoutScopeHint(signedIn: boolean, layoutPresets: boolean, t?: Translate): string {
 	if (!signedIn) return '';
 	return layoutPresets
-		? 'Navigation side, the server rail and layout presets follow your account.'
-		: 'Navigation side and the server rail follow your account.';
+		? (t?.('locality.scope_layout_presets') ?? 'Navigation side, the server rail and layout presets follow your account.')
+		: (t?.('locality.scope_layout') ?? 'Navigation side and the server rail follow your account.');
 }
 
 /**
@@ -163,27 +165,30 @@ export function layoutScopeHint(signedIn: boolean, layoutPresets: boolean): stri
  * none and say it in their sections instead (Notifications keeps sounds here, but its push
  * choices are account switches that reach every device on the account).
  */
-export function settingsScopeNote(tab: SettingsTab, communityName: string, signedIn = false): string {
+export function settingsScopeNote(tab: SettingsTab, communityName: string, signedIn = false, t?: Translate): string {
+	const community = communityName.trim() || (t?.('locality.this_community') ?? 'this community');
+	const values = { community };
+	const device = t?.('locality.scope_device') ?? DEVICE_SCOPE_NOTE;
 	switch (tab) {
 		case 'appearance':
-			return signedIn ? APPEARANCE_ACCOUNT_SCOPE_NOTE : DEVICE_SCOPE_NOTE;
+			return signedIn ? (t?.('locality.scope_appearance') ?? APPEARANCE_ACCOUNT_SCOPE_NOTE) : device;
 		case 'layout':
 			// Signed in, some of its rows follow the account and the page says which (layoutScopeHint).
-			return signedIn ? '' : DEVICE_SCOPE_NOTE;
+			return signedIn ? '' : device;
 		case 'chat':
 		case 'accessibility':
 		case 'audio':
 		case 'desktop':
 		case 'addons':
-			return DEVICE_SCOPE_NOTE;
+			return device;
 		case 'profile':
 			// The page also holds the password and payment references, which members never see,
 			// so the note names what they do see.
-			return `Your profile is visible to members of ${communityName.trim() || 'this community'}`;
+			return t?.('locality.scope_profile', { values }) ?? `Your profile is visible to members of ${community}`;
 		case 'admin':
-			return `Changes here apply to everyone in ${communityName.trim() || 'this community'}`;
+			return t?.('locality.scope_admin', { values }) ?? `Changes here apply to everyone in ${community}`;
 		case 'emojis':
-			return `Visible to members of ${communityName.trim() || 'this community'}`;
+			return t?.('locality.scope_community', { values }) ?? `Visible to members of ${community}`;
 		default:
 			return '';
 	}

@@ -26,6 +26,7 @@
  *   verified"). Never "Secure", "End-to-end encrypted", "E2EE", "verified" on its own,
  *   "encrypted" without "experimental", or "private" for retention.
  */
+import type { Translate } from '$lib/i18n/translate';
 import type { DMPrivacyMode } from '../dmPrivacyMode';
 import { shouldAttemptE2eeForChannelType } from '../e2eeChannelPolicy';
 import { currentRetentionFromPrivacy } from '../retentionDisplay';
@@ -186,6 +187,17 @@ export function resolvePrivacySubject(
 
 // ---------------------------------------------------------------------------- words
 
+/**
+ * The words below are the contract's own, in English. A screen passes `$_` and gets them from the
+ * catalog in the person's language; privacyState.test.ts keeps the English catalog equal to them.
+ */
+const say = (t: Translate | undefined, key: string, english: string, values?: Record<string, unknown>): string =>
+	t ? t(`privacy.${key}`, { values }) : english;
+const slug = (state: PrivacyState): string => state.replaceAll('-', '_');
+/** Only "this channel" / "this conversation" sentences exist twice in the catalog. */
+const inPlace = (state: PrivacyState, conversation: boolean): string =>
+	slug(state) + (conversation && state === 'server-readable' ? '_conversation' : '');
+
 export type PrivacySurface = 'desktop' | 'phone';
 export type PrivacyGlyph = 'lockOpen' | 'hourglass' | 'lock';
 
@@ -194,6 +206,8 @@ export type PrivacyWordsOptions = {
 	surface?: PrivacySurface;
 	/** DMs and groups: "this channel" becomes "this conversation". */
 	conversation?: boolean;
+	/** The screen's `$_`: the words in the person's language. */
+	t?: Translate;
 };
 
 export type PrivacyWords = {
@@ -259,16 +273,18 @@ export function privacyWords(state: PrivacyState, options: PrivacyWordsOptions =
 	const surface = options.surface ?? 'desktop';
 	const conversation = options.conversation ?? false;
 	const { state: known, row } = rowFor(state);
-	const word = surface === 'phone' && row.phoneWord ? row.phoneWord : row.word;
-	const sentence = inConversation(surface === 'phone' ? row.phone : row.desktop, conversation);
+	const { t } = options;
+	const long = say(t, `state.${slug(known)}`, row.word);
+	const word = surface === 'phone' && row.phoneWord ? say(t, `state.${slug(known)}_short`, row.phoneWord) : long;
 	// The title always carries the full desktop sentence, so a short phone label loses nothing.
-	const full = inConversation(row.desktop, conversation);
+	const full = row.desktop && say(t, `sentence.${inPlace(known, conversation)}`, inConversation(row.desktop, conversation));
+	const sentence = surface === 'phone' ? row.phone && say(t, `phone.${inPlace(known, conversation)}`, inConversation(row.phone, conversation)) : full;
 	return {
 		state: known,
 		glyph: row.glyph,
 		word,
 		sentence,
-		title: full ? `${row.word} · ${full}` : row.word
+		title: full ? `${long} · ${full}` : long
 	};
 }
 
@@ -289,12 +305,12 @@ function normalizedRetention(policy: PrivacyPolicy | string | null | undefined):
 	return currentRetentionFromPrivacy({ channelId: 'room', retention: raw }, 'room');
 }
 
-function durationWords(label: string): string | null {
+function durationWords(label: string, t?: Translate): string | null {
 	const match = /^(\d+)([smhd])$/.exec(label);
 	if (!match) return null;
 	const count = Number(match[1]);
 	const [one, many] = UNIT_WORDS[match[2]];
-	return `${count} ${count === 1 ? one : many}`;
+	return say(t, `duration.${one}_${count === 1 ? 'one' : 'many'}`, `${count} ${count === 1 ? one : many}`, { count });
 }
 
 /**
@@ -302,39 +318,39 @@ function durationWords(label: string): string | null {
  * saved". Null when the policy does not say (never a guessed default). Retention is a separate
  * fact, never a privacy claim.
  */
-export function retentionLabel(policy: PrivacyPolicy | string | null | undefined): string | null {
+export function retentionLabel(policy: PrivacyPolicy | string | null | undefined, t?: Translate): string | null {
 	const label = normalizedRetention(policy);
 	if (!label) return null;
-	if (label === 'forever') return 'Kept until someone deletes them';
-	if (label === 'live') return 'Live only · not saved';
-	const duration = durationWords(label);
-	return duration ? `Kept ${duration}` : null;
+	if (label === 'forever') return say(t, 'retention.forever', 'Kept until someone deletes them');
+	if (label === 'live') return say(t, 'retention.live', 'Live only · not saved');
+	const duration = durationWords(label, t);
+	return duration ? say(t, 'retention.kept_for', `Kept ${duration}`, { duration }) : null;
 }
 
 /**
  * The retention chip's tooltip. It says what the lifetime applies to and, for Live, that not
  * saving messages is not the same as hiding them.
  */
-export function retentionTitle(policy: PrivacyPolicy | string | null | undefined): string | null {
+export function retentionTitle(policy: PrivacyPolicy | string | null | undefined, t?: Translate): string | null {
 	const label = normalizedRetention(policy);
 	if (!label) return null;
 	if (label === 'live') {
-		return 'New messages are shown live and not saved. Not saving them does not hide them from the server operator.';
+		return say(t, 'retention.title_live', 'New messages are shown live and not saved. Not saving them does not hide them from the server operator.');
 	}
-	if (label === 'forever') return 'New messages are kept until someone deletes them.';
-	const duration = durationWords(label);
+	if (label === 'forever') return say(t, 'retention.title_forever', 'New messages are kept until someone deletes them.');
+	const duration = durationWords(label, t);
 	return duration
-		? `New messages are hidden after ${duration}. They are not erased: the stored record stays on the server. Earlier messages keep the lifetime they were sent with.`
+		? say(t, 'retention.title_duration', `New messages are hidden after ${duration}. They are not erased: the stored record stays on the server. Earlier messages keep the lifetime they were sent with.`, { duration })
 		: null;
 }
 
 /** The popover's "Kept" fact: "Until someone deletes them", "24 hours", "Live only · not saved". */
-export function retentionFact(policy: PrivacyPolicy | string | null | undefined): string | null {
+export function retentionFact(policy: PrivacyPolicy | string | null | undefined, t?: Translate): string | null {
 	const label = normalizedRetention(policy);
 	if (!label) return null;
-	if (label === 'forever') return 'Until someone deletes them';
-	if (label === 'live') return 'Live only · not saved';
-	return durationWords(label);
+	if (label === 'forever') return say(t, 'retention.fact_forever', 'Until someone deletes them');
+	if (label === 'live') return say(t, 'retention.fact_live', 'Live only · not saved');
+	return durationWords(label, t);
 }
 
 /** The colophon shows the retention chip only when messages are not kept until deleted. */
@@ -365,12 +381,13 @@ const BODY: Record<PrivacyState, string> = {
 };
 
 /** The popover body: what the server operator can read in this state. */
-export function privacyPopoverBody(state: PrivacyState, options: { conversation?: boolean } = {}): string {
+export function privacyPopoverBody(state: PrivacyState, options: { conversation?: boolean; t?: Translate } = {}): string {
 	const { state: known } = rowFor(state);
-	return inConversation(BODY[known], options.conversation ?? false);
+	const conversation = options.conversation ?? false;
+	return say(options.t, `popover.${inPlace(known, conversation)}`, inConversation(BODY[known], conversation));
 }
 
-export type PrivacyFact = { term: 'Room' | 'Kept' | 'Encryption'; value: string };
+export type PrivacyFact = { term: string; value: string };
 
 export type PrivacyFactsOptions = {
 	conversation?: boolean;
@@ -378,30 +395,33 @@ export type PrivacyFactsOptions = {
 	room?: string | null;
 	/** Policy or retention label for the "Kept" fact. Omitted when the policy does not say. */
 	retention?: PrivacyPolicy | string | null;
+	/** The screen's `$_`: the words in the person's language. */
+	t?: Translate;
 };
 
-function encryptionFact(state: PrivacyState, conversation: boolean): string {
+function encryptionFact(state: PrivacyState, conversation: boolean, t?: Translate): string {
 	switch (state) {
 		case 'experimental-encryption':
-			return 'Experimental · not independently verified';
+			return say(t, 'facts.encryption_experimental', 'Experimental · not independently verified');
 		case 'encryption-pending':
-			return 'Pending · waiting for devices';
+			return say(t, 'facts.encryption_pending', 'Pending · waiting for devices');
 		case 'server-readable-by-choice':
-			return 'Off · you chose server-readable';
+			return say(t, 'facts.encryption_off_by_choice', 'Off · you chose server-readable');
 		case 'server-readable':
-			return conversation ? 'Off in this conversation' : 'Only for DMs and groups';
+			return conversation ? say(t, 'facts.encryption_off_conversation', 'Off in this conversation') : say(t, 'facts.encryption_channels', 'Only for DMs and groups');
 		default:
-			return 'Checking…';
+			return say(t, 'facts.encryption_checking', 'Checking…');
 	}
 }
 
 /** The popover's facts list, in order: Room, Kept, Encryption. */
 export function privacyFacts(state: PrivacyState, options: PrivacyFactsOptions = {}): PrivacyFact[] {
 	const facts: PrivacyFact[] = [];
+	const { t } = options;
 	const room = options.room?.trim();
-	if (room) facts.push({ term: 'Room', value: room });
-	const kept = retentionFact(options.retention);
-	if (kept) facts.push({ term: 'Kept', value: kept });
-	facts.push({ term: 'Encryption', value: encryptionFact(rowFor(state).state, options.conversation ?? false) });
+	if (room) facts.push({ term: say(t, 'facts.room', 'Room'), value: room });
+	const kept = retentionFact(options.retention, t);
+	if (kept) facts.push({ term: say(t, 'facts.kept', 'Kept'), value: kept });
+	facts.push({ term: say(t, 'facts.encryption', 'Encryption'), value: encryptionFact(rowFor(state).state, options.conversation ?? false, t) });
 	return facts;
 }

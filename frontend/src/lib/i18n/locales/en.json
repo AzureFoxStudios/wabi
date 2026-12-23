@@ -126,7 +126,14 @@
       "title": "Galleries",
       "label": "Add to gallery from private conversations",
       "hint": "Lets you copy images and video from DMs and groups, including those with experimental encryption, into a gallery. Galleries are server-readable, so the copy can be seen by the gallery's members and the server operator. Off by default; this device only."
-    }
+    },
+    "all_settings": "All settings",
+    "privacy_who_reads": "Who can read your messages",
+    "dm_sending": "Sending in DMs and groups",
+    "auto_keys": "Update encryption keys automatically",
+    "auto_keys_hint": "When someone's devices change, a conversation with experimental encryption needs a new key. On: Wabi accepts the devices the server lists and updates the key without asking. Off: sending pauses until you choose \"Trust devices and update keys\".",
+    "readable_default": "Start new conversations server-readable",
+    "readable_default_hint": "On: a new DM or group does not wait for encryption. Your messages there are sent server-readable, so the server operator can read them, and the conversation says \"Server-readable by choice\". Other members choose for themselves. Conversations that already use experimental encryption are not changed."
   },
   "login": {
     "tabs": {
@@ -925,7 +932,13 @@
     "shared_role": "Shared · {role}",
     "draft_kept": "Draft kept on this device",
     "scope_device": "Saved on this device · not shared",
-    "scope_community": "Visible to members of {community}"
+    "scope_community": "Visible to members of {community}",
+    "scope_appearance": "Theme and background image follow your account",
+    "scope_layout": "Navigation side and the server rail follow your account.",
+    "scope_layout_presets": "Navigation side, the server rail and layout presets follow your account.",
+    "scope_profile": "Your profile is visible to members of {community}",
+    "scope_admin": "Changes here apply to everyone in {community}",
+    "this_community": "this community"
   },
   "states": {
     "loading": "Loading…",
@@ -10246,5 +10259,38 @@
     "copied_instead": "This cannot be shared from here, so it was copied.",
     "failed": "That could not be shared.",
     "file_failed": "The file could not be read, so nothing was shared."
+  },
+  "device_keys": {
+    "title": "Your device keys",
+    "about": "Each browser and each installed app keeps its own key for experimental encryption in DMs and groups. Changing network, Wi-Fi or hotspot never makes a new one. Clearing site data, a private window, another browser or the desktop app does. Up to {count} can be active at once.",
+    "unnamed": "Unnamed device",
+    "loading": "Loading your devices…",
+    "load_failed": "Your devices could not be loaded",
+    "retry": "Try again",
+    "none": "No device keys yet. One is made the first time this device opens a DM or group.",
+    "name": "Device name",
+    "save": "Save",
+    "cancel": "Cancel",
+    "rename": "Rename",
+    "remove": "Remove",
+    "remove_ask": "Remove…",
+    "keep": "Keep",
+    "this_device": "This device",
+    "dates": "Last opened {opened} · added {added}",
+    "fingerprint": "Key fingerprint",
+    "removing": "Removing a device stops it receiving new messages' keys. It cannot be undone, and a removed device makes a new key if it opens Wabi again. Your conversations ask for a key update before the next message is sent.",
+    "remove_stale": "{count, plural, one {Remove # not opened in {days} days} other {Remove # not opened in {days} days}}",
+    "remove_others": "Remove all {count} other devices",
+    "remove_others_ask": "Remove all other devices…",
+    "removed": "Removed {name}.",
+    "removed_stale": "{count, plural, one {Removed # unused device.} other {Removed # unused devices.}}",
+    "removed_others": "Removed every other device.",
+    "removed_some": "Removed {done} of {count}. The rest could not be removed; try again.",
+    "remove_failed": "That device could not be removed. Try again.",
+    "rename_failed": "The name could not be saved. Try again.",
+    "unknown": "unknown",
+    "today": "today",
+    "yesterday": "yesterday",
+    "days_ago": "{count} days ago"
   }
 }

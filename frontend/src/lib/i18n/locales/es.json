@@ -126,7 +126,14 @@
       "title": "Galerías",
       "label": "Añadir a la galería desde conversaciones privadas",
       "hint": "Permite copiar imágenes y vídeos de MD y grupos, incluidos los que usan cifrado experimental, a una galería. Las galerías son legibles por el servidor, así que los miembros de la galería y el operador del servidor pueden ver la copia. Desactivado de forma predeterminada; solo en este dispositivo."
-    }
+    },
+    "all_settings": "Todos los ajustes",
+    "privacy_who_reads": "Quién puede leer tus mensajes",
+    "dm_sending": "Envío en MD y grupos",
+    "auto_keys": "Actualizar las claves de cifrado automáticamente",
+    "auto_keys_hint": "Cuando cambian los dispositivos de alguien, una conversación con cifrado experimental necesita una clave nueva. Activado: Wabi acepta los dispositivos que indica el servidor y actualiza la clave sin preguntar. Desactivado: el envío se detiene hasta que elijas «Confiar en los dispositivos y actualizar claves».",
+    "readable_default": "Iniciar conversaciones nuevas legibles por el servidor",
+    "readable_default_hint": "Activado: un MD o grupo nuevo no espera al cifrado. Tus mensajes se envían legibles por el servidor, así que su operador puede leerlos, y la conversación dice «Legible por el servidor por tu elección». Los demás miembros eligen por su cuenta. Las conversaciones que ya usan cifrado experimental no cambian."
   },
   "login": {
     "tabs": {
@@ -925,7 +932,13 @@
     "shared_role": "Compartido · {role}",
     "draft_kept": "Borrador guardado en este dispositivo",
     "scope_device": "Guardado en este dispositivo · no se comparte",
-    "scope_community": "Visible para los miembros de {community}"
+    "scope_community": "Visible para los miembros de {community}",
+    "scope_appearance": "El tema y la imagen de fondo siguen a tu cuenta",
+    "scope_layout": "El lado de la navegación y la barra de servidores siguen a tu cuenta.",
+    "scope_layout_presets": "El lado de la navegación, la barra de servidores y los diseños guardados siguen a tu cuenta.",
+    "scope_profile": "Los miembros de {community} pueden ver tu perfil",
+    "scope_admin": "Los cambios se aplican a todos en {community}",
+    "this_community": "esta comunidad"
   },
   "states": {
     "loading": "Cargando…",
@@ -10246,5 +10259,38 @@
     "copied_instead": "Esto no se puede compartir desde aquí, así que se copió.",
     "failed": "No se pudo compartir.",
     "file_failed": "No se pudo leer el archivo, así que no se compartió nada."
+  },
+  "device_keys": {
+    "title": "Las claves de tus dispositivos",
+    "about": "Cada navegador y cada aplicación instalada guarda su propia clave para el cifrado experimental en MD y grupos. Cambiar de red, wifi o punto de acceso nunca crea una nueva. Borrar los datos del sitio, una ventana privada, otro navegador o la aplicación de escritorio sí. Puede haber hasta {count} activas a la vez.",
+    "unnamed": "Dispositivo sin nombre",
+    "loading": "Cargando tus dispositivos…",
+    "load_failed": "No se pudieron cargar tus dispositivos",
+    "retry": "Reintentar",
+    "none": "Todavía no hay claves. Se crea una la primera vez que este dispositivo abre un MD o un grupo.",
+    "name": "Nombre del dispositivo",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "rename": "Cambiar nombre",
+    "remove": "Quitar",
+    "remove_ask": "Quitar…",
+    "keep": "Conservar",
+    "this_device": "Este dispositivo",
+    "dates": "Última apertura: {opened} · añadido: {added}",
+    "fingerprint": "Huella de la clave",
+    "removing": "Un dispositivo que quitas deja de recibir las claves de los mensajes nuevos. No se puede deshacer, y ese dispositivo crea una clave nueva si vuelve a abrir Wabi. Tus conversaciones piden actualizar la clave antes de enviar el siguiente mensaje.",
+    "remove_stale": "{count, plural, one {Quitar # sin abrir en {days} días} other {Quitar # sin abrir en {days} días}}",
+    "remove_others": "Quitar los otros {count} dispositivos",
+    "remove_others_ask": "Quitar todos los demás dispositivos…",
+    "removed": "Se quitó {name}.",
+    "removed_stale": "{count, plural, one {Se quitó # dispositivo sin usar.} other {Se quitaron # dispositivos sin usar.}}",
+    "removed_others": "Se quitaron todos los demás dispositivos.",
+    "removed_some": "Se quitaron {done} de {count}. Los demás no se pudieron quitar; inténtalo de nuevo.",
+    "remove_failed": "No se pudo quitar ese dispositivo. Inténtalo de nuevo.",
+    "rename_failed": "No se pudo guardar el nombre. Inténtalo de nuevo.",
+    "unknown": "desconocida",
+    "today": "hoy",
+    "yesterday": "ayer",
+    "days_ago": "hace {count} días"
   }
 }
