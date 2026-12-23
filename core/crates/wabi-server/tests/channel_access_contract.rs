@@ -816,7 +816,7 @@ async fn album_ids_resolve_to_their_persisted_channel_before_access() {
         )
         .await
         .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
 }
 

@@ -872,7 +872,7 @@ async fn put_board_document(
 
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let new_version = client_version + 1;
-            let mut doc = parsed;
+            let mut doc = crate::api::whiteboard_policy::without_private_rule(&state, &board_id, parsed).await;
             doc["version"] = serde_json::json!(new_version);
             let serialized = serde_json::to_string(&doc).unwrap_or_default();
 

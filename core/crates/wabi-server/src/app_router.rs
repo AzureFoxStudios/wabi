@@ -1070,8 +1070,10 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
 
 /// New live connections of one address. Far more than people need who all come
 /// back at once behind one address after a restart: their apps try again.
-fn live_connection_limit() -> crate::rate_limit::RateLimitState {
-    crate::rate_limit::RateLimitState::new(20, 200).with_trusted_proxies()
+/// The second is for all people behind a proxy that `WABI_TRUSTED_PROXIES` does not name.
+fn live_connection_limit() -> (crate::rate_limit::RateLimitState, crate::rate_limit::RateLimitState) {
+    let limit = |a_second, at_once| crate::rate_limit::RateLimitState::new(a_second, at_once).with_trusted_proxies();
+    (limit(20, 200), limit(200, 2000))
 }
 
 /// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).

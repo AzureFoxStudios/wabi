@@ -158,7 +158,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                             continue;
                         }
                         let session = session.unwrap();
-                        let Ok(participants) = state.wdb.get_call_participants(&session_id).await else { break; };
+                        let Ok(participants) = crate::api::calls::participants_now(&state, &session_id).await else { break; };
                         let signals = if require_participant(&state, &session, auth.user_id as u64).await.is_ok() {
                             let Ok(signals) = state.wdb.get_call_signals(&session_id, since).await else { break; };
                             let Ok(cutoff) = call_cutoff(&state, auth.user_id, &session_id) else { break; };
@@ -215,7 +215,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                     // cannot regress the snapshot just sent during subscribe.
                     WsMessage::CallSessionChanged { .. } => json!(WsMessage::CallSessionChanged { session }),
                     WsMessage::CallParticipantChanged { .. } => {
-                        let Ok(participants) = state.wdb.get_call_participants(&id).await else { break; };
+                        let Ok(participants) = crate::api::calls::participants_now(&state, &id).await else { break; };
                         json!(WsMessage::CallParticipantChanged { session_id:id, participants })
                     }
                     WsMessage::CallAccessRevoked { .. } => unreachable!("control pushes handled above"),

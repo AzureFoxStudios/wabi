@@ -2,6 +2,12 @@
 //! (docs/audits/2026-12-24-audit-closing.md). Made-up accounts on throwaway servers.
 #[path = "fixtures/member_ai_world.rs"]
 mod member_ai_world;
+#[path = "fixtures/unique_room.rs"]
+mod unique_room;
+/// What `unique_room` calls a server is the world of these tests.
+mod server {
+    pub use super::member_ai_world::World as Server;
+}
 
 use std::time::{Duration, Instant};
 
@@ -11,12 +17,22 @@ use serde_json::{json, Value};
 use socket_client::Client;
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
+/// Boards are kept per process and every world counts its rooms from one, so a room
+/// with a board gets an id that no other test has.
+async fn board_room(w: &World, name: &str, kind: ChannelKind, people: &[u64]) -> String {
+    let room = unique_room::unique_room(w, name, kind).await;
+    for who in people {
+        w.join(&room, *who).await;
+    }
+    room
+}
+
 /// Server rank gives nothing in a private chat (rank rule 6): the owner cannot
 /// lock the others out of the board of a group they share (dm-privacy#8).
 #[tokio::test]
 async fn the_owners_rank_locks_nobody_out_of_a_private_chats_board() {
     let w = world().await;
-    let group = w.room("friends", ChannelKind::GroupDm, &[w.owner, w.hana, w.milo]).await;
+    let group = board_room(&w, "friends", ChannelKind::GroupDm, &[w.owner, w.hana, w.milo]).await;
     let path = format!("/whiteboard/boards/channel:{group}/document");
     let version = |answer: &Value| answer["version"].as_u64().unwrap();
     let (status, first) = w.call(Method::PUT, &path, &w.person(w.hana), json!({"version": 0, "elements": []})).await;
@@ -38,7 +54,7 @@ async fn the_owners_rank_locks_nobody_out_of_a_private_chats_board() {
     let (status, answer) = w.call(Method::PUT, &path, &w.person(w.hana), joined["document"].clone()).await;
     assert_eq!(status, 200, "a member of the chat is locked out: {answer}");
     // In a community room the owner goes on deciding.
-    let room = w.room("drawings", ChannelKind::Whiteboard, &[w.owner, w.hana]).await;
+    let room = board_room(&w, "drawings", ChannelKind::Whiteboard, &[w.owner, w.hana]).await;
     let path = format!("/whiteboard/boards/channel:{room}/document");
     let (status, answer) = w.call(Method::PUT, &path, &w.person(w.owner), json!({"version": 0, "elements": [], "policy": {"drawRole": "owner"}})).await;
     assert_eq!(status, 200, "{answer}");
@@ -157,7 +173,7 @@ async fn the_stored_call_list_shows_nobody_who_was_put_out() {
 #[tokio::test]
 async fn an_album_of_a_private_chat_answers_outsiders_like_a_missing_one() {
     let w = world().await;
-    let group = w.room("friends", ChannelKind::GroupDm, &[w.hana, w.milo]).await;
+    let group = board_room(&w, "friends", ChannelKind::GroupDm, &[w.hana, w.milo]).await;
     let (status, album) = w.call(Method::POST, "/albums", &w.person(w.hana), json!({"scopeType": "dm", "scopeId": group, "name": "trip"})).await;
     assert!(status < 300, "{album}");
     let id = album["id"].as_str().or(album["album"]["id"].as_str()).unwrap().to_owned();
@@ -167,4 +183,99 @@ async fn an_album_of_a_private_chat_answers_outsiders_like_a_missing_one() {
         let missing = w.call(Method::GET, "/albums/album_ffff", &w.person(who), Value::Null).await;
         assert_eq!(there, missing, "{who} can tell that the album exists");
     }
+}
+
+/// Three hundred things are dragged across a board for some seconds and the board is
+/// left at once: what the app saves then is there, whatever happened to the drag.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_drag_never_costs_the_drawing() {
+    let w = world().await;
+    let room = board_room(&w, "drawings", ChannelKind::Whiteboard, &[w.owner, w.hana]).await;
+    let board = format!("channel:{room}");
+    let app = with_sockets(&w);
+    let mut hana = socket(&w, &app, w.hana).await;
+    hana.emit("join-channel", json!(room)).await;
+    hana.emit("whiteboard:join", json!({"boardId": board})).await;
+    hana.event("whiteboard:joined").await;
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut step = 0;
+    // An app from before 24 December: one event for each thing, twenty times a second.
+    while Instant::now() < until {
+        step += 1;
+        let moves: Vec<_> = (0..300).map(|n| ("whiteboard:patch", json!({"boardId": board, "patch": {"op": "update", "id": format!("e{n}"), "changes": {"x": step}}}))).collect();
+        hana.burst(&moves).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let elements: Vec<Value> = (0..300).map(|n| json!({"id": format!("e{n}"), "x": step})).collect();
+    hana.emit("whiteboard:snapshot", json!({"boardId": board, "document": {"boardId": board, "version": 0, "elements": elements}})).await;
+    hana.emit("whiteboard:leave", json!({"boardId": board})).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(stored) = w.state.wdb.get_whiteboard_doc(&board).await.unwrap() {
+            let stored: Value = serde_json::from_str(&stored).unwrap();
+            assert!(stored["elements"].as_array().unwrap().iter().all(|one| one["x"] == step), "not the last positions");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the drawing was never stored");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Somebody comes back with everything they wrote offline.
+#[tokio::test(flavor = "multi_thread")]
+async fn five_hundred_messages_written_offline_all_arrive_in_order() {
+    let w = world().await;
+    let room = chat_room(&w, "offline", &[w.owner, w.hana]).await;
+    let app = with_sockets(&w);
+    let hana = socket(&w, &app, w.hana).await;
+    let written: Vec<_> = (0..500).map(|n| ("message", json!({"channelId": room, "text": format!("m{n}"), "clientMessageId": format!("c{n}")}))).collect();
+    hana.burst(&written).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let stored = loop {
+        let stored = w.state.wdb.list_messages_typed(&room, 1000).await.unwrap();
+        if stored.len() == 500 { break stored; }
+        assert!(Instant::now() < deadline, "{} of 500 messages arrived", stored.len());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let mut texts: Vec<(u64, String)> = stored.into_iter().map(|one| (one.commit_seq, one.content)).collect();
+    texts.sort_by_key(|(at, _)| *at);
+    let order: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
+    assert_eq!(order, (0..500).map(|n| format!("m{n}")).collect::<Vec<_>>());
+}
+
+/// The same limit holds for what a board relays, and what somebody else writes goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_of_patches_and_cursors_reaches_nobody_in_full() {
+    let w = world().await;
+    let room = board_room(&w, "drawings", ChannelKind::Whiteboard, &[w.owner, w.hana, w.milo]).await;
+    let board = format!("channel:{room}");
+    let app = with_sockets(&w);
+    let (mut hana, mut milo) = (socket(&w, &app, w.hana).await, socket(&w, &app, w.milo).await);
+    for client in [&mut hana, &mut milo] {
+        client.emit("join-channel", json!(room)).await;
+        client.emit("whiteboard:join", json!({"boardId": board})).await;
+        client.event("whiteboard:joined").await;
+    }
+    let before = Instant::now();
+    let flood: Vec<_> = (0..6000).map(|n| match n % 2 {
+        0 => ("whiteboard:patch", json!({"boardId": board, "patch": {"op": "update", "id": "a", "changes": {"x": n}}})),
+        _ => ("whiteboard:cursor", json!({"boardId": board, "cursor": {"x": n, "y": 1}})),
+    }).collect();
+    let work = async {
+        for part in flood.chunks(50) { milo.burst(part).await; }
+    };
+    let look = async {
+        let (mut seen, mut quiet) = (0, 0);
+        while quiet < 2 {
+            let now = hana.count_for("whiteboard:patch", Duration::from_millis(500)).await + hana.count_for("whiteboard:cursor", Duration::from_millis(1)).await;
+            quiet = if now == seen { quiet + 1 } else { 0 };
+            seen = now;
+        }
+        seen
+    };
+    let ((), seen) = tokio::join!(work, look);
+    let allowed = 800 + 400 * (before.elapsed().as_secs() as usize + 1);
+    assert!(seen > 0 && seen <= allowed && seen < 6000, "{seen} of 6000 were passed on in {:?}", before.elapsed());
+    hana.emit("message", json!({"channelId": room, "text": "still here", "clientMessageId": "c"})).await;
+    hana.event("message-accepted").await;
 }

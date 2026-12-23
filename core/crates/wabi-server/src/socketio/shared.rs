@@ -1091,6 +1091,15 @@ pub(crate) fn live_state(app: &AppState) -> Option<SioState> {
         .downcast_ref::<SweepState>()?.upgrade()
 }
 
+/// The open connections of an account go on under its new name, as after a rename
+/// over the live connection.
+pub(crate) async fn name_changed(app: &AppState, user_id: i64, name: &str) {
+    let Some(state) = live_state(app) else { return; };
+    for user in state.connected_users.write().await.values_mut() {
+        if user.db_user_id == Some(user_id) { user.username = name.to_owned(); }
+    }
+}
+
 /// Idle sweep scheduling must not keep an otherwise stopped Authority alive.
 /// Each upgraded state remains strongly owned through the existing accepted
 /// instance operation; only the waits between complete sweeps are weak.
@@ -1478,41 +1487,60 @@ pub(crate) async fn connect_gate_open(socket: &SocketRef) -> bool {
 /// repeated checks reuse this reader even when a denial writer is queued.
 /// It first waits for the socket's connect gate, before taking any lease or
 /// credential reader, so a held body pins nothing a denial writer needs.
-async fn scoped_socket_event<F>(
+///
+/// Before that comes the budget of the account (`event_budget`). Its ticket is taken
+/// here, while the connection is read, and not in the future: so work keeps the
+/// order in which it came.
+fn scoped_socket_event<F>(
+    event: crate::event_budget::Event,
     operations: crate::instance_operations::InstanceOperations,
     socket: SocketRef,
     future: F,
-) where
+) -> impl std::future::Future<Output = ()> + Send + 'static
+where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    scoped_socket_event_at(crate::event_budget::ORDINARY, operations, socket, future).await
+    let entry = enter_event(&socket, &event);
+    run_scoped_event(event, entry, operations, socket, future)
 }
 
-/// `scoped_socket_event` for an event that costs more, or nothing: `cost` is taken
-/// from the account's budget (`event_budget`) before anything is locked.
-async fn scoped_socket_event_at<F>(
-    cost: f64,
+fn enter_event(socket: &SocketRef, event: &crate::event_budget::Event) -> crate::event_budget::Entry {
+    // SEC-1: sound and picture have a bucket for each connection. It is asked before
+    // anything else, or somebody in no call could send without any limit.
+    if event.kind == crate::event_budget::Kind::Media && !media_rate_allow(&socket.id.to_string(), event.bytes) {
+        return crate::event_budget::Entry::LeftOut;
+    }
+    let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
+    // Bare test fixtures have none.
+    budget.map_or(crate::event_budget::Entry::Goes(None), |budget| budget.enter(event))
+}
+
+async fn run_scoped_event<F>(
+    event: crate::event_budget::Event,
+    entry: crate::event_budget::Entry,
     operations: crate::instance_operations::InstanceOperations,
     socket: SocketRef,
     future: F,
 ) where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    use crate::event_budget::Entry;
     if !connect_gate_open(&socket).await {
         return;
     }
-    if cost > 0.0 {
-        let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
-        if let Some(budget) = budget {
-            if !budget.turn(cost).await {
-                let _ = socket.emit("rate-limited", &json!({ "error": "Too many events at once. This one was not done." }));
-                return;
+    let _until_done = match entry {
+        Entry::LeftOut => return,
+        Entry::Refused => {
+            for (name, answer) in event.refusals() {
+                let _ = socket.emit(name, &answer);
             }
-            // It may have waited, and the person be gone.
-            if !socket.connected() {
-                return;
-            }
+            return;
         }
+        Entry::Goes(None) => None,
+        Entry::Goes(Some(ticket)) => Some(ticket.turn().await),
+    };
+    if event.kind.only_answers() && !socket.connected() {
+        return;
     }
     let context = SOCKET_EVENT_CREDENTIAL
         .try_with(Arc::clone)
@@ -1526,32 +1554,37 @@ async fn scoped_socket_event_at<F>(
 /// An event with a second part that waits for the membership gate. The first
 /// part checks the sign-in and keeps that proof to its end; a ban holds the
 /// gate and waits for the proof. So the second part starts without it.
-async fn scoped_socket_event_then<F, T, N, G>(
+fn scoped_socket_event_then<F, T, N, G>(
+    event: crate::event_budget::Event,
     operations: crate::instance_operations::InstanceOperations,
     socket: SocketRef,
-    event: F,
+    first: F,
     next: N,
-) where
+) -> impl std::future::Future<Output = ()> + Send + 'static
+where
     F: std::future::Future<Output = Option<T>> + Send + 'static,
     T: Send + 'static,
     N: FnOnce(T) -> G + Send + 'static,
     G: std::future::Future<Output = ()> + Send + 'static,
 {
-    // Its own task: what the first part saved is finished also when the
-    // dispatcher disappears in between.
-    let _ = tokio::spawn(async move {
-        let (found, later) = tokio::sync::oneshot::channel();
-        scoped_socket_event(operations.clone(), socket, async move {
-            if let Some(value) = event.await {
-                let _ = found.send(value);
+    let entry = enter_event(&socket, &event);
+    async move {
+        // Its own task: what the first part saved is finished also when the
+        // dispatcher disappears in between.
+        let _ = tokio::spawn(async move {
+            let (found, later) = tokio::sync::oneshot::channel();
+            run_scoped_event(event, entry, operations.clone(), socket, async move {
+                if let Some(value) = first.await {
+                    let _ = found.send(value);
+                }
+            })
+            .await;
+            if let Ok(value) = later.await {
+                crate::instance_operations::scoped(operations, next(value)).await;
             }
         })
         .await;
-        if let Ok(value) = later.await {
-            crate::instance_operations::scoped(operations, next(value)).await;
-        }
-    })
-    .await;
+    }
 }
 
 /// The sign-ins this event already holds. Asking for them a second time would
@@ -2379,7 +2412,7 @@ mod socket_event_admission_tests {
         install_connect_gate(&socket);
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ran.clone();
-        let mut held = Box::pin(scoped_socket_event(operations.clone(), socket.clone(), async move {
+        let mut held = Box::pin(scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations.clone(), socket.clone(), async move {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));
         assert!(futures::poll!(held.as_mut()).is_pending());
@@ -2391,7 +2424,7 @@ mod socket_event_admission_tests {
         install_connect_gate(&socket);
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = ran.clone();
-        let mut held = Box::pin(scoped_socket_event(operations, socket.clone(), async move {
+        let mut held = Box::pin(scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations, socket.clone(), async move {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));
         assert!(futures::poll!(held.as_mut()).is_pending());
@@ -2410,24 +2443,27 @@ mod socket_event_admission_tests {
         assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
         for chunk in &chunks[1..] {
             assert!(
-                ["scoped_socket_event(", "scoped_socket_event_at(", "scoped_socket_event_then("].iter().any(|call| chunk.contains(call)) || chunk.contains("connect_gate_open("),
+                ["scoped_socket_event(Event::new(", "scoped_socket_event_then(Event::new("].iter().any(|call| chunk.contains(call)) || chunk.contains("connect_gate_open("),
                 "handler body does not wait for the connect gate: {}",
                 chunk.lines().next().unwrap_or_default()
             );
         }
-        // Only the sound and picture of calls go past the budget of the account; they have their own.
-        let free: Vec<&str> = chunks[1..].iter().filter(|chunk| chunk.contains("scoped_socket_event_at(0.0")).filter_map(|chunk| chunk.split('"').nth(1)).collect();
-        assert_eq!(free, ["wabidb-media"]);
+        // Only the sound and picture of calls go past the budget of the account, and only
+        // what the next one replaces may be left out.
+        let of = |kind: &str| -> Vec<&str> { chunks[1..].iter().filter(|chunk| chunk.contains(&format!("Kind::{kind},"))).filter_map(|chunk| chunk.split('"').nth(1)).collect() };
+        assert_eq!(of("Media"), ["wabidb-media"]);
+        assert_eq!(of("Live"), ["typing", "whiteboard:patch", "whiteboard:cursor"]);
+        assert_eq!(of("Message"), ["message"]);
         // One place waits for the gate and takes the turn, before the event runs.
         let shared = include_str!("shared.rs");
-        let body = shared.split("async fn scoped_socket_event<").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(body.contains("scoped_socket_event_at(crate::event_budget::ORDINARY, operations, socket, future).await"), "{body}");
-        let body = shared.split("async fn scoped_socket_event_at<").nth(1).unwrap().split("\n}\n").next().unwrap();
-        let place = |what: &str| body.find(what).unwrap_or_else(|| panic!("no {what} in {body}"));
-        assert!(place("connect_gate_open(&socket)") < place("budget.turn(cost)") && place("budget.turn(cost)") < place("instance_operations::scoped("), "{body}");
-        // The one with a second part runs its first part through the other.
-        let body = shared.split("async fn scoped_socket_event_then<").nth(1).unwrap().split("\n}\n").next().unwrap();
-        assert!(body.contains("scoped_socket_event(operations.clone(), socket, async move {"), "{body}");
+        let body = |name: &str| shared.split(&format!("fn {name}<")).nth(1).unwrap().split("\n}\n").next().unwrap();
+        let run = body("run_scoped_event");
+        let place = |what: &str| run.find(what).unwrap_or_else(|| panic!("no {what} in {run}"));
+        assert!(place("connect_gate_open(&socket)") < place("ticket.turn()") && place("ticket.turn()") < place("instance_operations::scoped("), "{run}");
+        for name in ["scoped_socket_event", "scoped_socket_event_then"] {
+            let body = body(name);
+            assert!(body.find("enter_event(&socket, &event)").unwrap() < body.find("run_scoped_event(event, entry,").unwrap(), "{body}");
+        }
     }
 
     #[tokio::test]
@@ -2642,7 +2678,7 @@ mod socket_event_admission_tests {
         .unwrap();
         assert!(validate_token_sync(&token, &app.config.jwt_secret).is_err());
         socket.extensions.insert(AuthToken(token));
-        scoped_socket_event(app.instance_operations.clone(), socket.clone(), async move {
+        scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), app.instance_operations.clone(), socket.clone(), async move {
             let _membership = state.app.membership_gate.clone().read_owned().await;
             assert!(resolve_identity(&socket, &state).await.is_some());
             // The temporary identity above has already dropped; the callback
@@ -2675,7 +2711,7 @@ mod socket_event_admission_tests {
         let (release, release_rx) = tokio::sync::oneshot::channel();
         let message_channel = channel.clone();
         let caller = tokio::spawn(async move {
-            scoped_socket_event(operations, socket.clone(), async move {
+            scoped_socket_event(crate::event_budget::Event::new(crate::event_budget::Kind::Ordinary, "test", &()), operations, socket.clone(), async move {
                 let _membership = state.app.membership_gate.clone().read_owned().await;
                 assert!(resolve_identity(&socket, &state).await.is_some());
                 started.send(()).unwrap();

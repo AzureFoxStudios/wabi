@@ -127,7 +127,7 @@ async fn push_session(state: &AppState, id: &str) -> Result<()> {
 }
 /// Who is in a stored call, for others to read. Whoever was put out of the room or
 /// the group since they joined counts as gone, also while the record still has them.
-async fn participants_now(state: &AppState, id: &str) -> Result<Vec<wabidb::domain::CallParticipant>> {
+pub(crate) async fn participants_now(state: &AppState, id: &str) -> Result<Vec<wabidb::domain::CallParticipant>> {
     let mut participants = state.wdb.get_call_participants(id).await?;
     let Some(session) = state.wdb.get_call_session(id).await? else { return Ok(participants) };
     // A direct call belongs to two people and needs no DM.

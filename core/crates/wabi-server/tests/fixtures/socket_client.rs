@@ -110,6 +110,14 @@ impl Client {
         self.event("role-definitions-updated").await;
     }
 
+    /// Many events in one request, as a connection carries them when the app sends a burst.
+    pub async fn burst(&self, events: &[(&str, Value)]) {
+        for part in events.chunks(50) {
+            let packets: Vec<String> = part.iter().map(|(name, payload)| format!("42{}", json!([name, payload]))).collect();
+            Self::transport(&self.app, Method::POST, &self.path(), packets.join("\u{1e}")).await;
+        }
+    }
+
     /// How many of these came until this long from now.
     pub async fn count_for(&mut self, name: &str, wait: Duration) -> usize {
         let until = tokio::time::Instant::now() + wait;
