@@ -1,7 +1,7 @@
 # Design polish branch: hand-over (2026-12-23)
 
 `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
-that lift out and open in their own windows. It is based on `claude/bold-pasteur-gfch5s` at `68a3cc72f` and
+that lift out and open in their own windows. It is based on `claude/bold-pasteur-gfch5s` at `4b5948ccb` and
 meant to go into it. The small branch `fix/desktop-questions-and-whiteboard` is already merged there.
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
@@ -27,19 +27,24 @@ This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 
 ## Browser checks
 
-All 56 were run once at the merge of `68a3cc72f`; 50 passed. Of the six that failed:
+All 56 were run together at `83ecc5437`, the last commit that changes the app; 53 passed. After that run `sign-out` and
+`signed-file-links` were tightened as told below; they pass, `sign-out` three times at once beside the other.
 
-- Three were checks that did not fit this branch. They were changed and pass when run again by themselves; the
-  other 50 were not run again after that, nor after the last small style changes to three admin panels.
-  - `signed-file-links` and `staff-notices` looked for class names this design does not have. The first finds
-    the picture viewer by its role and its button now, and also asks that the picture is shown through its link.
-  - `sign-out` asked the server once, right after the sign-in page showed. The page does not wait for the
-    server, so in one of the two first reruns it failed and in the other it passed. The first step now gives the
-    server up to five seconds. The other steps still ask once. Please look at this change.
-- Three fail in the test machine's browser, as they did before this merge: `dm-friends-end-to-end` (no service worker),
-  `pointer-effects` (nothing is drawn) and `build-identity` (needs a version stamp).
+Three checks were changed for this branch. Please look at them:
 
-Unit tests, the type check and the terminal client's 71 tests pass.
+- `sign-out`: its first step asked the server once, right after the sign-in page showed, and failed twice when
+  other checks ran beside it. The page does not wait for the server (`handleLogout` is the same code in both
+  branches), so the step waits for the server's answer to the sign-out and then asks once, as before. The
+  pop-out steps are new.
+- `signed-file-links` finds the picture viewer by its role and its button, not by class names this design does not
+  have, and asks that the viewer and a pop-out window show the picture through its link.
+- `staff-notices` uses this design's class name for the storage page's heading.
+
+Three fail in the test machine's browser, as they did before: `dm-friends-end-to-end` (no service worker),
+`pointer-effects` (nothing is drawn) and `build-identity` (needs a version stamp).
+
+Unit tests, the type check and the terminal client's 71 tests pass. The server's own tests were not run here: outside
+`core/crates/wabi-tui`, `core/` is the same as in the base.
 
 ## The pop-out windows, after their security review
 
