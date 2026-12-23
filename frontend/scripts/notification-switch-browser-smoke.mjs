@@ -162,6 +162,17 @@ try {
 			await note(page).getByText('could not be asked').waitFor();
 			await reads(background(page), false);
 		}
+		assert.equal(await background(page).isDisabled(), true, 'nobody knows what a click would mean now');
+		answer = { status: 200, json: { registered: true, eligible: true } };
+		await note(page).getByRole('button', { name: 'Check again' }).click();
+		await reads(background(page), true);
+		// Switched off while the server cannot be told: no promise that nothing arrives.
+		await context.route('**/api/push/subscribe', (route) => route.abort());
+		answer = null;
+		await background(page).click();
+		await page.getByText('The server could not be told').waitFor();
+		assert.equal(await page.getByText('Nothing arrives on this device').count(), 0);
+		await context.unroute('**/api/push/subscribe');
 		answer = { status: 200, json: { registered: false, eligible: false } };
 		await reopen(page);
 		await page.waitForTimeout(700);

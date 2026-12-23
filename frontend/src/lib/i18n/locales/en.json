@@ -3766,7 +3766,9 @@
     "ringtone_volume": "Ringtone volume",
     "server_dropped_installed": "The server is not sending alerts to this device while {brand} is closed. Switch it on to get them.",
     "server_dropped_tab": "The server is not sending alerts to this browser while {brand} is closed. Turn Notifications off and on again to get them.",
-    "server_unchecked": "The server could not be asked whether alerts reach this device while {brand} is closed. Open this page again later."
+    "server_unchecked": "The server could not be asked whether alerts reach this device while {brand} is closed.",
+    "check_again": "Check again",
+    "off_unconfirmed": "The server could not be told, so alerts may still reach this device while {brand} is closed. Try again when the server can be reached."
   },
   "cch": {
     "ai": "AI can use this channel ({names})",

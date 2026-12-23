@@ -120,6 +120,7 @@
 
 	let searchQuery = $state('');
 	let passwordResetTarget: User | null = $state(null);
+	let passwordResets = $state(0);
 	let messagePendingUserId: string | null = $state(null);
 	let messageActionError = $state('');
 	const userMessaging = createAdminUserMessaging({
@@ -912,7 +913,7 @@
 		onUserRoleChange={setUserRoleLevel}
 		onTogglePaymentBlock={toggleUserPaymentBlock}
 	/>
-	<AdminStaffResets />
+	<AdminStaffResets revision={passwordResets} />
 {:else if section === 'roles'}
 	{#if canManageRoles}
 		<RoleNamesPanel
@@ -1014,5 +1015,5 @@
 {/if}
 
 {#if passwordResetTarget && canResetTargetPassword(passwordResetTarget)}
-	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => passwordResetTarget = null} />
+	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => { passwordResetTarget = null; passwordResets += 1; }} />
 {/if}

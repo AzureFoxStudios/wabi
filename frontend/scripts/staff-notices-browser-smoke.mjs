@@ -75,8 +75,9 @@ try {
 			assert.equal((await api('/admin/users/password-resets', { token: actor.token, method: 'GET' })).status, 403);
 
 			// ── The owner's list ─────────────────────────────────────────────────
-			await goTo(pages, 'Overview');
-			await goTo(pages, 'People');
+			// Closing the reset form looks again; the page itself stays open.
+			await ownerPage.getByRole('button', { name: /admin_fixture/ }).and(ownerPage.locator('.admin-reset-password')).click();
+			await ownerPage.locator('.password-reset-form').getByRole('button', { name: 'Cancel' }).click();
 			const list = ownerPage.locator('.resets');
 			await list.getByText('admin_fixture reset the password of member_fixture').waitFor();
 			await list.getByText('they still use the password staff set').waitFor();

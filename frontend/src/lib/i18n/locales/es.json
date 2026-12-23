@@ -3766,7 +3766,9 @@
     "ringtone_volume": "Volumen del tono de llamada",
     "server_dropped_installed": "El servidor no está enviando avisos a este dispositivo mientras {brand} está cerrado. Actívalo para recibirlos.",
     "server_dropped_tab": "El servidor no está enviando avisos a este navegador mientras {brand} está cerrado. Desactiva y vuelve a activar Notificaciones para recibirlos.",
-    "server_unchecked": "No se pudo preguntar al servidor si los avisos llegan a este dispositivo mientras {brand} está cerrado. Vuelve a abrir esta página más tarde."
+    "server_unchecked": "No se pudo preguntar al servidor si los avisos llegan a este dispositivo mientras {brand} está cerrado.",
+    "check_again": "Comprobar de nuevo",
+    "off_unconfirmed": "No se pudo avisar al servidor, así que los avisos pueden seguir llegando a este dispositivo mientras {brand} está cerrado. Inténtalo de nuevo cuando puedas conectar con el servidor."
   },
   "cch": {
     "ai": "La IA puede usar este canal ({names})",

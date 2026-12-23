@@ -135,6 +135,54 @@ try {
 		await context.close();
 	});
 
+	step('two people in one browser, one of them remembered', async () => {
+		const anna = await api.signIn('member_fixture'), bert = await api.signIn('second_fixture');
+		const context = await app.device();
+		const annaTab = await app.tab(context, anna, { remember: true });
+		const bertTab = await app.tab(context, bert);
+		// A renewal, as the app does it every 15 minutes, must bring back the same person.
+		const renewed = await bertTab.evaluate(async () => {
+			await (await import('/src/lib/api/authRefresh.ts')).tryRefresh();
+			return JSON.parse(atob((await import('/src/lib/authSession.ts')).getAuthToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+		});
+		assert.equal(renewed, String(bert.id), 'Bert’s tab became Anna');
+		await signOut(bertTab);
+		await loginPage(bertTab).waitFor();
+		await bertTab.waitForTimeout(1000);
+		assert.equal(await api.canRenew(bert), false);
+		assert.equal(await api.signedIn(anna), true, 'Bert’s sign-out ended Anna’s sign-in');
+		assert.equal(await loginPage(annaTab).count(), 0);
+		await bertTab.reload();
+		await loginPage(bertTab).waitFor();
+		// Somebody joins as a guest where Bert signed out: that is no sign-out of Anna.
+		await bertTab.locator('.login-container').getByRole('button', { name: 'Continue as guest' }).click();
+		await bertTab.locator('.login-container input:visible').last().fill('visiting_guest');
+		await bertTab.keyboard.press('Enter');
+		await loginPage(bertTab).waitFor({ state: 'detached' });
+		await annaTab.waitForTimeout(500);
+		assert.equal(await loginPage(annaTab).count(), 0, 'a guest joining threw Anna out');
+		// Anna closes her tab; the browser still remembers her.
+		await annaTab.close();
+		const again = await context.newPage();
+		await again.goto(app.address);
+		await again.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
+		assert.equal(await api.signedIn(anna), true);
+		await context.close();
+	});
+
+	step('a chat in a window of its own', async () => {
+		const here = await api.signIn('member_fixture');
+		const context = await app.device();
+		const page = await app.tab(context, here, { remember: true });
+		const channel = (await api('/channels', { token: here.token, method: 'GET' })).body.channels.find((one) => one.channel_type === 'text' || one.type === 'text' || one.kind === 'text').id;
+		const popup = await context.newPage();
+		await popup.goto(`${app.address}/detached?kind=channel-chat&channelId=${encodeURIComponent(channel)}`);
+		await popup.locator('textarea:visible, [contenteditable=true]:visible').first().waitFor({ timeout: 60_000 });
+		await page.keyboard.press('Control+Shift+O');
+		await loginPage(popup).waitFor({ timeout: 30_000 });
+		await context.close();
+	});
+
 	step('two saved servers', async () => {
 		const elsewhere = apiOf(other.origin);
 		const there = await elsewhere.register('member_fixture');

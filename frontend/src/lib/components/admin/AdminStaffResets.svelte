@@ -6,6 +6,8 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { listStaffPasswordResets, type StaffPasswordReset } from '$lib/staffPasswordReset';
 
+	/** Changes when a password was reset on this page, so that the list shows it. */
+	let { revision = 0 }: { revision?: number } = $props();
 	const FIRST = 10;
 	const isOwner = $derived($currentUser?.highestRole?.toLowerCase() === 'owner');
 	let resets = $state<StaffPasswordReset[] | null>(null);
@@ -33,6 +35,7 @@
 
 	$effect(() => {
 		const server = $activeServerUrl;
+		void revision;
 		if (server && isOwner) void load(server);
 		return () => { ticket += 1; };
 	});

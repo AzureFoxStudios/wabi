@@ -162,8 +162,9 @@ export async function subscribeWebPush(): Promise<PushSubscribeResult> {
 	return { ok: true, endpoint: json.endpoint || sub.endpoint };
 }
 
-export async function unsubscribeWebPush(explicitToken?: string | null, explicitBase?: string): Promise<void> {
-	if (!browser || !('serviceWorker' in navigator)) return;
+/** False when the server could not be told, so it may go on sending to this device. */
+export async function unsubscribeWebPush(explicitToken?: string | null, explicitBase?: string): Promise<boolean> {
+	if (!browser || !('serviceWorker' in navigator)) return true;
 	// The token goes only to the server it belongs to, also when the person
 	// switches servers while the service worker is awaited.
 	const apiBase = explicitBase ?? getApiBase();
@@ -171,10 +172,13 @@ export async function unsubscribeWebPush(explicitToken?: string | null, explicit
 	// dynamic import resolves, getAuthToken() would already be null and the
 	// server binding would survive the logout it is supposed to remove.
 	const token = explicitToken !== undefined ? explicitToken : getAuthToken();
+	// Somebody signed in here again while the sign-out was still at work: the
+	// subscription is theirs by now.
+	const replaced = () => explicitToken !== undefined && getApiBase() === apiBase && Boolean(getAuthToken()) && getAuthToken() !== token;
 	try {
 		const reg = await navigator.serviceWorker.ready;
 		const sub = await reg.pushManager.getSubscription();
-		if (sub) {
+		if (sub && !replaced()) {
 			const endpoint = sub.endpoint;
 			if (token) {
 				// Tell the server first. If the account does not own this endpoint,
@@ -190,13 +194,16 @@ export async function unsubscribeWebPush(explicitToken?: string | null, explicit
 				});
 				if (!res.ok) {
 					console.warn('[pwa] server rejected push unsubscribe', res.status);
-					return;
+					// 403: it sends nothing here for this account.
+					return res.status === 403;
 				}
 			}
-			await sub.unsubscribe().catch(() => {});
+			if (!replaced()) await sub.unsubscribe().catch(() => {});
 		}
+		return true;
 	} catch (err) {
 		console.warn('[pwa] unsubscribe failed', err);
+		return false;
 	}
 }
 

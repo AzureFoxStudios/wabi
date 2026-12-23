@@ -26,7 +26,8 @@
 		setAuthToken,
 		setStoredUsername,
 		onAuthSessionCleared,
-		signedInUsername
+		adoptIdentityFromToken,
+		browserRemembersSignIn
 	} from '$lib/authSession';
 	import { endSignInOnServer, signOutWarningKey } from '$lib/endServerSignIn';
 	import { authStore } from '$lib/authStore';
@@ -250,7 +251,8 @@
 				clearStoredIdentity();
 				localStorage.removeItem('wabi_has_logged_in');
 			}
-			const savedUsername = getStoredUsername() ?? signedInUsername();
+			adoptIdentityFromToken();
+			const savedUsername = getStoredUsername();
 			const savedToken = getAuthToken();
 			const savedGuestSessionId = getGuestSessionId();
 			const hasSession = Boolean(savedToken || savedGuestSessionId);
@@ -269,8 +271,8 @@
 				disconnect();
 				loggedIn = false;
 				syncFollowNotificationPoller(false);
-				clearStoredIdentity();
 				clearAuthSession();
+				clearStoredIdentity();
 			};
 
 			void getSetupStatus()
@@ -316,7 +318,7 @@
 					startupMark('page:e2e:init:end');
 					startupMeasure('page:e2e:init', 'page:e2e:init:start', 'page:e2e:init:end');
 				}
-			} else if (hasLoggedInBefore) {
+			} else if (hasLoggedInBefore && !browserRemembersSignIn()) {
 				// Returning user but offline — enter reconnect mode.
 				// Don't show login. Stay in boot shell with retry.
 				window.dispatchEvent(new CustomEvent('wabi:boot-reconnect'));
@@ -372,8 +374,8 @@
 				// Prevent stale username-only local state from skipping login.
 				loggedIn = false;
 				syncFollowNotificationPoller(false);
-				clearStoredIdentity();
 				clearAuthSession();
+				clearStoredIdentity();
 			}
 
 			// Local session decision is made — the boot rail can advance. The
@@ -563,9 +565,9 @@
 		});
 
 		leaveApp();
-		localStorage.removeItem('wabi_has_logged_in');
-		clearStoredIdentity();
 		clearAuthSession();
+		clearStoredIdentity();
+		if (!browserRemembersSignIn()) localStorage.removeItem('wabi_has_logged_in');
 		// Finding 5: drop SW media cache so uploads don't outlive the session
 		if (typeof caches !== 'undefined') {
 			void caches.keys().then((keys) =>

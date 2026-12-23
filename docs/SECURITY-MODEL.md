@@ -756,7 +756,8 @@ HTTP endpoints:
   push subscription, and if the server does not confirm, the sign-in page says that the
   sign-in may still be active there and that a password change ends it. Tabs of the
   same browser that share the sign-in go to the sign-in page either way; a tab signed
-  in separately, as somebody else or a second time, stays.
+  in separately, as somebody else or a second time, stays, and so does what the browser remembers of
+  another person.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible). An id that carries a sign-in

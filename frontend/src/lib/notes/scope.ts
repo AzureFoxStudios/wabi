@@ -97,8 +97,7 @@ if (typeof window !== 'undefined') {
 		received.add(nonce);
 		if (received.size > 100) received.delete(received.values().next().value!);
 		// Another person, or a second sign-in, in this browser: their sign-out is not this tab's.
-		const mine = currentSignInId(endpoint);
-		if (typeof signIn === 'string' && mine && signIn !== mine) return;
+		if (signIn !== undefined && getAuthToken(endpoint) && signIn !== currentSignInId(endpoint)) return;
 		receivingLogout = true;
 		try { clearAuthSession(endpoint); } finally { receivingLogout = false; }
 	};
@@ -114,8 +113,9 @@ if (typeof window !== 'undefined') {
 		if (offlineServer === endpoint) offlineServer = null;
 		observeBoundary();
 		for (const refresh of refreshListeners) refresh();
-		if (!receivingLogout) {
-			const notice = { endpoint, nonce: crypto.randomUUID(), signIn };
+		if (!receivingLogout && signIn !== undefined) {
+			// Browsers offer randomUUID only over https; the nonce just tells notices apart.
+			const notice = { endpoint, nonce: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, signIn };
 			received.add(notice.nonce);
 			channel?.postMessage(notice);
 			try { window.localStorage.setItem(logoutKey, JSON.stringify(notice)); } catch { /* BroadcastChannel remains available when localStorage is full. */ }

@@ -465,12 +465,13 @@
 				localStorage.setItem('notificationsEnabled', 'false');
 				// Master switch: opting out also drops background push so the
 				// server stops delivering to this device.
+				let told = true;
 				if (!isTauriRuntime()) {
 					setPushOptOut(true);
-					if (pushHeldByBrowser) await unsubscribeWebPush();
+					if (pushHeldByBrowser) told = await unsubscribeWebPush();
 				}
 				await refreshPushState();
-				pushStatus = $_('notif.off_device');
+				pushStatus = told ? $_('notif.off_device') : $_('notif.off_unconfirmed', { values: { brand: brandName } });
 				return;
 			}
 			if (!isTauriRuntime() && !('Notification' in window)) {
@@ -513,9 +514,9 @@
 		try {
 			if (pushSubscribed) {
 				setPushOptOut(true);
-				await unsubscribeWebPush();
+				const told = await unsubscribeWebPush();
 				await refreshPushState();
-				pushStatus = $_('notif.closed_nothing', { values: { brand: brandName } });
+				pushStatus = $_(told ? 'notif.closed_nothing' : 'notif.off_unconfirmed', { values: { brand: brandName } });
 			} else {
 				setPushOptOut(false);
 				const result = await subscribeWebPush();
@@ -524,6 +525,16 @@
 					? $_('notif.closed_alerts', { values: { brand: brandName } })
 					: pushFailureMessage('reason' in result ? result.reason : 'failed');
 			}
+		} finally {
+			pushBusy = false;
+		}
+	}
+
+	async function checkPushAgain(): Promise<void> {
+		pushBusy = true;
+		pushStatus = '';
+		try {
+			await refreshPushState();
 		} finally {
 			pushBusy = false;
 		}
@@ -621,7 +632,7 @@
 				</div>
 				<div class="w-srow__control">
 					<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={pushBusy || !pushSubscribed} on:click={handleTestPush}>{$_('notif.send_test')}</button>
-					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-background-label" aria-checked={pushSubscribed} disabled={pushBusy} on:click={togglePushSubscription}></button>
+					<button type="button" class="w-switch" role="switch" aria-labelledby="notif-background-label" aria-checked={pushSubscribed} disabled={pushBusy || pushUnchecked} on:click={togglePushSubscription}></button>
 				</div>
 			</div>
 		{/if}
@@ -674,8 +685,10 @@
 			</div>
 		{/if}
 	{/if}
-	{#if !isTauriRuntime() && desktopOn && (pushServerDropped || pushUnchecked)}
-		<p class="notif-note" role="status" data-note="push-server">{$_(pushUnchecked ? 'notif.server_unchecked' : isPwaStandalone ? 'notif.server_dropped_installed' : 'notif.server_dropped_tab', { values: { brand: brandName } })}</p>
+	{#if !isTauriRuntime() && pushUnchecked}
+		<p class="notif-note" role="status" data-note="push-server">{$_('notif.server_unchecked', { values: { brand: brandName } })} <button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={pushBusy} on:click={checkPushAgain}>{$_('notif.check_again')}</button></p>
+	{:else if !isTauriRuntime() && desktopOn && pushServerDropped}
+		<p class="notif-note" role="status" data-note="push-server">{$_(isPwaStandalone ? 'notif.server_dropped_installed' : 'notif.server_dropped_tab', { values: { brand: brandName } })}</p>
 	{/if}
 	{#if pushStatus}<p class="notif-note notif-status" role="status">{pushStatus}</p>{/if}
 </section>
