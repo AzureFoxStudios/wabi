@@ -55,6 +55,7 @@
 	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
+	import MemberAiRequestsPanel from './admin/MemberAiRequestsPanel.svelte';
 	import BotSurfaceLimitsRow from './admin/BotSurfaceLimitsRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
@@ -937,6 +938,7 @@
 	{#if canManageRoles}
 		<ServerAiPanel />
 		<BotsPausedRow />
+		<MemberAiRequestsPanel />
 		<AiSpacesServerRow />
 		<AiTalkRow />
 		<BotSurfaceLimitsRow />

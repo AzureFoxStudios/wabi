@@ -8,8 +8,9 @@
 	let value = $state((() => text?.value ?? '')());
 	const ready = $derived(!!text && (text.allowEmpty || !!value.trim()));
 
+	/** The dialog's frame takes the focus in a microtask queued after this one, so wait one more. */
 	function select(node: HTMLInputElement | HTMLTextAreaElement) {
-		queueMicrotask(() => { node.focus({ preventScroll: true }); node.select(); });
+		queueMicrotask(() => queueMicrotask(() => { node.focus({ preventScroll: true }); node.select(); }));
 	}
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
