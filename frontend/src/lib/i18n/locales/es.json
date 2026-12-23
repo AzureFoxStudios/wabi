@@ -455,7 +455,7 @@
     "confirm": {
       "delete_title": "¿Eliminar este mensaje?",
       "delete_message": "No se puede deshacer.",
-      "delete_message_with_uploads": "También se eliminan sus archivos subidos ({count}). No se puede deshacer.",
+      "delete_message_with_uploads": "Sus archivos ({count}) dejan de abrirse, salvo los que otra cosa siga usando o los que su autor no subió en esta sala. Si el propietario del servidor lo activó, también pueden borrarse del disco del servidor; un archivo de un reporte abierto, solo cuando el reporte se cierre. Quedan las copias guardadas y las copias de seguridad. No se puede deshacer.",
       "delete_confirm": "Eliminar mensaje"
     },
     "role_gate": {
@@ -518,7 +518,7 @@
     "copy_text": "Copiar texto",
     "delete_message": "Eliminar mensaje",
     "delete_message_uploads": "Eliminar mensaje y archivos…",
-    "delete_message_uploads_hint": "También elimina los archivos adjuntos",
+    "delete_message_uploads_hint": "Sus archivos también dejan de abrirse",
     "delete_message_unavailable_hint": "Solo puedes eliminar tus propios mensajes",
     "add_to_gallery": "Añadir a la galería",
     "role_reactions": "Reacciones de rol…"
@@ -2871,6 +2871,7 @@
     "no_channel": "Sin canal asociado",
     "on_disk": "En disco",
     "bytes_missing": "Bytes ausentes",
+    "not_on_disk": "No está en disco",
     "revoked": "Revocado",
     "revoke": "Revocar",
     "delete_bytes": "Eliminar bytes",
@@ -9629,6 +9630,7 @@
     "rule_ai_forum_wait": "Mensajes seguidos de IA en un foro antes de que deba escribir un miembro",
     "rule_ai_room_writes": "Escrituras por minuto en foros, wikis, tarjetas, notas, pizarras, álbumes y galerías, por cada IA en una sala",
     "rule_bot_blob_downloads": "Los bots pueden descargar un archivo por su huella",
+    "rule_erase_deleted_message_files": "Borrar del disco los archivos de los mensajes eliminados",
     "rule_bot_activity_log": "Chats privados en el registro de bots del propietario",
     "value_bot_activity_log_masked": "Aparecen solo como «un chat privado»",
     "value_bot_activity_log_shown": "Aparecen con su identificador",
@@ -9868,10 +9870,17 @@
     "gone_with_rooms": "{name} y {count, plural, one {la sala que contiene} other {las # salas que contiene}} se quitan para todos, con sus mensajes. Nadie podrá abrirlas de nuevo en Wabi. No se puede deshacer.",
     "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o eliminarlos con ella.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
-    "stays": "Los archivos ya compartidos por enlace se siguen abriendo con ese enlace, y queda una copia en el almacenamiento y las copias de seguridad del servidor."
+    "stays": "Los archivos subidos en lo que elimines dejan de abrirse, salvo los que se sigan usando en otro lugar. Queda una copia en el almacenamiento y las copias de seguridad del servidor."
   },
   "member_ai_placement": {
     "hint": "Primero apruebas tú la IA de cada miembro. Su responsable, el miembro a quien pertenece, solo puede dejarla entrar en salas en las que está, nunca en un espacio humano. Al desactivarlo no entran más; las IA que ya están en salas se quedan hasta que su responsable o el equipo las saque."
+  },
+  "erase_files": {
+    "label": "Cuando se elimina o se retira un mensaje, borrar también sus archivos del disco de este servidor",
+    "hint": "Vale para un mensaje que elimina su autor y para uno que el equipo retira a un miembro de rango inferior. Un archivo que otra cosa siga usando se queda. Un archivo de un reporte abierto se queda en el disco, sin que nadie pueda abrirlo en Wabi, hasta que el reporte se cierre o venza su evidencia.",
+    "warning": "Un archivo borrado no se puede recuperar. No se borran las copias de seguridad ni las copias que la gente guardó. Los archivos que se cerraron antes de activar esto se quedan en el disco. Cada borrado se anota en el servidor con quién lo causó.",
+    "on": "Activado: los archivos de los mensajes eliminados se borran del disco de este servidor.",
+    "off": "Desactivado: los archivos de los mensajes eliminados dejan de abrirse y se quedan en el disco de este servidor."
   },
   "bot_blob": {
     "hint": "Activado: un bot que hayas añadido puede obtener cualquier archivo guardado, y quién lo subió, su sala y su nombre, si conoce la huella del archivo (un código largo hecho a partir de su contenido). No afecta a personas, invitados ni máquinas auxiliares.",
@@ -9913,6 +9922,7 @@
     "more_ai_marking": "Las salas se marcan una a una, en los ajustes de cada sala. Un administrador que pueda hacerlo puede abrir una sala a las cuentas de IA y cerrársela.",
     "unreadable_ai": "El servidor no puede leer sus ajustes de IA, así que aquí no se puede guardar nada. Se pueden restablecer en {place}.",
     "about_bot_blob_downloads": "Una huella es un código largo hecho a partir del contenido de un archivo. Con ella un bot puede obtener ese archivo, también de una sala en la que no está.",
+    "about_erase_deleted_message_files": "Si está desactivado, los archivos de un mensaje eliminado dejan de abrirse y se quedan en el disco del servidor. Si está activado, también se borran de él. Los archivos que otra cosa siga usando se quedan.",
     "default_mark": "Predeterminado",
     "now_mark": "Ahora",
     "not_strictest": "La opción predeterminada no es la más estricta. Más estricta: {choice}.",

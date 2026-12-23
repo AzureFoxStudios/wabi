@@ -1386,6 +1386,23 @@ impl AppState {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
     }
 
+    /// The owner's `erase_deleted_message_files` setting: whether the files of a
+    /// deleted message are also erased from the disk. Off when nothing is saved.
+    /// `None` when it cannot be read: nothing is erased then.
+    pub async fn deleted_message_files_are_erased(&self) -> Option<bool> {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        let saved = crate::sidecar_store::from_object::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()?;
+        match saved.get("erase_deleted_message_files") {
+            None => Some(false),
+            Some(value) => value.get("eraseFromDisk").and_then(serde_json::Value::as_bool),
+        }
+    }
+
     /// The owner's `member_ai_placement` setting ("Members may let their AI into
     /// rooms"). It stops new placements only.
     pub async fn member_ai_placement_allowed(&self) -> bool {

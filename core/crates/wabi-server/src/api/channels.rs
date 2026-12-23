@@ -590,7 +590,10 @@ async fn delete_channel(
     let membership = state.membership_gate.clone().write_owned().await;
     let admission = auth.admit_current(&state).await?;
     let operation_state = state.clone();
-    admission
+    // The rooms that are gone, for closing their files after the gate is free.
+    let closing = Arc::new(std::sync::OnceLock::new());
+    let noted = closing.clone();
+    let result = admission
         .run(&operation_state, async move {
             let _membership = membership;
             if auth.is_guest || !state.is_admin(auth.user_id).await {
@@ -721,6 +724,10 @@ async fn delete_channel(
                 deleted_ids.truncate(1);
             }
             let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None, &Default::default()).await;
+            // Noted first, so that a stop from here on leaves no file open.
+            let closing = crate::upload_uses::RoomsClosing { rooms: deleted_ids.clone(), deleter: auth.user_id };
+            state.pending_closings.note_rooms(&closing);
+            let _ = noted.set(closing);
             // Innermost first: should one fail, no room is left without its parent.
             let mut failed = None;
             let mut gone = std::collections::HashSet::new();
@@ -751,11 +758,20 @@ async fn delete_channel(
             if let Some(error) = failed {
                 return Err(error.into());
             }
-            Ok(Json(
-                serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }),
-            ))
+            Ok(serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }))
         })
-        .await
+        .await;
+    // It reads everything stored, so nobody may have to wait for it.
+    let files = match closing.get() {
+        Some(noted) => crate::upload_uses::close_files_of_noted_rooms(&operation_state, noted).await,
+        None => Default::default(),
+    };
+    let mut answer = result?;
+    answer["filesStopped"] = files.stopped.into();
+    answer["filesStillUsed"] = files.still_used.into();
+    // Tried again when the server starts next.
+    answer["filesNotStopped"] = files.not_saved.into();
+    Ok(Json(answer))
 }
 
 /// `id` and every live room inside it, at any depth, outermost first.

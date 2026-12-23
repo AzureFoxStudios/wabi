@@ -81,7 +81,7 @@ Proof:
 | A new device cannot read old messages; losing every device loses history | By design for now. Decided: ADR-0002 §9, answers 3 and 5. |
 | One room key covers all messages until the next key change (no forward secrecy inside a key period) | Addressed by the move to MLS, ADR-0002 stage 2. |
 | No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Decided 2026-12-03: a hybrid ML-KEM ciphersuite is a requirement of stage 2 (ADR-0002 §10, answer 10; background in [the 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md)). The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
-| Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. |
+| Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. What is built so far, on the audit branch only: the files of a deleted message stop opening, and with an owner's rule that is off at first the scrambled copy is erased from the server's disk too ([what that covers](SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message)). It says nothing about keys, ciphertext of messages, backups or people's devices. |
 | The terminal client cannot read or send encrypted messages | Open. Arrives with the shared MLS library, stage 2. |
 
 ## Reviews so far

@@ -151,6 +151,7 @@ in `blockedByCodes`:
 | `default_retention` | `24h` | `server_center.json#privacy.defaultRetention` | `privacy_default_retention` | the owner and admins | `admin:privacy` |
 | `plain_upload_links` | `on` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
 | `upload_link_lifetime` | `12` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
+| `erase_deleted_message_files` | `off` | `admin_policies.json#erase_deleted_message_files` | `deleted_message_files_are_erased` | the owner | `admin:storage` |
 | `analytics` | `off` | `server_center.json#privacy.analyticsMode` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `external_processing` | `none` | `server_center.json#privacy.externalProcessing` | `rules_overview` | the owner and admins | `admin:privacy` |
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
@@ -180,6 +181,11 @@ in `blockedByCodes`:
 The two file link rules (`plain_upload_links` and `upload_link_lifetime`) are read and saved under the policy name `upload_links`,
 like the others, but kept in a file of their own, `upload_links.json`, so that the owner can
 repair them in the app when that file is damaged.
+
+`erase_deleted_message_files` (on the audit branch only, 23 December 2026) says whether the files of a deleted message are
+also erased from the server's disk. Turning it on needs the owner's password. When it cannot be read nothing is erased.
+Switching it either way keeps the files that were waiting for a report to be closed. What it erases, and what never, is in
+the [security model](../SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message).
 
 Not a rule, so without a row. The page names these under "Also set elsewhere":
 

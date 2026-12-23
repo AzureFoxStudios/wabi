@@ -1,4 +1,5 @@
-//! Where an uploaded file is used, and closing the files of a deleted message.
+//! Where an uploaded file is used, closing the files of a deleted message or
+//! room, and erasing the files of a deleted message.
 //!
 //! Nothing records who uses a file, so it is looked for by its stored name in
 //! everything that is stored. The search does not work from a list of places
@@ -10,9 +11,10 @@
 //!   the audit log;
 //! - deleted album items, albums, gallery works and feedback, forum posts, wiki
 //!   pages (with their old versions) and incidents;
-//! - reports and staff case notes. Closing erases no bytes, so a report loses
-//!   nothing on the disk, and a removed picture does not stay open because
-//!   somebody reported it.
+//! - reports and staff case notes. A removed picture does not stay open because
+//!   somebody reported it. While the report is open its bytes stay on the disk
+//!   (`held_by_reports`);
+//! - for a deleted room: what lies in the rooms that went with it.
 //!
 //! So a store added later counts from the start. What cannot be seen, and so
 //! does not keep a file open: text inside encrypted rooms and encrypted notes
@@ -21,18 +23,32 @@
 //! saved yet, and Lore repositories.
 //!
 //! Any error while looking counts as "in use": the file stays open.
+//!
+//! **Erasing** happens only while the owner's rule `erase_deleted_message_files`
+//! is on, only for files a deleted message closed while it was on, and only for
+//! its author or somebody above them. A file to be erased is noted in
+//! `upload_closings.json` before it is closed and struck off after it is gone,
+//! so a stop at any moment leaves a closed file and the rest is done later.
+//!
+//! **Locks**, in this order: `closing` (one close or erase at a time), then the
+//! `gate` of `UploadWrites`, then for a moment each `session_messages`, the
+//! registry's own lock and the database. The Server Center store is read with
+//! `closing` held and the gate free. Nothing here takes the membership gate, and
+//! nobody may wait for `closing` while holding it, the Server Center store or
+//! the settings.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
+    io::{Read, Seek, SeekFrom, Write},
     path::Path,
-    sync::Mutex,
+    sync::{atomic::{AtomicI64, Ordering}, Mutex},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, wiki},
+    projections::{album_items, albums, forum, gallery, incidents, messages::MessagesProjection, project_tasks, wiki},
 };
 
 use crate::{sidecar_store::SidecarStore, state::AppState, upload_registry::UploadKind};
@@ -151,6 +167,9 @@ pub fn plain_message_addresses(message: &mut Value) {
 pub struct UploadWrites {
     gate: tokio::sync::RwLock<()>,
     watched: Mutex<HashMap<String, (usize, bool)>>,
+    /// Documents saved while something is watched, by their key. Their content
+    /// is not plain text, so the close reads them again before it decides.
+    documents: Mutex<BTreeSet<String>>,
     /// One message's files are looked for at a time, so many deletes at once
     /// do not read everything many times at once.
     closing: tokio::sync::Mutex<()>,
@@ -170,6 +189,26 @@ impl UploadWrites {
             *used |= contains(content, name.as_bytes());
         }
         Some(guard)
+    }
+
+    /// `begin` for a workspace document.
+    pub(crate) async fn begin_document(&self, key: &str) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        let guard = self.gate.read().await;
+        if !self.lock().is_empty() {
+            self.changed_documents().insert(key.to_owned());
+        }
+        guard
+    }
+
+    fn changed_documents(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.documents.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// For a report: from before its message is read until the report is saved.
+    /// A delete that comes later then finds the report, and a report that comes
+    /// later finds the message deleted.
+    pub(crate) async fn hold(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.gate.read().await
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (usize, bool)>> {
@@ -207,6 +246,9 @@ impl Drop for Watch<'_> {
                     watched.remove(name);
                 }
             }
+        }
+        if watched.is_empty() {
+            self.writes.changed_documents().clear();
         }
     }
 }
@@ -253,13 +295,31 @@ impl LiveEncryptedFiles {
 /// For each name whether it is used, or why that could not be found out.
 type Found = Result<Vec<bool>, String>;
 
+/// What does not count as a use: the deleted message, or the deleted rooms.
+#[derive(Clone, Copy, Default)]
+struct Except<'a> {
+    message: &'a str,
+    rooms: &'a [String],
+}
+
 /// Whether the file is still used anywhere the server can see, apart from the
 /// message `except_message_id`. An error is a yes.
 pub async fn upload_in_use_elsewhere(state: &AppState, name: &str, except_message_id: &str) -> bool {
-    let names = [name.to_owned()];
-    in_use(used_in_database(state, &names, except_message_id).await, &names)[0]
-        || used_in_memory(state, &names, except_message_id).await[0]
-        || in_use(used_in_settings(state, &names).await, &names)[0]
+    used_apart_from(state, &[name.to_owned()], Except { message: except_message_id, rooms: &[] }).await[0]
+}
+
+/// Whether the file is still used anywhere apart from the rooms `rooms`. A use
+/// whose room is not known counts, and an error is a yes.
+pub async fn upload_in_use_outside_rooms(state: &AppState, name: &str, rooms: &[String]) -> bool {
+    used_apart_from(state, &[name.to_owned()], Except { message: "", rooms }).await[0]
+}
+
+async fn used_apart_from(state: &AppState, names: &[String], except: Except<'_>) -> Vec<bool> {
+    let mut used = in_use(used_in_database(state, names, except).await, names);
+    for more in [used_in_memory(state, names, except).await, in_use(used_in_settings(state, names).await, names)] {
+        used.iter_mut().zip(more).for_each(|(used, more)| *used |= more);
+    }
+    used
 }
 
 fn in_use(found: Found, names: &[String]) -> Vec<bool> {
@@ -269,19 +329,19 @@ fn in_use(found: Found, names: &[String]) -> Vec<bool> {
     })
 }
 
-async fn used_in_database(state: &AppState, names: &[String], except_message_id: &str) -> Found {
+async fn used_in_database(state: &AppState, names: &[String], except: Except<'_>) -> Found {
     let projections = state.wdb.engine().projection_state().clone();
-    let (names, except) = (names.to_vec(), except_message_id.to_owned());
+    let (names, message, rooms) = (names.to_vec(), except.message.to_owned(), except.rooms.to_vec());
     tokio::task::spawn_blocking(move || {
         let error = |error: wabidb::error::WabiError| error.to_string();
         let names = Names::new(names).map_err(error)?;
-        let mut used = MessagesProjection::live_messages_naming_uploads(&projections, &names, &except).map_err(error)?;
+        let mut used = MessagesProjection::live_messages_naming_uploads_outside(&projections, &names, &message, &rooms).map_err(error)?;
         if !used.contains(&false) {
             return Ok(used);
         }
         projections
             .rows_naming(&names, |index, key, value| {
-                row_uses(&projections, &names, &mut used, index, key, value)?;
+                row_uses(&projections, &names, &rooms, &mut used, index, key, value)?;
                 Ok(used.contains(&false))
             })
             .map_err(error)?;
@@ -292,43 +352,79 @@ async fn used_in_database(state: &AppState, names: &[String], except_message_id:
 }
 
 /// Mark the files a stored row uses. The row contains at least one name, or is
-/// a workspace document.
+/// a workspace document. What lies in one of `gone_rooms` is no use; a document
+/// has an owner who still opens it, so it counts.
 fn row_uses(
     projections: &wabidb::engine::locks::ProjectionState,
     names: &Names,
+    gone_rooms: &[String],
     used: &mut [bool],
     index: &str,
     key: &[u8],
     value: &[u8],
 ) -> wabidb::error::Result<()> {
     use wabidb::projections::{upload_assets, upload_revocations, workspace};
+    let there = |room: &String| !gone_rooms.contains(room);
+    let album_there = |album: &albums::AlbumRecord| {
+        !album.is_deleted && (album.scope_type != "channel" || there(&album.scope_id))
+    };
     let counts = match index {
         upload_assets::INDEX | upload_revocations::INDEX | "audit_log" => false,
-        "albums" => !albums::decode_record(value)?.is_deleted,
+        "albums" => album_there(&albums::decode_record(value)?),
         "album_items" => {
             let item = album_items::decode_record(value)?;
             !item.is_deleted
                 && albums::AlbumProjection::get_album_by_id(projections, &item.album_id)?
-                    .is_none_or(|album| !album.is_deleted)
+                    .is_none_or(|album| album_there(&album))
         }
-        "gallery_works" => !gallery::decode_record(value)?.is_deleted,
-        "gallery_feedback" => !gallery::decode_feedback_record(value)?.is_deleted,
-        "forum_posts" => !forum::decode_record(value)?.is_deleted,
-        "incidents" => !incidents::decode_record(value)?.is_deleted,
-        "wiki_pages" => !wiki::decode_record(value)?.is_deleted,
+        "gallery_works" => {
+            let work = gallery::decode_record(value)?;
+            !work.is_deleted && there(&work.channel_id)
+        }
+        "gallery_feedback" => {
+            let feedback = gallery::decode_feedback_record(value)?;
+            !feedback.is_deleted && there(&feedback.channel_id)
+        }
+        "forum_posts" => {
+            let post = forum::decode_record(value)?;
+            !post.is_deleted && there(&post.channel_id)
+        }
+        "incidents" => {
+            let incident = incidents::decode_record(value)?;
+            !incident.is_deleted && there(&incident.channel_id)
+        }
+        "wiki_pages" => {
+            let page = wiki::decode_record(value)?;
+            !page.is_deleted && there(&page.channel_id)
+        }
         "wiki_revisions" => {
             let revision = wiki::decode_revision_record(value)?;
-            projections
+            there(&revision.channel_id) && projections
                 .get("wiki_pages", &wiki::encode_key(&revision.channel_id, &revision.page_id))
                 .map(|page| wiki::decode_record(&page))
                 .transpose()?
                 .is_none_or(|page| !page.is_deleted)
+        }
+        project_tasks::INDEX_NAME => gone_rooms.is_empty() || there(&project_tasks::decode_record(value)?.channel_id),
+        // The names `whiteboard_policy::boards_in_use` lists for a room.
+        "whiteboard_docs" => {
+            let board = String::from_utf8_lossy(key);
+            !gone_rooms.iter().any(|room| {
+                board == *room || board.strip_prefix("channel:") == Some(room)
+                    || board.strip_prefix("cad-review:").and_then(|rest| rest.strip_prefix(room.as_str())).is_some_and(|rest| rest.starts_with(':'))
+            })
         }
         workspace::INDEX => {
             let record = serde_json::from_slice::<Value>(value).map_err(|error| {
                 wabidb::error::WabiError::Corrupt { location: index.into(), detail: error.to_string() }
             })?;
             json_names(&record, names, used);
+            if key.starts_with(b"artifact:") && used.contains(&false) {
+                let text = crate::api::workspace_crdt::shown_text(&record["value"]).map_err(|detail| {
+                    wabidb::error::WabiError::Corrupt { location: index.into(), detail }
+                })?;
+                names.found_in(text.as_bytes()).into_iter().for_each(|at| used[at] = true);
+            }
             return Ok(());
         }
         _ => true,
@@ -364,14 +460,38 @@ fn json_names(value: &Value, names: &Names, used: &mut [bool]) {
     }
 }
 
-async fn used_in_memory(state: &AppState, names: &[String], except_message_id: &str) -> Vec<bool> {
+/// The documents saved since the look at everything began. The caller holds the
+/// gate, so none is on its way.
+async fn used_in_changed_documents(state: &AppState, names: &[String]) -> Found {
+    let keys: Vec<String> = state.wdb.upload_writes.changed_documents().iter().cloned().collect();
+    if keys.is_empty() {
+        return Ok(vec![false; names.len()]);
+    }
+    let (projections, names) = (state.wdb.engine().projection_state().clone(), names.to_vec());
+    tokio::task::spawn_blocking(move || {
+        use wabidb::projections::workspace::INDEX;
+        let names = Names::new(names).map_err(|error| error.to_string())?;
+        let mut used = vec![false; names.all().len()];
+        for key in keys {
+            if let Some(value) = projections.get(INDEX, key.as_bytes()) {
+                row_uses(&projections, &names, &[], &mut used, INDEX, key.as_bytes(), &value).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(used)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+async fn used_in_memory(state: &AppState, names: &[String], except: Except<'_>) -> Vec<bool> {
     let Ok(finder) = Names::new(names.to_vec()) else { return vec![true; names.len()] };
     let mut used = vec![false; names.len()];
     let encrypted = state.live_encrypted_files.messages_naming(names);
     let sessions = state.session_messages.read().await;
-    for message in sessions.values().flatten() {
+    let rooms = sessions.iter().filter(|(room, _)| !except.rooms.contains(room));
+    for message in rooms.flat_map(|(_, messages)| messages) {
         let id = message.get("id").and_then(Value::as_str).unwrap_or("");
-        if id != except_message_id {
+        if id != except.message {
             json_names(message, &finder, &mut used);
             encrypted.get(id).into_iter().flatten().for_each(|&at| used[at] = true);
         }
@@ -380,6 +500,9 @@ async fn used_in_memory(state: &AppState, names: &[String], except_message_id: &
 }
 
 async fn used_in_settings(state: &AppState, names: &[String]) -> Found {
+    if state.seen_files.is_waiting() {
+        return Err("a settings file is missing and may name them".into());
+    }
     let (data_dir, names) = (state.config.data_dir.clone(), names.to_vec());
     tokio::task::spawn_blocking(move || settings_name(Path::new(&data_dir), &names))
         .await
@@ -400,8 +523,17 @@ fn settings_name(data_dir: &Path, names: &[String]) -> Found {
         let entry = entry.map_err(problem)?;
         let file = entry.file_name();
         let file = file.to_string_lossy();
-        if !file.ends_with(".json") || file == "upload_registry.json" || file == PENDING_FILE || !entry.file_type().map_err(problem)?.is_file() {
+        // Also one that was set aside damaged: somebody may put it back.
+        let set_aside = file.contains(".json.damaged-") || file.contains(".json.bad-");
+        if !(file.ends_with(".json") || set_aside) || file.starts_with("upload_registry.json") || file.starts_with(PENDING_FILE) {
             continue;
+        }
+        // Follows a link; one that leads nowhere is an error.
+        match std::fs::metadata(entry.path()) {
+            Ok(found) if found.is_dir() => continue,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(entry.path()).is_err() => {}
+            Err(error) => return Err(problem(error)),
         }
         let bytes = match std::fs::read(entry.path()) {
             Ok(bytes) => bytes,
@@ -421,6 +553,7 @@ fn settings_name(data_dir: &Path, names: &[String]) -> Found {
             let mut content: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
             if let Some(fields) = content.as_object_mut() {
                 fields.remove("reports");
+                fields.remove("reportFiles");
                 fields.remove("memberActions");
             }
             json_names(&content, &names, &mut used);
@@ -482,6 +615,26 @@ pub(crate) async fn files_of_message(state: &AppState, channel_id: &str, message
     names
 }
 
+/// Every upload a message names anywhere, for a report about it. More than its
+/// delete may close.
+pub(crate) async fn names_in_message(state: &AppState, channel_id: &str, message_id: &str) -> Result<Vec<String>, String> {
+    let mut texts = Vec::new();
+    if let Some(message) = state.wdb.get_message_typed(message_id).await.map_err(|error| error.to_string())? {
+        texts.extend(message.files.into_iter().map(|file| file.file_url));
+        texts.push(message.content);
+        texts.extend([message.extras.gif_url, message.extras.emoji_url, message.extras.entities_json].into_iter().flatten());
+    }
+    texts.extend(state.live_encrypted_files.of(message_id).into_iter().map(|name| format!("/uploads/{name}")));
+    if let Some(message) = state.session_messages.read().await.get(channel_id).into_iter().flatten()
+        .find(|message| message.get("id").and_then(Value::as_str) == Some(message_id)) {
+        texts.push(message.to_string());
+    }
+    let mut names: Vec<String> = texts.iter().flat_map(|text| addresses_in(text)).filter_map(upload_name).map(str::to_owned).collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 const PENDING_FILE: &str = "upload_closings.json";
 
 /// A deleted message whose files are being closed.
@@ -492,48 +645,117 @@ pub(crate) struct Closing {
     pub author: i64,
     pub deleter: i64,
     pub files: Vec<String>,
+    /// The rule to erase was on, and the deleter is the author or above them.
+    #[serde(default)]
+    pub erase: bool,
+    /// Whether the log of erased files may name the room. Not for a private chat.
+    #[serde(default)]
+    pub community: bool,
+}
+
+/// Deleted rooms whose files are being closed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RoomsClosing {
+    pub rooms: Vec<String>,
+    pub deleter: i64,
+}
+
+/// Closed files of a deleted message that are still to be erased. They stay here
+/// while a report holds them or the disk refuses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Waiting {
+    message_id: String,
+    /// Not set for a private chat: the number of a DM names both people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel_id: Option<String>,
+    author: i64,
+    deleter: i64,
+    files: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Pending {
     #[serde(default)]
     closings: Vec<Closing>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rooms: Vec<RoomsClosing>,
+    /// An older version drops it at its next save: the files stay on the disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<Waiting>,
 }
 
 /// Noted before the message is deleted and forgotten when its files are closed,
 /// so a server that is stopped in between finishes at its next start. Nobody
 /// can delete the message a second time.
-pub struct PendingClosings(SidecarStore<Pending>);
+pub struct PendingClosings {
+    saved: SidecarStore<Pending>,
+    /// After an erase that failed: not tried again before this second.
+    try_again: AtomicI64,
+    /// Waiting files that something named when they were looked at, and when to look again.
+    named: Mutex<HashMap<String, i64>>,
+}
+
+const TRY_AGAIN_SECONDS: i64 = 600;
+const LOOK_AGAIN_SECONDS: i64 = 24 * 3600;
 
 impl PendingClosings {
     pub fn open(data_dir: &str) -> Self {
-        Self(SidecarStore::open(data_dir, PENDING_FILE))
+        Self { saved: SidecarStore::open(data_dir, PENDING_FILE), try_again: AtomicI64::new(0), named: Default::default() }
     }
 
     /// For Admin › Rules overview.
     pub fn file_is_damaged(&self) -> bool {
-        self.0.is_damaged()
+        self.saved.is_damaged()
     }
 
     pub(crate) fn note(&self, closing: &Closing) {
-        self.change(|closings| closings.push(closing.clone()));
+        self.change(|pending| pending.closings.push(closing.clone()));
     }
 
-    pub(crate) fn forget(&self, message_id: &str) {
-        self.change(|closings| closings.retain(|closing| closing.message_id != message_id));
+    fn forget(&self, message_id: &str) {
+        self.change(|pending| pending.closings.retain(|closing| closing.message_id != message_id));
+    }
+
+    pub(crate) fn note_rooms(&self, rooms: &RoomsClosing) {
+        self.change(|pending| pending.rooms.push(rooms.clone()));
+    }
+
+    fn forget_rooms(&self, rooms: &RoomsClosing) {
+        self.change(|pending| pending.rooms.retain(|noted| noted != rooms));
+    }
+
+    /// The rule was switched: what waits from before is not erased.
+    pub(crate) fn forget_waiting(&self) -> bool {
+        self.change(|pending| {
+            pending.waiting.clear();
+            pending.closings.iter_mut().for_each(|closing| closing.erase = false);
+        })
+    }
+
+    fn named(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.named.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn something_waits(&self) -> bool {
+        self.saved.get().is_ok_and(|pending| !pending.waiting.is_empty())
     }
 
     /// Without this note a delete still works, so it is never refused for it.
-    fn change(&self, change: impl FnOnce(&mut Vec<Closing>)) {
-        if let Err(error) = self.0.update_or_replace(|pending| change(&mut pending.closings)) {
-            tracing::warn!(%error, "which files are being closed could not be noted");
+    /// False when it could not be saved.
+    fn change(&self, change: impl FnOnce(&mut Pending)) -> bool {
+        let saved = self.saved.update_or_replace(change);
+        if let Err(error) = &saved {
+            tracing::warn!(%error, "which files are being closed or erased could not be noted");
         }
+        saved.is_ok()
     }
 }
 
 /// Finish what a stop cut short. Before the server answers anybody.
 pub(crate) async fn finish_closings(state: &AppState) {
-    let Ok(pending) = state.pending_closings.0.get() else { return };
+    // What a missing settings file names cannot be told: all of this waits for the next start.
+    if state.seen_files.is_waiting() { return; }
+    let Ok(pending) = state.pending_closings.saved.get() else { return };
     for closing in &pending.closings {
         // Noted, but the delete was not saved: the message is still there.
         let there = match state.wdb.get_message_typed(&closing.message_id).await {
@@ -546,69 +768,292 @@ pub(crate) async fn finish_closings(state: &AppState) {
             state.pending_closings.forget(&closing.message_id);
         }
     }
+    for noted in &pending.rooms {
+        close_files_of_noted_rooms(state, noted).await;
+    }
+    erase_waiting(state, None).await;
 }
 
 /// How many files are closed before other writes that name a file go on.
-const CLOSED_AT_ONCE: usize = 16;
+const CLOSED_AT_ONCE: usize = 100;
 
 /// Close the files of a message whose delete is saved: each answers "removed"
 /// from now on. Only files its author uploaded to this very room (a bot also those it
-/// uploaded without a room), and only those nothing else uses. The bytes stay on the disk. An error leaves the
+/// uploaded without a room), and only those nothing else uses. The bytes stay on the disk
+/// unless the owner's rule says to erase them. An error leaves the
 /// file open and the delete as it is.
 ///
 /// It reads everything stored once, however many files there are. Call it
 /// without the membership gate: a ban waits for that, and everybody behind it.
 pub(crate) async fn close_files_of_deleted_message(state: &AppState, closing: &Closing) {
-    if close_files(state, closing).await {
-        state.pending_closings.forget(&closing.message_id);
-    }
-}
-
-/// False when a closing could not be saved: it is tried again at the next start.
-async fn close_files(state: &AppState, closing: &Closing) -> bool {
-    let Closing { channel_id, message_id, author, deleter, files } = closing;
-    let (author, deleter) = (*author, *deleter);
-    let by_bot = author > 0 && state.bot_registry.is_bot(author as u64).await;
+    // What it names cannot be told. The note stays for the start after it is back.
+    if state.seen_files.is_waiting() { return; }
+    let Closing { channel_id, message_id, author, deleter, files, .. } = closing;
+    let by_bot = *author > 0 && state.bot_registry.is_bot(*author as u64).await;
     let mut open = Vec::new();
     for name in files {
         let Some(record) = state.upload_registry.get(name).await else { continue };
         if record.kind == UploadKind::Attachment
             && record.channel_id.as_deref().map_or(by_bot, |room| room == channel_id)
-            && record.uploader_id == Some(author)
+            && record.uploader_id == Some(*author)
             && !state.upload_registry.is_revoked(name).await
         {
             open.push(name.clone());
         }
     }
-    if open.is_empty() {
-        return true;
+    let erase = closing.erase && state.deleted_message_files_are_erased().await == Some(true);
+    let waiting = erase.then(|| Waiting {
+        message_id: message_id.clone(),
+        channel_id: closing.community.then(|| channel_id.clone()),
+        author: *author,
+        deleter: *deleter,
+        files: Vec::new(),
+    });
+    let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
+    let result = close_unused(state, open, Except { message: message_id, rooms: &[] }, *deleter, waiting.as_ref()).await;
+    if result.stopped > 0 {
+        tracing::info!(message_id, files = result.stopped, deleter, "the files of a deleted message are closed");
     }
-    let mut saved = true;
+    if result.not_saved == 0 {
+        state.pending_closings.forget(message_id);
+    }
+    if erase {
+        erase_noted(state, Some(message_id), None).await;
+    }
+}
+
+/// What became of the files of deleted rooms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Closed {
+    pub stopped: usize,
+    pub still_used: usize,
+    /// The disk refused: tried again at the next start.
+    pub not_saved: usize,
+}
+
+/// Close every file uploaded to those of the noted rooms that are gone, except what
+/// something outside them uses. It erases nothing. Call it without the membership gate.
+pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsClosing) -> Closed {
+    if state.seen_files.is_waiting() { return Closed::default(); }
+    let mut gone = RoomsClosing { rooms: Vec::new(), deleter: noted.deleter };
+    for room in &noted.rooms {
+        match state.wdb.get_channel(room).await {
+            Ok(None) => gone.rooms.push(room.clone()),
+            // Its delete was not saved.
+            Ok(Some(_)) => {}
+            // The note stays for the next start.
+            Err(_) => return Closed::default(),
+        }
+    }
+    let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
+    let open = state.upload_registry.open_files_of_rooms(&gone.rooms).await;
+    let result = close_unused(state, open, Except { message: "", rooms: &gone.rooms }, gone.deleter, None).await;
+    if result != Closed::default() {
+        tracing::info!(rooms = ?gone.rooms, deleter = gone.deleter, ?result, "the files of deleted rooms are closed");
+    }
+    if result.not_saved == 0 {
+        state.pending_closings.forget_rooms(noted);
+    }
+    result
+}
+
+/// Close what nothing else uses. With `erase` each file is also noted there as
+/// waiting to be erased, before it is closed. The caller holds `closing`.
+async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, deleter: i64, erase: Option<&Waiting>) -> Closed {
+    let mut result = Closed::default();
+    if open.is_empty() {
+        return result;
+    }
     let writes = &state.wdb.upload_writes;
-    let _one_at_a_time = writes.closing.lock().await;
     let watch = writes.watch(&open).await;
-    let used = in_use(used_in_database(state, &open, message_id).await, &open);
+    let used = in_use(used_in_database(state, &open, except).await, &open);
+    let all = open.len();
     let unused: Vec<String> = open.into_iter().zip(used).filter(|(_, used)| !used).map(|(name, _)| name).collect();
     for names in unused.chunks(CLOSED_AT_ONCE) {
         // From here to the closing no write that names an upload is saved.
         let _decided = writes.gate.write().await;
-        let in_memory = used_in_memory(state, names, message_id).await;
+        let in_memory = used_in_memory(state, names, except).await;
         let in_settings = in_use(used_in_settings(state, names).await, names);
-        for (at, name) in names.iter().enumerate() {
-            if watch.used(name) || in_memory[at] || in_settings[at] {
-                continue;
-            }
-            match state.upload_registry.revoke_canonical(name, state.wdb.engine(), deleter.max(0) as u64).await {
-                Ok(_) => tracing::info!(message_id, file = %name, deleter, "a deleted message's file is closed"),
-                Err(error) => {
-                    saved = false;
-                    tracing::warn!(%error, message_id, file = %name, deleter,
-                        "a message was deleted, but closing its file could not be saved");
+        let in_documents = in_use(used_in_changed_documents(state, names).await, names);
+        let names: Vec<String> = names.iter().enumerate()
+            .filter(|(at, name)| !watch.used(name) && !in_memory[*at] && !in_settings[*at] && !in_documents[*at])
+            .map(|(_, name)| name.clone())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        if let Some(erase) = erase {
+            // Not noted: closed all the same, and never erased.
+            state.pending_closings.change(|pending| pending.waiting.push(Waiting { files: names.clone(), ..erase.clone() }));
+        }
+        if let Err(error) = state.upload_registry.revoke_all(&names, state.wdb.engine(), deleter.max(0) as u64).await {
+            tracing::warn!(%error, files = ?names, deleter, "closing the files of something deleted could not be saved");
+        }
+        let saved = names.iter().filter(|name| state.upload_registry.is_closed_for_good(name, state.wdb.engine())).count();
+        result.stopped += saved;
+        result.not_saved += names.len() - saved;
+    }
+    result.still_used = all - result.stopped - result.not_saved;
+    result
+}
+
+/// Somebody closed a report or removed its evidence.
+pub(crate) struct Released {
+    pub by: i64,
+    pub report: crate::api::server_center::HeldEvidence,
+}
+
+/// Erase what waits and nothing holds any more. `released`: what ended a report
+/// just now. Call it without any lock.
+pub(crate) async fn erase_waiting(state: &AppState, released: Option<Released>) {
+    if state.pending_closings.something_waits() {
+        // Looked at anew when a report ends, and at a start.
+        state.pending_closings.named().clear();
+        let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
+        erase_noted(state, None, released.as_ref()).await;
+    }
+}
+
+/// `erase_waiting` for the minute sweep: evidence that ran out, and what failed before.
+pub(crate) async fn sweep_waiting(state: &AppState) {
+    if state.pending_closings.something_waits() && chrono::Utc::now().timestamp() >= state.pending_closings.try_again.load(Ordering::Relaxed) {
+        let _one_at_a_time = state.wdb.upload_writes.closing.lock().await;
+        erase_noted(state, None, None).await;
+    }
+}
+
+/// `just_closed`: only the files of this message, whose uses were looked for a
+/// moment ago. The caller holds `closing`.
+async fn erase_noted(state: &AppState, just_closed: Option<&str>, released: Option<&Released>) {
+    // The missing file may hold the reports.
+    if state.seen_files.is_waiting() { return; }
+    let now = chrono::Utc::now().timestamp();
+    match state.deleted_message_files_are_erased().await {
+        Some(true) => {}
+        Some(false) => {
+            state.pending_closings.forget_waiting();
+            return;
+        }
+        // It cannot be read. Nothing is erased, and nothing forgotten.
+        None => return,
+    }
+    let Ok(pending) = state.pending_closings.saved.get() else { return };
+    let mut ready: Vec<(&Waiting, String, Option<i64>)> = Vec::new();
+    let mut done: Vec<(String, String)> = Vec::new();
+    for waiting in pending.waiting.iter().filter(|waiting| just_closed.is_none_or(|id| id == waiting.message_id)) {
+        let held = held_by_reports(state, &waiting.message_id, &waiting.files).await;
+        let freed = match released {
+            Some(released) => report_needs(state, &released.report, &waiting.message_id, &waiting.files).await,
+            None => vec![false; waiting.files.len()],
+        };
+        for ((name, held), freed) in waiting.files.iter().zip(held).zip(freed) {
+            if !state.upload_registry.is_closed_for_good(name, state.wdb.engine()) {
+                // Closing it is still to be finished, or it was found in use after all.
+                if !pending.closings.iter().any(|closing| closing.message_id == waiting.message_id) {
+                    done.push((waiting.message_id.clone(), name.clone()));
                 }
+            } else if !held && state.pending_closings.named().get(name).is_none_or(|again| now >= *again) {
+                ready.push((waiting, name.clone(), released.filter(|_| freed).map(|released| released.by)));
             }
         }
     }
-    saved
+    let names: Vec<String> = ready.iter().map(|(_, name, _)| name.clone()).collect();
+    let used = if names.is_empty() {
+        Vec::new()
+    } else if just_closed.is_some() {
+        // Settings files are saved without the gate, so one can have been a moment too late.
+        in_use(used_in_settings(state, &names).await, &names)
+    } else {
+        used_apart_from(state, &names, Except::default()).await
+    };
+    for ((waiting, name, released_by), used) in ready.into_iter().zip(used) {
+        if used {
+            tracing::info!(message_id = waiting.message_id, file = %name, "a closed file stays on the disk for now: something names it");
+            state.pending_closings.named().insert(name, now + LOOK_AGAIN_SECONDS);
+            continue;
+        }
+        let log = || log_erase(&state.config.data_dir, waiting, &name, released_by);
+        match state.upload_registry.erase_revoked_bytes(Path::new(&state.config.uploads_dir), state.wdb.engine(), &name, log).await {
+            Ok(_) => done.push((waiting.message_id.clone(), name)),
+            Err(error) => {
+                state.pending_closings.try_again.store(now + TRY_AGAIN_SECONDS, Ordering::Relaxed);
+                tracing::warn!(%error, message_id = waiting.message_id, file = %name, "a closed file could not be erased and stays on the disk; it is tried again");
+            }
+        }
+    }
+    if !done.is_empty() {
+        state.pending_closings.change(|pending| {
+            for waiting in &mut pending.waiting {
+                waiting.files.retain(|name| !done.iter().any(|(message, file)| *message == waiting.message_id && file == name));
+            }
+            pending.waiting.retain(|waiting| !waiting.files.is_empty());
+        });
+    }
+}
+
+/// For each file of a deleted message whether a member's open report still needs
+/// it: one about this message, or one about another message that had it.
+async fn held_by_reports(state: &AppState, message_id: &str, names: &[String]) -> Vec<bool> {
+    let mut held = vec![false; names.len()];
+    for report in crate::api::server_center::reports_holding_evidence(state).await {
+        let needed = report_needs(state, &report, message_id, names).await;
+        held.iter_mut().zip(needed).for_each(|(held, needed)| *held |= needed);
+    }
+    held
+}
+
+async fn report_needs(state: &AppState, report: &crate::api::server_center::HeldEvidence, message_id: &str, names: &[String]) -> Vec<bool> {
+    if report.message_id == message_id {
+        return vec![true; names.len()];
+    }
+    let files = match &report.files {
+        Some(files) => files.clone(),
+        // From before the files were noted with a report.
+        None => match names_in_message(state, &report.channel_id, &report.message_id).await {
+            Ok(files) => files,
+            Err(_) => return vec![true; names.len()],
+        },
+    };
+    names.iter().map(|name| report.snapshot.contains(name) || files.contains(name)).collect()
+}
+
+const ERASE_LOG: &str = "erased_message_files.jsonl";
+
+/// One line for a file that is about to be erased, on the disk before it goes.
+/// Whoever runs the machine can read and change it. A private chat is not named.
+fn log_erase(data_dir: &str, waiting: &Waiting, name: &str, released_by: Option<i64>) -> std::io::Result<()> {
+    let mut line = serde_json::json!({
+        "atMicros": chrono::Utc::now().timestamp_micros(),
+        "actorUserId": waiting.deleter,
+        "authorUserId": waiting.author,
+        "messageId": waiting.message_id,
+        "filename": name,
+    });
+    if let Some(room) = &waiting.channel_id {
+        line["channelId"] = room.as_str().into();
+    }
+    if let Some(user) = released_by {
+        line["reportClosedByUserId"] = user.into();
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).read(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(Path::new(data_dir).join(ERASE_LOG))?;
+    // A stop in the middle of a line: the next one begins on its own.
+    let mut last = [b'\n'];
+    if file.seek(SeekFrom::End(0))? > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    let start = if last == *b"\n" { "" } else { "\n" };
+    file.write_all(format!("{start}{line}\n").as_bytes())?;
+    file.sync_data()?;
+    tracing::info!(file = %name, message_id = waiting.message_id, deleter = waiting.deleter, "a deleted message's file is erased from the disk");
+    Ok(())
 }
 
 #[cfg(test)]

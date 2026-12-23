@@ -435,6 +435,7 @@ fn policy_rules() -> Vec<(&'static str, &'static str, Value, Value, Value)> {
         ("guest_default_media", "guest_default_media", json!({"avatarUrl": "/uploads/secret-guest-face.png", "bannerUrl": ""}), json!("picture"), json!("none")),
         ("bots_paused", "bots_paused", json!({"paused": true}), json!("paused"), json!("paused")),
         ("bot_blob_downloads", "bot_blob_downloads", json!({"botsMayDownload": false}), json!("off"), json!("off")),
+        ("erase_deleted_message_files", "erase_deleted_message_files", json!({"eraseFromDisk": true}), json!("on"), json!("off")),
         ("bot_activity_log", "bot_activity_log", json!({"keepPrivateChatIds": true}), json!("shown"), json!("masked")),
         ("bot_wake", "bot_wake", json!({"ownerBotsWakeEachOther": false}), json!("off"), json!("off")),
         ("member_ais_call_server_ais", "bot_wake", json!({"memberAisWakeOwnerBots": true}), json!("on"), json!("off")),
