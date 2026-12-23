@@ -57,6 +57,7 @@ import {
 	selectedDmChannelId,
 	selectedGroupChannel
 } from './layoutStoreStates';
+import { forgetAccountPlaces } from './accountPlaces';
 
 
 /** Stable identity for message list rows. Prefer server id once accepted. */
@@ -269,6 +270,7 @@ export class SocketManager {
 			this.transition('disconnected');
 			this.clearAccountRoster();
 			this.keepMessagesFor(null);
+			forgetAccountPlaces();
 		});
 	}
 

@@ -125,6 +125,11 @@ impl SeenFiles {
         self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.contains_key(name)
     }
 
+    /// Waited for, and there again: it was not read yet.
+    pub(crate) fn is_put_back(&self, name: &str) -> bool {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.get(name) == Some(&false) && WAITED_FOR.contains(&name) && self.is_there(name)
+    }
+
     /// Only the owner is let in, and nobody joins.
     pub fn is_waiting(&self) -> bool {
         !self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.is_empty()

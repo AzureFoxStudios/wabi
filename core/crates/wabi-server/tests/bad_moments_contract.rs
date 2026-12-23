@@ -664,7 +664,9 @@ async fn a_file_put_back_while_the_server_runs_is_not_written_over() {
     std::fs::write(s.file("server_center.json"), old).unwrap();
     let rules = json!({"text": "Be kind", "requireAckBeforePosting": false, "materialChange": false});
     assert_eq!(s.call("PUT", "/server-center/rules", s.owner, rules).await.0, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(confirmed(&s, AGAIN, json!({"file": "server_center.json"})).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, told) = confirmed(&s, AGAIN, json!({"file": "server_center.json"})).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(told["error"].as_str().unwrap().contains("Restart the server"), "the owner is told what to do, not only the log: {told}");
     assert_eq!(std::fs::read_to_string(s.file("server_center.json")).unwrap(), old);
     assert!(!s.get("/channels", s.anna).await.0.is_success());
     assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "read at the start");
@@ -695,4 +697,17 @@ async fn the_owner_can_end_every_wait() {
     let s = s.after_a_crash().await;
     assert_eq!(confirmed(&s, AGAIN, json!({"file": "admin_policies.json"})).await.0, StatusCode::OK);
     assert!(s.get("/channels", s.anna).await.0.is_success());
+}
+
+/// While the server waits for a missing file everybody but the owner is held out like
+/// somebody banned. The owner who hands it over then is told the true reason.
+#[tokio::test]
+async fn a_handover_while_a_file_is_missing_says_what_to_see_to() {
+    let s = without("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#, async |_| {}).await;
+    let (status, told) = confirmed(&s, "/admin/transfer-ownership", json!({"userId": s.anna})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{told}");
+    assert!(told["error"].as_str().unwrap().contains("Rules overview"), "{told}");
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "server_center.json"})).await.0, StatusCode::OK);
+    let (status, told) = confirmed(&s, "/admin/transfer-ownership", json!({"userId": s.anna})).await;
+    assert_eq!(status, StatusCode::OK, "{told}");
 }

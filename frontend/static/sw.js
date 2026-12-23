@@ -72,7 +72,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     Promise.all([
       self.clients.claim(),
-      deleteOldCaches(),
+      deleteOldCaches().then(forgetWhatIsNotTheApp),
     ])
   );
 });
@@ -87,6 +87,13 @@ self.addEventListener('fetch', (event) => {
   // Another app shares something into the installed app (share_target in the manifest)
   if (request.method === 'POST' && request.mode === 'navigate' && url.origin === self.location.origin && url.pathname === '/' && url.searchParams.has('wabiShare')) {
     event.respondWith(receiveShare(request));
+    return;
+  }
+
+  // A file or an answer of the server opened in a tab is no page of the app: it always comes
+  // from the server and nothing of it is kept.
+  if (request.mode === 'navigate' && url.origin === self.location.origin && (url.pathname.startsWith('/uploads/') || url.pathname.startsWith('/api/'))) {
+    event.respondWith(fetch(request).catch(offlineFallbackResponse));
     return;
   }
 
@@ -154,8 +161,10 @@ function isPageInsteadOfAsset(response) {
 async function navigationHandler(request, event) {
   try {
     const response = await fetch(request);
-    // Keep a fresh copy of successful navigations as the SPA shell.
-    if (response && response.ok && response.type === 'basic') {
+    // Keep a fresh copy of the app's own page as the shell. An address that ends in a file name
+    // is another page or no page at all.
+    const isApp = isPageInsteadOfAsset(response) && !new URL(request.url).pathname.split('/').pop().includes('.');
+    if (response && response.ok && response.type === 'basic' && isApp) {
       const cache = await caches.open(SHELL_CACHE);
       const putPromise = cache.put('/', response.clone()).catch(() => {});
       if (event && typeof event.waitUntil === 'function') {
@@ -252,6 +261,19 @@ async function deleteOldCaches() {
       .filter((key) => !expectedCaches.includes(key))
       .map((key) => caches.delete(key))
   );
+}
+
+/**
+ * An older version of this file kept whatever was opened in a tab as the start page, private
+ * files with their signed address among them, for whoever used the device next.
+ */
+async function forgetWhatIsNotTheApp() {
+  for (const key of await caches.keys()) {
+    if (!key.startsWith('shell-cache-')) continue;
+    const cache = await caches.open(key);
+    const start = await cache.match('/');
+    if (start && (!isPageInsteadOfAsset(start) || /\/(uploads|api)\//.test(start.url))) await cache.delete('/');
+  }
 }
 
 // Web Push (PWA Phase 1)

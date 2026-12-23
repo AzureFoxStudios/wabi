@@ -582,10 +582,36 @@ async fn turn_to_change(user_id: i64) -> (Turn, Turn) {
         }
     };
     let own = own.lock_owned().await;
-    (CHANGES.clone().lock_owned().await, own)
+    let turn = CHANGES.clone().lock_owned().await;
+    if STOPPING.load(std::sync::atomic::Ordering::SeqCst) {
+        // It would be cut off in the middle. Its caller is cut off, and tries again.
+        drop((turn, own));
+        return std::future::pending().await;
+    }
+    (turn, own)
+}
+
+/// The server stops: no other change begins.
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long a stop waits for the change that runs. A program stopped halfway can leave a
+/// file in the project that no list of changes knows.
+const LAST_CHANGE_AT_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// For the stop of the server: let the change that runs end, and begin no other.
+pub(crate) async fn end_changes() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+    if CHANGES.try_lock().is_ok() {
+        return;
+    }
+    tracing::info!("the stop waits for a Lore change that runs");
+    if tokio::time::timeout(LAST_CHANGE_AT_MOST, CHANGES.lock()).await.is_err() {
+        tracing::error!("a Lore change was cut off by the stop; look at that project's files and its list of changes");
+    }
 }
 
 struct LoreChange {
+    auth: AuthUser,
     admission: crate::channel_access::ChannelMutationGuard,
     turn: (Turn, Turn),
 }
@@ -603,7 +629,7 @@ impl Rights {
 
 async fn admit_change(state: &AppState, auth: &AuthUser) -> Result<LoreChange> {
     let turn = turn_to_change(auth.user_id).await;
-    Ok(LoreChange { admission: crate::channel_access::admit_mutation(state, auth).await?, turn })
+    Ok(LoreChange { auth: auth.clone(), admission: crate::channel_access::admit_mutation(state, auth).await?, turn })
 }
 
 impl LoreChange {
@@ -615,15 +641,18 @@ impl LoreChange {
         F: FnOnce(Rights) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T>> + Send + 'static,
     {
-        let Self { admission, turn } = self;
-        state
+        let Self { auth, admission, turn } = self;
+        let made = state
             .instance_operations
             .spawn(async move {
                 let _turn = turn;
                 change(Rights(Some(admission))).await
             })
             .await
-            .map_err(|_| AppError::Internal("Lore change task failed".into()))?
+            .map_err(|_| AppError::Internal("Lore change task failed".into()))??;
+        // Made and written down. Somebody who was banned or signed out meanwhile hears nothing more.
+        drop(crate::channel_access::admit_mutation(state, &auth).await?);
+        Ok(made)
     }
 }
 

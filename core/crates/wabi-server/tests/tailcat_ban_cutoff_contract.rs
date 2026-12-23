@@ -897,3 +897,41 @@ async fn an_account_shown_as_unknown_is_off_the_listener() {
     wait_for_list(&r.log, "1235", "the unknown account's device leaves").await;
     r.stop().await;
 }
+
+/// While the server waits for a missing settings file only the owner comes in. When the
+/// owner says that it goes on without it, the devices of the others come back at once.
+#[tokio::test]
+async fn devices_come_back_when_the_owner_goes_on_without_a_missing_file() {
+    let _env = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let args_log = tmp.path().join("spawn-args.log");
+    let mock = write_mock_binary(tmp.path(), &args_log);
+    std::env::set_var("WABI_TAILCAT_BINARY", &mock);
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(data_dir.join("seen_files.json"), r#"{"seen":["server_center.json"],"waiting":{"server_center.json":false}}"#).unwrap();
+    let Fixture { state, owner, a, .. } = open(&data_dir).await;
+    write_keys(&data_dir, &[record("owner-key", owner, '1', true), record("a-key", a, '2', true)]);
+    // As at every start of a server with accounts.
+    assert!(state.seen_files.is_waiting());
+    state.get_blacklist().await.unwrap().hold(true);
+    state.tailcat.set_enabled(true, owner).await.unwrap();
+    wait_for(&state, |s| s.running && spawn_count(&args_log) > 0, "listener running").await;
+    assert!(!last_spawn_args(&args_log).contains(&nodekey('2')), "only the owner while it waits");
+
+    let before = spawn_count(&args_log);
+    let now = chrono::Utc::now().timestamp();
+    let proof = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &serde_json::json!({
+        "sub": owner.to_string(), "username": "tester", "is_guest": false, "exp": now + 600, "iat": now, "jti": "proof", "stepup": true, "token_type": "access",
+    }), &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes())).unwrap();
+    let app = wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone());
+    let answer = app.oneshot(Request::post("/admin/server-rules/start-again")
+        .header("authorization", format!("Bearer {}", mint_token(&state.config.jwt_secret, &owner.to_string())))
+        .header("x-stepup-token", proof).header("content-type", "application/json")
+        .body(Body::from(r#"{"file":"server_center.json"}"#)).unwrap()).await.unwrap();
+    let status = answer.status();
+    let told = axum::body::to_bytes(answer.into_body(), 1 << 16).await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&told));
+    let args = wait_for_spawn_after(&args_log, before, "the wait is over").await;
+    assert!(args.contains(&nodekey('1')) && args.contains(&nodekey('2')), "{args}");
+}

@@ -739,7 +739,7 @@ impl MessagesProjection {
                 }
                 for at in found {
                     let name = names.all()[at].as_str();
-                    used[at] = record.files.iter().any(|file| crate::projections::upload_uses::upload_name(&file.file_url) == Some(name))
+                    used[at] = record.files.iter().any(|file| file.file_url.contains(name))
                         || std::iter::once(&record.encrypted_body_ref)
                             .chain(&record.extras.gif_url)
                             .chain(&record.extras.emoji_url)

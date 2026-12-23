@@ -292,6 +292,17 @@ impl BotRegistry {
         fingerprint: &str,
     ) -> Option<BotCredentialGuard> {
         let guard = self.inner.clone().read_owned().await;
+        self.admitted(guard, user_id, fingerprint)
+    }
+
+    /// `admit_fingerprint` without waiting. The outer `None`: the registry is being
+    /// changed, or somebody waits to change it.
+    pub(crate) fn try_admit_fingerprint(&self, user_id: u64, fingerprint: &str) -> Option<Option<BotCredentialGuard>> {
+        let guard = self.inner.clone().try_read_owned().ok()?;
+        Some(self.admitted(guard, user_id, fingerprint))
+    }
+
+    fn admitted(&self, guard: tokio::sync::OwnedRwLockReadGuard<BotRegistryData>, user_id: u64, fingerprint: &str) -> Option<BotCredentialGuard> {
         if !self.healthy.load(Ordering::Acquire) || fingerprint.len() != 64 {
             return None;
         }

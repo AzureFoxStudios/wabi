@@ -398,20 +398,11 @@ impl AuthUser {
         if self.user_id <= 0 {
             return Err(denied());
         }
-        let credential = if self.is_bot {
-            let guard = state
-                .bot_registry
-                .admit_fingerprint(self.user_id as u64, &self.jti)
-                .await
-                .ok_or_else(denied)?;
-            ensure_active_principal(state, self.user_id).await?;
-            // Asked after the guard is taken: a pause saved before this line is
-            // seen here, and one saved after it waits for this guard. It reads
-            // only the settings file and memory, so it cannot hang behind a
-            // rotation queued on the guard.
-            refuse_stopped_bot(state, self.user_id as u64).await?;
-            CurrentCredentialGuard::Bot { _guard: guard }
-        } else {
+        if self.is_bot {
+            let guard = state.bot_registry.admit_fingerprint(self.user_id as u64, &self.jti).await;
+            return self.admit_bot(state, guard).await;
+        }
+        let credential = {
             let guard = state.revocations.clone().read_owned().await;
             if self.iat < 0
                 || self.exp.saturating_add(60) < chrono::Utc::now().timestamp()
@@ -437,12 +428,37 @@ impl AuthUser {
             ensure_human_principal(state, self.user_id).await?;
             CurrentCredentialGuard::Account { _guard: guard }
         };
+        self.unless_banned(state, credential).await
+    }
+
+    /// `admit_current` for a bot, by somebody who holds a lock that others wait for while
+    /// they hold a sign-in or a key. `None`: a key is being changed, so this would wait.
+    pub(crate) async fn try_admit_current_bot(&self, state: &AppState) -> Option<Result<CurrentAuthorizationGuard, AppError>> {
+        if self.user_id <= 0 || !self.is_bot {
+            return Some(Err(AppError::Unauthorized("Credential is no longer valid".into())));
+        }
+        let guard = state.bot_registry.try_admit_fingerprint(self.user_id as u64, &self.jti)?;
+        Some(self.admit_bot(state, guard).await)
+    }
+
+    async fn admit_bot(&self, state: &AppState, guard: Option<crate::bot_registry::BotCredentialGuard>) -> Result<CurrentAuthorizationGuard, AppError> {
+        let guard = guard.ok_or_else(|| AppError::Unauthorized("Credential is no longer valid".into()))?;
+        ensure_active_principal(state, self.user_id).await?;
+        // Asked after the guard is taken: a pause saved before this line is
+        // seen here, and one saved after it waits for this guard. It reads
+        // only the settings file and memory, so it cannot hang behind a
+        // rotation queued on the guard.
+        refuse_stopped_bot(state, self.user_id as u64).await?;
+        self.unless_banned(state, CurrentCredentialGuard::Bot { _guard: guard }).await
+    }
+
+    async fn unless_banned(&self, state: &AppState, credential: CurrentCredentialGuard) -> Result<CurrentAuthorizationGuard, AppError> {
         let blacklist = state
             .get_blacklist()
             .await
             .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
         if blacklist.is_user_banned(self.user_id).await.is_some() {
-            return Err(denied());
+            return Err(AppError::Unauthorized("Credential is no longer valid".into()));
         }
         Ok(CurrentAuthorizationGuard {
             _credential: credential,

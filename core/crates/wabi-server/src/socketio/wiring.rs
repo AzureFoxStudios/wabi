@@ -322,8 +322,15 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     let s = s.clone(); let io = io.clone();
                     let app = s.app.clone();
                     scoped_socket_event_then(Event::new(Kind::Ordinary, "delete-dm", &data), app.instance_operations.clone(), socket.clone(), async move {
+                        // Before the gate: where the files of the chat are used takes a look at everything.
+                        let app = s.app.clone();
+                        let who = socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest).map(|handshake| handshake.user_id);
+                        let looked = match (who, data.get("channelId").and_then(Value::as_str)) {
+                            (Some(who), Some(chat)) => crate::conversation_erase::look_before_delete(&app, chat, who).await,
+                            _ => None,
+                        };
                         let _membership = s.app.membership_gate.clone().write_owned().await;
-                        on_delete_dm(socket, data, s, io).await
+                        on_delete_dm(socket, data, s, io, looked.as_ref()).await
                     }, move |channel_id| async move {
                         // A big chat is erased in short turns, and everybody else gets on in between.
                         if let Err(error) = crate::conversation_erase::finish_in_turns(&app, &channel_id).await {
@@ -842,7 +849,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(Event::new(Kind::Ordinary, "close-breakout-rooms", &data), s.app.instance_operations.clone(), socket.clone(), async move { let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await; let _membership = s.app.membership_gate.clone().write_owned().await; on_close_breakout_rooms(socket, data, s, io, seen).await })
+                    let app = s.app.clone();
+                    // Closing the files reads everything stored: nobody may have to wait for it.
+                    scoped_socket_event_then(Event::new(Kind::Ordinary, "close-breakout-rooms", &data), app.instance_operations.clone(), socket.clone(), async move {
+                        let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await;
+                        let _membership = s.app.membership_gate.clone().write_owned().await;
+                        on_close_breakout_rooms(socket, data, s, io, seen).await
+                    }, move |closing| async move { crate::upload_uses::close_files_of_noted_rooms(&app, &closing).await; })
                 }
             });
 

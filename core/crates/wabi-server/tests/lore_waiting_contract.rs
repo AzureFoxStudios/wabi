@@ -134,6 +134,20 @@ async fn a_change_that_waited_for_another_one_is_asked_again() {
     assert!(!r.tree.join("second.txt").exists(), "a banned person's file was stored");
 }
 
+/// A change that began before a ban is finished, so that the project is whole. The
+/// person who is banned by then hears nothing more about it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_a_ban_overtakes_is_finished_and_not_answered() {
+    let r = repo().await;
+    std::fs::write(r.w.file("slow"), "0.6").unwrap();
+    let admin = r.w.person(r.w.admin);
+    let (status, ..) = while_asking(&r, "PUT", "/files/mine.txt", &admin, "words", ban(&r.w, r.w.admin)).await;
+    assert!([401, 403].contains(&status), "a banned person got {status}");
+    assert_eq!(std::fs::read(r.tree.join("mine.txt")).unwrap(), b"words");
+    let (_, told) = r.w.call(Method::GET, &format!("{}/changes", r.base), &r.w.person(r.w.owner), Value::Null).await;
+    assert!(told.to_string().contains("mine.txt"), "it is written down: {told}");
+}
+
 /// Somebody who sends many changes at once waits behind themselves, not in front of others.
 #[tokio::test(flavor = "multi_thread")]
 async fn many_changes_of_one_person_do_not_push_back_somebody_elses() {

@@ -361,3 +361,26 @@ async fn an_item_address_from_elsewhere_cannot_borrow_a_members_name() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["item"]["uploaded_by"], json!(victim), "{body}");
 }
+
+/// Once a work is deleted it stays deleted, also when somebody saves an edit of it
+/// at the same moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_at_the_same_moment_does_not_bring_a_deleted_work_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, _) = users(&state).await;
+    let channel = gallery_channel(&state, member).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let token = jwt(&state, member);
+    for turn in 0..60 {
+        let work = state.wdb.upload_gallery_work(&channel, "one", "", "/uploads/x.png", "image/png", "art", false, member).await.unwrap();
+        let path = format!("/gallery/{channel}/works/{work}");
+        let edit = json!({"title": "two", "caption": "", "category": "art", "isWip": false});
+        let (_, (status, answer)) = tokio::join!(
+            request(&app, Method::PUT, &path, &token, edit),
+            request(&app, Method::DELETE, &path, &token, json!(null)),
+        );
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(state.wdb.list_gallery_works(&channel).await.unwrap().is_empty(), "turn {turn}: it is back");
+    }
+}
