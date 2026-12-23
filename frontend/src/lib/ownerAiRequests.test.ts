@@ -11,7 +11,7 @@ const load = (status: number, body: unknown) => loadOwnerAiRequests({ server: ''
 describe('the list of requests', () => {
 	test('a name shows its hidden characters, and a note keeps its lines', () => {
 		const [row] = rows(line({ username: 'ro\u200Bbin', note: 'one\ntw\u202Eo', memberName: 'an\u00ADa' }));
-		expect([row.shownName, row.shownNote, row.shownMember]).toEqual(['ro⟨U+200B⟩bin', 'one\ntw⟨U+202E⟩o', 'an⟨U+00AD⟩a']);
+		expect([row.shownName, row.shownNote, row.shownMember]).toEqual(['ro[U+200B]bin', 'one\ntw[U+202E]o', 'an[U+00AD]a']);
 		expect(row.marks.hidden).toBe(true);
 	});
 	test('a list that is not understood is a problem, not an empty list', async () => {

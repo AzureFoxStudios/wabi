@@ -191,7 +191,7 @@
 				</details>
 			{/if}
 		{/if}
-		{#if list && list.view !== 'old'}<div class="choices"><button type="button" class="w-btn w-btn--quiet" disabled={reading || saving} onclick={() => void load()}>{$_('member_ai.retry')}</button></div>{/if}
+		{#if list && list.view !== 'old'}<div class="choices"><button type="button" class="w-btn w-btn--quiet" disabled={reading || saving} onclick={() => { note = null; void load(); }}>{$_('member_ai.retry')}</button></div>{/if}
 	</section>
 {/if}
 

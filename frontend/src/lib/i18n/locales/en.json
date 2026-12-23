@@ -5527,7 +5527,7 @@
     "first": "They do not keep an AI yet.",
     "nth": "They already keep {count, plural, one {# AI} other {# AIs}}. This would be number {next}.",
     "not_standing": "This member is banned, switched off or gone, so you cannot approve this now.",
-    "marks_hidden": "This name has hidden characters. They are shown as ⟨U+…⟩.",
+    "marks_hidden": "This name has hidden characters. They are shown as [U+…].",
     "marks_mixed": "This name mixes letters of different alphabets, so it may be made to look like another name.",
     "marks_unusual": "Characters to look at closely: {letters}",
     "approve": "Approve…",

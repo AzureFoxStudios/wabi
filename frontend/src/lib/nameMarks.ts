@@ -6,9 +6,9 @@ const INVISIBLE = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 const code = (char: string) => `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
 
-/** The name with every character that draws nothing written out, like ⟨U+200B⟩. A plain space stays. */
+/** The name with every character that draws nothing written out, like [U+200B]. A plain space stays. */
 export function revealHidden(name: string): string {
-	return Array.from(name, (char) => (char !== ' ' && INVISIBLE.test(char) ? `⟨${code(char)}⟩` : char)).join('');
+	return Array.from(name, (char) => (char !== ' ' && INVISIBLE.test(char) ? `[${code(char)}]` : char)).join('');
 }
 
 const SCRIPTS: Array<[string, RegExp]> = [

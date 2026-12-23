@@ -1,7 +1,7 @@
 # Members' own AIs: design (round 8j, server side)
 
-Written on 23 December 2026, before building. Branch `claude/members-own-ai`. Not in `main`, not live, and
-**no app screen exists for it yet**. Built from the tasks `ai-7-*`, `ai-8-keeper-bot-operation`,
+Written on 23 December 2026, before building. Branch `claude/members-own-ai`. Not in `main`, not live.
+The screens of round 8k were added later on `claude/member-ai-screens`, see [the screens](#the-screens-round-8k). Built from the tasks `ai-7-*`, `ai-8-keeper-bot-operation`,
 `ai-8-keeper-pauses-ai`, `ai-9-*` and `ai-20-*` in
 `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`.
 
@@ -121,9 +121,35 @@ Pause and retire take the writer of the membership gate: what was let in before 
 
 ## Not in this work
 
-Screens (8k), signing in and choosing rooms (8l), who wakes an AI (8m). Until 8l only the owner puts a member's AI into a
+The screens (8k, below), signing in and choosing rooms (8l), who wakes an AI (8m). Until 8l only the owner puts a member's AI into a
 room, with the existing route. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
 gets who knows them, its keeper included.
+
+## The screens (round 8k)
+
+Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays in Server Center › AI.
+
+| Where | What | Who |
+|---|---|---|
+| Server Center › AI, "Members' own AIs" | Requests with approve (password) and deny; the AIs with pause, resume (password), rooms, retire | The owner. Admins see nothing, the server refuses them |
+| An AI's message | "Bot · hana's AI", "Bot · server AI" | Everybody in the room. A guest and an AI: "a member's AI" |
+| "AI space" / "Human space" at the top of a room | The AI accounts in the room and whose they are | The same |
+| Under the message field, on a phone | The words "AI space" or "Human space", because the top bar has no room for them | The same |
+| The menu of an AI's message | "Remove this AI from the room…", with a reason | Staff for whom the server says `canRemove` |
+
+- `GET /api/channels/{id}/ai-accounts` (list, kinds, keepers, `canRemove`) and `GET /api/channels/ai-states` (what each room I can open is; for the
+  page of round 8l, no screen reads it yet).
+- **`canRemove` comes from the server** and not from ranks worked out in the app, as the record had it: one rule, asked twice.
+- **The request list is under AI, not under Users**, so that everything about AIs is in one place.
+- **The record wanted "one more forum vote" said at approval.** AI accounts are refused a vote now, so it would be untrue. It is not said.
+- A name's hidden characters are written out, and letters of a second alphabet are pointed out.
+- After an AI left the room or was retired, its old messages say only "Bot". Saying more would need the server to tell whose an account is that shares no
+  room with the reader.
+- The owner's list does not refresh by itself: it reads when the page opens, after each answer and with "Check again".
+- When a member's page to ask and signing in are built, the text `member_ai.not_yet` has to go.
+- The setting for rooms without their own mark (`ai-23-ui-owner-ai-space-server-row`) was there already; `aiSpaceChoiceSource.test.ts` holds it.
+
+Checks: `tests/room_ai_accounts_contract.rs`, `frontend/scripts/member-ai-browser-smoke.mjs`.
 
 ## Where this differs from the records
 

@@ -187,7 +187,7 @@
 .composer .composer__ai {
 	flex: none;
 	color: var(--w-mute);
-	font: var(--w-t-micro);
+	font: var(--w-t-caption);
 }
 .composer .composer__hint {
 	display: flex;
