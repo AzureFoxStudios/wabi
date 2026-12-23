@@ -1,5 +1,7 @@
 #[cfg(test)]
 pub mod crash_tests;
+#[cfg(all(test, target_os = "linux"))]
+pub mod fake_disk;
 #[cfg(test)]
 pub mod golden_records;
 #[cfg(test)]

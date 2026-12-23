@@ -169,9 +169,9 @@ mod tests {
     async fn fsync_after_rename_makes_entry_durable() {
         // This test verifies the *invariant* the utility exists to provide:
         // after fsync_dir, a file that was renamed into the directory is
-        // observable as a directory entry. We don't have a reliable way to
-        // simulate power loss in a unit test, so this just verifies the
-        // happy-path sequence doesn't error.
+        // observable as a directory entry. This just verifies that the
+        // happy-path sequence doesn't error; `tests::fake_disk` checks what
+        // survives a (simulated) power cut.
         let dir = tempdir().unwrap();
         let sub = dir.path().join("sub");
         fs::create_dir(&sub).unwrap();
