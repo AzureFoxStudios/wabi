@@ -59,8 +59,9 @@ async function signedIn(person) {
 const names = page => page.locator('.item-row .item-main a').allTextContents().then(found => found.map(name => name.trim()));
 const byHand = page => page.locator('.item-toolbar select, select:has(option[value="manual"])').first().selectOption('manual');
 async function shows(page, wanted) {
-	for (let tries = 0; tries < 100 && (await names(page)).join() !== wanted.join(); tries++) await page.waitForTimeout(100);
-	assert.deepEqual(await names(page), wanted);
+	let found;
+	for (let tries = 0; tries < 100 && (found = await names(page)).join() !== wanted.join(); tries++) await page.waitForTimeout(100);
+	assert.deepEqual(found, wanted);
 }
 
 try {
@@ -117,6 +118,38 @@ try {
 	await other.getByRole('alert').first().waitFor();
 	await shows(other, order);
 
+	// A second drag while the first is on its way is saved too. A window without the focus cannot drag.
+	await page.bringToFront();
+	await page.route('**/items/reorder', async route => { await page.waitForTimeout(1500); await route.continue(); });
+	let answers = 0;
+	page.on('response', response => { if (response.url().endsWith('/items/reorder')) answers++; });
+	await row('two.png').dragTo(row('three.png'));
+	await row('one.png').dragTo(row('two.png'));
+	await shows(page, ['one.png', 'two.png', 'three.png']);
+	for (let tries = 0; tries < 80 && answers < 2; tries++) await page.waitForTimeout(100);
+	assert.equal(answers, 2);
+	await shows(page, ['one.png', 'two.png', 'three.png']);
+	const kept = await call(`/albums/${album}/items`, 'GET', undefined, owner);
+	assert.deepEqual(kept.items.map(item => item.attachment_name), ['one.png', 'two.png', 'three.png']);
+	await page.unroute('**/items/reorder');
+	// The album changed meanwhile: the reason is shown and the list is the real one.
+	const extra = (await call(`/albums/${album}/items`, 'POST', { attachmentUrl: file, attachmentName: 'four.png', attachmentMime: 'image/png' }, adder)).item.id;
+	await row('three.png').dragTo(row('one.png'));
+	await page.locator('.error-banner').filter({ hasText: 'The order was not saved' }).waitFor();
+	await shows(page, ['one.png', 'two.png', 'three.png', 'four.png']);
+	await call(`/albums/${album}/items/${extra}`, 'DELETE', undefined, adder);
+	await page.reload();
+	await waitForAppShell(page);
+	await openAlbum(page);
+	await byHand(page);
+	await row('three.png').dragTo(row('one.png'));
+	await shows(page, order);
+	await other.reload();
+	await waitForAppShell(other);
+	await openAlbum(other);
+	await byHand(other);
+	await shows(other, order);
+
 	// On a phone: everything fits, and the order is shown.
 	await resizeWindow(other, { width: 390, height: 844 });
 	await shows(other, order);
@@ -125,6 +158,7 @@ try {
 	await picture(other, 'phone');
 	await resizeWindow(other, { width: 1440, height: 900 });
 
+	await other.bringToFront();
 	// Who added an item takes it out; the others stay, in their order.
 	const deletes = other.locator('.item-row .item-delete-btn');
 	assert.deepEqual(await deletes.evaluateAll(buttons => buttons.map(button => !button.disabled)), [false, false, true]);

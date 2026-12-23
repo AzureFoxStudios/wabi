@@ -124,6 +124,7 @@
 	let currentItemsPage = 1;
 	let lastItemsControlKey = '';
 	let isSavingItemOrder = false;
+	let itemDrags = 0;
 	let draggingItemId: number | null = null;
 	let activePrefsScopeKey = '';
 	let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -533,7 +534,10 @@
 		isLoadingItems = true;
 		clearError();
 		try {
+			const dragsBefore = itemDrags;
 			const response = await listMediaAlbumItems(token, albumId, 500);
+			// Somebody dragged an item meanwhile: this answer is older than what they see.
+			if (dragsBefore !== itemDrags && albumId === selectedAlbumId) return albumItems;
 			albumItems = response.items;
 			albumPreviewMap = {
 				...albumPreviewMap,
@@ -554,24 +558,29 @@
 		await loadAlbumItems(albumId);
 	}
 
-	async function persistAlbumItemOrder(nextItems: MediaAlbumItem[]): Promise<void> {
+	async function persistAlbumItemOrder(): Promise<void> {
 		const token = getAuthToken();
-		if (!token || !selectedAlbumId || isSavingItemOrder) return;
+		const albumId = selectedAlbumId;
+		if (!token || !albumId || isSavingItemOrder) return;
 		isSavingItemOrder = true;
 		clearError();
+		const order = () => albumItems.map((item) => item.id);
 		try {
-			const itemIds = nextItems.map((item) => item.id);
-			const reorderedItems = await reorderMediaAlbumItems(token, selectedAlbumId, itemIds);
-			if (reorderedItems.length > 0) {
-				albumItems = reorderedItems;
+			// Another drag while this is saved goes to the server after it.
+			for (let sent: number[] | null = null; selectedAlbumId === albumId && sent?.join() !== order().join(); ) {
+				sent = order();
+				const saved = await reorderMediaAlbumItems(token, albumId, sent);
+				if (selectedAlbumId === albumId && sent.join() === order().join()) albumItems = saved;
 			}
-			await refreshAlbums(false);
 		} catch (error) {
+			if (selectedAlbumId === albumId) await loadAlbumItems(albumId);
+			// Loading clears the message, so the reason comes after it.
 			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_save_order');
-			await loadAlbumItems(selectedAlbumId);
+			return;
 		} finally {
 			isSavingItemOrder = false;
 		}
+		await refreshAlbums(false);
 	}
 
 	function moveAlbumItemLocally(movingItemId: number, targetItemId: number): MediaAlbumItem[] | null {
@@ -600,7 +609,8 @@
 		draggingItemId = null;
 		if (!nextItems) return;
 		albumItems = nextItems;
-		await persistAlbumItemOrder(nextItems);
+		itemDrags += 1;
+		await persistAlbumItemOrder();
 	}
 
 	async function addDebugItem(): Promise<void> {
@@ -739,7 +749,7 @@
 		window.addEventListener('pointerdown', handleWindowPointerDown);
 		window.addEventListener('keydown', handleWindowKeydown);
 		autoRefreshTimer = setInterval(() => {
-			if (!scopeId || isLoadingAlbums) return;
+			if (!scopeId || isLoadingAlbums || isSavingItemOrder) return;
 			void refreshAlbums(false);
 		}, 20000);
 
