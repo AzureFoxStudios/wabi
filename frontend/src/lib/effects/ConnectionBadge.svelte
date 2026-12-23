@@ -71,7 +71,7 @@
 </script>
 
 <!-- Always here, so a screen reader hears the change and not a new region. -->
-<div class="badge-region" role="status" aria-live="polite" style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}>
+<div class="badge-region" role="status" aria-live="polite" data-connection={status} style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}>
 	{#if trouble}
 		<span class="badge" data-status={trouble}><span class="badge__dot" aria-hidden="true"></span>{labels[trouble]}</span>
 	{/if}
