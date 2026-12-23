@@ -91,12 +91,16 @@
 	outline-offset: 2px;
 }
 .server-rail .server-name {
+	display: -webkit-box;
 	max-width: 100%;
 	overflow: hidden;
 	color: var(--w-mute);
 	font: var(--w-t-caption);
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	text-align: center;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
 .server-rail .server-pill:is(:hover, .active, [aria-expanded='true']) .server-name {
 	color: var(--w-text);
