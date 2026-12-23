@@ -96,9 +96,13 @@ test('shared initialization retains desktop plugins and private access commands'
   for (const command of ['tailcat_register_key', 'tailcat_connect', 'tailcat_disconnect', 'tailcat_status', 'save_call_recording', 'lore_local_choose', 'open_model_viewer', 'open_external_url']) {
     assert.ok(lib.includes(`::${command}`), `missing registration: ${command}`);
   }
-  for (const plugin of ['notification', 'shell', 'fs', 'dialog']) {
+  for (const plugin of ['notification', 'fs', 'dialog']) {
     assert.equal(lib.split(`tauri_plugin_${plugin}::init()`).length - 1, 1);
   }
+  // Its page script takes every click on a link for itself, so that links did nothing.
+  assert.ok(!lib.includes('tauri_plugin_shell'), 'the shell plugin stays out');
+  // Another site shown in a window of the app gets no command.
+  assert.match(lib, /\.invoke_handler\(own_page::only_own_pages\(tauri::generate_handler!\[/);
   assert.match(lib, /#\[cfg\(not\(mobile\)\)\]\s*desktop::setup\(app\)/);
 });
 test('Authority and Anchor use the shared bind policy and actual assigned port', async () => {
