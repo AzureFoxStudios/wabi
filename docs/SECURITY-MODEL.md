@@ -345,7 +345,8 @@ whether each service is set up (and whether the relay uses TLS). This does not
 make the relay address secret: every signed-in member and guest gets it, app
 files built with `VITE_TURN_SERVER` set carry it to anyone, and whoever runs
 the machine has it in the server's configuration. Guests are
-refused the two `/api/lan` routes too. `/api/lan/route` for a media room
+refused the two `/api/lan` routes too. On the audit branch the helper list
+holds paired helpers only, and a pass works only at the helper it names. `/api/lan/route` for a media room
 names only a helper paired with the media relay power, and answers 204 when
 none is online. Who may add such a machine is the owner's choice (setting
 `call_helper_machines`; on the audit branch only): the
