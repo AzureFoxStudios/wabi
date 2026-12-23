@@ -2,10 +2,31 @@
 
 `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
 that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is merged in up to
-`c6011e7ad`, and this branch is meant to go into it. The small branch
+`b8c451880`, and this branch is meant to go into it. The small branch
 `fix/desktop-questions-and-whiteboard` is already merged there.
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
+
+## What is new since `df6b4e540`
+
+- `claude/bold-pasteur-gfch5s` is merged up to `b8c451880` (`176d3a1d3`: albums, relay passwords, the desktop tunnel
+  door). Nine files clashed.
+- `hooks.client.ts`: a pop-out window asks for the tunnel's key first and borrows its session after that. The modules
+  loaded before that open no connection.
+- `pop_out.rs`: a file dropped on a pop-out goes to the page, as in the main window. `outsideLinks.test.ts` asks for it.
+- The album pin is gone from this design too. The owner's reason for a no, the note about a paused AI and the hint
+  about a closed tunnel are drawn in it.
+- `tunnelDoor.guard.test.ts`: the effect a person picks from a file is loaded in `importEffect.ts` here, and the entry
+  for the pop-out page is gone, because that page sends the window nowhere. It reads HTML comments too.
+- `album-browser-smoke`: looks for this design's menu, picker and notice. It also waits until the page has read
+  the album again before it adds an item behind its back. Without that it failed now and then: with the read slowed
+  by 20 to 90 ms, 2 of 6 runs failed before and none after.
+
+Known and left as it is:
+
+- Section tabs are not in this branch. They exist only in a mockup.
+- A save button inside a pop-out says that the file could not be saved. The app takes files only from the main
+  window (`own_page.rs`). Read from the code, not tried.
 
 ## What is new since `22fef5de6`
 
@@ -65,31 +86,30 @@ and dock there.
 
 ## Results
 
-The app's code is final at `9cd8d2500`; later commits change checks and documents only.
+The full run was made at `176d3a1d3`. After it came changes to two checks and small spacing fixes in My AI and the
+album card (`0636ff7a8`); the unit tests, the type check and the three browser checks that show those screens were run again
+there.
 
 | What | Result |
 |---|---|
-| Unit tests | 4,614 pass (bun 1.4.4, as in CI) |
+| Unit tests | 4,647 pass (bun 1.4.4, as in CI) |
 | Type check | 0 errors, 65 warnings |
-| Python guards in `scripts/tests` | 717 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
-| Browser checks | all 61 pass: 59 together, with a server stamped with its commit, and `dm-friends-end-to-end` and `pointer-effects` in a full browser with a screen |
-| Terminal client | 74 tests pass |
-| Desktop app, its Rust tests | 98 pass; one of them fails now and then, see below |
+| Python guards in `scripts/tests` | 723 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
+| Browser checks | all 63 pass: 61 together (`album-browser-smoke` after its repair), with a server stamped with its commit, and `dm-friends-end-to-end` and `pointer-effects` in a full browser with a screen |
+| Terminal client | 75 tests pass |
+| Desktop app, its Rust tests | 115 pass, 200 times in a row |
 | Desktop app, `desktop-panel-windows-smoke` (new) | passes |
-| Desktop app, `desktop-dead-ends-smoke` | all but the system's save window (2 steps) |
+| Desktop app, `desktop-dead-ends-smoke` | 43 steps pass; the system's save window (4 steps) does not |
+| Desktop app, `desktop-tunnel-door-smoke` | 48 steps pass, a pop-out through a real tunnel among them; stops at the save window |
 | Desktop app, `desktop-own-pages-smoke` | all but a mouse click in a second window (1 step) |
 | Desktop app, `desktop-shell-native-smoke` | menu, server list, rail and Settings pass; stops at "Maximize window" |
 
 The desktop checks ran on a debug build, on a screen that shows one window at a time and always full size. The app
-of `466b6a61f` itself, built and run the same way, stops at the same steps of the last three. Please run these three once
+of the base itself, built and run the same way, stops at the same steps: `desktop-dead-ends-smoke` and
+`desktop-tunnel-door-smoke` were compared at `b8c451880`, the other two at `466b6a61f`. Please run these once
 on a normal screen. The steps of `desktop-shell-native-smoke` behind "Maximize window" were only read: the window
 buttons are 44 by 35 pixels and named as it expects. The server's own tests were not run here: outside
 `core/crates/wabi-tui`, `core/` is the same as in the base.
-
-One Rust test of the desktop app is unsteady, here and in the base alike:
-`rollback_refuses_live_restored_or_original_tree_without_moving_either` failed in 21 of 200 runs of this branch and in 24
-of 200 runs of `466b6a61f`, always with "The Authority is running or safe locking is unavailable". It never failed in 40
-runs with one test at a time, so the tests seem to disturb each other. It was left as it is, for its author.
 
 An earlier version of this page said that `dm-friends`, `pointer-effects` and `build-identity` cannot pass on the test
 machine. That was wrong: they need the set-up above, and `dm-friends` also looked for the old badge's names.
