@@ -75,6 +75,19 @@ try {
 	await everywhere('paused-ai');
 	await pause(false);
 	await note.waitFor({ state: 'detached' });
+
+	// A new card says why somebody is missing from the list of people it can be given to.
+	await page.locator('.project-tabs').getByRole('button').first().click();
+	await page.getByRole('button', { name: 'New card' }).first().click();
+	const dialog = page.getByRole('dialog');
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		const hint = dialog.getByText('Listed are the people who have opened this Project.');
+		await hint.scrollIntoViewIfNeeded();
+		await page.waitForTimeout(300);
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+		await app.picture(page, `card-assignee-${width}`);
+	}
 	console.log('paused AI note browser smoke passed');
 } catch (error) {
 	await app.failed();

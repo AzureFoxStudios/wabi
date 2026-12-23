@@ -7329,6 +7329,7 @@
     "save_failed": "No se pudo guardar el fondo en tu cuenta"
   },
   "spb": {
+    "assignee_hint": "Aparecen las personas que han abierto este Proyecto.",
     "load_failed_status": "No se pudo cargar el tablero compartido ({status}).",
     "load_failed": "No se pudo cargar el tablero compartido.",
     "sign_in_view": "Inicia sesión para ver este proyecto.",

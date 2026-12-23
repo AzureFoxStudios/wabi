@@ -94,6 +94,7 @@
 			<div class="field">
 				<span class="w-label">{$_('kanban_task.assignee')}</span>
 				<Select class="card-select" ariaLabel={$_('kanban_task.assignee')} heading={$_('kanban_task.assignee')} options={assigneeOptions} value={draft.assigneeUserId} onchange={(value) => (draft.assigneeUserId = value)} />
+				<span class="w-field-hint">{$_('spb.assignee_hint')}</span>
 			</div>
 			<div class="field">
 				<label class="w-label" for="card-due">{$_('kanban_task.due_date')}</label>

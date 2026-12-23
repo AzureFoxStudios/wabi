@@ -7329,6 +7329,7 @@
     "save_failed": "The background could not be saved to your account"
   },
   "spb": {
+    "assignee_hint": "Listed are the people who have opened this Project.",
     "load_failed_status": "Could not load the shared board ({status}).",
     "load_failed": "Could not load the shared board.",
     "sign_in_view": "Sign in to view this project.",
