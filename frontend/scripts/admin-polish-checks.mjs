@@ -152,7 +152,8 @@ export async function runAdminPolishChecks(page, scratch) {
       'Settings launches administration instead of mounting a duplicate users/workspace panel');
     assert.equal(await settings.getByRole('button', { name: /purge|wipe|clear all uploads|delete all uploads/i }).count(), 0,
       'Settings does not expose orphaned destructive purge controls');
-    assert.equal(await launcher.locator('.admin-destination').count(), 4);
+    assert.deepEqual(await launcher.locator('.admin-destination__title').allTextContents(),
+      ['Rules overview', 'People', 'Server identity', 'Roles', 'Server health'], 'Settings leads to these Admin pages and no others');
   }
   await assertCompactLauncher();
   const isStatsResponse = response => response.request().method() === 'GET' &&
@@ -168,7 +169,7 @@ export async function runAdminPolishChecks(page, scratch) {
   await admin.waitFor();
   assert.equal(await page.locator('.admin-center-stage').count(), 1);
   assert.equal(await admin.getByText('System Online', { exact: true }).count(), 0, 'no unconditional system-health claim');
-  const sections = ['Overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
+  const sections = ['Overview', 'Rules overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'AI', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
   const navigation = admin.getByRole('navigation', { name: 'Server Center sections', exact: true });
   assert.deepEqual(await navigation.locator('.admin-nav-label').allTextContents(), sections);
   assert.equal(await navigation.getByRole('button', { name: /Role Gates|Server policy|Runtime|Users/ }).count(), 0,
@@ -237,8 +238,14 @@ export async function runAdminPolishChecks(page, scratch) {
   async function assertFits(name, width) {
     for (const [label, node] of [['shell', admin], ['content', admin.locator('.admin-content')],
       ['inner content', admin.locator('.admin-content-inner')]]) {
-      assert.ok(await node.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
-        `${name}: ${label} has no horizontal overflow at ${width}px`);
+      const tooWide = await node.evaluate(node => {
+        if (node.scrollWidth <= node.clientWidth + 1) return null;
+        const edge = node.getBoundingClientRect().right;
+        const outside = [...node.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > edge + 1);
+        return [`${node.scrollWidth} in ${node.clientWidth}`, ...outside.slice(0, 6).map(child =>
+          `${child.tagName.toLowerCase()}.${child.getAttribute('class') ?? ''} "${child.textContent.trim().slice(0, 40)}"`)].join('; ');
+      });
+      assert.equal(tooWide, null, `${name}: ${label} has no horizontal overflow at ${width}px`);
     }
     const box = await admin.boundingBox();
     assert.ok(box && box.x >= -1 && box.x + box.width <= width + 1, `${name}: shell stays in the viewport`);

@@ -306,6 +306,22 @@ async fn can_edit_lore(state: &AppState, user_id: i64) -> bool {
         || can_lore(state, user_id, "lore.manage-binding").await
 }
 
+/// A guest changes nothing a Lore repo holds, whatever the default access or
+/// the guest's role, unless "Guests may change files" is on (owner's answer 5).
+/// Called first by every route that changes which files a repo holds.
+fn refuse_guest_lore_file_change(state: &AppState, auth: &AuthUser) -> Result<()> {
+    if auth.is_guest && !state.lore_roles.guest_file_changes_allowed() {
+        return Err(AppError::Forbidden("Guests cannot change Lore files".into()));
+    }
+    Ok(())
+}
+
+/// Whether guests may change files here, so the app can leave out what the
+/// server would refuse.
+async fn guest_access(_auth: AuthUser, State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "guestFileChanges": state.lore_roles.guest_file_changes_allowed() }))
+}
+
 async fn can_asset_write_lore(state: &AppState, user_id: i64) -> bool {
     can_lore(state, user_id, "lore.stage").await
 }
@@ -474,6 +490,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             axum::routing::get(promotes_for_message),
         )
         // Health
+        .route("/guest-access", axum::routing::get(guest_access))
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
         .route("/recordings", axum::routing::post(upload_recording))
@@ -493,14 +510,32 @@ async fn ensure_channel_member(state: &AppState, channel_id: i64, user_id: i64) 
     Ok(())
 }
 
-/// Write paths: the strict member check plus channel_access::require_participation,
-/// so channel timeouts and the rules acknowledgement stop Lore writes too.
+/// Letting go of a lock: the strict member check plus
+/// channel_access::require_participation, so channel timeouts and the rules
+/// acknowledgement stop Lore writes too. It changes nothing in the repository,
+/// so in an Announcement channel the Lore role alone decides. Everything else
+/// uses ensure_channel_contributor.
 /// Reads keep ensure_channel_member, so a timed-out member can still read.
 async fn ensure_channel_participant(state: &AppState, channel_id: i64, user_id: i64) -> Result<()> {
     let ch_str = format!("ch_{:x}", channel_id);
     crate::auth_extractor::ensure_active_principal(state, user_id).await?;
     crate::channel_access::require_participation(state, user_id, &ch_str).await?;
-    let members = state.wdb.list_channel_members(&ch_str).await?;
+    require_listed_member(state, channel_id, &ch_str, user_id).await
+}
+
+/// Adding, changing or removing content: `ensure_channel_participant`, and in
+/// an Announcement channel only a moderator, an admin or the owner, whatever
+/// Lore role the caller holds (answer 14). Removing is here too: a repository
+/// holds everybody's files, and a delete commits a message others read.
+async fn ensure_channel_contributor(state: &AppState, channel_id: i64, auth: &AuthUser) -> Result<()> {
+    let ch_str = format!("ch_{:x}", channel_id);
+    crate::auth_extractor::ensure_active_principal(state, auth.user_id).await?;
+    crate::channel_access::require_contribution(state, auth.user_id, auth.is_bot, &ch_str).await?;
+    require_listed_member(state, channel_id, &ch_str, auth.user_id).await
+}
+
+async fn require_listed_member(state: &AppState, channel_id: i64, ch_str: &str, user_id: i64) -> Result<()> {
+    let members = state.wdb.list_channel_members(ch_str).await?;
     if !members.iter().any(|m| m.user_id == user_id as u64) {
         return Err(AppError::Forbidden(format!(
             "User {user_id} is not a member of channel {channel_id}"
@@ -562,7 +597,7 @@ async fn create_repo(
     admission
         .run(&operation_state, async move {
             let channel_id = payload["channelId"].as_i64().unwrap_or(0);
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -635,12 +670,13 @@ async fn link_repo(
     Path(channel_id): Path<i64>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: repo management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -795,12 +831,13 @@ async fn delete_repo(
     Path(channel_id): Path<i64>,
     Query(query): Query<DeleteRepoQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Deleting a Lore repo requires the lore.admin capability".into(),
@@ -865,7 +902,7 @@ async fn update_repo(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_ADMIN).await {
                 return Err(AppError::Forbidden(
                     "Changing Lore repo settings requires the lore.admin capability".into(),
@@ -939,7 +976,7 @@ async fn set_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -1006,7 +1043,7 @@ async fn delete_binding(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, "lore.manage-binding").await {
                 return Err(AppError::Forbidden(
                     "Managing Lore bindings requires the lore.manage-binding capability".into(),
@@ -1115,6 +1152,7 @@ async fn promote_from_message(
             "Bots cannot promote chat attachments; use the Lore file API".into(),
         ));
     }
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -1188,7 +1226,7 @@ async fn promote_from_message(
         })?;
     // The capability checks below are global; membership of the *target* repo
     // channel is what scopes a promote to repos the caller may write to.
-    ensure_channel_participant(&state, repo_channel_id, auth.user_id).await?;
+    ensure_channel_contributor(&state, repo_channel_id, &auth).await?;
     let base_path = payload
         .path
         .clone()
@@ -1451,7 +1489,7 @@ async fn promotes_for_message(
             let message = state.wdb.get_message_typed(&message_id).await?;
             let channel = state.wdb.get_channel(&format!("ch_{:x}", promote.channel_id)).await?;
             let (Some(message), Some(channel)) = (message, channel) else { continue };
-            let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+            let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
             if !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros)
                 && !closed_repo(&state, &auth, promote.repo_channel_id).await
             {
@@ -1477,11 +1515,12 @@ async fn register_external_mirror(
     Path(channel_id): Path<i64>,
     Json(payload): Json<ExternalMirrorPayload>,
 ) -> Result<Json<serde_json::Value>> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
-    ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+    ensure_channel_contributor(&state, channel_id, &auth).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1535,7 +1574,7 @@ async fn refresh_mirror_cache(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
                     "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1599,10 +1638,11 @@ async fn import_repo(
     auth: AuthUser,
     Json(payload): Json<ImportRepoPayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
-    ensure_channel_participant(&state, payload.channel_id, auth.user_id).await?;
+    ensure_channel_contributor(&state, payload.channel_id, &auth).await?;
     if !can_edit_lore(&state, auth.user_id).await {
         return Err(AppError::Forbidden(
             "Lore repo operations require Owner/Admin/Developer role".into(),
@@ -1680,12 +1720,13 @@ async fn snapshot(
     Path(channel_id): Path<i64>,
     Json(payload): Json<SnapshotPayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: commits = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2004,6 +2045,10 @@ async fn mint_connect_token(
 ) -> Result<Json<serde_json::Value>> {
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
+    // A sign-out cutoff can lie ahead of the clock (after a restore, or in the
+    // second after a password change). As for a sign-in, a token made after it
+    // carries at least that time, or it would be refused for ever.
+    let made_after = admission.sign_out_cutoff(auth.user_id);
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
@@ -2040,10 +2085,15 @@ async fn mint_connect_token(
             let secret: [u8; 32] = rand::thread_rng().gen();
             let token = format!("wblore_{}", hex::encode(secret));
             let token_hash = sha256_hex(token.as_bytes());
+            let created_at_micros = chrono::Utc::now().timestamp_micros().max(
+                i64::try_from(made_after)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(1_000_000),
+            );
 
             state
                 .wdb
-                .lore_mint_token(&token_hash, channel_id, auth.user_id, scopes)
+                .lore_mint_token(&token_hash, channel_id, auth.user_id, scopes, created_at_micros)
                 .await?;
 
             info!(
@@ -2179,7 +2229,8 @@ async fn admit_file_upload(
     channel_id: i64,
     repo_path: &str,
 ) -> Result<Option<Arc<wabi_lore::LoreService>>> {
-    ensure_channel_participant(state, channel_id, auth.user_id).await?;
+    refuse_guest_lore_file_change(state, auth)?;
+    ensure_channel_contributor(state, channel_id, auth).await?;
     // L8: asset writes = Owner/Admin/Developer/Artist
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -2375,6 +2426,7 @@ async fn admit_recording_upload(
     auth: &AuthUser,
     filename: &str,
 ) -> Result<Option<(Arc<wabi_lore::LoreService>, i64)>> {
+    refuse_guest_lore_file_change(state, auth)?;
     // The filename is one path component under recordings/: no separators, so
     // the caller cannot pick subdirectories. The full path still goes through
     // the repo path validator.
@@ -2414,7 +2466,7 @@ async fn admit_recording_upload(
             AppError::Internal(format!("Invalid Recordings channel id {channel_id_str}"))
         })?;
 
-    ensure_channel_participant(state, lore_channel_id, auth.user_id).await?;
+    ensure_channel_contributor(state, lore_channel_id, auth).await?;
     // Same asset-write gate as upload_file.
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden(
@@ -2845,12 +2897,13 @@ async fn delete_file(
     headers: axum::http::HeaderMap,
     Json(payload): Json<DeleteFilePayload>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: asset writes = Owner/Admin/Developer/Artist
             if !can_asset_write_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -2927,7 +2980,7 @@ async fn lock_file(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_LOCK).await {
                 return Err(AppError::Forbidden(
                     "Lore locking requires the lore.lock capability".into(),
@@ -2992,6 +3045,9 @@ async fn repo_history(
     // serialize as authorId: null / timestamp: "" and broke every consumer).
     if !repo_read_only(&lore, channel_id).await {
         let records = state.wdb.list_lore_commits(channel_id).await?;
+        if auth.is_guest {
+            crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
+        }
         // Dedupe by commit hash: one lore commit can carry several file-path
         // records; a revision list should show each commit once.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -3031,6 +3087,9 @@ async fn file_level_history(
     // be guesswork. Mirror repos keep the addon path (git filters natively).
     if !repo_read_only(&lore, channel_id).await {
         let records = state.wdb.list_lore_commits(channel_id).await?;
+        if auth.is_guest {
+            crate::socketio::name_authors_for_guest(&state, auth.user_id, records.iter().map(|record| record.author_user_id as i64)).await;
+        }
         let mut entries: Vec<serde_json::Value> = records
             .into_iter()
             .filter(|r| r.file_path == path)
@@ -3101,7 +3160,7 @@ async fn create_branch(
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: branch management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -3131,12 +3190,13 @@ async fn merge_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             // L8: branch management = Owner/Admin/Developer
             if !can_edit_lore(&state, auth.user_id).await {
                 return Err(AppError::Forbidden(
@@ -3172,12 +3232,13 @@ async fn approve_review_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {
                 return Err(AppError::Forbidden(
                     "Review approval requires the lore.approve capability".into(),
@@ -3204,12 +3265,13 @@ async fn reject_review_branch(
     auth: AuthUser,
     Path((channel_id, branch_name)): Path<(i64, String)>,
 ) -> Result<axum::response::Response> {
+    refuse_guest_lore_file_change(&state, &auth)?;
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     let operation_state = state.clone();
     admission
         .run(&operation_state, async move {
-            ensure_channel_participant(&state, channel_id, auth.user_id).await?;
+            ensure_channel_contributor(&state, channel_id, &auth).await?;
             if !can_lore(&state, auth.user_id, crate::lore_roles::CAP_APPROVE).await {
                 return Err(AppError::Forbidden(
                     "Review rejection requires the lore.approve capability".into(),

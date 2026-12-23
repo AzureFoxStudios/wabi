@@ -13,11 +13,11 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
     axum::Router::new()
         .route(
             "/{channel_id}/pages",
-            axum::routing::get(list_pages).post(create_page),
+            axum::routing::get(list_pages_with_names).post(create_page),
         )
         .route(
             "/{channel_id}/pages/{page_id}",
-            axum::routing::get(get_page)
+            axum::routing::get(open_page)
                 .put(update_page)
                 .delete(delete_page),
         )
@@ -34,6 +34,45 @@ pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
             crate::channel_access::require_channel_with_read_gate,
         ))
         .with_state(state)
+}
+
+/// `list_pages` for the app: a guest is also sent the authors' names.
+async fn list_pages_with_names(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
+    Path(channel_id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    if auth.is_guest {
+        let pages = state.wdb.list_wiki_pages(&channel_id).await?;
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, pages.iter().map(|page| page.author_user_id as i64)).await;
+    }
+    let cutoff = crate::channel_access::dm_cutoff_of(&state, auth.user_id, &channel_id).await?;
+    if cutoff.is_none() {
+        return list_pages(State(state), Path(channel_id)).await;
+    }
+    let mut pages = state.wdb.list_wiki_pages(&channel_id).await?;
+    pages.retain(|page| !crate::ai_spaces::is_hidden(cutoff, page.created_at_micros));
+    Ok(Json(json!({ "pages": pages })))
+}
+
+/// A page from before this person deleted the DM is not there for them.
+async fn require_page_there(state: &AppState, user_id: i64, channel_id: &str, page_id: &str) -> Result<(), AppError> {
+    if let Some(page) = state.wdb.get_wiki_page(channel_id, page_id).await? {
+        if crate::channel_access::made_before_delete(state, user_id, channel_id, page.created_at_micros).await? {
+            return Err(AppError::NotFound("wiki page not found".into()));
+        }
+    }
+    Ok(())
+}
+
+/// `get_page` for the app.
+async fn open_page(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
+    Path((channel_id, page_id)): Path<(String, String)>,
+) -> Result<Json<Value>, AppError> {
+    require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
+    get_page(State(state), Path((channel_id, page_id))).await
 }
 
 pub(super) async fn list_pages(
@@ -86,7 +125,7 @@ pub(super) async fn create_page(
     Json(payload): Json<CreatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "wiki_create").await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
@@ -162,7 +201,8 @@ pub(super) async fn update_page(
     Json(payload): Json<UpdatePagePayload>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "wiki_edit").await?;
+    require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
@@ -217,7 +257,8 @@ async fn delete_page(
     Query(query): Query<DeletePageQuery>,
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let channel = crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+    let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_delete").await?;
+    require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let operation_state = state.clone();
     authorization
         .run(&operation_state, async move {
@@ -268,19 +309,26 @@ async fn delete_page(
 
 async fn list_revisions(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, page_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
+    require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let revisions = match readable_page(&state, &channel_id, &page_id).await? {
         Some(_) => state.wdb.list_wiki_revisions(&channel_id, &page_id).await?,
         None => Vec::new(),
     };
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(&state, auth.user_id, revisions.iter().map(|revision| revision.editor_user_id as i64)).await;
+    }
     Ok(Json(json!({ "revisions": revisions })))
 }
 
 async fn get_revision(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthUser>,
     Path((channel_id, page_id, revision_id)): Path<(String, String, String)>,
 ) -> Result<Json<Value>, AppError> {
+    require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
     let revision = match readable_page(&state, &channel_id, &page_id).await? {
         Some(_) => state.wdb.get_wiki_revision(&channel_id, &page_id, &revision_id).await?,
         None => None,

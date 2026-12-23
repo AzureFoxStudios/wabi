@@ -3,6 +3,7 @@
  * SocketManager class: Socket connection lifecycle and state management
  */
 
+import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
@@ -23,7 +24,7 @@ import { getWabiDB } from '$lib/wabidb';
 import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
-import { updateGroupPanels } from './groupClientState';
+import { removeConversationView, updateGroupPanels } from './groupClientState';
 import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
@@ -728,6 +729,14 @@ export class SocketManager {
 			for (const channel of nextChannels) if (channel.type === 'group') updateGroupPanels(channel);
 			channels.set(nextChannels);
 			_updatePinnedChannels();
+			// A DM deleted on another device while this one was away: it is not in the
+			// list any more, so nothing of it may stay on the screen either.
+			if (Array.isArray(payload?.channels)) {
+				const open = [get(selectedDmChannelId), get(centerDmChannelId), ...Object.keys(get(channelMessages))];
+				for (const id of new Set(open)) {
+					if (id?.startsWith('dm-') && !nextChannels.some((channel) => channel.id === id)) dropDm(id);
+				}
+			}
 			// WO-5: channel sessions register with the raw channel id as a
 			// placeholder name (channels load async). Now that the list is
 			// hydrated, resolve real names on any live call sessions so
@@ -758,7 +767,11 @@ export class SocketManager {
 			}
 
 			_setUsers(payload?.users || []);
+			// Names a guest was given for old posts outlive a reconnect; clearAccountRoster drops them
+			// with everything else when the server or the account changes.
+			const named = get(serverMembers).filter((user) => user.nameOnly);
 			_setServerMembers(payload?.serverMembers || []);
+			if (named.length) serverMembers.update((current) => nameMembers(current, { people: named }));
 			_setRoleDefinitions((payload?.roleDefinitions || []) as any[]);
 
 			// Re-assert the locally stored presence choice (away/busy/invisible
@@ -962,35 +975,15 @@ export class SocketManager {
 			console.warn('[socket] dm-error', payload?.channelId, payload?.error);
 		});
 
+		/** Drop a DM this account deleted: from the lists, from memory and from the screen. */
+		const dropDm = (channelId: string) => {
+			const wasOpen = get(currentChannel) === channelId;
+			removeConversationView(channelId);
+			const next = get(currentChannel);
+			if (wasOpen && next) joinChannel(next);
+		};
 		on('dm-deleted', (payload: { channelId?: string }) => {
-			const channelId = payload?.channelId;
-			if (!channelId) return;
-			channels.update((list) => list.filter((channel) => channel.id !== channelId));
-			channelMessages.update((state) => {
-				if (!(channelId in state)) return state;
-				const next = { ...state };
-				delete next[channelId];
-				return next;
-			});
-			if (get(selectedDmChannelId) === channelId) {
-				selectedDmChannelId.set(null);
-				dmOtherUser.set(null);
-				selectedGroupChannel.set(null);
-			}
-			if (get(centerDmChannelId) === channelId) {
-				centerDmChannelId.set(null);
-				centerDmOtherUser.set(null);
-				centerGroupChannel.set(null);
-			}
-			_updatePinnedChannels();
-			if (get(currentChannel) === channelId) {
-				const remaining = get(channels);
-				const fallback = remaining.find((channel) => channel.type !== 'dm' && channel.type !== 'group') || remaining[0];
-				if (fallback?.id) {
-					currentChannel.set(fallback.id);
-					joinChannel(fallback.id);
-				}
-			}
+			if (payload?.channelId) dropDm(payload.channelId);
 		});
 
 		on('channel-messages', (payload: { channelId?: string; messages?: Message[] }) => {
@@ -1413,6 +1406,18 @@ export class SocketManager {
 			));
 		});
 
+		// Sent to guests only: who they started or stopped sharing a room with, and bare names.
+		on('members-visible', (payload: unknown) => {
+			serverMembers.update((current) => mergeVisibleMembers(current, payload));
+			users.update((current) => mergeVisibleMembers(current, { members: onlineSubset(payload) }));
+		});
+		on('members-hidden', (payload: unknown) => {
+			const next = hideMembers(get(users), get(serverMembers), payload);
+			users.set(next.users);
+			serverMembers.set(next.serverMembers);
+		});
+		on('people-named', (payload: unknown) => serverMembers.update((current) => nameMembers(current, payload)));
+
 		on('voice-channel-state', (payload: { channelId?: string; members?: any[] }) => {
 			if (!payload?.channelId) return;
 			const members = Array.isArray(payload.members) ? payload.members : [];
@@ -1447,8 +1452,22 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to handle voice move:', error));
 		});
 
-		on('voice-self-kicked', (payload: { channelId?: string; userId?: string }) => {
+		// Staff muted, deafened or lifted something for this person while they are in the room.
+		on('voice-self-restrictions', (payload: Record<string, unknown>) => {
+			void import('./calling').then(({ handleVoiceRestrictions }) => {
+				if (currentConnection()) handleVoiceRestrictions(sock, payload ?? {});
+			}).catch((error) => console.warn('[Socket] Failed to apply voice restrictions:', error));
+		});
+
+		on('voice-self-kicked', (payload: { channelId?: string; userId?: string; reason?: string; until?: string | null }) => {
 			if (!payload?.channelId) return;
+			if (payload.reason === 'timeout') {
+				// One event per room; the first one already leaves them all.
+				if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId: payload.channelId, timeoutUntil: payload.until ?? null } }));
+				void import('./calling').then(({ leaveVoiceRoomsForTimeout }) => currentConnection() ? leaveVoiceRoomsForTimeout(sock) : undefined)
+					.catch((error) => console.warn('[Socket] Failed to leave voice after a timeout:', error));
+				return;
+			}
 			// The shell tells the person; this module raises no toasts.
 			const channelId = roomLeftByModerator(payload);
 			if (channelId && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VOICE_REMOVED_EVENT, { detail: { channelId } }));
@@ -1773,6 +1792,13 @@ export class SocketManager {
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
 		});
 
+		on('p2p-error', (payload: { transferId?: string; error?: string }) => {
+			if (!payload?.transferId) return;
+			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
+				handleP2PRefused({ transferId: payload.transferId!, error: payload.error || 'The file offer was not sent.' })
+			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
+		});
+
 		on('p2p-answer', (payload: { transferId?: string; senderId?: string; answer?: RTCSessionDescriptionInit }) => {
 			if (!payload?.transferId || !payload.senderId || !payload.answer) return;
 			void import('./p2pFileTransfer').then(({ handleP2PAnswer }) =>
@@ -1851,6 +1877,6 @@ function upsertUser(store: typeof users, user: User): void {
 	store.update((current) => {
 		const existingIndex = current.findIndex((candidate) => candidate.id === user.id);
 		if (existingIndex === -1) return [...current, user];
-		return current.map((candidate, index) => index === existingIndex ? { ...candidate, ...user } : candidate);
+		return current.map((candidate, index) => index === existingIndex ? { ...candidate, ...user, nameOnly: undefined } : candidate);
 	});
 	}

@@ -48,7 +48,7 @@ Crate: `core/crates/wabi-tui` (workspace member). Target: admins and power users
 - `GET /api/users`
 - `GET /api/admin/stats` (may stub zeros — 403 → Info/log, not spam Error)
 - `POST /api/admin/users/reset-password` — `targetUserId`, `newPassword`, `temporary: false`, header `X-Stepup-Token` from `POST /api/auth/stepup`
-- `POST /api/admin/users/clear-login-lockout` — `targetUserId` (currently a no-op that returns success; `api/admin.rs`)
+- `POST /api/admin/users/clear-login-lockout` — `targetUserId` (clears the wrong-password counts; same rank rule as the reset, never your own; `api/admin.rs`)
 
 ### Sign-out (in `main` since 22 December 2026)
 

@@ -70,17 +70,72 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
 }
 
 /// True when a DM or group's private content (such as its call) must be left
-/// out of what `user_id` is shown: they are not a member. Server rank gives no
+/// out of what `user_id` is shown: they are not a member, or they deleted the
+/// DM and did not open it again. Server rank gives no
 /// extra reach. An id shaped like a private chat with no live channel is
 /// hidden from everyone. Read errors propagate, never reveal.
 pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
     match state.wdb.get_channel(channel_id).await? {
         Some(channel) if is_conversation(channel.channel_kind) => {
-            Ok(!is_member(state, user_id, channel_id).await?)
+            Ok(!is_member(state, user_id, channel_id).await? || dm_deleted_by(state, user_id, &channel)?)
         }
         Some(_) => Ok(false),
         None => Ok(channel_id.starts_with("dm-") || channel_id.starts_with("group-")),
     }
+}
+
+/// True while `user_id` has this DM deleted (`conversation_hidden`). It reads
+/// memory only. When the marks cannot be read, no DM is open to anyone.
+pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    if channel.channel_kind != ChannelKind::Dm {
+        return Ok(false);
+    }
+    state.conversation_hidden.is_deleted(&channel.channel_id, user_id).map_err(marks_unreadable)
+}
+
+pub(crate) fn marks_unreadable(error: crate::sidecar_store::SidecarError) -> AppError {
+    AppError::Internal(format!("Deleted chats could not be checked: {error}"))
+}
+
+/// The moment before which the content of a DM is not there for `user_id`,
+/// who deleted it once and opened it again. `None` in every other room.
+pub fn dm_history_cutoff(state: &AppState, user_id: i64, channel: &Channel) -> Result<Option<i64>> {
+    if channel.channel_kind != ChannelKind::Dm {
+        return Ok(None);
+    }
+    Ok(state.conversation_hidden.mark(&channel.channel_id, user_id).map_err(marks_unreadable)?
+        .map(|mark| mark.hidden_before_micros))
+}
+
+/// True when something made at `created_at_micros` in this room is not there
+/// for `user_id`, because they deleted the DM since. For what is found by its
+/// own id: a note, a page, an album, a gallery work, an incident.
+pub async fn made_before_delete(state: &AppState, user_id: i64, channel_id: &str, created_at_micros: i64) -> Result<bool> {
+    Ok(crate::ai_spaces::is_hidden(dm_cutoff_of(state, user_id, channel_id).await?, created_at_micros))
+}
+
+/// `dm_history_cutoff` for a caller that only has the room's id.
+pub async fn dm_cutoff_of(state: &AppState, user_id: i64, channel_id: &str) -> Result<Option<i64>> {
+    match state.wdb.get_channel(channel_id).await? {
+        Some(channel) => dm_history_cutoff(state, user_id, &channel),
+        None => Ok(None),
+    }
+}
+
+/// The moment before which this room's content is hidden from the caller: from
+/// a person in a DM they deleted once, and from an AI account in a room that
+/// was a human space. Every read of messages, posts, notes, pages or albums
+/// asks it (`ai_spaces::is_hidden`), and refuses when it cannot be told.
+pub async fn history_cutoff(state: &AppState, auth: &AuthUser, channel: &Channel) -> Result<Option<i64>> {
+    let deleted = dm_history_cutoff(state, auth.user_id, channel)?;
+    Ok(deleted.max(crate::ai_spaces::history_cutoff(state, auth, channel).await))
+}
+
+/// `history_cutoff` for a route that only has the room's id.
+pub async fn history_cutoff_of(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Option<i64>> {
+    let channel = state.wdb.get_channel(channel_id).await?
+        .ok_or_else(|| AppError::NotFound("Channel not found".into()))?;
+    history_cutoff(state, auth, &channel).await
 }
 
 /// True for the id of a DM or group, also one that is gone. Read errors
@@ -227,7 +282,7 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
         .await
         .is_some()
     {
-        return Err(AppError::Forbidden("Banned from this channel".into()));
+        return Err(AppError::Forbidden(BANNED_TEXT.into()));
     }
     if !is_conversation(channel.channel_kind)
         && !channel_role_allows(state, user_id, channel_id).await?
@@ -236,9 +291,14 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
             "Channel requires a role you have not chosen or been assigned".into(),
         ));
     }
-    if is_member(state, user_id, channel_id).await?
-        || (!is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await)
-    {
+    if is_member(state, user_id, channel_id).await? {
+        // The same words as for someone else's DM.
+        if dm_deleted_by(state, user_id, &channel)? {
+            return Err(AppError::Forbidden("Channel access denied".into()));
+        }
+        return Ok(channel);
+    }
+    if !is_conversation(channel.channel_kind) && user_id > 0 && state.is_admin(user_id).await {
         return Ok(channel);
     }
     Err(AppError::Forbidden("Channel access denied".into()))
@@ -266,7 +326,8 @@ pub async fn reached_only_by_staff_bypass(state: &AppState, user_id: i64, channe
     Ok(!is_conversation(channel.channel_kind) && !is_member(state, user_id, &channel.channel_id).await?)
 }
 
-/// Joinable ordinary channels plus the caller's private conversations; an AI
+/// Joinable ordinary channels plus the caller's private conversations, without
+/// the DMs they deleted; an AI
 /// account is not shown human spaces. There is no persisted private/min_role flag on ordinary Channel records today.
 pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec<Channel>> {
     let blacklist = state
@@ -286,6 +347,8 @@ pub async fn discoverable_channels(state: &AppState, user_id: i64) -> Result<Vec
         .await?
         .into_iter()
         .filter(|c| !is_conversation(c.channel_kind) || member_ids.contains(&c.channel_id))
+        // Marks that cannot be read leave out every DM, and the other rooms stay.
+        .filter(|c| !dm_deleted_by(state, user_id, c).unwrap_or(true))
         .collect();
     let mut visible = Vec::with_capacity(candidates.len());
     for channel in candidates {
@@ -325,7 +388,10 @@ async fn require_rules_for_mutation(
                     "Server rules could not be checked; action refused: {error}"
                 ))
             })?;
-    if needs_ack {
+    // Nobody can accept them for the bot of an AI connection. The person it works
+    // for has to have accepted them, which every write of it asks (`ai_tools`).
+    // This holds until the connection is removed, also when only its key changed.
+    if needs_ack && !state.ai_connections.speaks_as(user_id).await {
         return Err(AppError::Forbidden(
             "Read and acknowledge this server's current rules before posting".into(),
         ));
@@ -333,26 +399,164 @@ async fn require_rules_for_mutation(
     Ok(())
 }
 
+/// A timeout that stops somebody in the channel that was asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveTimeout {
+    /// Unix seconds; `None` for a line without an end.
+    pub until: Option<u64>,
+    /// It holds in every community channel, not only in one private chat.
+    everywhere: bool,
+}
+
+impl ActiveTimeout {
+    pub fn until_rfc3339(&self) -> Option<String> {
+        self.end().map(|end| end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    }
+
+    fn end(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::from_timestamp(i64::try_from(self.until?).ok()?, 0)
+    }
+
+    /// "You are timed out in this channel … until …", for the person themselves.
+    /// The end is given in UTC and as the time left, so it is right in every
+    /// time zone. An app that knows `until` shows local time instead.
+    pub fn text(&self) -> String {
+        let reach = if self.everywhere { " and in every other community channel" } else { "" };
+        let until = match self.end() {
+            None => "staff end it".to_string(),
+            Some(end) => {
+                let left = (end - chrono::Utc::now()).num_seconds().max(0);
+                format!("{} UTC (in {})", end.format("%-d %B %Y, %H:%M"), time_left(left))
+            }
+        };
+        format!("You are timed out in this channel{reach} until {until}.")
+    }
+
+    /// For somebody who is taken out of, or asks to enter, a voice room.
+    pub fn voice_text(&self) -> String {
+        let text = self.text();
+        let until = text.rfind(" until ").map_or("", |at| &text[at..]);
+        format!("You are timed out, so you cannot be in a voice room{until}")
+    }
+
+    pub fn refusal(&self) -> AppError {
+        AppError::Restricted { code: "timed_out", message: self.text(), until: self.until_rfc3339() }
+    }
+}
+
+/// "less than a minute", "5 minutes", "2 hours", "3 days": rounded up.
+fn time_left(seconds: i64) -> String {
+    let (size, unit) = match seconds {
+        ..60 => return "less than a minute".into(),
+        60..=7200 => (60, "minute"),
+        7201..=172_800 => (3600, "hour"),
+        _ => (86_400, "day"),
+    };
+    let count = (seconds + size - 1) / size;
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// The timeout that stops this person in this channel, if one does; of several,
+/// the one that ends last. A timeout given in one community channel holds in
+/// all of them. One given in a DM or group holds only there, and nothing else
+/// reaches into a DM or group. The owner is never timed out.
+///
+/// Fails when the restrictions or a channel cannot be read, and callers then
+/// refuse. Somebody without a timeout costs no channel read.
+pub async fn active_timeout(state: &AppState, channel_id: &str, user_id: i64) -> Result<Option<ActiveTimeout>> {
+    let list = state
+        .get_blacklist()
+        .await
+        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()));
+    let lines = match &list {
+        Ok(list) => list.active_channel_timeouts_for_user(user_id).await,
+        Err(_) => Vec::new(),
+    };
+    if list.is_ok() && lines.is_empty() || state.is_owner(user_id).await {
+        return Ok(None);
+    }
+    list?;
+    let private = is_private_chat_id(state, channel_id).await?;
+    let mut found: Option<ActiveTimeout> = None;
+    for (channel, line) in lines {
+        // A community channel that was deleted counts until the line ends.
+        if channel != channel_id && (private || is_private_chat_id(state, &channel).await?) {
+            continue;
+        }
+        let ends = |until: Option<u64>| until.unwrap_or(u64::MAX);
+        if found.as_ref().is_none_or(|longest| ends(line.expires_at) > ends(longest.until)) {
+            found = Some(ActiveTimeout { until: line.expires_at, everywhere: !private });
+        }
+    }
+    Ok(found)
+}
+
+/// The longest timeout that holds in every community channel.
+pub async fn community_timeout(state: &AppState, user_id: i64) -> Result<Option<ActiveTimeout>> {
+    // An id no channel has is an ordinary community channel here.
+    active_timeout(state, "", user_id).await
+}
+
+const BANNED_TEXT: &str = "Banned from this channel";
+const OTHER_CANNOT_TAKE_PART: &str = "An account this request needs cannot take part in this channel";
+
+/// What a muted person is told. A mute has no end time.
+pub const MUTED_TEXT: &str = "You are muted in this channel. It has no end time: it lasts until an admin lifts it.";
+
+/// Whether a mute stops this person from writing in this channel. Never the
+/// owner, and without asking, so a damaged record cannot lock them out.
+pub async fn mute_stops_writing(state: &AppState, channel_id: &str, user_id: i64) -> Result<bool> {
+    if state.is_owner(user_id).await {
+        return Ok(false);
+    }
+    state
+        .wdb
+        .is_user_muted(channel_id, user_id as u64)
+        .await
+        .map_err(|_| AppError::Internal("Channel restriction enforcement unavailable".into()))
+}
+
+/// The caller's own timeout, then their mute (nothing else): what stops a write
+/// here although they may read.
+pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
+    if let Some(timeout) = active_timeout(state, channel_id, user_id).await? {
+        return Err(timeout.refusal());
+    }
+    if mute_stops_writing(state, channel_id, user_id).await? {
+        return Err(AppError::Restricted { code: "muted", message: MUTED_TEXT.into(), until: None });
+    }
+    Ok(())
+}
+
+/// `require_participation` for an account other than the caller, such as the
+/// bot or the person behind a Project run. A mute, timeout or ban is that
+/// account's business, so the caller learns only that it does not work.
+pub async fn require_participation_of_other(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    require_participation(state, user_id, channel_id).await.map_err(|error| match error {
+        AppError::Restricted { .. } => AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into()),
+        // A ban reads the same, or the difference would tell them apart. Reasons
+        // about the room, such as a human space, stay.
+        AppError::Forbidden(reason) if reason == BANNED_TEXT => {
+            AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into())
+        }
+        other => other,
+    })
+}
+
 /// Content-bearing mutations use this as well as the ordinary access check.
 /// Returns the channel it checked, so callers can use its persisted kind.
 pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     let channel = require_access(state, user_id, channel_id).await?;
-    // Timeouts stop write paths everywhere, not only chat messages. require_access
-    // leaves them alone so timed-out members can still read. Every caller of this
-    // gate is a write path.
-    let blacklist = state
-        .get_blacklist()
-        .await
-        .ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-    if blacklist.is_channel_timed_out(channel_id, user_id).await.is_some() {
-        return Err(AppError::Forbidden("You are timed out in this channel".into()));
-    }
+    // Timeouts and mutes stop every write path, not only chat messages: a timeout
+    // in all community channels, a mute in its own. require_access leaves both
+    // alone so these members can still read. Every caller of this gate is a
+    // write path. The order is fixed: timeout, mute, rules.
+    require_unrestricted(state, user_id, channel_id).await?;
     require_rules_for_mutation(state, user_id, channel.channel_kind).await?;
     Ok(channel)
 }
 
-/// Chat-like writes (forum threads and posts) also stop under a channel mute,
-/// as a chat send does. Fails closed when the mute cannot be read.
+/// Chat-like writes (forum threads and posts): `require_participation`, and
 /// Announcement channels also stop anyone below moderator (answer 14).
 ///
 /// Reads bot status through `BotRegistry::is_bot`, so it may run under a held
@@ -380,14 +584,8 @@ async fn chat_participation(
     channel_id: &str,
 ) -> Result<Channel> {
     let channel = require_participation(state, user_id, channel_id).await?;
-    match state.wdb.is_user_muted(channel_id, user_id as u64).await {
-        Ok(false) => {
-            announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
-            Ok(channel)
-        }
-        Ok(true) => Err(AppError::Forbidden("You are muted in this channel".into())),
-        Err(_) => Err(AppError::Internal("Channel restriction enforcement unavailable".into())),
-    }
+    announcement_poster(state, user_id, holds_bot_credential, channel.channel_kind).await?;
+    Ok(channel)
 }
 
 /// Owner's answer 14: in an Announcement channel only a moderator, an admin or
@@ -400,6 +598,24 @@ async fn chat_participation(
 /// registry lock, so a bot path may call it while it holds its bot credential.
 pub async fn require_announcement_poster(state: &AppState, user_id: i64, kind: ChannelKind) -> Result<()> {
     announcement_poster(state, user_id, false, kind).await
+}
+
+/// Creating or changing anything other readers of a community channel see:
+/// `require_participation`, and in an Announcement channel also staff rank
+/// (answer 14). Reactions and removing your own work do not use this.
+///
+/// `caller_is_bot` is true for a request that holds a bot credential
+/// (`auth.is_bot`): it ranks 0 without a rank read. Sockets hold none and
+/// pass false. Every call is listed in `tests/announcement_write_sites_contract.rs`.
+pub async fn require_contribution(
+    state: &AppState,
+    user_id: i64,
+    caller_is_bot: bool,
+    channel_id: &str,
+) -> Result<Channel> {
+    let channel = require_participation(state, user_id, channel_id).await?;
+    announcement_poster(state, user_id, caller_is_bot, channel.channel_kind).await?;
+    Ok(channel)
 }
 
 async fn announcement_poster(
@@ -448,6 +664,12 @@ pub(crate) async fn admit_mutation(
 }
 
 impl ChannelMutationGuard {
+    /// The account's sign-out cutoff, from the reader this admission already
+    /// holds. A second reader would wait for good behind a queued sign-out.
+    pub(crate) fn sign_out_cutoff(&self, user_id: i64) -> u64 {
+        self.credential.sign_out_cutoff(user_id)
+    }
+
     pub(crate) async fn run<T, Fut>(self, state: &AppState, operation: Fut) -> Result<T>
     where
         T: Send + 'static,
@@ -486,7 +708,13 @@ pub async fn require_channel(
         || request.method() == Method::PATCH
         || request.method() == Method::DELETE
     {
-        require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await?;
+        // The order of `require_participation`. Some of these take something of
+        // one's own back, which a restriction allows, so it only decides which
+        // reason somebody hears who is refused anyway.
+        if let Err(rules) = require_rules_for_mutation(&state, auth.user_id, channel.channel_kind).await {
+            require_unrestricted(&state, auth.user_id, &path.channel_id).await?;
+            return Err(rules);
+        }
     }
     // For handlers behind `require_channel_with_read_gate`: it still holds the
     // caller's credential, and checking a bot's key again would wait for ever

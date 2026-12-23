@@ -20,6 +20,28 @@ export async function waitForAppShell(page, { timeout = 60000 } = {}) {
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
 
+/**
+ * Open Settings, and the tab with this name. Under Vite the first opening compiles the whole
+ * page, which takes long on a busy machine: only that wait is generous, not the page's default.
+ */
+export async function openSettings(page, tab, { timeout = 60000 } = {}) {
+	await page.getByRole('button', { name: 'Settings', exact: true }).click();
+	const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+	const wanted = settings.getByRole('tab', { name: tab, exact: true });
+	await wanted.waitFor({ timeout });
+	await wanted.click();
+	return settings;
+}
+
+/** Open Admin the way staff do. Returns the buttons of its pages. */
+export async function openAdmin(page, { timeout = 60000 } = {}) {
+	const settings = await openSettings(page, 'Admin', { timeout });
+	await settings.locator('.admin-launcher .admin-destination').first().click();
+	const pages = page.locator('.admin-center-stage nav button');
+	await pages.first().waitFor({ timeout });
+	return pages;
+}
+
 /** The workspaces by the names the checks use: view id and the label people see. */
 export const WORKSPACES = {
 	chat: { view: 'messages', label: 'Chat' },

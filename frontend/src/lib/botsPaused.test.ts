@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import en from './i18n/locales/en.json';
 import es from './i18n/locales/es.json';
 import th from './i18n/locales/th.json';
-import { loadBotsPaused, loadWaiting, needsPassword, readBotsPaused, readWaiting, resumeSummary, saveBotsPaused, type Waiting } from './botsPaused';
+import { loadBotsPaused, loadWaiting, needsPassword, readBotsPaused, readWaiting, resumeFailure, resumeSummary, saveBotsPaused, type Waiting } from './botsPaused';
 
 const none: Waiting = { queued: 0, projects: 0, blockedQueued: 0, blockedProjects: 0, running: 0, cannotStart: 0 };
 const request = { server: 'https://one.example', token: 'fake' };
@@ -57,6 +57,21 @@ describe('saving', () => {
 	});
 });
 
+describe('a resume that failed', () => {
+	const refused = (status: number, extra: object = {}) => Object.assign(new Error('server words'), { status, ...extra });
+	test('a wrong password and the wait after too many keep the form open, and the wait says how long', () => {
+		expect(resumeFailure(refused(401, { stage: 'stepup' }), false)).toEqual({ key: 'bots_paused.wrong_password', again: true });
+		const wait = Object.assign(new Error('Wait 30 seconds, then try again.'), { status: 429, stage: 'stepup', passwordWait: true });
+		expect(resumeFailure(wait, false)).toEqual({ key: 'bots_paused.refused', text: 'Wait 30 seconds, then try again.', again: true });
+	});
+	test('any other refusal changed nothing; silence after sending may have', () => {
+		expect(resumeFailure(refused(403), true)).toEqual({ key: 'bots_paused.refused', again: false });
+		expect(resumeFailure(refused(429, { stage: 'stepup' }), false)).toEqual({ key: 'bots_paused.refused', again: false });
+		expect(resumeFailure(new TypeError('Failed to fetch'), true)).toEqual({ key: 'bots_paused.unsure', again: false });
+		expect(resumeFailure(new TypeError('Failed to fetch'), false)).toEqual({ key: 'bots_paused.refused', again: false });
+	});
+});
+
 describe('what waits', () => {
 	test('six whole numbers or nothing', async () => {
 		expect(readWaiting({ ...none, queued: 3, oldestQueuedAtMicros: null })).toEqual({ ...none, queued: 3 });
@@ -84,8 +99,8 @@ describe('the switch is where the owner looks, and its words are true', () => {
 	test('it is mounted once, above the rooms a bot may use', () => {
 		const admin = read('components/AdminWorkspace.svelte');
 		expect(admin.split('<BotsPausedRow').length).toBe(2);
-		const channels = admin.slice(admin.indexOf("{:else if section === 'channels'}"), admin.indexOf("{:else if section === 'gates'}"));
-		expect(channels).toMatch(/<BotsPausedRow \/>[\s\S]*<BotRoomsPanel \/>/);
+		const ai = admin.slice(admin.indexOf("{:else if section === 'ai'}"), admin.indexOf("{:else if section === 'gates'}"));
+		expect(ai).toMatch(/<ServerAiPanel \/>[\s\S]*<BotsPausedRow \/>[\s\S]*<BotRoomsPanel \/>/);
 	});
 
 	test('only the resume asks for the password, and only the owner counts', () => {

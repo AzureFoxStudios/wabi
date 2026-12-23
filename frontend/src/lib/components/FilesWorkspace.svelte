@@ -19,8 +19,11 @@
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { currentChannel, channels, type Channel } from '$lib/socket';
-	import { parseLoreChannelId, type LoreRepo, type LoreFileInfo } from '$lib/api/lore';
+	import { currentChannel, channels, currentUser, type Channel } from '$lib/socket';
+	import { getAuthToken } from '$lib/authSession';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { guestMayChangeLoreFiles } from '$lib/lore/guestLoreAccess';
+	import { fetchLoreGuestAccess, parseLoreChannelId, type LoreRepo, type LoreFileInfo } from '$lib/api/lore';
 	import {
 		createFilesWorkspaceSession,
 		summarizeUploads,
@@ -222,7 +225,14 @@
 	let selectedSpace = $derived(selectedChannelId !== null ? spaces[selectedChannelId ?? -1] ?? null : null);
 	let mirror = $derived(mirrorInfo(selectedSpace?.class));
 	let isMirror = $derived(mirror !== null);
-	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror);
+	/** Asked for guests only: null until the server answered. */
+	let guestFiles = $state<boolean | null>(null);
+	$effect(() => {
+		if (!isGuestAccount($currentUser)) return;
+		const token = getAuthToken();
+		if (token) void fetchLoreGuestAccess(token).then((allowed) => { guestFiles = allowed; });
+	});
+	let canUpload = $derived(spacesLoaded && !spacesError && selectedChannelId !== null && !scopeAll && !isMirror && guestMayChangeLoreFiles($currentUser, guestFiles));
 
 	let spaceOptions = $derived(
 		Object.values(spaces)

@@ -6,6 +6,7 @@
 	import { checkCommunityForJoin, createHostedCommunity, hostStateLabel, restoreHostedSnapshot } from '$lib/desktopHostFlow';
 	import type { StarterChannel } from '$lib/api/auth';
 	import { clearAuthToken, getAuthToken } from '$lib/authSession';
+	import { deviceProofHeader } from '$lib/deviceProof';
 	import { savedServers } from '$lib/savedServerStore';
 	import { makeInvitation, parseInvitation, parseJoinAddress } from '$lib/hostInvites';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -116,7 +117,9 @@
 	}
 	async function signIn() {
 		await run($_('host_page.busy_signing_in'), async () => {
-			const result = await hostCommand<HostAccount>('host_account', { username: username.trim(), password, register: false });
+			// This window's own proof, so somebody guessing at the owner's name cannot make it wait.
+			const [deviceProof] = Object.values(deviceProofHeader(host?.localUrl));
+			const result = await hostCommand<HostAccount>('host_account', { username: username.trim(), password, register: false, deviceProof });
 			if (!host?.localUrl) throw new Error($_('host_page.err_community_stopped'));
 			useCommunityAccount(host.localUrl, result, host.communityName || undefined);
 			authRevision++; password = ''; message = $_('host_page.msg_signed_in');

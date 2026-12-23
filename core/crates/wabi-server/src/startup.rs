@@ -440,6 +440,9 @@ pub async fn run_with_modules(
     let jwt_secret = resolve_jwt_secret(&args.data_dir)?;
 
     let turn = TurnStartupConfig::from_env().map_err(anyhow::Error::msg)?;
+    if let Some(notice) = turn.startup_notice() {
+        info!("{notice}");
+    }
 
     let config = ServerConfig {
         host: args.host,
@@ -518,6 +521,12 @@ pub async fn run_with_modules(
     );
     if state.admin_peer_actions_granted().await {
         info!("staff_peer_actions: admins can act on other admins (owner switch is ON)");
+    }
+    if state.admins_may_delete_channels().await {
+        info!("channel_deletion: admins may delete channels (owner setting)");
+    }
+    if !state.sync_name_rule().await {
+        info!("account_names: look-alike names allowed, exact copies refused (owner setting)");
     }
     if state.bots_paused().await {
         info!("bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)");
@@ -703,6 +712,8 @@ pub async fn run_with_modules(
                             }
                         };
                         last_full_sweep = Some(std::time::Instant::now());
+                        // Chats everyone deleted whose erase was cut short.
+                        crate::conversation_erase::finish_pending(&state).await;
                         let listed = channels
                             .into_iter()
                             .map(|channel| channel.channel_id)
@@ -755,6 +766,7 @@ pub async fn run_with_modules(
             state.instance_operations.clone(),
         );
     }
+    let _timeout_repeat_handle = crate::api::livekit_removal::spawn_timeout_repeat_loop(&state);
 
     // WDB had a one-time "register the ingest key with the database"
     // call. WDB has no equivalent. The block was removed in the WDB

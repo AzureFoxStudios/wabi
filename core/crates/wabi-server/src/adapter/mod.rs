@@ -60,6 +60,23 @@ pub struct WdbAdapter {
     /// whole; without this one of two at the same moment would undo the other.
     message_rewrite: tokio::sync::Mutex<()>,
     payment_write: tokio::sync::Mutex<()>,
+    /// Per room, the earliest date something new may get (`now_in`).
+    clock_floor: std::sync::OnceLock<ClockFloor>,
+}
+
+type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
+
+impl WdbAdapter {
+    /// Set once, when the server starts (`ConversationHidden::first_free_micros`).
+    pub fn set_clock_floor(&self, floor: ClockFloor) {
+        let _ = self.clock_floor.set(floor);
+    }
+
+    /// The date for something new in this room: the clock, and later than that
+    /// only in a DM that was deleted while the clock was ahead.
+    pub fn now_in(&self, channel_id: &str) -> i64 {
+        now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
+    }
 }
 
 fn changes_roster(event_type: &str) -> bool {
@@ -179,6 +196,7 @@ impl WdbAdapter {
             wiki_write: tokio::sync::Mutex::new(()),
             message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
+            clock_floor: std::sync::OnceLock::new(),
         })
     }
 
@@ -341,6 +359,11 @@ impl WdbAdapter {
     /// username or handle are refused (question 9). Strict unless set.
     pub fn lookalike_names_refused(&self) -> bool {
         self.engine.projection_state().lookalike_names_refused()
+    }
+
+    /// The rule a new account name meets, for a check before the write.
+    pub fn name_rule(&self) -> wabidb::projections::users::NameRule {
+        wabidb::projections::users::NameRule::current(&self.engine.projection_state())
     }
 
     /// Choose whether look-alike account names are refused; exact copies are
@@ -1445,10 +1468,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_muted(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_muted(
-            self.engine.projection_state(), channel_id, user_id, now_micros(),
-        )
+        self.is_user_muted_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     async fn deafen_user(
@@ -1502,10 +1524,9 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
+    /// In this room or, for a voice room, in any voice room above it.
     async fn is_user_deafened(&self, channel_id: &str, user_id: u64) -> Result<bool> {
-        wabidb::projections::voice_restrictions::is_deafened(
-            self.engine.projection_state(), channel_id, user_id,
-        )
+        self.is_user_deafened_in_lineage(&self.voice_lineage(channel_id).await?, user_id)
     }
 
     // ============================================================
@@ -2289,7 +2310,7 @@ impl WabiStore for WdbAdapter {
                 reason: "unknown album scope".into(),
             });
         }
-        let now = now_micros();
+        let now = self.now_in(scope_id);
         let record = AlbumRecord {
             album_id: String::new(),
             scope_type: scope_type.to_string(),
@@ -2471,7 +2492,7 @@ impl WabiStore for WdbAdapter {
         order_index: i64,
     ) -> Result<String> {
         use wabidb::projections::wiki::{encode_record, WikiPageRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let slug = if slug.is_empty() {
             slugify_title(title)
         } else {
@@ -2714,7 +2735,7 @@ impl WabiStore for WdbAdapter {
         category: Option<&str>,
     ) -> Result<String> {
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: String::new(),
@@ -2757,7 +2778,7 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
     ) -> Result<String> {
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = ForumPostRecord {
             post_id: String::new(),
             thread_id: thread_id.to_string(),
@@ -3009,7 +3030,7 @@ impl WabiStore for WdbAdapter {
         reporter_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::incidents::{encode_record, IncidentRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = IncidentRecord {
             incident_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3693,6 +3714,7 @@ impl WabiStore for WdbAdapter {
         channel_id: i64,
         user_id: i64,
         scopes: &str,
+        created_at_micros: i64,
     ) -> Result<()> {
         use wabidb::projections::lore::{encode_token_record, LoreTokenRecord};
         let record = LoreTokenRecord {
@@ -3700,7 +3722,7 @@ impl WabiStore for WdbAdapter {
             channel_id,
             user_id,
             scopes: scopes.to_string(),
-            created_at_micros: now_micros(),
+            created_at_micros,
             revoked: false,
         };
         let payload = encode_token_record(&record);
@@ -3794,7 +3816,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::gallery::{encode_record, GalleryWorkRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryWorkRecord {
             work_id: String::new(),
             channel_id: channel_id.to_string(),
@@ -3935,7 +3957,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
     ) -> Result<String> {
         use wabidb::projections::gallery::{encode_feedback_record, GalleryFeedbackRecord};
-        let now = now_micros();
+        let now = self.now_in(channel_id);
         let record = GalleryFeedbackRecord {
             feedback_id: String::new(),
             work_id: work_id.to_string(),
@@ -3992,6 +4014,133 @@ impl WabiStore for WdbAdapter {
             .await?;
         }
         Ok(())
+    }
+}
+
+/// A mute or deafen that staff put on somebody in a voice room also holds in the
+/// voice rooms under it (its breakout rooms). Nothing extra is stored: these walk
+/// the saved parent links and read the ordinary restriction rows.
+impl WdbAdapter {
+    /// `channel_id`, then the voice rooms above it, nearest first. A folder is
+    /// not a voice room and ends the walk. A missing room or a loop above a
+    /// voice room is an error, which every caller answers with a refusal.
+    pub async fn voice_lineage(&self, channel_id: &str) -> Result<Vec<String>> {
+        use wabidb::domain::ChannelKind::Voice;
+        let broken = |detail: &str| wabidb::error::WabiError::Corrupt {
+            location: "voice rooms".into(),
+            detail: detail.into(),
+        };
+        let mut lineage = vec![channel_id.to_owned()];
+        let mut current = self.get_channel(channel_id).await?;
+        while let Some(room) = current.filter(|room| room.channel_kind == Voice) {
+            let Some(parent_id) = room.parent_id else { break };
+            let parent = self.get_channel(&parent_id).await?
+                .ok_or_else(|| broken("Voice parent is unavailable"))?;
+            if parent.channel_kind != Voice { break; }
+            if lineage.contains(&parent_id) { return Err(broken("Cyclic voice parent policy")); }
+            if lineage.len() >= 32 { return Err(broken("Voice parent policy exceeds depth limit")); }
+            lineage.push(parent_id);
+            current = Some(parent);
+        }
+        Ok(lineage)
+    }
+
+    /// The voice rooms under `channel_id`, nearest first, without itself.
+    pub async fn voice_descendants(&self, channel_id: &str) -> Result<Vec<String>> {
+        let rooms = self.list_channels(None).await?;
+        let mut found = vec![channel_id.to_owned()];
+        let mut next = 0;
+        while let Some(parent) = found.get(next).cloned() {
+            next += 1;
+            for room in &rooms {
+                if room.channel_kind == wabidb::domain::ChannelKind::Voice
+                    && room.parent_id.as_deref() == Some(parent.as_str())
+                    && !found.contains(&room.channel_id)
+                {
+                    found.push(room.channel_id.clone());
+                }
+            }
+        }
+        found.remove(0);
+        Ok(found)
+    }
+
+    pub fn is_user_muted_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.muted_in(lineage, user_id)?.is_empty())
+    }
+
+    pub fn is_user_deafened_in_lineage(&self, lineage: &[String], user_id: u64) -> Result<bool> {
+        Ok(!self.deafened_in(lineage, user_id)?.is_empty())
+    }
+
+    /// The rooms of `lineage` in which a mute of `user_id` is in force. Every
+    /// row is read, so a damaged one is an error even beside a good one.
+    pub fn muted_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        Self::rooms_where(lineage, |room| {
+            use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
+                if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
+            }
+            is_muted(state, room, user_id, now)
+        })
+    }
+
+    pub fn deafened_in(&self, lineage: &[String], user_id: u64) -> Result<Vec<String>> {
+        let state = self.engine.projection_state();
+        Self::rooms_where(lineage, |room| {
+            use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
+            if Self::is_owner_account(state, user_id) {
+                let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
+                if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
+            }
+            is_deafened(state, room, user_id)
+        })
+    }
+
+    /// The record names another account (0 is an old record without a name).
+    fn by_somebody_else(placed_by: u64, user_id: u64) -> bool {
+        placed_by != 0 && placed_by != user_id
+    }
+
+    /// What somebody else put on the owner before they became the owner holds
+    /// nothing. A record without a name, or a damaged one, still counts: the owner
+    /// lifts it.
+    fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
+        wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
+    }
+
+    fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {
+        let mut rooms = Vec::new();
+        for room in lineage {
+            if holds(room)? { rooms.push(room.clone()); }
+        }
+        Ok(rooms)
+    }
+
+    /// Whether anybody at all is muted or deafened in one of these rooms.
+    pub async fn voice_restrictions_live_on(&self, channel_ids: &[String]) -> Result<bool> {
+        use wabidb::projections::voice_restrictions::{decode_deafen, decode_mute, DEAFENS, MUTES};
+        let (state, now) = (self.engine.projection_state(), now_micros());
+        // The key starts with the room's length and id; the person's id follows.
+        let on_one_of_them = |key: &[u8]| channel_ids.iter().any(|room| {
+            let mut prefix = (room.len() as u64).to_be_bytes().to_vec();
+            prefix.extend_from_slice(room.as_bytes());
+            key.starts_with(&prefix)
+        });
+        let mut live = Ok(false);
+        for index in [MUTES, DEAFENS] {
+            state.for_each(index, |key, bytes| {
+                if !matches!(live, Ok(false)) || !on_one_of_them(key) { return; }
+                live = if index == MUTES {
+                    decode_mute(bytes).map(|row| row.until_micros == i64::MAX || row.until_micros > now)
+                } else {
+                    decode_deafen(bytes).map(|_| true)
+                };
+            });
+        }
+        live
     }
 }
 

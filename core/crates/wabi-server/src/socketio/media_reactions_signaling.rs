@@ -32,8 +32,12 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
     // validated below; never interpret that legacy hint as channel authority.
     let access = if let Some(channel_id) = channel_id.as_ref().filter(|_| !session_id.starts_with("dm:")) {
         match resolve_identity(&socket, &state).await {
-            Some(identity) => matches!(crate::channel_access::require_access(&state.app, identity.user_id, channel_id).await,
-                Ok(channel) if matches!(channel.channel_kind, wabidb::domain::ChannelKind::Voice | wabidb::domain::ChannelKind::GroupDm))
+            Some(identity) => (match crate::channel_access::require_access(&state.app, identity.user_id, channel_id).await {
+                Ok(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice =>
+                    matches!(voice_timeout(&state, channel_id, identity.user_id).await, Ok(None)),
+                Ok(channel) => channel.channel_kind == wabidb::domain::ChannelKind::GroupDm,
+                Err(_) => false,
+            })
                 && matches!(state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await, Ok(false))
                 && state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await.is_ok(),
             None => false,
@@ -159,14 +163,18 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
         None => None,
     };
+    // This room and the voice rooms above it, read once for the whole packet: a
+    // staff mute or deafen up there holds here as well.
+    let mut lineage = Vec::new();
     if let Some(channel_id) = session_id.strip_prefix("channel:") {
         if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
+        lineage = match state.app.wdb.voice_lineage(channel_id).await { Ok(rooms) => rooms, Err(_) => return };
         // A roster slot is not permission to keep publishing after a mute.
         // Corrupt restriction reads refuse relay and replay-cache publication.
-        if !matches!(state.app.wdb.is_user_muted(channel_id, identity.user_id as u64).await, Ok(false))
-            || state.app.wdb.is_user_deafened(channel_id, identity.user_id as u64).await.is_err() { return; }
-        // A channel timeout stops speaking, including for a member admitted before it.
-        if !matches!(voice_timed_out(&state, channel_id, identity.user_id).await, Some(false)) { return; }
+        if !matches!(state.app.wdb.is_user_muted_in_lineage(&lineage, identity.user_id as u64), Ok(false))
+            || state.app.wdb.is_user_deafened_in_lineage(&lineage, identity.user_id as u64).is_err() { return; }
+        // A timeout stops speaking at once, before the person is taken out of the room.
+        if !matches!(voice_timeout(&state, channel_id, identity.user_id).await, Ok(None)) { return; }
     }
 
     let room_id = format!("wabidb-call-{}", session_id);
@@ -239,8 +247,9 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
             let Some(target) = receiver.extensions.get::<SioIdentity>() else { continue; };
             if target.user_id <= 0
                 || !can_access_channel(&state, target.user_id, channel_id).await
-                || !matches!(state.app.wdb.is_user_deafened(channel_id, target.user_id as u64).await, Ok(false))
-                || state.app.wdb.is_user_muted(channel_id, target.user_id as u64).await.is_err()
+                || !matches!(state.app.wdb.is_user_deafened_in_lineage(&lineage, target.user_id as u64), Ok(false))
+                || state.app.wdb.is_user_muted_in_lineage(&lineage, target.user_id as u64).is_err()
+                || !matches!(voice_timeout(&state, channel_id, target.user_id).await, Ok(None))
                 || authorize_wabidb_session_join(&format!("user-{}", target.user_id),
                     &receiver.id.to_string(), &session_id, Some(channel_id), &voice, &groups).is_err() {
                 continue;
@@ -309,7 +318,7 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return None;
     }
@@ -319,6 +328,14 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
         let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Guests cannot react" }));
         return None;
     }
+    match crate::channel_access::require_unrestricted(&state.app, user_id_num, &channel_id).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": code, "error": message, "until": until }));
+            return None;
+        }
+        Err(_) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" })); return None; }
+    }
     let is_private = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some("dm" | "group"));
     if !is_private && !state.app.is_owner(user_id_num).await {
         match crate::api::server_center::rules_required_for_post(&state.app.config.data_dir, user_id_num) {
@@ -326,19 +343,6 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
             Ok(false) => {}
             Err(error) => { warn!("[rules] could not check rules before reaction: {error}"); let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Server rules could not be checked" })); return None; }
         }
-    }
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" }));
-        return None;
-    };
-    if blacklist.is_channel_timed_out(&channel_id, user_id_num).await.is_some() {
-        let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "You are timed out in this channel" }));
-        return None;
-    }
-    match state.app.wdb.is_user_muted(&channel_id, user_id_num as u64).await {
-        Ok(false) => {}
-        Ok(true) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel" })); return None; }
-        Err(_) => { let _ = socket.emit("reaction-error", &json!({ "messageId": message_id, "error": "Channel restrictions could not be checked" })); return None; }
     }
 
     // A reaction is stored and broadcast as-is, in every room: keep it an
@@ -355,19 +359,18 @@ async fn on_add_emoji_reaction_inner(socket: SocketRef, data: Value, state: SioS
         return None;
     }
 
+    name_author_in_room(&state.app, &io, &channel_id, user_id_num).await;
     // Broadcast reaction to channel
-    let _ = io
-        .to(channel_id.clone())
-        .emit(
-            "emoji-reaction-added",
-            &json!({
-                "channelId": channel_id,
-                "messageId": message_id,
-                "userId": user_id_num,
-                "emojiId": emoji_id,
-            }),
-        )
-        .await;
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "emoji-reaction-added",
+        &json!({
+            "channelId": channel_id,
+            "messageId": message_id,
+            "userId": user_id_num,
+            "emojiId": emoji_id,
+        }),
+    )
+    .await;
     Some(StoredReaction { user_id: user_id_num, channel_id, message_id, emoji_id })
 }
 
@@ -387,7 +390,7 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     };
 
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "reaction-error").await else { return None; };
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("reaction-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return None;
     }
@@ -404,18 +407,16 @@ async fn on_remove_emoji_reaction(socket: SocketRef, data: Value, state: SioStat
     }
 
     // Broadcast reaction removal to channel
-    let _ = io
-        .to(channel_id.clone())
-        .emit(
-            "emoji-reaction-removed",
-            &json!({
-                "channelId": channel_id,
-                "messageId": message_id,
-                "userId": user_id_num,
-                "emojiId": emoji_id,
-            }),
-        )
-        .await;
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "emoji-reaction-removed",
+        &json!({
+            "channelId": channel_id,
+            "messageId": message_id,
+            "userId": user_id_num,
+            "emojiId": emoji_id,
+        }),
+    )
+    .await;
     Some(StoredReaction { user_id: user_id_num, channel_id, message_id, emoji_id })
 }
 
@@ -555,9 +556,9 @@ async fn on_start_screen_share(socket: SocketRef, data: Value, state: SioState, 
         return;
     };
     // Q20: a server-muted member sends nothing in a voice room, including a
-    // browser-to-browser share. Stopping an earlier share stays allowed.
-    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
-        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": "You are muted in this voice room, so you cannot share your screen here"}));
+    // browser-to-browser share; nor does somebody who only listens there. Stopping an earlier share stays allowed.
+    if let Some(error) = voice_share_refusal(&state, identity.user_id, &socket.id.to_string(), &data).await {
+        let _ = socket.emit("screen-share-error", &json!({"requestId": data["requestId"], "channelId": data["channelId"], "error": error}));
         return;
     }
 
@@ -611,17 +612,42 @@ async fn on_stop_screen_share(socket: SocketRef, data: Value, state: SioState, i
         .await;
 }
 
-/// True when `data` names a Voice room in which `user_id` is server-muted, or
-/// whose mute state cannot be read. Channel-less (direct-call) signaling is
-/// not channel moderation; a failed channel lookup is already refused by
-/// signaling consent.
-async fn voice_share_refused_by_server_mute(state: &SioState, user_id: i64, data: &Value) -> bool {
+/// Why this device may not send a browser-to-browser share into the Voice room
+/// `data` names, if it may not: the same people the relay and LiveKit give
+/// nothing to send (muted by staff, timed out, only listening here), or a rule
+/// that cannot be read. Channel-less (direct-call) signaling is not channel
+/// moderation; a failed channel lookup is already refused by signaling consent.
+async fn voice_share_refusal(state: &SioState, user_id: i64, socket_id: &str, data: &Value) -> Option<&'static str> {
+    let channel_id = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
+    match state.app.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {}
+        _ => return None,
+    }
+    if !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false)) {
+        return Some("You are muted in this voice room, so you cannot share your screen here");
+    }
+    if !matches!(voice_timeout(state, channel_id, user_id).await, Ok(None)) {
+        return Some("You are timed out in this voice room, so you cannot share your screen here");
+    }
+    let listens = crate::api::voice_policy::admission_for(&state.app.config.data_dir, channel_id, user_id, socket_id)
+        .is_none_or(|admission| admission.policy_listening_only)
+        || state.voice_channels.read().await.get(channel_id)
+            .is_none_or(|members| !members.iter().any(|p| p.socket_id == socket_id && !p.is_listening_only));
+    listens.then_some("You can only listen in this voice room, so you cannot share your screen here")
+}
+
+/// Whether staff deafened this account in the Voice room `data` names (or that
+/// cannot be read). As on the relay and LiveKit, nothing from the room reaches
+/// it then, so no new browser-to-browser share is set up towards it.
+async fn voice_share_receiver_deafened(state: &SioState, stable_id: &str, data: &Value) -> bool {
     let Some(channel_id) = data.get("channelId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return false; };
     match state.app.wdb.get_channel(channel_id).await {
-        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {
-            !matches!(state.app.wdb.is_user_muted(channel_id, user_id as u64).await, Ok(false))
-        }
-        _ => false,
+        Ok(Some(channel)) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => {}
+        _ => return false,
+    }
+    match stable_id.strip_prefix("user-").and_then(|id| id.parse::<u64>().ok()) {
+        Some(user_id) => !matches!(state.app.wdb.is_user_deafened(channel_id, user_id).await, Ok(false)),
+        None => true,
     }
 }
 
@@ -901,12 +927,14 @@ async fn on_webrtc_offer(socket: SocketRef, data: Value, state: SioState, io: So
         warn!("[sio] webrtc-offer from unauthenticated socket {}: dropped", socket.id);
         return;
     };
-    // Q20: a server-muted member may not open a peer share in a voice room.
-    if voice_share_refused_by_server_mute(&state, identity.user_id, &data).await {
-        warn!(
-            "[sio] webrtc-offer refused: socket {} ({}) is server-muted in the voice room",
-            socket.id, sender_id
-        );
+    // Q20: whoever may not send in a voice room may not open a peer share there.
+    if let Some(reason) = voice_share_refusal(&state, identity.user_id, &socket.id.to_string(), &data).await {
+        warn!("[sio] webrtc-offer refused: socket {} ({}): {}", socket.id, sender_id, reason);
+        return;
+    }
+    let receiver = state.connected_users.read().await.get(&target_id).map(|u| u.stable_id.clone()).unwrap_or_else(|| target_id.clone());
+    if voice_share_receiver_deafened(&state, &receiver, &data).await {
+        warn!("[sio] webrtc-offer dropped: {} is deafened by staff in the voice room", receiver);
         return;
     }
 
@@ -943,6 +971,11 @@ async fn on_webrtc_answer(socket: SocketRef, data: Value, state: SioState, io: S
             "[sio] webrtc-answer consent denied: socket {} ({}) -> {}",
             socket.id, sender_id, target_id
         );
+        return;
+    }
+
+    if voice_share_receiver_deafened(&state, &sender_id, &data).await {
+        warn!("[sio] webrtc-answer refused: {} is deafened by staff in the voice room", sender_id);
         return;
     }
 
@@ -995,10 +1028,14 @@ async fn on_webrtc_ice_candidate(socket: SocketRef, data: Value, state: SioState
         .await;
 }
 
+/// The one answer to an offer that is not passed on. It is the same for a
+/// person who does not accept it, one who does not exist and one who is switched
+/// off, so it says nothing about them.
+const OFFER_REFUSED: &str = "Direct file offers to this account are not possible right now.";
+
 #[allow(dead_code)]
 async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let username = {
         let connected = state.connected_users.read().await;
         connected
@@ -1006,29 +1043,25 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
             .map(|u| u.username.clone())
             .unwrap_or_default()
     };
-
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
+    let text = |field: &str| data.get(field).and_then(Value::as_str).map(String::from);
+    let (Some(transfer_id), Some(target_id), Some(offer)) = (text("transferId"), text("targetId"), data.get("offer").cloned()) else { return; };
+    let refuse = |code: &str, error: &str| {
+        let _ = socket.emit("p2p-error", &json!({ "transferId": transfer_id, "code": code, "error": error }));
     };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let offer = match data.get("offer") {
-        Some(o) => o.clone(),
-        None => return,
-    };
-    let file_name = data
-        .get("fileName")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown")
-        .to_string();
-    let file_size = data
-        .get("fileSize")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
+    let target = p2p_account_id(&target_id);
+    match crate::api::file_offers::may_offer(&state.app, identity.user_id, target.unwrap_or(0)).await {
+        Ok(true) if p2p_account_target(&state, target).await => {}
+        Ok(_) => { refuse("recipient_not_accepting", OFFER_REFUSED); return; }
+        Err(error) => {
+            warn!("[sio] file offer could not be checked: {error}");
+            refuse("authorization_unavailable", "File offers cannot be checked right now. Nothing was sent.");
+            return;
+        }
+    }
+    if transfer_id.len() > 128 { return; }
+    state.app.file_offers.remember(identity.user_id, target.unwrap_or(0), &transfer_id);
+    let file_name = text("fileName").unwrap_or_else(|| "unknown".into());
+    let file_size = data.get("fileSize").and_then(|v| v.as_u64()).unwrap_or(0);
 
     let _ = io
         .to(target_id)
@@ -1037,7 +1070,7 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
             &json!({
                 "transferId": transfer_id,
                 "offer": offer,
-                "senderId": sender_id,
+                "senderId": format!("user-{}", identity.user_id),
                 "senderUsername": username,
                 "fileName": file_name,
                 "fileSize": file_size,
@@ -1046,73 +1079,41 @@ async fn on_p2p_offer(socket: SocketRef, data: Value, state: SioState, io: Socke
         .await;
 }
 
+/// Pass on an answer or a network candidate of a transfer. It passes only for
+/// an offer between these two that was passed on, and is dropped without a word
+/// otherwise.
+async fn relay_p2p(socket: SocketRef, data: Value, state: SioState, io: SocketIo, event: &'static str, field: &str) {
+    let Some(identity) = resolve_identity(&socket, &state).await else { return; };
+    let text = |field: &str| data.get(field).and_then(Value::as_str).map(String::from);
+    let (Some(transfer_id), Some(target_id), Some(content)) = (text("transferId"), text("targetId"), data.get(field).cloned()) else { return; };
+    let Some(target) = p2p_account_id(&target_id) else { return; };
+    let sender = identity.user_id;
+    if !state.app.file_offers.was_offered(sender, target, &transfer_id) { return; }
+    if !p2p_account_target(&state, Some(target)).await { return; }
+    let mut payload = json!({ "transferId": transfer_id, "senderId": format!("user-{sender}") });
+    payload[field] = content;
+    let _ = io.to(target_id).emit(event, &payload).await;
+}
+
 #[allow(dead_code)]
 async fn on_p2p_answer(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let answer = match data.get("answer") {
-        Some(a) => a.clone(),
-        None => return,
-    };
-
-    let _ = io
-        .to(target_id)
-        .emit(
-            "p2p-answer",
-            &json!({
-                "transferId": transfer_id,
-                "answer": answer,
-                "senderId": sender_id,
-            }),
-        )
-        .await;
+    relay_p2p(socket, data, state, io, "p2p-answer", "answer").await;
 }
 
 #[allow(dead_code)]
 async fn on_p2p_ice_candidate(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
-    if resolve_identity(&socket, &state).await.is_none() { return; }
-    let sender_id = get_my_stable_id(&socket, &state.app.config.jwt_secret);
-    let transfer_id = match data.get("transferId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    let target_id = match data.get("targetId").and_then(|v| v.as_str()).map(String::from) {
-        Some(id) => id,
-        None => return,
-    };
-    if !p2p_account_target(&state, &target_id).await { return; }
-    let candidate = match data.get("candidate") {
-        Some(c) => c.clone(),
-        None => return,
-    };
-
-    let _ = io
-        .to(target_id)
-        .emit(
-            "p2p-ice-candidate",
-            &json!({
-                "transferId": transfer_id,
-                "candidate": candidate,
-                "senderId": sender_id,
-            }),
-        )
-        .await;
+    relay_p2p(socket, data, state, io, "p2p-ice-candidate", "candidate").await;
 }
 
 /// Transfer signaling addresses an actual recipient account. A client-supplied
 /// Socket.IO room (channel, media session, arbitrary socket id) is not a peer.
-async fn p2p_account_target(state: &SioState, target: &str) -> bool {
-    let Some(uid) = target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
-        .filter(|uid| *uid > 0 && target == format!("user-{uid}")) else { return false; };
+fn p2p_account_id(target: &str) -> Option<i64> {
+    target.strip_prefix("user-").and_then(|id| id.parse::<i64>().ok())
+        .filter(|uid| *uid > 0 && target == format!("user-{uid}"))
+}
+
+async fn p2p_account_target(state: &SioState, target: Option<i64>) -> bool {
+    let Some(uid) = target else { return false; };
     crate::auth_extractor::ensure_active_principal(&state.app, uid).await.is_ok()
 }
 

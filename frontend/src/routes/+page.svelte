@@ -19,6 +19,7 @@
 		clearStoredIdentity,
 		getAuthToken,
 		getGuestSessionId,
+		guestStays,
 		isTemporaryGuestSession,
 		setTemporaryGuestSession,
 		getStoredDbUserId,
@@ -240,8 +241,9 @@
 			});
 
 			// The Authority deletes temporary guest accounts after their final socket disconnects.
-			// A reload therefore needs a fresh guest join, not the previous visit's token.
-			if (isTemporaryGuestSession()) {
+			// A reload therefore needs a fresh guest join, not the previous visit's token, unless the
+			// server is giving guests notice: it keeps them until then and admits no new ones.
+			if (isTemporaryGuestSession() && !guestStays()) {
 				clearAuthSession();
 				clearStoredIdentity();
 				localStorage.removeItem('wabi_has_logged_in');

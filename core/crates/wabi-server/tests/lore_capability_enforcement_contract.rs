@@ -1158,6 +1158,83 @@ async fn a_member_cannot_promote_from_an_announcement_channel() {
     assert_eq!(body["chat_announcement_posted"], json!(true), "{body}");
 }
 
+/// Answer 14: in a repository bound to an Announcement channel a Lore role
+/// alone adds, changes and removes nothing. It only lets go of a lock.
+#[tokio::test]
+async fn a_member_cannot_add_to_a_lore_repo_bound_to_an_announcement_channel() {
+    let f = fixture().await;
+    let owner = f.state.owner_user_id.read().await.unwrap() as u64;
+    let news =
+        f.state.wdb.create_channel("news", ChannelKind::Announcement, owner, false).await.unwrap();
+    for who in ["owner", "locker", "almost-admin", "repo-admin"] {
+        let user = f.state.wdb.get_user_by_username(who).await.unwrap().unwrap().user_id;
+        f.state.wdb.add_channel_member(&news, user, MemberRole::Member).await.unwrap();
+    }
+    let repo = numeric(&news);
+    let lore = f.state.lore_service.read().await.clone().unwrap();
+    lore.create_repo(repo, owner as i64, "news").await.unwrap();
+    f.state.wdb.lore_create_repo(repo, "news", "embedded://news", owner as i64).await.unwrap();
+    let _ = std::fs::remove_file(&f.commit_log);
+    let lock = |file: &str| format!("/addons/lore/repos/{repo}/lock/{file}");
+
+    let adds: Vec<(&str, Method, String, Option<Value>)> = vec![
+        ("locker", Method::POST, lock("a.bin"), None),
+        ("almost-admin", Method::POST, lock("a.bin"), None),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches"), Some(json!({"name": "b1"}))),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/branches/b1/merge"), Some(json!({"target": "main"}))),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/approve"), None),
+        ("almost-admin", Method::POST, format!("/addons/lore/repos/{repo}/review/chat-u1/reject"), None),
+        ("locker", Method::DELETE, format!("/addons/lore/repos/{repo}/files/rules.txt"), Some(json!({"message": "words of a member"}))),
+        ("almost-admin", Method::DELETE, format!("/addons/lore/binding/{repo}"), None),
+        ("repo-admin", Method::DELETE, format!("/addons/lore/repos/{repo}"), None),
+        ("repo-admin", Method::PATCH, format!("/addons/lore/repos/{repo}"), Some(json!({"auto_branch_on_upload": true}))),
+        ("almost-admin", Method::POST, "/addons/lore/promote/from-message".into(), Some(json!({
+            "message_id": f.message_id, "file_url": "/uploads/art.png", "repo_channel_id": repo, "path": "p", "mode": "direct",
+        }))),
+    ];
+    for (who, method, uri, body) in adds {
+        let (status, answer) = call(&f, who, method, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who} {uri}: {answer}");
+        assert!(answer.to_string().contains("Only moderators and above"), "{who} {uri}: {answer}");
+    }
+    assert!(!f.commit_log.exists(), "a refused write reached the Lore CLI");
+
+    // The owner locks; the member with the Lore right still unlocks and reads.
+    let (status, body) = call(&f, "owner", Method::POST, &lock("a.bin"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (who, method, uri) in [
+        ("locker", Method::DELETE, lock("a.bin")),
+        ("locker", Method::GET, format!("/addons/lore/repos/{repo}")),
+    ] {
+        let (_, answer) = call(&f, who, method, &uri, None).await;
+        assert!(!answer.to_string().contains("Only moderators and above"), "{who} {uri}: {answer}");
+    }
+
+    // The same lock, by the same account as a moderator (a staff role replaces
+    // the Lore role slug, so the Moderator role gets the lock right).
+    f.state
+        .lore_roles
+        .upsert(LoreRoleDef {
+            id: "moderator".into(),
+            name: "moderator".into(),
+            description: String::new(),
+            capabilities: vec!["lore.lock".into()],
+        })
+        .unwrap();
+    let locker = f.state.wdb.get_user_by_username("locker").await.unwrap().unwrap().user_id;
+    f.state
+        .wdb
+        .ingest_event(
+            "rbac",
+            "assign_role",
+            &json!({"userId": locker, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner}),
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(&f, "locker", Method::POST, &lock("b.bin"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// The origin check runs before the promote waits on the Lore CLI. A ban that
 /// lands while the commit is in flight must still keep the announcement out of
 /// the channel: the commit stands, the chat post does not happen.
@@ -1498,4 +1575,117 @@ async fn promote_state_is_hidden_from_non_members_of_the_channel() {
         !body["promotes"].as_array().map(Vec::is_empty).unwrap_or(true),
         "a member must see the promote: {body}"
     );
+}
+
+/// A guest who is in both rooms, with Lore open to everybody.
+async fn with_guest(f: &mut Fixture) -> u64 {
+    let guest = f.state.wdb.create_user("Guest_visitor", None, "").await.unwrap();
+    for channel in f.state.wdb.list_channels(None).await.unwrap() {
+        f.state.wdb.add_channel_member(&channel.channel_id, guest, MemberRole::Member).await.unwrap();
+    }
+    let now = chrono::Utc::now().timestamp();
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: guest.to_string(), username: "Guest_visitor".into(), is_guest: true, exp: now + 3600, iat: now,
+            jti: uuid::Uuid::new_v4().to_string(), stepup: false, token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(f.state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    f.tokens.insert("guest", token);
+    f.state.lore_roles.set_default_policy("open").unwrap();
+    guest
+}
+
+async fn give_role(f: &Fixture, user: u64, role: &str) {
+    f.state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": user, "workspaceId": "default-workspace", "role": role, "assignedBy": 1,
+    })).await.unwrap();
+}
+
+fn commits(f: &Fixture) -> String {
+    std::fs::read_to_string(&f.commit_log).unwrap_or_default()
+}
+
+const GUEST_REFUSED: &str = "Guests cannot change Lore files";
+
+/// Owner's answer 5: off unless an admin turned "Guests may change files" on.
+#[tokio::test]
+async fn guests_cannot_change_lore_files_unless_the_setting_allows_it() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    let base = format!("/addons/lore/repos/{}/files/assets", f.repo);
+    let writes = |f: &Fixture| vec![
+        (Method::PUT, format!("{base}/g.txt"), Some(json!("bytes"))),
+        (Method::DELETE, format!("{base}/a.txt"), Some(json!({"message": "gone"}))),
+        (Method::POST, "/addons/lore/recordings?filename=r.webm".to_string(), Some(json!("bytes"))),
+        (Method::POST, "/addons/lore/promote/from-message".to_string(), Some(promote_body(f, "assets/art.png"))),
+    ];
+    for role in [None, Some("artist")] {
+        if let Some(role) = role { give_role(&f, guest, role).await; }
+        for (method, uri, body) in writes(&f) {
+            let before = commits(&f);
+            let (status, body) = call(&f, "guest", method, &uri, body).await;
+            assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {body}");
+            assert_eq!(commits(&f), before, "{uri} changed the repo");
+        }
+    }
+    assert_eq!(call(&f, "guest", Method::GET, "/addons/lore/guest-access", None).await.1, json!({"guestFileChanges": false}));
+    // A member without any role still may, because Lore is open.
+    let (status, body) = call(&f, "nobody", Method::PUT, &format!("{base}/m.txt"), Some(json!("bytes"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    let (status, body) = call(&f, "guest", Method::PUT, &format!("{base}/g.txt"), Some(json!("bytes"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(call(&f, "guest", Method::GET, "/addons/lore/guest-access", None).await.1, json!({"guestFileChanges": true}));
+}
+
+#[tokio::test]
+async fn guests_cannot_snapshot_merge_or_review_lore_while_guest_files_are_off() {
+    let mut f = fixture().await;
+    let guest = with_guest(&mut f).await;
+    let base = format!("/addons/lore/repos/{}", f.repo);
+    let snapshot = (Method::POST, format!("{base}/snapshot"), Some(json!({"message": "m"})));
+    give_role(&f, guest, "admin").await;
+    for (method, uri, body) in [
+        snapshot.clone(),
+        (Method::POST, format!("{base}/branches/chat-u1/merge"), None),
+        (Method::POST, format!("{base}/review/chat-u1/approve"), None),
+        (Method::POST, format!("{base}/review/chat-u1/reject"), None),
+        (Method::POST, "/addons/lore/repos/import".to_string(), Some(json!({"channel_id": f.repo, "name": "repo", "upstream_url": "https://example.invalid/a.git"}))),
+        (Method::DELETE, base.clone(), None),
+    ] {
+        let before = commits(&f);
+        let (status, body) = call(&f, "guest", method, &uri, body).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {body}");
+        assert_eq!(commits(&f), before, "{uri} changed the repo");
+    }
+    assert!(f.state.wdb.lore_get_repo(f.repo).await.unwrap().is_some(), "the repo is still there");
+    let (status, body) = call(&f, "nobody", snapshot.0.clone(), &snapshot.1, snapshot.2.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    f.state.lore_roles.set_guest_file_changes(true).unwrap();
+    let (status, body) = call(&f, "guest", snapshot.0, &snapshot.1, snapshot.2).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+
+/// With "Guests may change files" off a guest still fills a repo-less room with files
+/// of its choosing (an outside repo as mirror). Uses with_guest() and GUEST_REFUSED of that file.
+#[tokio::test]
+async fn guests_cannot_put_an_outside_repo_into_a_room_while_guest_files_are_off() {
+    let mut f = fixture().await;
+    with_guest(&mut f).await;
+    let empty = f.state.wdb.create_channel("empty", ChannelKind::Lore, 1, false).await.unwrap();
+    let guest = f.state.wdb.list_users().await.unwrap().into_iter().find(|user| user.password_hash.is_empty()).unwrap().user_id;
+    f.state.wdb.add_channel_member(&empty, guest, MemberRole::Member).await.unwrap();
+    for (uri, body) in [
+        (format!("/addons/lore/repos/{}/external", numeric(&empty)), json!({"name": "planted", "upstream_url": "https://github.com/octocat/Hello-World"})),
+        (format!("/addons/lore/repos/{}/link", numeric(&empty)), json!({"repoName": "repo"})),
+    ] {
+        let (status, answer) = call(&f, "guest", Method::POST, &uri, Some(body)).await;
+        assert_eq!((status, answer["error"].as_str()), (StatusCode::FORBIDDEN, Some(GUEST_REFUSED)), "{uri} {answer}");
+    }
+    assert!(f.state.wdb.lore_get_repo(numeric(&empty)).await.unwrap().is_none(), "no repo was attached");
 }

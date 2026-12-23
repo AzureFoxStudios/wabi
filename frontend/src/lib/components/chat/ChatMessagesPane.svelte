@@ -2,9 +2,10 @@
 	import { onDestroy } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
-	import { channelHistoryLoading, channels, serverMembers, users, type Message, type User } from '$lib/socket';
+	import { channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
+	import { composerPostingBlocked } from './composerPrivacy';
 	import MessageList from '../MessageList.svelte';
 	import PinnedMessages from '../PinnedMessages.svelte';
 	import Icon from '../ui/Icon.svelte';
@@ -52,6 +53,9 @@
 		const composer = document.querySelector<HTMLTextAreaElement>('.composer__field textarea');
 		composer?.focus();
 	}
+
+	/** Nothing to write with here (an Announcement channel); the composer's place says why. */
+	$: postingBlocked = composerPostingBlocked($channels.find((channel) => channel.id === currentChannel)?.type, $currentUser?.highestRole);
 
 	// ---- an empty room says what is missing and what happens next (§7.16, §8.3)
 	$: roomChannel = $channels.find((channel) => channel.id === currentChannel) ?? null;
@@ -142,6 +146,7 @@
 					<h2 class="stream-start__title"><span class="stream-start__hash" aria-hidden="true">#</span>{roomName}</h2>
 					{#if roomTopic}<p class="stream-start__desc">{roomTopic}</p>{/if}
 				{/if}
+				{#if !postingBlocked}
 				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle}</p>
 				<div class="stream-start__actions">
 					<button class="w-btn w-btn--primary w-btn--sm" type="button" on:click={focusComposer}>
@@ -149,6 +154,7 @@
 						{emptyStateActionLabel}
 					</button>
 				</div>
+				{/if}
 			</div>
 		{:else if filteredMessages.length === 0 && searchInput}
 			<!-- The count is said (and announced) once, by the search toolbar or the masthead's

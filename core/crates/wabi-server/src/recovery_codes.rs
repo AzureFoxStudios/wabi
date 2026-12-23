@@ -254,9 +254,15 @@ pub(crate) async fn recover(
     operations: InstanceOperations,
     io: Option<socketioxide::SocketIo>,
     secret: String,
+    tailcat: Arc<wabi_tailcat::TailcatManager>,
 ) -> Result<bool> {
     operations
         .spawn(async move {
+            // A wrong code never takes the write lock, so a flood of them does
+            // not queue in front of the right one.
+            if codes.read().await.get(&digest) != Some(&user_id) {
+                return Ok(false);
+            }
             // Fixed lock order: codes -> revocations -> owner. No other code path
             // acquires this set in reverse. Auth cannot observe partial publication.
             let mut codes = codes.write_owned().await;
@@ -293,6 +299,7 @@ pub(crate) async fn recover(
             removals.credentials_changed(&wabidb::projections::auth_revocations::Operation::GlobalFloor { epoch });
             revocations.epoch = epoch;
             *owner = Some(user_id);
+            crate::api::tailcat::refresh_private_access(&tailcat);
             drop(owner);
             drop(revocations);
             drop(codes);

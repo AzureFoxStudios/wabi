@@ -43,6 +43,9 @@ pub struct MemberKeyRecord {
     pub created_at: String,
 }
 
+/// Start of the error when keys.json exists but cannot be read.
+pub const KEYS_UNREADABLE: &str = "The saved device keys could not be read";
+
 fn default_allowed() -> bool {
     true
 }
@@ -104,11 +107,22 @@ impl TailcatStore {
         self.write_json_atomic(&self.settings_path(), settings)
     }
 
+    /// The saved device keys for display; empty when the file cannot be read.
+    /// Anything that decides access or writes the file uses `try_load_keys`.
     pub fn load_keys(&self) -> Vec<MemberKeyRecord> {
-        std::fs::read_to_string(self.keys_path())
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+        self.try_load_keys().unwrap_or_default()
+    }
+
+    /// The saved device keys. A missing file is an empty list; a file that
+    /// cannot be read or parsed is an error, never an empty list. The error
+    /// carries no file content.
+    pub fn try_load_keys(&self) -> anyhow::Result<Vec<MemberKeyRecord>> {
+        let raw = match std::fs::read(self.keys_path()) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => anyhow::bail!("{KEYS_UNREADABLE} ({})", e.kind()),
+        };
+        serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("{KEYS_UNREADABLE}"))
     }
 
     pub fn save_keys(&self, keys: &[MemberKeyRecord]) -> anyhow::Result<()> {

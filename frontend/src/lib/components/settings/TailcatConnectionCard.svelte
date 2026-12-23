@@ -18,8 +18,11 @@
 	import {
 		getTailcatConnectInfo,
 		registerTailcatKey,
+		TailcatApiError,
 		type TailcatConnectInfo
 	} from '$lib/api/tailcat';
+	import { tailcatCardState } from '$lib/tailcatCardState';
+	import { tailcatRegisterErrorKey } from '$lib/tailcatRegisterError';
 
 	let info: TailcatConnectInfo | null = $state(null);
 	let tunnel: { connected: boolean; socksPort: number | null; proxyPort: number | null } | null =
@@ -28,8 +31,21 @@
 	let error = $state('');
 	let notice = $state('');
 	let label = $state('');
+	/** Why the last status check failed: an HTTP status, 0 without one, null when it did not. */
+	let refusedStatus: number | null = $state(null);
 
 	const desktop = $derived(isTauriRuntime());
+	const card = $derived(tailcatCardState({ info, desktop, connected: tunnel?.connected === true, refusedStatus }));
+	const LABELS = {
+		connected: 'tail.state_connected', members_only: 'tail.state_members_only', error: 'tail.state_unknown',
+		checking: 'privacy.state.checking_short', not_offered: 'tail.state_not_offered', needs_app: 'tail.state_needs_app',
+		not_registered: 'tail.state_not_registered', registered: 'tail.state_registered'
+	} as const;
+	const HINTS = {
+		connected: 'tail.hint_disconnect', members_only: 'tail.hint_members_only', error: 'tail.hint_connect_usual',
+		checking: 'tail.hint_asking', not_offered: 'tail.hint_connect_usual', needs_app: 'tail.hint_browser',
+		not_registered: 'tail.hint_register', registered: 'tail.hint_connecting'
+	} as const;
 	const TUNNEL_CLOSED = 'Tunnel closed. Choose your server address from the sign-in screen.';
 
 	async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -47,9 +63,12 @@
 				);
 			}
 			info = await getTailcatConnectInfo(getAuthToken());
+			refusedStatus = null;
 		} catch (e) {
 			console.warn('[Private access] status check failed:', e);
-			error = $_('tail.err_status');
+			refusedStatus = e instanceof TailcatApiError ? e.status : 0;
+			// "Members only" is an answer, not a failure: the card says it.
+			if (refusedStatus !== 403) error = $_('tail.err_status');
 		}
 	}
 
@@ -65,7 +84,7 @@
 			await refresh();
 		} catch (e) {
 			console.warn('[Private access] registration failed:', e);
-			error = $_('tail.err_register');
+			error = $_(tailcatRegisterErrorKey(e instanceof TailcatApiError ? e.status : undefined));
 		} finally {
 			busy = false;
 		}
@@ -140,33 +159,21 @@
 		<div class="w-srow">
 			<div class="w-srow__text">
 				<p class="w-srow__label">
-					{#if desktop && tunnel?.connected}{$_('tail.state_connected')}{:else if info === null}{$_('privacy.state.checking_short')}{:else if !info.enabled}{$_('tail.state_not_offered')}{:else if !desktop}{$_('tail.state_needs_app')}{:else if !info.registered}{$_('tail.state_not_registered')}{:else}{$_('tail.state_registered')}{/if}
+					{$_(LABELS[card])}
 				</p>
 				<p class="w-srow__hint">
-					{#if desktop && tunnel?.connected}
-						{$_('tail.hint_disconnect')}
-					{:else if info === null}
-						{$_('tail.hint_asking')}
-					{:else if !info.enabled}
-						{$_('tail.hint_connect_usual')}
-					{:else if !desktop}
-						{$_('tail.hint_browser')}
-					{:else if !info.registered}
-						{$_('tail.hint_register')}
-					{:else}
-						{$_('tail.hint_connecting')}
-					{/if}
+					{$_(HINTS[card])}
 				</p>
 			</div>
 			<div class="w-srow__control">
-				{#if desktop && tunnel?.connected}
+				{#if card === 'connected'}
 					<button type="button" class="w-btn w-btn--sm" disabled={busy} aria-busy={busy} onclick={disconnect}>{$_('tail.disconnect')}</button>
-				{:else if info?.enabled && desktop && info.registered}
+				{:else if card === 'registered'}
 					<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={busy} aria-busy={busy} onclick={connect}>{busy ? $_('tail.connecting') : $_('tail.connect')}</button>
 				{/if}
 			</div>
 		</div>
-		{#if info?.enabled && desktop && !info.registered && !tunnel?.connected}
+		{#if card === 'not_registered'}
 			<div class="w-srow">
 				<div class="w-srow__text">
 					<label class="w-srow__label" for="tailcat-label">{$_('tail.device_label')}</label>

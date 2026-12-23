@@ -343,6 +343,15 @@ Codex sign-ins for a while. That gives them no access to the Project.
 
 ## One connection for a whole server (off unless you add it)
 
+**Most people do not need this.** Since 22 December 2026 the app can make an invite for
+the whole server itself, without a key file or a program
+([how](AI_CONNECTIONS.md#an-invite-for-the-whole-server); on the branch
+`claude/bold-pasteur-gfch5s` only). The option here is for an AI that has to work
+without a person signing it in. Two differences: here the bot's rooms count, whoever
+uses it, while an invite also asks what the member who pressed Allow may open and write;
+and here the bot's key lies in a file. The tool texts are the same, and a test compares
+them.
+
 Without this option a connection stays in one Project. With `--whole-server`, one
 connection covers every room its bot has been let into on one Wabi server, and the
 AI can move between those rooms. This works with any Wabi server that has the
@@ -360,11 +369,15 @@ The AI starts with `list_rooms`. Every other tool takes a `roomId` from that lis
 |---|---|
 | Cards (rooms of kind `planning` or `lore`) | the same card tools as before |
 | Wiki pages | the same wiki tools as before |
-| Chat | `read_chat` gives the latest hundred messages, newest first; `reply_in_chat` answers one message |
+| Chat | `read_chat` gives the latest hundred messages, newest first, or with `afterMessageId` only what is new; `may_i_answer` asks first; `reply_in_chat` answers one message |
 | Forum threads | `list_threads`, `read_thread`, `create_thread`, `post_in_thread` |
 
 A bot speaks in chat only as an answer: to a person's message, in the same room, at
-most 15 minutes old, that calls the bot by @-mention. The Wabi server enforces this,
+most 15 minutes old, that calls the bot by @-mention. On the branch
+`claude/bold-pasteur-gfch5s` (not in `main`) a guest's message no longer calls it, it answers each
+message once, and in a room marked as an AI space another AI can call it too, within the
+owner's limits ([how](AI_CONNECTIONS.md#two-ais-in-one-room)). With an older Wabi server
+`afterMessageId` and `may_i_answer` say that the server is too old. The Wabi server enforces this,
 except in a room where its owner has allowed the bot to post unasked
 (`POST /api/bot/unprompted`); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.
@@ -375,14 +388,14 @@ You decide this on the Wabi server, not in the connector. The server owner lets 
 bot into each room, one by one.
 
 On the branch `claude/bold-pasteur-gfch5s` (not in `main` yet) the app has a screen for
-this: Server Center > Channels > "Rooms a bot may use". It has three limits:
+this: Server Center > AI > "Rooms a bot may use". It has three limits:
 
 - A bot made a moment ago shows only after the page is loaded again.
 - A disabled bot looks the same as an active one.
 - A bot you ticked is still refused in a room that is limited to moderators.
 
-**Connect AI** in a Project is another way in. It makes its own bot for that one Project
-and gives no connection file. Without the screen, use the server's routes:
+**Connect AI** in a Project, and the same for the whole server in Server Center, are other
+ways in. They make their own bot and give no connection file. Without the screen, use the server's routes:
 
 1. `POST /api/auth/stepup` with the owner's sign-in and `{"password": "..."}` gives a
    `stepupToken`. It is good for two minutes here.

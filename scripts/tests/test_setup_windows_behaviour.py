@@ -169,6 +169,15 @@ def run_pwsh(script: pathlib.Path, *args: str, cwd: pathlib.Path | None = None, 
                           capture_output=True, text=True, timeout=120, env=env, cwd=cwd, preexec_fn=before)
 
 
+def one_line(text: str) -> str:
+    """PowerShell's error text without its colours and its bars, on one line.
+
+    PowerShell wraps an error to the width of the window, and that width differs
+    between machines, so a sentence can be cut anywhere.
+    """
+    return ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', text).split())
+
+
 def marked_json(stdout: str, mark: str):
     for line in stdout.splitlines():
         if line.startswith(mark):
@@ -373,7 +382,7 @@ class WindowsSetupBehaviourTest(unittest.TestCase):
         self.assertIsNone(out['json'], 'the script returned a result')
         self.assertTrue(out['env'] == text.encode('utf-8'), '.env changed although the script stopped')
         self.assertEqual(out['files'], ['.env', 'frontend/'])
-        self.assertIn('The server refuses to start unless it is true or false', out['stderr'])
+        self.assertIn('The server refuses to start unless it is true or false', one_line(out['stderr']))
 
     def test_next_steps_name_the_relay_for_the_fresh_result(self):
         out = self.run_ok(None, self.PUBLIC, True)
@@ -474,7 +483,7 @@ class WindowsEnvLineFormsTest(unittest.TestCase):
         self.assertNotEqual(out['code'], 0, 'the script did not stop')
         self.assertIsNone(out['json'], 'the script returned a result')
         self.assertTrue(out['env'] == text.encode('utf-8'), '.env changed although the script stopped')
-        self.assertIn('The server refuses to start unless it is true or false', out['stderr'])
+        self.assertIn('The server refuses to start unless it is true or false', one_line(out['stderr']))
 
     def test_relative_root_from_another_working_directory_finds_the_relay_lines(self):
         out = self.run_ok('WABI_TURN_ENABLED = false\n', relative_root=True)
@@ -498,11 +507,11 @@ TODAY_ENV_KEYS = [
     'MEDIA_SRT_BASE_PORT', 'MEDIA_GATEWAY_ORIGIN_URL', 'MEDIA_GATEWAY_REGION',
     'MEDIA_GATEWAY_HEARTBEAT_INTERVAL_MS', 'MEDIA_GATEWAY_SESSION_SYNC_INTERVAL_MS', 'SFU_PROVIDER',
     'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'CLOUDFLARE_TUNNEL_TOKEN', 'TUNNEL_CONNECTOR',
-    'OPENMOJI_VERSION', 'ENABLE_TURN_PROFILE', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'OPENMOJI_VERSION', 'ENABLE_TURN_PROFILE',
     'VITE_ENABLE_GOOGLE_STUN', 'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY',
 ]
 TODAY_FRONTEND_ENV_KEYS = [
-    'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY', 'VITE_TURN_SERVER', 'VITE_TURN_PORT', 'VITE_USE_TURNS',
+    'VITE_SOCKET_URL', 'VITE_GIPHY_API_KEY',
     'VITE_ENABLE_GOOGLE_STUN', 'VITE_VIDEO_COMPRESSION_CLIENT_METRICS',
 ]
 
@@ -554,9 +563,12 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         return raw.decode('utf-8-sig').splitlines()
 
     def assert_no_secret(self, text: str, secrets: list[str]):
+        # Also without spaces: a wrapped error can cut a value in two.
+        joined = one_line(text).replace(' ', '')
         for secret in secrets:
             if secret:
                 self.assertFalse(secret in text, 'the output holds a secret value')
+                self.assertFalse(one_line(secret).replace(' ', '') in joined, 'the output holds a secret value')
 
     def test_rerun_keeps_unowned_lines_and_saves_one_copy(self):
         old = '\n'.join(self.UNOWNED + ['FRONTEND_URL=http://localhost:3001']) + '\n'
@@ -619,6 +631,18 @@ class WindowsRerunKeepsLinesTest(unittest.TestCase):
         self.assertNotIn('test-giphy', out['stdout'])
         given = self.run_ok(root, self.PUBLIC, giphy='test-giphy-2')
         self.assertEqual(env_lines(given['frontend_env'])['VITE_GIPHY_API_KEY'], ['test-giphy-2'])
+
+    def test_google_stun_stays_as_it_is_and_is_said_when_on(self):
+        notice = 'Google STUN is on in frontend/.env.'
+        root = make_root(self.tmp, None, {'frontend/.env': 'VITE_ENABLE_GOOGLE_STUN=true\n'})
+        out = self.run_ok(root, self.PUBLIC)
+        self.assertEqual(env_lines(out['frontend_env'])['VITE_ENABLE_GOOGLE_STUN'], ['true'])
+        self.assertIn(notice, json.dumps(out['json']))
+        shutil.rmtree(root)
+        fresh = self.run_ok(make_root(self.tmp, None), self.PUBLIC)
+        self.assertEqual(env_lines(fresh['frontend_env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
+        self.assertEqual(env_lines(fresh['env'])['VITE_ENABLE_GOOGLE_STUN'], ['false'])
+        self.assertNotIn(notice, json.dumps(fresh['json']))
 
     def test_a_replaced_giphy_key_is_named_but_not_shown(self):
         root = make_root(self.tmp, None, {'frontend/.env': 'VITE_GIPHY_API_KEY=test-giphy-old\n'})
@@ -794,8 +818,10 @@ class WindowsRerunKeysTest(unittest.TestCase):
         self.assertRegex(value, r'^[A-Za-z0-9+/=]+$')
 
     def assert_not_shown(self, out: dict, *values: str):
+        text = out['stdout'] + out['stderr']
+        joined = one_line(text).replace(' ', '')
         for value in values:
-            self.assertFalse(value in out['stdout'] + out['stderr'], 'the output holds a key or part of one')
+            self.assertFalse(value in text or value in joined, 'the output holds a key or part of one')
 
     def sign_in_key_lines(self, out: dict) -> list[str]:
         return [line for line in out['stdout'].splitlines()
@@ -992,8 +1018,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 text = f'WABI_JWT_KEY={old}\nJWT_SECRET={FAKE_JWT_SECRET}\n'
                 out = self.run_case(text)
                 self.stopped(out, text, ['.env', 'frontend/'])
-                self.assertIn('WABI_JWT_KEY in .env is not a sign-in key the server accepts', out['stderr'])
-                self.assertIn('the server will not start', out['stderr'])
+                self.assertIn('WABI_JWT_KEY in .env is not a sign-in key the server accepts', one_line(out['stderr']))
+                self.assertIn('the server will not start', one_line(out['stderr']))
                 self.assert_not_shown(out, old, FAKE_JWT_SECRET)
 
     def test_valid_wabi_jwt_key_is_kept_and_no_jwt_secret_is_written(self):
@@ -1039,8 +1065,8 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 out = self.run_case(text, SEGMENT)
                 self.stopped(out, text, ['.env', 'data/', 'data/wabi-server/', 'data/wabi-server/wabidb/',
                                          'data/wabi-server/wabidb/0000.seg', 'frontend/'])
-                self.assertIn(f'{name} in .env is not a sign-in key the server accepts', out['stderr'])
-                self.assertIn('on 2 lines', out['stderr'])
+                self.assertIn(f'{name} in .env is not a sign-in key the server accepts', one_line(out['stderr']))
+                self.assertIn('on 2 lines', one_line(out['stderr']))
                 self.assert_not_shown(out, 'q7-test-only', FAKE_WABI_JWT_KEY)
 
     def test_jwt_secret_on_two_lines_is_left_alone_and_named(self):
@@ -1159,7 +1185,7 @@ class WindowsRerunKeysTest(unittest.TestCase):
                               'the server will not start like that', '.env.bak-',
                               'everyone then signs in again',
                               '[System.Security.Cryptography.RandomNumberGenerator]'):
-                    self.assertIn(words, out['stderr'])
+                    self.assertIn(words, one_line(out['stderr']))
 
     def test_anything_but_a_start_up_file_in_the_database_folder_counts_as_data(self):
         # Only exact regular files qualify (bootstrap_guard.rs): a folder or a
@@ -1180,7 +1206,7 @@ class WindowsRerunKeysTest(unittest.TestCase):
                 out = self.run_case('FOO=bar\n', prepare=prepare)
                 self.assertNotEqual(out['code'], 0, 'the script did not stop')
                 self.assertTrue(out['env'] == b'FOO=bar\n', '.env changed although the script stopped')
-                self.assertIn('This server has data but no sign-in key', out['stderr'])
+                self.assertIn('This server has data but no sign-in key', one_line(out['stderr']))
 
     def test_start_up_files_alone_do_not_count_as_data(self):
         files = {'data/wabi-server/wabidb/.lock': b'', 'data/wabi-server/wabidb/.wabi-secret-publication.lock': b'',
@@ -1436,20 +1462,31 @@ class WindowsEnvReadingTest(unittest.TestCase):
                               outs[name]['error'])
 
     def test_a_relay_address_is_shown_only_when_it_looks_like_one(self):
-        shown = ('turn:192.0.2.8:3478', 'turns:relay.example:5349?transport=tcp', 'turn:[2001:db8::8]:3478')
-        hidden = ('turn:192.0.2.8:3478 WABI_TURN_SECRET=q7-relay-secret', 'turn:192.0.2.8:3478WABI_TURN_SECRET=q7-relay',
-                  'turn:me:q7-relay-secret@relay.example', 'q7-relay-secret')
+        shown = ('turn:192.0.2.8:3478', 'turns:relay.example:5349', 'turn:[2001:db8::8]:3478')
+        hidden = ('q7-relay-secret',)
+        # The server does not start with these and the relay on, so the script
+        # stops beside a switch of the operator and turns its own off.
+        refused = ('turns:relay.example:5349?transport=tcp', 'turn:192.0.2.8:3478 WABI_TURN_SECRET=q7-relay-secret',
+                   'turn:192.0.2.8:3478WABI_TURN_SECRET=q7-relay', 'turn:me:q7-relay-secret@relay.example')
         outs = self.run_all({f'{uri}, {switch}': {'env': f'{self.KEYS}WABI_TURN_URI={uri}\nWABI_TURN_ENABLED=true\n{mark}'}
-                             for uri in (*shown, *hidden)
+                             for uri in (*shown, *hidden, *refused)
                              for switch, mark in (('by hand', ''), ('own switch', 'SETUP_WINDOWS_CALL_RELAY_SWITCH=true\n'))})
         for name, out in outs.items():
             with self.subTest(case=name):
                 self.assert_not_shown(out, 'q7')
-                self.ok(out)
-                self.assert_kept(out)
-                uri = name.rpartition(', ')[0]
-                self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. WABI_TURN_',
-                              out['text'])
+                uri, _, switch = name.rpartition(', ')
+                if uri in refused and switch == 'by hand':
+                    self.assert_stopped(out, 'WABI_TURN_URI in .env is not one the server accepts')
+                elif uri in refused:
+                    self.ok(out)
+                    self.assertTrue(f'\nWABI_TURN_URI={uri}\nWABI_TURN_ENABLED=false\n'.encode() in out['env'],
+                                    'the relay lines are not as they should be')
+                    self.assertNotIn('relay.example', out['text'])
+                else:
+                    self.ok(out)
+                    self.assert_kept(out)
+                    self.assertIn(f'Call relay: on at {uri if uri in shown else "the address in WABI_TURN_URI"}. '
+                                  'WABI_TURN_', out['text'])
 
     def test_other_settings_that_ran_together_are_not_shown(self):
         lost = 'WABI_TURN_SECRET=q7-relay-secret'
@@ -1853,7 +1890,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
                     self.assertIn('podman compose --profile turn up -d --build', done.stdout)
                 else:
                     self.assertNotEqual(done.returncode, 0, 'the script did not stop')
-                    self.assertIn('The server refuses to start unless it is true or false', done.stderr)
+                    self.assertIn('The server refuses to start unless it is true or false', one_line(done.stderr))
                     self.assertFalse(changed, '.env changed although the script stopped')
 
     # A quoted value that runs over several lines
@@ -2117,7 +2154,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
 
     def test_an_unanswered_question_keeps_a_value_it_cannot_read(self):
         line = 'TURN_EXTERNAL_IP=${HOST_IP}'
-        env = f'{self.KEYS}HOST_IP={self.PUBLIC}\n{line}\nVITE_TURN_SERVER=turn.example\n'
+        env = f'{self.KEYS}HOST_IP={self.PUBLIC}\n{line}\n'
         site = 'FRONTEND_URL: https://chat.example.org\n'
         outs = self.run_all({
             'relay on': {'env': env + self.OWN_RELAY, 'public_ip': ''},
@@ -2164,8 +2201,6 @@ class WindowsEnvReadingTest(unittest.TestCase):
             'longer list and own realm': {'no_domain_answer': True, 'env': (
                 f'{self.KEYS}FRONTEND_URL=http://localhost:9\nTURN_REALM=calls.example\n'
                 f'ALLOWED_ORIGINS=http://localhost:9,http://192.0.2.7,{origins}\n')},
-            'a relay name of its own': {'public_ip': '', 'env': f'{self.KEYS}VITE_TURN_SERVER=calls.example\n',
-                                       'files': {'frontend/.env': 'VITE_TURN_SERVER=calls.example\n'}},
             'an address without a domain': {'no_domain_answer': True, 'env': (
                 f'{self.KEYS}PUBLIC_URL=http://192.0.2.10:8000\nTURN_REALM=192.0.2.9\n')},
         })
@@ -2178,9 +2213,6 @@ class WindowsEnvReadingTest(unittest.TestCase):
         self.assertEqual(new['TURN_REALM'], ['calls.example'])
         self.assertIn('192.0.2.7', new['ALLOWED_ORIGINS'][0])
         self.assertNotEqual(new['FRONTEND_URL'], ['http://localhost:9'])
-        out = self.ok(outs['a relay name of its own'])
-        self.assert_kept(out)
-        self.assertEqual(env_lines(out['frontend'])['VITE_TURN_SERVER'], ['calls.example'])
         out = self.ok(outs['an address without a domain'])
         self.assert_kept(out)
         self.assertEqual(env_lines(out['env'])['FRONTEND_URL'], ['http://192.0.2.10:8000'])
@@ -2433,9 +2465,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
             'same address': {'env': env}, 'no answer': {'env': env, 'public_ip': ''},
             'new address': {'env': env, 'public_ip': '198.51.100.4'}, 'twice': {'env': env, 'runs': 2},
         })
-        warning = ('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY, so the bundled relay '
-                   "would refuse the server's relay passwords. Delete WABI_TURN_SECRET unless it belongs to another "
-                   'relay.')
+        warning = ('WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine\'s bundled relay, '
+                   'calls through it will fail; if it is another relay, this is expected.')
         for name, out in outs.items():
             with self.subTest(case=name):
                 self.ok(out)
@@ -2461,7 +2492,7 @@ class WindowsEnvReadingTest(unittest.TestCase):
             with self.subTest(case=name):
                 self.assert_kept(self.ok(out))
                 self.assertTrue(out['result']['RelayOn'])
-                self.assertEqual('Warning: WABI_TURN_SECRET in .env (set by you) differs from TURN_HMAC_KEY' in out['text'],
+                self.assertEqual('WABI_TURN_SECRET in .env differs from TURN_HMAC_KEY. If WABI_TURN_URI is' in out['text'],
                                  name == 'another secret')
                 self.assert_not_shown(out, 'q7', FAKE_RELAY_KEY)
 
@@ -2482,8 +2513,8 @@ class WindowsEnvReadingTest(unittest.TestCase):
                 self.assertEqual(env_lines(out['env'])['WABI_TURN_ENABLED'], ['false'])
                 self.assertFalse(out['result']['RelayOn'])
                 self.assertEqual(delete in out['text'], name in ('own address', 'empty address'))
-                self.assertEqual('set WABI_TURN_ENABLED=true in .env yourself. If not, delete WABI_TURN_SECRET'
-                                 in out['text'], name == 'off by this script')
+                self.assertEqual('If that address is right, set WABI_TURN_ENABLED=true in .env yourself' in out['text'],
+                                 name == 'off by this script')
                 self.assert_not_shown(out, 'q7')
 
 
@@ -2522,7 +2553,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
                 self.assertTrue((root / name).read_bytes() == text.encode(), f'{name} is not as it was')
             self.assertEqual([name for name in out['files'] if '.bak-' in name], [])
         # PowerShell breaks long error lines, so compare the words only.
-        out['error'] = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        out['error'] = one_line(out['stderr'])
         self.assertIn('No file was changed', out['error'])
         for text in (out['stdout'], out['error']):
             self.assertFalse(FAKE_ROOT_KEY in text or FAKE_RELAY_KEY in text, 'the output holds a secret value')
@@ -2552,7 +2583,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
                         (root / folder).mkdir()
                     out = run_in_root(pathlib.Path(tmp), root, self.PUBLIC, True, file_limit=file_limit)
                     self.assertNotEqual(out['code'], 0, 'the script did not stop')
-                    self.assertIn('No file was changed', ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split()))
+                    self.assertIn('No file was changed', one_line(out['stderr']))
                     self.assertEqual([name for name in out['files'] if not name.endswith('/')], [])
 
     def test_a_copy_that_does_not_fit_is_not_left_half_written(self):
@@ -2574,7 +2605,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
             copies = list(root.glob('.env.bak-*'))
             self.assertEqual(len(copies), 1)
             self.assertTrue(copies[0].read_bytes() == self.ENV.encode(), 'the copy is not the old .env')
-            error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+            error = one_line(out['stderr'])
             self.assertIn(f'The old text of .env is in {copies[0].name}: put it back from there before you start', error)
             self.assertNotIn('No file was changed', error)
 
@@ -2594,7 +2625,7 @@ class WindowsFailedWriteTest(unittest.TestCase):
             self.assertTrue((root / '.env').read_bytes() == self.ENV.encode(), '.env is not as it was')
             self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o444)
             copies = [copy.name for copy in root.glob('.env.bak-*')]
-        error = ' '.join(re.sub(r'\x1b\[[0-9;]*m|\|', ' ', out['stderr']).split())
+        error = one_line(out['stderr'])
         self.assertIn('Could not write Caddyfile', error)
         self.assertIn('No file was changed', error)
         for text in (out['stdout'], error):
@@ -2660,7 +2691,6 @@ class WindowsUnansweredQuestionsTest(unittest.TestCase):
         env = (self.root / '.env').read_bytes()
         env = env.replace(b'ALLOWED_ORIGINS=', b'ALLOWED_ORIGINS=http://192.0.2.7:3001,')
         env = env.replace(f'TURN_REALM={self.DOMAIN}'.encode(), b'TURN_REALM=calls.example.org')
-        env = env.replace(f'VITE_TURN_SERVER={self.PUBLIC}'.encode(), b'VITE_TURN_SERVER=turn.example.org')
         (self.root / '.env').write_bytes(env)
         with (self.root / 'Caddyfile').open('a') as caddyfile:
             caddyfile.write('# my own line\n')

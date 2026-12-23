@@ -10,7 +10,8 @@
 //! decides who may read that room); a refused tag gets 403 "channel tag
 //! refused" whatever the reason (no such room, a DM or group the caller is not
 //! in, a ban, a role gate, an ordinary room not joined by a non-admin), and
-//! nothing is stored. `messageId` is not checked. A duplicate upload of bytes
+//! nothing is stored. A caller who is muted there or timed out is refused too,
+//! and told so. `messageId` is not checked. A duplicate upload of bytes
 //! already stored returns the first upload's details and keeps its labels
 //! (uploader, channelId, messageId); the later caller's tag is not recorded.
 //!
@@ -94,12 +95,20 @@ async fn upload_blob(
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
     }
-    // The room tag is a label, so this is the ordinary room access check, not
-    // the posting check. Every refusal gets the same answer, so the route
-    // does not tell a caller whether a room exists.
+    // The room tag is a label, so this is the ordinary room access check; an
+    // Announcement channel takes labels from staff only, as it takes everything
+    // else, and a file put in a channel is a contribution, so the caller's own
+    // mute or timeout refuses it and says so. Every other refusal gets the same
+    // answer, so the route does not tell a caller whether a room exists.
     if let Some(channel_id) = q.channel_id.as_deref() {
-        match crate::channel_access::require_access(&state, auth.user_id, channel_id).await {
-            Ok(_) => {}
+        let tagged = async {
+            let channel = crate::channel_access::require_access(&state, auth.user_id, channel_id).await?;
+            crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
+            crate::channel_access::require_unrestricted(&state, auth.user_id, channel_id).await
+        };
+        match tagged.await {
+            Ok(()) => {}
+            Err(refusal @ crate::error::AppError::Restricted { .. }) => return Err(BlobApiError::Restricted(refusal)),
             Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => {
                 return Err(BlobApiError::TagRefused);
             }
@@ -342,6 +351,7 @@ async fn list_blobs(
             is_owner,
             meta.channel_id.as_deref(),
             meta.uploaded_by.as_deref() == Some(caller.as_str()),
+            meta.uploaded_at.timestamp_micros(),
             &mut hidden_cache,
         )
         .await
@@ -370,6 +380,8 @@ pub enum BlobApiError {
     TagUnavailable,
     /// The owner turned downloads by fingerprint off for bots.
     BotRefused,
+    /// The caller is muted or timed out in the room the upload names.
+    Restricted(crate::error::AppError),
 }
 
 impl From<BlobRegistryError> for BlobApiError {
@@ -380,7 +392,11 @@ impl From<BlobRegistryError> for BlobApiError {
 
 impl IntoResponse for BlobApiError {
     fn into_response(self) -> axum::response::Response {
+        if let BlobApiError::Restricted(refusal) = self {
+            return refusal.into_response();
+        }
         let (status, body) = match &self {
+            BlobApiError::Restricted(_) => (StatusCode::FORBIDDEN, "restricted"),
             BlobApiError::Registry(BlobRegistryError::NotFound) | BlobApiError::NotFound => {
                 (StatusCode::NOT_FOUND, "blob not found")
             }

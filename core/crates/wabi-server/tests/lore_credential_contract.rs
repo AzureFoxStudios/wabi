@@ -125,7 +125,7 @@ async fn connect_token(state: &AppState, uid: u64, channel: i64, scopes: &str) -
     let hash = hex::encode(Sha256::digest(token.as_bytes()));
     state
         .wdb
-        .lore_mint_token(&hash, channel, uid as i64, scopes)
+        .lore_mint_token(&hash, channel, uid as i64, scopes, chrono::Utc::now().timestamp_micros())
         .await
         .unwrap();
     (token, hash)
@@ -695,7 +695,7 @@ async fn token_management_is_self_service_unless_admin_and_prefix_collisions_fai
     for hash in &hashes {
         state
             .wdb
-            .lore_mint_token(hash, channel, owner as i64, "read")
+            .lore_mint_token(hash, channel, owner as i64, "read", chrono::Utc::now().timestamp_micros())
             .await
             .unwrap();
     }

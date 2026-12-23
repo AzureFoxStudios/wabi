@@ -240,6 +240,7 @@
 					{#each offeredRoles as role (role.id)}
 						<div class="role-card">
 							<div><strong>{role.name}</strong>{#if role.description}<p>{role.description}</p>{/if}
+								{#if guidedRooms.some(room => room.roleId === role.id)}<p class="reception-hint">{$_('rb.role_opens')}</p>{/if}
 								{#each guidedRooms.filter(room => room.roleId === role.id) as room (room.id)}
 									<div class="guided-room"><span>#{room.name}</span>{#if room.description}<small>{room.description}</small>{/if}{#if myRoleIds.includes(role.id) && $channels.some(channel => channel.id === room.id)}<button type="button" onclick={() => openRoom(room.id)}>{$_('rb.open_room')}</button>{/if}</div>
 								{/each}

@@ -147,3 +147,18 @@ test('an accepted reorder is not rolled back by a later refusal', async () => {
   expect(get(channels).find(c => c.id === 'c')?.position).toBe(0);
   expect(get(channels).find(c => c.id === 'a')?.position).toBe(1);
 });
+
+test('a save carries who speaks in a listen-only room only when it was changed', async () => {
+  const { updateChannelSettings } = await import('./channelStore');
+  const sent: any[] = [];
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)).voiceSettings);
+    return new Response(JSON.stringify({ voiceSettings: { entryMode: 'listen_only', listenOnlySpeakers: 'moderators' } }));
+  }) as unknown as typeof fetch;
+  try {
+    await updateChannelSettings('voice', { voiceSettings: { listenOnlySpeakers: 'moderators' } });
+    await updateChannelSettings('voice', { voiceSettings: { userLimit: 5 } });
+    expect(sent).toEqual([{ listenOnlySpeakers: 'moderators' }, { userLimit: 5 }]);
+    expect(get(channels)[0].voiceSettings?.listenOnlySpeakers).toBe('moderators');
+  } finally { globalThis.fetch = originalFetch; }
+});

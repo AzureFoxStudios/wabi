@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › Channels: the server owner picks a bot, ticks the rooms it may use and saves.
+	 * Server Center › AI: the server owner picks a bot, ticks the rooms it may use and saves.
 	 * What to send, in which order, and what really got saved is decided in botRoomAccess.ts; the
 	 * list with its ticks is BotRoomList.svelte. Other admins see a sentence and no controls.
 	 */
@@ -9,8 +9,9 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { botAccounts, loadBotRooms, saveBotRooms, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason, type NotSentReason } from '$lib/botRoomAccess';
+	import { botAccounts, loadBotRooms, saveBotRooms, type BotAccount, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason, type NotSentReason } from '$lib/botRoomAccess';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoom, type BotRoomChoices } from '$lib/botRoomList';
+	import { botRoomsRequest, botRoomsSaves } from '$lib/botRoomsLink';
 	import { confirmAction } from '$lib/confirm';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { channels, currentUser, serverMembers, users } from '$lib/socket';
@@ -29,17 +30,22 @@
 	let saving = $state(false);
 	let loadProblem = $state<BotRoomReason | 'unread' | null>(null);
 	let sendProblem = $state<NotSentReason | null>(null);
+	let sendWait = $state('');
 	let failed = $state.raw<(BotRoomFailure & { name: string })[]>([]);
 	let saved = $state(false);
 	let epoch = 0;
 
+	let panel = $state<HTMLDetailsElement | null>(null);
 	let passwordField = $state<HTMLInputElement | null>(null);
 	let outcome = $state<HTMLElement | null>(null);
 
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	/** Changes only when the server, the account or its ownership does, not with every profile update. */
 	const realm = $derived(JSON.stringify([$activeServerUrl, $currentUser?.dbUserId ?? null, isOwner]));
-	const bots = $derived(botAccounts([$serverMembers, $users]));
+	/** A bot this panel was sent, which the member lists may not have yet. */
+	let sent = $state.raw<BotAccount | null>(null);
+	const listed = $derived(botAccounts([$serverMembers, $users]));
+	const bots = $derived(sent && !listed.some((bot) => bot.id === sent?.id) ? [...listed, sent] : listed);
 	const botName = $derived(bots.find((bot) => bot.id === botId)?.name ?? '');
 	const rooms = $derived(access ? botRoomList($channels, access) : []);
 	const planned = $derived(plannedChanges(rooms, choices));
@@ -72,7 +78,7 @@
 		loading = false; saving = false; loadProblem = null;
 		forget();
 	}
-	function retire() { clear(); botId = null; }
+	function retire() { clear(); botId = null; sent = null; }
 
 	$effect(() => { realm; untrack(retire); });
 	onMount(() => onAuthSessionCleared(retire));
@@ -80,18 +86,34 @@
 	// The password field is only there while a room is being added; so is what was typed in it.
 	$effect(() => { if (!open || !planned.add.length) password = ''; });
 
-	async function pick(select: HTMLSelectElement) {
-		const id = Number(select.value) || null;
+	/** False when the owner stays with the changes that are not saved yet. */
+	async function choose(id: number | null): Promise<boolean> {
 		if (dirty) {
 			const ticket = epoch;
 			const leave = await confirmAction({ title: $_('bot_rooms.discard_title', { values: { name: botName } }), body: $_('bot_rooms.discard_body'), confirm: $_('bot_rooms.discard'), cancel: $_('common.cancel') });
-			if (ticket !== epoch) return;
-			if (!leave) { select.value = String(botId ?? ''); return; }
+			if (ticket !== epoch || !leave) return false;
 		}
 		clear();
 		botId = id;
 		void load();
+		return true;
 	}
+
+	async function pick(select: HTMLSelectElement) {
+		if (!(await choose(Number(select.value) || null))) select.value = String(botId ?? '');
+	}
+
+	async function show(bot: BotAccount) {
+		botRoomsRequest.set(null);
+		if (!isOwner || saving) return;
+		sent = bot;
+		open = true;
+		if (botId !== bot.id && !(await choose(bot.id))) return;
+		await tick();
+		panel?.scrollIntoView({ block: 'start' });
+		panel?.querySelector('summary')?.focus({ preventScroll: true });
+	}
+	$effect(() => { const bot = $botRoomsRequest; if (bot) untrack(() => void show(bot)); });
 
 	async function load() {
 		if (botId === null || !isOwner) return;
@@ -117,8 +139,10 @@
 		saving = false;
 		if (result.kind === 'notSent') {
 			sendProblem = result.reason;
+			sendWait = result.wait ?? '';
 		} else {
 			choices = {};
+			botRoomsSaves.update((count) => count + 1);
 			access = result.kind === 'done' ? result.access : null;
 			if (result.kind === 'unread') loadProblem = 'unread';
 			else if (result.failed.length) failed = result.failed.map((room) => ({ ...room, name: nameOf.get(room.id) ?? room.id }));
@@ -131,7 +155,7 @@
 	}
 </script>
 
-<details class="bot-rooms" bind:open>
+<details class="bot-rooms" bind:open bind:this={panel}>
 	<summary>
 		<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
 		<strong>{$_('bot_rooms.title')}</strong>
@@ -184,7 +208,7 @@
 								{#if planned.add.length}<p>{$_('bot_rooms.to_add', { values: { rooms: names(planned.add) } })}</p>{/if}
 								{#if planned.remove.length}<p>{$_('bot_rooms.to_remove', { values: { rooms: names(planned.remove) } })}</p>{/if}
 							</div>
-							{#if sendProblem}<p class="note problem" role="alert" id="{uid}-problem">{$_(`bot_rooms.ns_${sendProblem}`)}</p>{/if}
+							{#if sendProblem}<p class="note problem" role="alert" id="{uid}-problem">{sendWait || $_(`bot_rooms.ns_${sendProblem}`)}</p>{/if}
 							{#if planned.add.length}
 								<label class="field">
 									<span>{$_('bot_rooms.password')}</span>

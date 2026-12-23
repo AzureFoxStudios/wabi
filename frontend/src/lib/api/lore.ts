@@ -1171,6 +1171,8 @@ export interface LoreRoleDef {
 export interface LoreRolesState {
 	roles: LoreRoleDef[];
 	defaultPolicy: LoreDefaultPolicy;
+	/** "Guests may change files"; anything but a clear yes is off. */
+	guestFileChanges: boolean;
 }
 
 /** Ordered capability ids the server understands. */
@@ -1240,7 +1242,8 @@ function normalizeLoreRolesState(payload: any): LoreRolesState | null {
 		roles: payload.roles
 			.map(normalizeLoreRoleDef)
 			.filter((r: LoreRoleDef | null): r is LoreRoleDef => r !== null),
-		defaultPolicy: payload.defaultPolicy === 'open' ? 'open' : 'view'
+		defaultPolicy: payload.defaultPolicy === 'open' ? 'open' : 'view',
+		guestFileChanges: payload.guestFileChanges === true
 	};
 }
 
@@ -1389,4 +1392,28 @@ export async function setLoreDefaultPolicy(
 		throw new Error('Reconnect to manage repository roles.');
 	}
 	return pending;
+}
+
+/** Let guests change files, or stop it. Resolves with fresh state. */
+export async function setLoreGuestFileChanges(token: string, allowed: boolean): Promise<LoreRolesState> {
+	void token;
+	const sock = resolveLoreRolesSocket();
+	const requestId = crypto.randomUUID();
+	const pending = awaitLoreRolesAck(sock, requestId);
+	try {
+		sock.emit('lore-roles-set-guest-files', { allowed, requestId });
+	} catch {
+		throw new Error('Reconnect to manage repository roles.');
+	}
+	return pending;
+}
+
+/** May guests change files on this server? Any failure reads as no. */
+export async function fetchLoreGuestAccess(token: string): Promise<boolean> {
+	try {
+		const res = await fetchWithTimeout(loreUrl('/guest-access'), { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+		return res.ok && ((await res.json()) as { guestFileChanges?: unknown }).guestFileChanges === true;
+	} catch {
+		return false;
+	}
 }

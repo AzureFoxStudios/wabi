@@ -1,3 +1,5 @@
+import { passwordWaitOf } from './passwordWait';
+
 export interface PasswordResetContext {
 	server: string;
 	actorId: number | null;
@@ -20,8 +22,11 @@ export function validateAdminPassword(password: string, confirmation: string): s
 	return null;
 }
 
-/** Name a refusal by its HTTP status. Never echo server text, which may carry internals. */
+/** Name a refusal by its HTTP status. Never echo server text, which may carry internals; the
+ * wait after too many wrong passwords is our own sentence. */
 function resetFailureMessage(failure: unknown): string {
+	const wait = passwordWaitOf(failure);
+	if (wait) return wait;
 	const { status, stage } = (failure ?? {}) as { status?: unknown; stage?: unknown };
 	if (status === 401 && stage === 'stepup') return 'Your own password was not accepted. Check it and try again.';
 	if (status === 403) return 'You are not allowed to reset this account’s password.';

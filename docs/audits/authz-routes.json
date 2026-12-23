@@ -32,6 +32,13 @@
   },
   {
    "method": "GET",
+   "path": "/addons/lore/guest-access",
+   "handler": "guest_access",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
+   "method": "GET",
    "path": "/addons/lore/health",
    "handler": "health_check",
    "source": "core/crates/wabi-server/src/api/lore.rs",
@@ -473,6 +480,13 @@
   },
   {
    "method": "GET",
+   "path": "/admin/server-rules",
+   "handler": "super::server_rules::get",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/admin/service-access",
    "handler": "admin_get",
    "source": "core/crates/wabi-server/src/api/service_access.rs",
@@ -522,6 +536,13 @@
   },
   {
    "method": "GET",
+   "path": "/admin/users/name-clashes",
+   "handler": "list_name_clashes",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/admin/users/password-resets",
    "handler": "super::staff_resets::list",
    "source": "core/crates/wabi-server/src/api/admin.rs",
@@ -545,6 +566,20 @@
    "method": "GET",
    "path": "/ai-connections/project/{channel_id}",
    "handler": "list",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/ai-connections/server",
+   "handler": "list_server",
+   "source": "core/crates/wabi-server/src/api/ai_connect.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/ai-connections/server",
+   "handler": "create_server",
    "source": "core/crates/wabi-server/src/api/ai_connect.rs",
    "gate": null
   },
@@ -843,6 +878,13 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/may-answer",
+   "handler": "handle_may_answer",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/project-access",
    "handler": "handle_project_access",
@@ -1026,6 +1068,20 @@
   },
   {
    "method": "GET",
+   "path": "/conversation-bot-workspace/{channel_id}",
+   "handler": "read",
+   "source": "core/crates/wabi-server/src/api/conversation_bots.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/conversation-bot-workspace/{channel_id}",
+   "handler": "change",
+   "source": "core/crates/wabi-server/src/api/conversation_bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/conversation-notes/{channel_id}",
    "handler": "list_notes",
    "source": "core/crates/wabi-server/src/api/conversation_notes.rs",
@@ -1191,6 +1247,20 @@
    "handler": "revoke",
    "source": "core/crates/wabi-server/src/api/field.rs",
    "gate": "env:WABI_FIELD_PILOT"
+  },
+  {
+   "method": "GET",
+   "path": "/file-offers/me",
+   "handler": "read",
+   "source": "core/crates/wabi-server/src/api/file_offers.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/file-offers/me",
+   "handler": "change",
+   "source": "core/crates/wabi-server/src/api/file_offers.rs",
+   "gate": null
   },
   {
    "method": "POST",
@@ -2076,6 +2146,20 @@
   },
   {
    "method": "GET",
+   "path": "/server-center/members/{user_id}/timeouts",
+   "handler": "get_member_timeouts",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/members/{user_id}/timeouts/lift",
+   "handler": "lift_member_timeouts",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/server-center/privacy",
    "handler": "get_privacy",
    "source": "core/crates/wabi-server/src/api/server_center.rs",
@@ -2545,6 +2629,13 @@
   },
   {
    "method": "GET",
+   "path": "/voice-policy/{channel_id}/restrictions/{user_id}",
+   "handler": "get_restrictions_route",
+   "source": "core/crates/wabi-server/src/api/voice_policy.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/whiteboard/boards/{board_id}/document",
    "handler": "get_board_document",
    "source": "core/crates/wabi-server/src/api/whiteboard.rs",
@@ -2588,7 +2679,7 @@
   {
    "method": "GET",
    "path": "/wiki/{channel_id}/pages",
-   "handler": "list_pages",
+   "handler": "list_pages_with_names",
    "source": "core/crates/wabi-server/src/api/wiki.rs",
    "gate": null
   },
@@ -2609,7 +2700,7 @@
   {
    "method": "GET",
    "path": "/wiki/{channel_id}/pages/{page_id}",
-   "handler": "get_page",
+   "handler": "open_page",
    "source": "core/crates/wabi-server/src/api/wiki.rs",
    "gate": null
   },

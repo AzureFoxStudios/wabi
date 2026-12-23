@@ -579,7 +579,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		expect(dmLead.indexOf('{#if !phone}')).toBeLessThan(dmLead.indexOf('<PrivacyBadge'));
 		expect(dmLead.indexOf('{#if rulesTag}')).toBeGreaterThan(dmLead.indexOf('{#if !phone}'));
 		const dmActions = between(chatHeader, '{@render trail?.()}\n\t<div class="stage-a__actions"', '{@render moreMenu()}');
-		expect(dmActions).toContain('{#if isDM && peer && !phone}');
+		expect(dmActions).toContain('{#if isDM && peer && mayRing && !phone}');
 		// ⋯ on the phone: the privacy state first (every word from privacyState.ts), then the calls.
 		const phoneRows = between(chatHeader, 'if (conversation && phone && privacy) {', "items.push({ id: 'phone-sep', type: 'separator' });");
 		expect(phoneRows).toContain("id: 'privacy', label: words.word, icon: words.glyph, seal: true");

@@ -56,6 +56,7 @@ pub enum BgMsg {
         user_id: i64,
         username: String,
         highest_role: Option<String>,
+        device_proof: Option<String>,
     },
     LoginErr {
         request_id: u64,
@@ -348,6 +349,7 @@ impl App {
         if let Some(token) = config.token.clone() {
             api.set_token(token);
         }
+        api.set_device_proof(config.device_proof.clone());
         // Only show a "logged in" user when a token actually exists — a
         // remembered username without a token used to render a fake `● user`
         // header while every authenticated call failed.
@@ -1189,12 +1191,17 @@ impl App {
                     user_id,
                     username,
                     highest_role,
+                    device_proof,
                 } => {
                     if self.mode != AppMode::LoginLoading || request_id != self.login_request_id {
                         continue;
                     }
                     self.config.token = Some(token.clone());
                     self.config.username = Some(username.clone());
+                    if device_proof.is_some() {
+                        self.config.device_proof = device_proof.clone();
+                        self.api.set_device_proof(device_proof);
+                    }
                     let _ = self.config.save();
                     self.api.set_token(token);
                     self.user = Some(User {
@@ -2240,6 +2247,11 @@ impl App {
                     == self.config.server_url.trim_end_matches('/');
                 let mut api = ApiClient::new(&url);
                 if same_server {
+                    api.set_device_proof(self.config.device_proof.clone());
+                } else {
+                    self.config.device_proof = None;
+                }
+                if same_server {
                     // Reconnecting to the same server keeps its sign-in.
                     if let Some(token) = self.config.token.clone() {
                         api.set_token(token);
@@ -2312,6 +2324,7 @@ impl App {
                                         user_id: r.user_id,
                                         username: r.username,
                                         highest_role: r.highest_role,
+                                        device_proof: r.device_proof,
                                     })
                                     .await;
                             }

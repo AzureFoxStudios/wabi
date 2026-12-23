@@ -73,6 +73,9 @@ struct LoreRolesFile {
         default = "default_policy_view"
     )]
     default_policy: String,
+    /// "Guests may change files". Absent in files from before the setting: off.
+    #[serde(rename = "guestFileChanges", default)]
+    guest_file_changes: bool,
 }
 
 fn default_policy_view() -> String {
@@ -85,6 +88,7 @@ pub struct LoreRoleStore {
     path: PathBuf,
     roles: RwLock<HashMap<String, LoreRoleDef>>,
     default_policy: RwLock<String>,
+    guest_file_changes: RwLock<bool>,
 }
 
 impl LoreRoleStore {
@@ -113,6 +117,7 @@ impl LoreRoleStore {
                         path,
                         roles: RwLock::new(roles),
                         default_policy: RwLock::new(normalize_policy(&file.default_policy)),
+                        guest_file_changes: RwLock::new(file.guest_file_changes),
                     })
                 }
                 Err(e) => {
@@ -121,6 +126,7 @@ impl LoreRoleStore {
                         path,
                         roles: RwLock::new(HashMap::new()),
                         default_policy: RwLock::new("view".to_string()),
+                        guest_file_changes: RwLock::new(false),
                     })
                 }
             },
@@ -129,6 +135,7 @@ impl LoreRoleStore {
                     path,
                     roles: RwLock::new(seed_roles()),
                     default_policy: RwLock::new("view".to_string()),
+                    guest_file_changes: RwLock::new(false),
                 });
                 if let Err(e) = store.save() {
                     tracing::warn!(error = %e, "failed to persist seeded lore_roles.json");
@@ -141,6 +148,7 @@ impl LoreRoleStore {
                     path,
                     roles: RwLock::new(HashMap::new()),
                     default_policy: RwLock::new("view".to_string()),
+                    guest_file_changes: RwLock::new(false),
                 })
             }
         }
@@ -148,10 +156,15 @@ impl LoreRoleStore {
 
     /// Atomic-ish persist: write temp + rename (mirrors `PolicyStore`).
     pub fn save(&self) -> std::io::Result<()> {
+        self.write_file(self.guest_file_changes_allowed())
+    }
+
+    fn write_file(&self, guest_file_changes: bool) -> std::io::Result<()> {
         use std::io::Write;
         let file = LoreRolesFile {
             roles: self.list_roles(),
             default_policy: self.default_policy(),
+            guest_file_changes,
         };
         let bytes = serde_json::to_vec_pretty(&file)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -218,11 +231,30 @@ impl LoreRoleStore {
         self.default_policy() == "open"
     }
 
-    /// `{ roles: [...], defaultPolicy }` snapshot for socket emits.
+    /// May guests change what a Lore repo holds (owner's answer 5)? Off unless
+    /// an admin or the owner turned it on.
+    pub fn guest_file_changes_allowed(&self) -> bool {
+        self.guest_file_changes.read().map(|allowed| *allowed).unwrap_or(false)
+    }
+
+    /// Saved first, then in force: a failed save changes nothing. Callers hold
+    /// the membership writer, like every other change to this store.
+    pub fn set_guest_file_changes(&self, allowed: bool) -> Result<bool, String> {
+        self.write_file(allowed)
+            .map_err(|e| format!("Failed to persist lore roles: {e}"))?;
+        *self
+            .guest_file_changes
+            .write()
+            .map_err(|_| "role store unavailable".to_string())? = allowed;
+        Ok(allowed)
+    }
+
+    /// `{ roles: [...], defaultPolicy, guestFileChanges }` snapshot for socket emits.
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::json!({
             "roles": self.list_roles(),
             "defaultPolicy": self.default_policy(),
+            "guestFileChanges": self.guest_file_changes_allowed(),
         })
     }
 
@@ -547,5 +579,32 @@ mod tests {
         assert_eq!(slugify_name("Level Designer"), "level-designer");
         assert_eq!(slugify_name("  QA--Lead__X  "), "qa-lead-x");
         assert_eq!(slugify_name("!!!"), "");
+    }
+
+    #[test]
+    fn guest_file_changes_is_off_for_missing_field_missing_file_and_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lore_roles.json");
+        assert!(!LoreRoleStore::load(path.clone()).guest_file_changes_allowed(), "missing file");
+        for text in [r#"{"roles":[],"defaultPolicy":"open"}"#, "{broken", r#"{"roles":[],"guestFileChanges":"yes"}"#] {
+            std::fs::write(&path, text).unwrap();
+            assert!(!LoreRoleStore::load(path.clone()).guest_file_changes_allowed(), "{text}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        LoreRoleStore::load(path.clone()).set_guest_file_changes(true).unwrap();
+        let reopened = LoreRoleStore::load(path);
+        assert!(reopened.guest_file_changes_allowed());
+        reopened.set_default_policy("open").unwrap();
+        assert_eq!(reopened.snapshot()["guestFileChanges"], true, "another change keeps it");
+    }
+
+    #[test]
+    fn a_failed_save_leaves_guest_file_changes_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, "x").unwrap();
+        let store = LoreRoleStore::load(blocked.join("lore_roles.json"));
+        assert!(store.set_guest_file_changes(true).is_err());
+        assert!(!store.guest_file_changes_allowed());
     }
 }

@@ -20,8 +20,21 @@ pub enum AppError {
     #[allow(dead_code)]
     TooManyRequests(String),
 
+    /// Too many wrong passwords; seconds until the next try.
+    #[error("Too many wrong passwords; {seconds}s to wait")]
+    TooManyAttempts { seconds: u64 },
+
+    /// The server has more passwords to check than it can. Nobody's mistake.
+    #[error("Too many password checks at once")]
+    PasswordChecksBusy,
+
     #[error("Forbidden: {0}")]
     Forbidden(String),
+
+    /// The caller is muted or timed out here. `until` is the end (RFC 3339);
+    /// `None` when it has no end time.
+    #[error("{message}")]
+    Restricted { code: &'static str, message: String, until: Option<String> },
 
     #[error("Not found: {0}")]
     #[allow(dead_code)]
@@ -29,6 +42,10 @@ pub enum AppError {
 
     #[error("Conflict: {0}")]
     Conflict(String),
+
+    /// A check the answer depends on cannot be read right now. The text is sent.
+    #[error("Unavailable: {0}")]
+    ServiceUnavailable(String),
 
     #[error("Internal error: {0}")]
     Internal(String),
@@ -54,6 +71,16 @@ pub enum AppError {
 
     #[error("WDB error: {0}")]
     Wdb(#[from] wabidb::error::WabiError),
+}
+
+/// "1 second", "45 seconds", "2 minutes": rounded up, never down.
+fn plain_wait(seconds: u64) -> String {
+    let (count, unit) = if seconds > 90 {
+        (seconds.div_ceil(60), "minute")
+    } else {
+        (seconds.max(1), "second")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
 impl IntoResponse for AppError {
@@ -86,13 +113,50 @@ impl IntoResponse for AppError {
                     .into_response();
             }
         }
+        if let Self::TooManyAttempts { seconds } = self {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, seconds.to_string())],
+                Json(json!({
+                    "error": format!(
+                        "Too many wrong passwords were tried here. Wait {}, then try again.",
+                        plain_wait(seconds)
+                    ),
+                    "type": "TooManyAttempts",
+                    "retryAfter": seconds,
+                })),
+            )
+                .into_response();
+        }
+        if let Self::PasswordChecksBusy = self {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, "5")],
+                Json(json!({
+                    "error": "The server is checking a lot of passwords right now. Wait a moment, then try again.",
+                    "type": "PasswordChecksBusy",
+                    "retryAfter": 5,
+                })),
+            )
+                .into_response();
+        }
+        if let Self::Restricted { code, message, until } = self {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": message, "type": "Forbidden", "code": code, "until": until })),
+            )
+                .into_response();
+        }
         let error_type = match &self {
             Self::BadRequest(_) => "BadRequest",
             Self::Unauthorized(_) => "Unauthorized",
             Self::TooManyRequests(_) => "TooManyRequests",
-            Self::Forbidden(_) => "Forbidden",
+            Self::TooManyAttempts { .. } => "TooManyAttempts",
+            Self::PasswordChecksBusy => "PasswordChecksBusy",
+            Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",
+            Self::ServiceUnavailable(_) => "ServiceUnavailable",
             Self::Jwt(_) => "Jwt",
             Self::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if matches!(
@@ -114,6 +178,7 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Jwt(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),
             AppError::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if command == "user_identity" =>

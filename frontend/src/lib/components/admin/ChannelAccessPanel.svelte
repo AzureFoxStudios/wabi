@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { activeServerUrl } from '$lib/serverUrl';
+	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
@@ -9,6 +9,7 @@
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
 	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
 	import { watchAiSpaces } from '$lib/aiSpaceEvents';
+	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
@@ -27,6 +28,7 @@
 	let newName = $state('');
 	let newType = $state<CreateableChannelType>('text');
 	let creating = $state(false);
+	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
 
 	const TYPES: CreateableChannelType[] = ['text', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
@@ -91,9 +93,9 @@
 		if (!name || creating) return;
 		creating = true; error = ''; saved = '';
 		try {
-			const id = await createChannel(name, undefined, newType);
+			const id = await createChannel(name, undefined, newType, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(newType) ? { refused: (why) => (error = why) } : undefined);
 			if (!id) throw new Error($_('channel_access.no_create'));
-			newName = '';
+			newName = ''; letAiIn = false;
 			saved = $_('channel_access.created', { values: { name } });
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.create_failed'); }
 		finally { creating = false; }
@@ -113,6 +115,12 @@
 	function requestDelete(event: CustomEvent<{ channel: Channel }>) { editing = null; confirmDelete = event.detail.channel; }
 
 	$effect(() => { const server = $activeServerUrl; minRoles = {}; loading = true; busy = ''; saved = ''; void refresh(server); });
+	$effect(() => {
+		const server = $activeServerUrl; let current = true;
+		ais = []; letAiIn = false;
+		if (isOwner) void connectedServerAis(getServerUrl(), getAuthToken(server)).then((names) => { if (current) ais = names; });
+		return () => { current = false; };
+	});
 	$effect(() => { const server = $activeServerUrl; aiSpaces = { state: 'unknown' }; return watchAiSpaces(() => void refreshAiSpaces(server)); });
 </script>
 
@@ -138,6 +146,7 @@
 					{#each TYPES as type}<option value={type}>{$_(getChannelTypeLabelKey(type))}</option>{/each}
 				</select>
 			</label>
+			{#if ais.length && aiCanUse(newType)}<label class="w-choice"><input class="w-check" type="checkbox" bind:checked={letAiIn} /><span>{$_('cch.ai', { values: { names: ais.map((name) => `@${name}`).join(', ') } })}</span></label>{/if}
 			<button type="submit" class="w-btn w-btn--primary" disabled={!newName.trim() || creating}>{creating ? $_('channel_access.creating') : $_('channel_access.create')}</button>
 		</form>
 	{/if}
@@ -173,7 +182,7 @@
 </section>
 
 {#if editing}
-	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
+	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
 {/if}
 
 {#if confirmDelete}

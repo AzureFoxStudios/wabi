@@ -1,6 +1,10 @@
 import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
+import { _, currentLocale } from './i18n';
+import { getVoiceAdmission, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
+import { voiceRestrictionText } from './voiceRestrictionText';
+import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
 import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
@@ -1580,7 +1584,7 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 	const listenOnly = activeVoiceChannelId !== id;
 	run.operation = (async () => {
 		try {
-			await requestVoiceAdmission(socket, id, listenOnly, ensureChannelMembership, run.controller.signal);
+			await requestVoiceAdmission(socket, id, listenOnly, ensureChannelMembership, run.controller.signal, undefined, true);
 			check();
 			await ensureLocalAudioStream();
 			check();
@@ -1606,6 +1610,9 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {
+				if (error instanceof VoiceTimeoutError) error = toldAboutTimeout(error);
+				const told = error instanceof VoiceTimeoutError ? error.message : deafenedByStaffReason(id);
+				if (told) showToast(told, 'info');
 				await handleForcedVoiceLeave(socket, id);
 				pushVoiceChannelNotice(`Voice connection failed: ${error instanceof Error ? error.message : 'admission unavailable'}`);
 			}
@@ -1666,7 +1673,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			channels.includes(channelId) ? channels : [...channels, channelId]
 		));
 		try {
-			await requestVoiceAdmission(socket, channelId, false, ensureChannelMembership, signal);
+			await requestVoiceAdmission(socket, channelId, false, ensureChannelMembership, signal, undefined, true);
 			voiceSocketOwners.set(channelId, socket);
 		} catch (error) {
 			await handleForcedVoiceLeave(socket, channelId);
@@ -1710,7 +1717,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			activeVoiceChannelId = channelId;
 			callMode.set('channel');
 			isInCall.set(true);
-			isMuted.set(false);
+			// The admission above set the microphone: off when the room or staff say so.
 			isVideoOff.set(true);
 			startLocalSpeakingMonitor(stream);
 			startPerformanceGuard();
@@ -1796,6 +1803,10 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// dialog. Its late catch must not erase a subsequent visit to this ID.
 		if (pendingVoiceJoins.get(channelId)?.controller.signal !== signal) throw error;
 		const cancelled = signal.aborted;
+		if (error instanceof VoiceTimeoutError) error = toldAboutTimeout(error);
+		const deafened = deafenedByStaffReason(channelId);
+		if (deafened) error = new Error(deafened);
+		const told = error instanceof VoiceTimeoutError ? error.message : deafened;
 		const selfDbId = callAccountId();
 		if (selfDbId) _removeVoiceChannelMember(channelId, `user-${selfDbId}`);
 		// A failed setup still owns peers and possibly screen/capture work.
@@ -1804,7 +1815,8 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 			notifyServer: socket.id === socketId,
 			notice: `Voice connection failed: ${error instanceof Error ? error.message : 'setup unavailable'}`
 		});
-		if (!cancelled) handleMediaError(error as DOMException, 'starting');
+		if (!cancelled && told) showToast(told, 'info');
+		else if (!cancelled) handleMediaError(error as DOMException, 'starting');
 		throw error;
 	}
 }
@@ -1958,11 +1970,59 @@ export async function handleForcedVoiceMove(
 	syncSpatialAudioGraph();
 }
 
+/** Staff muted, deafened or lifted something while this device is in the room. */
+export function handleVoiceRestrictions(socket: Socket, payload: Record<string, unknown>): void {
+	const channelId = typeof payload.channelId === 'string' ? payload.channelId : '';
+	if (!channelId || voiceSocketOwners.get(channelId) !== socket) return;
+	const before = updateVoiceRestrictions(channelId, payload);
+	const now = getVoiceAdmission(channelId);
+	if (!before || !now) return;
+	const t = get(_);
+	if (channelId === activeVoiceChannelId) {
+		if (now.serverMuted && !before.serverMuted) {
+			if (microphoneBlockedReason()) {
+				isMuted.set(true);
+				isLocalSpeaking.set(false);
+			}
+			cancelChannelScreenShare(channelId);
+		} else if (before.serverMuted && !now.serverMuted) {
+			// The microphone stays off until the person switches it on; say so to the room.
+			emitVoiceSelfState();
+		}
+		void syncLocalAudioState();
+	}
+	if (now.serverMuted !== before.serverMuted || now.serverDeafened !== before.serverDeafened) {
+		showToast(voiceRestrictionText(channelId, { ...now, listenOnlyReason: null }, t)
+			|| t(before.serverMuted ? 'voice_rules.lifted_mute' : 'voice_rules.lifted_deafen'), 'info');
+	}
+	// The mute took this device off the room's list; join again to keep listening.
+	if (payload.listed === false && channelId === activeVoiceChannelId) {
+		void joinVoiceChannel(socket, channelId).catch(() => undefined);
+	}
+}
+
 export async function handleForcedVoiceLeave(socket: Socket, channelId: string): Promise<void> {
 	if (!socket || !channelId) return;
 	if (groupCallRun?.channelId === channelId && groupCallRun.socket === socket) { revokeGroupCall(channelId); return; }
 	if (voiceSocketOwners.get(channelId) !== socket && pendingVoiceJoins.get(channelId)?.socket !== socket) return;
 	await leaveVoiceChannel(socket, channelId, { notifyServer: false, notice: 'You were removed from the voice channel' });
+}
+
+/** The refusal in the person's own language and time. */
+function toldAboutTimeout(error: VoiceTimeoutError): VoiceTimeoutError {
+	return new VoiceTimeoutError(voiceTimeoutText('refused', error.until, get(_), get(currentLocale)), error.until);
+}
+
+/**
+ * A timeout ends every community voice room on this device, also one being joined or one the
+ * person is just being moved to. A direct or group call goes on.
+ */
+export async function leaveVoiceRoomsForTimeout(socket: Socket): Promise<void> {
+	const rooms = new Set([...voiceSocketOwners.keys(), ...pendingVoiceJoins.keys(), ...voiceRecoveries.keys(), ...get(listeningVoiceChannels)]);
+	if (activeVoiceChannelId) rooms.add(activeVoiceChannelId);
+	for (const room of rooms) {
+		if (groupCallRun?.channelId !== room) await leaveVoiceChannel(socket, room, { notifyServer: false });
+	}
 }
 
 export async function startCall(
@@ -2789,8 +2849,30 @@ export function endCall(socket: Socket) {
 // Audio/Video Controls
 // ============================================================================
 
+/** The server's relay does not let in somebody staff deafened: say that, not "connection failed". */
+function deafenedByStaffReason(channelId: string): string {
+	const admission = getVoiceAdmission(channelId);
+	return admission?.serverDeafened ? voiceRestrictionText(channelId, admission, get(_)) : '';
+}
+
+/** Why the microphone would reach nobody in the room it goes to; '' when it can be switched on. */
+function microphoneBlockedReason(): string {
+	const room = activeVoiceChannelId;
+	// A direct or group call has the microphone, and staff rules of a voice room do not apply there.
+	if (!room || get(activeCallSessionId) || groupCallRun) return '';
+	const admission = getVoiceAdmission(room);
+	// A timeout ends by itself; the server decides then, so the button stays usable.
+	if (!admission || admission.listenOnlyReason === 'timeout' || !voiceAdmissionBlocksMicrophone(room)) return '';
+	return voiceRestrictionText(room, admission, get(_));
+}
+
 export function toggleMute() {
 	const nextMuted = !get(isMuted);
+	if (!nextMuted) {
+		const reason = microphoneBlockedReason();
+		if (reason) { showToast(reason, 'info'); return; }
+	}
+	setMutedByRoom(false);
 	isMuted.set(nextMuted);
 	if (nextMuted) {
 		isLocalSpeaking.set(false);
@@ -2853,12 +2935,9 @@ export function toggleDeafen(socket?: Socket) {
 
 	if (!currentlyDeafened) {
 		// Becoming deafened - also mute self
+		setMutedByRoom(false);
 		isMuted.set(true);
 		isLocalSpeaking.set(false);
-	}
-	// Sync deafen state to server so it persists across reconnects
-	if (socket && activeVoiceChannelId) {
-		socket.emit(newDeafened ? 'voice-deafen' : 'voice-undeafen', { channelId: activeVoiceChannelId });
 	}
 	emitVoiceSelfState();
 	// Note: Actual deafen (muting remote audio) is handled in the UI component

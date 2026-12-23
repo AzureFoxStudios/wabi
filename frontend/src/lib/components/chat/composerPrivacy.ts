@@ -60,6 +60,23 @@ export function composerChannelType(
 	return isDMChannel ? 'dm' : null;
 }
 
+/**
+ * True when this person cannot post in the room: an Announcement channel, and no staff rank.
+ * It only hides what the server would refuse; an unknown role reads as "not staff".
+ */
+export function composerPostingBlocked(roomType: string | null | undefined, highestRole: string | null | undefined): boolean {
+	return roomType === 'announcement' && !['owner', 'admin', 'mod'].includes(highestRole ?? '');
+}
+
+/** What the message menu and hover toolbar offer in the room. Reacting, copying and deleting your own stay. */
+export function announcementMenuLimits(
+	roomType: string | null | undefined,
+	highestRole: string | null | undefined
+): { canEdit: boolean; canRespond: boolean; canPromote: boolean } {
+	const open = !composerPostingBlocked(roomType, highestRole);
+	return { canEdit: open, canRespond: open, canPromote: open };
+}
+
 /** DMs and groups are the only rooms whose policy the composer reads. */
 export function composerReadsRoomStatus(channelType: string | null, hostGaveStatus: boolean): boolean {
 	return !hostGaveStatus && isPrivateConversationType(channelType);

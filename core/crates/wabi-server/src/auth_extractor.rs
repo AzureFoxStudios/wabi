@@ -18,6 +18,34 @@ pub const STEPUP_HEADER: &str = "x-stepup-token";
 /// Lifetime of a step-up token, in seconds.
 pub const STEPUP_TTL_SECONDS: i64 = 600;
 
+/// Lifetimes of session tokens, in seconds. `JwtClaims::known_lifetime` works out
+/// from them when a refresh token was made: with a shorter one, refresh tokens
+/// already handed out would be refused once.
+pub(crate) const ACCESS_TTL_SECONDS: i64 = 15 * 60;
+pub(crate) const REFRESH_TTL_SECONDS: i64 = 30 * 24 * 3600;
+pub(crate) const GUEST_REFRESH_TTL_SECONDS: i64 = 24 * 3600;
+
+impl JwtClaims {
+    /// How long before its `exp` this token was certainly made. Exact for a
+    /// refresh token. 0 for access and step-up tokens, which are gone within
+    /// minutes: they stand out only when they claim to be made after they expire.
+    pub(crate) fn known_lifetime(&self) -> i64 {
+        match (self.token_type.as_str(), self.is_guest) {
+            ("refresh", true) => GUEST_REFRESH_TTL_SECONDS,
+            ("refresh", false) => REFRESH_TTL_SECONDS,
+            _ => 0,
+        }
+    }
+}
+
+/// When a step-up token was really made. Its `iat` is raised to a sign-out
+/// cutoff that lies ahead of the clock (after a restore), its `exp` never is.
+/// Never later than `iat`, so "made in the last two minutes" is never looser
+/// than counting from `iat`.
+pub(crate) fn stepup_made_at(iat: i64, exp: i64) -> i64 {
+    iat.min(exp.saturating_sub(STEPUP_TTL_SECONDS))
+}
+
 /// The one answer every valid bot key gets while bots are paused. It names both
 /// causes, so it stays true when the settings file is damaged. The connectors
 /// (`helpers/wabi-project`, `scripts/wabi-project-*.mjs`) compare it word for
@@ -166,6 +194,19 @@ pub(crate) struct CurrentAuthorizationGuard {
 }
 
 impl CurrentAuthorizationGuard {
+    /// The second (unix) an account's credentials must not be older than: the
+    /// later of the global and its own sign-out. 0 for a bot key, which no
+    /// sign-out cutoff applies to.
+    pub(crate) fn sign_out_cutoff(&self, user_id: i64) -> u64 {
+        match &self._credential {
+            CurrentCredentialGuard::Account { _guard: guard } => {
+                let (epoch, floor) = guard.account_watermark(user_id);
+                epoch.max(floor)
+            }
+            CurrentCredentialGuard::Bot { .. } => 0,
+        }
+    }
+
     /// Use the retained registry snapshot for bot callers. Reacquiring a
     /// reader would wait behind rotation while still holding its first reader.
     pub(crate) async fn is_bot_user(&self, state: &AppState, user_id: u64) -> bool {
@@ -191,7 +232,9 @@ impl CurrentAuthorizationGuard {
         if claims.exp.saturating_add(60) < chrono::Utc::now().timestamp() {
             return Err(AppError::Unauthorized("Step-up proof expired".into()));
         }
-        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat) {
+        if guard.is_revoked(&claims.jti, expected_user_id, claims.iat)
+            || guard.from_before_a_restore(expected_user_id, claims.iat, claims.exp, claims.known_lifetime())
+        {
             return Err(AppError::Unauthorized(
                 "step-up token has been revoked; re-authenticate".into(),
             ));
@@ -338,7 +381,7 @@ pub async fn authenticate_access_token(
         ));
     }
     let uid = claims.sub.parse::<i64>().unwrap_or(0);
-    if uid <= 0 || claims.iat < 0 || state.is_token_revoked(&claims.jti, uid, claims.iat).await {
+    if uid <= 0 || claims.iat < 0 || state.is_session_token_refused(&claims, uid).await {
         return Err(AppError::Unauthorized(
             "Invalid or revoked account token".into(),
         ));
@@ -529,7 +572,7 @@ pub async fn verify_stepup_token(
     let claims = decode_token(token, &state.config.jwt_secret).await?;
     validate_stepup_claims(&claims, expected_user_id)?;
     let sub = expected_user_id;
-    if state.is_token_revoked(&claims.jti, sub, claims.iat).await {
+    if state.is_session_token_refused(&claims, sub).await {
         return Err(AppError::Unauthorized(
             "step-up token has been revoked; re-authenticate".into(),
         ));
@@ -580,6 +623,17 @@ pub async fn extract_user_id(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_up_is_as_old_as_its_real_making() {
+        use super::stepup_made_at;
+        let made = 1_800_000_000;
+        assert_eq!(stepup_made_at(made, made + 600), made);
+        assert_eq!(stepup_made_at(made + 3600, made + 600), made);
+        // From a build with another lifetime: never looser than counting from iat.
+        assert_eq!(stepup_made_at(made, made + 900), made);
+        assert_eq!(stepup_made_at(made, made + 300), made - 300);
+    }
+
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
 

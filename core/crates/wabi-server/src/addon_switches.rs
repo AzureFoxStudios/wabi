@@ -54,15 +54,7 @@ impl AddonSwitches {
 
     /// Effective state: env override → persisted switch → default.
     pub fn resolve(&self, id: &str, env_var: Option<&str>, default: bool) -> bool {
-        if let Some(var) = env_var {
-            if let Ok(raw) = std::env::var(var) {
-                let value = raw.trim().to_ascii_lowercase();
-                if !value.is_empty() {
-                    return matches!(value.as_str(), "1" | "true" | "yes" | "on");
-                }
-            }
-        }
-        self.switches.get(id).copied().unwrap_or(default)
+        env_override(env_var).unwrap_or_else(|| self.switches.get(id).copied().unwrap_or(default))
     }
 
     /// True when this add-on can be switched from the app.
@@ -71,9 +63,30 @@ impl AddonSwitches {
     }
 }
 
+/// What the server machine's environment says, if it says anything. It wins
+/// over the switch in the app.
+pub fn env_override(env_var: Option<&str>) -> Option<bool> {
+    let value = std::env::var(env_var?).ok()?.trim().to_ascii_lowercase();
+    (!value.is_empty()).then(|| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_filled_in_environment_value_overrides() {
+        let var = "WABI_TEST_ADDON_ENV_OVERRIDE";
+        assert_eq!(env_override(None), None);
+        for (raw, expected) in [(None, None), (Some(" "), None), (Some("1"), Some(true)), (Some("ON"), Some(true)), (Some("0"), Some(false)), (Some("off"), Some(false))] {
+            match raw {
+                Some(raw) => std::env::set_var(var, raw),
+                None => std::env::remove_var(var),
+            }
+            assert_eq!(env_override(Some(var)), expected, "{raw:?}");
+        }
+        std::env::remove_var(var);
+    }
 
     #[test]
     fn persisted_switch_wins_over_compiled_default() {

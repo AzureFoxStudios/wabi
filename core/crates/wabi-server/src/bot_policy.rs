@@ -18,7 +18,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -28,6 +28,9 @@ pub const TRIGGER_MAX_AGE_MICROS: i64 = 15 * 60 * 1_000_000;
 pub const AUDIT_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Most audit entries returned by one read.
 pub const AUDIT_READ_MAX: usize = 1000;
+/// What a member can repeat at will gets this many lines in `REPEAT_MICROS`.
+const REPEAT_LINES: u32 = 5;
+const REPEAT_MICROS: i64 = 60 * 60 * 1_000_000;
 
 const POLICY_FILE: &str = "bot_post_policy.json";
 const AUDIT_FILE: &str = "bot_audit.jsonl";
@@ -49,6 +52,7 @@ pub struct AuditEvent {
     /// `post`, `post_refused`, `channel_granted`, `channel_revoked`,
     /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
     /// `ai_space_closed`, `ai_space_opened`,
+    /// `workspace_write`, `workspace_write_refused` (a DM's or group's switch),
     /// `ai_allowed` (a member let an AI app use this bot's connection).
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,6 +107,8 @@ pub struct BotPolicy {
     data_dir: PathBuf,
     policy: tokio::sync::RwLock<PolicyData>,
     audit_lock: tokio::sync::Mutex<()>,
+    /// (bot, member, event) -> when its hour began, and how often it came since.
+    repeats: std::sync::Mutex<HashMap<(u64, i64, &'static str), (i64, u32)>>,
 }
 
 impl BotPolicy {
@@ -121,6 +127,7 @@ impl BotPolicy {
             data_dir,
             policy: tokio::sync::RwLock::new(policy),
             audit_lock: tokio::sync::Mutex::new(()),
+            repeats: Default::default(),
         })
     }
 
@@ -182,6 +189,34 @@ impl BotPolicy {
         }
     }
 
+    /// `record` for what a member can cause again and again at no cost, such as
+    /// refused answers of their AI. Only the first few in an hour get a line, so
+    /// that they cannot push the lines that name a member out of the owner's
+    /// sight. The first line of a later hour says how many were left out. An
+    /// event without a member is always written.
+    pub async fn record_repeatable(&self, mut event: AuditEvent) {
+        if let Some(member) = event.actor_user_id {
+            let mut repeats = self.repeats.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = event.at_micros;
+            // An hour that is over and left nothing out is not needed again.
+            repeats.retain(|_, (began, count)| now - *began < REPEAT_MICROS || *count > REPEAT_LINES);
+            let (began, count) = repeats.entry((event.bot_user_id, member, event.event)).or_insert((now, 0));
+            if now - *began >= REPEAT_MICROS {
+                let left_out = count.saturating_sub(REPEAT_LINES);
+                (*began, *count) = (now, 0);
+                if left_out > 0 {
+                    let why = event.reason.take().map(|why| format!("{why}. ")).unwrap_or_default();
+                    event.reason = Some(format!("{why}Before this, {left_out} more were not written down"));
+                }
+            }
+            *count = count.saturating_add(1);
+            if *count > REPEAT_LINES {
+                return;
+            }
+        }
+        self.record(event).await;
+    }
+
     /// The newest `limit` entries for one bot, oldest first, across the
     /// rotated and current log.
     pub async fn read_audit(&self, bot_user_id: u64, limit: usize) -> Result<Vec<serde_json::Value>> {
@@ -236,6 +271,10 @@ pub fn mask_private_chats(
                 Some(_) => true,
             };
             if private {
+                // Whose AI wrote there would say who has a private chat with it.
+                if matches!(entry.get("event").and_then(Value::as_str), Some("post" | "post_refused")) {
+                    entry.remove("actorUserId");
+                }
                 let mut kept = Map::new();
                 for key in ["atMicros", "botUserId", "event", "actorUserId", "reason"] {
                     if let Some(value) = entry.remove(key) {
@@ -358,6 +397,37 @@ mod tests {
         assert!(!mentions("@@hermes-bot", "hermes-bot"));
         assert!(!mentions("hermes-bot without an at sign", "hermes-bot"));
         assert!(!mentions("@hermes-bot", ""));
+    }
+
+    #[tokio::test]
+    async fn a_member_who_repeats_something_gets_few_lines_and_a_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let start = now_micros();
+        let refused = |member: i64, minute: i64| {
+            let mut event = AuditEvent::new(7, "post_refused").actor(member).reason("Not called");
+            event.at_micros = start + minute * 60_000_000;
+            event
+        };
+        for minute in 0..20 {
+            policy.record_repeatable(refused(1, minute)).await;
+        }
+        // Another member, another event and an event without a member count apart.
+        policy.record_repeatable(refused(2, 20)).await;
+        policy.record_repeatable(AuditEvent::new(7, "ai_allowed").actor(1)).await;
+        for _ in 0..8 {
+            policy.record_repeatable(AuditEvent::new(7, "post_refused")).await;
+        }
+        policy.record_repeatable(refused(1, 61)).await;
+        policy.record_repeatable(refused(1, 62)).await;
+        let lines = policy.read_audit(7, 1000).await.unwrap();
+        let of = |member: Option<i64>, event: &str| lines.iter()
+            .filter(|line| line["actorUserId"].as_i64() == member && line["event"] == event)
+            .map(|line| line["reason"].as_str().unwrap_or("").to_owned()).collect::<Vec<_>>();
+        let mine = of(Some(1), "post_refused");
+        assert_eq!(mine.len(), 7, "{mine:?}");
+        assert_eq!((mine[4].as_str(), mine[5].as_str(), mine[6].as_str()), ("Not called", "Not called. Before this, 15 more were not written down", "Not called"));
+        assert_eq!((of(Some(2), "post_refused").len(), of(Some(1), "ai_allowed").len(), of(None, "post_refused").len()), (1, 1, 8));
     }
 
     #[tokio::test]

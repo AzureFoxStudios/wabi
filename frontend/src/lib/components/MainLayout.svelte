@@ -25,6 +25,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import ServerSwitcherPanel from '$lib/components/ServerSwitcherPanel.svelte';
 	import ServerHub from '$lib/components/ServerHub.svelte';
 	import CommunityRulesNotice from '$lib/components/CommunityRulesNotice.svelte';
+	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
 	import FollowingFeed from '$lib/components/FollowingFeed.svelte';
@@ -50,7 +51,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-import { _ } from '$lib/i18n';
+import { _, currentLocale } from '$lib/i18n';
 import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { playNotificationSound } from '$lib/notifications';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
@@ -90,6 +91,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import YouPage from '$lib/components/YouPage.svelte';
 	import type { SettingsRequest } from '$lib/components/settings/settingsFrame';
 	import { VOICE_REMOVED_EVENT, voiceRemovedText } from '$lib/voiceRemovedNotice';
+	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
 
@@ -585,6 +587,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: if (!showSettings) {
 		requestedSettingsPaymentSurface = null;
 		requestedSettingsTab = null;
+		if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi:settings-closed'));
 	}
 	$: if (accountSecurityOpenRequest > lastHandledAccountSecurityOpenRequest) {
 		lastHandledAccountSecurityOpenRequest = accountSecurityOpenRequest;
@@ -896,16 +899,24 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const token = getAuthToken(server);
 		if (!token) return;
 		const entryView = activeView;
+		// Somebody who clicked or typed before the answer came is already doing something: do not
+		// take the screen away. The Welcome page is offered again on their next visit.
+		let busy = false;
+		const inputs = ['pointerdown', 'keydown'] as const;
+		const noticeInput = () => { busy = true; };
+		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
+		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
-			if (guide.welcomePending && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
+			if (guide.welcomePending && !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ });
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
+		return stopNoticing;
 	});
 
 	onMount(() => {
@@ -918,8 +929,16 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		return () => window.removeEventListener(VOICE_REMOVED_EVENT, announceVoiceRemoval);
 	});
 
+	let timeoutToldAt = 0;
 	function announceVoiceRemoval(event: Event): void {
-		showToast(voiceRemovedText((event as CustomEvent<{ channelId: string }>).detail.channelId, $channels, $_), 'info', 12000);
+		const detail = (event as CustomEvent<{ channelId: string; timeoutUntil?: string | null }>).detail;
+		if (detail.timeoutUntil !== undefined) {
+			// Once, also when the timeout ended several rooms.
+			if (Date.now() - timeoutToldAt > 5000) showToast(voiceTimeoutText('removed', detail.timeoutUntil, $_, $currentLocale), 'info', 12000);
+			timeoutToldAt = Date.now();
+			return;
+		}
+		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
@@ -1788,6 +1807,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
+	<GuestClosingNotice onregister={signOutFromYou} />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button
@@ -1849,6 +1869,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 </div>
 
+{/if}
+
+<!-- Outside the branch above: it also opens over the Admin area, whose Rules overview leads here. -->
 {#if showSettings}
 	{#if SettingsCmp}
 		<svelte:component
@@ -1862,7 +1885,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}
-{/if}
 {/if}
 
 <InstallAppBanner />

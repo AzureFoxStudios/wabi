@@ -12,6 +12,7 @@
 	import { getApiBase } from '$lib/api/utils';
 	import { saveAdminPolicy } from '$lib/api/admin';
 	import { requestStepupToken } from '$lib/api/stepup';
+	import { passwordWaitOf } from '$lib/passwordWait';
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import Switch from '../ui/Switch.svelte';
@@ -92,12 +93,15 @@
 		} catch (error) {
 			console.warn('[Admin] staff_peer_actions save failed:', error);
 			if (server !== $activeServerUrl) return;
-			// Nothing changed. Only a refused password keeps the form open for a retry, with the
+			// Nothing changed. Only a refused password, or the wait after too many, keeps the form open for a retry, with the
 			// switch still showing the pending "on"; any other failure closes it, so the Switch
 			// re-mounted below shows the server's value. Never the server's raw error text.
 			const e = error as { status?: unknown; stage?: unknown } | null;
+			const wait = passwordWaitOf(error);
 			if (on && e?.stage === 'stepup' && e?.status === 401) {
 				note = { text: $_('rnp.peer_wrong_password'), error: true };
+			} else if (on && wait) {
+				note = { text: wait, error: true };
 			} else {
 				confirming = false;
 				password = '';

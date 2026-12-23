@@ -4,6 +4,9 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentUser } from '$lib/socket';
+	import { caseActionScopeKey, liftedMessage } from './timeoutScope';
+	import { caseControlsShown } from '$lib/reportHandling';
+	import { onServerEvent } from '$lib/policySwitches';
 	import { caseActionChoices, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
 	type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
@@ -15,11 +18,16 @@
 		reporterUserId: number; reporterUsername: string; reason: string; comment: string | null;
 		createdAt: string; status: ReportStatus; assignedToUserId: number | null; assignedToUsername: string | null;
 		resolution: string | null; staffComments: StaffComment[]; actions?: CaseAction[];
+		/** Set by a server that lists a report about the reader's own message; this one leaves it out. */
+		aboutYou?: boolean;
 	};
 
 	let reports: Report[] = $state([]);
+	/** What the server says of this person; not known from an older server. */
+	let mayHandle = $state<boolean | undefined>();
 	let loading = $state(true);
 	let error = $state('');
+	let notice = $state('');
 	let busy = $state<string | null>(null);
 	let commentDrafts: Record<string, string> = $state({});
 	let expanded: Record<string, boolean> = $state({});
@@ -51,11 +59,19 @@
 		return data;
 	}
 
+	/** Only the newest read counts: an older one may still say who handled reports before a change. */
+	let newest = 0;
 	async function refresh() {
+		const mine = ++newest;
 		loading = true; error = '';
-		try { reports = (await request('/reports')).reports ?? []; }
-		catch (cause) { error = cause instanceof Error ? cause.message : $_('mod.load_failed'); }
-		finally { loading = false; }
+		try {
+			const answer = await request('/reports');
+			if (mine !== newest) return;
+			reports = answer.reports ?? [];
+			mayHandle = typeof answer.youMayHandleReports === 'boolean' ? answer.youMayHandleReports : undefined;
+		}
+		catch (cause) { if (mine === newest) error = cause instanceof Error ? cause.message : $_('mod.load_failed'); }
+		finally { if (mine === newest) loading = false; }
 	}
 
 	async function setStatus(report: Report, status: ReportStatus, assignToMe = false) {
@@ -85,14 +101,16 @@
 	async function applyAction(report: Report) {
 		const kind = chosenKind(report);
 		if (!kind) return;
-		busy = report.id; error = '';
+		busy = report.id; error = ''; notice = '';
 		try {
-			await request(`/reports/${encodeURIComponent(report.id)}/action`, {
+			const answer = await request(`/reports/${encodeURIComponent(report.id)}/action`, {
 				method: 'POST',
 				body: JSON.stringify({ kind, reason: (actionReason[report.id] ?? '').trim() || report.reason, minutes: actionMinutes[report.id] ?? 10 })
 			});
 			actionOpen[report.id] = false;
 			await refresh();
+			const lifted = kind === 'lift_channel_timeout' ? liftedMessage(answer?.liftedCount) : null;
+			if (lifted) notice = $_(lifted.key, { values: lifted.values });
 		} catch (cause) {
 			// The reload shows the case as the server has it now; it clears the notice, so say why last.
 			await refresh();
@@ -120,7 +138,10 @@
 		return Number.isFinite(time) ? new Date(time).toLocaleString() : value;
 	}
 
-	onMount(() => { void refresh(); });
+	onMount(() => {
+		void refresh();
+		return onServerEvent('report-handling-updated', () => void refresh());
+	});
 </script>
 
 <div class="mod-center">
@@ -136,12 +157,16 @@
 	</div>
 
 	{#if error}<div class="sc-error" role="alert">{error}</div>{/if}
+	{#if notice}<p class="sc-note" role="status">{notice}</p>{/if}
 	{#if !loading && reports.length === 0}
 		<section class="queue-clear"><strong>{$_('mod.queue_clear')}</strong><span>{$_('mod.queue_clear_desc')}</span></section>
 	{/if}
 
+	{#if mayHandle === false}<p class="sc-note" data-note="admins-handle">{$_('mod.admins_handle_note')}</p>{/if}
+
 	<div class="queue">
 		{#each reports as report (report.id)}
+			{@const canHandle = caseControlsShown(report, mayHandle)}
 			<article class:closed={report.status === 'resolved' || report.status === 'dismissed'}>
 				<header>
 					<div class="report-title"><span class="status {report.status}">{$_('mod.status_' + report.status)}</span><strong>{report.reason}</strong><span>{reportRoomLabel(report.channelId, $channels, $_)}</span></div>
@@ -154,21 +179,22 @@
 				{#if report.comment}<p class="reporter-comment"><strong>{$_('mod.reporter_note')}</strong> {report.comment}</p>{/if}
 
 				<div class="actions">
-					{#if report.status === 'open'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'reviewing', true)} disabled={busy === report.id}>{$_('mod.take_case')}</button>{/if}
-					{#if report.status !== 'resolved'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'resolved')} disabled={busy === report.id}>{$_('reader_doc.resolve')}</button>{/if}
-					{#if report.status !== 'dismissed'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'dismissed')} disabled={busy === report.id}>{$_('common.dismiss')}</button>{/if}
+					{#if canHandle && report.status === 'open'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'reviewing', true)} disabled={busy === report.id}>{$_('mod.take_case')}</button>{/if}
+					{#if canHandle && report.status !== 'resolved'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'resolved')} disabled={busy === report.id}>{$_('reader_doc.resolve')}</button>{/if}
+					{#if canHandle && report.status !== 'dismissed'}<button type="button" class="w-btn w-btn--sm" onclick={() => setStatus(report, 'dismissed')} disabled={busy === report.id}>{$_('common.dismiss')}</button>{/if}
 					<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => expanded[report.id] = !expanded[report.id]}>{expanded[report.id] ? $_('mod.hide_comments') : $_('mod.staff_comments_count', { values: { count: report.staffComments.length } })}</button>
-					<button type="button" class="w-btn w-btn--sm" onclick={() => actionOpen[report.id] = !actionOpen[report.id]} disabled={busy === report.id || report.authorUserId <= 0}>{actionOpen[report.id] ? $_('mod.cancel_action') : $_('mod.take_action')}</button>
+					{#if canHandle}<button type="button" class="w-btn w-btn--sm" onclick={() => actionOpen[report.id] = !actionOpen[report.id]} disabled={busy === report.id || report.authorUserId <= 0}>{actionOpen[report.id] ? $_('mod.cancel_action') : $_('mod.take_action')}</button>{/if}
 					{#if canRemoveEvidence && report.messageSnapshot && !report.evidenceDeletedAt}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => confirmRedaction[report.id] = !confirmRedaction[report.id]} disabled={busy === report.id}>{$_('mod.remove_snapshot')}</button>{/if}
 				</div>
 				{#if confirmRedaction[report.id] && !report.evidenceDeletedAt}<div class="sc-note">{$_('mod.confirm_removal_text')} <button type="button" class="w-btn w-btn--sm" onclick={() => removeEvidence(report)} disabled={busy === report.id}>{$_('mod.confirm_removal')}</button></div>{/if}
-				{#if actionOpen[report.id] && !choicesFor(report).length}<p class="sc-note">{$_('mod.private_admin_only')}</p>
-				{:else if actionOpen[report.id]}
+				{#if canHandle && actionOpen[report.id] && !choicesFor(report).length}<p class="sc-note">{$_('mod.private_admin_only')}</p>
+				{:else if canHandle && actionOpen[report.id]}
 					<section class="case-action-form">
 						<p>{$_('mod.action_form_desc', { values: { name: report.authorUsername } })}</p>
 						<label>{$_('ffxiv.kind_action')}<select class="w-field" bind:value={actionKind[report.id]}>
 							{#each choicesFor(report) as choice (choice.kind)}<option value={choice.kind}>{$_(choice.labelKey)}</option>{/each}
 						</select></label>
+						{#if caseActionScopeKey(chosenKind(report))}<p>{$_(caseActionScopeKey(chosenKind(report))!)}</p>{/if}
 						{#if chosenKind(report) === 'channel_timeout'}<label>{$_('mod.minutes')}<input class="w-field" type="number" min="1" max="10080" bind:value={actionMinutes[report.id]} placeholder="10" /></label>{/if}
 						<label>{$_('mod.reason')}<input class="w-field" bind:value={actionReason[report.id]} placeholder={report.reason} maxlength="280" /></label>
 						<button type="button" class="w-btn w-btn--sm" onclick={() => applyAction(report)} disabled={busy === report.id}>{$_('mod.apply_action')}</button>

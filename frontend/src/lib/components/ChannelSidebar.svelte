@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { askText } from '$lib/ask';
@@ -38,6 +39,7 @@
 		reorderChannels
 	} from '$lib/socket';
 	import { createChannel, deleteChannel as deleteChannelWithOptions } from '$lib/channelStore';
+	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
 	import { sharedChannelsOnly } from '$lib/channelReorder';
 	import { showToast } from '$lib/toast';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
@@ -87,7 +89,9 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { compactShellTier } from '$lib/layoutStoreStates';
 	import { currentSavedServer } from '$lib/savedServers';
-	import { resolveServerUrl } from '$lib/serverUrl';
+	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
+	import { getAuthToken } from '$lib/authSession';
+	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
 	import { openChannelWindow } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelFloating, openChannelInDock } from '$lib/channelDockPanels';
@@ -114,6 +118,19 @@
 	let newChannelDescription = '';
 	let newChannelType: CreateableChannelType = 'text';
 	let newChannelForceSpoiler = false;
+	let newChannelAi = false;
+	/** AIs connected to the whole server, asked anew each time the owner opens the dialog. */
+	let connectedAis: string[] = [];
+	$: ownerIsCreating = showCreateInput && $currentUser?.highestRole === 'owner';
+	$: void refreshConnectedAis(ownerIsCreating);
+	let aiAsk = 0;
+	async function refreshConnectedAis(wanted: boolean) {
+		const ask = ++aiAsk;
+		connectedAis = []; newChannelAi = false;
+		if (!wanted) return;
+		const names = await connectedServerAis(getServerUrl(), getAuthToken());
+		if (ask === aiAsk) connectedAis = names;
+	}
 	let createChannelError = '';
 	let creatingChannel = false;
 	let showCreateInput = false;
@@ -246,7 +263,7 @@
 	 * folder grouping; nothing here needs the old per-type category maps.
 	 */
 
-	$: textChannelsAll = $channels.filter(ch => { const t = ch.type as string | undefined; return (!t || t === 'public' || t === 'text' || t === 'live') && t !== 'lore'; }).filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
+	$: textChannelsAll = $channels.filter(ch => { const t = ch.type as string | undefined; return (!t || t === 'public' || t === 'text' || t === 'announcement' || t === 'live') && t !== 'lore'; }).filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
 	$: groupChannels = $channels.filter(ch => ch.type === 'group').filter(ch => !shouldHideChannelFromList(ch, hiddenMutedIds));
 	$: allCategories = $channels.filter(ch => (ch.type as string | undefined) === 'category').sort((a, b) => (a.position ?? 999) - (b.position ?? 999));
 	$: threadChannels = $channels.filter(ch => ch.type === 'thread_public' || ch.type === 'thread_private').sort((a, b) => (b.threadLastActivityAt || b.createdAt || 0) - (a.threadLastActivityAt || a.createdAt || 0));
@@ -444,14 +461,14 @@
 		try {
 			if (runtimeActiveVoiceChannelId) await subscribeVoiceChannel(id);
 			else await joinVoiceChannel(id);
-		} catch (error) { showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_join_voice'), 'error'); }
+		} catch (error) { if (!(error instanceof VoiceTimeoutError)) showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_join_voice'), 'error'); }
 	}
 	async function handleToggleListenChannel(id: string) {
 		if (isPrimaryVoiceChannel(id)) return;
 		try {
 			if (isConnectedToVoice(id)) await unsubscribeVoiceChannel(id);
 			else await subscribeVoiceChannel(id);
-		} catch (error) { showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_voice_sub'), 'error'); }
+		} catch (error) { if (!(error instanceof VoiceTimeoutError)) showToast(error instanceof Error ? error.message : $_('chan_sidebar.err_voice_sub'), 'error'); }
 	}
 	function handleTransmitModeChange(e: Event) {
 		const mode = (e.currentTarget as HTMLSelectElement).value as 'primary' | 'all-listening';
@@ -480,6 +497,7 @@
 	function outranksVoiceMember(uid: string) { return canModerateVoiceMembers && voiceModeratorOutranks($currentUser?.highestRole, voiceMemberRole(uid, $users, $serverMembers), $staffPeerActions.adminsOnAdmins); }
 	function canDragVoiceMember(uid: string) { return !!$currentUser && (uid === $currentUser.id || ($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) || outranksVoiceMember(uid)); }
 	function canKickVoiceMember(uid: string) { return !!$currentUser && uid !== $currentUser.id && !($currentUser.dbUserId && uid === `user-${$currentUser.dbUserId}`) && outranksVoiceMember(uid); }
+	function canMuteVoiceMember(uid: string) { return canManageVoiceSettings && canKickVoiceMember(uid); }
 	function handleKickVoiceMember(chId: string, uid: string) { if (!canKickVoiceMember(uid)) return; kickVoiceMember(chId, uid); }
 	function handleVoiceMemberDragStart(e: DragEvent, chId: string, uid: string) { if (!canDragVoiceMember(uid)) { e.preventDefault(); return; } draggedVoiceMember = { userId: uid, channelId: chId }; voiceDropTargetChannelId = null; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', JSON.stringify(draggedVoiceMember)); } }
 	function handleVoiceMemberDragEnd() { draggedVoiceMember = null; voiceDropTargetChannelId = null; }
@@ -953,7 +971,8 @@
 				createdType,
 				newChannelForceSpoiler,
 				undefined,
-				parentId
+				parentId,
+				newChannelAi && aiCanUse(createdType) ? { refused: (why) => showToast(why, 'error') } : undefined
 			);
 			newChannelName = '';
 			newChannelDescription = '';
@@ -1133,7 +1152,7 @@
 		}
 
 		// Destructive action always last (§7.4), behind a confirm.
-		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && canCreateChannel) {
+		if (ch.id !== 'general' && ch.id !== 'voice' && !ch.isBreakout && (noun === 'group' ? canCreateChannel : $canDeleteCommunityChannel)) {
 			items.push({ id: 'danger-divider', type: 'separator' }, { id: 'delete-channel', label: $_('chan_sidebar.delete_noun', { values: { noun: $_(noun === 'folder' ? 'chan_sidebar.noun_folder' : noun === 'voice room' ? 'chan_sidebar.noun_voice_room' : noun === 'group' ? 'chan_sidebar.noun_group' : 'chan_sidebar.noun_channel') } }), icon: 'trash', danger: true, onSelect: () => handleDeleteChannel(ch.id) });
 		}
 		return items;
@@ -1360,11 +1379,11 @@
 				data-category-id={item.id}
 				class:drop-target={autoExpandCategoryId === item.id}
 			>
-				<UnifiedChannelList channels={item.children} currentPlace={sidebarPlace} compact={isCompactSidebar} {threadChannelsByParent} {followedChannelIds} {liveWhiteboardChannelIds} {breakoutChannelsByParent} {connectedVoiceChannelIds} {runtimeActiveVoiceChannelId} {voiceDropTargetChannelId} {voicePresenceSince} {voiceDurationMode} {nowMs} reorderEnabled={canReorderChannels} {isChannelDragging} onChannelClick={handleChannelClick} onChannelButtonClick={handleChannelButtonClick} onVoiceChannelClick={handleVoiceChannelClick} onChannelRightClick={handleChannelRightClick} onChannelLongPress={handleChannelLongPress} onToggleChannelFollow={toggleChannelFollowState} onOpenChannelSettings={handleOpenChannelSettings} onShowPinnedMessages={handleShowPinnedMessages} onToggleListenChannel={handleToggleListenChannel} onOpenVoiceChannelWhiteboard={openVoiceChannelWhiteboard} {canDragVoiceMember} {canKickVoiceMember} onVoiceMemberDragStart={handleVoiceMemberDragStart} onVoiceMemberDragEnd={handleVoiceMemberDragEnd} onKickVoiceMember={handleKickVoiceMember} onVoiceChannelDragOver={handleVoiceChannelDragOver} onVoiceChannelDragLeave={handleVoiceChannelDragLeave} onVoiceChannelDrop={handleVoiceChannelDrop} onChannelDragStart={handleChannelDragStart} onChannelDragEnd={handleChannelDragEnd} />
+				<UnifiedChannelList channels={item.children} currentPlace={sidebarPlace} compact={isCompactSidebar} {threadChannelsByParent} {followedChannelIds} {liveWhiteboardChannelIds} {breakoutChannelsByParent} {connectedVoiceChannelIds} {runtimeActiveVoiceChannelId} {voiceDropTargetChannelId} {voicePresenceSince} {voiceDurationMode} {nowMs} reorderEnabled={canReorderChannels} {isChannelDragging} onChannelClick={handleChannelClick} onChannelButtonClick={handleChannelButtonClick} onVoiceChannelClick={handleVoiceChannelClick} onChannelRightClick={handleChannelRightClick} onChannelLongPress={handleChannelLongPress} onToggleChannelFollow={toggleChannelFollowState} onOpenChannelSettings={handleOpenChannelSettings} onShowPinnedMessages={handleShowPinnedMessages} onToggleListenChannel={handleToggleListenChannel} onOpenVoiceChannelWhiteboard={openVoiceChannelWhiteboard} {canDragVoiceMember} {canKickVoiceMember} {canMuteVoiceMember} onVoiceMemberDragStart={handleVoiceMemberDragStart} onVoiceMemberDragEnd={handleVoiceMemberDragEnd} onKickVoiceMember={handleKickVoiceMember} onVoiceChannelDragOver={handleVoiceChannelDragOver} onVoiceChannelDragLeave={handleVoiceChannelDragLeave} onVoiceChannelDrop={handleVoiceChannelDrop} onChannelDragStart={handleChannelDragStart} onChannelDragEnd={handleChannelDragEnd} />
 			</div>
 		{/if}
 		{:else}
-		<UnifiedChannelList channels={[item.channel]} currentPlace={sidebarPlace} compact={isCompactSidebar} {threadChannelsByParent} {followedChannelIds} {liveWhiteboardChannelIds} {breakoutChannelsByParent} {connectedVoiceChannelIds} {runtimeActiveVoiceChannelId} {voiceDropTargetChannelId} {voicePresenceSince} {voiceDurationMode} {nowMs} reorderEnabled={canReorderChannels} {isChannelDragging} onChannelClick={handleChannelClick} onChannelButtonClick={handleChannelButtonClick} onVoiceChannelClick={handleVoiceChannelClick} onChannelRightClick={handleChannelRightClick} onChannelLongPress={handleChannelLongPress} onToggleChannelFollow={toggleChannelFollowState} onOpenChannelSettings={handleOpenChannelSettings} onShowPinnedMessages={handleShowPinnedMessages} onToggleListenChannel={handleToggleListenChannel} onOpenVoiceChannelWhiteboard={openVoiceChannelWhiteboard} {canDragVoiceMember} {canKickVoiceMember} onVoiceMemberDragStart={handleVoiceMemberDragStart} onVoiceMemberDragEnd={handleVoiceMemberDragEnd} onKickVoiceMember={handleKickVoiceMember} onVoiceChannelDragOver={handleVoiceChannelDragOver} onVoiceChannelDragLeave={handleVoiceChannelDragLeave} onVoiceChannelDrop={handleVoiceChannelDrop} onChannelDragStart={handleChannelDragStart} onChannelDragEnd={handleChannelDragEnd} />
+		<UnifiedChannelList channels={[item.channel]} currentPlace={sidebarPlace} compact={isCompactSidebar} {threadChannelsByParent} {followedChannelIds} {liveWhiteboardChannelIds} {breakoutChannelsByParent} {connectedVoiceChannelIds} {runtimeActiveVoiceChannelId} {voiceDropTargetChannelId} {voicePresenceSince} {voiceDurationMode} {nowMs} reorderEnabled={canReorderChannels} {isChannelDragging} onChannelClick={handleChannelClick} onChannelButtonClick={handleChannelButtonClick} onVoiceChannelClick={handleVoiceChannelClick} onChannelRightClick={handleChannelRightClick} onChannelLongPress={handleChannelLongPress} onToggleChannelFollow={toggleChannelFollowState} onOpenChannelSettings={handleOpenChannelSettings} onShowPinnedMessages={handleShowPinnedMessages} onToggleListenChannel={handleToggleListenChannel} onOpenVoiceChannelWhiteboard={openVoiceChannelWhiteboard} {canDragVoiceMember} {canKickVoiceMember} {canMuteVoiceMember} onVoiceMemberDragStart={handleVoiceMemberDragStart} onVoiceMemberDragEnd={handleVoiceMemberDragEnd} onKickVoiceMember={handleKickVoiceMember} onVoiceChannelDragOver={handleVoiceChannelDragOver} onVoiceChannelDragLeave={handleVoiceChannelDragLeave} onVoiceChannelDrop={handleVoiceChannelDrop} onChannelDragStart={handleChannelDragStart} onChannelDragEnd={handleChannelDragEnd} />
 		{/if}
 		</div>
 	{/each}
@@ -1388,6 +1407,9 @@
 		newChannelDescription={newChannelDescription}
 		{newChannelType}
 		forceSpoiler={newChannelForceSpoiler}
+		aiNames={connectedAis}
+		aiAccess={newChannelAi}
+		onAiAccessChange={(v) => (newChannelAi = v)}
 		createError={createChannelError}
 		{creatingChannel}
 		{loreAvailable}
@@ -1489,5 +1511,5 @@
 <PinnedMessagesModal bind:isOpen={showPinnedModal} channelId={selectedChannelForPinned} />
 <UserPopout user={$currentUser} bind:isOpen={showOwnProfilePopout} anchorElement={ownProfilePopoutAnchor} isOwnProfile={true} on:close={() => (showOwnProfilePopout = false)} on:openFullProfile={() => dispatch('openSettings')} />
 {#if showChannelSettingsModal && selectedChannelForSettings}
-	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageWatchQueue} {canManageVoiceSettings} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
+	<ChannelSettingsModal channel={selectedChannelForSettings} {canTogglePersistMessages} {canManageWatchQueue} {canManageVoiceSettings} canSetOwnerOnlySpeakers={$currentUser?.highestRole === 'owner'} on:save={handleSaveChannelSettings} on:delete={handleDeleteFromSettings} on:close={() => (showChannelSettingsModal = false)} />
 {/if}

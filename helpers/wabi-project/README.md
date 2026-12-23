@@ -158,7 +158,7 @@ There are two ways to connect Codex, and they are different things:
   `--loopback-callback http://127.0.0.1/callback`.
 
 Stdio retains all 10 tools; hosted MCP adds `connection_profile` (11 total). With
-`--whole-server` there are 17 and 18.
+`--whole-server` there are 18 and 19.
 MCP protocol versions, tool descriptions, schemas, annotations, errors, scoped
 Project paths, unverified runtime labels and code-link guidance are retained.
 Package creation refuses an existing output directory and embeds no credential.

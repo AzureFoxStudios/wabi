@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { stopPropagation } from 'svelte/legacy';
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
@@ -57,7 +58,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { isPrivateConversationType, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { composerChannelType, composerFieldLabel, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
+	import { composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
@@ -226,6 +227,8 @@ import type { MediaAlbum } from '$lib/api';
 	const roomChannel = $derived($channels.find((ch) => ch.id === effectiveChannel) ?? null);
 	const roomType = $derived(composerChannelType(channelType, roomChannel?.type, isDMChannel));
 	const inConversation = $derived(isPrivateConversationType(roomType));
+	/** An Announcement channel for somebody who is not staff: a sentence instead of the field. */
+	const postingBlocked = $derived(composerPostingBlocked(roomType, $currentUser?.highestRole));
 	const roomName = $derived.by(() => {
 		if (!roomChannel) return null;
 		if (roomChannel.type === 'dm') return getDMOtherUser(roomChannel, $currentUser, $userLookup)?.username || roomChannel.name || null;
@@ -337,9 +340,9 @@ import type { MediaAlbum } from '$lib/api';
 
 	export function focus(): void { textareaElement?.focus(); }
 	export function handleCommandPaletteKeyDown(key: string): boolean { return commandPalette?.handleKeyDown(key) || false; }
-	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
-	export function insertQuickMention(username: string): void { const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
-	export function startEditingLastMessage(): void { const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
+	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
+	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }
+	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
 	function resetComposerEntityState() { composerEntities = []; previousComposerInput = messageInput; }
@@ -359,7 +362,7 @@ import type { MediaAlbum } from '$lib/api';
 			gameMentionsLoaded = false;
 		}
 		if (messageInput.startsWith('/')) { showCommandPalette = getMatchingCommands(messageInput).length > 0; showMentionSuggestions = false; }
-		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
+		else { showCommandPalette = false; const caret = textareaElement?.selectionStart ?? messageInput.length; if (!$placeRegistry.length) void loadPlaceRegistry(); if (/@game(?::[^\s]*)?$/i.test(messageInput.slice(0, caret))) void loadGameMentionChoices(); const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions); if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; } else showMentionSuggestions = false; updateEmojiSuggestions(caret); }
 	}
 	async function loadGameMentionChoices(): Promise<void> {
 		if (gameMentionsLoading || gameMentionsLoaded) return;
@@ -372,7 +375,7 @@ import type { MediaAlbum } from '$lib/api';
 		gameMentionsLoaded = true;
 		sharedGameMentions = games;
 		const caret = textareaElement?.selectionStart ?? messageInput.length;
-		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory($serverMembers as User[], $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
+		const result = computeMentionSuggestions(messageInput, caret, mentionDirectory(listedMembers($serverMembers as User[]), $users as User[]), $currentUser?.id, $placeRegistry, sharedGameMentions);
 		if (result.show) { mentionTokenStart = result.tokenStart; mentionSuggestions = result.suggestions; mentionSelectedIndex = 0; showMentionSuggestions = true; }
 	}
 	function updateEmojiSuggestions(caret: number): void {
@@ -816,6 +819,9 @@ import type { MediaAlbum } from '$lib/api';
      the draft needs above the field (reply, files, progress) stacks upward from it. -->
 <div class="composer" class:composer--hidden={$isMobile && !composerVisible} bind:this={composerRoot} style:--composer-scrollbar={streamScrollbar > 0 ? `${streamScrollbar}px` : null}>
 	<div class="composer__page">
+		{#if postingBlocked}
+		<p class="composer__notice"><Icon name="info" size={14} /><span>{$_('chat.compose.announcement_staff_only')}</span></p>
+		{:else}
 		{#if showEmojiPicker}
 			<!-- Anchored inside the page (position: relative) as an overlay popover, like the
 				 mention suggestions, so opening it never pushes the message list. -->
@@ -899,6 +905,7 @@ import type { MediaAlbum } from '$lib/api';
 				</Tooltip>
 			</div>
 		</div>
+		{/if}
 		{#if showColophon}
 			<div class="composer__colophon">
 				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />

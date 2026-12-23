@@ -1,10 +1,11 @@
 //! Message routes
 //!
-//! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1)
+//! GET /api/messages/{channel_id}  — WDB history (session cache merge skipped for v1):
+//!                                  the latest hundred, or with `?after=` the ones after a message
 //! POST /api/messages              — synchronous WDB write (WDB is in-process, no async fire needed)
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -56,13 +57,15 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 #[derive(Debug, Serialize)]
-struct MessageListResponse { messages: Vec<MessageResponse>, has_more: bool }
+pub(super) struct MessageListResponse { messages: Vec<MessageResponse>, has_more: bool }
 
 #[derive(Debug, Serialize)]
 struct MessageResponse {
     id: String,
     channel_id: String,
     user_id: String,
+    /// An AI account wrote it.
+    author_is_bot: bool,
     username: String,
     content: String,
     message_type: String,
@@ -84,7 +87,7 @@ struct MessageResponse {
     emoji_url: Option<String>,
 }
 
-fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageResponse {
+fn message_to_response(m: wabidb::domain::Message, username: String, author_is_bot: bool) -> MessageResponse {
     let encrypted = crate::api::e2ee::is_ciphertext(&m.content);
     let files = crate::message_content::file_views(&m);
     let message_type = crate::message_content::message_type(&m).to_string();
@@ -92,6 +95,7 @@ fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageR
         id: m.message_id,
         channel_id: m.channel_id,
         user_id: m.author_user_id.to_string(),
+        author_is_bot,
         username: if username.is_empty() { m.author_device_id } else { username },
         content: m.content,
         message_type,
@@ -107,18 +111,51 @@ fn message_to_response(m: wabidb::domain::Message, username: String) -> MessageR
     }
 }
 
-async fn get_messages(
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct HistoryQuery {
+    /// Only what was written after this message, oldest first.
+    pub(super) after: Option<String>,
+    /// 1 to 100; without it 100.
+    pub(super) limit: Option<u64>,
+}
+
+/// The answer for every message that cannot be read on from: unknown, of another
+/// room, or hidden from this caller. One removed from this room still marks a
+/// place in it, so that a reader does not lose its own.
+const NO_SUCH_MESSAGE: &str = "There is no such message in this room to read on from";
+
+pub(super) async fn get_messages(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
+    Query(query): Query<HistoryQuery>,
 ) -> Result<Json<MessageListResponse>> {
+    let limit = query.limit.unwrap_or(100);
+    if !(1..=100).contains(&limit) {
+        return Err(AppError::BadRequest("limit must be from 1 to 100".into()));
+    }
     let _membership = state.membership_gate.read().await;
-    let _authorization = auth.admit_current(&state).await?;
+    let authorization = auth.admit_current(&state).await?;
     let channel = crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    let limit: u64 = 100;
-    let mut wdb_messages = state.wdb.list_messages_typed(&channel_id, limit).await?;
-    // An AI account does not see chat from before the room last opened to it.
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    // An AI account does not see chat from before the room last opened to it,
+    // nor a person what was in a DM before they deleted it.
+    let cutoff = crate::channel_access::history_cutoff(&state, &auth, &channel).await?;
+    let (mut wdb_messages, more) = match query.after.as_deref() {
+        None => (state.wdb.list_messages_typed(&channel_id, limit).await?, None),
+        Some(after) => {
+            let no_such = || AppError::NotFound(NO_SUCH_MESSAGE.into());
+            let known = state.wdb.get_message_typed(after).await?;
+            if !known.is_some_and(|known| known.channel_id == channel_id && !crate::ai_spaces::is_hidden(cutoff, known.created_at_micros)) {
+                return Err(no_such());
+            }
+            let cursor = wabidb::projections::messages::MessagePageCursor::After(after);
+            let page = state.wdb.list_messages_page(&channel_id, cursor, limit as usize).await.map_err(|error| match error {
+                wabidb::error::WabiError::Validation { .. } => no_such(),
+                error => AppError::Wdb(error),
+            })?;
+            (page.0, Some(page.1))
+        }
+    };
     wdb_messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     let distinct_ids: Vec<u64> = {
@@ -131,17 +168,20 @@ async fn get_messages(
             name_by_id.insert(id, u.username);
         }
     }
-    let messages: Vec<MessageResponse> = wdb_messages
-        .into_iter()
-        .map(|m| {
-            let username = name_by_id
-                .get(&m.author_user_id)
-                .cloned()
-                .unwrap_or_default();
-            message_to_response(m, username)
-        })
-        .collect();
-    let has_more = messages.len() as u64 >= limit;
+    let hidden_quotes = crate::message_content::hidden_quotes(
+        &state, crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)?, &channel_id, wdb_messages.iter().filter_map(|m| m.extras.reply_to.as_deref()),
+    ).await?;
+    let mut messages = Vec::with_capacity(wdb_messages.len());
+    for m in wdb_messages {
+        let username = name_by_id.get(&m.author_user_id).cloned().unwrap_or_default();
+        let author_is_bot = authorization.is_bot_user(&state, m.author_user_id).await;
+        let mut view = message_to_response(m, username, author_is_bot);
+        if view.reply_to.as_deref().is_some_and(|id| hidden_quotes.contains(id)) {
+            view.reply_to = None;
+        }
+        messages.push(view);
+    }
+    let has_more = more.unwrap_or(messages.len() as u64 >= limit);
     Ok(Json(MessageListResponse { messages, has_more }))
 }
 
@@ -182,15 +222,8 @@ async fn send_message(
             Err(error) => return Err(AppError::Wdb(error)),
         }
         let blacklist = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
-        if blacklist.is_channel_timed_out(&req.channel_id, auth.user_id).await.is_some() {
-            return Err(AppError::Forbidden("You are timed out in this channel".into()));
-        }
-        // Mute holds here as on the Socket.IO path, and fails closed when unreadable.
-        match state.wdb.is_user_muted(&req.channel_id, auth.user_id as u64).await {
-            Ok(false) => {}
-            Ok(true) => return Err(AppError::Forbidden("You are muted in this channel".into())),
-            Err(_) => return Err(AppError::Internal("Channel permissions could not be checked; message refused".into())),
-        }
+        // Timeout and mute hold here as on the Socket.IO path, and fail closed when unreadable.
+        crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         // Answer 14: only moderators and above post in Announcement channels.
         crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
 
@@ -211,7 +244,9 @@ async fn send_message(
                 .map_err(|error| AppError::Internal(format!("Server rules could not be checked; message refused: {error}")))?;
             if needs_ack { return Err(AppError::Forbidden("Read and acknowledge this server's current rules before posting".into())); }
         }
-        if !e2ee && !state.is_owner(auth.user_id).await {
+        use crate::api::server_center::SafetyTreatment;
+        let treatment = crate::api::server_center::safety_treatment(&state, auth.user_id, true).await;
+        if !e2ee && treatment != SafetyTreatment::Skip {
             if let Some(rule) = crate::api::server_center::evaluate_safety_rules(
                 &state.config.data_dir, &req.content, is_private_conversation,
             ).map_err(|error| AppError::Internal(format!("Safety policy is unreadable; message refused: {error}")))? {
@@ -222,39 +257,41 @@ async fn send_message(
                     }
                     crate::api::server_center::SafetyAction::Delete => return Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name))),
                     crate::api::server_center::SafetyAction::Warn => return Err(AppError::Forbidden(reason)),
+                    crate::api::server_center::SafetyAction::Timeout | crate::api::server_center::SafetyAction::Ban
+                        if treatment == SafetyTreatment::BlockOnly =>
+                    {
+                        return Err(AppError::Forbidden(format!("Message blocked by server safety rule: {}", rule.name)));
+                    }
                     crate::api::server_center::SafetyAction::Timeout => {
-                        let minutes = rule.timeout_minutes.unwrap_or(10).max(1) as i64;
-                        let expires_at = (chrono::Utc::now().timestamp() as u64).saturating_add((minutes as u64).saturating_mul(60));
-                        blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
+                        let minutes = crate::api::server_center::safety_timeout_minutes(&rule);
+                        let expires_at = chrono::Utc::now().timestamp() as u64 + minutes * 60;
+                        blacklist.restrict_channel_by_rule(&req.channel_id, auth.user_id, &reason, Some(expires_at)).await
                             .map_err(|error| AppError::Internal(format!("safety timeout could not be saved: {error}")))?;
-                        // A timeout also stops a member already speaking in the room's SFU call.
-                        if crate::api::media_permissions::refresh_participant_permissions(&state, &req.channel_id, auth.user_id).await.is_err() {
-                            tracing::warn!(channel_id = %req.channel_id, user_id = auth.user_id, "safety timeout saved, but media permission refresh failed");
-                        }
+                        // On their own: this runs under the retention lock.
+                        if !is_private_conversation { crate::socketio::spawn_timed_out_removal(&state, auth.user_id); }
                         return Err(AppError::Forbidden(format!("Timed out for {minutes} minute(s): {reason}")));
                     }
                     crate::api::server_center::SafetyAction::Ban => {
-                        blacklist.restrict_channel(&req.channel_id, auth.user_id, &reason, None).await
+                        blacklist.restrict_channel_by_rule(&req.channel_id, auth.user_id, &reason, None).await
                             .map_err(|error| AppError::Internal(format!("safety ban could not be saved: {error}")))?;
                         crate::api::livekit_removal::channel_banned(&state, auth.user_id, &req.channel_id);
-                        if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &req.channel_id, auth.user_id).await; }
+                        crate::socketio::spawn_channel_eviction(&state, &req.channel_id, auth.user_id);
                         return Err(AppError::Forbidden(format!("Banned from this channel: {reason}")));
                     }
                 }
             }
         }
 
-        // Safety bans above take this same gate during eviction. Acquire only
-        // after that path, then recheck admission through write and publication.
+        // Recheck admission after waiting, and keep it through write and publication.
         let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
+        crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;
         let sender_username = auth.username;
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
-        let created_at_micros = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+        let created_at_micros = state.wdb.now_in(&req.channel_id);
         let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
@@ -299,6 +336,7 @@ async fn send_message(
             id: message_id,
             channel_id: req.channel_id,
             user_id: sender_id.to_string(),
+            author_is_bot: false,
             username: sender_username,
             content: req.content,
             message_type,

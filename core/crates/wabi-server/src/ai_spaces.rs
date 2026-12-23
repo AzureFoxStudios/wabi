@@ -700,6 +700,14 @@ pub async fn is_human_space(state: &AppState, channel: &Channel) -> bool {
     strict_state(state, channel).await.is_some_and(|effective| effective.mode == SpaceMode::Human)
 }
 
+/// True only for a community room with its own mark "AI space". A room that is
+/// one because it follows the server or a voice room is not marked. False when
+/// the marks cannot be read.
+pub fn is_marked_ai_space(state: &AppState, channel: &Channel) -> bool {
+    can_be_marked(channel.channel_kind)
+        && load(&state.config.data_dir).is_ok_and(|spaces| spaces.own_mode(&channel.channel_id) == Some(SpaceMode::Ai))
+}
+
 /// AI accounts do not see chat written in this room before this moment.
 pub async fn hidden_before(state: &AppState, channel: &Channel) -> Option<i64> {
     strict_state(state, channel).await.and_then(|effective| effective.hidden_before)

@@ -103,6 +103,7 @@ pub struct ApiClient {
     base_url: String,
     client: Client,
     token: Option<String>,
+    device_proof: Option<String>,
 }
 
 /// Lore repo state for one channel (from GET /api/addons/lore/repos/{id}).
@@ -197,6 +198,8 @@ struct LoginRequest {
 struct LoginResponse {
     token: Option<String>,
     user: Option<UserResponse>,
+    #[serde(default, rename = "deviceProof")]
+    device_proof: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -225,6 +228,17 @@ pub struct LoginResult {
     pub user_id: i64,
     pub username: String,
     pub highest_role: Option<String>,
+    /// Older servers send none.
+    pub device_proof: Option<String>,
+}
+
+/// What a refusal says to a person: the server's own sentence (after too many
+/// wrong passwords it names the wait), or the raw answer when it has none.
+fn refusal_text(body: String) -> String {
+    serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|answer| answer.get("error")?.as_str().map(str::to_string))
+        .unwrap_or(body)
 }
 
 #[derive(Deserialize)]
@@ -398,7 +412,12 @@ impl ApiClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             client,
             token: None,
+            device_proof: None,
         }
+    }
+
+    pub fn set_device_proof(&mut self, proof: Option<String>) {
+        self.device_proof = proof;
     }
 
     pub fn base_url(&self) -> &str {
@@ -476,19 +495,18 @@ impl ApiClient {
 
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
         let url = format!("{}/api/auth/login", self.base_url);
-        let resp = self
-            .client
-            .post(&url)
-            .json(&LoginRequest {
-                username: username.to_string(),
-                password: password.to_string(),
-            })
-            .send()
-            .await?;
+        let mut request = self.client.post(&url).json(&LoginRequest {
+            username: username.to_string(),
+            password: password.to_string(),
+        });
+        if let Some(proof) = &self.device_proof {
+            request = request.header("X-Wabi-Device-Proof", proof);
+        }
+        let resp = request.send().await?;
 
         if !resp.status().is_success() {
-            let error = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Login failed: {error}");
+            // The caller says "Login failed" in front of it.
+            anyhow::bail!(refusal_text(resp.text().await.unwrap_or_default()));
         }
 
         let data: LoginResponse = resp
@@ -507,6 +525,7 @@ impl ApiClient {
             user_id,
             username: uname,
             highest_role: role,
+            device_proof: data.device_proof,
         })
     }
 
@@ -680,7 +699,7 @@ impl ApiClient {
         let resp = self.client.execute(self.stepup_request(password)?).await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Step-up failed: {t}");
+            anyhow::bail!("Step-up failed: {}", refusal_text(t));
         }
         let body: serde_json::Value = resp.json().await?;
         body.get("stepupToken")
@@ -735,7 +754,7 @@ impl ApiClient {
             .await?;
         if !resp.status().is_success() {
             let t = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Clear lockout failed: {t}");
+            anyhow::bail!("Clear lockout failed: {}", refusal_text(t));
         }
         Ok(())
     }
@@ -1031,6 +1050,23 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    const TOO_MANY: &str = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 30\r\nConnection: close\r\n\r\n{\"error\":\"Too many wrong passwords were tried here. Wait 30 seconds, then try again.\",\"type\":\"TooManyAttempts\",\"retryAfter\":30}";
+
+    #[tokio::test]
+    async fn too_many_wrong_passwords_show_the_servers_sentence_with_the_wait() {
+        let wait = "Too many wrong passwords were tried here. Wait 30 seconds, then try again.";
+        let api = signed_in(&one_shot_server(Some(TOO_MANY)).await);
+        assert_eq!(api.login("iris", "x").await.unwrap_err().to_string(), wait);
+        let api = signed_in(&one_shot_server(Some(TOO_MANY)).await);
+        assert_eq!(api.stepup("x").await.unwrap_err().to_string(), format!("Step-up failed: {wait}"));
+    }
+
+    #[test]
+    fn a_refusal_without_a_sentence_is_shown_as_it_came() {
+        assert_eq!(refusal_text("Bad gateway".into()), "Bad gateway");
+        assert_eq!(refusal_text("{\"code\":1}".into()), "{\"code\":1}");
     }
 
     fn signed_in(base: &str) -> ApiClient {

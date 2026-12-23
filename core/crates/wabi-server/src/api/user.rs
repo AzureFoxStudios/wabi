@@ -83,17 +83,22 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
                 | '\u{2028}'..='\u{202E}'
                 | '\u{2060}'..='\u{206F}'
                 | '\u{2800}'
+                | '\u{2D7F}'
                 | '\u{3164}'
                 | '\u{FE00}'..='\u{FE0F}'
                 | '\u{FEFF}'
                 | '\u{FFA0}'
                 | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{10A3F}'
+                | '\u{1107F}'
                 | '\u{110BD}'
                 | '\u{110CD}'
                 | '\u{13430}'..='\u{1343F}'
+                | '\u{16FE4}'
+                | '\u{1BC9D}'..='\u{1BC9E}'
                 | '\u{1BCA0}'..='\u{1BCA3}'
                 | '\u{1D159}'
-                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{1D165}'..='\u{1D182}'
                 | '\u{E0000}'..='\u{E0FFF}'
         )
     };
@@ -114,6 +119,73 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
         return Err("Username already taken".into());
     }
     Ok(name.to_owned())
+}
+
+/// How guests are shown (owner's answer 7). The default is the strict side:
+/// no picture of the guest's own and no generic one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GuestMediaPolicy {
+    pub images_allowed: bool,
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
+}
+
+impl GuestMediaPolicy {
+    pub(crate) fn from_policies(policies: &serde_json::Map<String, serde_json::Value>) -> Self {
+        let images_allowed = match policies.get("guest_profile_images") {
+            None => true,
+            Some(saved) => match saved.get("guestImagesAllowed").and_then(serde_json::Value::as_bool) {
+                Some(allowed) => allowed,
+                None => {
+                    tracing::warn!("guest_profile_images: saved value is malformed; reads as off");
+                    false
+                }
+            },
+        };
+        let generic = |field: &str| {
+            policies
+                .get("guest_default_media")
+                .and_then(|media| media.get(field))
+                .and_then(|value| profile_image_url(value, field).ok())
+                .filter(|url| !url.is_empty())
+        };
+        Self { images_allowed, avatar_url: generic("avatarUrl"), banner_url: generic("bannerUrl") }
+    }
+
+    /// The picture a guest is shown with.
+    pub(crate) fn picture(&self, own: Option<String>) -> Option<String> {
+        own.filter(|url| self.images_allowed && !url.is_empty()).or_else(|| self.avatar_url.clone())
+    }
+
+    /// Put the pictures a guest may show into a finished user view. Views of
+    /// registered accounts, bots included, are left alone.
+    pub(crate) fn apply_to_view(&self, view: &mut serde_json::Value) {
+        if view["isRegistered"] == true {
+            return;
+        }
+        let own = |view: &serde_json::Value, key: &str| view[key].as_str().map(str::to_owned);
+        view["profilePicture"] = self.picture(own(view, "profilePicture")).into();
+        view["bannerUrl"] = own(view, "bannerUrl")
+            .filter(|url| self.images_allowed && !url.is_empty())
+            .or_else(|| self.banner_url.clone())
+            .into();
+        if !self.images_allowed {
+            view["overlayUrl"] = serde_json::Value::Null;
+        }
+    }
+}
+
+pub(crate) const GUEST_IMAGES_REFUSED: &str =
+    "Guests cannot set a profile picture, banner or overlay on this server";
+
+/// True when `data` sets one of these image fields to something. Clearing one
+/// (null or empty) does not count.
+pub(crate) fn sets_profile_image(data: &serde_json::Value, keys: &[&str]) -> bool {
+    keys.iter().any(|key| match data.get(*key) {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::String(url)) => !url.trim().is_empty(),
+        Some(_) => true,
+    })
 }
 
 pub(crate) fn profile_image_url(
@@ -480,6 +552,12 @@ async fn update_settings(
     if let Some(value) = req.status_message {
         data.insert("statusMessage".into(), value.into());
     }
+    if auth.is_guest
+        && sets_profile_image(&serde_json::Value::Object(data.clone()), &["profilePicture"])
+        && !state.guest_media_policy().await.images_allowed
+    {
+        return Err(AppError::Forbidden(GUEST_IMAGES_REFUSED.into()));
+    }
     let current = match data.contains_key("username") {
         true => state.wdb.get_user(auth.user_id as u64).await?,
         false => None,
@@ -513,6 +591,9 @@ async fn update_settings(
         None
     };
     if !data.is_empty() {
+        if patch.username.is_some() {
+            state.sync_name_rule().await;
+        }
         state.wdb.update_user(auth.user_id as u64, patch).await?;
     }
     if let Some(root) = theme_patch {
@@ -524,22 +605,30 @@ async fn update_settings(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// Get a public-safe user profile by ID.
+/// Get a public-safe user profile by ID. To a guest, somebody it shares no
+/// joined room with is answered like an account that does not exist.
 async fn get_user_profile(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<PublicUserProfileResponse>> {
-    if let Some(user) = state.wdb.get_user(id as u64).await? {
+    let hidden = crate::guest_visibility::is_guest_viewer(&state, auth.user_id, auth.is_guest).await
+        && !crate::guest_visibility::guest_sees(&state, auth.user_id, id).await?;
+    if let Some(user) = state.wdb.get_user(id as u64).await?.filter(|_| !hidden) {
         let (username, _handle, created_at_ms) = wdb_user_to_response(&user);
         let is_bot = state.is_bot_user(id as u64).await;
+        let avatar_url = if user.password_hash.is_empty() {
+            state.guest_media_policy().await.picture(user.profile_picture)
+        } else {
+            user.profile_picture
+        };
         Ok(Json(PublicUserProfileResponse {
             user_id: id,
             username: username.clone(),
             handle: user.handle,
             color: Some(user.color),
             display_name: Some(username),
-            avatar_url: user.profile_picture,
+            avatar_url,
             status_message: user.status_message,
             is_bot,
             created_at: created_at_ms,
@@ -804,6 +893,12 @@ async fn save_profile_media(
     let media = media
         .as_object()
         .ok_or_else(|| AppError::BadRequest("profile media must be a JSON object".into()))?;
+    if auth.is_guest
+        && sets_profile_image(&serde_json::Value::Object(media.clone()), &["banner_url", "overlay_url"])
+        && !state.guest_media_policy().await.images_allowed
+    {
+        return Err(AppError::Forbidden(GUEST_IMAGES_REFUSED.into()));
+    }
     let existing = state.wdb.get_user_layout(auth.user_id as u64).await?;
     let root = existing
         .map(|record| serde_json::from_str::<serde_json::Value>(&record.layout_json))

@@ -32,12 +32,24 @@ async fn on_sync_newer(socket: SocketRef, data: Value, state: SioState) {
         Some(id) => id.to_string(),
         None => return,
     };
-    if require_socket_channel(&socket, &state, &channel_id, "sync-error").await.is_none() { return; }
-    let mut msgs: Vec<Value> = {
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "sync-error").await else { return; };
+    let msgs: Vec<Value> = {
         let session = state.app.session_messages.read().await;
         session.get(&channel_id).cloned().unwrap_or_default()
     };
-    attach_reactions(&state, &mut msgs).await;
+    let shown = match dm_cutoff(&state, identity.user_id, &channel_id).await {
+        Ok(cutoff) => crate::message_content::views_since(&state.app, cutoff, &channel_id, msgs).await,
+        Err(error) => Err(error),
+    };
+    let mut msgs = match shown {
+        Ok(msgs) => msgs,
+        Err(error) => {
+            warn!("[sio] sync of {} refused: {}", channel_id, error);
+            let _ = socket.emit("sync-error", &json!({"channelId": channel_id, "error": "Messages could not be loaded"}));
+            return;
+        }
+    };
+    attach_reactions(&state, &socket, &mut msgs).await;
     let _ = socket.emit("sync-newer-result", &json!({
         "channelId": channel_id,
         "messages": msgs,

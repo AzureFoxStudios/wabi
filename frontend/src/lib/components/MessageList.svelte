@@ -10,6 +10,7 @@
 	import { canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
+	import { announcementMenuLimits } from './chat/composerPrivacy';
 	import MessageListOverlays from './message/MessageListOverlays.svelte';
 	import { askChoice, askText } from '$lib/ask';
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
@@ -747,6 +748,8 @@
 			($currentUser?.highestRole ?? '').toLowerCase()
 		);
 
+	// An Announcement channel offers a member only what the server lets them do there.
+	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
 	$: canSetRoleReactions =
 		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
@@ -2287,6 +2290,8 @@
 			{quickReactionEmojis}
 			{canReact}
 			canPin={$canPinIn(activeChannelId, message)}
+			canEdit={roomLimits.canEdit}
+			canRespond={roomLimits.canRespond}
 			isPersonalPinned={isPersonalPinnedMessage(message.id)}
 			{messageAnimation}
 			{gifCaptionStyleClass}
@@ -2418,7 +2423,9 @@
 	}}
 	{handleReactionSelect}
 	{closeReactionPicker}
-	handlePromoteToLore={canPromoteToLore ? handlePromoteToLore : undefined}
+	canEdit={roomLimits.canEdit}
+	canRespond={roomLimits.canRespond}
+	handlePromoteToLore={canPromoteToLore && roomLimits.canPromote ? handlePromoteToLore : undefined}
 	handleRoleReactions={canSetRoleReactions ? handleRoleReactions : undefined}
 	{handleEdit}
 	{handleDelete}
@@ -2427,7 +2434,7 @@
 	{handleQuickMention}
 	{handleTogglePersonalPin}
 	{handleDownload}
-	{handleAddToAlbum}
+	handleAddToAlbum={roomLimits.canPromote ? handleAddToAlbum : undefined}
 	{handleAddToGallery}
 	albumsAgreed={roomAlbumsOpen}
 	{handleCopyQuote}

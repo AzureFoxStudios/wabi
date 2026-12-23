@@ -10,6 +10,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / '.github' / 'workflows' / 'ci.yml'
 
 CONNECTOR = CI.with_name('project-plugin-checks.yml')
+CODEQL = CI.with_name('codeql.yml')
+CODEQL_CONFIG = ROOT / '.github' / 'codeql' / 'codeql-config.yml'
 
 CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262'
 RUST = 'dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1'
@@ -65,6 +67,13 @@ class CiWorkflowJobsTest(unittest.TestCase):
         )
         self.assertIn(integration, block, 'features-full must run the feature-gated Lore integration tests')
         self.assertIn('core/crates/wabi-server/tests/lore_*.rs', block)
+        # Every test file with something behind the feature is in that loop: an
+        # ordinary run compiles those tests to nothing and still says "ok".
+        loop = re.search(r'for file in ((?:.|\\\n)*?); do', block).group(1).replace('\\\n', ' ').split()
+        run = {path for pattern in loop for path in ROOT.glob(pattern)}
+        gated = {path for path in (ROOT / 'core/crates/wabi-server/tests').glob('*.rs')
+                 if re.search(r'cfg!?\([^\n]*feature = "wabi-lore"', path.read_text())}
+        self.assertEqual({path.name for path in gated - run}, set(), 'Lore tests that no job runs')
         # rust-embed needs frontend/build before the server crate compiles.
         self.assertLess(build, block.index(check))
         self.assertLess(build, block.index(test))
@@ -112,6 +121,19 @@ class CiWorkflowJobsTest(unittest.TestCase):
         for test in tests:
             self.assertRegex(jobs, r'run: node --test .*' + re.escape(test))
             self.assertEqual(triggers.count(f"- '{test}'"), 2, f'{test} must start the pull request and the push run')
+
+    def test_security_scanner_leaves_out_test_folders_and_nothing_else(self):
+        self.assertIn('config-file: ./.github/codeql/codeql-config.yml', CODEQL.read_text())
+        settings = [line for line in CODEQL_CONFIG.read_text().splitlines() if line and not line.startswith('#')]
+        # Two settings only: no query switched off, no "paths" that would narrow the scan.
+        self.assertEqual([line.split(':')[0] for line in settings if not line.startswith(' ')], ['name', 'paths-ignore'])
+        ignored = [line.removeprefix('  - ') for line in settings if line.startswith(' ')]
+        self.assertTrue(ignored)
+        for folder in ignored:
+            with self.subTest(folder=folder):
+                self.assertRegex(folder, r'^[A-Za-z0-9_./-]+$', 'name one folder, no wildcard')
+                self.assertEqual(folder.split('/')[-1], 'tests')
+                self.assertTrue((ROOT / folder).is_dir(), 'this folder is gone: take its line out')
 
 
 if __name__ == '__main__':

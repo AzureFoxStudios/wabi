@@ -5,12 +5,13 @@
 	import { getApiBase } from '$lib/api/utils';
 	import { getAuthToken, authSessionGeneration } from '$lib/authSession';
 	import { ALL_LORE_CAPABILITIES, BUILT_IN_LORE_ROLES, CAPABILITY_DESCRIPTIONS, CAPABILITY_LABELS,
-		deleteLoreRole, fetchLoreRoles, setLoreDefaultPolicy, upsertLoreRole,
+		deleteLoreRole, fetchLoreRoles, setLoreDefaultPolicy, setLoreGuestFileChanges, upsertLoreRole,
 		type LoreDefaultPolicy, type LoreRoleDef, type LoreRolesState } from '$lib/api/lore';
 	import { sameRoleDraft } from '$lib/lore/workspacePresentation';
 	import { confirmAction } from '$lib/confirm';
 	import Icon from '../ui/Icon.svelte';
 	import Notice from '../ui/Notice.svelte';
+	import Switch from '../ui/Switch.svelte';
 
 	let { onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = $props();
 	const server = getApiBase();
@@ -22,6 +23,8 @@
 	let roles = $state<LoreRoleDef[]>([]);
 	let policy = $state<LoreDefaultPolicy>('view');
 	let policyDraft = $state<LoreDefaultPolicy>('view');
+	let guestFiles = $state(false);
+	let guestFilesDraft = $state(false);
 	let selected = $state('');
 	let draft = $state({ name: '', description: '', capabilities: [] as string[] });
 	let status = $state('');
@@ -29,7 +32,7 @@
 	let role = $derived(roles.find(item => item.id === selected));
 	let locked = $derived(selected === 'owner' || selected === 'admin');
 	let isNew = $derived(selected === '@new');
-	let dirty = $derived(selected === '@policy' ? policyDraft !== policy : isNew ? !!draft.name || !!draft.description || !sameRoleDraft(draft, { name: '', description: '', capabilities: [] }) : !!role && !sameRoleDraft(draft, role));
+	let dirty = $derived(selected === '@policy' ? policyDraft !== policy || guestFilesDraft !== guestFiles : isNew ? !!draft.name || !!draft.description || !sameRoleDraft(draft, { name: '', description: '', capabilities: [] }) : !!role && !sameRoleDraft(draft, role));
 	$effect(() => { const value = dirty || busy; untrack(() => onDirtyChange?.(value)); });
 	onDestroy(() => { alive = false; onDirtyChange?.(false); });
 	function active() { return alive && isAdmin && getApiBase() === server && authSessionGeneration(server) === generation; }
@@ -37,11 +40,11 @@
 		if (!active()) throw new Error($_('lore_roles.err_session'));
 		const value = getAuthToken(server); if (!value) throw new Error($_('lore_roles.err_sign_in')); return value;
 	}
-	function apply(state: LoreRolesState) { roles = state.roles; policy = state.defaultPolicy; }
+	function apply(state: LoreRolesState) { roles = state.roles; policy = state.defaultPolicy; guestFiles = state.guestFileChanges; }
 	const mayDiscard = (title: string) => confirmAction({ title, confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
 	async function choose(id: string, ask = true) {
 		if (busy || (ask && dirty && !(await mayDiscard($_('lore_roles.confirm_discard_perm'))))) return;
-		selected = id; policyDraft = policy;
+		selected = id; policyDraft = policy; guestFilesDraft = guestFiles;
 		const found = roles.find(item => item.id === id);
 		draft = found ? { name: found.name, description: found.description, capabilities: [...found.capabilities] } : { name: '', description: '', capabilities: [] };
 		error = ''; status = '';
@@ -58,6 +61,15 @@
 		if (busy || locked) return;
 		draft.capabilities = draft.capabilities.includes(capability) ? draft.capabilities.filter(item => item !== capability) : [...draft.capabilities, capability];
 	}
+	/** Two settings, one Save. If the second fails, the first stands and the switch stays unsaved. */
+	async function savePolicy(): Promise<LoreRolesState> {
+		let state = await setLoreDefaultPolicy(token(), policyDraft);
+		if (guestFilesDraft !== state.guestFileChanges) {
+			if (active()) apply(state);
+			state = await setLoreGuestFileChanges(token(), guestFilesDraft);
+		}
+		return state;
+	}
 	async function save() {
 		if (busy || !dirty || locked) return;
 		error = ''; status = '';
@@ -65,7 +77,7 @@
 		busy = true;
 		try {
 			const existing = new Set(roles.map(item => item.id));
-			const state = selected === '@policy' ? await setLoreDefaultPolicy(token(), policyDraft) : await upsertLoreRole(token(), {
+			const state = selected === '@policy' ? await savePolicy() : await upsertLoreRole(token(), {
 				...(isNew ? {} : { id: selected }), name: draft.name.trim(), description: draft.description.trim(), capabilities: [...draft.capabilities]
 			});
 			if (!active()) return;
@@ -73,7 +85,7 @@
 			if (isNew) selected = state.roles.find(item => !existing.has(item.id))?.id ?? '@new';
 			const updated = roles.find(item => item.id === selected);
 			if (updated) draft = { name: updated.name, description: updated.description, capabilities: [...updated.capabilities] };
-			policyDraft = policy; status = $_('lore_roles.saved');
+			policyDraft = policy; guestFilesDraft = guestFiles; status = $_('lore_roles.saved');
 		} catch (e) { if (alive) error = e instanceof Error ? e.message : $_('lore_roles.err_save'); }
 		finally { if (alive) busy = false; }
 	}
@@ -110,6 +122,7 @@
 						<h3>{$_('lore_roles.policy_title')}</h3><p>{$_('lore_roles.policy_help')}</p>
 						<label class="w-choice permission-row"><input class="w-radio" type="radio" name="lore-policy" value="view" bind:group={policyDraft} disabled={busy} /><span><strong>{$_('lore_roles.view_only')}</strong><small>{$_('lore_roles.view_only_desc')}</small></span></label>
 						<label class="w-choice permission-row"><input class="w-radio" type="radio" name="lore-policy" value="open" bind:group={policyDraft} disabled={busy} /><span><strong>{$_('lore_roles.open_access')}</strong><small>{$_('lore_roles.open_access_desc')}</small></span></label>
+						<div class="guest-files"><span><strong id="lore-guest-files">{$_('lore_roles.guest_files')}</strong><small id="lore-guest-files-hint">{$_('lore_roles.guest_files_hint')}</small></span><Switch labelledby="lore-guest-files" describedby="lore-guest-files-hint" bind:checked={guestFilesDraft} disabled={busy} /></div>
 					{:else if locked}
 						<div class="system-role"><h3>{role?.name}</h3><p>{$_('lore_roles.system_role_desc')}</p><p>{$_('lore_roles.system_role_enforced')}</p></div>
 					{:else}
@@ -148,7 +161,8 @@
 	.role-field { display: grid; gap: 6px; margin-bottom: 16px; font: var(--w-t-label); }
 	.role-field textarea { resize: vertical; }
 	.permission-row { padding: 11px 0; border-top: var(--w-bw) solid var(--w-line); }
-	.permission-row strong { font: var(--w-t-label); }
+	.guest-files { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: var(--w-bw) solid var(--w-line); }
+	:is(.permission-row, .guest-files) strong { font: var(--w-t-label); }
 	.system-role { display: grid; gap: 6px; max-width: 60ch; }
 	.role-footer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); background: var(--w-bg); }
 	.role-footer > span { color: var(--w-faint); font: var(--w-t-small); }

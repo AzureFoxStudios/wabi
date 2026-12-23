@@ -1765,7 +1765,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         text = self.script_text()
         self.assertNotRegex(text, r'turn:\$\w+:')
         self.assertIn('"turn:${relayHostText}:3478"', text)
-        self.assertIn('"turn:[${relayHostText}]:3478"', text)
+        self.assertIn('"turn:[$($relayAddress.ToString())]:3478"', text)
 
     def function_body(self) -> str:
         # The Caddyfile here-strings hold column-0 braces, so cut at the next function.
@@ -1788,8 +1788,9 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'SETUP_WINDOWS_CALL_RELAY_URI']:
             self.assertRegex(body, r"'" + name + r"'", f'{name} is not read from the existing .env')
         self.assertIn("$relayAnswers['SETUP_WINDOWS_CALL_RELAY_SWITCH'] = $relayEnabledValue", body)
-        # The switch counts as the script's own only while it still holds what the mark says.
-        self.assertIn('$enabledText -eq $markSwitch', body)
+        # The switch counts as the script's own only while its line is, sign for
+        # sign, what the script wrote.
+        self.assertIn('Test-WabiSameText $enabledLines.Raw "WABI_TURN_ENABLED=$markSwitch"', body)
         # Relay values go in as this run's answers; only the script's own URI
         # lines can be dropped; WABI_TURN_SECRET is never written.
         self.assertIn('-Answers $envAnswers -Defaults $envDefaults -Drop $relayDrop', body)
@@ -1819,6 +1820,7 @@ class WindowsSetupCallRelayTest(unittest.TestCase):
         text = self.script_text()
         self.assertNotIn('new on every run', text)
         self.assertEqual(text.count('differs from TURN_HMAC_KEY, so the bundled relay would refuse'), 2)
+        self.assertEqual(text.count("differs from TURN_HMAC_KEY. If WABI_TURN_URI is this machine's bundled relay"), 1)
         names = re.search(r'\$envAnswerNames = @\((.*?)\)', text, re.S)
         self.assertIsNotNone(names, 'the list of answer names is missing')
         for name in ('JWT_SECRET', 'TURN_HMAC_KEY'):
@@ -1916,9 +1918,19 @@ class CallRelayDocsTest(unittest.TestCase):
                       'a note behind the value stays',
                       'it puts all of them back as they were and stops',
                       'a value that runs over several lines',
-                      'does not check the shape of a `WABI_TURN_URI` you wrote by hand',
-                      'may have a secret of its own: it stays on, with a warning when the secret differs'):
+                      "it checks a `WABI_TURN_URI` you wrote by the server's own rule",
+                      'Any change you make to its own `WABI_TURN_ENABLED` line',
+                      'may have a secret of its own: it stays on, with a note when the secret differs',
+                      '`<file>.bak-<UTC time>`', 'The one exception to "your line stays"', 'owner question N3, still open',
+                      'SETUP_WINDOWS_CALL_RELAY_SWITCH', 'b5edc54'):
             self.assertIn(words, text)
+        for words in ('writes the rest of `.env`', 'Unlike `launch.sh`, it does not check the shape'):
+            self.assertNotIn(words, doc)
+        # An empty or missing key on a server with data stops the run instead.
+        self.assertNotRegex(text, r'(?i)delet[^.]*JWT_SECRET[^.]*new')
+        status = (ROOT / 'docs' / 'PROJECT_STATUS.md').read_text().splitlines()
+        round_8c4 = next(line for line in status if line.startswith('- **Build round 8c4'))
+        self.assertRegex(round_8c4, 'one exception in each script is the same, on Windows too')
 
     def test_cgnat_paragraph_mentions_the_setup_scripts(self):
         paragraphs = re.split(r'\n\s*\n', self.doc())
@@ -1946,6 +1958,9 @@ class CallRelayDocsTest(unittest.TestCase):
         way_back = [p for p in paragraphs if p.startswith('The way back:')]
         self.assertEqual(len(way_back), 1)
         self.assertIn('LAUNCH_CALL_RELAY_SWITCH', way_back[0])
+        self.assertIn('SETUP_WINDOWS_CALL_RELAY_SWITCH', way_back[0])
+        self.assertIn('`-DisableTurn`, or answering no to the TURN prompt, turns off only the switch the script turned '
+                      'on itself', way_back[0])
         self.assertIn('-DisableTurn', way_back[0])
         doc = ' '.join(self.doc().split())
         self.assertNotIn('It never changes a `WABI_TURN_ENABLED`', doc)
@@ -2017,12 +2032,13 @@ class CallRelayDocsTest(unittest.TestCase):
     def test_docs_name_the_rewrite_from_scratch(self):
         # configure_defaults runs on --reconfigure or when .env or
         # frontend/.env is missing or empty, and writes .env again with
-        # `cat >` and no copy: relay lines go, TURN_HMAC_KEY and JWT_SECRET are
-        # new. The "never changes" sentences hold only for ordinary runs.
+        # `cat >`: relay lines go, TURN_HMAC_KEY and JWT_SECRET are new. Since 22
+        # December it saves the old file first (test_launch_proxy_switch.py). The "never changes" sentences hold only for ordinary runs.
         doc = ' '.join(self.doc().split())
         self.assertIn('--reconfigure', doc)
         self.assertIn('`frontend/.env` is missing or empty', doc)
-        self.assertIn('keeps no copy', doc)
+        self.assertIn('it first saves the old file as `.env.bak-<UTC time>`', doc)
+        self.assertIn('earlier versions keep no copy', doc)
         self.assertIn('new `JWT_SECRET`', doc)
         self.assertIn('Copy `.env` first', doc)
         self.assertNotIn('It never changes `WABI_TURN_SECRET`; it adds', doc)

@@ -3,6 +3,8 @@
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
+	import SafetyAdminsModeRow from './SafetyAdminsModeRow.svelte';
+	import { safetyActionScopeKey } from './timeoutScope';
 	import type { SafetyRule, SafetyRulesPolicy, SafetyRuleAction, SafetyRuleMatch } from '../../../../../shared/adminPolicyContracts';
 
 	let policy: SafetyRulesPolicy = $state({ enabled: false, rules: [], defaultFlagChannelId: null });
@@ -50,6 +52,7 @@
 	</section>
 	<section class="sc-note"><strong>{$_('safety.principle_title')}</strong><span>{$_('safety.principle_desc')}</span></section>
 	<section class="sc-note"><strong>{$_('safety.scope_title')}</strong><span>{$_('safety.scope_desc_1')} <b>{$_('pc.eyebrow')}</b>{$_('safety.scope_desc_2')}</span></section>
+	<SafetyAdminsModeRow />
 	{#if error}<div class="sc-error" role="alert">{error}</div>{/if}
 	{#if saved}<div class="sc-note" role="status">{saved}</div>{/if}
 	{#if loading}<p>{$_('safety.loading')}</p>{:else}
@@ -66,6 +69,7 @@
 						{#if rule.action === 'timeout'}<label><span>{$_('safety.minutes')}</span><input class="w-field" type="number" min="1" max="10080" bind:value={rule.timeoutMinutes}/></label>{/if}
 					</div>
 					<div class="options"><label><input type="checkbox" bind:checked={rule.caseSensitive}/> {$_('safety.case_sensitive')}</label><label class="reason"><span>{$_('safety.reason_staff')}</span><input class="w-field" bind:value={rule.reason} maxlength="280" placeholder={$_('payment_sheet.optional')}/></label></div>
+					{#if safetyActionScopeKey(rule.action)}<p class="sc-hint">{$_(safetyActionScopeKey(rule.action)!)}</p>{/if}
 					{#if rule.action === 'ban'}<p class="sc-note is-warning">{$_('safety.ban_warning')}</p>{/if}
 					{#if rule.action === 'flag'}<p class="sc-hint">{$_('safety.flag_hint')}</p>{/if}
 				</article>

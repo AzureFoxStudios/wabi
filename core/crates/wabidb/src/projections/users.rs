@@ -199,15 +199,59 @@ fn exact_key(name: &str) -> String {
     nfkc_trimmed(name).to_lowercase()
 }
 
+/// Longer than this (in bytes) nobody's name is; comparing a typed text of
+/// megabytes with every account would cost seconds.
+pub const MAX_TYPED_NAME: usize = 1024;
+
+/// One key for every way of typing a name or `@handle` that can lead to the
+/// same account at sign-in. For counting tries only, never for identity.
+pub fn login_name_key(typed: &str) -> String {
+    // Far longer than any name: one key for all, without the work.
+    if typed.len() > MAX_TYPED_NAME {
+        return String::new();
+    }
+    let key = exact_key(&typed.to_lowercase());
+    // A capital sigma becomes one small form or the other, by its place in the
+    // word, so both count as one.
+    exact_key(key.strip_prefix('@').unwrap_or(&key)).replace('ς', "σ")
+}
+
 /// Two TR39 skeleton keys of a name. Both are needed: the skeleton of the
 /// name as typed catches `Iris`/`lris`, the skeleton of its lowercase form
 /// catches `R\u{043e}NIN`/`ronin`.
 pub fn name_keys(name: &str) -> [String; 2] {
     use unicode_security::confusable_detection::skeleton;
-    let name = nfkc_trimmed(&same_picture(name));
+    let name: String = nfkc_trimmed(&same_picture(name)).chars().map(large_letter).collect();
     let typed: String = skeleton(&name).collect();
     let lower: String = skeleton(&name.to_lowercase()).collect();
-    [typed.to_lowercase(), lower.to_lowercase()]
+    [undoubled_dots(&typed), undoubled_dots(&lower)]
+}
+
+/// The letter a small capital is drawn like (a Latin alphabet the TR39 table
+/// leaves out).
+fn large_letter(c: char) -> char {
+    const SMALL: &str = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢ";
+    const LARGE: &str = "ABCDEFGHIJKLMNOPQRSTUVWYZ";
+    SMALL.chars().position(|small| small == c).and_then(|at| LARGE.chars().nth(at)).unwrap_or(c)
+}
+
+/// Lowercase, without a dot placed on a letter that already has one.
+fn undoubled_dots(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for c in key.to_lowercase().chars() {
+        if c != '\u{0307}' || !out.ends_with(['i', 'j', 'l', '\u{0131}', '\u{0237}']) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// How a name nobody may come near is drawn in capitals, where i becomes I and
+/// passes for l or 1. A new name that is typed like it (`RON1N`, `RONlN` for
+/// `ronin`) is refused. One way only: `iena` beside `lena` is another name.
+fn capitals_key(guarded: &str) -> String {
+    let [typed, _] = name_keys(&guarded.to_uppercase());
+    typed
 }
 
 /// Whether new name `a` clashes with existing name `b`. Exact copies always
@@ -225,6 +269,86 @@ pub fn names_clash(a: &str, b: &str, refuse_lookalikes: bool) -> Option<Clash> {
     None
 }
 
+/// How strictly a new name is compared, read at admission.
+#[derive(Debug, Clone, Copy)]
+pub struct NameRule {
+    refuse_lookalikes: bool,
+    owner: Option<u64>,
+}
+
+impl NameRule {
+    pub fn current(state: &ProjectionState) -> Self {
+        Self {
+            refuse_lookalikes: state.lookalike_names_refused(),
+            owner: crate::projections::owner::OwnerProjection::get_owner(state),
+        }
+    }
+
+    /// Whether the owner relaxed the rule to exact copies.
+    pub fn relaxed(&self) -> bool {
+        !self.refuse_lookalikes
+    }
+
+    /// `names_clash` against one existing account's username or handle.
+    /// Relaxed never reaches the server owner's name or the service bot's:
+    /// passing for either is worth more than a free choice of name.
+    pub fn clash(&self, new: &str, holder: u64, holder_username: &str, existing: &str) -> Option<Clash> {
+        let protected = self.owner == Some(holder)
+            || holder_username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
+        names_clash(new, existing, self.refuse_lookalikes || protected)
+            .or_else(|| (protected && name_keys(new)[0] == capitals_key(existing)).then_some(Clash::LookAlike))
+    }
+}
+
+/// Existing accounts whose usernames or handles look alike, whatever the
+/// owner's setting says: groups of two or more ids, lowest first. An account
+/// whose own username and handle look alike is not a group. Names near the
+/// owner's or the service bot's are compared as closely as a new name is.
+pub fn group_name_clashes<'a>(
+    accounts: impl IntoIterator<Item = (u64, &'a str, Option<&'a str>)>,
+    owner: Option<u64>,
+) -> Vec<Vec<u64>> {
+    use std::collections::{BTreeMap, HashMap};
+    fn root(parent: &mut BTreeMap<u64, u64>, id: u64) -> u64 {
+        let mut top = id;
+        while parent[&top] != top {
+            top = parent[&top];
+        }
+        parent.insert(id, top);
+        top
+    }
+    let accounts: Vec<_> = accounts.into_iter().collect();
+    let guarded: std::collections::HashSet<String> = accounts
+        .iter()
+        .filter(|(id, username, _)| owner == Some(*id) || username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME))
+        .flat_map(|(_, username, handle)| std::iter::once(*username).chain(*handle))
+        .map(capitals_key)
+        .collect();
+    let mut parent = BTreeMap::new();
+    let mut first_with: HashMap<String, u64> = HashMap::new();
+    for (id, username, handle) in accounts {
+        parent.entry(id).or_insert(id);
+        for name in std::iter::once(username).chain(handle) {
+            // Two names clash exactly when they share one of these keys.
+            let [typed, lower] = name_keys(name);
+            let own = owner == Some(id) || username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
+            let near = if own { Some(capitals_key(name)) } else { Some(typed.clone()).filter(|key| guarded.contains(key)) }
+                .map(|key| format!("g{key}"));
+            for key in [format!("x{}", exact_key(name)), format!("k{typed}"), format!("k{lower}")].into_iter().chain(near) {
+                let other = *first_with.entry(key).or_insert(id);
+                let (a, b) = (root(&mut parent, id), root(&mut parent, other));
+                parent.insert(a.max(b), a.min(b));
+            }
+        }
+    }
+    let ids: Vec<u64> = parent.keys().copied().collect();
+    let mut groups: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for id in ids {
+        groups.entry(root(&mut parent, id)).or_default().push(id);
+    }
+    groups.into_values().filter(|group| group.len() > 1).collect()
+}
+
 /// The rule for a new service-bot account: only today's exact copies
 /// (case aside) clash, so no member's name can keep the bot from being made.
 fn service_bot_clash(a: &str, b: &str) -> bool {
@@ -240,7 +364,7 @@ pub fn preflight_command(
         return Ok(());
     }
     let mut users = UsersProjection.query(state, &UsersFilter::default())?;
-    let refuse_lookalikes = state.lookalike_names_refused();
+    let rule = NameRule::current(state);
     for event in events {
         if event.event_type == "owner_claimed" {
             let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.plaintext)
@@ -276,22 +400,22 @@ pub fn preflight_command(
             });
         }
         let service_bot = registered && record.username.trim().eq_ignore_ascii_case(SERVICE_BOT_NAME);
-        let clashes = |new: &str, existing: &str| if service_bot {
+        let clashes = |new: &str, user: &UserRecord, existing: &str| if service_bot {
             service_bot_clash(new, existing)
         } else {
-            names_clash(new, existing, refuse_lookalikes).is_some()
+            rule.clash(new, user.user_id, &user.username, existing).is_some()
         };
         let name = record.username.as_str();
         if users.iter().any(|user| (registered || user.user_id != record.user_id)
-            && (clashes(name, &user.username)
-                || user.handle.as_ref().is_some_and(|handle| clashes(name, handle)))) {
+            && (clashes(name, user, &user.username)
+                || user.handle.as_ref().is_some_and(|handle| clashes(name, user, handle)))) {
             return Err(crate::error::WabiError::Validation {
                 command: "user_identity".into(), reason: "username is already taken".into(),
             });
         }
         if let Some(handle) = record.handle.as_ref().filter(|_| registered) {
-            if users.iter().any(|user| clashes(handle, &user.username)
-                || user.handle.as_ref().is_some_and(|other| clashes(handle, other))) {
+            if users.iter().any(|user| clashes(handle, user, &user.username)
+                || user.handle.as_ref().is_some_and(|other| clashes(handle, user, other))) {
                 return Err(crate::error::WabiError::Validation {
                     command: "user_identity".into(), reason: "handle is already taken".into(),
                 });
@@ -791,6 +915,58 @@ mod tests {
     }
 
     #[test]
+    fn relaxed_still_protects_the_owner_and_the_service_bot() {
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        stored(&state, 1, &user("Ronin", Some("captain")));
+        let mut bot = user(SERVICE_BOT_NAME, None);
+        bot.user_id = 2;
+        stored(&state, 2, &bot);
+        stored(&state, 3, &user("alice", None));
+        let owner = serde_json::to_vec(&crate::projections::owner::OwnerRecord { owner_user_id: 1 }).unwrap();
+        state.insert("server_meta", crate::projections::owner::OWNER_KEY.to_vec(), owner, 4);
+        state.set_lookalike_names_refused(false);
+        for name in [
+            "r0nin", "R\u{043e}NIN", "c\u{0430}ptain", "hermes-b0t", "RONIN", "RONlN", "RON1N", "Ron1n", "ron|n",
+            "roni\u{0307}n", "Ro\u{0274}in", "CAPTA1N",
+        ] {
+            refused(preflight_command(&[write("user_registered", &user(name, None))], &state));
+            refused(preflight_command(&[write("user_registered", &user("free name", Some(name)))], &state));
+            let mut rename = user(name, None);
+            rename.user_id = 3;
+            refused(preflight_command(&[write("user_updated", &rename)], &state));
+        }
+        preflight_command(&[write("user_registered", &user("a1ice", None))], &state).unwrap();
+        // Two people: i and l differ except in capitals.
+        assert_eq!(NameRule { refuse_lookalikes: true, owner: Some(1) }.clash("iena", 1, "lena", "lena"), None);
+        let mut own = user("R0nin", None);
+        own.user_id = 1;
+        preflight_command(&[write("user_updated", &own)], &state).unwrap();
+    }
+
+    #[test]
+    fn groups_existing_lookalike_accounts() {
+        let accounts = [
+            (1, "ronin", None), (2, "r\u{043e}nin", None), (3, "alice", None), (4, "ali", Some("ali")),
+            (5, "Iris", None), (6, "lris", None), (9, "bob", Some("r0nin")), (8, "Bea  Two", None), (7, "bea two", None),
+        ];
+        assert_eq!(group_name_clashes(accounts, None), vec![vec![1, 2, 9], vec![5, 6], vec![7, 8]]);
+        assert!(group_name_clashes([(1, "ronin", Some("ronin")), (2, "alice", None)], None).is_empty());
+        let near = [(1, "ronin", None), (2, "RON1N", None), (3, "lena", None), (4, "iena", None)];
+        assert!(group_name_clashes(near, None).is_empty());
+        assert_eq!(group_name_clashes(near, Some(1)), vec![vec![1, 2]]);
+        // The same answer as the check for a new name, pair by pair.
+        for (a, name, handle) in accounts {
+            for (b, other, other_handle) in accounts.iter().copied().filter(|(b, ..)| *b != a) {
+                let clash = [Some(name), handle].into_iter().flatten().any(|x| {
+                    [Some(other), other_handle].into_iter().flatten().any(|y| names_clash(x, y, true).is_some())
+                });
+                assert_eq!(!group_name_clashes([(a, name, handle), (b, other, other_handle)], None).is_empty(), clash, "{name} {other}");
+            }
+        }
+    }
+
+    #[test]
     fn name_clash_keys() {
         assert_eq!(names_clash("ronin", "RONIN", true), Some(Clash::Exact));
         assert_eq!(names_clash("\u{ff52}\u{ff4f}\u{ff4e}\u{ff49}\u{ff4e}", "ronin", false), Some(Clash::Exact));
@@ -798,6 +974,11 @@ mod tests {
         assert_eq!(names_clash("lris", "Iris", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", true), Some(Clash::LookAlike));
         assert_eq!(names_clash("r0nin", "ronin", false), None);
+        assert_eq!(names_clash("ali\u{0307}ce", "alice", true), Some(Clash::LookAlike));
+        assert_eq!(names_clash("a\u{029F}ice", "ALICE", true), Some(Clash::LookAlike));
+        // A dot that makes another letter, and an accent, stay different.
+        assert_eq!(names_clash("zo\u{0307}e", "zoe", true), None);
+        assert_eq!(names_clash("Jos\u{00E9}", "Jose", true), None);
         // Nothing drawn tells these apart.
         for (a, b) in [("Bea  Two", "Bea Two"), ("Bea\u{00A0}\u{2003}Two", "bea two"), ("Rosa \u{2764}\u{FE0F}", "Rosa \u{2764}")] {
             assert_eq!(names_clash(a, b, false), Some(Clash::Exact), "{a:?} vs {b:?}");

@@ -39,6 +39,7 @@ const LEGACY_SCOPED_SESSION_GUEST_SESSION_ID_KEY = 'wabi_guest_session_id';
 const SESSION_AUTH_TOKEN_KEY_PREFIX = 'wabi_auth_token:';
 const SESSION_GUEST_SESSION_ID_KEY_PREFIX = 'wabi_guest_session_id:';
 const SESSION_TEMP_GUEST_KEY_PREFIX = 'wabi_temp_guest:';
+const SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX = 'wabi_guest_stays_until:';
 const PERSISTED_AUTH_TOKEN_KEY_PREFIX = 'wabi_persisted_auth_token:';
 const PERSISTED_REFRESH_TOKEN_KEY_PREFIX = 'wabi_persisted_refresh_token:';
 const STORED_USERNAME_KEY_PREFIX = 'wabi_username:';
@@ -295,6 +296,19 @@ export function setTemporaryGuestSession(active: boolean, serverUrl?: string | n
 	safeSessionSet(scopedKey(SESSION_TEMP_GUEST_KEY_PREFIX, resolveServerScope(serverUrl)), active ? '1' : null);
 }
 
+/**
+ * While the server gives notice that it is closing to guests, it keeps a guest who is away until
+ * the time it named. A reload then goes on with the same visit; a new one would be refused.
+ */
+export function setGuestStaysUntil(time: number | null, serverUrl?: string | null): void {
+	if (!browser) return;
+	safeSessionSet(scopedKey(SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX, resolveServerScope(serverUrl)), time === null ? null : String(time));
+}
+
+export function guestStays(serverUrl?: string | null, now = Date.now()): boolean {
+	return browser && Number(safeSessionGet(scopedKey(SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX, resolveServerScope(serverUrl)))) > now;
+}
+
 export function clearGuestSessionId(serverUrl?: string | null): void {
 	setGuestSessionId(null, serverUrl);
 }
@@ -343,6 +357,7 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
 	setTemporaryGuestSession(false, serverUrl);
+	setGuestStaysUntil(null, serverUrl);
 	if (browser) {
 		// Unscoped session keys from older clients must not hydrate into a new
 		// address after logout or a private tunnel's proxy-port change.

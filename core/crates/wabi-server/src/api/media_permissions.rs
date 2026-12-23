@@ -50,13 +50,30 @@ pub fn livekit_device_identity(user_id: i64, sign_in: Option<&str>, socket_id: &
     format!("{}device:{:016x}", livekit_sign_in_prefix(user_id, sign_in), hasher.finish())
 }
 
+/// Queue a permission refresh in this room and in the voice rooms under it, where
+/// a staff mute or deafen of this room also holds.
+pub async fn refresh_participant_permissions(
+    state: &Arc<AppState>,
+    channel_id: &str,
+    user_id: i64,
+) -> Result<(), String> {
+    // The room itself first: a problem below must not keep it from its update.
+    let mut outcome = refresh_room_permissions(state, channel_id, user_id).await;
+    let below = state.wdb.voice_descendants(channel_id).await
+        .map_err(|error| format!("Rooms under this one could not be read: {error}"))?;
+    for room in below {
+        outcome = outcome.and(refresh_room_permissions(state, &room, user_id).await);
+    }
+    outcome
+}
+
 /// Queue a permission refresh for the current broker's account identity.
 ///
 /// Missing/closed/unassigned or non-LiveKit rooms are a successful no-op.
 /// The caller serializes the durable moderation change and this queue write
 /// with voice admission; this helper must not reacquire that membership gate.
 /// A queued UpdateParticipant job is best effort, not a revocation receipt.
-pub async fn refresh_participant_permissions(
+pub(crate) async fn refresh_room_permissions(
     state: &Arc<AppState>,
     channel_id: &str,
     user_id: i64,
@@ -82,11 +99,10 @@ pub async fn refresh_participant_permissions(
 
     let server_muted = state.wdb.is_user_muted(channel_id, user_id as u64).await;
     let server_deafened = state.wdb.is_user_deafened(channel_id, user_id as u64).await;
-    // A channel timeout stops speaking in voice for as long as it lasts.
-    let timed_out = match state.get_blacklist().await {
-        Some(blacklist) => Some(blacklist.is_channel_timed_out(channel_id, user_id).await.is_some()),
-        None => None,
-    };
+    // Somebody who is timed out is not in the call at all; should a device
+    // still be there, it neither speaks nor hears.
+    let timed_out = crate::channel_access::active_timeout(state, channel_id, user_id).await
+        .ok().map(|timeout| timeout.is_some());
 
     // A corrupt read must not reuse a formerly permissive cached grant.
     // Queue a deny-all update for the current account identity, then report
@@ -138,7 +154,7 @@ pub async fn refresh_participant_permissions(
             "identity": identity,
             "grants": {
                 "canPublish": device_publish,
-                "canSubscribe": !unavailable && !server_deafened,
+                "canSubscribe": !unavailable && !server_deafened && !timed_out,
                 "canPublishData": !unavailable,
                 "canPublishSources": if device_publish { sources.clone() } else { serde_json::json!([]) },
             }

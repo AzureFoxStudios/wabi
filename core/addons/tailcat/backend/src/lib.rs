@@ -31,6 +31,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex, Notify, RwLock};
 use tracing::{info, warn};
 
+use store::KEYS_UNREADABLE;
 pub use store::{AuditEntry, MemberKeyRecord, PersistedSettings, TailcatStore};
 
 /// Env override for the tailcat binary path (bootstrap only; everything else
@@ -67,7 +68,7 @@ const UNCHECKED_OWNERS_PREFIX: &str = "Could not check the account for";
 pub enum KeyOwnerVerdict {
     Accepted,
     /// Refused, with a short reason for the admin view (`guest`, `bot`,
-    /// `no_account`).
+    /// `no_account`, `banned`, `inactive`).
     Refused(&'static str),
     /// The account could not be read; treated like a refusal.
     Unknown(String),
@@ -77,12 +78,35 @@ pub enum KeyOwnerVerdict {
 pub type KeyOwnerCheck =
     Arc<dyn Fn(i64) -> Pin<Box<dyn Future<Output = KeyOwnerVerdict> + Send>> + Send + Sync>;
 
+/// Answers whether a user id is the server owner. Asked only while keys.json
+/// cannot be read, so the owner's devices stay on.
+pub type ServerOwnerCheck =
+    Arc<dyn Fn(i64) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
 /// The listener's `--allow` list, and how many otherwise allowed device keys
 /// were left off because their owner's account could not be read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AllowList {
     pub keys: String,
     pub unchecked_keys: usize,
+    /// keys.json could not be read: `keys` holds only the owner's devices as
+    /// last seen in it.
+    pub keys_unreadable: bool,
+}
+
+impl AllowList {
+    /// Something could not be read, so the list has to be worked out again
+    /// later; the text says what, for the admin status.
+    fn incomplete(&self) -> Option<String> {
+        if self.keys_unreadable && self.keys.is_empty() {
+            // After a start with the damaged file not even the owner's are known.
+            Some(format!("{KEYS_UNREADABLE}; no device can connect"))
+        } else if self.keys_unreadable {
+            Some(format!("{KEYS_UNREADABLE}; only the owner's devices stay on"))
+        } else {
+            (self.unchecked_keys > 0).then(|| unchecked_owners_message(self.unchecked_keys))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +120,8 @@ pub struct StatusSnapshot {
     pub binary_path: String,
     pub binary_version: Option<String>,
     pub keys: Vec<MemberKeyRecord>,
+    /// keys.json could not be read, so `keys` is empty although it may not be.
+    pub keys_unreadable: bool,
     pub last_error: Option<String>,
     pub started_at: Option<String>,
 }
@@ -132,6 +158,10 @@ pub struct TailcatManager {
     changes: Mutex<()>,
     forwarder: Mutex<Option<(watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
     key_owner_check: std::sync::OnceLock<KeyOwnerCheck>,
+    server_owner_check: std::sync::OnceLock<ServerOwnerCheck>,
+    /// The device keys as last read from keys.json, for the owner's devices
+    /// while the file cannot be read.
+    last_keys: std::sync::Mutex<Vec<MemberKeyRecord>>,
     /// First wait before an unreadable key owner is checked again, in ms.
     owner_recheck_delay_ms: AtomicU64,
     /// Runs `recheck_key_owners` one at a time and holds the allow list the
@@ -163,6 +193,8 @@ impl TailcatManager {
             changes: Mutex::new(()),
             forwarder: Mutex::new(None),
             key_owner_check: std::sync::OnceLock::new(),
+            server_owner_check: std::sync::OnceLock::new(),
+            last_keys: std::sync::Mutex::new(Vec::new()),
             owner_recheck_delay_ms: AtomicU64::new(OWNER_RECHECK_FIRST.as_millis() as u64),
             recheck_lock: Mutex::new(None),
             recheck_requests: AtomicU64::new(0),
@@ -174,6 +206,51 @@ impl TailcatManager {
     /// With no check installed every key owner is accepted.
     pub fn set_key_owner_check(&self, check: KeyOwnerCheck) {
         let _ = self.key_owner_check.set(check);
+    }
+
+    /// Install the check that says who the server owner is. Set once.
+    pub fn set_server_owner_check(&self, check: ServerOwnerCheck) {
+        let _ = self.server_owner_check.set(check);
+    }
+
+    /// The device keys that may count for access, and whether keys.json could
+    /// not be read. While it cannot, only the owner's devices as last seen in
+    /// it count, with every block that was on them.
+    async fn keys_for_access(&self) -> (Vec<MemberKeyRecord>, bool) {
+        match self.store.try_load_keys() {
+            Ok(keys) => {
+                *self.last_keys.lock().unwrap_or_else(|e| e.into_inner()) = keys.clone();
+                (keys, false)
+            }
+            Err(e) => {
+                warn!("[tailcat] {e}; only the owner's devices stay on");
+                let mut known = self
+                    .last_keys
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let mut owners = HashMap::new();
+                for key in &known {
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        owners.entry(key.user_id)
+                    {
+                        slot.insert(match self.server_owner_check.get() {
+                            Some(check) => check(key.user_id).await,
+                            None => false,
+                        });
+                    }
+                }
+                // Blocks count whoever holds them, as in `allow_list`.
+                known.retain(|k| !k.allowed || owners.get(&k.user_id) == Some(&true));
+                (known, true)
+            }
+        }
+    }
+
+    fn save_keys(&self, keys: &[MemberKeyRecord]) -> anyhow::Result<()> {
+        self.store.save_keys(keys)?;
+        *self.last_keys.lock().unwrap_or_else(|e| e.into_inner()) = keys.to_vec();
+        Ok(())
     }
 
     async fn key_owner_verdict(&self, user_id: i64) -> KeyOwnerVerdict {
@@ -355,7 +432,7 @@ impl TailcatManager {
         actor: i64,
     ) -> anyhow::Result<()> {
         let _change = self.changes.lock().await;
-        let mut keys = self.store.load_keys();
+        let mut keys = self.store.try_load_keys()?;
         if let Some(expected) = expected_owners {
             // A missing key falls through to the "No such device key" refusal below.
             if let Some(owners) = identity_owners(&keys, key_id) {
@@ -373,7 +450,7 @@ impl TailcatManager {
         {
             key.allowed = allowed;
         }
-        self.store.save_keys(&keys)?;
+        self.save_keys(&keys)?;
         self.store.append_audit(
             actor,
             if allowed { "key-allow" } else { "key-block" },
@@ -393,6 +470,19 @@ impl TailcatManager {
                     let _ = c.wait().await;
                 }
                 break;
+            }
+            // No listener runs here, so a restart asked for up to now is answered
+            // by what follows: whoever asks has saved the change first, and
+            // everything is read again below. Left standing, the request would
+            // stop the new listener at once and start it a second time. This has
+            // to come before `wanted` is read: a switch-off that arrives in
+            // between must keep its request, or the listener would stay on.
+            if child.is_none() {
+                tokio::select! {
+                    biased;
+                    _ = self.rebounce.notified() => {}
+                    _ = std::future::ready(()) => {}
+                }
             }
             let wanted = self.inner.read().await.wanted;
             if !wanted {
@@ -480,11 +570,8 @@ impl TailcatManager {
         // Nothing to allow because owner checks failed, not because no device
         // is registered: say so. Still refuse to start; the monitor's spawn
         // backoff retries the check.
-        if allow.keys.is_empty() && allow.unchecked_keys > 0 {
-            anyhow::bail!(
-                "{UNCHECKED_OWNERS_PREFIX} {} device keys",
-                allow.unchecked_keys
-            );
+        if let Some(reason) = allow.incomplete().filter(|_| allow.keys.is_empty()) {
+            anyhow::bail!(reason);
         }
         anyhow::ensure!(
             !allow.keys.is_empty(),
@@ -536,17 +623,11 @@ impl TailcatManager {
             inner.running = true;
             inner.started_at = Some(started);
             // Owners whose account could not be read are left off; say so.
-            inner.last_error = (allow.unchecked_keys > 0).then(|| {
-                format!(
-                    "{UNCHECKED_OWNERS_PREFIX} {} device keys",
-                    allow.unchecked_keys
-                )
-            });
+            inner.last_error = allow.incomplete();
             inner.address = None;
             inner.running_allow = Some(allow.keys.clone());
-            if allow.unchecked_keys > 0 && !inner.owner_recheck_active {
-                inner.owner_recheck_active = true;
-                tokio::spawn(Self::owner_recheck_task(Arc::downgrade(self)));
+            if allow.incomplete().is_some() {
+                self.schedule_owner_recheck(&mut inner);
             }
             inner.listener_generation
         };
@@ -629,14 +710,14 @@ impl TailcatManager {
         if key.is_empty() || key.len() > 512 {
             anyhow::bail!("public key must be 1..512 chars");
         }
-        let mut keys = self.store.load_keys();
+        let mut keys = self.store.try_load_keys()?;
         if let Some(existing) = keys
             .iter_mut()
             .find(|k| k.user_id == user_id && canonical_key(&k.public_key) == key)
         {
             existing.label = label.clone().or(existing.label.clone());
             let updated = existing.clone();
-            self.store.save_keys(&keys)?;
+            self.save_keys(&keys)?;
             self.store
                 .append_audit(user_id, "key-label-update", Some(key));
             self.bounce_if_wanted().await;
@@ -655,7 +736,7 @@ impl TailcatManager {
             created_at: chrono::Utc::now().to_rfc3339(),
         };
         keys.push(record.clone());
-        self.store.save_keys(&keys)?;
+        self.save_keys(&keys)?;
         self.store.append_audit(user_id, "key-register", Some(key));
         self.bounce_if_wanted().await;
         Ok(record)
@@ -691,7 +772,7 @@ impl TailcatManager {
         actor: i64,
     ) -> anyhow::Result<()> {
         let _change = self.changes.lock().await;
-        let mut keys = self.store.load_keys();
+        let mut keys = self.store.try_load_keys()?;
         if let Some((owners, allowed)) = expected {
             // A missing key falls through to the "no such key" refusal below.
             if let Some(key) = keys.iter().find(|k| k.id == key_id) {
@@ -706,11 +787,26 @@ impl TailcatManager {
         if keys.len() == before {
             anyhow::bail!("no such key: {key_id}");
         }
-        self.store.save_keys(&keys)?;
+        self.save_keys(&keys)?;
         self.store
             .append_audit(actor, "key-revoke", Some(key_id.to_string()));
         self.bounce_if_wanted().await;
         Ok(())
+    }
+
+    /// Whether this account has a registered device. While keys.json cannot be
+    /// read only the server owner's are known; for others it is an error.
+    pub async fn has_registered_key(&self, user_id: i64) -> anyhow::Result<bool> {
+        let (keys, unreadable) = self.keys_for_access().await;
+        let found = keys.iter().any(|k| k.user_id == user_id && (k.allowed || !unreadable));
+        anyhow::ensure!(found || !unreadable, KEYS_UNREADABLE);
+        Ok(found)
+    }
+
+    /// An error while keys.json cannot be read, so a missing key is not
+    /// mistaken for one that was never there.
+    pub fn check_keys_readable(&self) -> anyhow::Result<()> {
+        self.store.try_load_keys().map(|_| ())
     }
 
     pub fn keys(&self) -> Vec<MemberKeyRecord> {
@@ -740,13 +836,12 @@ impl TailcatManager {
         if self.key_owner_verdict(user_id).await != KeyOwnerVerdict::Accepted {
             return None;
         }
+        let keys = self.keys_for_access().await.0;
         let inner = self.inner.read().await;
         if !inner.wanted {
             return None;
         }
-        let has_key = self
-            .store
-            .load_keys()
+        let has_key = keys
             .iter()
             .any(|k| k.user_id == user_id && k.allowed);
         if !has_key {
@@ -757,6 +852,7 @@ impl TailcatManager {
 
     pub async fn status(&self) -> StatusSnapshot {
         self.probe_binary_version().await;
+        let keys = self.store.try_load_keys();
         let inner = self.inner.read().await;
         StatusSnapshot {
             enabled: inner.wanted,
@@ -766,7 +862,8 @@ impl TailcatManager {
             server_port: self.server_port,
             binary_path: self.binary_path.display().to_string(),
             binary_version: inner.binary_version.clone(),
-            keys: self.store.load_keys(),
+            keys_unreadable: keys.is_err(),
+            keys: keys.unwrap_or_default(),
             last_error: inner.last_error.clone(),
             started_at: inner.started_at.clone(),
         }
@@ -867,11 +964,28 @@ impl TailcatManager {
                 _ => !allow.keys.is_empty(),
             }
         };
-        if changed {
+        if !changed {
+            // Something could not be read and nothing restarts now: for a ban
+            // just lifted, that person's devices would otherwise stay off.
+            if let Some(reason) = allow.incomplete() {
+                let mut inner = self.inner.write().await;
+                if inner.running {
+                    inner.last_error.get_or_insert(reason);
+                    self.schedule_owner_recheck(&mut inner);
+                }
+            }
+        } else {
             info!("[tailcat] key owner re-check changed the allow list; restarting listener");
             *pending = Some(allow.keys);
             self.ensure_tasks().await;
             self.rebounce.notify_one();
+        }
+    }
+
+    fn schedule_owner_recheck(self: &Arc<Self>, inner: &mut Inner) {
+        if !inner.owner_recheck_active {
+            inner.owner_recheck_active = true;
+            tokio::spawn(Self::owner_recheck_task(Arc::downgrade(self)));
         }
     }
 
@@ -881,7 +995,7 @@ impl TailcatManager {
     /// listener restarts only when the allow list would change, so a re-check
     /// never drops connected members for nothing. Stops once every owner
     /// resolves, or when the listener stops, is disabled or shuts down.
-    /// Started only from `spawn_listener`, which keeps it to one at a time.
+    /// Started only by `schedule_owner_recheck`, which keeps it to one at a time.
     async fn owner_recheck_task(manager: std::sync::Weak<Self>) {
         let (mut delay, mut shutdown) = match manager.upgrade() {
             Some(m) => (
@@ -902,18 +1016,13 @@ impl TailcatManager {
                 }
             };
             let Some(m) = manager.upgrade() else { return };
-            {
-                let inner = m.inner.read().await;
-                if stopping || !inner.wanted || !inner.running {
-                    drop(inner);
-                    m.inner.write().await.owner_recheck_active = false;
-                    return;
-                }
+            if owner_recheck_should_stop(&mut *m.inner.write().await, stopping) {
+                return;
             }
+            // Outside the lock: this reads accounts.
             let allow = m.allow_list().await;
             let mut inner = m.inner.write().await;
-            if !inner.wanted || !inner.running {
-                inner.owner_recheck_active = false;
+            if owner_recheck_should_stop(&mut inner, false) {
                 return;
             }
             let changed = inner.running_allow.as_deref() != Some(allow.keys.as_str());
@@ -921,14 +1030,16 @@ impl TailcatManager {
                 info!("[tailcat] key owner re-check changed the allow list; restarting listener");
                 m.rebounce.notify_one();
             }
-            if allow.unchecked_keys == 0 {
+            if allow.incomplete().is_none() {
                 // A restart sets lastError afresh; otherwise clear only the
                 // failed-check message, never an unrelated error.
                 if !changed
                     && inner
                         .last_error
                         .as_deref()
-                        .is_some_and(|e| e.starts_with(UNCHECKED_OWNERS_PREFIX))
+                        .is_some_and(|e| {
+                            e.starts_with(UNCHECKED_OWNERS_PREFIX) || e.starts_with(KEYS_UNREADABLE)
+                        })
                 {
                     inner.last_error = None;
                 }
@@ -936,7 +1047,7 @@ impl TailcatManager {
                 return;
             }
             drop(inner);
-            delay = (delay * 2).min(OWNER_RECHECK_MAX);
+            delay = next_recheck_delay(delay);
         }
     }
 
@@ -945,7 +1056,7 @@ impl TailcatManager {
     /// account could not be read is left off too (counted in
     /// `unchecked_keys`). keys.json is never rewritten here.
     async fn allow_list(&self) -> AllowList {
-        let keys = self.store.load_keys();
+        let (keys, keys_unreadable) = self.keys_for_access().await;
         let blocked: std::collections::HashSet<_> = keys
             .iter()
             .filter(|k| !k.allowed)
@@ -982,6 +1093,7 @@ impl TailcatManager {
         AllowList {
             keys: allowed.into_iter().collect::<Vec<_>>().join(","),
             unchecked_keys,
+            keys_unreadable,
         }
     }
 
@@ -1007,6 +1119,28 @@ impl TailcatManager {
         let mut inner = self.inner.write().await;
         inner.binary_version = version;
         inner.binary_version_checked = true;
+    }
+}
+
+/// Whether the timed re-check must end. Decides and clears the "one is
+/// running" flag in the same step, so a listener that starts meanwhile either
+/// keeps this re-check or starts its own.
+fn owner_recheck_should_stop(inner: &mut Inner, stopping: bool) -> bool {
+    let stop = stopping || !inner.wanted || !inner.running;
+    if stop {
+        inner.owner_recheck_active = false;
+    }
+    stop
+}
+
+fn next_recheck_delay(prev: Duration) -> Duration {
+    prev.saturating_mul(2).min(OWNER_RECHECK_MAX)
+}
+
+fn unchecked_owners_message(n: usize) -> String {
+    match n {
+        1 => format!("{UNCHECKED_OWNERS_PREFIX} 1 device key"),
+        n => format!("{UNCHECKED_OWNERS_PREFIX} {n} device keys"),
     }
 }
 
@@ -1073,9 +1207,170 @@ mod lifecycle_tests {
             AllowList {
                 keys: format!("nodekey:{a},nodekey:{}", b.to_ascii_lowercase()),
                 unchecked_keys: 0,
+                keys_unreadable: false,
             }
         );
         assert_eq!(manager.key_owner_access(-1).await, "member");
+    }
+
+    /// Switching private access on starts the listener once, not twice, and a
+    /// later change of the device keys still restarts it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switching_on_starts_the_listener_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("listener.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir.path());
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        manager.inner.write().await.binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        manager
+            .store
+            .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
+            .unwrap();
+
+        manager.set_enabled(true, 7).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(manager.status().await.running);
+        assert_eq!(manager.inner.read().await.listener_generation, 1, "the listener started twice");
+
+        manager.register_key(7, "b".repeat(64), None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let inner = manager.inner.read().await;
+        assert_eq!(inner.listener_generation, 2, "a new device must reach the listener");
+        assert!(inner.running_allow.as_deref().is_some_and(|keys| keys.contains(&"b".repeat(64))));
+        drop(inner);
+        manager.shutdown().await;
+    }
+
+    /// However close a switch-off follows a switch-on, the listener ends up off.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_quick_switch_off_always_stops_the_listener() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("listener.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut manager = TailcatManager::new(3001, dir.path());
+        Arc::get_mut(&mut manager).unwrap().binary_path = program;
+        manager.inner.write().await.binary_version_checked = true;
+        let settings = PersistedSettings { pipe_port: Some(0), ..manager.store.load_settings() };
+        manager.store.save_settings(&settings).unwrap();
+        manager
+            .store
+            .save_keys(&[key("1", 7, &format!("nodekey:{}", "a".repeat(64)), true)])
+            .unwrap();
+        manager.ensure_tasks().await;
+        for round in 0..300u64 {
+            // What `set_enabled` does, without its wait for the status.
+            manager.inner.write().await.wanted = true;
+            manager.rebounce.notify_one();
+            for _ in 0..(round * 37 % 2000) {
+                std::hint::spin_loop();
+            }
+            manager.inner.write().await.wanted = false;
+            manager.rebounce.notify_one();
+            let mut off = false;
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                off = !manager.inner.read().await.running;
+                if off {
+                    break;
+                }
+            }
+            assert!(off, "round {round}: the listener stayed on after the switch-off");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!manager.inner.read().await.running, "the listener came back on");
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn recheck_waits_double_up_to_five_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        let first = manager.owner_recheck_delay_ms.load(Ordering::Relaxed);
+        assert_eq!(first, 30_000);
+        let mut delay = Duration::from_millis(first);
+        for seconds in [60, 120, 240, 300, 300] {
+            delay = next_recheck_delay(delay);
+            assert_eq!(delay, Duration::from_secs(seconds));
+        }
+        assert_eq!(next_recheck_delay(Duration::MAX), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn recheck_stop_check_and_flag_clear_are_one_step() {
+        for (wanted, running, stopping, stop) in [
+            (true, false, false, true),
+            (true, true, false, false),
+            (true, true, true, true),
+            (false, true, false, true),
+        ] {
+            let mut inner = Inner {
+                wanted,
+                running,
+                owner_recheck_active: true,
+                ..Inner::default()
+            };
+            assert_eq!(owner_recheck_should_stop(&mut inner, stopping), stop);
+            assert_eq!(inner.owner_recheck_active, !stop);
+        }
+    }
+
+    #[test]
+    fn unchecked_owner_message_counts_keys() {
+        assert_eq!(
+            unchecked_owners_message(1),
+            "Could not check the account for 1 device key"
+        );
+        assert!(unchecked_owners_message(3).ends_with("3 device keys"));
+        for n in [1, 3] {
+            assert!(unchecked_owners_message(n).starts_with(UNCHECKED_OWNERS_PREFIX));
+        }
+    }
+
+    /// While keys.json cannot be read the owner's devices stay on the list and
+    /// everybody else's leave it; a block still counts; nothing is written
+    /// over the file.
+    #[tokio::test]
+    async fn an_unreadable_key_file_keeps_only_the_owners_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = TailcatManager::new(3001, dir.path());
+        manager.set_server_owner_check(Arc::new(|id| Box::pin(async move { id == 7 })));
+        manager.inner.write().await.wanted = true;
+        manager.inner.write().await.address = Some("tc-test".into());
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        manager
+            .store
+            .save_keys(&[
+                key("1", 7, &a, true),
+                key("2", 7, &c, true),
+                key("3", 8, &b, true),
+                key("4", 9, &c, false),
+            ])
+            .unwrap();
+        let list = manager.allow_list().await;
+        assert!(list.keys == format!("nodekey:{a},nodekey:{b}") && !list.keys_unreadable);
+
+        let path = dir.path().join("tailcat/keys.json");
+        std::fs::write(&path, "{ damaged").unwrap();
+        let list = manager.allow_list().await;
+        assert!(list.keys_unreadable);
+        assert!(list.keys == format!("nodekey:{a}"), "only the owner's unblocked device");
+        assert!(list.incomplete().is_some());
+        assert!(manager.address_for(7).await.is_some());
+        assert!(manager.address_for(8).await.is_none());
+
+        assert!(manager.register_key(8, "d".repeat(64), None).await.is_err());
+        assert!(manager.set_key_allowed("4", true, 7).await.is_err());
+        assert!(manager.revoke_key("4", 7).await.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ damaged");
     }
 
     #[tokio::test]

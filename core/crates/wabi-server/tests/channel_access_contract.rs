@@ -1,5 +1,5 @@
 //! Exercise authorization through the production REST router and real WabiDB.
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use axum::{
     body::{to_bytes, Body},
@@ -92,6 +92,25 @@ fn jwt(state: &AppState, uid: u64) -> String {
             sub: uid.to_string(),
             username: format!("user-{uid}"),
             is_guest: false,
+            exp: now + 3600,
+            iat: now,
+            jti: uuid::Uuid::new_v4().to_string(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+fn guest_jwt(state: &AppState, uid: u64) -> String {
+    let now = chrono::Utc::now().timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: uid.to_string(),
+            username: format!("Guest_{uid}"),
+            is_guest: true,
             exp: now + 3600,
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
@@ -2504,7 +2523,7 @@ async fn community_voice_never_relays_p2p_call_signaling() {
         ("call-answer-sdp", "answer"),
         ("call-ice-candidate", "candidate"),
     ];
-    const MUTED_SHARE_OFFER: &str = "server-muted-share-offer";
+    const SILENCED_SHARE_OFFER: &str = "silenced-share-offer";
     // A non-member is refused by channel access alone (control case).
     for (event, field) in CALL_SIGNALS {
         stranger
@@ -2524,13 +2543,14 @@ async fn community_voice_never_relays_p2p_call_signaling() {
         // Same-socket barrier: screen-share signalling in this channel is
         // still relayed (its media path is separate), so once it arrives
         // every call-* emit above from this sender has been handled.
-        let (barrier, field) = if label == "server-muted" {
+        let (barrier, field) = if label != "member" {
             // Owner answer 20: a server-muted member sends nothing in a voice
-            // room, so her own share offer is dropped and cannot be her
-            // barrier. She may still answer someone else's share; the answer
-            // passes the same consent check and is relayed.
+            // room, and somebody who only listens there does not either (as on
+            // the relay and LiveKit), so their own share offer is dropped and
+            // cannot be their barrier. They may still answer someone else's
+            // share; the answer passes the same consent check and is relayed.
             sender
-                .emit("webrtc-offer", json!({"targetId":recipient.socket_id,"channelId":voice,"offer":{"canary":MUTED_SHARE_OFFER}}))
+                .emit("webrtc-offer", json!({"targetId":recipient.socket_id,"channelId":voice,"offer":{"canary":SILENCED_SHARE_OFFER}}))
                 .await;
             ("webrtc-answer", "answer")
         } else {
@@ -2543,15 +2563,14 @@ async fn community_voice_never_relays_p2p_call_signaling() {
             recipient.event(barrier).await[field]["canary"],
             format!("{label}-barrier")
         );
-        // Her offer is emitted before her barrier on the same socket, so a
-        // relayed one is in the recipient's buffer once that barrier arrives;
-        // the listen-only pass looks again for a late one.
+        // The offer is emitted before the barrier on the same socket, so a
+        // relayed one is in the recipient's buffer once that barrier arrives.
         let muted_offer = recipient.events.iter().find(|event| {
-            event[0] == "webrtc-offer" && event[1]["offer"]["canary"] == MUTED_SHARE_OFFER
+            event[0] == "webrtc-offer" && event[1]["offer"]["canary"] == SILENCED_SHARE_OFFER
         });
         assert!(
             muted_offer.is_none(),
-            "a server-muted member's share offer was relayed in community voice: {muted_offer:?}"
+            "a silenced member's share offer was relayed in community voice: {muted_offer:?}"
         );
     }
     let leaked: Vec<&Value> = recipient
@@ -2962,11 +2981,14 @@ async fn conversation_events_reach_only_participants_and_legacy_changes_do_not_l
     assert!(state.wdb.get_channel(&dm).await.unwrap().is_some());
     creator.emit("delete-dm", json!({"channelId":dm})).await;
     creator.event("dm-deleted").await;
-    assert_eq!(participant.event("dm-deleted").await["channelId"], dm);
-    stranger.emit("join", json!("owner")).await;
-    stranger.event("init").await;
-    assert!(stranger.events.iter().all(|e| e[0] != "dm-deleted"));
-    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+    // Owner's answer 24: it is deleted for this person only. Nobody else is
+    // told, and the other person keeps it.
+    for other in [&mut stranger, &mut participant] {
+        other.emit("join", json!("someone")).await;
+        other.event("init").await;
+        assert!(other.events.iter().all(|e| e[0] != "dm-deleted"));
+    }
+    assert!(state.wdb.get_channel(&dm).await.unwrap().is_some());
 }
 
 #[path = "fixtures/group_revocation.rs"]
@@ -3784,6 +3806,69 @@ async fn listed_roles_are_self_chosen_only_when_marked_and_staff_can_give_any() 
     assert_eq!(request(&app, Method::GET, &read, &member_token, json!(null)).await.0, StatusCode::FORBIDDEN);
 }
 
+/// Owner's answer 41: the Welcome board names a room behind a role only to people who can open it,
+/// and to members who may pick that role themselves. Guests cannot pick roles.
+#[tokio::test]
+async fn welcome_lists_a_role_room_only_to_people_who_can_open_it_or_pick_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, outsider, owner) = users(&state).await;
+    let moderator = state.wdb.create_user("steady-moderator", None, "x").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({"userId": moderator,
+        "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner})).await.unwrap();
+    let guest = state.wdb.create_user("Guest_visitor", None, "").await.unwrap();
+    let jam_room = channel(&state, owner, ChannelKind::Text).await;
+    let kiwi_room = channel(&state, owner, ChannelKind::Text).await;
+    let gone_room = channel(&state, owner, ChannelKind::Text).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let owner_token = jwt(&state, owner);
+    let banana = format!("community-{}", uuid::Uuid::new_v4());
+    let kiwi = format!("community-{}", uuid::Uuid::new_v4());
+    let (status, body) = request(&app, Method::PUT, "/server-center/community-roles", &owner_token, json!({
+        "expectedRevision": 0,
+        "roles": [
+            {"id": banana, "name": "Banana Jammers", "description": "", "selfAssignable": true},
+            {"id": kiwi, "name": "Kiwi Killers", "description": "", "selfAssignable": false},
+        ],
+        "channelRoles": { jam_room.clone(): banana, kiwi_room.clone(): kiwi, gone_room.clone(): kiwi },
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let welcome = |token: String| {
+        let app = app.clone();
+        async move {
+            let (status, body) = request(&app, Method::GET, "/server-center/reception", &token, json!(null)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["roles"].as_array().unwrap().len(), 2);
+            body["rooms"].as_array().unwrap().iter()
+                .map(|room| room["id"].as_str().unwrap().to_owned()).collect::<HashSet<_>>()
+        }
+    };
+    for person in [member, outsider] {
+        let rooms = welcome(jwt(&state, person)).await;
+        assert!(rooms.contains(&jam_room), "a member may pick this room's role");
+        assert!(!rooms.contains(&kiwi_room), "a member who cannot open the room is not told of it");
+    }
+    let rooms = welcome(guest_jwt(&state, guest)).await;
+    assert!(rooms.is_empty(), "a guest can neither pick a role nor open these rooms: {rooms:?}");
+    for staff in [moderator, owner] {
+        assert!(welcome(jwt(&state, staff)).await.contains(&kiwi_room), "staff open a role room without the role");
+    }
+
+    let give = format!("/server-center/members/{member}/roles");
+    let (status, body) = request(&app, Method::PUT, &give, &owner_token, json!({"roleIds": [kiwi]})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(welcome(jwt(&state, member)).await.contains(&kiwi_room));
+    assert!(!welcome(jwt(&state, outsider)).await.contains(&kiwi_room));
+
+    // A deleted room keeps its role entry; it is left out and never breaks the board.
+    let (status, body) = request(&app, Method::DELETE, &format!("/channels/{gone_room}"), &owner_token, json!(null)).await;
+    assert!(status.is_success(), "{status} {body}");
+    for person in [owner, moderator, member] {
+        assert!(!welcome(jwt(&state, person)).await.contains(&gone_room));
+    }
+}
+
 /// Role reactions: staff link an emoji on a message to a listed role. Reacting
 /// gives the role and opens its room; removing the reaction takes it back.
 /// Only self-chosen roles move this way, and never a staff rank.
@@ -4430,7 +4515,13 @@ async fn timed_out_dm_participant_cannot_delete_the_dm() {
     peer.emit("delete-dm", json!({"channelId": dm})).await;
     let (name, event) = first_of(&mut peer, &["dm-error", "dm-deleted"]).await;
     assert_eq!(name, "dm-deleted", "{event}");
-    assert!(state.wdb.get_channel(&dm).await.unwrap().is_none());
+    // Owner's answer 24: a delete is for the person's own list, so the DM is
+    // gone for the peer and stays for the other person.
+    let reach = |uid: u64| {
+        let (state, dm) = (state.clone(), dm.clone());
+        async move { wabi_server::channel_access::require_access(&state, uid as i64, &dm).await.is_ok() }
+    };
+    assert!(!reach(invited).await && reach(member).await);
 }
 
 /// Owner's answer 24: messages whose retention ran out never come back when a
@@ -4523,10 +4614,18 @@ async fn admins_cannot_tell_an_existing_dm_from_a_missing_one() {
         .unwrap();
     let missing = format!("dm-user-{member}-user-{admin}");
     let token = jwt(&state, admin);
-    for (method, template, body) in [
-        (Method::DELETE, "/channels/{}", json!(null)),
-        (Method::PUT, "/server-center/channel-gates/{}", json!({"minRole": null})),
+    // Owner's answer 47: with the switch off an admin's delete stops before
+    // the conversation check, with it on it goes through that check. Neither
+    // may tell the two DMs apart.
+    let policies = dir.path().join("admin_policies.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&policies).unwrap()).unwrap();
+    for (method, template, body, admins_may_delete) in [
+        (Method::DELETE, "/channels/{}", json!(null), false),
+        (Method::DELETE, "/channels/{}", json!(null), true),
+        (Method::PUT, "/server-center/channel-gates/{}", json!({"minRole": null}), true),
     ] {
+        stored["channel_deletion"] = json!({"adminsMayDelete": admins_may_delete});
+        std::fs::write(&policies, stored.to_string()).unwrap();
         let (existing_status, existing_body) =
             request(&app, method.clone(), &template.replace("{}", &existing), &token, body.clone()).await;
         let (missing_status, missing_body) =

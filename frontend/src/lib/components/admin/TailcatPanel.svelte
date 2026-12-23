@@ -25,6 +25,7 @@
 		type TailcatStatus,
 		type TailcatAuditEntry
 	} from '$lib/api/tailcat';
+	import { TAILCAT_REASON_KEYS, tailcatKeyAccess } from './tailcatKeyAccess';
 
 	let { canManageAdmin = false } = $props();
 
@@ -125,8 +126,8 @@
 	onMount(() => () => { requestEpoch++; });
 </script>
 
-<section class="admin-section tailcat" aria-label={$_('tailcat.title')} aria-busy={busy}>
-	<h4>{$_('tailcat.title')}</h4>
+<section class="tailcat" aria-labelledby="tailcat-panel-title" aria-busy={busy}>
+	<h3 id="tailcat-panel-title">{$_('tailcat.title')}</h3>
 	<p class="note">{$_('tailcat.intro')}</p>
 	{#if loading && !status}<LoadLine active label={$_('common.loading')} />{/if}
 	{#if error}<Notice title={error} ondismiss={() => (error = '')} />{/if}
@@ -138,7 +139,7 @@
 				<span class="w-srow__text">
 					<span class="w-srow__label state">
 						<span class="w-dot {status.running ? 'w-dot--ok' : status.enabled ? 'w-dot--warn' : 'w-dot--off'}"></span>
-						{#if status.running}{$_('tailcat.running')}
+						{#if status.running}{$_('tailcat.running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
 						{:else if status.enabled}{$_('tailcat.enabled_not_running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
 						{:else}{$_('audio_settings.off')}{/if}
 					</span>
@@ -176,21 +177,27 @@
 			<div class="code"><span class="w-label">{$_('tailcat.code_label')}</span><code>{status.address}</code></div>
 		{/if}
 
-		{#if status.keys.length > 0}
+		{#if status.keysUnreadable}
+			<Notice title={$_('tailcat.keys_unreadable')} />
+		{:else if status.keys.length > 0}
 			<div>
-				<h5>{$_('tailcat.member_keys', { values: { count: status.keys.length } })}</h5>
+				<h4>{$_('tailcat.member_keys', { values: { count: status.keys.length } })}</h4>
 				<p class="note">{$_('tailcat.keys_desc')}</p>
-				<div class="scroll">
-					<table>
+				<table>
 						<thead><tr><th>{$_('upop.role_member')}</th><th>{$_('tailcat.th_key')}</th><th>{$_('map.label')}</th><th>{$_('tailcat.th_added')}</th><th>{$_('tailcat.th_access')}</th>{#if canManageAdmin}<th></th>{/if}</tr></thead>
 						<tbody>
 							{#each status.keys as key (key.id)}
+								{@const access = tailcatKeyAccess(key)}
 								<tr>
-									<td>{key.userId}</td>
-									<td><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
-									<td>{key.label ?? '—'}</td>
-									<td>{new Date(key.createdAt).toLocaleString()}</td>
-									<td><span class="state"><span class="w-dot {key.allowed === false ? 'w-dot--danger' : 'w-dot--ok'}"></span>{key.allowed === false ? $_('tailcat.blocked') : $_('tailcat.allowed')}</span></td>
+									<td data-label={$_('upop.role_member')}>{key.userId}</td>
+									<td data-label={$_('tailcat.th_key')}><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
+									<td data-label={$_('map.label')}>{key.label ?? '—'}</td>
+									<td data-label={$_('tailcat.th_added')}>{new Date(key.createdAt).toLocaleString()}</td>
+									<td data-label={$_('tailcat.th_access')} class="access">
+										<span class="state"><span class="w-dot {access.state === 'allowed' ? 'w-dot--ok' : access.state === 'unknown' ? 'w-dot--off' : 'w-dot--danger'}"></span>{access.state === 'blocked' ? $_('tailcat.blocked') : access.state === 'allowed' ? $_('tailcat.allowed') : access.state === 'unknown' ? $_('tailcat.access_unknown') : $_('tailcat.not_accepted')}</span>
+										{#if access.reason}<p>{$_(TAILCAT_REASON_KEYS[access.reason])}</p>
+										{:else if access.state === 'unknown'}<p>{$_('tailcat.owner_check_failed')}</p>{/if}
+									</td>
 									{#if canManageAdmin}
 										<td class="acts">
 											<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => setAccess(key.id, key.allowed === false)}>{key.allowed === false ? $_('tailcat.allow') : $_('tailcat.block')}</button>
@@ -200,14 +207,13 @@
 								</tr>
 							{/each}
 						</tbody>
-					</table>
-				</div>
+				</table>
 			</div>
 		{:else if status.enabled}<p class="note">{$_('tailcat.no_keys')}</p>{/if}
 
 		{#if audit.length > 0}
 			<div>
-				<h5>{$_('tailcat.recent_changes')}</h5>
+				<h4>{$_('tailcat.recent_changes')}</h4>
 				<ul class="audit">
 					{#each audit as entry}
 						<li><time class="w-mono">{new Date(entry.ts).toLocaleString()}</time><strong>{entry.action}</strong><span>{$_('tailcat.by_member', { values: { actor: entry.actor } })}</span></li>
@@ -233,13 +239,15 @@
 <style>
 	.tailcat {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
-		min-width: 0;
+		padding: 20px 0;
+		border-top: var(--w-bw) solid var(--w-line-strong);
 	}
-	:is(h4, h5, p, ul) {
+	:is(h3, h4, p, ul) {
 		margin: 0;
 	}
-	h5 {
+	h4 {
 		margin-bottom: 4px;
 		font: var(--w-t-label);
 	}
@@ -273,9 +281,6 @@
 		word-break: break-all;
 		user-select: all;
 	}
-	.scroll {
-		overflow-x: auto;
-	}
 	table {
 		width: 100%;
 		margin-top: 8px;
@@ -296,6 +301,42 @@
 	td.acts {
 		display: table-cell;
 		text-align: end;
+	}
+	td.access {
+		white-space: normal;
+	}
+	.access p {
+		max-width: 26rem;
+		margin-top: 2px;
+		color: var(--w-mute);
+	}
+	/* The key list as blocks where six columns do not fit. */
+	@media (max-width: 900px) {
+		thead {
+			display: none;
+		}
+		table,
+		tbody,
+		tr,
+		td,
+		td.acts {
+			display: block;
+		}
+		tr {
+			padding: 8px 0;
+			border-bottom: var(--w-bw) solid var(--w-line);
+		}
+		td {
+			padding: 3px 0;
+			border: 0;
+			text-align: start;
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		td[data-label]::before {
+			content: attr(data-label) ': ';
+			color: var(--w-mute);
+		}
 	}
 	.audit,
 	.means {

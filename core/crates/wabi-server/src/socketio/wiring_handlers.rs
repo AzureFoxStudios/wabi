@@ -11,12 +11,22 @@
 
 use wabidb::domain::MemberRole;
 
+/// The emoji list as clients get it: without who uploaded each. No app shows
+/// it, and a guest is not told about people outside its rooms.
+pub(crate) fn emote_list(emotes: &[wabidb::domain::Emote]) -> Value {
+    let mut list = json!(emotes);
+    for emote in list.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        emote.remove("created_by_user_id");
+    }
+    list
+}
+
 #[allow(dead_code)]
 pub async fn handle_get_emojis(socket: SocketRef, state: &SioState) {
     if resolve_identity(&socket, state).await.is_none() { return; }
     match state.app.wdb.get_emotes().await {
         Ok(emotes) => {
-            let _ = socket.emit("emojis-list", &json!(emotes));
+            let _ = socket.emit("emojis-list", &emote_list(&emotes));
         }
         Err(e) => {
             warn!("[sio] get-emojis failed: {}", e);
@@ -84,7 +94,7 @@ pub async fn handle_delete_emoji(
     }
 
     let emotes = state.app.wdb.get_emotes().await.unwrap_or_default();
-    drop(io.emit("emojis-list", &json!(emotes)).await);
+    drop(io.emit("emojis-list", &emote_list(&emotes)).await);
     let _ = socket.emit("delete-emoji-success", &json!({ "name": name }));
 }
 
@@ -317,6 +327,25 @@ pub async fn handle_lore_roles_set_default(socket: SocketRef, data: Value, state
     }
 }
 
+/// "Guests may change files" (owner's answer 5).
+#[allow(dead_code)]
+pub async fn handle_lore_roles_set_guest_files(socket: SocketRef, data: Value, state: &SioState, _io: &SocketIo) {
+    let request_id = data.get("requestId").cloned().unwrap_or(Value::Null);
+    if require_lore_roles_admin(&socket, state, &request_id).await.is_none() {
+        return;
+    }
+    let outcome = match data.get("allowed").and_then(Value::as_bool) {
+        Some(allowed) => state.app.lore_roles.set_guest_file_changes(allowed).map(|_| ()),
+        None => Err("allowed must be true or false".to_string()),
+    };
+    match outcome {
+        Ok(()) => publish_lore_roles(&socket, state).await,
+        Err(error) => {
+            let _ = socket.emit("lore-roles-error", &json!({ "requestId": request_id, "error": error }));
+        }
+    }
+}
+
 fn parse_server_role(value: &str) -> Option<(MemberRole, &'static str)> {
     match value.trim().to_ascii_lowercase().as_str() {
         "owner" => Some((MemberRole::Owner, "Owner")),
@@ -440,7 +469,8 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         let now = chrono::Utc::now().timestamp();
         let fresh = match (proof, identity.revocations()) {
             (Some(claims), Some(revocations)) =>
-                !revocations.is_revoked(&claims.jti, caller_id, claims.iat) && now - claims.iat <= 120,
+                !revocations.is_revoked(&claims.jti, caller_id, claims.iat)
+                    && now - crate::auth_extractor::stepup_made_at(claims.iat, claims.exp) <= 120,
             _ => false,
         };
         if !fresh {
@@ -471,7 +501,7 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
             evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
         }
     }
-    let _ = io.emit("channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
 }
 
 /// Admin ban surface backed by the durable file-backed blacklist manager.
@@ -546,6 +576,8 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Ban could not be saved" }));
         return;
     }
+    // Before the sign-out below, which may fail while the ban stays.
+    crate::api::tailcat::refresh_private_access(&state.app.tailcat);
 
     let operation = wabidb::projections::auth_revocations::Operation::UserFloor {
         user_id: target_user_id,
@@ -640,6 +672,7 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Unban could not be saved" }));
         return;
     }
+    crate::api::tailcat::refresh_private_access(&state.app.tailcat);
 
     let _ = socket.emit("admin-unban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id }));
     let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
@@ -720,7 +753,7 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
             evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
         }
     }
-    let _ = io.emit("channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
 }
 
 #[allow(dead_code)]
@@ -777,6 +810,13 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     if relink && relink_membership.is_none() {
         warn!("[sio] update-channel-settings: user {} not authorized to relink", caller_id);
         return;
+    }
+    let new_parent = settings.get("parentId").and_then(Value::as_str);
+    if relink && !matches!(state.app.wdb.get_channel(&channel_id).await, Ok(Some(c)) if c.parent_id.as_deref() == new_parent) {
+        if let Some(error) = unlink_refusal(state, caller_id, &channel_id).await {
+            let _ = socket.emit("channel-settings-error", &json!({ "channelId": channel_id, "error": error }));
+            return;
+        }
     }
     // Held from the loop check until the parent is written (see
     // channel_tree_lock); only a request that carries parentId takes it.
@@ -892,6 +932,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     if relink_membership.is_some() {
         crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id).await;
         crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;
+        refresh_voice_after_relink(state, io, &channel_id).await;
     }
     drop(relink_membership);
     crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;

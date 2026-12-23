@@ -2,8 +2,11 @@
 //! record: what is read from a send, and what a stored message looks like when
 //! a room is loaded again after a restart.
 
+use crate::{error::Result as AppResult, state::AppState};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use wabidb::domain::Message;
+use wabidb::engine::wabi_store::WabiStore;
 use wabidb::projections::messages::{FileAttachmentRecord, MessageExtras};
 
 const MAX_URL: usize = 4096;
@@ -139,6 +142,75 @@ pub fn stored_message_view(message: &Message, username: &str) -> Value {
         _ => view["files"] = json!(file_views(message)),
     }
     view
+}
+
+// ── A DM for someone who deleted it once and opened it again ───────────────
+
+/// The quoted ids of `quoted` that must not reach a person who sees this DM
+/// only from `cutoff` on: older messages, and ones the server does not know.
+/// Without a cutoff nothing is hidden and nothing is looked up.
+pub async fn hidden_quotes(
+    state: &AppState,
+    cutoff: Option<i64>,
+    channel_id: &str,
+    quoted: impl Iterator<Item = &str>,
+) -> AppResult<HashSet<String>> {
+    let Some(cutoff) = cutoff else { return Ok(HashSet::new()) };
+    let mut hidden = HashSet::new();
+    for id in quoted.collect::<HashSet<_>>() {
+        let written = message_time(state, channel_id, id).await?;
+        if written.is_none_or(|written| written < cutoff) {
+            hidden.insert(id.to_owned());
+        }
+    }
+    Ok(hidden)
+}
+
+/// When a message of this room was written, in microseconds. `None`: there is
+/// no such message here.
+pub async fn message_time(state: &AppState, channel_id: &str, message_id: &str) -> AppResult<Option<i64>> {
+    if let Some(stored) = state.wdb.get_message_typed(message_id).await? {
+        return Ok((stored.channel_id == channel_id).then_some(stored.created_at_micros));
+    }
+    let sessions = state.session_messages.read().await;
+    Ok(sessions.get(channel_id)
+        .and_then(|messages| messages.iter().find(|view| view["id"] == message_id))
+        .map(view_time))
+}
+
+/// The time in a view the app is sent. It has no finer unit than
+/// milliseconds; one without a time counts as old.
+fn view_time(view: &Value) -> i64 {
+    view["timestamp"].as_i64().unwrap_or(0).saturating_mul(1000)
+}
+
+/// Views from memory (a live room), as this person may see them.
+pub async fn views_since(
+    state: &AppState, cutoff: Option<i64>, channel_id: &str, mut views: Vec<Value>,
+) -> AppResult<Vec<Value>> {
+    if let Some(cutoff) = cutoff {
+        views.retain(|view| view_time(view) >= cutoff);
+    }
+    hide_quotes(state, cutoff, channel_id, &mut views).await?;
+    Ok(views)
+}
+
+/// Take the quote off each view that quotes a hidden message.
+pub async fn hide_quotes(
+    state: &AppState, cutoff: Option<i64>, channel_id: &str, views: &mut [Value],
+) -> AppResult<()> {
+    if cutoff.is_none() {
+        return Ok(());
+    }
+    let hidden = hidden_quotes(state, cutoff, channel_id, views.iter().filter_map(|view| view["replyTo"].as_str())).await?;
+    for view in views {
+        // The app sends the id of the message. Any other shape could carry its text.
+        let shown = view["replyTo"].is_null() || view["replyTo"].as_str().is_some_and(|id| !hidden.contains(id));
+        if !shown {
+            view["replyTo"] = Value::Null;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

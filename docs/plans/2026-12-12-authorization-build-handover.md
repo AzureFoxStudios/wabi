@@ -6,7 +6,9 @@
 
 **Merged and live:** the branch up to `f07d419` was merged into `main` in pull request 436 (`cbada74`) on 22 December 2026 and was put on the owner's live server the same day. Most of it was already running there since 16 December. It holds build parts 8a to 8c8, the three first tasks of 8d as they were first built, the repair of the bot list lock, and the invite that connects an AI to a Project.
 
-**On the branch only, not in `main` and not live:** human spaces, the repairs of what the browser walkthrough found (one of them keeps pins, quotes and attachments on a message after a restart), the repairs of the set-up scripts and of the Media Node, the server's half of the LiveKit removal, the screen where the owner ticks the rooms of a bot, and the option to let one AI connection work in every room of a server.
+**Live, but not in `main` yet:** the owner's server was updated twice more on 22 December, to `228308e` and then to `f66c6aa`. That brought human spaces, the repairs of what the browser walkthrough found (one of them keeps pins, quotes and attachments on a message after a restart), the server's half of the LiveKit removal, the pause of all bots, what guests see and do, the slow-down of password guessing, the screen where the owner ticks the rooms of a bot, one AI invite for the whole server, and private messages from an AI to the person who connected it.
+
+**On the branch only, not in `main` and not live:** the set-up without Cloudflare, who may speak in a voice room, AIs that answer each other, private access after a ban and call helpers, announcement channels with who deletes channels and look-alike names, the choices about private chats, and mutes and timeouts.
 
 **State on 12 December: paused at the owner's request.** Build parts 8c8 and 8d, parts 1 to 3, followed on 13 December, and the work named above on 22 December.
 
@@ -17,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Building the owner's answers is about a third done: **145 tasks built, 242 queued, 24 held.** Eight more are partly built and stay queued with a note.
+- Of the tasks written so far for the owner's answers, about two in three are built: **275 tasks built, 112 queued, 24 held.** Twelve more are partly built and stay queued with a note.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -79,29 +81,29 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 | Topic | Decisions | Built | Partly built | Queued | Held | Planned, not queued | Nothing to build | Other |
 |---|---|---|---|---|---|---|---|---|
-| Rank and staff powers | 16 | 10 | 1 | 0 | 0 | 0 | 2 | 3 |
-| The "admins can act on other admins" switch | 17 | 11 | 1 | 5 | 0 | 0 | 0 | 0 |
-| Guests | 20 | 7 | 2 | 9 | 0 | 0 | 1 | 1 |
-| Accounts and sign-in | 21 | 11 | 4 | 5 | 0 | 0 | 1 | 0 |
-| Moderation, safety and reports | 13 | 1 | 1 | 10 | 0 | 0 | 0 | 1 |
-| Voice and calls | 13 | 8 | 1 | 3 | 0 | 0 | 0 | 1 |
+| Rank and staff powers | 16 | 13 | 1 | 0 | 0 | 0 | 2 | 0 |
+| The "admins can act on other admins" switch | 17 | 15 | 1 | 1 | 0 | 0 | 0 | 0 |
+| Guests | 20 | 13 | 1 | 4 | 0 | 0 | 1 | 1 |
+| Accounts and sign-in | 21 | 12 | 3 | 5 | 0 | 0 | 1 | 0 |
+| Moderation, safety and reports | 13 | 10 | 1 | 1 | 0 | 0 | 0 | 1 |
+| Voice and calls | 13 | 11 | 0 | 1 | 0 | 0 | 0 | 1 |
 | LiveKit (experimental) | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
-| The call relay | 14 | 7 | 2 | 2 | 0 | 0 | 2 | 1 |
-| DMs and groups | 6 | 2 | 2 | 2 | 0 | 0 | 0 | 0 |
+| The call relay | 14 | 8 | 2 | 1 | 0 | 0 | 2 | 1 |
+| DMs and groups | 6 | 4 | 1 | 1 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 0 |
-| Content and files | 16 | 3 | 2 | 7 | 1 | 0 | 1 | 2 |
+| Content and files | 16 | 8 | 1 | 4 | 1 | 0 | 1 | 1 |
 | Lore and projects | 8 | 2 | 1 | 2 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 5 | 8 | 8 | 0 | 17 | 0 | 2 |
-| Public pages | 4 | 3 | 0 | 1 | 0 | 0 | 0 | 0 |
-| Hosting, backups and restore | 11 | 2 | 1 | 6 | 0 | 0 | 2 | 0 |
-| Set-up scripts | 8 | 3 | 1 | 2 | 0 | 1 | 0 | 1 |
+| Bots and AIs | 40 | 7 | 7 | 7 | 0 | 17 | 0 | 2 |
+| Public pages | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Hosting, backups and restore | 11 | 6 | 1 | 2 | 0 | 0 | 2 | 0 |
+| Set-up scripts | 8 | 4 | 1 | 1 | 0 | 1 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
-| Private access and the desktop tunnel | 8 | 1 | 4 | 3 | 0 | 0 | 0 | 0 |
-| Set-up walkthrough and admin dashboard | 10 | 0 | 0 | 9 | 1 | 0 | 0 | 0 |
-| Hosting without Cloudflare | 8 | 0 | 0 | 6 | 0 | 1 | 1 | 0 |
+| Private access and the desktop tunnel | 8 | 7 | 1 | 0 | 0 | 0 | 0 | 0 |
+| Set-up walkthrough and admin dashboard | 10 | 6 | 0 | 2 | 1 | 0 | 0 | 1 |
+| Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 4 | 0 | 2 | 2 | 1 | 12 | 0 |
-| Other | 6 | 0 | 1 | 3 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **102** | **34** | **85** | **4** | **23** | **28** | **13** |
+| Other | 6 | 0 | 2 | 2 | 0 | 0 | 1 | 1 |
+| **All** | **289** | **160** | **28** | **36** | **4** | **22** | **29** | **10** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -110,15 +112,15 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **The owner is the top of the ladder, and power only goes downward.** A lower rank never acts on a higher one, undoing counts as acting, and server rank gives no power inside DMs and groups. *Built.*
 - **Equals act on each other only if the owner switches it on.** "Admins can act on other admins" is off by default. With it on, admins still never edit each other's content, and a restriction the owner placed is lifted only by the owner. *Built.*
 - **Private means private.** Staff outside a private call do not see it and cannot end it. What is stored on the server is within the owner's reach; what goes directly between two people is not. *Built.*
-- **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built. That guests cannot ring anybody is built on the server, on the branch only; the last call buttons, the gentler notice and the guest settings are queued.*
-- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access part built. Removal from a LiveKit call is built on both sides, on the branch only; LiveKit is experimental and no real LiveKit server was tried. The shorter life of the relay password is held for a real relay.*
-- **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Queued: the settings round and the screens round.*
+- **Guests are off until the owner turns them on**, cannot ring members, cannot vote on forum posts, cannot control assistant work, and are signed out when guest access closes. *Mostly built. That guests cannot ring anybody is built on the server and live; the last call buttons, the gentler notice and the guest settings are queued.*
+- **A ban is a wall.** Notifications, private access and calls all stop for a banned person. *Notifications built. Private access built (the cut at the moment of the ban is on the audit branch only, not live). Removal from a LiveKit call is built on both sides and is in the live version; LiveKit is experimental and no real LiveKit server was tried. The shorter life of the relay password is held for a real relay.*
+- **Where communities differ, it is a setting the owner controls.** Who may delete a channel, whether word filters apply to admins, who sees reports, who may speak in a listen-only room, look-alike names, bots downloading files, file offers. *Mostly built: all of these except who sees reports (22 December; on the audit branch, partly live).*
 - **The owner is never locked out by a safety feature.** The emergency commands have their own local-only door and need only the secret kept on the server machine; a weak secret warns but still opens. *Built.*
 - **Restoring a backup signs everyone out.** *Built for ordinary restores; a live checkpoint is queued.*
 - **The call relay must work and must not reach private addresses.** *Built on the relay itself. The set-up script repairs are part built and part queued.*
-- **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *The first half is queued; the voice half has a first plan only.*
+- **A timeout means isolation:** it applies in every community channel and takes the person out of community voice calls. *Built (22 December; on the audit branch only, not live).*
 - **An admin dashboard and a one-time set-up walkthrough** show every control in one place. *Queued, in the screens round.*
-- **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Human spaces are built (22 December), on the branch only. The rest is queued as the last four rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no to what is not built. Six design questions, A1 to A6, are open.*
+- **Members' own AIs**, with the owner's one-time approval, clear labels, human spaces and AI spaces, and AIs that can talk to each other within limits. *Human spaces are built and live (22 December). Bots the owner made can answer each other within limits, on the branch only. The rest is queued as the last four rounds. You saw the design and answered K1 to K4; the agent read that as the go-ahead, and you can still say no to what is not built. Six design questions, A1 to A6, are open.*
 - **Running without Cloudflare** is planned. *Queued.*
 
 ## 3. Questions still open
@@ -348,12 +350,24 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | 8d-part 2 | 1 | A Media Node can carry out a job that takes people out of a LiveKit room, on its own worker, and removes them again for at least an hour if they come back (`4d6fb16`). The server sends this job since 22 December. | `scripts/tests` only: 267 OK, 56 skipped. **Read afterwards by the review of pull request 435; repaired on 22 December. LiveKit support is experimental. No real LiveKit server.** |
 | 8d-part 3 | 1 | A Media Node can carry out a job that takes one account out of the LiveKit rooms the job names, for a voice kick or a channel ban, and one that ends the ban (`812d2b3`). The server sends these jobs since 22 December. | `scripts/tests` only: 275 OK, 56 skipped. **Read afterwards by the review of pull request 435; repaired on 22 December. LiveKit support is experimental. No real LiveKit server.** |
 | Bot list lock (22 December) | 1 | Asking "is this a bot" no longer waits on the bot list's lock, so a key change in the middle of a bot's request cannot freeze the server (`169afca`, `f07d419`). Merged and live. | 1466 / 12 on the merged code (`bb13802`). No independent review is recorded. |
-| Repairs of the set-up scripts and the Media Node (22 December) | 0 | What the review of pull request 435 and the review of 8c7 found, repaired in `b522dc1` to `32bd800` (scripts, merged at `e49173e`) and `0c4cad0` to `d6d768c` (Media Node, merged at `67da8f6`). No queued task was built. On the branch only. | `scripts/tests` only, with PowerShell 7: 403 OK for the scripts, 404 OK for the Media Node, each on its own branch. Read again by AI reviewers. |
-| Human spaces (22 December) | 8 | The owner can mark a room as a human space, and admins can if the owner allows it. The server then refuses AI accounts there (K1, K4). Three more tasks are partly built. Merged into the branch at `87c6791`. On the branch only. | No full run is recorded here. Read three times by AI reviewers. |
-| LiveKit removal on the server (22 December) | 12 | A server ban, a sign-out that reaches the server, a voice kick and a channel ban ask the experimental LiveKit node to end that person's call (S1, L1). Merged into the branch at `ab3a377`. On the branch only. | No full run is recorded here. Read once by an AI reviewer. Tried only against a stand-in, never against a real LiveKit server. |
-| Forum votes on the screen (22 December) | 1 | Guests see the score without vote buttons (`0e906c8`), one of the repairs of the browser walkthrough, merged at `3116aaf`. On the branch only. | No full run is recorded here. |
-| The owner ends one session by its id (22 December) | 2 | It needs the owner's password again (`9bc9138`), and it ends the whole sign-in, not one token that the device renews at once (`6e9ce43`) (S2). On the branch only. | Full server run on `5a1acf5`: 1,593 passed, 13 failed, the 13 known sandbox-only failures. Reviewed by another AI agent; what it found is repaired in `b21b74f`. |
-| Pause of all bots, and private chats in the bot log (22 December) | 14 | One switch for the owner refuses every bot and every AI invite until it is turned off again; members' requests wait (P4, F2). The bot log the owner reads no longer says which private chat a bot was in, unless the owner keeps the ids. Merged into the branch at `3021627`. On the branch only. | Full server run on `3021627`: 1,626 passed, 13 failed, the 13 known sandbox-only failures. Read by AI reviewers. Not tried with a real AI app. |
+| Repairs of the set-up scripts and the Media Node (22 December) | 0 | What the review of pull request 435 and the review of 8c7 found, repaired in `b522dc1` to `32bd800` (scripts, merged at `e49173e`) and `0c4cad0` to `d6d768c` (Media Node, merged at `67da8f6`). No queued task was built. In the code of the live version, not in `main` yet; the scripts and the Media Node are run separately. | `scripts/tests` only, with PowerShell 7: 403 OK for the scripts, 404 OK for the Media Node, each on its own branch. Read again by AI reviewers. |
+| Human spaces (22 December) | 8 | The owner can mark a room as a human space, and admins can if the owner allows it. The server then refuses AI accounts there (K1, K4). Three more tasks are partly built. Merged into the branch at `87c6791`. Live since 22 December, not in `main` yet. | No full run is recorded here. Read three times by AI reviewers. |
+| LiveKit removal on the server (22 December) | 12 | A server ban, a sign-out that reaches the server, a voice kick and a channel ban ask the experimental LiveKit node to end that person's call (S1, L1). Merged into the branch at `ab3a377`. Live since 22 December, not in `main` yet. | No full run is recorded here. Read once by an AI reviewer. Tried only against a stand-in, never against a real LiveKit server. |
+| Forum votes on the screen (22 December) | 1 | Guests see the score without vote buttons (`0e906c8`), one of the repairs of the browser walkthrough, merged at `3116aaf`. Live since 22 December, not in `main` yet. | No full run is recorded here. |
+| The owner ends one session by its id (22 December) | 2 | It needs the owner's password again (`9bc9138`), and it ends the whole sign-in, not one token that the device renews at once (`6e9ce43`) (S2). Live since 22 December, not in `main` yet. | Full server run on `5a1acf5`: 1,593 passed, 13 failed, the 13 known sandbox-only failures. Reviewed by another AI agent; what it found is repaired in `b21b74f`. |
+| Pause of all bots, and private chats in the bot log (22 December) | 14 | One switch for the owner refuses every bot and every AI invite until it is turned off again; members' requests wait (P4, F2). The bot log the owner reads no longer says which private chat a bot was in, unless the owner keeps the ids. Merged into the branch at `3021627`. Live since 22 December, not in `main` yet. | Full server run on `3021627`: 1,626 passed, 13 failed, the 13 known sandbox-only failures. Read by AI reviewers. Not tried with a real AI app. |
+| What guests see and do (22 December) | 23 | A guest is told only about people in rooms it has joined; guests' own pictures can be switched off; closing to guests can give notice first; guests do not change Lore files unless an admin allows it (answers 2, 3, 5, 7, 41 and fifth reply 7). Merged into the branch at `16c85fa`. Live since 22 December, not in `main` yet. | Full server run on the merged branch: 1717 passed, only the 3 known sandbox failures. Read by three AI reviewers; what the last one found is repaired in `72f5e25` (1736 passed, the same 3). Not tried on a real phone or with a second person. |
+| Password guessing (22 December) | 0 | Repeated wrong passwords are slowed down, and a stranger's guesses cannot keep the real person out. It was not in the queue. Merged into the branch at `f4bb3ec`, repaired after a second review in `23dbe31`. Live since 22 December, not in `main` yet. | Full server run on `72f5e25`: 1736 passed, only the 3 known sandbox failures. Read by two AI reviewers. Not tried behind a real proxy or in the desktop app; no human security review. |
+| One AI invite for the whole server (22 December) | 0 | The owner makes one invite and chooses its rooms; a member's AI then moves between the rooms both of them may use. It was not in the queue. Merged into the branch at `9bf3bfb`, repaired after a second review in `8b4c81e`. Live since 22 December, not in `main` yet. | Full server run on `72f5e25`: 1736 passed, only the 3 known sandbox failures. Read by two AI reviewers. Not tried with Claude or ChatGPT on the web. |
+| Hosting without Cloudflare (22 December) | 10 | Wabi behind its own Caddy with one compose command, a guide for a small rented relay, `launch.sh` and `deploy-clean.sh` keep the server's port shut, a public quick tunnel only when it is named, and Google STUN off in new set-ups (C1 to C4, F1). On the branch only. | Its 67 script tests pass after the merge. A second reviewer ran the start-up scripts on 25 `.env` files of its own, with a real Compose reading the result. Tried with real containers in a sandbox, not with a real domain, a rented machine, a real tunnel, Windows, Mac or IPv6. |
+| Voice rooms, who may speak (22 December) | 9 | A staff mute or deafen also holds in the breakout rooms under a room and is lifted where it was put; a person's own mute and deafen come along when they move; a listen-only room has a choice of who may speak; staff get a menu to mute, deafen and lift. On the branch only. | Full server tests after the merge at `e628371`: 1767 passed, 3 known sandbox-only failures. An AI reviewer proved three faults, repaired with tests that failed first. Tried in Chromium with a fake microphone, counting the sound packets each person received. Not tried on real devices or with a real LiveKit server. |
+| AIs that talk to each other (22 December) | 6 | In a room with its own mark "AI space", one AI can call another by @-mention and get an answer. Wabi ends the conversation: after ten answers to one call, after ten AI posts without a member, or when one AI posts too often in a minute. The owner has a switch and the four numbers in Admin > AI. A guest's message calls no AI, and an AI answers each message once. Four more tasks are partly built: what they need for members' own AIs does not exist yet. On the branch only. | Full server tests after the merge at `bf6e275`: 1795 passed, 4 failed. Three are the known sandbox-only failures; the fourth was an older fault in private access, not in this work, repaired in `6161d48` (1796 passed, the known 3). All 38 browser checks pass. An AI reviewer found that three AIs could go on for over an hour after one call; repaired with tests that failed first. Two scripted AIs talked through real invites on a local server until Wabi stopped them. Not tried with real AI models. |
+| Private access after a ban, and call helpers (22 December) | 13 | A ban from the server cuts the private connection of all the person's computers as soon as it is saved; lifting the ban brings them back. The owner's devices stay on, also when the owner's account or the key file cannot be read. Admin says why a device does not get in, and the panel can be opened again (under Infrastructure). The owner decides whether admins may add a machine that carries calls. On the branch only. | An AI reviewer ran 25 rounds of bans and lifts at the same moment and found no way for a banned person to stay on or come back. It proved five smaller faults, repaired with tests that failed first. Full server tests after the merge at `6f7ea70`: 1824 passed, 3 failed (the known sandbox-only ones). Not tried with the real Tailcat program, the real desktop app or a real call machine. |
+| Announcement channels, deleting channels, look-alike names (22 December) | 14 | In an Announcement channel only moderators, admins and the owner add or change anything, by any way in; members read, react and remove their own things. Only the owner deletes channels unless the owner lets admins do it. The owner can relax the look-alike rule for names and sees which names look alike. A role card on the Welcome board says which rooms the role opens. Merged at `3eb4dee`. On the branch only. | An AI reviewer found gaps, repaired with tests that failed first. Full server tests with the next two rows: 1934 passed, 3 failed (the three that always fail in this sandbox). No screen creates an Announcement channel yet. |
+| Private chats: pins, deleting a DM, direct file offers, bots (22 December) | 9 | Everybody in a DM or group may pin there. Deleting a DM removes it for the person who deletes it, and the server erases it once both have. Each person chooses who may offer them a file directly. Bots change shared things in a DM or group only while a person there allows it. Merged at `2ecd7ea`. On the branch only. | An AI reviewer found gaps, repaired with tests. It also found an old fault, in `main` and live too: saving a whiteboard in a DM while messages are sent there could freeze the whole server; repaired here. Full server tests with the next row: 1934 passed, 3 failed (the three that always fail in this sandbox). A real direct file between two devices was not tried. |
+| Mutes and timeouts (22 December) | 18 | A staff mute stops every kind of writing in its channel. A timeout does so in every community channel and takes the person out of community voice rooms until it ends; private chats stay as they are, and neither ever stops the owner. Staff end all of a member's timeouts at once, also from the profile. The owner chooses how word filters treat admins. Merged at `776388b`. On the branch only. | An AI reviewer tried to break it; what it proved is repaired, each with a test. Full server tests on all three merges together: 1934 passed, 3 failed (the three that always fail in this sandbox). LiveKit was a stand-in, and nobody has tried it with real people in a voice room. |
+| After a restore everyone signs in again; the set-up scripts (22 December) | 14 | A restored backup signs everyone out also when one of the two clocks is wrong, and signing in works at once after it. The Windows script says when the call relay's address is one the server would refuse, instead of leaving a server that does not start. The set-up scripts keep the relay's address out of the app files anyone can download. Merged at `368ac20`. On the branch only. | An AI reviewer found gaps, repaired with tests; read again in full before merging. Full server tests on `ccbd515`: 1986 passed, 3 failed (the three that always fail on the cloud test machine), 13 left out; the Lore tests passed. Browser checks: 41 of 43 passed there; the two others still expected the Admin page list from before the Rules overview, were corrected on 23 December and pass. Not tried on Windows, with Docker, with a real relay, or on a machine whose clock is really wrong. |
+| Rules overview, who handles reports, the Reference Desk before sign-in (22 December) | 14 | Admin, Rules overview lists every rule of the server for the owner and admins: what holds now, the default, who may change it and where. It changes nothing. A test fails when a new setting is missing from it; on merging it named seven, and they were added. The owner can say that only admins handle reports; the Reference Desk can be kept for people who are signed in. Merged at `44aa1b8`. On the branch only. | An AI reviewer found eight small things, repaired; read again in full before merging. Full server tests on `ccbd515`: 1986 passed, 3 failed (the three that always fail on the cloud test machine), 13 left out; the Lore tests passed. Browser checks: 41 of 43 passed there; the two others still expected the Admin page list from before the Rules overview, were corrected on 23 December and pass. Not tried on a real phone. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -363,21 +377,21 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-242 queued tasks in eleven rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+112 queued tasks in ten rounds (8h is finished), built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
-| 8c: Accounts, guests and hosting behaviour | 12 | 0 | 0 | The rest of the Windows set-up script repairs (4), private access when the owner's account cannot be read (3), the Windows rerun docs, guests never wake bots, and one AI reply per trigger. Built since this table was written: the single-token sign-out tool (S2), the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
-| 8d: Staff, voice and private-chat behaviour | 46 | 2 | 0 | A live restore also signs everyone out. Staff rules (kick, channel ban, timeouts everywhere). Voice: mutes follow people into breakouts. Private chats: pins, the file offer ladder, bots in DMs. Public pages. |
-| 8e: Settings on the server | 47 | 6 | 0 | Every decision that became a setting, on the server side: guest notice and sign-out, who may delete a channel, word filters and admins, who sees reports, listen-only rooms, bots (pause all), call ringing, Lore rights. |
-| 8f: Controls on the screens | 74 | 57 | 0 | The controls for those settings, the admin dashboard, the set-up walkthrough, and the wording people see. Most need a look in a real browser. |
-| 8g: Stored-record changes, each alone | 4 | 1 | 2 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
-| 8h: Hosting without Cloudflare and the setup scripts | 13 | 0 | 0 | Running well without Cloudflare: the front door, the tunnel, STUN defaults, and the docs. |
+| 8c: Accounts, guests and hosting behaviour | 1 | 0 | 0 | No encryption keys for bots. Built since this table was written: the rest of the Windows set-up script repairs, private access when the owner's account cannot be read, guests never wake bots, one AI reply per trigger, the single-token sign-out tool (S2), the `deploy-clean.sh` tasks (N5) and the relay's rules in one file, in part 8c8. |
+| 8d: Staff, voice and private-chat behaviour | 19 | 0 | 0 | A live restore also signs everyone out. Private call rooms close by themselves. News about a room reaches only people who can see it. The bot log covers every write. Built since this table was written: staff rules, voice, private chats and public pages. |
+| 8e: Settings on the server | 12 | 1 | 0 | What is left of the settings on the server: guardrails for a paid AI, files of a deleted message, Lore rights in lists, what is readable before sign-in, and the set-up walkthrough. Built since this table was written: who handles reports, the Reference Desk before sign-in, and the list of all rules. |
+| 8f: Controls on the screens | 33 | 30 | 0 | The controls for those settings, the set-up walkthrough, limits for AIs outside chat, and the wording people see. Most need a look in a real browser. |
+| 8g: Stored-record changes, each alone | 3 | 1 | 1 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
+| 8h: Hosting without Cloudflare and the setup scripts | 0 | 0 | 0 | Finished on 22 December. |
 | 8i: Signed file links (W1) | 12 | 4 | 0 | File links that are signed and expire (W1), with the lifetime as a setting. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 12 | 1 | 0 | A member can ask to connect their own AI; the owner approves once; the refusals that bound it. |
 | 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel | 6 | 5 | 0 | Labels that say who is an AI, what is left of the human-space and AI-space notices, and the owner's request panel. |
 | 8l: Keepers get the key and choose rooms | 7 | 2 | 0 | The member who keeps an AI gets its key and chooses its rooms. |
-| 8m: AIs talk to each other | 9 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
+| 8m: AIs talk to each other | 7 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
 **Held (24 tasks).** Four wait for a real relay server or a real desktop. The rest wait for your answers, a re-plan, or are not to be built unless you ask. The table at the end of section 3 says which.
 
@@ -483,7 +497,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 **Order of work from here**
 
-1. **Build the other eight tasks of build part 8c7**: five more for the Windows script and three for private access. The review of its first four is done.
+1. **Build part 8c7 is finished**: the three tasks for private access and the five for the Windows script were built on 22 December.
 2. **Finish the paused planning**: the items in [section 6](#6-answered-not-yet-turned-into-tasks). Each gets a plan, a second reader's attack and a revised plan before it joins the build order.
 3. **Build the rounds in order**, 8c to 8m, in parts of about ten to fourteen tasks. Each part: build one task at a time with a failing test first, independent review, a second reader per problem, repairs, one full run of the server's tests, then record the part in the build order, the working record and `docs/PROJECT_STATUS.md`.
 4. **Before the four AI rounds** (8j to 8m): put the open design questions A1 to A6 to the owner. The owner answered K1 to K4 and raised no objection to the design, which the agent read as the go-ahead; the owner can still say no before any of it is built.
@@ -503,7 +517,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 242 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 112 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.

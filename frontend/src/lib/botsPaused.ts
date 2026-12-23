@@ -98,3 +98,15 @@ export async function saveBotsPaused(request: BotsPausedRequest, paused: boolean
 	});
 	return { settled: fields(answer).inFlightSettled !== false };
 }
+
+/**
+ * What to say when a pause or a resume failed. `again` keeps the password form open: the password
+ * was wrong, or too many were tried and `text` already says how long to wait (see passwordWait.ts).
+ * `sent` is whether the switch itself had been sent when it failed.
+ */
+export function resumeFailure(error: unknown, sent: boolean): { key: string; text?: string; again: boolean } {
+	const failure = fields(error);
+	if (failure.stage === 'stepup' && failure.status === 401) return { key: 'bots_paused.wrong_password', again: true };
+	if (failure.passwordWait === true && error instanceof Error) return { key: 'bots_paused.refused', text: error.message, again: true };
+	return { key: sent && typeof failure.status !== 'number' ? 'bots_paused.unsure' : 'bots_paused.refused', again: false };
+}

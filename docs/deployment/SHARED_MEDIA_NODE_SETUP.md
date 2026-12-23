@@ -59,6 +59,27 @@ Set the public SFU endpoint, region/capacity hints, and the Authorities you want
 to serve. Every Authority entry needs its own one-time pairing token the first
 time it joins.
 
+### Make the pairing code
+
+No screen makes the code. It takes one signed-in request to that Wabi server, by its owner, or by an
+admin while the owner allows it (see "Who may add a call helper machine" in
+[NETWORKING.md](../NETWORKING.md); that choice is on the audit branch only).
+Use an access token of that account, and do not share the answer: whoever has the code can pair a
+machine with it.
+
+```bash
+curl -X POST https://chat.example.org/api/nodes/pairing-tokens \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"label": "call helper", "capabilities": ["media_relay"], "ttlSeconds": 900}'
+```
+
+`ttlSeconds` is how long the code works: 30 seconds to 24 hours, 15 minutes when left out. The code
+works once. A code made before the server recorded who made it is refused for a call helper while the
+setting is "the owner alone": make a new one.
+
+To remove a machine, any admin sends `POST /api/nodes/{id}/revoke` in the same way, with an empty
+body. The id is in Admin › Infrastructure, under the machine's diagnostics.
+
 Validate the file without making network requests:
 
 ```bash
@@ -285,7 +306,8 @@ take the server out of `wabi.media-node.json` and stop here.
 
 To pair again:
 
-1. Let an admin of that Wabi server make a new `MediaRelay` pairing token. It
+1. Let the owner of that Wabi server, or an admin if the owner allows it, make a
+   new `MediaRelay` pairing token (see "Make the pairing code" in section 1). It
    works once and for 15 minutes, unless a longer time was asked for (at most 24
    hours).
 2. Write it into that server's entry in `wabi.media-node.json` as `pairingToken`.
@@ -416,11 +438,17 @@ different sign-ins of one account. That can happen to a second tab after signing
 and in again in the first one. Reload that tab.
 
 Not covered: a password changed from a sign-in made before the server knew sign-in
-ids (nobody is asked to leave, and the log says so), a timeout (the person can still listen), a voice room that is deleted, a
+ids (nobody is asked to leave, and the log says so), a voice room that is deleted, a
 role change that hides a room, somebody who leaves the room in Wabi with an altered
 app, and the sign-out of everybody after a backup is restored. Somebody who was in a
 call before the Wabi server was updated has an older device name; a ban or an
 account-wide sign-out finds it, the sign-out of one sign-in does not.
+
+A timeout (on the branch `claude/bold-pasteur-gfch5s` only) takes the person
+out of all voice rooms with the same request as a voice kick. The Media Node watches a
+kick for one hour, so Wabi asks again every 30 minutes while the timeout lasts, and once
+when the Wabi server starts. Nothing has to be undone when the timeout ends: the next
+join token is given as usual.
 
 Never tried on a real LiveKit server: whether a removed person really disappears from
 the call and how fast, whether LiveKit's lists and join times look as expected, and
@@ -492,7 +520,8 @@ The Authority's LiveKit token endpoint currently verifies:
 - current per-channel server mute/deafen state;
 - no current channel timeout: a timeout removes the publish grant, also for a
   member already in the call (rechecked after the mint job and on permission
-  refresh; fixed in December 2026);
+  refresh; fixed in December 2026). On the branch `claude/bold-pasteur-gfch5s` only,
+  a timed-out person gets no token at all and is taken out of the call;
 - the token name is always the caller's account name; a `displayName` in the
   request is ignored (same change).
 
@@ -542,7 +571,16 @@ Socket.IO device (`socketId`) and mints a matching per-device identity.
 Moderation queues updates for those devices and legacy `user:n` identities.
 Voice entry defaults and unique-account capacity are Authority decisions in
 `voice_policies.json`; malformed stored policies refuse admission on load.
-Entry-policy edits affect subsequent admissions. The broker remains off by
+Entry-policy edits affect subsequent admissions. A listen-only room lets the
+owner and admins speak unless the room says otherwise (only the owner, or the
+owner, admins and moderators); a room made listen-only before that setting lets
+only the owner speak. The choice is in `voice_listen_only_speakers.json`. A
+staff mute still applies, and a timed-out person cannot join at all (branch
+`claude/bold-pasteur-gfch5s` only). If
+either file is malformed, every voice room refuses joins and the settings screen
+cannot repair it: see [Voice room rules](BACKUP_AND_RECOVERY.md#voice-room-rules).
+A staff mute or deafen also queues a permission update for each room under the
+one it was put in. The broker remains off by
 default behind `experimental-livekit-broker`, and queued updates/old-token
 reconnects retain the revocation limits above. Durable mute/deafen enforcement
 has not been relaxed. See the [integration and pending acceptance

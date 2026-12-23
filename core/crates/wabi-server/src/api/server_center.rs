@@ -3,7 +3,7 @@
 //! Reports preserve explicitly submitted evidence, safety rules are literal and
 //! local, privacy choices are explicit, and destructive storage deletion is owner-only.
 
-use std::{collections::HashMap, path::{Path as FsPath, PathBuf}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::{Path as FsPath, PathBuf}, sync::Arc};
 
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
-use crate::{auth_extractor::AuthUser, state::AppState};
+use crate::{auth_extractor::AuthUser, error::AppError, guest_departure::Departure, state::{AppState, PeerAction}};
 use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,7 +187,26 @@ struct ServerCenterData {
     #[serde(default)] welcome_pending: std::collections::HashSet<i64>,
     /// Message id → the role reactions on it.
     #[serde(default)] reaction_roles: HashMap<String, ReactionRoleMessage>,
+    /// Timeouts ended from a profile, the newest last. An older version ignores
+    /// this list and drops it at its next save.
+    #[serde(default)] member_actions: Vec<MemberAction>,
 }
+
+/// What staff did to a member outside a report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberAction {
+    id: String,
+    kind: String,
+    actor_user_id: i64,
+    actor_username: String,
+    target_user_id: i64,
+    created_at: String,
+    lifted_count: usize,
+    /// As in `CaseAction`: pending survives a crash before the change was saved.
+    outcome: String,
+}
+const MAX_MEMBER_ACTIONS: usize = 1000;
 
 pub(crate) struct ServerCenterStore { path: PathBuf, data: ServerCenterData }
 impl ServerCenterStore {
@@ -395,6 +414,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/reception/roles", put(put_my_community_roles))
         .route("/role-holders", get(list_role_holders))
         .route("/members/{user_id}/roles", put(put_member_roles))
+        .route("/members/{user_id}/timeouts", get(get_member_timeouts))
+        .route("/members/{user_id}/timeouts/lift", post(lift_member_timeouts))
         .route("/reaction-roles/{message_id}", put(put_reaction_roles))
         .route("/storage", get(list_storage))
         .route("/storage/{filename}", delete(delete_storage_file))
@@ -505,7 +526,12 @@ async fn put_safety(
         rule.reason = rule.reason.as_ref().map(|s| s.trim().chars().take(280).collect()).filter(|s: &String| !s.is_empty());
         if rule.id.trim().is_empty() { rule.id = uuid::Uuid::new_v4().to_string(); }
         if rule.pattern.is_empty() { return json_error(StatusCode::BAD_REQUEST, "Every enabled safety rule needs a match value"); }
-        if matches!(rule.action, SafetyAction::Timeout) && rule.timeout_minutes.unwrap_or(0) == 0 { rule.timeout_minutes = Some(10); }
+        if matches!(rule.action, SafetyAction::Timeout) {
+            if rule.timeout_minutes.unwrap_or(0) == 0 { rule.timeout_minutes = Some(10); }
+            if rule.timeout_minutes.is_some_and(|minutes| u64::from(minutes) > MAX_TIMEOUT_MINUTES) {
+                return json_error(StatusCode::BAD_REQUEST, "Choose a timeout from 1 minute to 7 days");
+            }
+        }
     }
     let mut guard = store.write().await;
     let before = guard.data.clone();
@@ -1089,6 +1115,8 @@ async fn get_reception(
     let room_roles = guard.data.channel_community_roles.clone();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
+    let can_pick = !auth.is_guest && !auth.is_bot;
+    let pickable: HashSet<&str> = roles.iter().filter(|role| role.self_assignable).map(|role| role.id.as_str()).collect();
     let blacklist = match state.get_blacklist().await {
         Some(value) => value, None => return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable"),
     };
@@ -1096,16 +1124,35 @@ async fn get_reception(
     for (channel_id, role_id) in room_roles {
         if matches!(staff_gates.get(&channel_id).map(String::as_str), Some("moderator" | "admin"))
             || blacklist.is_channel_banned(&channel_id, auth.user_id).await.is_some() { continue; }
-        if let Ok(Some(channel)) = state.wdb.get_channel(&channel_id).await {
-            // An AI account is not shown rooms it may not open.
-            if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
-            rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
-                "roleId": role_id, "position": channel.position }));
+        let channel = match state.wdb.get_channel(&channel_id).await {
+            Ok(Some(channel)) => channel,
+            // A deleted room keeps its role entry.
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(%error, "welcome: room could not be read");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+            }
+        };
+        // An AI account is not shown rooms it may not open.
+        if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
+        // Owner's answer 41: a room behind a role is named to people who can open it, and to
+        // members who may pick that role here themselves.
+        if !(can_pick && pickable.contains(role_id.as_str())) {
+            match crate::channel_access::channel_role_allows(&state, auth.user_id, &channel_id).await {
+                Ok(true) => {}
+                Ok(false) | Err(AppError::NotFound(_) | AppError::Forbidden(_)) => continue,
+                Err(error) => {
+                    tracing::error!(%error, "welcome: room access could not be read");
+                    return json_error(StatusCode::SERVICE_UNAVAILABLE, "Room access unavailable");
+                }
+            }
         }
+        rooms.push(json!({ "id": channel_id, "name": channel.name, "description": channel.description,
+            "roleId": role_id, "position": channel.position }));
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
     Json(json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
-        "canChooseRoles": !auth.is_guest && !auth.is_bot })).into_response()
+        "canChooseRoles": can_pick })).into_response()
 }
 
 pub async fn mark_welcome_pending(state: &AppState, user_id: i64) -> anyhow::Result<()> {
@@ -1219,13 +1266,18 @@ async fn commit_member_roles(
         for channel_id in &affected {
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true)) {
                 crate::socketio::evict_channel_user(&io, state, channel_id, user_id).await;
+            } else if matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                // The new role may have opened a room this person joined before.
+                crate::socketio::announce_new_shared_members(state, channel_id, user_id);
             }
         }
         evict_inherited_voice_policy(&io, state, Some(user_id)).await;
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await; }
+    if let Some(io) = state.socket_io() {
+        crate::socketio::emit_about_account(state, &io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await;
+    }
     Ok(next)
 }
 
@@ -1428,7 +1480,14 @@ async fn put_member_roles(
 }
 
 #[derive(Debug, Deserialize)]
-struct PutRaidModeInput { minutes: u32 }
+#[serde(rename_all = "camelCase")]
+struct PutRaidModeInput {
+    minutes: u32,
+    /// What happens to the guests inside: `{mode, graceMinutes}`. Kept as it
+    /// came, so a choice that makes no sense never holds up raid mode.
+    #[serde(default)]
+    guest_departure: Value,
+}
 
 async fn put_raid_mode(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
@@ -1439,21 +1498,38 @@ async fn put_raid_mode(
     let until = if input.minutes == 0 { None } else {
         Some((chrono::Utc::now() + chrono::Duration::minutes(input.minutes as i64)).to_rfc3339())
     };
-    // Note whether guest access was open before raid mode (question 2).
-    crate::guest_departure::evaluate_at(&state, crate::guest_departure::now_micros()).await;
-    {
+    let departure = if input.minutes == 0 || input.guest_departure.is_null() { None } else {
+        crate::guest_departure::parse_departure(
+            Some(input.guest_departure.get("mode").unwrap_or(&Value::Null)), input.guest_departure.get("graceMinutes"))
+    };
+    // Guests are welcome again when raid mode ends, so a notice has to end before that.
+    let departure = match departure {
+        Some(Departure::Notice { minutes }) if minutes >= input.minutes => Some(match input.minutes - 1 {
+            0 => Departure::SignOutNow,
+            minutes => Departure::Notice { minutes },
+        }),
+        choice => choice,
+    };
+    // Note whether guest access was open before raid mode, and what the admin
+    // chose for the guests inside (question 2).
+    let closing = crate::guest_departure::before_closing(&state, departure).await;
+    let saved = {
         let mut guard = store.write().await;
         let before = guard.data.clone();
         guard.data.raid_mode.until = until.clone();
         if let Err(error) = guard.persist() {
             guard.data = before;
             tracing::error!(%error, "failed to persist raid posture");
-            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved");
-        }
-    }
-    // Raid mode closes guest access: sign out the guests already inside.
-    crate::guest_departure::enforce_guest_admission(&state).await;
-    Json(json!({ "active": until.is_some(), "until": until })).into_response()
+            false
+        } else { true }
+    };
+    // Raid mode closes guest access: sign out the guests already inside, now or
+    // after the notice chosen.
+    let applied = crate::guest_departure::after_closing(&state, closing, saved).await;
+    if !saved { return json_error(StatusCode::SERVICE_UNAVAILABLE, "Raid posture could not be saved"); }
+    let mut answer = json!({ "active": until.is_some(), "until": until });
+    if let Some(applied) = applied { answer["guestDeparture"] = applied.as_json(); }
+    Json(answer).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1521,13 +1597,16 @@ async fn create_report(
         Ok(channel) => channel,
         Err(error) => return error.into_response(),
     };
-    let cutoff = crate::ai_spaces::history_cutoff(&state, &auth, &channel).await;
+    let cutoff = match crate::channel_access::history_cutoff(&state, &auth, &channel).await {
+        Ok(cutoff) => cutoff,
+        Err(error) => return error.into_response(),
+    };
     let mut evidence = match report_evidence(&state, &input.channel_id, &input.message_id).await {
         Ok(evidence) => evidence,
         Err(response) => return response,
     };
-    // The answer quotes the message, so an AI account cannot report one it may
-    // not read. Same answer as for a message that is gone.
+    // The answer quotes the message, so nobody can report one they may not
+    // read. Same answer as for a message that is gone.
     if crate::ai_spaces::is_hidden(cutoff, evidence.created_at_micros) {
         return json_error(StatusCode::NOT_FOUND, "Message is no longer available to report");
     }
@@ -1620,12 +1699,34 @@ async fn list_reports(
     }
     let mut reports = guard.data.reports.clone();
     drop(guard);
+    let may_handle = may_handle_reports(&state, user_id).await;
     // A staff member sees nothing of a report (or safety flag) about their
     // own message: not that it exists, nor its room, reason or reporter. The
     // owner is exempt. Status and comment routes refuse such a case by id.
     reports.retain(|report| !is_own_case(report, user_id, is_owner));
     reports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Json(json!({ "reports": reports })).into_response()
+    // The app goes by this and not by the caller's role word, which says
+    // nothing of an admin named in the server's configuration.
+    Json(json!({ "reports": reports, "youMayHandleReports": may_handle })).into_response()
+}
+
+const ADMINS_HANDLE_REPORTS: &str = "On this server, reports are handled by admins";
+
+/// May this member of staff take, resolve, dismiss and act on reports? Admins
+/// and the owner always; moderators unless the owner says "admins only".
+/// Reading reports and commenting never depend on it.
+///
+/// Saving the setting takes the reports lock, so a handler asks
+/// `still_may_handle` once it holds that lock itself: nothing a moderator sent
+/// before "admins only" lands after the owner was told it is saved.
+async fn may_handle_reports(state: &AppState, user_id: i64) -> bool {
+    still_may_handle(state, state.is_admin(user_id).await).await
+}
+
+/// The same with the caller's rank already read. It reads one file and waits
+/// for no lock, so it may be asked while the reports lock is held.
+async fn still_may_handle(state: &AppState, is_admin: bool) -> bool {
+    is_admin || state.moderators_handle_reports().await
 }
 
 fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) -> bool {
@@ -1674,8 +1775,10 @@ async fn add_staff_comment(
     if subject > 0 && subject == user_id && !subject_is_owner {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
     }
-    let may_move = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
+    let is_admin = state.is_admin(user_id).await;
+    let outranks = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
     let mut guard = store.write().await;
+    let may_move = outranks && still_may_handle(&state, is_admin).await;
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
         return json_error(StatusCode::NOT_FOUND, "Report not found");
@@ -1708,10 +1811,17 @@ async fn update_report_status(
     if subject > 0 && subject == user_id && !state.is_owner(user_id).await {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
     }
+    if !may_handle_reports(&state, user_id).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
     if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
         return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
     }
+    let is_admin = state.is_admin(user_id).await;
     let mut guard = store.write().await;
+    if !still_may_handle(&state, is_admin).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
     let before = guard.data.clone();
     let Some(report) = guard.data.reports.iter_mut().find(|report| report.id == report_id) else {
         return json_error(StatusCode::NOT_FOUND, "Report not found");
@@ -1740,10 +1850,14 @@ async fn apply_report_action(
     Json(input): Json<CaseActionInput>,
 ) -> Response {
     let (actor_user_id, actor_username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    let _case_action = CASE_ACTION_GATE.lock().await;
     let report = match store.read().await.data.reports.iter().find(|report| report.id == report_id).cloned() {
         Some(report) => report,
         None => return json_error(StatusCode::NOT_FOUND, "Report not found"),
     };
+    if !may_handle_reports(&state, actor_user_id).await {
+        return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
     let target_user_id = match i64::try_from(report.author_user_id) {
         Ok(id) => id,
         Err(_) => return json_error(StatusCode::BAD_REQUEST, "This report has no eligible target account"),
@@ -1754,10 +1868,17 @@ async fn apply_report_action(
     if state.is_owner(target_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted");
     }
-    if !state.is_owner(actor_user_id).await && state.is_admin(target_user_id).await {
+    // Channel restrictions also reach a different admin while the owner's
+    // "Admins can act on other admins" switch is on. Server bans never do.
+    let channel_kind_action = matches!(input.kind, CaseActionKind::ChannelBan | CaseActionKind::ChannelTimeout
+        | CaseActionKind::LiftChannelBan | CaseActionKind::LiftChannelTimeout);
+    let strict = state.outranks(actor_user_id, target_user_id).await;
+    let peer = !strict && channel_kind_action
+        && state.outranks_or_peer(PeerAction::ChannelRestriction, actor_user_id, target_user_id).await;
+    if !state.is_owner(actor_user_id).await && state.is_admin(target_user_id).await && !peer {
         return json_error(StatusCode::FORBIDDEN, "Only the owner can restrict another administrator");
     }
-    if !state.outranks(actor_user_id, target_user_id).await {
+    if !strict && !peer {
         return json_error(StatusCode::FORBIDDEN, "You can only act on members of lower rank");
     }
     let server_action = matches!(input.kind, CaseActionKind::ServerBan | CaseActionKind::LiftServerBan);
@@ -1768,11 +1889,39 @@ async fn apply_report_action(
         return json_error(StatusCode::BAD_REQUEST, "Channel restrictions are for community channels");
     }
     let minutes = input.minutes.unwrap_or(10);
-    if matches!(input.kind, CaseActionKind::ChannelTimeout) && !(1..=10_080).contains(&minutes) {
+    if matches!(input.kind, CaseActionKind::ChannelTimeout) && !(1..=MAX_TIMEOUT_MINUTES).contains(&u64::from(minutes)) {
         return json_error(StatusCode::BAD_REQUEST, "Choose a timeout from 1 minute to 7 days");
     }
     let reason: String = input.reason.as_deref().unwrap_or(&report.reason).trim().chars().take(280).collect();
     if reason.is_empty() { return json_error(StatusCode::BAD_REQUEST, "Give a reason for this action"); }
+    let Some(blacklist) = state.get_blacklist().await else {
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "Restrictions could not be read");
+    };
+    // A lift ends every community timeout of this person, or none.
+    let mut lines = Vec::new();
+    if matches!(input.kind, CaseActionKind::LiftChannelTimeout) {
+        lines = match community_timeout_lines(&state, &blacklist, target_user_id).await {
+            Ok(lines) => lines,
+            Err(response) => return response,
+        };
+        if let Err(response) = member_timeout_lift_check(&state, &store, actor_user_id, target_user_id, &lines, Some(PeerAction::ChannelRestriction)).await {
+            return response;
+        }
+    } else if peer {
+        let active = match input.kind {
+            CaseActionKind::ChannelTimeout => blacklist.is_channel_timed_out(&report.channel_id, target_user_id).await,
+            _ => blacklist.is_channel_banned(&report.channel_id, target_user_id).await,
+        };
+        if let Some(active) = active {
+            let timeout = matches!(input.kind, CaseActionKind::ChannelTimeout);
+            let owner = *state.owner_user_id.read().await;
+            let guard = store.read().await;
+            let placed = channel_restriction_placement(&guard.data, &report.channel_id, target_user_id, timeout, active.expires_at);
+            if let Some(refusal) = peer_restriction_refusal(placed, owner) {
+                return json_error(StatusCode::FORBIDDEN, refusal);
+            }
+        }
+    }
     let expires = if matches!(input.kind, CaseActionKind::ChannelTimeout) {
         Some(chrono::Utc::now() + chrono::Duration::minutes(minutes as i64))
     } else { None };
@@ -1785,8 +1934,12 @@ async fn apply_report_action(
 
     // The pending journal is durable before applying the restriction. If a
     // crash lands between the two files, staff see an unresolved action.
+    let is_admin = state.is_admin(actor_user_id).await;
     {
         let mut guard = store.write().await;
+        if !still_may_handle(&state, is_admin).await {
+            return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+        }
         let before = guard.data.clone();
         let Some(current) = guard.data.reports.iter_mut().find(|item| item.id == report_id) else {
             return json_error(StatusCode::NOT_FOUND, "Report not found");
@@ -1800,17 +1953,25 @@ async fn apply_report_action(
         }
     }
 
-    let mut result = match state.get_blacklist().await {
-        None => Err(anyhow::anyhow!("restriction store unavailable")),
-        Some(blacklist) => match input.kind {
+    let mut lifted = 0;
+    let mut result = match input.kind {
             CaseActionKind::ServerBan => blacklist.add_user(target_user_id, &reason, None).await,
             CaseActionKind::ChannelBan => blacklist.restrict_channel(&report.channel_id, target_user_id, &reason, None).await,
             CaseActionKind::ChannelTimeout => blacklist.restrict_channel(&report.channel_id, target_user_id, &reason, expires.as_ref().map(|at| at.timestamp() as u64)).await,
             CaseActionKind::LiftServerBan => blacklist.remove_user(target_user_id).await,
             CaseActionKind::LiftChannelBan => blacklist.remove_channel_restriction(&report.channel_id, target_user_id, false).await,
-            CaseActionKind::LiftChannelTimeout => blacklist.remove_channel_restriction(&report.channel_id, target_user_id, true).await,
-        },
+            CaseActionKind::LiftChannelTimeout => {
+                // This report's own line goes too when it has already run out.
+                let mut channels: Vec<String> = lines.iter().map(|(channel, _)| channel.clone()).collect();
+                if !channels.contains(&report.channel_id) { channels.push(report.channel_id.clone()); }
+                blacklist.remove_channel_timeouts(target_user_id, &channels).await.map(|count| lifted = count)
+            }
     };
+    // The ban or its lift is saved: private access follows at once, also when
+    // the sign-out below fails.
+    if result.is_ok() && server_action {
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
+    }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ServerBan) {
         if let Err(error) = state.revoke_user(target_user_id).await {
             // The ban itself is saved, and the account is cut off below.
@@ -1836,13 +1997,12 @@ async fn apply_report_action(
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
         crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);
+        crate::socketio::announce_new_shared_members(&state, &report.channel_id, target_user_id);
     }
-    // A timeout stops a member already speaking in the room's SFU call; a
-    // lift is re-evaluated the same way rather than restored blindly.
-    if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelTimeout | CaseActionKind::LiftChannelTimeout)
-        && crate::api::media_permissions::refresh_participant_permissions(&state, &report.channel_id, target_user_id).await.is_err()
-    {
-        tracing::warn!(channel_id = %report.channel_id, target_user_id, "channel timeout saved, but media permission refresh failed");
+    // A timeout takes the person out of every voice room. A lift puts nobody
+    // back: they may join again themselves.
+    if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelTimeout) {
+        crate::socketio::remove_timed_out_from_voice(&state, target_user_id).await;
     }
     action.outcome = if result.is_ok() { "applied".into() } else { "failed".into() };
     {
@@ -1852,6 +2012,9 @@ async fn apply_report_action(
             if let Some(saved) = current.actions.iter_mut().find(|item| item.id == action.id) {
                 saved.outcome = action.outcome.clone();
             }
+        }
+        if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelTimeout) {
+            journal_lift_elsewhere(&mut guard.data, &lines, Some(&report_id), &action);
         }
         if let Err(error) = guard.persist() {
             guard.data = before;
@@ -1863,7 +2026,235 @@ async fn apply_report_action(
         tracing::error!(%error, "moderation action failed");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Restriction could not be saved; the failed action is recorded in the case");
     }
-    Json(json!({ "action": action })).into_response()
+    let mut answer = json!({ "action": action });
+    if matches!(input.kind, CaseActionKind::LiftChannelTimeout) { answer["liftedCount"] = json!(lifted); }
+    Json(answer).into_response()
+}
+
+/// One case action or lift at a time: who placed a restriction must not change
+/// between the check and the write. Safety rules do not take it; what they
+/// place has no recorded placer. Take it before the store lock, and never while
+/// a channel's publication gate is held.
+static CASE_ACTION_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The case action that placed the restriction that is in force now: the newest
+/// one of its kind for this channel and person, applied, with the same end.
+/// `None` when nothing on record matches (a safety rule, a hand-written line,
+/// an action whose outcome was never saved).
+fn channel_restriction_placement<'a>(
+    data: &'a ServerCenterData, channel_id: &str, target: i64, timeout: bool, live_expires: Option<u64>,
+) -> Option<&'a CaseAction> {
+    let family = |kind: &CaseActionKind| if timeout {
+        matches!(kind, CaseActionKind::ChannelTimeout | CaseActionKind::LiftChannelTimeout)
+    } else {
+        matches!(kind, CaseActionKind::ChannelBan | CaseActionKind::LiftChannelBan)
+    };
+    let parse = |time: &str| chrono::DateTime::parse_from_rfc3339(time).ok();
+    let newest = data.reports.iter()
+        .filter(|report| report.channel_id == channel_id)
+        .flat_map(|report| &report.actions)
+        .filter(|action| action.target_user_id == target && family(&action.kind))
+        .max_by_key(|action| parse(&action.created_at))?;
+    let ends = match newest.expires_at.as_deref() {
+        Some(time) => Some(parse(time)?.timestamp() as u64),
+        None => None,
+    };
+    (matches!(newest.kind, CaseActionKind::ChannelTimeout | CaseActionKind::ChannelBan)
+        && newest.outcome == "applied" && ends == live_expires).then_some(newest)
+}
+
+/// Why an admin may not lift or replace this restriction on another admin.
+fn peer_restriction_refusal(placed: Option<&CaseAction>, owner: Option<i64>) -> Option<&'static str> {
+    match placed {
+        None => Some("This restriction has no recorded placer; only the owner can lift or replace it"),
+        Some(action) if Some(action.actor_user_id) == owner =>
+            Some("Only the owner can lift or replace a restriction the owner placed on an administrator"),
+        Some(_) => None,
+    }
+}
+
+/// The person's running timeouts that hold in every community channel, with
+/// the channel each was given in. A channel that cannot be read refuses.
+async fn community_timeout_lines(
+    state: &AppState, blacklist: &crate::blacklist::BlacklistManager, target: i64,
+) -> Result<Vec<(String, crate::blacklist::BlacklistEntry)>, Response> {
+    let mut lines = Vec::new();
+    for (channel, line) in blacklist.active_channel_timeouts_for_user(target).await {
+        match crate::channel_access::is_private_chat_id(state, &channel).await {
+            Ok(true) => {}
+            Ok(false) => lines.push((channel, line)),
+            Err(error) => {
+                tracing::error!(%error, "a member's timeouts could not be read");
+                return Err(json_error(StatusCode::SERVICE_UNAVAILABLE, "This member's timeouts could not be read"));
+            }
+        }
+    }
+    lines.sort_by_key(|(_, line)| line.expires_at.unwrap_or(u64::MAX));
+    Ok(lines)
+}
+
+/// Whether `actor` may see this member's timeouts at all; the first refusals of
+/// `member_timeout_lift_check`. `Ok(true)`: only as another admin.
+async fn member_timeout_access(state: &AppState, actor: i64, target: i64, peer: Option<PeerAction>) -> Result<bool, Response> {
+    if actor == target {
+        return Err(json_error(StatusCode::FORBIDDEN, "You cannot end your own timeout"));
+    }
+    if state.is_owner(target).await {
+        return Err(json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted"));
+    }
+    if state.outranks(actor, target).await {
+        return Ok(false);
+    }
+    if let Some(action) = peer {
+        if state.outranks_or_peer(action, actor, target).await {
+            return Ok(true);
+        }
+    }
+    Err(json_error(StatusCode::FORBIDDEN, if state.is_admin(target).await {
+        "Only the owner can restrict another administrator"
+    } else {
+        "You can only act on members of lower rank"
+    }))
+}
+
+/// Whether `actor` may end all of these timeouts: from the member's report, from
+/// their profile, and what the profile shows. One line an admin may not lift
+/// from another admin refuses them all.
+async fn member_timeout_lift_check(
+    state: &AppState, store: &RwLock<ServerCenterStore>, actor: i64, target: i64,
+    lines: &[(String, crate::blacklist::BlacklistEntry)], peer: Option<PeerAction>,
+) -> Result<(), Response> {
+    if !member_timeout_access(state, actor, target, peer).await? {
+        return Ok(());
+    }
+    let owner = *state.owner_user_id.read().await;
+    let guard = store.read().await;
+    for (channel, line) in lines {
+        let placed = channel_restriction_placement(&guard.data, channel, target, true, line.expires_at);
+        if let Some(refusal) = peer_restriction_refusal(placed, owner) {
+            return Err(json_error(StatusCode::FORBIDDEN, refusal));
+        }
+    }
+    Ok(())
+}
+
+/// Say in every other report whose timeout ended just now that it was lifted.
+fn journal_lift_elsewhere(
+    data: &mut ServerCenterData, lines: &[(String, crate::blacklist::BlacklistEntry)], from: Option<&str>, lift: &CaseAction,
+) {
+    for report in &mut data.reports {
+        if Some(report.id.as_str()) == from || !lines.iter().any(|(channel, _)| *channel == report.channel_id) { continue; }
+        let running = report.actions.iter().rev()
+            .find(|action| matches!(action.kind, CaseActionKind::ChannelTimeout | CaseActionKind::LiftChannelTimeout))
+            .is_some_and(|action| action.target_user_id == lift.target_user_id
+                && matches!(action.kind, CaseActionKind::ChannelTimeout) && action.outcome == "applied");
+        if !running { continue; }
+        report.actions.push(CaseAction {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: CaseActionKind::LiftChannelTimeout,
+            reason: match from {
+                Some(id) => format!("Ended together with the timeout from report {id}"),
+                None => "Ended from the member's profile".into(),
+            },
+            expires_at: None,
+            outcome: "applied".into(),
+            ..lift.clone()
+        });
+    }
+}
+
+/// The member's community timeouts for staff above them: until when, and
+/// whether a report was behind each. No channel and no rule is named, because
+/// staff may not be able to open the one or read the other.
+async fn get_member_timeouts(
+    State(state): State<Arc<AppState>>, headers: HeaderMap,
+    Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(target): Path<i64>,
+) -> Response {
+    let (actor, _) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    if let Err(refusal) = member_timeout_access(&state, actor, target, Some(PeerAction::ChannelRestriction)).await { return refusal; }
+    if !matches!(state.wdb.get_user(target as u64).await, Ok(Some(_))) {
+        return json_error(StatusCode::NOT_FOUND, "Member not found");
+    }
+    let Some(blacklist) = state.get_blacklist().await else {
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "This member's timeouts could not be read");
+    };
+    let lines = match community_timeout_lines(&state, &blacklist, target).await { Ok(lines) => lines, Err(resp) => return resp };
+    let can_lift = member_timeout_lift_check(&state, &store, actor, target, &lines, Some(PeerAction::ChannelRestriction)).await.is_ok();
+    let guard = store.read().await;
+    let timeouts: Vec<Value> = lines.iter().map(|(channel, line)| {
+        let placed = channel_restriction_placement(&guard.data, channel, target, true, line.expires_at);
+        json!({
+            "until": line.expires_at.and_then(|end| chrono::DateTime::from_timestamp(end as i64, 0))
+                .map(|end| end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            "source": if placed.is_some() { "report" } else { "no_report" },
+            "reason": placed.map(|action| action.reason.clone()),
+        })
+    }).collect();
+    Json(json!({ "timeouts": timeouts, "canLift": can_lift })).into_response()
+}
+
+/// End all of a member's community timeouts at once, without a report.
+async fn lift_member_timeouts(
+    State(state): State<Arc<AppState>>, headers: HeaderMap,
+    Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(target): Path<i64>,
+) -> Response {
+    let (actor, actor_username) = match staff_auth(&headers, &state).await { Ok(v) => v, Err(resp) => return resp };
+    let _case_action = CASE_ACTION_GATE.lock().await;
+    if let Err(refusal) = member_timeout_access(&state, actor, target, Some(PeerAction::ChannelRestriction)).await { return refusal; }
+    if !matches!(state.wdb.get_user(target as u64).await, Ok(Some(_))) {
+        return json_error(StatusCode::NOT_FOUND, "Member not found");
+    }
+    let Some(blacklist) = state.get_blacklist().await else {
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "This member's timeouts could not be read");
+    };
+    let lines = match community_timeout_lines(&state, &blacklist, target).await { Ok(lines) => lines, Err(resp) => return resp };
+    if let Err(refusal) = member_timeout_lift_check(&state, &store, actor, target, &lines, Some(PeerAction::ChannelRestriction)).await { return refusal; }
+    if lines.is_empty() { return Json(json!({ "liftedCount": 0 })).into_response(); }
+
+    let lift = CaseAction {
+        id: uuid::Uuid::new_v4().to_string(), kind: CaseActionKind::LiftChannelTimeout,
+        actor_user_id: actor, actor_username, target_user_id: target, reason: String::new(),
+        created_at: chrono::Utc::now().to_rfc3339(), expires_at: None, outcome: "pending".into(),
+    };
+    // The history first, as for a case action: a crash in between leaves an
+    // unresolved entry, never an unrecorded lift.
+    {
+        let mut guard = store.write().await;
+        let before = guard.data.clone();
+        let extra = (guard.data.member_actions.len() + 1).saturating_sub(MAX_MEMBER_ACTIONS);
+        guard.data.member_actions.drain(..extra);
+        guard.data.member_actions.push(MemberAction {
+            id: lift.id.clone(), kind: "lift_timeouts".into(), actor_user_id: actor,
+            actor_username: lift.actor_username.clone(), target_user_id: target,
+            created_at: lift.created_at.clone(), lifted_count: lines.len(), outcome: "pending".into(),
+        });
+        if let Err(error) = guard.persist() {
+            guard.data = before;
+            tracing::error!(%error, "failed to journal a lifted timeout");
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, "The lift could not be recorded, so nothing was changed");
+        }
+    }
+    let channels: Vec<String> = lines.iter().map(|(channel, _)| channel.clone()).collect();
+    let removed = blacklist.remove_channel_timeouts(target, &channels).await;
+    let mut guard = store.write().await;
+    let before = guard.data.clone();
+    if let Some(entry) = guard.data.member_actions.iter_mut().find(|entry| entry.id == lift.id) {
+        entry.outcome = if removed.is_ok() { "applied".into() } else { "failed".into() };
+        entry.lifted_count = *removed.as_ref().unwrap_or(&0);
+    }
+    if removed.is_ok() { journal_lift_elsewhere(&mut guard.data, &lines, None, &lift); }
+    if let Err(error) = guard.persist() {
+        guard.data = before;
+        tracing::error!(%error, "the outcome of a lifted timeout could not be saved");
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "The timeouts may have ended, but the history could not be saved");
+    }
+    match removed {
+        Ok(count) => Json(json!({ "liftedCount": count })).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "a member's timeouts could not be ended");
+            json_error(StatusCode::SERVICE_UNAVAILABLE, "The timeouts could not be ended")
+        }
+    }
 }
 
 async fn delete_report_evidence(
@@ -1896,7 +2287,17 @@ async fn delete_report_evidence(
 async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let caller = match crate::api::admin::admin_auth(&headers, &state).await { Ok(caller) => caller, Err(resp) => return resp };
     let is_owner = state.is_owner(caller).await;
-    let uploads = state.upload_registry.list().await;
+    let mut uploads = Vec::new();
+    for upload in state.upload_registry.list().await {
+        match crate::private_file_removal::went_with_its_dm(&state, &upload).await {
+            Ok(true) => {}
+            Ok(false) => uploads.push(upload),
+            Err(error) => {
+                tracing::error!(%error, "failed to check storage rows against private chats");
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "Storage could not be checked");
+            }
+        }
+    }
     let file_count = uploads.len();
     let mut total_bytes = 0u64;
     let mut hidden_private_files = 0usize;
@@ -1908,7 +2309,8 @@ async fn list_storage(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         let kind = upload.kind.as_str().to_string();
         let entry = by_kind.entry(kind.clone()).or_insert((0, 0)); entry.0 += 1; entry.1 = entry.1.saturating_add(upload.size);
         match crate::private_file_removal::storage_row_hidden_from(
-            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller), &mut hidden_cache,
+            &state, caller, is_owner, upload.channel_id.as_deref(), upload.uploader_id == Some(caller),
+            upload.created_at.timestamp_micros(), &mut hidden_cache,
         ).await {
             Ok(false) => {}
             Ok(true) => { hidden_private_files += 1; continue; }
@@ -2057,6 +2459,85 @@ pub fn privacy_default_retention(data_dir: &str) -> anyhow::Result<String> {
         Err(_) => anyhow::bail!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"),
     };
     super::retention_policy::canonical_label(&label)
+}
+
+/// The longest timeout anybody or anything can place: 7 days.
+pub const MAX_TIMEOUT_MINUTES: u64 = 10_080;
+
+/// How long a matching Timeout rule lasts. A rule saved before the limit
+/// existed may hold more.
+pub fn safety_timeout_minutes(rule: &SafetyRule) -> u64 {
+    u64::from(rule.timeout_minutes.unwrap_or(10)).clamp(1, MAX_TIMEOUT_MINUTES)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafetyTreatment {
+    /// The rule does what it says.
+    Full,
+    /// A match is refused; nobody is timed out or banned.
+    BlockOnly,
+    /// The rules are not asked.
+    Skip,
+}
+
+/// How the safety rules treat what this account writes. The owner is never
+/// checked. For an admin's own message the owner's setting decides; what an
+/// admin writes into somebody else's message is always at least blocked. A rank
+/// that cannot be read blocks.
+pub async fn safety_treatment(state: &AppState, user_id: i64, own_message: bool) -> SafetyTreatment {
+    use crate::state::SafetyAdminMode;
+    match state.staff_rank(user_id).await {
+        Some(3) => SafetyTreatment::Skip,
+        Some(2) => match state.safety_rules_for_admins().await {
+            SafetyAdminMode::Full => SafetyTreatment::Full,
+            SafetyAdminMode::Skip if own_message => SafetyTreatment::Skip,
+            SafetyAdminMode::Skip | SafetyAdminMode::Block => SafetyTreatment::BlockOnly,
+        },
+        Some(_) => SafetyTreatment::Full,
+        None => SafetyTreatment::BlockOnly,
+    }
+}
+
+/// What Admin › Rules overview says of `server_center.json`, read from the
+/// disk like the checks above. Counts and choices only: never a filter's name
+/// or words, the rules text, or anything about a person.
+pub(crate) struct RulesOverview {
+    pub private_content_automation: bool,
+    pub analytics_mode: String,
+    pub external_processing: String,
+    pub filters_on: bool,
+    /// Filters that can match something.
+    pub filters: usize,
+    pub acknowledgement_required: bool,
+    pub has_rules_text: bool,
+    pub raid_until: Option<String>,
+}
+
+pub(crate) fn rules_overview(data_dir: &str) -> anyhow::Result<RulesOverview> {
+    let data = read_server_center_data(data_dir)?;
+    Ok(RulesOverview {
+        private_content_automation: data.privacy.private_content_automation,
+        analytics_mode: data.privacy.analytics_mode,
+        external_processing: data.privacy.external_processing,
+        filters_on: data.safety.enabled,
+        filters: data.safety.rules.iter().filter(|rule| rule.enabled && !rule.pattern.is_empty()).count(),
+        acknowledgement_required: data.community_rules.require_ack_before_posting,
+        has_rules_text: !data.community_rules.text.trim().is_empty(),
+        raid_until: data.raid_mode.until,
+    })
+}
+
+/// Days a new report keeps its copy of the message; `None` is "until somebody
+/// removes it". New reports go by this copy in memory, not by the file.
+pub(crate) async fn report_evidence_days(state: &AppState) -> Option<u32> {
+    state.server_center.read().await.data.privacy.report_evidence_days
+}
+
+/// Every field this file can hold, for the check that no setting is missing
+/// from the Rules overview.
+#[cfg(test)]
+pub(crate) fn every_field() -> Value {
+    serde_json::to_value(ServerCenterData::default()).unwrap()
 }
 
 pub fn evaluate_safety_rules(data_dir: &str, content: &str, private_conversation: bool) -> anyhow::Result<Option<SafetyRule>> {

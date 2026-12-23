@@ -1,0 +1,23 @@
+# What the CodeQL scanner leaves out: only folders that hold tests.
+#
+# Tests sign in with made-up passwords and fixed keys on purpose, and the
+# scanner reports each one as a leaked secret. None of this code is part of a
+# Wabi that people run. Everything else in the repository stays scanned, also
+# the test sections inside product files.
+#
+# Name each folder. Do not use a wildcard such as "**/tests/**": it would also
+# hide a product folder that happens to get that name later.
+# scripts/tests/test_ci_workflow_jobs.py checks this list.
+name: "Wabi CodeQL"
+
+paths-ignore:
+  - .agents/skills/turnstile-spin/tests
+  - core/addons/lore/backend/tests
+  - core/crates/wabi-consensus/tests
+  - core/crates/wabi-server/tests
+  - core/crates/wabidb/src/tests
+  - core/crates/wabidb/tests
+  - crates/wabi-core/tests
+  - helpers/wabi-project/tests
+  - scripts/tests
+  - tests

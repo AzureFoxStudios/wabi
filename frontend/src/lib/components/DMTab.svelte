@@ -3,7 +3,7 @@
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
-	import { dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
+	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
@@ -27,6 +27,7 @@
 	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
+	import { hasBotMember } from '$lib/dm/botSwitch';
 	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
@@ -316,7 +317,7 @@
 		}
 		const remove = await confirmAction({
 			title: $_('dm.delete_title'),
-			body: $_('dm.delete_body'),
+			body: $_(hasBotMember(channel.members ?? [], [...$serverMembers, ...$users]) ? 'dm.delete_body_bot' : 'dm.delete_body'),
 			confirm: $_('dm.delete_confirm'),
 			danger: true
 		});
@@ -367,16 +368,15 @@
 			});
 		} catch (error) {
 			console.warn(`[Call] group ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
-			showToast(withVideo
-				? $_('dm.call_video_failed_perm')
-				: $_('dm.call_failed_perm'), 'error');
+			showToast($_(callRefusalKey(error)
+				?? (withVideo ? 'dm.call_video_failed_perm' : 'dm.call_failed_perm')), 'error');
 		}
 	}
 
 	function buildConversationActions(channel: Channel, other: User | null): ConversationAction[] {
 		const actions: ConversationAction[] = [];
 
-		if (channel.type === 'dm' && other) {
+		if (channel.type === 'dm' && other && !viewerIsGuest) {
 			actions.push(
 				{
 					id: 'voice',

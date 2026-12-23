@@ -13,6 +13,8 @@
 	import Icon from './ui/Icon.svelte';
 	import type { IconName } from './ui/icons';
 	import OverviewSection from './admin/OverviewSection.svelte';
+	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
+	import ReportHandlingRow from './admin/ReportHandlingRow.svelte';
 	import ServerHealthSection from './admin/ServerHealthSection.svelte';
 	import ModerationCenter from './admin/ModerationCenter.svelte';
 	import CommunityRulesPanel from './admin/CommunityRulesPanel.svelte';
@@ -26,8 +28,8 @@
 	import AdminWorkspace from './AdminWorkspace.svelte';
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
-		overview: 'home', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
-		channels: 'hash', storage: 'database', infrastructure: 'server', branding: 'palette', settings: 'gear', payments: 'sheet',
+		overview: 'home', rules: 'listOrdered', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
+		channels: 'hash', ai: 'puzzle', storage: 'database', infrastructure: 'server', branding: 'palette', settings: 'gear', payments: 'sheet',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
 	let now = $state(Date.now());
@@ -37,8 +39,8 @@
 	const sections = $derived(adminSectionsFor(role));
 	const section = $derived(resolveAdminSection($adminSection, role));
 	const selected = $derived(sections.find(item => item.id === section));
-	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'gates', 'payments', 'runtime', 'branding', 'settings']);
-	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
+	const knownAdminSections = new Set(['all', 'users', 'roles', 'channels', 'ai', 'gates', 'payments', 'runtime', 'branding', 'settings']);
+	const workspaceSection = $derived<'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings'>(knownAdminSections.has(section as string) ? (section as any) : 'all');
 	const stale = $derived(Boolean(snapshot.stats && (snapshot.error || !snapshot.receivedAt || now - snapshot.receivedAt > 90_000)));
 
 	$effect(() => {
@@ -137,11 +139,14 @@
 			<div class="admin-content-inner">
 				{#if section === 'overview'}
 					<OverviewSection stats={snapshot.stats} loading={snapshot.loading} {stale} onNavigate={navigate} />
+				{:else if section === 'rules'}
+					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} />{/key}
 				{:else if section === 'moderation'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}
 						{#if canManageServer(role)}<CommunityRulesPanel />{/if}
 						{#if canManageServer(role)}<RaidModePanel />{/if}
 						{#if canManageServer(role)}<ChannelAccessPanel />{/if}
+						{#if canManageServer(role)}<ReportHandlingRow />{/if}
 						<ModerationCenter />
 					{/key}
 				{:else if section === 'safety'}

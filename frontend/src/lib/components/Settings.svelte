@@ -43,6 +43,7 @@
 	import ProfileSettingsTab from './settings/ProfileSettingsTab.svelte';
 	import ServerSettingsTab from './settings/ServerSettingsTab.svelte';
 	import EncryptionDevicesCard from './settings/EncryptionDevicesCard.svelte';
+	import FileOfferPolicyRow from './settings/FileOfferPolicyRow.svelte';
 	import SettingsSearch from './settings/SettingsSearch.svelte';
 	import {
 		FOOT_PAGE,
@@ -555,6 +556,7 @@
 							</div>
 						</div>
 					</section>
+					<FileOfferPolicyRow />
 					<EncryptionDevicesCard />
 					<ServerSettingsTab />
 				{:else if activeSettingsTab === 'games'}

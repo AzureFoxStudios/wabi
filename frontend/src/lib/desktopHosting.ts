@@ -1,6 +1,7 @@
 import { setConfiguredServerUrl } from './serverUrl';
 import { setAuthToken, setPersistentAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { setRefreshToken } from './api/authRefresh';
+import { keepDeviceProof } from './deviceProof';
 import { recordSuccessfulServerConnection, renameLocalSavedServer } from './savedServerActions';
 import { isDesktopTauri } from './tauri-platform';
 import type { HostAccount } from './desktopHostFlow';
@@ -22,6 +23,7 @@ export function useCommunityAccount(server: string, account: HostAccount, commun
 	setAuthToken(account.accessToken, server);
 	setPersistentAuthToken(account.accessToken, server);
 	setRefreshToken(account.refreshToken, server);
+	keepDeviceProof(account, server);
 	setStoredDbUserId(account.user.id, server);
 	setStoredUsername(account.user.username, server);
 	recordSuccessfulServerConnection({ url: server, username: account.user.username, dbUserId: account.user.id });

@@ -49,13 +49,18 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         let _ = socket.emit("edit-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return;
     }
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("edit-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return;
     }
     let my_user_id = identity.user_id;
     let channel = match crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
         Ok(channel) => channel,
+        // A timeout or a channel mute stops edits as it stops new sends.
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": message, "until": until }));
+            return;
+        }
         Err(error) => {
             let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": error.to_string() }));
             return;
@@ -66,6 +71,15 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 
     // Keep edits ordered with encryption mode changes just like new sends.
     let encryption_policy_guard = state.app.retention_policy_lock.lock().await;
+    // Again after the wait: a timeout or mute may have come in between.
+    if let Err(error) = crate::channel_access::require_unrestricted(&state.app, my_user_id, &channel_id).await {
+        let _ = socket.emit("edit-error", &match error {
+            crate::error::AppError::Restricted { code, message, until } =>
+                json!({ "messageId": message_id, "code": code, "error": message, "until": until }),
+            _ => json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }),
+        });
+        return;
+    }
     // An E2EE edit is a fresh signed ciphertext envelope for the current room
     // epoch. Plaintext/stale epochs are rejected exactly like a new message.
     let e2ee = match crate::api::e2ee::validate_outbound_message(
@@ -77,19 +91,6 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     };
-    // A channel mute stops edits as it stops new sends.
-    match state.app.wdb.is_user_muted(&channel_id, my_user_id as u64).await {
-        Ok(false) => {}
-        Ok(true) => {
-            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "muted", "error": "You are muted in this channel." }));
-            return;
-        }
-        Err(error) => {
-            warn!("[sio] could not check edit mute: {error}");
-            let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel permissions could not be checked. The message was not changed." }));
-            return;
-        }
-    }
     // Answer 14: only moderators and above post, or edit, in Announcement channels.
     match crate::channel_access::require_announcement_poster(&state.app, my_user_id, channel.channel_kind).await {
         Ok(()) => {}
@@ -167,7 +168,7 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": "authorization_unavailable", "error": "Channel restrictions could not be checked." }));
             return;
         };
-        match apply_safety_rules(&state, &io, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation).await {
+        match apply_safety_rules(&state, &blacklist, &channel_id, my_user_id, &new_text, is_private_conversation, owns_message).await {
             Ok(rule) => safety_flag = rule,
             Err((code, error)) => {
                 let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "code": code, "error": error }));
@@ -213,15 +214,15 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
             return;
         }
     }
-    let _ = io.to(channel_id.clone()).emit(
-        "message-edited",
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "message-edited",
         &json!({ "channelId": channel_id, "messageId": message_id, "newText": new_text, "encrypted": e2ee }),
     ).await;
 }
 
-/// Toggle the pinned state of a message. Only the server owner or an admin
-/// may pin, and in a community channel only a message of their own or of an
-/// author they strictly outrank.
+/// Toggle the pinned state of a message. In a DM or group everyone in it may.
+/// In a community channel only the server owner or an admin, and only a message
+/// of their own or of an author they strictly outrank.
 async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
@@ -238,14 +239,17 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "room_not_local", "error": "This room cannot be changed through this node."}));
         return;
     }
-    if !message_in_channel(&state, &channel_id, &message_id).await {
+    if !message_in_channel(&state, identity.user_id, &channel_id, &message_id).await {
         let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Message not found in channel"}));
         return;
     }
     let user_id = identity.user_id;
+    let channel_lookup = state.app.wdb.get_channel(&channel_id).await;
+    let is_private_conversation = matches!(&channel_lookup, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
+    let known_community = matches!(&channel_lookup, Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind));
     let is_owner = state.app.is_owner(user_id).await;
     let is_admin = state.app.is_admin(user_id).await;
-    if user_id <= 0 || !(is_owner || is_admin) {
+    if user_id <= 0 || !(is_private_conversation || is_owner || is_admin) {
         let _ = socket.emit(
             "pin-error",
             &json!({
@@ -255,24 +259,31 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         );
         return;
     }
-    // A timeout stops every write path, and a pin is stored for everyone.
-    let Some(blacklist) = state.app.get_blacklist().await else {
-        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
-        return;
-    };
-    if blacklist.is_channel_timed_out(&channel_id, user_id).await.is_some() {
-        let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": "timed_out", "error": "You are timed out in this channel."}));
-        return;
+    // Timeouts and mutes stop every write path, and a pin is stored for everyone.
+    match crate::channel_access::require_unrestricted(&state.app, user_id, &channel_id).await {
+        Ok(()) => {}
+        Err(crate::error::AppError::Restricted { code, message, until }) => {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "code": code, "error": message, "until": until}));
+            return;
+        }
+        Err(_) => {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": "Channel restrictions could not be checked"}));
+            return;
+        }
+    }
+    // In a DM or group everyone in it pins any message, unless timed out or
+    // muted there (owner's answer 23). Server rank gives nothing there.
+    if is_private_conversation {
+        if let Err(error) = crate::channel_access::require_chat_participation(&state.app, user_id, &channel_id).await {
+            let _ = socket.emit("pin-error", &json!({"messageId": message_id, "error": error.to_string()}));
+            return;
+        }
     }
     // In a community channel staff pin another account's message only when
     // they strictly outrank its author; an unresolved author is left to the
-    // owner. Pinning inside a DM or group is unchanged. With the owner's
-    // staff_peer_actions switch on, an admin also pins a different admin's
-    // message, only in a channel known to be a community channel (a failed
-    // lookup is not).
-    let channel_lookup = state.app.wdb.get_channel(&channel_id).await;
-    let is_private_conversation = matches!(&channel_lookup, Ok(Some(channel)) if crate::channel_access::is_conversation(channel.channel_kind));
-    let known_community = matches!(&channel_lookup, Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind));
+    // owner. With the owner's staff_peer_actions switch on, an admin also pins
+    // a different admin's message, only in a channel known to be a community
+    // channel (a failed lookup is not).
     if !is_private_conversation {
         let mut author: Option<i64> = None;
         {
@@ -324,8 +335,8 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
         return;
     };
 
-    let _ = io.to(channel_id.clone()).emit(
-        "message-pinned",
+    emit_about_message(
+        &io, &state, &channel_id, &message_id, "message-pinned",
         &json!({ "channelId": channel_id, "messageId": message_id, "isPinned": new_pinned }),
     ).await;
 }

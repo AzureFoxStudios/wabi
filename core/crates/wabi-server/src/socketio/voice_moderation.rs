@@ -1,19 +1,114 @@
 // Durable restrictions remain independent of each device's self mute/deafen.
 // The caller already holds the membership writer through accepted completion.
+// A restriction also holds in the voice rooms under the one it was put in, so
+// their lists follow, and the person's own devices in each are told why.
 async fn synchronize_voice_moderation_roster(state: &SioState, io: &SocketIo, channel_id: &str, user_id: i64) {
+    for room in voice_rooms_under(state, channel_id).await {
+        synchronize_voice_room(state, io, &room, user_id).await;
+    }
+}
+
+/// `channel_id` and the voice rooms under it. Read from the saved rooms: the
+/// list of breakout rooms in memory is empty after a restart.
+async fn voice_rooms_under(state: &SioState, channel_id: &str) -> Vec<String> {
+    let mut rooms = vec![channel_id.to_string()];
+    match state.app.wdb.voice_descendants(channel_id).await {
+        Ok(below) => rooms.extend(below),
+        Err(error) => warn!("[sio] voice moderation: rooms under {channel_id} could not be read: {error}"),
+    }
+    rooms
+}
+
+async fn synchronize_voice_room(state: &SioState, io: &SocketIo, channel_id: &str, user_id: i64) {
     let muted = state.app.wdb.is_user_muted(channel_id, user_id as u64).await.unwrap_or(true);
     let deafened = state.app.wdb.is_user_deafened(channel_id, user_id as u64).await.unwrap_or(true);
+    let stable_id = format!("user-{user_id}");
     let members = {
         let mut voice = state.voice_channels.write().await;
-        let Some(members) = voice.get_mut(channel_id) else { return; };
-        for participant in members.iter_mut().filter(|p| p.stable_id == format!("user-{user_id}")) {
-            let own = crate::api::voice_self_state::get(channel_id, &participant.socket_id);
-            participant.is_muted = muted || own.muted;
-            participant.is_deafened = deafened || own.deafened;
-        }
-        members.iter().map(voice_participant_to_view).collect::<Vec<Value>>()
+        voice.get_mut(channel_id).map(|members| {
+            for participant in members.iter_mut().filter(|p| p.stable_id == stable_id) {
+                let own = crate::api::voice_self_state::get(channel_id, &participant.socket_id);
+                participant.is_muted = muted || own.muted;
+                participant.is_deafened = deafened || own.deafened;
+            }
+            members.clone()
+        })
     };
-    emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({"channelId":channel_id,"members":members})).await;
+    if let Some(members) = &members {
+        let views: Vec<Value> = members.iter().map(voice_participant_to_view).collect();
+        emit_voice_roster(io, &state.app, &[channel_id], None, "voice-channel-state", &json!({"channelId":channel_id,"members":views})).await;
+    }
+
+    // Only the person's own devices that are in this call hear where it was put.
+    // A mute takes them off the list of the room it was put in; the admission stays.
+    let devices = crate::api::voice_policy::account_admissions(&state.app.config.data_dir, channel_id, user_id);
+    if devices.is_empty() || !can_access_channel(state, user_id, channel_id).await { return; }
+    let (muted_in, deafened_in) = crate::api::voice_policy::restriction_places(&state.app, user_id, channel_id, user_id).await.unwrap_or_default();
+    for socket in io.sockets() {
+        let socket_id = socket.id.to_string();
+        if !devices.iter().any(|device| device.socket_id == socket_id)
+            || !socket.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { continue; }
+        let _ = socket.emit("voice-self-restrictions", &json!({
+            "channelId": channel_id,
+            "serverMuted": muted,
+            "serverDeafened": deafened,
+            "mutedIn": muted_in,
+            "deafenedIn": deafened_in,
+            // False: join again to keep listening.
+            "listed": members.iter().flatten().any(|p| p.socket_id == socket_id),
+        }));
+    }
+}
+
+/// A room that was moved under, or out from under, another voice room: the
+/// restrictions above it changed for everybody in it and in the rooms below.
+async fn refresh_voice_after_relink(state: &SioState, io: &SocketIo, channel_id: &str) {
+    for room in voice_rooms_under(state, channel_id).await {
+        let mut people: HashSet<i64> = state.voice_channels.read().await.get(&room).into_iter().flatten()
+            .filter_map(|p| p.stable_id.strip_prefix("user-")?.parse().ok()).collect();
+        people.extend(crate::api::voice_policy::admitted_accounts(&state.app.config.data_dir, &room));
+        for user_id in people {
+            synchronize_voice_room(state, io, &room, user_id).await;
+            if let Err(error) = crate::api::media_permissions::refresh_room_permissions(&state.app, &room, user_id).await {
+                warn!("[sio] voice room moved: LiveKit permissions in {room} were not refreshed: {error}");
+            }
+        }
+    }
+}
+
+/// Tell everybody else in this room and the rooms under it that `target` no
+/// longer shares a screen.
+async fn stop_peer_shares(state: &SioState, io: &SocketIo, channel_id: &str, target: &str) {
+    for room in voice_rooms_under(state, channel_id).await {
+        stop_shares_of(io, &state.app, &room, target).await;
+    }
+}
+
+/// Whether a mute (or deafen) in a voice room above this one holds here. Lifting
+/// it here would change nothing, so the lift is refused and says where to go.
+async fn ancestor_restriction(state: &SioState, channel_id: &str, target: i64, deafen: bool) -> Result<bool, ()> {
+    let lineage = state.app.wdb.voice_lineage(channel_id).await.map_err(|_| ())?;
+    let above = &lineage[1..];
+    if deafen { state.app.wdb.is_user_deafened_in_lineage(above, target as u64) }
+    else { state.app.wdb.is_user_muted_in_lineage(above, target as u64) }.map_err(|_| ())
+}
+
+/// Why an admin may not take this voice room out from under the one above it:
+/// a mute or deafen up there would end for whoever is in this room. `None` for
+/// the owner, for a room under no voice room, and when nobody is restricted.
+const UNLINK_REFUSAL: &str = "A mute or deafen in the voice room above still applies; lift it before unlinking this room, or ask the server owner";
+async fn unlink_refusal(state: &SioState, caller: i64, channel_id: &str) -> Option<&'static str> {
+    if state.app.is_owner(caller).await { return None; }
+    let parent = match state.app.wdb.get_channel(channel_id).await {
+        Ok(Some(channel)) => channel.parent_id?,
+        _ => return Some(UNLINK_REFUSAL),
+    };
+    if matches!(state.app.wdb.get_channel(&parent).await, Ok(Some(p)) if p.channel_kind != wabidb::domain::ChannelKind::Voice) { return None; }
+    let live = match state.app.wdb.voice_lineage(&parent).await {
+        Ok(lineage) => state.app.wdb.voice_restrictions_live_on(&lineage).await,
+        Err(error) => Err(error),
+    };
+    (!matches!(live, Ok(false))).then_some(UNLINK_REFUSAL)
 }
 
 // Voice mute, deafen and kick reach only a target of lower rank (owner above
@@ -128,6 +223,7 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
         }
     }
 
+    stop_peer_shares(&state, &io, &channel_id, &target_stable_id).await;
     synchronize_voice_moderation_roster(&state, &io, &channel_id, target_user_id).await;
 
     if crate::api::media_permissions::refresh_participant_permissions(&state.app, &channel_id, target_user_id).await.is_err() {
@@ -164,6 +260,14 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-unmute-error", &json!({ "error": "Only admins can unmute users" }));
         return;
+    }
+    match ancestor_restriction(&state, &channel_id, target_user_id, false).await {
+        Ok(false) => {}
+        above => {
+            let error = if above.is_ok() { "This mute was placed in the main voice room; lift it there" } else { "The mute could not be checked" };
+            let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": error }));
+            return;
+        }
     }
     // Lifting is a staff power on the restricted account: it needs a higher
     // rank, except that an account lifts a mute it placed on itself. While the
@@ -332,6 +436,14 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
     if identity.is_guest || !state.app.is_admin(my_user_id).await {
         let _ = socket.emit("voice-undeafen-error", &json!({ "error": "Only admins can undeafen users" }));
         return;
+    }
+    match ancestor_restriction(&state, &channel_id, target_user_id, true).await {
+        Ok(false) => {}
+        above => {
+            let error = if above.is_ok() { "This deafen was placed in the main voice room; lift it there" } else { "The deafen could not be checked" };
+            let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": error }));
+            return;
+        }
     }
     // Lifting is a staff power on the restricted account: it needs a higher
     // rank, except that an account lifts a deafen it placed on itself. While

@@ -372,10 +372,12 @@ async fn connect_refuses_address_to_filtered_owner() {
 /// A manager of its own (not `AppState`'s, whose account check is already
 /// installed) with a check the test controls: member A's account cannot be
 /// read while `a_unreadable` is true; every other owner is accepted.
+/// `a_checks` counts how often A was checked.
 fn manager_with_check(
     data_dir: &Path,
     a: i64,
     a_unreadable: Arc<std::sync::atomic::AtomicBool>,
+    a_checks: Arc<std::sync::atomic::AtomicU64>,
 ) -> Arc<wabi_tailcat::TailcatManager> {
     let tc_dir = data_dir.join("tailcat");
     std::fs::create_dir_all(&tc_dir).unwrap();
@@ -387,6 +389,9 @@ fn manager_with_check(
     let manager = wabi_tailcat::TailcatManager::new(45456, data_dir);
     manager.set_key_owner_check(Arc::new(move |user_id| {
         let unreadable = a_unreadable.load(std::sync::atomic::Ordering::SeqCst);
+        if user_id == a {
+            a_checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Box::pin(async move {
             if user_id == a && unreadable {
                 wabi_tailcat::KeyOwnerVerdict::Unknown("store down".into())
@@ -433,7 +438,7 @@ async fn failed_owner_check_is_retried() {
     // Run 1: A's account cannot be read when the listener starts.
     let data_dir = tmp.path().join("data-retry");
     let a_unreadable = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone());
+    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone(), Default::default());
     write_keys(
         &data_dir,
         &[
@@ -482,6 +487,7 @@ async fn failed_owner_check_is_retried() {
         &data_dir,
         member_a,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Default::default(),
     );
     write_keys(
         &data_dir,
@@ -506,10 +512,12 @@ async fn failed_owner_check_is_retried() {
     // restart the listener, so B's connection is not dropped.
     let log_before = spawn_count(&args_log);
     let data_dir = tmp.path().join("data-still-down");
+    let a_checks = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let manager = manager_with_check(
         &data_dir,
         member_a,
         Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        a_checks.clone(),
     );
     write_keys(
         &data_dir,
@@ -525,7 +533,12 @@ async fn failed_owner_check_is_retried() {
         "listener running",
     )
     .await;
+    let checks = a_checks.load(std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        a_checks.load(std::sync::atomic::Ordering::SeqCst) >= checks + 2,
+        "A's account is checked again while it cannot be read"
+    );
     assert_eq!(spawn_count(&args_log) - log_before, 1, "unchanged re-check restarted the listener");
     assert!(manager.status().await.last_error.is_some(), "the failure is still reported");
     manager.set_enabled(false, 1).await.unwrap();
@@ -538,7 +551,7 @@ async fn failed_owner_check_is_retried() {
     let log_before = spawn_count(&args_log);
     let data_dir = tmp.path().join("data-only-a");
     let a_unreadable = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone());
+    let manager = manager_with_check(&data_dir, member_a, a_unreadable.clone(), Default::default());
     write_keys(&data_dir, &[record("a-key", member_a, 'a', true)]);
     manager.set_enabled(true, 1).await.unwrap();
     let snap = wait_manager(

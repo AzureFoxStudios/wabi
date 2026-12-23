@@ -48,6 +48,16 @@
       "reason": "Smoke-test fixtures for the LAN sharing flow; the host page uses 192.168.1.25 as its input placeholder."
     },
     {
+      "path": "docs/deployment/RELAY_VPS_WIREGUARD.md",
+      "values": ["10.213.49.1", "10.213.49.2"],
+      "reason": "The two ends of the WireGuard link the guide tells the reader to make. They must be private addresses a reader can really use, so a documentation range would be wrong. No real host."
+    },
+    {
+      "path": "scripts/tests/test_launch_proxy_switch.py",
+      "values": ["10.213.47.2"],
+      "reason": "The fixed address docker-compose.proxy.yml gives its own Caddy container. No real host."
+    },
+    {
       "path": "scripts/tests/test_setup_scripts_call_relay.py",
       "values": ["192.168.1.10", "10.0.0.5", "100.64.0.1", "172.16.0.1", "172.17.0.2"],
       "reason": "Unit-test fixtures: one address inside each of 192.168/16, 10/8, 100.64/10 and 172.16/12 that launch.sh must treat as private and keep the call relay off for, and a Docker-network address as the private half of a public/private TURN_EXTERNAL_IP pair. No real host."
@@ -56,6 +66,11 @@
       "path": "scripts/tests/test_setup_windows_behaviour.py",
       "values": ["192.168.1.10"],
       "reason": "unit-test fixtures: private addresses the Windows script must keep the relay off for"
+    },
+    {
+      "path": "scripts/tests/test_setup_windows_relay_rules.py",
+      "values": ["192.168.1.10"],
+      "reason": "unit-test fixtures: a private address the Windows script must not start the relay for"
     },
     {
       "path": "scripts/tests/desktop-host-invites.test.mjs",

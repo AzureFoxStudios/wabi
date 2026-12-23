@@ -48,7 +48,11 @@
 	import RoleNamesPanel from './admin/RoleNamesPanel.svelte';
 	import AiSpacesServerRow from './admin/AiSpacesServerRow.svelte';
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
+	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
+	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
+	import AiTalkRow from './admin/AiTalkRow.svelte';
+	import ServerAiPanel from './admin/ServerAiPanel.svelte';
 	import BotsPausedRow from './admin/BotsPausedRow.svelte';
 	import CommunityRolesPanel from './admin/CommunityRolesPanel.svelte';
 	import RoleGatesUnavailable from './admin/RoleGatesUnavailable.svelte';
@@ -58,10 +62,9 @@
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
-	import TailcatPanel from './admin/TailcatPanel.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
-	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
+	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
 
 	type ManagedUserRole = 'member' | 'mod' | 'admin';
 	let disposed = false;
@@ -880,6 +883,7 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList
 		{badgeMutationState}
 		badgeControlsOnline={$connected}
@@ -918,13 +922,19 @@
 	{/if}
 {:else if section === 'channels'}
 	{#if canManageRoles}
-		<BotsPausedRow />
-		<AiSpacesServerRow />
-		<BotRoomsPanel />
+		<ChannelDeletionRow />
 		<ChannelAccessPanel
 			{customChannels}
 			onOpenChannel={openAdminChannel}
 		/>
+	{/if}
+{:else if section === 'ai'}
+	{#if canManageRoles}
+		<ServerAiPanel />
+		<BotsPausedRow />
+		<AiSpacesServerRow />
+		<AiTalkRow />
+		<BotRoomsPanel />
 	{/if}
 {:else if section === 'gates'}
 	{#if canManageRoles}
@@ -976,8 +986,6 @@
 			onRefresh={refreshCompressionPanel}
 			onResetMetrics={resetCompressionPanelMetrics}
 		/>
-
-		<TailcatPanel canManageAdmin={canManageRoles} />
 	{/if}
 	{:else if section === 'branding'}
 	{#if canManageRoles}

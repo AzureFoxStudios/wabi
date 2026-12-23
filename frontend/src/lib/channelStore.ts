@@ -160,10 +160,12 @@ export async function createChannel(
 	channelType: CreateableChannelType = 'text',
 	forceSpoiler?: boolean,
 	assetStorage?: boolean,
-	parentId?: string | null
+	parentId?: string | null,
+	/** Let AI in. `refused` hears why when the channel was made without it. */
+	ai?: { refused: (why: string) => void }
 ): Promise<string | null> {
 	try {
-		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId);
+		const created = await createChannelApi(channelName, channelType, description, forceSpoiler, assetStorage ?? channelType === 'lore', parentId, Boolean(ai));
 		if (created?.id) {
 			const nestedParent = created.parent_id || (parentId && parentId.trim() ? parentId.trim() : undefined) || undefined;
 			const next: Channel = {
@@ -178,6 +180,7 @@ export async function createChannel(
 				? list.map((c) => (c.id === next.id ? { ...c, ...next } : c))
 				: [...list, next]);
 			_updatePinnedChannels();
+			if (created.ai_refused) ai?.refused(created.ai_refused);
 			return created.id;
 		}
 		return null;

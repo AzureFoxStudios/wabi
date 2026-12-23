@@ -21,6 +21,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         roster_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };
 
+    *app_for_broadcast.socket_state.write().expect("socket state handle lock poisoned") =
+        Some(Arc::new(SweepState::new(state.clone())));
+
     // Spawn the periodic sweep task for stale Socket.IO state. Safety
     // net for on_disconnect failures. WABI_AUDIT_REPORT.md #3-#5.
     // Idle scheduling holds only a weak Authority reference. Each actual
@@ -56,6 +59,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
             // room. Peer signaling and targeted call-control address it.
             if socket.extensions.get::<SioIdentity>().is_some() {
                 socket.join(socket.id.to_string());
+            }
+            if socket.extensions.get::<GuestViewer>().is_some() {
+                socket.join(GUEST_SOCKETS);
             }
 
             // Owned callbacks retain membership and one current credential
@@ -293,7 +299,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; on_delete_dm(socket, data, s, io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let membership = s.app.membership_gate.clone().write_owned().await; on_delete_dm(socket, data, s, io, membership).await })
                 }
             });
 
@@ -587,6 +593,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
                     scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; handle_lore_roles_set_default(socket, data, &s, &io).await })
+                }
+            });
+
+            socket.on("lore-roles-set-guest-files", {
+                let s = state.clone(); let io = io.clone();
+                move |socket: SocketRef, Data(data): Data<Value>| {
+                    let s = s.clone(); let io = io.clone();
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; handle_lore_roles_set_guest_files(socket, data, &s, &io).await })
                 }
             });
 

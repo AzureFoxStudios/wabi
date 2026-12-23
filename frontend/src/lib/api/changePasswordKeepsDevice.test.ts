@@ -113,3 +113,18 @@ test('an expired access token is renewed first and the new pair is still stored'
 	expect(getAuthToken(BASE)).toBe('A2');
 	expect(getRefreshToken(BASE)).toBe('R2');
 });
+
+test('a wrong current password is sent once, so one mistake is counted once', async () => {
+	const later = Math.floor(Date.now() / 1000) + 900;
+	const token = jwt('7', later, 'a1');
+	setAuthToken(token, BASE);
+	const sent: string[] = [];
+	stubFetch(async (input) => {
+		sent.push(new URL(String(input)).pathname);
+		if (String(input).endsWith('/api/auth/refresh')) return Response.json({ accessToken: jwt('7', later, 'b1'), refreshToken: 'R2' });
+		return Response.json({ error: 'Current password is incorrect' }, { status: 401 });
+	});
+	await expect(changePassword(token, 'mistyped', 'new-password')).rejects.toThrow('Current password is incorrect');
+	expect(sent).toEqual(['/api/auth/change-password']);
+	expect(getAuthToken(BASE)).toBe(token);
+});

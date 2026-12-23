@@ -1,5 +1,7 @@
 <script lang="ts">
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
+	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
+	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import { channelGlyph } from '$lib/channelGlyph';
@@ -72,6 +74,7 @@
 	export let onOpenVoiceChannelWhiteboard: (channelId: string, event?: Event) => void;
 	export let canDragVoiceMember: (memberUserId: string) => boolean = () => false;
 	export let canKickVoiceMember: (memberUserId: string) => boolean = () => false;
+	export let canMuteVoiceMember: (memberUserId: string) => boolean = () => false;
 	export let onVoiceMemberDragStart: (event: DragEvent, channelId: string, memberUserId: string) => void = () => {};
 	export let onVoiceMemberDragEnd: () => void = () => {};
 	export let onKickVoiceMember: (channelId: string, memberUserId: string) => void = () => {};
@@ -415,6 +418,7 @@
 							title={$_('ucl.remove_from_voice', { values: { name: person.name } })}
 							aria-label={$_('ucl.remove_from_voice', { values: { name: person.name } })}
 						><Icon name="logout" size={14} /></button>
+						<VoiceStaffMenu channelId={room.id} userId={person.userId} name={person.name} canMute={canMuteVoiceMember(person.userId)} />
 					{/if}
 				</span>
 				<span class="voice-member-state" title={person.state.label}>
@@ -422,6 +426,7 @@
 					<span class="sr-only">{person.state.label}</span>
 				</span>
 			</div>
+			{#if person.self}<div class="voice-member-why"><VoiceRestrictionLine channelId={room.id} /></div>{/if}
 		{/each}
 	</div>
 	{#if roster.hidden > 0 || roster.collapsible}

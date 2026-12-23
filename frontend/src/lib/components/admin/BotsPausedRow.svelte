@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Server Center › Channels: the owner's "Pause all bots" switch, above the other bot controls.
+	 * Server Center › AI: the owner's "Pause all bots" switch, above the other bot controls.
 	 * Pausing asks once and needs no password; resuming says what waits and needs the password. The
 	 * server decides both (`bots_paused` policy). Admins see the state and no control.
 	 */
@@ -9,7 +9,7 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-	import { loadBotsPaused, loadWaiting, needsPassword, resumeSummary, saveBotsPaused, type BotsPaused, type Waiting } from '$lib/botsPaused';
+	import { loadBotsPaused, loadWaiting, needsPassword, resumeFailure, resumeSummary, saveBotsPaused, type BotsPaused, type Waiting } from '$lib/botsPaused';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser, serverMembers, socket, users } from '$lib/socket';
 	import Switch from '../ui/Switch.svelte';
@@ -26,7 +26,7 @@
 	/** Spent on one step-up when resuming and never kept. */
 	let password = $state('');
 	let saving = $state<'pause' | 'resume' | null>(null);
-	let note = $state<{ key: string; error: boolean } | null>(null);
+	let note = $state<{ key: string; text?: string; error: boolean } | null>(null);
 	/** Re-mounts the Switch, so that it always shows what the server says. */
 	let switchKey = $state(0);
 	let epoch = 0;
@@ -126,7 +126,7 @@
 		saving = wanted;
 		note = null;
 		let sent = false;
-		let result: { key: string; error: boolean };
+		let result: { key: string; text?: string; error: boolean; again?: boolean };
 		try {
 			await ensureFreshAccessToken(server);
 			const token = getAuthToken(server);
@@ -137,14 +137,11 @@
 			const { settled } = await saveBotsPaused({ server, token }, pausing, proof);
 			result = { key: pausing ? (settled ? 'bots_paused.paused_ok' : 'bots_paused.paused_unsettled') : 'bots_paused.resumed_ok', error: false };
 		} catch (error) {
-			const failure = error as { status?: unknown; stage?: unknown } | null;
-			const answered = typeof failure?.status === 'number';
-			if (failure?.stage === 'stepup' && failure.status === 401) result = { key: 'bots_paused.wrong_password', error: true };
-			else result = { key: sent && !answered ? 'bots_paused.unsure' : 'bots_paused.refused', error: true };
+			result = { ...resumeFailure(error, sent), error: true };
 		}
 		if (before !== realm) return;
 		saving = null;
-		const retry = result.key === 'bots_paused.wrong_password';
+		const retry = result.again === true;
 		if (!retry) {
 			stopAsking();
 			await refresh();
@@ -206,7 +203,7 @@
 		{/if}
 		<div class="news" tabindex="-1" id="{uid}-news" bind:this={news}>
 			{#if saving}<p role="status">{$_(saving === 'pause' ? 'bots_paused.pausing' : 'bots_paused.resuming')}</p>
-			{:else if note}<p class:is-error={note.error} role={note.error ? 'alert' : 'status'}>{$_(note.key)}</p>{/if}
+			{:else if note}<p class:is-error={note.error} role={note.error ? 'alert' : 'status'}>{note.text ?? $_(note.key)}</p>{/if}
 		</div>
 
 		<details>
