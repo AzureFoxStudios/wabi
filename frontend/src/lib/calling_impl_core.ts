@@ -3189,8 +3189,11 @@ export async function handleCallOffer(
 	senderId: string,
 	username: string,
 	offer: RTCSessionDescriptionInit,
-	channelId?: string
+	channelId?: string | null
 ) {
+	// The server writes null for a direct call. Kept as null, it would differ from the undefined of
+	// everything else about that call, and each of the caller's network addresses would be thrown away.
+	channelId ||= undefined;
 	const access = channelId ? captureGroupAccess(channelId) : () => true;
 	const run = channelId && groupMembership.tracks(channelId) ? groupCallRun : null;
 	if (channelId && groupMembership.tracks(channelId)) {
