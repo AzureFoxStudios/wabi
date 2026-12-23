@@ -69,12 +69,24 @@ pub async fn is_member(state: &AppState, user_id: i64, channel_id: &str) -> Resu
     )
 }
 
+/// The number of a DM names its two people. For anybody else it is refused
+/// before anything is looked up: the time an answer takes would tell whether the
+/// two have one. Only ever a refusal; for the two themselves the stored
+/// membership decides as always.
+pub fn is_dm_of_others(user_id: i64, channel_id: &str) -> bool {
+    let Some((one, other)) = channel_id.strip_prefix("dm-user-").and_then(|pair| pair.split_once("-user-")) else { return false };
+    matches!((one.parse::<i64>(), other.parse::<i64>()), (Ok(one), Ok(other)) if one != user_id && other != user_id)
+}
+
 /// True when a DM or group's private content (such as its call) must be left
 /// out of what `user_id` is shown: they are not a member, or they deleted the
 /// DM and did not open it again. Server rank gives no
 /// extra reach. An id shaped like a private chat with no live channel is
 /// hidden from everyone. Read errors propagate, never reveal.
 pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
+    if is_dm_of_others(user_id, channel_id) {
+        return Ok(true);
+    }
     match state.wdb.get_channel(channel_id).await? {
         Some(channel) if is_conversation(channel.channel_kind) => {
             Ok(!is_member(state, user_id, channel_id).await? || dm_deleted_by(state, user_id, &channel)?)
@@ -147,17 +159,24 @@ pub async fn is_private_chat_id(state: &AppState, channel_id: &str) -> Result<bo
     })
 }
 
-/// `private_chat_hidden_from`, and for an AI account also a human space it was
+/// `private_chat_hidden_from`, a room that is a secret to this account
+/// (`room_is_secret`), and for an AI account also a human space it was
 /// never let into, a room its keeper cannot open, or a room that is gone. A route that finds something by
 /// another id answers these like an id that does not exist.
 pub async fn room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
     if private_chat_hidden_from(state, user_id, channel_id).await? {
         return Ok(true);
     }
+    let channel = state.wdb.get_channel(channel_id).await?;
+    if let Some(channel) = &channel {
+        if room_is_secret(state, user_id, channel).await? {
+            return Ok(true);
+        }
+    }
     if user_id <= 0 || !state.bot_registry.is_bot(user_id as u64).await {
         return Ok(false);
     }
-    let Some(channel) = state.wdb.get_channel(channel_id).await? else { return Ok(true) };
+    let Some(channel) = channel else { return Ok(true) };
     Ok(closed_to_ai_account(state, user_id, &channel).await && !is_member(state, user_id, channel_id).await?
         || crate::member_ai::room_is_closed(state, user_id, &channel).await)
 }
@@ -253,6 +272,55 @@ async fn own_channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
     Ok(rank >= minimum && (community_allowed || rank >= 2))
 }
 
+/// Whether this account must not learn that an ordinary room exists: its role
+/// gate stops them, they were never let in, and no role they can pick for
+/// themselves would open it. Every way in answers such a room like one that is
+/// not there. Somebody who was in the room is told honestly that they are out,
+/// and a room with a role to pick is one people are meant to know of.
+pub async fn room_is_secret(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    let room = channel.channel_id.as_str();
+    if is_conversation(channel.channel_kind) || is_member(state, user_id, room).await? {
+        return Ok(false);
+    }
+    match channel_role_allows(state, user_id, room).await {
+        Ok(true) => Ok(false),
+        // Deleted meanwhile.
+        Err(AppError::NotFound(_)) => Ok(true),
+        Ok(false) => Ok(!opens_with_a_role_to_pick(state, user_id, channel).await?),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the one thing in the way is a community role this person can pick.
+/// Asked only for a room that is closed to them. A room inside a voice room they
+/// cannot open stays a secret.
+async fn opens_with_a_role_to_pick(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
+    let room = channel.channel_id.as_str();
+    if !crate::api::server_center::channel_role_can_be_picked(state, room).await || !is_a_member_of_the_server(state, user_id).await? {
+        return Ok(false);
+    }
+    // Members rank 1, and staff would be let in without the role.
+    if !matches!(crate::api::server_center::channel_min_role(state, room).await.as_deref(), None | Some("member")) {
+        return Ok(false);
+    }
+    let Some(parent) = channel.parent_id.as_deref().filter(|_| channel.channel_kind == ChannelKind::Voice) else { return Ok(true) };
+    match state.wdb.get_channel(parent).await? {
+        Some(parent) if parent.channel_kind == ChannelKind::Voice => {
+            Ok(channel_role_allows(state, user_id, &parent.channel_id).await? && is_member(state, user_id, &parent.channel_id).await?)
+        }
+        Some(_) => Ok(true),
+        None => Ok(false),
+    }
+}
+
+/// A registered person: guests and bots pick no roles.
+async fn is_a_member_of_the_server(state: &AppState, user_id: i64) -> Result<bool> {
+    if user_id <= 0 || state.bot_registry.is_bot(user_id as u64).await {
+        return Ok(false);
+    }
+    Ok(state.wdb.get_user(user_id as u64).await?.is_some_and(|user| user.is_active && !user.password_hash.is_empty()))
+}
+
 /// Require a live channel and its current authorization. Never infer membership
 /// from dm-* IDs: doing so resurrects access after removal/deletion/replay.
 ///
@@ -266,6 +334,9 @@ pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) ->
 /// `require_access` for this account alone, without asking whose AI it is. Only
 /// `require_access` and `member_ai` use it.
 pub(crate) async fn open_to_account(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    if is_dm_of_others(user_id, channel_id) {
+        return Err(AppError::Forbidden("Channel access denied".into()));
+    }
     let channel = match state.wdb.get_channel(channel_id).await? {
         Some(channel) => channel,
         // DM ids are deterministic: a missing one answers like someone else's,
@@ -283,6 +354,9 @@ pub(crate) async fn open_to_account(state: &AppState, user_id: i64, channel_id: 
         } else {
             AppError::NotFound("Channel not found".into())
         });
+    }
+    if room_is_secret(state, user_id, &channel).await? {
+        return Err(AppError::NotFound("Channel not found".into()));
     }
     let blacklist = state
         .get_blacklist()

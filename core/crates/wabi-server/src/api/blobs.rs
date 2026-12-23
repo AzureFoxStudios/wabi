@@ -122,10 +122,13 @@ async fn upload_blob(
         let tagged = async {
             let channel = crate::channel_access::require_access(&state, auth.user_id, channel_id).await?;
             crate::channel_access::require_announcement_poster(&state, auth.user_id, channel.channel_kind).await?;
-            crate::channel_access::require_unrestricted(&state, auth.user_id, channel_id).await
+            crate::channel_access::require_unrestricted(&state, auth.user_id, channel_id).await?;
+            Ok(channel)
         };
         match tagged.await {
-            Ok(()) => {}
+            // In a private chat a bot also needs the switch of that chat. It is in the chat,
+            // so it may hear why.
+            Ok(channel) => super::conversation_bots::admit_write(&state, auth.user_id, &channel, "file_label").await.map_err(BlobApiError::Restricted)?,
             Err(refusal @ crate::error::AppError::Restricted { .. }) => return Err(BlobApiError::Restricted(refusal)),
             Err(crate::error::AppError::NotFound(_)) | Err(crate::error::AppError::Forbidden(_)) => {
                 return Err(BlobApiError::TagRefused);

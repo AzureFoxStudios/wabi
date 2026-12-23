@@ -356,7 +356,7 @@ async fn handle_register(
     };
 
     if _setup_guard.is_none() {
-        let key = state.tailcat.rate_limit_key(&headers, &peer);
+        let key = crate::login_guard::Source::home(&state, &headers, peer);
         let now = chrono::Utc::now().timestamp();
         let mut limiter = state.registration_rate_limiter.write().await;
         limiter.retain(|_, (_, started)| now.saturating_sub(*started) < 3600);
@@ -403,11 +403,10 @@ async fn handle_register(
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
     if let Some(token) = req.invite_token.as_deref() {
-        // Not one that somebody made who has been banned since: they could let
-        // themselves in again with it.
+        // Only the owner makes invitations, and one of a former owner is worth
+        // nothing. A handover ends them; this holds also when it could not.
         if let Some(maker) = super::invites::maker(&state.config.data_dir, token)? {
-            let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
-            if bans.is_user_banned(maker).await.is_some() {
+            if !state.is_owner(maker).await {
                 return Err(super::invites::not_usable());
             }
         }
@@ -1052,17 +1051,17 @@ async fn handle_guest(
             "Guest access is disabled; use an invitation to create an account".into(),
         ));
     }
-    // WS-5b: per-IP rate limit for guest creation. Tailcat clients validated
-    // through the in-process forwarder token share an authenticated transport
-    // IP bucket, including reconnects that change the pipe ID.
+    // WS-5b: a limit on new guests for each home, seen through the operator's
+    // own proxy. Tailcat clients validated through the in-process forwarder
+    // token share one count, including reconnects that change the pipe ID.
     let mut guest_limiter = state.guest_rate_limiter.write().await;
     let now = chrono::Utc::now().timestamp();
     guest_limiter.retain(|_, (_, started)| now.saturating_sub(*started) < 3600);
     if guest_limiter.len() >= 10_000 { return Err(AppError::Forbidden("Guest joining is busy; try again later".into())); }
-    let ip = state.tailcat.rate_limit_key(&headers, &peer);
-    let (count, _) = guest_limiter.entry(ip).or_insert((0, now));
+    let home = crate::login_guard::Source::home(&state, &headers, peer);
+    let (count, _) = guest_limiter.entry(home).or_insert((0, now));
     *count = count.saturating_add(1);
-    // 5 guest creations per hour per IP.
+    // 5 new guests an hour from one home.
     if *count > 5 {
         return Err(AppError::Forbidden(
             "Guest creation rate limit exceeded. Try again later.".into(),

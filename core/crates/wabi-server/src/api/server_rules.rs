@@ -614,8 +614,9 @@ mod tests {
     /// Files a copy of the server carries that hold what people did or made,
     /// or what machines are paired: no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json", "media_rooms.json", "node_registry.json",
-        "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
+        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json",
+        "media_rooms.json", "node_registry.json", "owner_handover.json", "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json",
+        "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
     /// The same for fields of the files that hold settings too.
     const DATA_FIELDS: &[&str] = &[

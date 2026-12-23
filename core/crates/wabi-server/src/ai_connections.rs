@@ -351,6 +351,12 @@ impl AiConnections {
         self.data.read().await.connections.iter().any(|c| c.bot_user_id as i64 == user_id)
     }
 
+    /// Whether this bot still has the key it got with a connection. That one was
+    /// never shown to anybody.
+    pub(crate) async fn holds_key(&self, bot: u64, fingerprint: &str) -> bool {
+        self.data.read().await.connections.iter().any(|c| c.bot_user_id == bot && c.bot_key == fingerprint)
+    }
+
     pub async fn reaching(&self, reach: &Reach) -> Vec<(Connection, Vec<Session>)> {
         let data = self.data.read().await;
         let now = now();

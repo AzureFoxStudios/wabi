@@ -208,6 +208,8 @@ impl AppState {
         let secret = self.config.jwt_secret.clone();
         self.instance_operations
             .spawn(async move {
+                // Names and invitations come first in the lock order.
+                let grants = crate::api::invites::GRANTS.lock().await;
                 let _membership = state.membership_gate.read().await;
                 // Same order as code recovery: codes -> revocations -> owner.
                 let mut codes = state.recovery_codes.write().await;
@@ -276,6 +278,9 @@ impl AppState {
                         codes.remove(digest);
                     }
                 }
+                // Unused invitations and helper codes the same way, and the note
+                // about bot keys for the new owner.
+                let before = state.owner_handover.begin(&grants, actor.user_id, target).await?;
                 let operation = Operation::UserFloor {
                     user_id: actor.user_id,
                     floor: guard.next_user_floor(actor.user_id, chrono::Utc::now().timestamp()),
@@ -308,6 +313,7 @@ impl AppState {
                 .await;
                 if let Err(error) = commit {
                     state.wdb.invalidate_roster();
+                    state.owner_handover.undo(before);
                     return Err(error.into());
                 }
                 state.livekit_removals().credentials_changed(&operation);
@@ -319,9 +325,11 @@ impl AppState {
                 drop(guard);
                 drop(codes);
                 drop(_membership);
+                drop(grants);
                 if let Some(io) = io {
                     crate::socketio::disconnect_revoked_sockets(&io, &secret, &state.revocations)
                         .await;
+                    crate::socketio::publish_new_owner(&state, &io, actor.user_id, target).await;
                 }
                 Ok(())
             })

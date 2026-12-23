@@ -8,6 +8,7 @@
 	import GamesHost from '$lib/games/GamesHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
 	import { openOwnerSetup } from '$lib/adminNavigationState';
+	import { startOldBotKeysNotice } from '$lib/botKeysNotice';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
@@ -605,6 +606,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
+	onMount(startOldBotKeysNotice);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
 	onMount(() => startPanelWindows(dockPanel, openNotesSurface));

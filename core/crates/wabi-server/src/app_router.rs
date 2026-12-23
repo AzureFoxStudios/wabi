@@ -957,23 +957,6 @@ async fn serve_static(
     }
 }
 
-async fn ip_deny_middleware(
-    State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    request: Request,
-    next: axum::middleware::Next,
-) -> Response {
-    let client_ip = crate::rate_limit::trusted_client_ip(&headers, peer);
-    let Some(blacklist) = state.get_blacklist().await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "Admission policy unavailable").into_response();
-    };
-    if blacklist.is_ip_banned(&client_ip).await.is_some() {
-        return (StatusCode::FORBIDDEN, "This address is blocked by this server's operator").into_response();
-    }
-    next.run(request).await
-}
-
 /// The main listener answers 403 to every `/api/operator` path, whatever the
 /// peer and headers, before any route runs (owner's answer 44). The routes are
 /// served by `build_operator_router` on the loopback-only operator door.
@@ -1234,7 +1217,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Owner's answer 44: break-glass and checkpoint commands are served
         // only on the local operator door, never on this listener.
         .layer(axum::middleware::from_fn(refuse_operator_paths))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), ip_deny_middleware))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::address_block::middleware))
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         // Also bound direct Body readers (including Socket.IO polling), not
         // only Axum's buffering extractors. Unknown-length bodies stay streamed

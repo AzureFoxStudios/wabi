@@ -255,6 +255,7 @@ pub(crate) async fn recover(
     io: Option<socketioxide::SocketIo>,
     secret: String,
     tailcat: Arc<wabi_tailcat::TailcatManager>,
+    handover: Arc<crate::owner_handover::OwnerHandover>,
 ) -> Result<bool> {
     operations
         .spawn(async move {
@@ -263,8 +264,9 @@ pub(crate) async fn recover(
             if codes.read().await.get(&digest) != Some(&user_id) {
                 return Ok(false);
             }
-            // Fixed lock order: codes -> revocations -> owner. No other code path
+            // Fixed lock order: invitations -> codes -> revocations -> owner. No other code path
             // acquires this set in reverse. Auth cannot observe partial publication.
+            let grants = crate::api::invites::GRANTS.lock().await;
             let mut codes = codes.write_owned().await;
             if codes.get(&digest) != Some(&user_id) {
                 return Ok(false);
@@ -285,6 +287,9 @@ pub(crate) async fn recover(
             let epoch = base
                 .checked_add(1)
                 .ok_or_else(|| validation("recovery revocation floor exhausted"))?;
+            if let Some(former) = owner.filter(|former| *former != user_id) {
+                handover.begin_anyway(&grants, former, user_id).await;
+            }
             commit(
                 wdb.engine(),
                 false,
@@ -303,6 +308,7 @@ pub(crate) async fn recover(
             drop(owner);
             drop(revocations);
             drop(codes);
+            drop(grants);
             if let Some(io) = io {
                 crate::socketio::disconnect_revoked_sockets(&io, &secret, &revocation_state).await;
             }

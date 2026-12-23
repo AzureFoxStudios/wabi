@@ -63,38 +63,38 @@ how bad it is, in the reviewer's view.
 
 | | What was seen | Careful way out |
 |---|---|---|
-| Medium | **Bot keys outlive a handover.** A former owner who kept a bot's key reads and posts with it, also after they are banned and after "sign out everybody". Live too | Tell the new owner at the handover, with the list of bots to renew. Do not switch bots off by themselves |
-| Medium | **Unused invitations and helper codes of a former owner** work on as long as that person is not banned. Live too | End them with the handover, as recovery codes are |
-| Medium | **A room is announced before it can be hidden.** Everybody hears the name of a new room, and only then can its lowest role be set. Live too | Let the lowest role be chosen while making the room. Until then: neutral name, close it, rename it |
-| Medium | **A damaged `admin_policies.json` cannot be repaired in the app.** The owner gets in, but no setting can be saved, bots are paused and nobody can join | "Start again" for the owner, with a copy kept and the strict values, as for `ai_spaces.json` **Repaired on `claude/bad-moments`.** |
-| Medium | **Nine damaged small files keep the server from starting**, even the switch for volunteer boosting, and some errors do not name the file. Meant so for most of them | Name the file in every message and in the log; a damaged switch means off **Repaired on `claude/bad-moments`.** `volunteer_boosters.json` and `bot_post_policy.json` no longer stop the start |
-| Medium | **One member who does not read holds everybody up for 5 seconds**, again and again, through a service they were given; an office conversion does it for as long as it runs (up to 30). Only with those switched on. Live too | Do not hold the gate while sending or converting |
+| Medium | **Bot keys outlive a handover.** A former owner who kept a bot's key reads and posts with it, also after they are banned and after "sign out everybody". Live too | Tell the new owner at the handover, with the list of bots to renew. Do not switch bots off by themselves **Repaired on 23 December:** the new owner gets a notice and a list in Server Center › AI, until each key is renewed or they say "I know" |
+| Medium | **Unused invitations and helper codes of a former owner** work on as long as that person is not banned. Live too | End them with the handover, as recovery codes are **Repaired on 23 December:** they end with the handover. "Private access" and LiveKit have no codes of their own; all are helper codes |
+| Medium | **A room is announced before it can be hidden.** Everybody hears the name of a new room, and only then can its lowest role be set. Live too | Let the lowest role be chosen while making the room. Until then: neutral name, close it, rename it **Repaired on 23 December:** the lowest role and the AI mark are in the request that makes the room |
+| Medium | **A damaged `admin_policies.json` cannot be repaired in the app.** The owner gets in, but no setting can be saved, bots are paused and nobody can join | "Start again" for the owner, with a copy kept and the strict values, as for `ai_spaces.json` **Repaired on 23 December.** |
+| Medium | **Nine damaged small files keep the server from starting**, even the switch for volunteer boosting, and some errors do not name the file. Meant so for most of them | Name the file in every message and in the log; a damaged switch means off **Repaired on 23 December.** `volunteer_boosters.json` and `bot_post_policy.json` no longer stop the start |
+| Medium | **One member who does not read holds everybody up for 5 seconds**, again and again, through a service they were given; an office conversion does it for as long as it runs (up to 30). Only with those switched on. Live too | Do not hold the gate while sending or converting **Repaired on 23 December:** nothing is held while sending or converting; rights are asked again afterwards |
 | Medium to low | **A moderator reads the text of an admins-only room in Reports** once such a message is reported. "Moderators see every report" and "a room moderators must not see" were never decided together. Live too | Leave such reports to admins |
-| Medium to low | **Hidden rooms can be counted.** Room numbers go up by one, and a hidden room answers 403 where a missing one answers 404. No names. Live too | The same answer for both, except for rooms whose role one can pick |
-| Medium to low | **A word filter with "flag" in private chats shows moderators the id of the DM**, which names both people. Off by default. Live too | Leave the id out for those who are not in the chat |
-| Medium to low | **The Rules overview names 8 damaged files; 16 others are silent** | Add them **Repaired on `claude/bad-moments`.** |
-| Medium to low | **Failed, but it happened:** a bot whose key could not be saved leaves an account that keeps the name; push choices hold until the restart | Save first **Repaired on `claude/bad-moments`.** |
-| Low | An app-less AI can be asked for Assistant work it can never begin; it waits until somebody cancels | Refuse it, or say so |
-| Low | The bot switch of a private chat changes nothing in chats made today, because each writer must confirm "server-readable" and a bot may not. With the switch off a bot can still label a stored file with the chat | Ask the chat's rule for the bot; ask the switch for the label |
+| Medium to low | **Hidden rooms can be counted.** Room numbers go up by one, and a hidden room answers 403 where a missing one answers 404. No names. Live too | The same answer for both, except for rooms whose role one can pick **Repaired on 23 December:** both answer 404 everywhere; the live events already did. The numbers of rooms stay, so gaps can still be seen |
+| Medium to low | **A word filter with "flag" in private chats shows moderators the id of the DM**, which names both people. Off by default. Live too | Leave the id out for those who are not in the chat **Repaired on 23 December** |
+| Medium to low | **The Rules overview names 8 damaged files; 16 others are silent** | Add them **Repaired on 23 December.** |
+| Medium to low | **Failed, but it happened:** a bot whose key could not be saved leaves an account that keeps the name; push choices hold until the restart | Save first **Repaired on 23 December.** |
+| Low | An app-less AI can be asked for Assistant work it can never begin; it waits until somebody cancels | Refuse it, or say so **Repaired on 23 December:** it is refused with the reason. An AI with a connected app is refused too, because no tool of such an app can begin a request |
+| Low | The bot switch of a private chat changes nothing in chats made today, because each writer must confirm "server-readable" and a bot may not. With the switch off a bot can still label a stored file with the chat | Ask the chat's rule for the bot; ask the switch for the label **Repaired on 23 December:** the switch says so in words, and a label asks the switch. No bot can confirm "server-readable" |
 | Low | A word filter in private chats still shuts people out of their own DM until staff lift it, and the lift needs a report. "Server rank gives no power in a DM" speaks against it; a test holds it as it is | Let a filter there only stop the message |
-| Low | Time tells whether two others have a DM: about 65 millionths of a second, on the same machine. Album numbers can be counted as rooms can (for the album chat) | Refuse before looking |
+| Low | Time tells whether two others have a DM: about 65 millionths of a second, on the same machine. Album numbers can be counted as rooms can (for the album chat) | Refuse before looking **Repaired on 23 December** for the DM: refused before looking. Album numbers are as they were |
 | Low | Any admin can change who receives donations, and can give themselves a service through a second account | The owner's word |
-| Low | After a full disk was freed, writing stays refused until a restart, and nothing says so | Say it **Repaired on `claude/bad-moments`.** It says so. Writing still needs a restart, on purpose; two mistakes that lost data around it were found and repaired |
-| Low | Only the database put back, with newer small files: account numbers are given out twice. The manual says to restore the whole folder | Skip numbers those files name **Repaired on `claude/bad-moments`.** |
-| Low | An empty `blacklist.txt` lets banned people in; `[]` in `server_center.json` opens closed rooms. The server never writes such files | Treat both as damaged **Repaired on `claude/bad-moments`.** An empty ban list lets in the owner only |
-| Low | `job_queue.json` and `web_push.json`, when damaged in certain ways, are replaced without a copy | Keep a copy **Repaired on `claude/bad-moments`.** |
+| Low | After a full disk was freed, writing stays refused until a restart, and nothing says so | Say it **Repaired on 23 December.** It says so. Writing still needs a restart, on purpose; two mistakes that lost data around it were found and repaired |
+| Low | Only the database put back, with newer small files: account numbers are given out twice. The manual says to restore the whole folder | Skip numbers those files name **Repaired on 23 December.** |
+| Low | An empty `blacklist.txt` lets banned people in; `[]` in `server_center.json` opens closed rooms. The server never writes such files | Treat both as damaged **Repaired on 23 December.** An empty ban list lets in the owner only |
+| Low | `job_queue.json` and `web_push.json`, when damaged in certain ways, are replaced without a copy | Keep a copy **Repaired on 23 December.** |
 
 ## Suspected, not proved
 
 | What | What would settle it |
 |---|---|
-| A request of the live connection (`/socket.io`) that never ends still holds up a live backup | Such a request during a backup **Proved (it held the backup up) and repaired on `claude/bad-moments`.** |
-| Packing a Lore project for download holds up everybody meanwhile | A big project |
-| A signed Lore download link works up to an hour after a sign-out or a new bot key | A server with the Lore add-on |
-| `blob_registry.json` and `media_rooms.json` say "saved" when they were not | Make them unwritable, then upload **Proved and repaired on `claude/bad-moments`:** the answer says `notSaved`, the bytes are kept, and the list is saved again once a minute. |
-| The experimental standby copy lacks some newer files (`upload_closings.json`, `ai_spaces.json.damaged`, `tailcat/`) | A run with two servers **Right, and added on `claude/bad-moments`** (of `tailcat/` only `keys.json`, which holds public keys and blocks). Tried with the receiver's own tests, not with two machines. |
-| `GET /readyz` tells anybody the raw text of a storage error | A damaged store **Proved and repaired on `claude/bad-moments`.** |
-| A blocked address of a proxy that the server does not know shuts everybody out | A run behind a proxy |
+| A request of the live connection (`/socket.io`) that never ends still holds up a live backup | Such a request during a backup **Proved (it held the backup up) and repaired on 23 December.** |
+| Packing a Lore project for download holds up everybody meanwhile | A big project **It was true**, and every other Lore request held everybody up as well while its program ran. **Repaired on 23 December** |
+| A signed Lore download link works up to an hour after a sign-out or a new bot key | A server with the Lore add-on **True** for a sign-out and a new bot key; a ban ended it already. **Repaired on 23 December** |
+| `blob_registry.json` and `media_rooms.json` say "saved" when they were not | Make them unwritable, then upload **Proved and repaired on 23 December:** the answer says `notSaved`, the bytes are kept, and the list is saved again once a minute. |
+| The experimental standby copy lacks some newer files (`upload_closings.json`, `ai_spaces.json.damaged`, `tailcat/`) | A run with two servers **Right, and added on 23 December** (of `tailcat/` only `keys.json`, which holds public keys and blocks). Tried with the receiver's own tests, not with two machines. |
+| `GET /readyz` tells anybody the raw text of a storage error | A damaged store **Proved and repaired on 23 December.** |
+| A blocked address of a proxy that the server does not know shuts everybody out | A run behind a proxy **True**, the owner included. **Repaired on 23 December:** the owner always gets in; the others are still shut out, and the log warns |
 | When the payer of a marked bot is banned, it answers nobody, the owner included. Perhaps meant so | The owner's word |
 | The stored call list keeps somebody who was removed as "present" | What the app shows from it |
 
@@ -132,7 +132,7 @@ There is no route that switches a person's account off; every sign-in asks for i
 | Room ban, role raised, human space, taken out | shut | shut | room shut | room shut | all shut |
 | Keeper or member banned, or signed out by staff | - | - | shut, also after the ban is lifted | the same | the same |
 | Keeper paused it, or the owner | - | - | tools shut | - | - |
-| Handover | open, see "Open" | open | pause stays: 21 | the old owner's app ends | read only |
+| Handover | open, but listed for the new owner, see "Open" | open, listed | pause stays: 21 | the old owner's app ends | read only |
 
 Project requests already begun stop at the next step after eight stops: share withdrawn, mark moved, payer banned, asker banned, role
 raised, human space, bots paused, bot taken out. Of 250 writes of an AI around a ban, none was stored after the ban was answered.
@@ -144,9 +144,9 @@ that were not theirs. About 400 answers were searched the same way, and about 80
 
 | Secret | Guest | Member | A member's AI | Owner's bot | Moderator | Admin |
 |---|---|---|---|---|---|---|
-| Name and content of a hidden room | shut | shut, open while it is new | shut | shut | open for a reported message | may |
-| That a hidden room exists | can count | can count | shut | can count | can count | may |
-| Who has a DM with whom | shut | shut (time tells) | shut | shut | shut, open with "flag" filters there | the same |
+| Name and content of a hidden room | shut | shut; since repaired also while it is new | shut | shut | open for a reported message | may |
+| That a hidden room exists | gaps in the numbers | gaps in the numbers | shut | gaps in the numbers | gaps in the numbers | may |
+| Who has a DM with whom | shut | shut | shut | shut | shut | the same |
 | Text of private chats | shut | shut | its keeper's own | shut | what a participant reported | the same |
 | Reports and who made them | shut | own | - | shut | all but about themselves | the same |
 | Reasons of bans and timeouts | shut | shut | shut | shut | may | may |
@@ -190,7 +190,7 @@ Two rules follow, and the hangs broke them:
 | Owner settings with a password | settings → sign-ins | was wrong: 6 |
 | Report rule | server center → settings | right |
 | Call routes | gate → the network | was wrong: 2 |
-| Service bridge, office conversion | gate → the network or a program | open, see above |
+| Service bridge, office conversion | gate → the network or a program | open, see above Since repaired: gate, let go, the network or a program, gate again |
 | Handover, recovery | codes → sign-ins → owner | right |
 
 **Stress.** A real server with about 30 accounts did all of it at once for 5 minutes: bans, room bans, timeouts, new bot keys, AIs answering each other, pauses, requests for AIs, uploads and their closing,

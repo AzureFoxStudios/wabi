@@ -116,6 +116,47 @@ in `private_chat_choices_contract.rs`.
   arrive, where nobody sees it, because a bot can put no file into a message.
   Attempts are in the bot activity log.
 
+#### Hidden rooms and other people's private chats
+
+On the audit branch, not in `main`.
+
+- **A room that somebody may not see because of its role answers like one that is not there** (404), on every
+  route and live event, also for moderators and a room for admins. `channel_access::room_is_secret` decides it.
+  Three answers stay as they were: somebody who was a member of the room is told that it needs a role now, a
+  banned person that they are banned, and a room that opens with a role people pick for themselves says so to members,
+  because the Welcome page names it. The numbers of rooms still go up by one, so gaps can be
+  seen in rooms made later. A test asks every route and event about hidden rooms of every kind and about missing ones, and compares.
+- **A new room can have its lowest role and its AI mark from the first moment** (`min_role` and `ai_space` of
+  `POST /api/channels`, and the dialog). They are checked like the later change. The room and the choices are saved while
+  every question about a room's role waits. If they cannot be saved, there is no room.
+- **The number of a DM names its two people.** For anybody else it is refused before anything is looked up, so the time
+  of an answer tells nothing. A flag that a word filter raised in a private chat gives staff who are not in it
+  `dm-hidden` or `group-hidden` in place of the number, the owner included. A report that somebody in the chat made names it, as before.
+
+Contract: `tests/rooms_and_handovers_contract.rs`.
+
+#### Nobody waits for one slow person
+
+On the audit branch, not in `main`.
+
+A ban, a role change and every action that needs a right share one gate. It is not held while the server sends to the
+network or while a program runs:
+
+- **Services passed on by Wabi** (`service_access.rs`): rights are checked, the gate is let go, and they are checked again every second
+  while the answer flows. Somebody who does not read for five seconds is disconnected.
+- **Conversion of office files**: rights are checked before and after. A person banned meanwhile gets nothing.
+- **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves. A
+  change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
+- **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
+
+#### Blocked addresses
+
+An `ip` line in `blacklist.txt` can only be written by somebody with the server's files. Behind a proxy that
+`WABI_TRUSTED_PROXIES` does not name, everybody has the proxy's address; such a line shuts out all members. The owner is not shut
+out (`address_block.rs`): from a blocked address the app and the ways to sign in still open, and a signed-in request of
+the owner is never refused. For 15 minutes after it the address is free for everybody, because the live connection cannot be told apart.
+What a forwarding header of an unknown proxy says is still not believed.
+
 #### Live news about rooms and roles
 
 On the audit branch only, not in `main` and not live. The design is
@@ -352,8 +393,17 @@ writing when the ban was saved is written. Contract: `tests/whole_branch_review_
 
 **No server ban keeps the owner out (same branch).** A ban line for whoever is the owner now
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
-work. The former owner's bot keys are not changed by a handover: the new owner should
-renew the keys of the server's bots.
+work.
+
+**What a former owner keeps (on the audit branch, not in `main`).** With every change of owner (a
+handover, the operator's reset, a recovery code) the unused invitations of the former owner end, and so do
+their unused pairing codes for helper machines of every kind and those of which nobody wrote
+down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an
+invitation is refused anyway unless the owner of today made it. People and machines that are in stay.
+Bot keys do not end, because a bot that stops by surprise helps nobody. The new owner gets the list of bots whose key
+is older than the handover (`GET /api/bot/keys-after-handover`), in Server Center › AI and as a message,
+until each has a new key or they say "I know". Bots that are switched off, members' own AIs and connected AI apps are not in it:
+nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
 **The password proof from the desktop app (same branch).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
@@ -930,7 +980,8 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   owner in the WDB. (Step-up required — §6.) It also spends every unused
   recovery code, the old owner's and any an earlier owner still held, so after
   a transfer no previous owner can use `/api/auth/recover` to take the server
-  back. The new owner issues their own codes.
+  back. The new owner issues their own codes. Unused invitations and helper
+  codes of the old owner end too (section 4, "What a former owner keeps").
 - **`POST /api/admin/recovery-codes`** — **owner-only**. Returns a fresh set of
   one-time codes (`state.rs:469` `generate_recovery_codes`). Shown once.
 - **`POST /api/auth/recover`** `{ "userId": <id>, "code": "..." }` — **public, no
@@ -1057,6 +1108,11 @@ belongs to whoever is guessing.
   `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
 - An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
   holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
+- Ten sign-ups and five new guests an hour are allowed from one address, counted by the
+  same rule since 23 December 2026 (audit branch only): the visitor's own address when the
+  proxy is named in `WABI_TRUSTED_PROXIES`, and one IPv6 /64 as one address. Before, everybody
+  behind a proxy or tunnel shared these ten and five, also when the variable was set. Without
+  the variable they still do.
 - Password checks take turns: two at a time for one address or account, all
   processors but one for strangers, and places of their own for signed-in and known
   devices. Who waits longer than 8 seconds gets 429 with `type: "PasswordChecksBusy"`.
@@ -1253,6 +1309,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET/POST | `/api/bot/keys-after-handover`, `/api/bot/keys-after-handover/known` | owner | bots whose key a former owner may still have; "I know" ends the notice and changes no key |
 | POST | `/api/bot/sponsor`, `/api/bot/sponsors/reset` | owner | who pays for a bot, and starting again after a damaged file; no step-up |
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |

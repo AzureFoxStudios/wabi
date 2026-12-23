@@ -886,6 +886,20 @@
   },
   {
    "method": "GET",
+   "path": "/bot/keys-after-handover",
+   "handler": "handle_keys_after_handover",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/keys-after-handover/known",
+   "handler": "handle_keys_known",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
    "path": "/bot/may-answer",
    "handler": "handle_may_answer",
    "source": "core/crates/wabi-server/src/api/bots.rs",

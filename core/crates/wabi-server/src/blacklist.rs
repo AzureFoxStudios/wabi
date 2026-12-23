@@ -120,7 +120,7 @@ impl BlacklistManager {
         if !path.exists() {
             if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
             let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-            file.write_all(b"# Wabi Blacklist\n# Format: type|value|reason|expires_timestamp\n# Types: user, ip, channel_ban, channel_timeout\n# expires_timestamp: Unix timestamp (0 = never expires)\n")?;
+            file.write_all(b"# Wabi Blacklist\n# Format: type|value|reason|expires_timestamp\n# Types: user, ip, channel_ban, channel_timeout\n# expires_timestamp: Unix timestamp (0 = never expires)\n# Before you add an ip line: an address is not one person. Behind a proxy or tunnel that\n# WABI_TRUSTED_PROXIES does not name, everybody has the proxy's address, and the line\n# shuts out everybody but the owner.\n")?;
             file.sync_all()?;
             info!(
                 "[blacklist] Created empty blacklist file at {}",
@@ -202,9 +202,12 @@ impl BlacklistManager {
                     }
                 }
                 BlacklistType::Ip => {
-                    value = value.parse::<std::net::IpAddr>()
-                        .map_err(|_| anyhow::anyhow!("blacklist line {} needs one IP address, not a range or hostname", line_num + 1))?
-                        .to_string();
+                    let address = value.parse::<std::net::IpAddr>()
+                        .map_err(|_| anyhow::anyhow!("blacklist line {} needs one IP address, not a range or hostname", line_num + 1))?;
+                    if crate::address_block::may_be_a_proxy(address) {
+                        tracing::warn!("blacklist line {} blocks {address}, an address of this machine or of a private network. If visitors come through a proxy or tunnel there, this shuts out everybody but the owner. Set WABI_TRUSTED_PROXIES to that proxy instead and block the visitor's own address (docs/NETWORKING.md)", line_num + 1);
+                    }
+                    value = address.to_string();
                 }
                 BlacklistType::ChannelBan | BlacklistType::ChannelTimeout => {
                     let valid = value.rsplit_once(':').is_some_and(|(channel, user)| {
@@ -479,7 +482,7 @@ impl BlacklistManager {
         #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
         let mut file = options.open(&temporary)?;
         let result = (|| -> anyhow::Result<()> {
-            file.write_all(b"# Wabi Blacklist\n# Format: type|value|reason|expires_timestamp\n")?;
+            file.write_all(b"# Wabi Blacklist\n# Format: type|value|reason|expires_timestamp\n# Before you add an ip line: read \"IP restrictions\" in docs/deployment/MODERATION_POLICY_RECOVERY.md\n")?;
             let mut ordered: Vec<_> = entries.values().collect();
             ordered.sort_by_key(|entry| match entry.entry_type {
                 BlacklistType::User => format!("user:{}", entry.value),

@@ -213,6 +213,10 @@ pub struct AppState {
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
     pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Blocked addresses the owner uses (`crate::address_block`). Memory only.
+    pub owner_addresses: crate::address_block::OwnerAddresses,
+    /// What ends and what is told when the server gets another owner.
+    pub owner_handover: Arc<crate::owner_handover::OwnerHandover>,
     /// Whose AI each AI account is (`bot_requests.json`).
     pub member_ais: crate::member_ai::MemberAis,
     /// Forum, wiki and card writes of AI accounts in the last minute.
@@ -648,6 +652,7 @@ impl AppState {
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -943,6 +948,8 @@ impl AppState {
             conversation_hidden,
             conversation_bots,
             bot_sponsors,
+            owner_handover,
+            owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
             file_offers,
@@ -1058,7 +1065,10 @@ impl AppState {
         let revocations = Arc::clone(&self.revocations);
         let wdb = Arc::clone(&self.wdb);
         let tailcat = Arc::clone(&self.tailcat);
+        let handover = Arc::clone(&self.owner_handover);
         self.instance_operations.spawn(async move {
+            // Names and invitations come first in the lock order.
+            let grants = crate::api::invites::GRANTS.lock().await;
             let _revocations = revocations.write_owned().await;
             let mut guard = owner.write_owned().await;
             if expected_owner.is_some_and(|expected| *guard != Some(expected)) { return Ok(false); }
@@ -1066,6 +1076,9 @@ impl AppState {
                 return Err(wabidb::error::WabiError::Validation {
                     command: "set_owner".into(), reason: "target account does not exist".into(),
                 });
+            }
+            if let Some(former) = guard.filter(|former| *former != user_id) {
+                handover.begin_anyway(&grants, former, user_id).await;
             }
             wdb.claim_owner(user_id as u64).await?;
             *guard = Some(user_id);
@@ -1801,7 +1814,7 @@ impl AppState {
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat)).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat), Arc::clone(&self.owner_handover)).await
     }
 }
 
