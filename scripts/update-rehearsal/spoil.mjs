@@ -20,7 +20,7 @@ const database = async (home, statement, ...values) => {
 	open.close();
 	if (!changes) throw new Error('nothing was spoiled');
 };
-const segments = async (home, room) => (await readdir(`${home}/data/wabidb/streams/channel/${room}`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith('.wseg')).map(entry => `${entry.parentPath}/${entry.name}`);
+const segments = async (home, room, kind = 'channel') => (await readdir(`${home}/data/wabidb/streams/${kind}/${room}`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith('.wseg')).map(entry => `${entry.parentPath}/${entry.name}`);
 const file = world => world.files.pdf.url.split('/').pop();
 
 export const SPOILERS = {
@@ -31,6 +31,12 @@ export const SPOILERS = {
 	'reaction': async home => { await snapshot(home, 'reactions', entries => entries.pop()); return 'one reaction'; },
 	'wiki-text': async home => { await snapshot(home, 'wiki_pages', entries => { const before = Buffer.from('Never at noon').toString('hex'); const entry = entries.find(({ value }) => value.includes(before)); entry.value = entry.value.replace(before, Buffer.from('Ever, at noon').toString('hex')); }); return 'a few words of a wiki page'; },
 	'forum-vote': async home => { await snapshot(home, 'forum_posts', entries => entries.pop()); return 'one forum post'; },
+	'forum-log': async (home, world) => { const [path] = await segments(home, world.rooms.forum, 'other'); const bytes = await readFile(path); bytes[bytes.length >> 1] ^= 1; await writeFile(path, bytes); return 'one bit in the log of the forum, so that its votes cannot be counted again'; },
+	'private-line': async (home, world) => { for (const table of ['messages', 'message_versions']) await database(home, `delete from ${table} where message_id = ?`, world.far.dm_readable[20]); return 'a line far back in a private chat'; },
+	'far-pin': async (home, world) => { await database(home, 'delete from messages where message_id = ?', world.far.long[8]); return 'a pinned message far back in the long room'; },
+	'one-device': async (home, world) => { await json(home, 'web_push.json', value => { delete value.subscriptions[world.ids.devices[0]]; }); return 'one phone of a person who has two devices'; },
+	'recovery-code': async home => { await snapshot(home, 'recovery_codes_v1', entries => entries.pop()); return 'one recovery code'; },
+	'open-again': async (home, world) => { const name = world.files.withdrawn.url.split('/').pop(); await snapshot(home, 'upload_revocations', entries => { const hex = Buffer.from(name).toString('hex'); const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that a file was withdrawn'; },
 	'mute': async home => { await snapshot(home, 'mutes', entries => entries.pop()); return 'one staff mute'; },
 	'badge': async home => { await snapshot(home, 'user_badges', entries => entries.pop()); return 'one badge'; },
 	'report': async home => { await json(home, 'server_center.json', value => { value.reports[0].staffComments = []; }); return 'the comments of one report'; },
@@ -51,4 +57,16 @@ export const SPOILERS = {
 	'timeout-end': async home => { const path = `${home}/data/blacklist.txt`; const text = await readFile(path, 'utf8'); await writeFile(path, text.replace(/\d(?=\D*$)/, digit => String((Number(digit) + 1) % 10))); return 'the end of a timeout'; },
 	'open-key-file': async home => { await chmod(`${home}/data/wabidb/root_key`, 0o644); return 'the root key, readable for everybody on the machine'; },
 	'voice-rule': async (home, world) => { await json(home, 'voice_policies.json', value => { value.channels[world.rooms.voice_muted].entryMode = 'open'; }); return 'a muted voice room, opened'; }
+};
+
+/** Damage to what only the new version stores, done after it was used (use-new.mjs). `base` is the data from before the update. */
+export const SPOILERS_AFTER = {
+	'voter': async home => { await snapshot(home, 'forum_votes', entries => entries.pop()); return 'who gave one vote'; },
+	'vote-count': async (home, world, base) => { const old = JSON.parse(await readFile(`${base}/data/wabidb/projections/snapshot.json`)).indexes.find(([name]) => name === 'forum_posts')[1]; const hex = Buffer.from(world.ids.votePosts[1]).toString('hex'); const before = old.find(({ key }) => key.endsWith(hex)); await snapshot(home, 'forum_posts', entries => { entries.find(({ key }) => key === before.key).value = before.value; }); return 'one score, as the old version had counted it'; },
+	'album-order': async (home, world, base) => { const old = JSON.parse(await readFile(`${base}/data/wabidb/projections/snapshot.json`)).indexes.find(([name]) => name === 'album_items')[1]; const hex = Buffer.from(world.ids.items[0]).toString('hex'); const before = old.find(({ key }) => key.endsWith(hex)); await snapshot(home, 'album_items', entries => { entries.find(({ key }) => key === before.key).value = before.value; }); return 'the place of one picture in an arranged album'; },
+	'closed-file': async (home, world) => { const name = world.files.use_once.url.split('/').pop(), hex = Buffer.from(name).toString('hex'); await snapshot(home, 'upload_revocations', entries => { const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that the file of a deleted message is closed'; },
+	'still-used-file': async (home, world) => { await rm(`${home}/uploads/${world.files.use_album.url.split('/').pop()}`); return 'a file whose message is gone and whose album still shows it'; },
+	'erased-later': async home => { await rm(`${home}/data/upload_closings.json`); return 'which closed file still has to be erased'; },
+	'erase-log': async home => { await writeFile(`${home}/data/erased_message_files.jsonl`, ''); return 'the list of erased files'; },
+	'erase-switch': async home => { await json(home, 'admin_policies.json', value => { delete value.erase_deleted_message_files; }); return "the owner's switch to erase files"; }
 };

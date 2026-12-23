@@ -4,14 +4,14 @@
 //   node scripts/update-rehearsal/speed.mjs --old OLD_SERVER --new NEW_SERVER
 //
 // Optional: --rounds 7, --messages 100000, --members 500, --keep FOLDER,
-// --only write20,write500,... , --long 600 (seconds of use before the memory
+// --only write20,write500,far,forum,delete,... , --long 600 (seconds of use before the memory
 // is read a second time; 0 leaves it out), --report FILE.json
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Person, once, pause, together } from './client.mjs';
-import { by, moveTo, picture, resumable, room } from './fill.mjs';
+import { by, idOf, moveTo, picture, resumable, room } from './fill.mjs';
 import { argument, copyHome, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
 import { judge, median, quantile } from './statistics.mjs';
 import { load, save } from './world.mjs';
@@ -50,6 +50,21 @@ async function community() {
 	for (let at = 0; at < 60; at++) { const { fileUrl } = await resumable(world.people.m0, R.gallery, `p${at}.png`, 'image/png', picture(at, 200)); const url = fileUrl.replace(/^https?:\/\/[^/]+/, ''); world.ids.pictures.push(url); await world.people.m0.post(`/api/gallery/${R.gallery}/works`, { title: `Picture ${at}`, caption: '', attachmentUrl: url, mimeType: 'image/png', category: 'sketch', isWip: false }); }
 	for (const name of ['bot_a', 'bot_b']) { const made = await owner.provenPost('/api/bot/create', { username: `made_up_${name}` }); const bot = world.people[name] = Object.assign(new Person(`made_up_${name}`, server), { token: made.botToken, id: made.botUserId, bot: true }); await owner.provenPost('/api/bot/channel-access', { botUserId: bot.id, channelId: R.ai, allow: true }); }
 	await owner.put(`/api/server-center/ai-spaces/${R.ai}`, { mode: 'ai' });
+	say('a forum with votes, and a long private chat');
+	R.forum = await room(owner, 'forum', 'forum');
+	await together(all.slice(0, 40), 8, person => person.post(`/api/channels/${R.forum}/join`));
+	world.ids.threads = [];
+	for (let at = 0; at < 40; at++) {
+		const id = idOf(await all[at].post(`/api/forum/${R.forum}/threads`, { title: `Thread ${at}`, body: 'made-up words', tags: [], category: 'questions' }), 'thread', 'post');
+		const posts = [id]; for (let more = 0; more < 4; more++) posts.push(idOf(await all[more].post(`/api/forum/${R.forum}/threads/${id}/posts`, { body: `answer ${more}`, tags: [] }), 'post'));
+		for (const post of posts) await together(all.slice(0, 20), 8, person => person.post(`/api/forum/${R.forum}/threads/${id}/posts/${post}/vote`, { direction: 'up' }));
+		world.ids.threads.push({ id, posts });
+	}
+	await all[0].connect(); await all[1].connect();
+	R.dm = (await all[0].ask('create-dm', { targetUserId: String(all[1].id) }, 'dm-created', undefined, 'dm-error')).channelId;
+	for (const person of all.slice(0, 2)) await person.post(`/api/e2ee/channels/${R.dm}/allow-server-readable`);
+	await all[0].put(`/api/channels/${R.dm}/retention`, { retention: 'forever' });
+	await all[0].enter(R.dm); for (let at = 0; at < 1000; at++) await all[0].say(R.dm, `line ${at}`);
 	say(`${messages} messages`);
 	const writers = all.slice(0, 8); let written = 0;
 	for (const person of writers) { await person.connect(); await person.enter(R.long); }
@@ -102,6 +117,33 @@ async function round(version, server, world, out) {
 		let asked = 0;
 		out('loading 50 messages', await repeat(150, () => { const requestId = `h${asked++}`; return people[0].ask('load-history', { channelId: R.long, limit: 50, requestId }, 'history-loaded', value => value.requestId === requestId); }));
 		out('opening a room', await repeat(60, () => people[0].enter(R.long)));
+	});
+	if (does('far')) await connected([people[0]], async () => {
+		// The way an app reads back: ten pages, each before the oldest message of the last one.
+		const back = async (id, pages) => { let before; for (let page = 0; page < pages; page++) { const requestId = `far${page}`; const { messages: list } = await people[0].ask('load-history', { channelId: id, limit: 100, requestId, ...(before ? { beforeMessageId: before } : {}) }, 'history-loaded', value => value.requestId === requestId); before = list[0]?.id ?? before; } };
+		await people[0].enter(R.dm);
+		out('reading a private chat ten pages back', await repeat(20, () => back(R.dm, 10)));
+	});
+	if (does('forum')) {
+		const reader = people[3], { id, posts } = I.threads[0], forum = `/api/forum/${R.forum}/threads`;
+		out('list of 40 forum threads, 20 votes each', await repeat(40, () => reader.ok(forum)));
+		out('a forum thread of 5 posts, 20 votes each', await repeat(60, () => reader.ok(`${forum}/${id}/posts`)));
+		out('voting on a forum post', await repeat(60, at => people[20 + at % 20].post(`${forum}/${id}/posts/${posts[at % 5]}/vote`, { direction: at % 40 < 20 ? 'up' : 'down' })));
+	}
+	if (does('delete')) await connected([people[0], people[1], ...people.slice(20, 25)], async () => {
+		const [who, reader] = people;
+		await who.enter(R.long); await enterAll([people[1], ...people.slice(20, 25)], R.crowd); await who.enter(R.crowd);
+		const drop = (at, id) => who.ask('delete-message', { channelId: R.long, messageId: id }, 'message-deleted', value => value.messageId === id, 'delete-error');
+		const plain = [], files = [];
+		for (let at = 0; at < 12; at++) plain.push(await who.say(R.long, `soon gone ${at}`));
+		for (let at = 0; at < 12; at++) { const { fileUrl } = await resumable(who, R.long, `gone${at}.png`, 'image/png', picture(500 + at, 60)); files.push({ url: fileUrl.replace(/^https?:\/\/[^/]+/, ''), id: await who.say(R.long, { type: 'file', text: 'x', fileUrl, fileName: 'gone.png', fileSize: 100 }) }); }
+		out('deleting a message', await repeat(12, at => drop(at, plain[at])));
+		out('deleting a message with a file', await repeat(6, at => drop(at, files[at].id)));
+		if (version === 'new') out('new only: until the file of a deleted message is closed', await repeat(3, async at => { const { url, id } = files[6 + at]; await drop(at, id); while ((await fetch(server.origin + url)).status === 200) await pause(2); }));
+		let on = true;
+		const dropping = (async () => { for (const { id } of files.slice(9)) if (on) await drop(0, id); })();
+		out('message appears while messages with files are deleted', (await arrival(R.crowd, [people[20]], reader, 0, 60)).list);
+		on = false; await dropping;
 	});
 	if (does('write20')) await connected(people.slice(0, 20), async () => {
 		await enterAll(people.slice(0, 20), R.twenty);

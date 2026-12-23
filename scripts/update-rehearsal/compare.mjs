@@ -3,7 +3,7 @@
 /** Lists become maps by their own id, so one lost entry is one difference and not a shifted list. */
 function shape(value) {
 	if (Array.isArray(value)) {
-		const key = ['id', 'messageId', 'message_id', 'channel_id', 'channelId', 'userId', 'user_id', 'dbUserId', 'roleName', 'filename', 'hash', 'name', 'key', 'kind', 'role'].find(word => value.length && value.every(entry => entry && typeof entry === 'object' && entry[word] !== undefined) && new Set(value.map(entry => entry[word])).size === value.length);
+		const key = ['id', 'botUserId', 'messageId', 'message_id', 'channel_id', 'channelId', 'userId', 'user_id', 'dbUserId', 'roleName', 'filename', 'hash', 'name', 'key', 'kind', 'role'].find(word => value.length && value.every(entry => entry && typeof entry === 'object' && entry[word] !== undefined) && new Set(value.map(entry => entry[word])).size === value.length);
 		if (!key) return value.map(shape);
 		return { '(how many)': value.length, '(in this order)': value.map(entry => String(entry[key])).join(' '), ...Object.fromEntries(value.map(entry => [`#${entry[key]}`, shape(entry)])) };
 	}
