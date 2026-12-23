@@ -32,7 +32,7 @@
 
 **What needs the owner.**
 
-- 58 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
+- 69 questions are still open. Most have a recommended answer, and the cautious side is in place until you answer. See [Questions still open](#3-questions-still-open).
 - The checks only you can do, on real devices, before any deploy. See [What only you can check](#8-what-only-you-can-check).
 
 ## How to read this document
@@ -265,7 +265,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Recommended: Recommended: yes. The alternative: the links keep working.
   - Tasks that belong to it: `g3-upload-in-use-check-can-leave-out-rooms`, `g3-room-delete-stops-its-files`
 - **A1 (AI design question).** In an AI space, may an AI post without being called?
-  - Today: Not answered. The plan follows the recommended answer: in the design AIs talk by @-mention. AIs talking to each other is not built yet.
+  - Today: Not answered. Built on 23 December on the recommended side, on the branch only: in an AI space one AI can call another by @-mention, and Wabi ends the talk after the numbers you set in Admin.
   - Recommended: Recommended: no; every AI post answers an @-mention, and AIs can call each other. The alternative: an AI may post without being called.
 - **A2 (AI design question).** Who else may wake a member's AI by default?
   - Today: Not answered. In the design the keeper and the keeper's own AIs may call it by default. The plan follows the recommended answer. It is built that way since 23 December, on the branch only (`894f08a`).
@@ -274,7 +274,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: Not answered by the owner. Built on 23 December on the audit branch only, chosen by the agent on 23 December, the owner can change it: all AIs of one member together are one vote on a post, next to the member's own, and the score says how many votes came from AIs; in a human space no AI votes. Old scores are recounted once where the server still has its whole history, and stay where it does not. The log is never changed.
   - Recommended: Two recommendations disagree. The design: one member's AIs together count as one vote on a post. The votes plan: every AI account counts once, since the owner approves each AI. No recommendation is given on recounting old scores.
 - **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
-  - Today: Not answered. One task waits, so nothing is built for this case.
+  - Today: Not answered. Built on 23 December, on the branch only: the group may turn the experimental encryption on, and the AI stays listed, gets no key and cannot post. The app says so before.
   - Recommended: Recommended: allowed, and the AI account then cannot read or post there. The file names no alternative.
   - Tasks that belong to it: `ai-4b-ai-devices-left-out-of-room-keys`
 - **A5 (AI design question).** May staff of equal rank act on each other's AIs? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
@@ -305,6 +305,38 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **Windows script: a Caddyfile you edited.** When a domain is given in a rerun of the Windows script, should it go on replacing a Caddyfile that you edited by hand?
   - Today: On the branch: it replaces the file, keeps a dated copy and says so.
   - Recommended: none is recorded.
+
+### Questions added in the night from 23 to 24 December
+
+None is urgent. "On the branch" means not in `main` and not live.
+
+- **Donations.** Should only you change who receives donations?
+  - Today: any admin can, here the careful side is not in place. It was left alone, because the change takes something away from your admins.
+  - Recommended: yes, only you.
+- **Word filter in a private chat.** When you let filters work in private chats, should a filter only stop the message and never shut somebody out of their own chat?
+  - Today: filters do nothing in private chats until you switch that on. After that one of them can also shut somebody out, and staff can undo it.
+  - Recommended: yes, only stop the message.
+- **Voice rooms inside a voice room.** Should they follow how long the outer room keeps its chat, also after a restart of the server?
+  - Today: another agent is building the recommended side.
+  - Recommended: yes when the outer room keeps it shorter, no when it keeps it longer.
+- **A reported private chat that both people deleted.** Should the open report keep its files?
+  - Today: no; the report keeps the words that were handed in.
+  - Recommended: leave it.
+- **Messages that run out of time.** Should their files stop opening too?
+  - Today: no. The files stay, and Wabi says so.
+  - Recommended: leave it and say so. The other ways: close them, or a choice for each room.
+- **`esm.sh` in `Caddyfile.tunnel`.** May the line that allows programs from that site be taken out?
+  - Today: it is still there. On the branch nothing loads from that site any more. The file belongs to your live server, so nobody touches it without your yes.
+  - Recommended: yes, together with the update.
+- **YouTube and Spotify players in the desktop app.** Should they run inside the app?
+  - Today: no; the app says so and offers the browser. YouTube's own program still runs in the app when somebody opens the shared video queue.
+  - Recommended: no.
+- **The power-cut repair from your own chat** (branch `claude/optimistic-wright-at1k0u`). Should it go into the audit branch now, or after the merge?
+  - Today: it is left out. It changes how stored files are read after a power cut. An agent read it and found it careful.
+  - Recommended: after the merge, with a rehearsal of its own.
+- **"My desk" and the tabs across the top.** Both are on hold, as you said. Nothing of them is built.
+- **Project VR.** Is it a project of its own (A), a part of Wabi (B), or for teachers who grade students (C)? Its card did not say enough to build from. Nothing is built.
+- **What the agent chose for phones.** Sharing into Wabi takes two steps, what was shared waits for one day, and planning and Lore rooms are not offered. The whole list is in [the plan](2026-12-23-phone-pictures-and-sharing.md). Say what you want different.
 
 ### What the held tasks wait for
 

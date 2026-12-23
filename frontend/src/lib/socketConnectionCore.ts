@@ -260,6 +260,11 @@ export class SocketManager {
 		this.heartbeat = new SocketHeartbeat(() => this.socketInstance?.disconnect());
 		this.reconnect = new SocketReconnectionManager();
 		onAuthSessionCleared((server) => {
+			// Asked by whose rooms are in memory: a sign-out may have ended the connection first.
+			if (this.messagesOf?.startsWith(`${server}|`)) {
+				this.keepMessagesFor(null);
+				forgetAccountPlaces();
+			}
 			if (normalizeServerUrl(this.currentServerUrl || '') !== server) return;
 			this.reconnect.cancelReconnect();
 			this.heartbeat.stop();
@@ -269,8 +274,6 @@ export class SocketManager {
 			this.currentServerUrl = null;
 			this.transition('disconnected');
 			this.clearAccountRoster();
-			this.keepMessagesFor(null);
-			forgetAccountPlaces();
 		});
 	}
 
