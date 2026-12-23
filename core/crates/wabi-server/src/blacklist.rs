@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -153,7 +153,16 @@ impl BlacklistManager {
     /// The entries in the file; None for a file with nothing at all in it, not
     /// even a comment.
     fn parse(path: &Path) -> anyhow::Result<Option<HashMap<String, BlacklistEntry>>> {
-        let file = File::open(path)?;
+        // Every save ends with a line break. A hand edit may not; but then a last
+        // line that has run out already was more likely cut off in its end time.
+        let mut end = [b'\n'];
+        let mut file = File::open(path)?;
+        if file.metadata()?.len() > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut end)?;
+            file.rewind()?;
+        }
+        let mut last_line_has_run_out = false;
         let reader = BufReader::new(file);
         let mut entries = HashMap::new();
         let mut nothing = true;
@@ -206,6 +215,8 @@ impl BlacklistManager {
                 None => None,
             };
 
+            last_line_has_run_out = expires_at.is_some_and(|ends| ends <= chrono::Utc::now().timestamp() as u64);
+
             let key = format!(
                 "{}:{}",
                 match entry_type {
@@ -226,6 +237,9 @@ impl BlacklistManager {
                     expires_at,
                 },
             );
+        }
+        if end != [b'\n'] && last_line_has_run_out {
+            anyhow::bail!("the last line of the blacklist seems to be cut off: it has no line break and its end time is over");
         }
         Ok((!nothing).then_some(entries))
     }
@@ -277,17 +291,11 @@ impl BlacklistManager {
         matches!(tokio::time::timeout(std::time::Duration::from_secs(1), owner.read()).await, Ok(owner) if *owner == Some(user_id))
     }
 
-    async fn has_no_owner(&self) -> bool {
-        let Some(owner) = self.owner.get() else { return false };
-        matches!(tokio::time::timeout(std::time::Duration::from_secs(1), owner.read()).await, Ok(owner) if owner.is_none())
-    }
-
     /// Check if a user ID is banned. While the list is not known, everybody but
     /// the owner counts as banned: a banned person must not come in through a
-    /// damaged file. On a server without an owner nobody can have been banned.
+    /// damaged file. (A server without accounts settles this at its start.)
     pub async fn is_user_banned(&self, user_id: i64) -> Option<BlacklistEntry> {
         let ban = self.user_ban_line(user_id).await?;
-        if self.is_unknown() && self.has_no_owner().await { return None; }
         if self.is_owner(user_id).await { None } else { Some(ban) }
     }
 

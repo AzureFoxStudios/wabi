@@ -283,12 +283,79 @@ async fn an_empty_ban_list_lets_in_the_owner_only() {
 }
 
 /// On a new server nobody was banned yet, and somebody has to become the owner.
+/// An empty file made beforehand, for a container, means nothing there.
 #[tokio::test]
-async fn an_empty_ban_list_does_not_stop_the_first_owner() {
+async fn an_empty_ban_list_does_not_stop_a_new_server() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("blacklist"), "").unwrap();
     let state = start(dir.path()).await.unwrap();
-    assert!(state.get_blacklist().await.unwrap().is_user_banned(1).await.is_none());
+    let owner = state.wdb.create_user("owner", None, "registered-test-hash").await.unwrap();
+    state.wdb.claim_owner(owner).await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    for user in [owner as i64, owner as i64 + 1] {
+        assert!(state.get_blacklist().await.unwrap().is_user_banned(user).await.is_none());
+    }
+}
+
+/// A server that configured admins run, without an owner, has bans to lose too.
+#[tokio::test]
+async fn an_empty_ban_list_lets_nobody_in_without_an_owner() {
+    let first = tempfile::tempdir().unwrap();
+    let state = start(first.path()).await.unwrap();
+    let banned = state.wdb.create_user("banned", None, "registered-test-hash").await.unwrap() as i64;
+    state.get_blacklist().await.unwrap().add_user(banned, "spam", None).await.unwrap();
+    let dir = copy_of(first.path());
+    std::fs::write(dir.path().join("blacklist"), "").unwrap();
+    let state = start(dir.path()).await.unwrap();
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(banned).await.is_some());
+}
+
+/// A timed ban whose end time was cut off reads as one that is over.
+#[tokio::test]
+async fn a_ban_list_cut_off_in_its_last_line_lets_nobody_in() {
+    let s = Server::start().await;
+    let until = chrono::Utc::now().timestamp() as u64 + 86_400;
+    let ben = s.ben as i64;
+    s.state.get_blacklist().await.unwrap().add_user(ben, "spam", Some(until)).await.unwrap();
+    let whole = std::fs::read(s.file("blacklist")).unwrap();
+    for cut in 1..20 {
+        let dir = copy_of(s.dir.path());
+        std::fs::write(dir.path().join("blacklist"), &whole[..whole.len() - cut]).unwrap();
+        if let Ok(state) = start(dir.path()).await {
+            assert!(state.get_blacklist().await.unwrap().is_user_banned(ben).await.is_some(), "cut by {cut}");
+        }
+    }
+    // Somebody's own edit without a line break at the end is fine.
+    let dir = copy_of(s.dir.path());
+    std::fs::write(dir.path().join("blacklist"), format!("user|{ben}|spam|0")).unwrap();
+    assert!(start(dir.path()).await.is_ok());
+}
+
+/// Repaired on the disk while the server runs: it still lets in the owner only,
+/// and the page says so.
+#[tokio::test]
+async fn the_page_names_the_ban_list_for_as_long_as_only_the_owner_gets_in() {
+    let first = Server::start().await;
+    let dir = copy_of(first.dir.path());
+    std::fs::write(dir.path().join("blacklist"), "").unwrap();
+    let s = first.on(dir).await;
+    std::fs::write(s.file("blacklist"), "# nobody is banned\n").unwrap();
+    assert!(!s.get("/channels", s.anna).await.0.is_success());
+    let rules = s.get("/admin/server-rules", s.owner).await.1;
+    assert_eq!((&rules["unreadableFiles"], &rules["startAgainFiles"]), (&json!(["blacklist.txt"]), &json!(["blacklist.txt"])));
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "blacklist.txt"})).await.0, StatusCode::OK);
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+}
+
+/// A name a member chose for a device does not move everybody's numbers.
+#[tokio::test]
+async fn a_members_own_words_do_not_move_the_account_numbers() {
+    let s = Server::start().await;
+    let device = json!({"endpoint": "https://push.example.org/x", "deviceId": "user-90000", "keys": {"auth": "tBHItJI5svbpez7KI4CCXg",
+        "p256dh": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM"}});
+    assert_eq!(s.call("POST", "/push/subscribe", s.anna, device).await.0, StatusCode::OK);
+    let s = s.after_a_crash().await;
+    assert!(s.state.wdb.create_user("next", None, "registered-test-hash").await.unwrap() < 1000);
 }
 
 /// A list in the place of the settings reads as "nothing set", which opens closed rooms.

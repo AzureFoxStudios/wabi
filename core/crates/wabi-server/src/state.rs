@@ -598,6 +598,7 @@ impl AppState {
             move |error: anyhow::Error| crate::small_files::stops_the_start(name, &path, error)
         };
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
+        let ban_list_was_there = Path::new(&config.blacklist_file).exists();
         blacklist.load_from_file().await
             .map_err(|error| crate::small_files::stops_the_start("blacklist.txt", Path::new(&config.blacklist_file), error))?;
         // One manager, shared with the private-access check below.
@@ -662,7 +663,7 @@ impl AppState {
         std::fs::create_dir_all(&wdb_data_dir)?;
 
         // Accounts that only these files still know keep their numbers.
-        let named_accounts = crate::named_accounts::highest(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
+        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
         let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
@@ -684,7 +685,7 @@ impl AppState {
                 .unwrap_or(false);
             ReqwestTransport::validate_peer_endpoint(&endpoint, allow_private_http)?;
             let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
-            wdb_config.commit_seq_floor = named_accounts;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             let root_key = match &wdb_config.bootstrap_source {
                 wabidb::crypto::bootstrap::BootstrapSource::Provided(key) => key,
                 _ => unreachable!("resolved WabiDB config always provides the root key"),
@@ -722,7 +723,7 @@ impl AppState {
             )
         } else {
             let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
-            wdb_config.commit_seq_floor = named_accounts;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             Arc::new(
                 WdbAdapter::open_with_modules(
                     wdb_config,
@@ -760,6 +761,16 @@ impl AppState {
         // legacy JSON file if needed). Must happen after the engine opens.
         let owner_val = Self::load_owner(wdb.as_ref(), &config.data_dir).await?;
         *owner_user_id.write().await = owner_val;
+
+        // Nobody can have been banned from a server without accounts, so an
+        // empty file made beforehand (for a container, say) means nothing there.
+        let has_accounts = wdb.list_users().await.map_or(true, |users| !users.is_empty());
+        if blacklist.is_unknown() && !has_accounts {
+            blacklist.nobody_is_banned().await?;
+        }
+        if !ban_list_was_there && has_accounts {
+            tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
+        }
 
         // Load persisted token-revocation state.
         let revocation_file = Self::revocation_file_path(&config.data_dir);

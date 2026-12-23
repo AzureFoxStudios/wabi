@@ -385,16 +385,22 @@ impl ReqwestTransport {
                     continue;
                 }
                 let sent_len = bytes.len();
-                Self::checked_response(
-                    self.authorized(
-                        self.client
-                            .put(endpoint)
-                            .header("x-wabi-sha256", sha256)
-                            .body(bytes),
-                    )?,
-                    "sidecar copy",
-                )
-                .await?;
+                let request = self.authorized(
+                    self.client
+                        .put(endpoint)
+                        .header("x-wabi-sha256", sha256)
+                        .body(bytes),
+                )?;
+                let answer = request.send().await.map_err(|error| Self::io_error("sidecar copy", error))?;
+                if answer.status() == reqwest::StatusCode::BAD_REQUEST {
+                    // An older receiver does not know this name. The others are
+                    // copied all the same.
+                    tracing::warn!(name, "replication: the receiver refuses this file; update it to the version of this server");
+                    continue;
+                }
+                if !answer.status().is_success() {
+                    return Err(invalid_peer_data("peer did not take a sidecar"));
+                }
                 budget -= sent_len;
             } else if remote.contains_key(*name) {
                 // `jwt_secret` is not in NAMES, so it is never sent or deleted here.

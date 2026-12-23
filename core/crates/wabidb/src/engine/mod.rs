@@ -83,11 +83,13 @@ pub struct WabiDbConfig {
     /// [`key_check`].
     pub accept_unmatched_root_key: bool,
 
-    /// Never give out a commit number at or below this one. Accounts are
-    /// numbered by the commit that made them, and files outside the engine name
-    /// accounts: when only the database is put back from a backup, a number
-    /// they still name must not go to somebody else. 0: no such number.
-    pub commit_seq_floor: u64,
+    /// Account numbers that files outside the engine name. An account is
+    /// numbered by the commit that made it, so when only the database is put
+    /// back from a backup, such a number must not go to somebody else: commits
+    /// continue above the highest. One that lies further than
+    /// [`PLAUSIBLE_AHEAD`] above the newest entry is a typing error, or somebody's
+    /// invention, and is not followed.
+    pub numbers_in_use: Vec<u64>,
 }
 
 impl WabiDbConfig {
@@ -102,7 +104,7 @@ impl WabiDbConfig {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         }
     }
 
@@ -117,7 +119,7 @@ impl WabiDbConfig {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         }
     }
 
@@ -132,10 +134,13 @@ impl WabiDbConfig {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         }
     }
 }
+
+/// See [`WabiDbConfig::numbers_in_use`].
+pub const PLAUSIBLE_AHEAD: u64 = 10_000_000;
 
 /// The main WabiDB engine. Holds all runtime components: sequencer,
 /// projection state, dispatcher, subscription engine, and lock-file tracking.
@@ -638,16 +643,21 @@ impl WabiDbEngine {
             .max(saved_watermark)
             .max(model_claimed_seq)
             .max(manifest_high_seq);
-        if config.commit_seq_floor > recovered_high_seq {
+        let newest_entry = recovered_high_seq;
+        let recovered_high_seq = config
+            .numbers_in_use
+            .iter()
+            .copied()
+            .filter(|number| *number <= newest_entry.saturating_add(PLAUSIBLE_AHEAD))
+            .fold(newest_entry, u64::max)
+            .min(crate::projections::read_model::MAX_COMMIT_SEQ.max(newest_entry));
+        if recovered_high_seq > newest_entry {
             tracing::warn!(
-                "files beside the database name account {}, but the newest entry of the database is \
-                 {recovered_high_seq}: it seems that only the database was put back from a backup. \
-                 New accounts get higher numbers than that",
-                config.commit_seq_floor
+                "files beside the database name account {recovered_high_seq}, but the newest entry of \
+                 the database is {newest_entry}: it seems that only the database was put back from a \
+                 backup. New accounts get higher numbers than that"
             );
         }
-        let recovered_high_seq = recovered_high_seq
-            .max(config.commit_seq_floor.min(crate::projections::read_model::MAX_COMMIT_SEQ));
         if recovered_high_seq > 0 {
             tracing::info!(
                 "sequencer continuing above commit_seq {recovered_high_seq} \
@@ -2687,7 +2697,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         assert_eq!(engine.bootstrap_key(), &[0xABu8; 32]);
@@ -2781,7 +2791,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(matches!(err, WabiError::Corrupt { .. }), "got {err:?}");
@@ -2800,7 +2810,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         assert!(new_dir.exists());
@@ -2819,7 +2829,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(matches!(err, WabiError::KeychainUnavailable), "got {err:?}");
@@ -2837,7 +2847,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         let lock_path = dir.path().join(".lock");
@@ -2874,7 +2884,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config).await.unwrap();
         let manifest_path = dir.path().join("storage-manifest.json");
@@ -2896,7 +2906,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config.clone()).await.unwrap();
 
@@ -2920,7 +2930,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let _engine = WabiDbEngine::open(config).await.unwrap();
         let cidx_dir = dir.path().join("global").join("commit-index");
@@ -2948,7 +2958,7 @@ mod tests {
             // This old compatibility input no longer changes lock ownership.
             test_boot_wallclock_override: Some(std::time::SystemTime::now()),
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         // Its PID and timestamp are diagnostic only. With no OS lock owner,
         // a prior process's file is reusable without removal.
@@ -2971,7 +2981,7 @@ mod tests {
             sync_transport: None,
             test_boot_wallclock_override: Some(SystemTime::now() + Duration::from_secs(3600)),
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let err = WabiDbEngine::open(config).await.unwrap_err();
         assert!(

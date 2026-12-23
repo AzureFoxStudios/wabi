@@ -275,7 +275,7 @@ fn wrong_root_key_text(data_dir: &Path, from_env: bool, file_fits: bool) -> Stri
     };
     format!(
         "Wabi did not start: this is not the key of this data. The key came from {origin}, and it opens none of the stored \
-         entries that were tried. Nothing stored was changed, and nothing is lost: with the right key everything is there. {advice} \
+         entries that were tried. Nothing in the database was changed, and nothing is lost: with the right key everything is there. {advice} \
          Only if the right key is lost for good: make a copy of the whole data folder, then start once with {ACCEPT_LOST_ROOT_KEY}=yes. \
          More: docs/deployment/BACKUP_AND_RECOVERY.md, \"The wrong root key\"."
     )

@@ -49,7 +49,9 @@ pub const FILES: &[SmallFile] = &[
         |state| crate::ai_connections::read_file(Path::new(&state.config.data_dir)).is_err()),
     file("blacklist.txt", "who is banned from the server or from a room",
         "If nobody is banned, the owner can say so in Admin › Rules overview, or write one line that begins with # into it.",
-        |state| crate::blacklist::BlacklistManager::is_damaged_at(&state.config.blacklist_file)),
+        |state| crate::blacklist::BlacklistManager::is_damaged_at(&state.config.blacklist_file)
+            // Repaired on the disk alone: it still holds that only the owner gets in.
+            || state.blacklist.try_read().is_ok_and(|bans| bans.as_ref().is_some_and(|bans| bans.is_unknown()))),
     file("bot_ai_sponsors.json", "who pays for which bot", "The owner can repair it on the Assistant page of a Project.",
         |state| state.bot_sponsors.file_is_damaged()),
     file("bot_post_policy.json", "in which rooms a bot may write without being asked",

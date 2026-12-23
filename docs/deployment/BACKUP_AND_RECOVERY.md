@@ -28,7 +28,7 @@ JWT material is also sensitive. Losing/rotating it is primarily a session/login 
 
 *On the audit branch only, 23 December 2026.*
 
-Everything in the database is locked with one key: the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins. At every start, before anything is written, Wabi tries the key on the newest, a middle and the first stored entry. When all three can be read and the key opens none of them (and none of up to 64 more), Wabi does not start and says that this is not the key of this data, where the key came from, and what to do. It never prints a key and changes nothing stored.
+Everything in the database is locked with one key: the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins. At every start, before anything is written, Wabi tries the key on the newest, a middle and the first stored entry. When the key opens none of them and none of up to 64 more, Wabi does not start and says that this is not the key of this data, where the key came from, and what to do. It never prints a key and changes nothing in the database. One damaged entry does not switch the check off; only when too few entries can be read to tell does Wabi start as before.
 
 - **The key came from `.env`:** if the line was added or changed, put the old value back, or take the line out if the server used its own file before. The message says so when the file does fit.
 - **The key came from the file:** put the `root_key` that belongs to this data back; it is in every full backup.
@@ -51,7 +51,7 @@ Two mistakes around this moment were repaired. In older versions an entry writte
 
 Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy, never switches something on, and never lets somebody in who was kept out. Admin › Rules overview names every damaged file to the owner and admins.
 
-**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
+**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
 1. Copy the damaged file to a safe place.
 2. Put the one from the newest backup in its place, best together with the rest of that backup.
@@ -66,6 +66,8 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 **`admin_policies.json`:** nobody new can join, bots are paused and no setting can be saved. Put a backup back, or, as the owner, choose "Start again" in Admin › Rules overview. It asks for the password, keeps the damaged file, and sets every rule to its strictest value: joining closed, bots paused, nothing handed to admins. The server's name and pictures are empty. Then open again what you want.
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
+
+**A missing file is not a damaged one:** Wabi begins a new one, as on a new server. If `blacklist.txt` is missing on a server that has accounts, everybody who was banned can come in again; the log warns about it. After a restore, check that the small files are there.
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 

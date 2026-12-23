@@ -262,7 +262,7 @@ async fn populate_engine(data_dir: &std::path::Path, n: u64) {
         sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
     engine.get_or_create_stream_key("ch_crash").await.unwrap();
@@ -295,7 +295,7 @@ async fn verify_recovery(data_dir: &std::path::Path, expected_prior_count: u64) 
         sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
     engine.get_or_create_stream_key("ch_crash").await.unwrap();
@@ -362,7 +362,7 @@ fn run_crash_child() {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         engine.get_or_create_stream_key("ch_crash").await.unwrap();
@@ -583,7 +583,7 @@ fn crash_config(data_dir: &std::path::Path) -> WabiDbConfig {
         sync_transport: None,
         test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
-        commit_seq_floor: 0,
+        numbers_in_use: Vec::new(),
     }
 }
 
@@ -1251,7 +1251,7 @@ async fn restart_never_reuses_commit_seq() {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         engine.get_or_create_stream_key("ch_crash").await.unwrap();
@@ -1291,7 +1291,7 @@ async fn restart_never_reuses_commit_seq() {
             sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
-            commit_seq_floor: 0,
+            numbers_in_use: Vec::new(),
         };
         let engine = super::reopen_after_drop(config, None).await.unwrap();
         engine.get_or_create_stream_key("ch_crash").await.unwrap();

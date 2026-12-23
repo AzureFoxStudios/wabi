@@ -268,3 +268,46 @@ async fn many_streams_are_looked_through_quickly() {
     println!("5,000 streams, 65 records: {:?}", started.elapsed());
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
+
+/// One commit that is damaged, or set aside by the operator, does not switch the
+/// check off for all the others. The right key is never refused for it.
+#[tokio::test]
+async fn one_unreadable_commit_does_not_end_the_check() {
+    for quarantined in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        session(dir.path(), RIGHT, 50).await;
+        let engine = WabiDbEngine::open(config(dir.path(), RIGHT)).await.unwrap();
+        engine.projection_state().save_snapshot(dir.path()).unwrap();
+        engine.close_for_tests().await.unwrap();
+        if quarantined {
+            super::quarantine::append(dir.path(), 1).unwrap();
+        } else {
+            let path = segment(dir.path());
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[60] ^= 1;
+            std::fs::write(&path, bytes).unwrap();
+        }
+        assert!(matches!(try_root_key(dir.path(), &OTHER).await.unwrap(), KeyVerdict::OpensNone { tried } if tried > 40));
+        refused(dir.path(), OTHER).await;
+        session(dir.path(), RIGHT, 1).await;
+    }
+}
+
+/// A number that a file beside the database names is not given out, and one no
+/// real server comes near moves nothing.
+#[tokio::test]
+async fn numbers_in_use_are_skipped_and_wild_ones_are_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    session(dir.path(), RIGHT, 5).await;
+    let mut named = config(dir.path(), RIGHT);
+    named.numbers_in_use = vec![3, 40, 999_999_999_999];
+    let engine = WabiDbEngine::open(named).await.unwrap();
+    write(&engine, "ch_notes", 1).await;
+    assert_eq!(engine.projection_state().applied_commit_seq(), 41);
+    engine.close_for_tests().await.unwrap();
+    crate::engine::ProjectionState::remove_saved_projections_for_tests(dir.path());
+    let engine = WabiDbEngine::open(config(dir.path(), RIGHT)).await.unwrap();
+    write(&engine, "ch_notes", 1).await;
+    assert_eq!(engine.projection_state().applied_commit_seq(), 42);
+    engine.close_for_tests().await.unwrap();
+}

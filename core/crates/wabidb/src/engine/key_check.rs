@@ -6,12 +6,15 @@
 //! key. The check reads the commit index and a few stored records. It changes
 //! nothing on disk and never prints a key.
 //!
-//! The newest, a middle and the first commit are tried. A refusal needs all
-//! three to be readable and none to open; before that verdict up to
-//! [`EXTRA_NEWEST`] + [`EXTRA_SPREAD`] more commits are tried, and one that
-//! opens is enough. Whatever cannot be decided is not a reason to refuse: no
-//! commits, records that cannot be read or are damaged, quarantined commits,
-//! and records from before encryption.
+//! The newest, a middle and the first commit are tried. When none of them opens,
+//! up to [`EXTRA_NEWEST`] + [`EXTRA_SPREAD`] more are, and one that opens is
+//! enough to go on. A refusal needs the first three to be readable, or
+//! [`ENOUGH`] readable ones among all: one damaged commit must not switch the
+//! check off. A record counts as readable only when its bytes are exactly those
+//! the commit index names, so the right key opens every one that counts.
+//! Whatever cannot be decided is not a reason to refuse: no commits, records
+//! that cannot be read or are damaged, quarantined commits, and records from
+//! before encryption.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,13 +26,15 @@ use crate::stream_log::segment_reader::record_at_offset;
 
 const EXTRA_NEWEST: usize = 32;
 const EXTRA_SPREAD: usize = 32;
+/// So many commits the key does not open are a verdict beside unreadable ones.
+const ENOUGH: usize = 3;
 
 /// What the check found. The numbers are commit numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyVerdict {
     /// The key opened at least one commit; it did not open the listed ones.
     Opens { not_opened: Vec<u64> },
-    /// Every commit tried could be read and the key opened none of them.
+    /// Enough of the commits tried could be read and the key opened none of them.
     OpensNone { tried: usize },
     /// Nothing to try, or not enough of it could be read.
     Undecided,
@@ -95,11 +100,8 @@ pub(crate) async fn check(
     if opened {
         return KeyVerdict::Opens { not_opened };
     }
-    if undecided {
-        return KeyVerdict::Undecided;
-    }
 
-    // About to refuse: look harder first.
+    // Look harder before a refusal, and before giving up on an answer.
     let mut more: BTreeSet<usize> = (0..EXTRA_NEWEST).filter_map(|back| last.checked_sub(back)).collect();
     more.extend((1..=EXTRA_SPREAD).map(|part| last * part / (EXTRA_SPREAD + 1)));
     for index in more.into_iter().rev().filter(|index| !first_look.contains(index)) {
@@ -112,6 +114,9 @@ pub(crate) async fn check(
             Tried::Refused => not_opened.push(seq),
             Tried::Unreadable => {}
         }
+    }
+    if undecided && not_opened.len() < ENOUGH {
+        return KeyVerdict::Undecided;
     }
     KeyVerdict::OpensNone { tried: not_opened.len() }
 }
