@@ -5,7 +5,6 @@
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
 	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
-	import { themeStore } from '$lib/theme/themeStore';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
@@ -47,7 +46,6 @@
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
-	import ModelViewer3D from './plugins/ModelViewer3D.svelte';
 	import YouTubeWatchEmbed from './plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from './plugins/SpotifyControlsEmbed.svelte';
 	import type { BlendImportSettingsPayload } from './plugins/BlendImportSettingsModal.svelte';
@@ -334,10 +332,6 @@
 		reactionPickerChannelId = null;
 	}
 
-	function openModelInDedicatedTab(src: string, fileName: string): void {
-		openModelViewport(src, fileName);
-		mobileTabQueue.setActiveTab(MODEL_VIEWPORT_TAB_TOKEN);
-	}
 	function formatTime(timestamp: number): string {
 		const t = Number(timestamp);
 		if (!Number.isFinite(t) || Number.isNaN(new Date(t).getTime())) return '—';
@@ -1907,6 +1901,15 @@
 		enlargedImage = imageUrl;
 		currentImageGallery = gallery.length > 0 ? gallery : [imageUrl];
 	}
+	/** The name a file was shared under, for the viewer's title. */
+	function sharedFileName(url: string): string | null {
+		for (const message of messages) {
+			if (message.fileUrl && getFileUrl(message.fileUrl) === url) return message.fileName ?? null;
+			const file = message.files?.find((entry) => entry.fileUrl && getFileUrl(entry.fileUrl) === url);
+			if (file) return file.fileName;
+		}
+		return null;
+	}
 	function closeEnlargedImage() {
 		enlargedImage = null;
 		currentImageGallery = [];
@@ -2194,10 +2197,10 @@
 
 <div class="ml-stream" class:messages-pane={standaloneStream} use:attachStreamList>
 {#if canUseDeletionMode && deletionModeEnabled}
-	<div class="moderation-delete-toolbar active" role="region" aria-label={$_('msgl.deletion_active')}>
-		<span class="moderation-delete-dot" aria-hidden="true"></span>
+	<div class="moderation-delete-toolbar" role="region" aria-label={$_('msgl.deletion_active')}>
+		<span class="w-dot w-dot--danger" aria-hidden="true"></span>
 		<span class="moderation-delete-hint">{$_('msgl.deletion_hint')}</span>
-		<button type="button" class="moderation-delete-exit" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
+		<button type="button" class="w-btn w-btn--sm" on:click={toggleDeletionMode}>{$_('msgl.exit_deletion')}</button>
 	</div>
 {/if}
 
@@ -2305,7 +2308,6 @@
 			{gifCaptionStyleClass}
 			deletionCountdownMode={deletionCountdownMode}
 			currentChannel={activeChannelId}
-			themeStore={$themeStore}
 			displayEnhancementSettingsStore={$displayEnhancementSettingsStore}
 			chatFilterStore={$chatFilterStore}
 			quickReactionSettingsStore={$quickReactionSettingsStore}
@@ -2344,7 +2346,6 @@
 			onImageContextMenu={handleImageContextMenu}
 			onDownloadAttachment={downloadAttachment}
 			onOpenBlendImportSettings={openBlendImportSettings}
-			onOpenModelInDedicatedTab={openModelInDedicatedTab}
 			onOpenMapPanel={openMapPanel}
 			onOpenFullMapTab={openFullMapTab}
 			onOpenPreferredMapSurface={openPreferredMapSurface}
@@ -2419,6 +2420,7 @@
 	{blendImportFileName}
 	{blendImportSubmitting}
 	{currentImageGallery}
+	{sharedFileName}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
 	personalPinsEnabled={$displayEnhancementSettingsStore.personalPinsEnabled}
 	{isOwnMessage}
@@ -2484,56 +2486,20 @@
 	.moderation-delete-toolbar {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2, 8px);
-		margin: var(--space-2, 8px) var(--space-4, 16px);
-		padding: var(--space-2, 8px) var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 42%, transparent);
-		border-radius: var(--radius-lg, 12px);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, var(--bg-secondary, #171a2d));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-sm, 13px);
+		gap: 10px;
 		width: fit-content;
+		margin: 8px var(--w-gutter);
+		padding: 6px 6px 6px 12px;
+		border: var(--w-bw) solid color-mix(in srgb, var(--w-danger) 45%, transparent);
+		border-radius: var(--radius-md);
+		background: color-mix(in srgb, var(--w-danger) 7%, var(--w-bg));
+		color: var(--w-text);
+		font: var(--w-t-small);
 	}
-
-	.moderation-delete-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--color-danger, #ef4444);
-		flex-shrink: 0;
-		animation: moderation-delete-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes moderation-delete-pulse {
-		0%, 100% { opacity: 1; }
-		50% { opacity: 0.35; }
-	}
-
-	.moderation-delete-exit {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: 26px;
-		padding: 0 var(--space-3, 12px);
-		border: 1px solid color-mix(in srgb, var(--border, #2f3450) 86%, transparent);
-		border-radius: var(--radius-md, 8px);
-		background: var(--surface-button, rgba(255, 255, 255, 0.06));
-		color: var(--text-primary, #fff);
-		font-size: var(--font-size-xs, 12px);
-		font-weight: 700;
-		cursor: pointer;
-		flex-shrink: 0;
-	}
-
-	.moderation-delete-exit:hover {
-		border-color: color-mix(in srgb, var(--color-danger, #ef4444) 52%, transparent);
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 18%, transparent);
-	}
-
 	.moderation-delete-hint {
 		min-width: 0;
-		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

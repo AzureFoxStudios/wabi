@@ -166,7 +166,7 @@
 {/if}
 
 <style>
-	.peer-row { display: grid; gap: 8px; padding: 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
+	.peer-row { display: grid; gap: 8px; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.peer-warning, .peer-note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
 	.peer-warning { color: var(--w-text); }
 	.peer-note.is-error { color: var(--w-danger); }

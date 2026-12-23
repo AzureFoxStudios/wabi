@@ -3,7 +3,7 @@
    Nothing in the app renders the old to-do list (`.todo-container`) or opens this dialog any
    more (the Planner's task dialog is KanbanTaskModal / PlannerTaskDialog); the list rules are
    gone and the dialog keeps a small role-based frame until the wave-2 dead-code sweep removes
-   it. Every rule stays inside :where(.todo-container, .todo-task-modal), so nothing here can
+   it. Every rule stays inside :where(.todo-task-modal), so nothing here can
    reach another dialog, form or button in the app.
    ========================================================================== */
 
@@ -18,7 +18,7 @@
 	background: var(--w-scrim);
 }
 
-:where(.todo-container, .todo-task-modal) .modal {
+:where(.todo-task-modal) .modal {
 	box-sizing: border-box;
 	width: 100%;
 	max-width: 560px;
@@ -32,7 +32,7 @@
 	font: var(--w-t-ui);
 }
 
-:where(.todo-container, .todo-task-modal) .modal-header {
+:where(.todo-task-modal) .modal-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -40,11 +40,11 @@
 	padding: 8px 16px 8px 24px;
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
-:where(.todo-container, .todo-task-modal) .modal-header h2 {
+:where(.todo-task-modal) .modal-header h2 {
 	margin: 0;
 	font: var(--w-t-title);
 }
-:where(.todo-container, .todo-task-modal) .close-btn {
+:where(.todo-task-modal) .close-btn {
 	width: 32px;
 	height: 32px;
 	border: 0;
@@ -54,24 +54,24 @@
 	font: 400 calc(20px * var(--w-fs)) / 1 var(--w-sans);
 	cursor: pointer;
 }
-:where(.todo-container, .todo-task-modal) .close-btn:hover {
+:where(.todo-task-modal) .close-btn:hover {
 	background: var(--w-raise);
 	color: var(--w-text);
 }
 
-:where(.todo-container, .todo-task-modal) form {
+:where(.todo-task-modal) form {
 	padding: 24px;
 }
-:where(.todo-container, .todo-task-modal) .form-group {
+:where(.todo-task-modal) .form-group {
 	margin-bottom: 16px;
 }
-:where(.todo-container, .todo-task-modal) .form-group label {
+:where(.todo-task-modal) .form-group label {
 	display: block;
 	margin-bottom: 6px;
 	color: var(--w-text);
 	font: var(--w-t-label);
 }
-:where(.todo-container, .todo-task-modal) .form-group :is(input, textarea, select) {
+:where(.todo-task-modal) .form-group :is(input, textarea, select) {
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 38px;
@@ -82,20 +82,20 @@
 	color: var(--w-text);
 	font: var(--w-t-ui);
 }
-:where(.todo-container, .todo-task-modal) .form-group textarea {
+:where(.todo-task-modal) .form-group textarea {
 	padding: 8px 10px;
 }
-:where(.todo-container, .todo-task-modal) .form-group :is(input, textarea, select):focus {
+:where(.todo-task-modal) .form-group :is(input, textarea, select):focus {
 	border-color: var(--w-accent);
 	box-shadow: var(--w-ring);
 	outline: none;
 }
-:where(.todo-container, .todo-task-modal) .form-row {
+:where(.todo-task-modal) .form-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	gap: 12px;
 }
-:where(.todo-container, .todo-task-modal) .checkbox-label {
+:where(.todo-task-modal) .checkbox-label {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -103,16 +103,16 @@
 	color: var(--w-text);
 	cursor: pointer;
 }
-:where(.todo-container, .todo-task-modal) .checkbox-label input[type='checkbox'] {
+:where(.todo-task-modal) .checkbox-label input[type='checkbox'] {
 	accent-color: var(--w-accent);
 }
-:where(.todo-container, .todo-task-modal) .form-actions {
+:where(.todo-task-modal) .form-actions {
 	display: flex;
 	justify-content: flex-end;
 	gap: 8px;
 	margin-top: 24px;
 }
-:where(.todo-container, .todo-task-modal) :is(.cancel-btn, .submit-btn) {
+:where(.todo-task-modal) :is(.cancel-btn, .submit-btn) {
 	height: 32px;
 	padding: 0 12px;
 	border: var(--w-bw) solid transparent;
@@ -122,27 +122,27 @@
 	font: var(--w-t-label);
 	cursor: pointer;
 }
-:where(.todo-container, .todo-task-modal) .cancel-btn:hover {
+:where(.todo-task-modal) .cancel-btn:hover {
 	background: var(--w-raise);
 	color: var(--w-text);
 }
 /* The primary is ink on paper (§7.1), never a label on an accent fill. */
-:where(.todo-container, .todo-task-modal) .submit-btn {
+:where(.todo-task-modal) .submit-btn {
 	border-color: var(--w-text);
 	background: var(--w-text);
 	color: var(--w-bg);
 }
-:where(.todo-container, .todo-task-modal) .submit-btn:disabled {
+:where(.todo-task-modal) .submit-btn:disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
-:where(.todo-container, .todo-task-modal) .signature {
+:where(.todo-task-modal) .signature {
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
 
 @media (max-width: 600px) {
-	:where(.todo-container, .todo-task-modal) .form-row {
+	:where(.todo-task-modal) .form-row {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';
@@ -55,8 +56,8 @@
 		}}
 	>
 		<div class="modal-header">
-			<h2>{new Date($selectedDate).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
-			<button class="close-btn" on:click={closeModal}>&times;</button>
+			<h2>{new Date($selectedDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+			<button type="button" class="w-ibtn" aria-label={$_('common.close')} title={$_('common.close')} on:click={closeModal}><Icon name="x" /></button>
 		</div>
 		<div class="day-detail-content">
 			{#if selectedDayEvents.length > 0}
@@ -66,7 +67,7 @@
 						{#each selectedDayEvents as event}
 							<li>
 								<button class="event-detail-item" on:click={() => openEditModal(event)}>
-									<div class="event-color" style="background-color: {event.color || '#5865f2'}"></div>
+									<div class="event-color" style="background-color: {event.color || 'var(--w-mute)'}"></div>
 									<div class="event-details">
 										<span class="event-title">{event.title}</span>
 										<div class="event-meta">
@@ -77,11 +78,11 @@
 											{/if}
 											{#if (event.signatures?.length ?? 0) > 0}
 												<span class="signature" title={$_('day_modal.signed_off', { values: { names: event.signatures!.map((s) => s.name).join(', ') } })}>
-													✍ {event.signatures!.map((s) => s.name).join(', ')}
+													<Icon name="pencil" size={12} /> {event.signatures!.map((s) => s.name).join(', ')}
 												</span>
 											{:else if event.signedBy}
 												<span class="signature" title={$_('day_modal.signed_by', { values: { name: event.signedBy } })}>
-													✍ {event.signedBy}
+													<Icon name="pencil" size={12} /> {event.signedBy}
 												</span>
 											{/if}
 										</div>
@@ -118,7 +119,6 @@
 											{/if}
 										</div>
 									</div>
-									<span class="task-check" title={$_('day_modal.mark_complete')}>&#10003;</span>
 								</button>
 							</li>
 						{/each}
@@ -131,7 +131,7 @@
 			{/if}
 
 			<button class="add-event-btn" on:click={() => { closeModal(); openAddModal(new Date($selectedDate)); }} disabled={isReadOnly} title={isReadOnly ? $_('sprint_modal.read_only_mode') : $_('day_modal.add_event_day')}>
-				+ {$_('day_modal.add_event')}
+				<Icon name="plus" size={14} />{$_('day_modal.add_event')}
 			</button>
 		</div>
 	</div>

@@ -147,7 +147,7 @@
 		onSelectView: (view: WorkspaceViewKey) => void;
 		canOpenWhiteboard?: boolean;
 		activityBadge?: string;
-		/** The current channel's kind names the Chat tab (Threads, Wiki, Gallery). */
+		/** The current channel's kind names the Chat tab (Threads, Wiki, Gallery, Project). */
 		channelKind?: string | null;
 		variant?: 'folio' | 'trigger';
 	} = $props();
@@ -162,7 +162,9 @@
 						? $_('places.wiki')
 						: channelKind === 'gallery'
 							? $_('places.gallery')
-							: $_('places.chat');
+							: channelKind === 'planning' || channelKind === 'lore'
+								? $_('places.project')
+								: $_('places.chat');
 			case 'files': return $_('places.files');
 			case 'whiteboard': return $_('places.whiteboard');
 			case 'voice': return $_('places.calls');

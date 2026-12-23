@@ -59,6 +59,8 @@
 		retention?: PrivacyPolicy | string | null;
 		/** Show the retention chip (when not kept until deleted). Colophon: on; chips: off. */
 		showRetention?: boolean;
+		/** Colophon: words after the retention chip, on its line ("AI space"). */
+		aside?: string | null;
 		/** Side the popover prefers. Colophon: above; header chip: below. */
 		placement?: 'top' | 'bottom';
 		class?: string;
@@ -74,6 +76,7 @@
 		room = null,
 		retention,
 		showRetention,
+		aside = null,
 		placement,
 		class: className = ''
 	}: Props = $props();
@@ -104,7 +107,7 @@
 	let measured = $state<Fit | null>(null);
 	const fit = $derived<Fit>(measured ?? (shortOnly ? 'short' : 'full'));
 	const sentence = $derived(fit === 'full' ? desktop.sentence : phone.sentence);
-	const hasRest = $derived(Boolean(desktop.sentence || phone.sentence || kept));
+	const hasRest = $derived(Boolean(desktop.sentence || phone.sentence || kept || aside));
 
 	$effect(() => {
 		const box = rest;
@@ -125,7 +128,8 @@
 			else {
 				const sentenceFits = width(short.querySelector('.privacy-badge__sentence')) <= room;
 				const chipFits = width(short.querySelector('.privacy-badge__kept')) <= room;
-				measured = sentenceFits && chipFits ? 'wrap' : 'stack';
+				const asideFits = width(short.querySelector('.privacy-badge__aside-copy')) <= room;
+				measured = sentenceFits && chipFits && asideFits ? 'wrap' : 'stack';
 			}
 		};
 		decide();
@@ -166,6 +170,7 @@
 {#snippet measure(text: string)}
 	{#if text}<span class="privacy-badge__sentence">{text}</span>{/if}
 	{@render keptChip()}
+	{#if aside}<span class="privacy-badge__aside-copy">{aside}</span>{/if}
 {/snippet}
 
 {#if variant === 'colophon'}
@@ -194,6 +199,7 @@
 					<span class="privacy-badge__sentence" id={sentenceId}>{sentence}</span>
 				{/if}
 				{@render keptChip()}
+				{#if aside}<span class="privacy-badge__aside">{aside}</span>{/if}
 			</span>
 			<span class="privacy-badge__rest" aria-hidden="true" bind:this={rest}>
 				{#if !shortOnly}

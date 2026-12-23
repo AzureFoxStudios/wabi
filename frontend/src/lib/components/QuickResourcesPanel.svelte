@@ -21,6 +21,7 @@
 	import PrivacyBadge from './PrivacyBadge.svelte';
 	import QuickScratchpad from './QuickScratchpad.svelte';
 	import { openNotesSurface } from '$lib/notesWorkspace';
+	import { floatScratchpad, scratchpadOut, stowScratchpad } from '$lib/scratchpadPanel';
 
 	/*
 	 * The Scratchpad tray (design contract §7.21, §8.4): the companion's 80px footer band, on the
@@ -60,8 +61,14 @@
 	const SAVED_HERE = $_('locality.saved_on_device');
 	const FAILED_STATES = new Set([$_('qsp.failed'), $_('qsp.conflict'), $_('server_health.not_available')]);
 	let scratchpadOpened = false;
-	$: if (!collapsed && !showingDm) scratchpadOpened = true;
-	$: bandStatus = scratchpadOpened ? scratchStatus || SAVED_HERE : SAVED_HERE;
+	$: if (!collapsed && !showingDm && !$scratchpadOut) scratchpadOpened = true;
+	// Out as a panel of its own, it is not here too (one copy of a note's editor at a time).
+	$: if ($scratchpadOut) {
+		scratchpadOpened = false;
+		if (!showingDm) collapsed = true;
+	}
+	$: padElsewhere = $scratchpadOut && !showingDm;
+	$: bandStatus = $scratchpadOut ? $_('qrp.pad_out') : scratchpadOpened ? scratchStatus || SAVED_HERE : SAVED_HERE;
 	// Autosave flips between "Saving…" and "Saved" as someone types: only a failure is announced,
 	// and only while collapsed (expanded, the editor's own notice is the alert).
 	$: bandAlert = collapsed && FAILED_STATES.has(scratchStatus) ? $_('qrp.alert', { values: { status: scratchStatus } }) : '';
@@ -155,6 +162,17 @@
 	function openFullNotes(): void {
 		if (scratchpad) scratchpad.openFull();
 		else openNotesSurface();
+	}
+
+	let tray: HTMLElement;
+	function liftOut(): void {
+		const { left, top } = tray.getBoundingClientRect();
+		floatScratchpad({ x: left + ($layoutStore.stubSide === 'left' ? 24 : -24), y: top - 24 });
+	}
+
+	function putBack(): void {
+		stowScratchpad();
+		expand();
 	}
 
 	function openFullDms(): void {
@@ -256,6 +274,7 @@
 </script>
 
 <section
+	bind:this={tray}
 	class="scratch-tray"
 	class:is-collapsed={collapsed}
 	class:is-resizing={isResizing}
@@ -370,6 +389,9 @@
 				<Icon name="expand" size={16} />
 			</button>
 		{/if}
+		{#if !showingDm && !$scratchpadOut}
+			<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('qrp.float_pad')} title={$_('qrp.float_pad')} on:click={liftOut}><Icon name="float" size={16} /></button>
+		{/if}
 		<span class="sr-only" role="alert">{bandAlert}</span>
 		<button
 			bind:this={toggleButton}
@@ -378,10 +400,11 @@
 			class="w-ibtn w-ibtn--sm scratch-toggle"
 			aria-expanded={!collapsed}
 			aria-controls={`${trayId}-body`}
-			aria-label={collapsed ? $_('qrp.expand') : $_('qrp.collapse')}
-			on:click={toggle}
+			aria-label={padElsewhere ? $_('qrp.put_back') : collapsed ? $_('qrp.expand') : $_('qrp.collapse')}
+			title={padElsewhere ? $_('qrp.put_back') : undefined}
+			on:click={padElsewhere ? putBack : toggle}
 		>
-			<Icon name={collapsed ? 'chevUp' : 'chevDown'} size={16} />
+			<Icon name={padElsewhere ? 'sidebarRight' : collapsed ? 'chevUp' : 'chevDown'} size={16} />
 		</button>
 	</div>
 </section>

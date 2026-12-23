@@ -74,12 +74,12 @@
 				{/if}
 			</div>
 			<div class="surface-buttons">
-				<button class="ghost-button" type="button" on:click={() => dispatch('rotateView', -15)}>{$_('map_details.rotate_left')}</button>
-				<button class="ghost-button" type="button" on:click={() => dispatch('rotateView', 15)}>{$_('map_details.rotate_right')}</button>
-				<button class="ghost-button" type="button" on:click={() => dispatch('resetNorth')} disabled={viewRotation === 0}>{$_('map_details.north')}</button>
-				<button class="ghost-button" type="button" on:click={() => dispatch('resetCustomMapView')}>{$_('map_details.reset_view')}</button>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('rotateView', -15)}>{$_('map_details.rotate_left')}</button>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('rotateView', 15)}>{$_('map_details.rotate_right')}</button>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('resetNorth')} disabled={viewRotation === 0}>{$_('map_details.north')}</button>
+				<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('resetCustomMapView')}>{$_('map_details.reset_view')}</button>
 				{#if placingPoiIndex >= 0}
-					<button class="ghost-button danger" type="button" on:click={() => dispatch('cancelPoiPlacement')}>{$_('map_details.cancel_placement')}</button>
+					<button class="w-btn w-btn--danger w-btn--sm" type="button" on:click={() => dispatch('cancelPoiPlacement')}>{$_('map_details.cancel_placement')}</button>
 				{/if}
 			</div>
 		</div>
@@ -142,10 +142,10 @@
 					<h4>{$_('map_details.no_surface')}</h4>
 					<p>{$_('map_details.upload_hint')}</p>
 					<div class="surface-buttons visual-fallback-actions">
-						<button class="ghost-button" type="button" on:click={() => dispatch('startQuickMapUpload')} disabled={uploadBusy}>
+						<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('startQuickMapUpload')} disabled={uploadBusy}>
 							{uploadBusy ? $_('message_content.uploading_ellipsis') : $_('mp.upload_custom')}
 						</button>
-						<button class="ghost-button" type="button" on:click={() => dispatch('startQuickOsmSetup')}>
+						<button class="w-btn w-btn--sm" type="button" on:click={() => dispatch('startQuickOsmSetup')}>
 							{$_('mp.add_osm')}
 						</button>
 					</div>

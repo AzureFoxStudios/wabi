@@ -37,6 +37,8 @@
 		mode?: 'radio' | 'pressed';
 		vertical?: boolean;
 		disabled?: boolean;
+		/** The answer to `onchange` decides (a question, a request that can fail): until `value` changes, it shows what is. */
+		controlled?: boolean;
 		class?: string;
 		id?: string;
 		onchange?: (value: T) => void;
@@ -50,6 +52,7 @@
 		mode = 'radio',
 		vertical = false,
 		disabled = false,
+		controlled = false,
 		class: className = '',
 		id,
 		onchange
@@ -66,7 +69,7 @@
 
 	function choose(option: SegmentedOption<T>) {
 		if (!enabled(option) || option.value === value) return;
-		value = option.value;
+		if (!controlled) value = option.value;
 		onchange?.(option.value);
 	}
 

@@ -85,7 +85,7 @@
 {/if}
 
 <style>
-	.owner-switch { display: grid; gap: 8px; margin-bottom: 14px; }
-	.owner-switch__note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	.owner-switch { display: grid; gap: 8px; margin-bottom: 12px; }
+	.owner-switch__note { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.owner-switch__note.is-error { color: var(--w-danger); }
 </style>

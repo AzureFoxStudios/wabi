@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import { onMount } from 'svelte';
 	import { currentUser, serverMembers } from '$lib/socket';
 	import { activeServerUrl } from '$lib/serverUrl';
@@ -36,6 +39,7 @@
 	let title = $state('');
 	let durationMinutes = $state(60);
 	let invitedIds: number[] = $state([]);
+	// Kept as typed text: `bind:value` on a number input hands back a number, and '' matters here.
 	let xPercent = $state('');
 	let yPercent = $state('');
 	let lastReceipt: FieldCheckinReceipt | null = $state(null);
@@ -67,6 +71,12 @@
 		})
 	);
 	const positioned = $derived(participants.filter((person) => markerPosition(person) !== null));
+	const draft = $derived(parseManualPin(xPercent, yPercent));
+	const durations = $derived([
+		{ value: '30', label: $_('field.30_min') },
+		{ value: '60', label: $_('pc.ret_1h_label') },
+		{ value: '120', label: $_('field.2_hours') }
+	]);
 	const mapImage = $derived(
 		session?.mapImageUrl && /^\/uploads\/[a-zA-Z0-9._/-]+$/.test(session.mapImageUrl)
 			? `${$activeServerUrl}${session.mapImageUrl}`
@@ -391,202 +401,495 @@
 </script>
 
 <section class="field-pilot" aria-label={$_('map_addon.field_pilot')}>
-	<header class="field-header">
-		<div>
-			<p class="eyebrow">{$_('field.eyebrow')}</p>
-			<h2>{$_('field.title')}</h2>
-			<p class="field-intro">{$_('field.intro')}</p>
-		</div>
-		<button type="button" class="minor" onclick={() => startPolling()} disabled={busy}>{$_('yt.refresh')}</button>
-	</header>
-
-	{#if loadError}
-		<p class="banner error" role="alert">{loadError}</p>
-	{/if}
-	{#if actionError}
-		<p class="banner error" role="alert">{actionError}</p>
-	{/if}
-	{#if notice}
-		<p class="banner notice" role="status">{notice}</p>
-	{/if}
-
-	{#if selectedId && session && session.expiresAt > now}
-		<div class="session-heading">
-			<button type="button" class="minor" onclick={() => selectSession(null)} disabled={busy}>{$_('field.back_sessions')}</button>
-			<div>
-				<h3>{session.title}</h3>
-				<p>{$_('field.leader_ends', { values: { leader: personLabel(session.leaderUserId), time: timestamp(session.expiresAt) } })}</p>
-			</div>
-		</div>
-		<p class="boundary">{$_('field.boundary_1')} <strong>{$_('field.boundary_manual')}</strong>{$_('field.boundary_2')}</p>
-		<div class="field-grid">
-			<section class="map-card" aria-label={$_('field.schematic_label')}>
-				<div class="schematic">
-					{#if mapImage}<img src={shownUrl(mapImage)} alt="" class="map-art" />{/if}
-					<div class="grid-overlay"></div>
-					<button type="button" class="map-hit" aria-label={$_('field.choose_point')} title={$_('field.tap_set')} onclick={chooseMapPoint} disabled={busy || !ownParticipant?.consented}></button>
-					{#each positioned as person (person.userId)}
-						{@const point = markerPosition(person)}
-						{#if point}
-							<span class:help={openHelp(person) !== null} class="person-marker" style={`left:${point.x * 100}%;top:${point.y * 100}%`} title={$_('field.marker_title', { values: { name: personLabel(person.userId), age: fieldAge(person.lastPosition?.receivedAt, now) } })} aria-hidden="true">{personLabel(person.userId).slice(0, 1).toUpperCase()}</span>
-						{/if}
-					{/each}
-					{#if parseManualPin(xPercent, yPercent)}
-						{@const draft = parseManualPin(xPercent, yPercent)}
-						{#if draft}<span class="draft-marker" style={`left:${draft.x * 100}%;top:${draft.y * 100}%`} aria-hidden="true">+</span>{/if}
-					{/if}
-					{#if positioned.length === 0 && !parseManualPin(xPercent, yPercent)}<span class="map-empty">{$_('field.no_positions')}</span>{/if}
+	<div class="page">
+		{#if !(selectedId && session && session.expiresAt > now)}
+			<header class="head">
+				<div>
+					<p class="w-kicker">{$_('field.eyebrow')}</p>
+					<h2>{$_('field.title')}</h2>
+					<p class="lead">{$_('field.intro')}</p>
 				</div>
-				<p class="map-caption">{$_('field.caption')}</p>
-				{#if ownParticipant?.consented}
-					<div class="pin-form">
-						<label>X % <input type="number" min="0" max="100" step="0.1" inputmode="decimal" bind:value={xPercent} disabled={busy} /></label>
-						<label>Y % <input type="number" min="0" max="100" step="0.1" inputmode="decimal" bind:value={yPercent} disabled={busy} /></label>
-						<button type="button" class="minor" onclick={() => { xPercent = ''; yPercent = ''; }} disabled={busy}>{$_('field.clear_pin')}</button>
-					</div>
-						<p class="hint">{$_('field.pin_hint')}</p>
-						{#if parseManualPin(xPercent, yPercent)}<p class="pin-preview">{$_('field.pin_ready', { values: { x: xPercent, y: yPercent } })}</p>
-						{:else if !xPercent.trim() && !yPercent.trim()}<p class="pin-preview">{$_('field.status_only')}</p>{/if}
-					<div class="checkin-actions">
-						<button type="button" class="okay-button" onclick={() => checkin('okay')} disabled={busy}>{$_('field.okay_button')}</button>
-						<button type="button" class="help-button" onclick={() => checkin('help')} disabled={busy}>{$_('field.help_button')}</button>
-					</div>
-					{#if lastReceipt}<p class="receipt">{$_('field.receipt', { values: { time: timestamp(lastReceipt.receivedAt), id: lastReceipt.checkinId.slice(0, 8), retry: lastReceipt.duplicate ? $_('field.duplicate_retry') : '' } })}</p>{/if}
-				{:else}
-					<p class="hint">{$_('field.not_admitted')}</p>
-				{/if}
-			</section>
+				<button type="button" class="w-ibtn" aria-label={$_('yt.refresh')} title={$_('yt.refresh')} onclick={() => startPolling()} disabled={busy}><Icon name="refresh" /></button>
+			</header>
+		{:else}
+			<header class="head">
+				<div>
+					<button type="button" class="back" onclick={() => selectSession(null)} disabled={busy}><Icon name="chevLeft" size={14} />{$_('field.back_sessions')}</button>
+					<h3 class="session-title">{session.title}</h3>
+					<p class="meta">{$_('field.leader_ends', { values: { leader: personLabel(session.leaderUserId), time: timestamp(session.expiresAt) } })}</p>
+				</div>
+				<div class="head-actions">
+					<button type="button" class="w-ibtn" aria-label={$_('yt.refresh')} title={$_('yt.refresh')} onclick={() => startPolling()} disabled={busy}><Icon name="refresh" /></button>
+					{#if !session.isLeader}
+						<button type="button" class="w-btn" onclick={leave} disabled={busy}>{$_('field.leave_session')}</button>
+					{:else if confirmEnd}
+						<span class="ask">{$_('field.end_q')}</span>
+						<button type="button" class="w-btn w-btn--quiet" onclick={() => (confirmEnd = false)}>{$_('common.cancel')}</button>
+						<button type="button" class="w-btn w-btn--danger" onclick={end} disabled={busy}>{$_('field.confirm_end')}</button>
+					{:else}
+						<button type="button" class="w-btn" onclick={() => (confirmEnd = true)} disabled={busy}>{$_('field.end_session')}</button>
+					{/if}
+				</div>
+			</header>
+		{/if}
 
-			<section class="roster-card" aria-label="Session participants">
-				<h4>{$_('field.last_reports')}</h4>
-				{#if participants.length === 0}<p class="hint">{$_('field.no_participants')}</p>{/if}
-				{#each participants as person (person.userId)}
-					<article class:urgent={openHelp(person) !== null} class="participant">
-						<div class="participant-top"><strong>{personLabel(person.userId)}</strong><span class:help-status={openHelp(person) !== null}>{statusText(person)}</span></div>
-						{#if person.lastCheckin}
-							<p>{$_('field.latest_contact', { values: { status: person.lastCheckin.status === 'help' ? $_('field.help_word') : $_('field.okay_word'), age: fieldAge(person.lastCheckin.receivedAt, now), time: timestamp(person.lastCheckin.receivedAt) } })}</p>
-						{:else if person.consented}<p>{$_('field.no_checkin_received')}</p>{/if}
-						{#if openHelp(person)}
-							{@const help = openHelp(person)}
+		{#if loadError}<Notice title={loadError} onretry={() => startPolling()} />{/if}
+		{#if actionError}<Notice title={actionError} ondismiss={() => (actionError = '')} />{/if}
+		{#if notice}<Notice tone="info" title={notice} ondismiss={() => (notice = '')} />{/if}
+
+		{#if selectedId && session && session.expiresAt > now}
+			<div class="columns">
+				<section class="where" aria-label={$_('field.schematic_label')}>
+					<div class="schematic" class:drawn={!mapImage}>
+						{#if mapImage}<img src={shownUrl(mapImage)} alt="" />{/if}
+						<button type="button" class="map-hit" aria-label={$_('field.choose_point')} title={$_('field.tap_set')} onclick={chooseMapPoint} disabled={busy || !ownParticipant?.consented}></button>
+						{#each positioned as person (person.userId)}
+							{@const point = markerPosition(person)}
+							{#if point}
+								<span class="mark" class:help={openHelp(person) !== null} style={`left:${point.x * 100}%;top:${point.y * 100}%`} title={$_('field.marker_title', { values: { name: personLabel(person.userId), age: fieldAge(person.lastPosition?.receivedAt, now) } })} aria-hidden="true">{personLabel(person.userId).slice(0, 1).toUpperCase()}</span>
+							{/if}
+						{/each}
+						{#if draft}<span class="draft" style={`left:${draft.x * 100}%;top:${draft.y * 100}%`} aria-hidden="true"></span>{/if}
+						{#if positioned.length === 0 && !draft}<span class="blank">{$_('field.no_positions')}</span>{/if}
+					</div>
+					<p class="caption">{$_('field.caption')}</p>
+					{#if ownParticipant?.consented}
+						<div class="pin">
+							<label class="axis"><span class="w-label">X %</span><input class="w-field w-mono" type="number" min="0" max="100" step="0.1" inputmode="decimal" value={xPercent} oninput={(event) => (xPercent = event.currentTarget.value)} disabled={busy} /></label>
+							<label class="axis"><span class="w-label">Y %</span><input class="w-field w-mono" type="number" min="0" max="100" step="0.1" inputmode="decimal" value={yPercent} oninput={(event) => (yPercent = event.currentTarget.value)} disabled={busy} /></label>
+							<button type="button" class="w-btn w-btn--quiet" onclick={() => { xPercent = ''; yPercent = ''; }} disabled={busy || (!xPercent.trim() && !yPercent.trim())}>{$_('field.clear_pin')}</button>
+						</div>
+						<p class="note">{$_('field.pin_hint')}</p>
+						{#if draft}<p class="next">{$_('field.pin_ready', { values: { x: xPercent, y: yPercent } })}</p>
+						{:else if !xPercent.trim() && !yPercent.trim()}<p class="next">{$_('field.status_only')}</p>{/if}
+						<div class="checkin">
+							<button type="button" class="w-btn w-btn--lg w-btn--primary" onclick={() => checkin('okay')} disabled={busy}><Icon name="check" />{$_('field.okay_button')}</button>
+							<button type="button" class="w-btn w-btn--lg w-btn--danger" onclick={() => checkin('help')} disabled={busy}><Icon name="warn" />{$_('field.help_button')}</button>
+						</div>
+						{#if lastReceipt}<p class="next">{$_('field.receipt', { values: { time: timestamp(lastReceipt.receivedAt), id: lastReceipt.checkinId.slice(0, 8), retry: lastReceipt.duplicate ? $_('field.duplicate_retry') : '' } })}</p>{/if}
+					{:else}
+						<p class="note">{$_('field.not_admitted')}</p>
+					{/if}
+				</section>
+
+				<section aria-label={$_('field.last_reports')}>
+					<h4 class="w-kicker rule">{$_('field.last_reports')}<span class="w-count">{participants.length}</span></h4>
+					{#if participants.length === 0}<p class="note">{$_('field.no_participants')}</p>{/if}
+					{#each participants as person (person.userId)}
+						{@const help = openHelp(person)}
+						<article class="participant" class:urgent={help !== null}>
+							<div class="who">
+								<strong>{personLabel(person.userId)}</strong>
+								<span class="state"><span class="w-dot {help ? 'w-dot--danger' : person.lastCheckin ? 'w-dot--ok' : 'w-dot--off'}"></span>{statusText(person)}</span>
+							</div>
 							{#if help}<p class="awaiting">{$_('field.help_received', { values: { age: fieldAge(help.receivedAt, now) } })}</p>{/if}
-						{/if}
-						{#if person.lastHelpAcknowledgement}<p class="acknowledged">{$_('field.help_acknowledged', { values: { id: person.lastHelpAcknowledgement.id.slice(0, 8), name: personLabel(person.lastHelpAcknowledgement.acknowledgedByUserId), age: fieldAge(person.lastHelpAcknowledgement.acknowledgedAt, now) } })}</p>{/if}
-						{#if person.lastPosition}
-							<p>{$_('field.position_reported', { values: { age: fieldAge(person.lastPosition.receivedAt, now), x: (person.lastPosition.x * 100).toFixed(1), y: (person.lastPosition.y * 100).toFixed(1) } })}</p>
-						{:else}<p>{$_('field.no_position')}</p>{/if}
-						{#if session.isLeader && openHelp(person)}<button type="button" class="minor" onclick={() => acknowledge(openHelp(person)!.id)} disabled={busy}>{$_('field.acknowledge_help')}</button>{/if}
-						{#if session.isLeader && person.userId !== session.leaderUserId}
-							{#if confirmRemoveId === person.userId}
-								<div class="confirm-row"><span>{$_('field.remove_q')}</span><button type="button" onclick={() => remove(person.userId)} disabled={busy}>{$_('field.confirm_remove')}</button><button type="button" class="minor" onclick={() => (confirmRemoveId = null)}>{$_('common.cancel')}</button></div>
-							{:else}<button type="button" class="text-button" onclick={() => (confirmRemoveId = person.userId)} disabled={busy}>{$_('field.remove_participant')}</button>{/if}
-						{/if}
-					</article>
-				{/each}
-				<p class="hint">{$_('field.silence_note')}</p>
-			</section>
-		</div>
-		<div class="session-footer">
-			{#if session.isLeader}
-				{#if confirmEnd}<span>{$_('field.end_q')}</span><button type="button" class="danger" onclick={end} disabled={busy}>{$_('field.confirm_end')}</button><button type="button" class="minor" onclick={() => (confirmEnd = false)}>{$_('common.cancel')}</button>
-				{:else}<button type="button" class="minor" onclick={() => (confirmEnd = true)} disabled={busy}>{$_('field.end_session')}</button>{/if}
-			{:else}<button type="button" class="minor" onclick={leave} disabled={busy}>{$_('field.leave_session')}</button>{/if}
-		</div>
-	{:else if selectedId}
-		<div class="empty"><p>{$_('field.loading_session')}</p><button type="button" class="minor" onclick={() => selectSession(null)}>{$_('field.back_to_sessions')}</button></div>
-	{:else}
-		<div class="landing-grid" class:single={!canCreate}>
-			<section class="list-card">
-				<h3>{$_('field.your_sessions')}</h3>
-				{#if !loaded}<p class="hint">{$_('field.loading_sessions')}</p>
-				{:else if sessions.length === 0}<p class="hint">{$_('field.no_sessions')}</p>{/if}
-				{#each sessions as item (item.id)}
-					<button type="button" class="session-row" onclick={() => selectSession(item.id)} disabled={busy}><strong>{item.title}</strong><span>{$_('field.session_meta', { values: { time: timestamp(item.expiresAt), count: item.participants.length } })}</span></button>
-				{/each}
-				<h3>{$_('field.invitations')}</h3>
-				{#if loaded && invitations.length === 0}<p class="hint">{$_('field.no_invitations')}</p>{/if}
-				{#each invitations as invite (invite.id)}
-						<div class="invitation"><strong>{invite.title}</strong><p>{$_('field.invite_from', { values: { leader: personLabel(invite.leaderUserId), time: timestamp(invite.expiresAt) } })}</p><p>{$_('field.invite_consent_text')}</p><button type="button" onclick={() => consent(invite.id)} disabled={busy}>{$_('field.join_consent')}</button></div>
-				{/each}
-			</section>
-			{#if canCreate}<section class="create-card">
-				<h3>{$_('field.start_trial')}</h3>
-					<p class="hint">{$_('field.start_trial_desc')}</p>
-				<label class="form-field">{$_('field.session_name')}<input type="text" maxlength="80" bind:value={title} placeholder={$_('field.session_name_placeholder')} disabled={busy} /></label>
-				<label class="form-field">{$_('field.expires_after')}<select bind:value={durationMinutes} disabled={busy}><option value={30}>{$_('field.30_min')}</option><option value={60}>{$_('pc.ret_1h_label')}</option><option value={120}>{$_('field.2_hours')}</option></select></label>
-				<fieldset disabled={busy}><legend>{$_('field.invite_people')}</legend>
-					{#if directory.length === 0}<p class="hint">{$_('field.no_members')}</p>{/if}
-					{#each directory as person (person.dbUserId)}
-						<label class="invite-person"><input type="checkbox" checked={invitedIds.includes(person.dbUserId!)} onchange={() => toggleInvite(person.dbUserId!)} /><span>{person.handle || person.username}</span></label>
+							{#if person.lastCheckin}
+								<p>{$_('field.latest_contact', { values: { status: person.lastCheckin.status === 'help' ? $_('field.help_word') : $_('field.okay_word'), age: fieldAge(person.lastCheckin.receivedAt, now), time: timestamp(person.lastCheckin.receivedAt) } })}</p>
+							{:else if person.consented}<p>{$_('field.no_checkin_received')}</p>{/if}
+							{#if person.lastPosition}
+								<p>{$_('field.position_reported', { values: { age: fieldAge(person.lastPosition.receivedAt, now), x: (person.lastPosition.x * 100).toFixed(1), y: (person.lastPosition.y * 100).toFixed(1) } })}</p>
+							{:else}<p>{$_('field.no_position')}</p>{/if}
+							{#if person.lastHelpAcknowledgement}<p>{$_('field.help_acknowledged', { values: { id: person.lastHelpAcknowledgement.id.slice(0, 8), name: personLabel(person.lastHelpAcknowledgement.acknowledgedByUserId), age: fieldAge(person.lastHelpAcknowledgement.acknowledgedAt, now) } })}</p>{/if}
+							{#if session.isLeader && (help || person.userId !== session.leaderUserId)}
+								<div class="row-actions">
+									{#if help}<button type="button" class="w-btn w-btn--sm" onclick={() => acknowledge(help.id)} disabled={busy}>{$_('field.acknowledge_help')}</button>{/if}
+									{#if person.userId !== session.leaderUserId}
+										{#if confirmRemoveId === person.userId}
+											<span class="ask">{$_('field.remove_q')}</span>
+											<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (confirmRemoveId = null)}>{$_('common.cancel')}</button>
+											<button type="button" class="w-btn w-btn--sm w-btn--danger" onclick={() => remove(person.userId)} disabled={busy}>{$_('field.confirm_remove')}</button>
+										{:else}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => (confirmRemoveId = person.userId)} disabled={busy}>{$_('field.remove_participant')}</button>{/if}
+									{/if}
+								</div>
+							{/if}
+						</article>
 					{/each}
-				</fieldset>
-				<button type="button" onclick={createSession} disabled={busy || !myId}>{$_('field.create_session')}</button>
-			</section>{/if}
-		</div>
-	{/if}
+					<p class="note">{$_('field.silence_note')}</p>
+					<p class="note">{$_('field.boundary_1')} <strong>{$_('field.boundary_manual')}</strong>{$_('field.boundary_2')}</p>
+				</section>
+			</div>
+		{:else if selectedId}
+			<div class="waiting"><p class="note">{$_('field.loading_session')}</p><button type="button" class="w-btn" onclick={() => selectSession(null)}>{$_('field.back_to_sessions')}</button></div>
+		{:else}
+			<div class="columns" class:single={!canCreate}>
+				<div class="lists">
+					<section>
+						<h3 class="w-kicker rule">{$_('field.your_sessions')}{#if sessions.length}<span class="w-count">{sessions.length}</span>{/if}</h3>
+						{#if !loaded}<p class="note">{$_('field.loading_sessions')}</p>
+						{:else if sessions.length === 0}<p class="note">{$_('field.no_sessions')}</p>{/if}
+						{#each sessions as item (item.id)}
+							<button type="button" class="session-row" onclick={() => selectSession(item.id)} disabled={busy}>
+								<strong>{item.title}</strong>
+								<span>{$_('field.session_meta', { values: { time: timestamp(item.expiresAt), count: item.participants.length } })}</span>
+								<Icon name="chevRight" size={14} />
+							</button>
+						{/each}
+					</section>
+					<section>
+						<h3 class="w-kicker rule">{$_('field.invitations')}{#if invitations.length}<span class="w-count">{invitations.length}</span>{/if}</h3>
+						{#if loaded && invitations.length === 0}<p class="note">{$_('field.no_invitations')}</p>{/if}
+						{#each invitations as invite (invite.id)}
+							<div class="invitation">
+								<strong>{invite.title}</strong>
+								<p class="meta">{$_('field.invite_from', { values: { leader: personLabel(invite.leaderUserId), time: timestamp(invite.expiresAt) } })}</p>
+								<p class="note">{$_('field.invite_consent_text')}</p>
+								<button type="button" class="w-btn w-btn--primary" onclick={() => consent(invite.id)} disabled={busy}>{$_('field.join_consent')}</button>
+							</div>
+						{/each}
+					</section>
+				</div>
+				{#if canCreate}
+					<form class="create" onsubmit={(event) => { event.preventDefault(); createSession(); }}>
+						<h3 class="w-kicker rule">{$_('field.start_trial')}</h3>
+						<p class="note">{$_('field.start_trial_desc')}</p>
+						<label class="entry"><span class="w-label">{$_('field.session_name')}</span><input class="w-field" type="text" maxlength="80" bind:value={title} placeholder={$_('field.session_name_placeholder')} disabled={busy} /></label>
+						<div class="entry">
+							<span class="w-label">{$_('field.expires_after')}</span>
+							<Segmented label={$_('field.expires_after')} options={durations} value={String(durationMinutes)} disabled={busy} onchange={(value) => (durationMinutes = Number(value))} />
+						</div>
+						<fieldset disabled={busy}>
+							<legend class="w-label">{$_('field.invite_people')}{#if invitedIds.length}<span class="w-count">{invitedIds.length}</span>{/if}</legend>
+							{#if directory.length === 0}<p class="note">{$_('field.no_members')}</p>
+							{:else}
+								<div class="people">
+									{#each directory as person (person.dbUserId)}
+										<label class="w-choice"><input class="w-check" type="checkbox" checked={invitedIds.includes(person.dbUserId!)} onchange={() => toggleInvite(person.dbUserId!)} /><span>{person.handle || person.username}</span></label>
+									{/each}
+								</div>
+							{/if}
+						</fieldset>
+						<button type="submit" class="w-btn w-btn--primary go" disabled={busy || !myId}>{$_('field.create_session')}</button>
+					</form>
+				{/if}
+			</div>
+		{/if}
+	</div>
 </section>
 
 <style>
-	.field-pilot { height:100%; min-height:0; overflow:auto; padding:1rem; color:var(--text-primary, #e8e8f4); }
-	.field-header { display:flex; justify-content:space-between; align-items:start; gap:1rem; margin-bottom:1rem; }
-	.field-header h2 { margin:.1rem 0 .35rem; font-size:1.45rem; }
-	.eyebrow { margin:0; color:var(--accent-primary, #a89cff); font-size:.7rem; font-weight:750; letter-spacing:.11em; }
-	.field-intro { max-width:70ch; margin:0; color:var(--text-secondary, #b7b7c8); line-height:1.4; }
-	button, input, select { font:inherit; }
-	button { cursor:pointer; border:1px solid var(--color-border-primary, #464158); border-radius:.55rem; padding:.5rem .75rem; background:var(--accent-primary, #7869c6); color:#fff; }
-	button:disabled { opacity:.5; cursor:not-allowed; }
-	button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent-primary, #a89cff); outline-offset:2px; }
-	button.minor { background:var(--surface-raised, #302d3f); color:inherit; }
-	button.text-button { padding:.2rem 0; border:0; background:none; color:var(--text-secondary, #b7b7c8); text-decoration:underline; }
-	button.danger, button.help-button { background:#a33145; border-color:#b8475b; }
-	button.okay-button { background:#26735c; border-color:#329171; }
-	.banner { border-radius:.5rem; padding:.65rem .8rem; margin:.5rem 0; }
-	.banner.error { background:#5c2633; border:1px solid #ad566b; }
-	.banner.notice { background:#254d43; border:1px solid #347c67; }
-	.boundary { padding:.65rem .8rem; border-left:3px solid var(--accent-primary, #8b7ed3); background:var(--surface-raised, #282536); color:var(--text-secondary, #c4c4d0); }
-	.session-heading { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; }
-	.session-heading h3 { margin:0; font-size:1.3rem; }
-	.session-heading p { margin:.15rem 0; color:var(--text-secondary, #b7b7c8); }
-	.field-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(260px,1fr); gap:1rem; align-items:start; }
-	.map-card, .roster-card, .list-card, .create-card { min-width:0; padding:1rem; border:1px solid var(--color-border-primary, #464158); border-radius:.75rem; background:var(--surface-raised, #252234); }
-	.schematic { position:relative; width:100%; aspect-ratio:1.4; min-height:230px; overflow:hidden; border:1px solid var(--color-border-primary, #464158); border-radius:.55rem; background:#263b42; }
-	.map-art { position:absolute; inset:0; width:100%; height:100%; object-fit:fill; }
-	.grid-overlay { position:absolute; inset:0; background-image:linear-gradient(to right, #ffffff23 1px, transparent 1px), linear-gradient(to bottom, #ffffff23 1px, transparent 1px); background-size:10% 10%; }
-	.map-hit { position:absolute; z-index:1; inset:0; width:100%; height:100%; padding:0; border:0; background:transparent; border-radius:0; }
-	.map-hit:focus-visible { outline:3px solid #fff; outline-offset:-4px; }
-	.person-marker, .draft-marker { position:absolute; z-index:2; transform:translate(-50%, -50%); display:grid; place-items:center; width:1.8rem; height:1.8rem; border-radius:50%; border:2px solid #fff; background:#16674f; color:white; font-weight:700; pointer-events:none; box-shadow:0 2px 8px #0008; }
-	.person-marker.help { background:#b92f45; }
-	.draft-marker { width:1.4rem; height:1.4rem; border-style:dashed; background:#6252c0; }
-	.map-empty { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; padding:.4rem .65rem; border-radius:.4rem; background:#111a22ba; text-align:center; }
-	.map-caption, .hint { color:var(--text-secondary, #b7b7c8); font-size:.85rem; line-height:1.45; }
-	.pin-form { display:flex; align-items:end; gap:.5rem; flex-wrap:wrap; }
-	.pin-form label { display:flex; flex-direction:column; gap:.25rem; font-size:.85rem; }
-	input, select { max-width:100%; border:1px solid var(--color-border-primary, #504b63); border-radius:.4rem; background:var(--surface-base, #1a1825); color:inherit; padding:.45rem .5rem; }
-	.pin-form input { width:6.5rem; }
-	.checkin-actions { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:.7rem; }
-	.checkin-actions button { min-width:7.5rem; font-weight:700; }
-	.receipt { margin:.7rem 0 0; padding:.55rem; background:#1e453a; border-radius:.4rem; font-size:.85rem; }
-	.pin-preview { margin:.55rem 0; padding:.55rem; background:var(--surface-base, #1b1927); border:1px solid var(--color-border-primary, #504b63); border-radius:.4rem; font-size:.85rem; }
-	.roster-card h4 { margin:0 0 .65rem; }
-	.participant { padding:.7rem 0; border-top:1px solid var(--color-border-primary, #464158); }
-	.participant.urgent { border-left:3px solid #da6175; padding-left:.6rem; }
-	.participant-top { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
-	.participant-top span { color:#a6dbb6; }
-	.participant-top span.help-status, .awaiting { color:#ff98a5; }
-	.participant p { margin:.28rem 0; color:var(--text-secondary, #c2c2ce); font-size:.82rem; }
-	.participant .acknowledged { color:#a6dbb6; }
-	.confirm-row, .session-footer { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.75rem; }
-	.landing-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,1fr); gap:1rem; }
-	.landing-grid.single { grid-template-columns:1fr; }
-	.landing-grid h3 { margin:.1rem 0 .7rem; }
-	.list-card h3:not(:first-child) { margin-top:1.3rem; }
-	.session-row { display:flex; flex-direction:column; width:100%; text-align:left; gap:.2rem; margin:.45rem 0; background:var(--surface-base, #1b1927); color:inherit; }
-	.session-row span { color:var(--text-secondary, #b7b7c8); font-size:.82rem; }
-	.invitation { padding:.75rem; margin:.55rem 0; border:1px solid var(--color-border-primary, #504b63); border-radius:.55rem; }
-	.invitation p { margin:.35rem 0; color:var(--text-secondary, #b7b7c8); font-size:.85rem; }
-	.form-field { display:flex; flex-direction:column; gap:.3rem; margin:.8rem 0; }
-	fieldset { margin:.8rem 0; border:1px solid var(--color-border-primary, #504b63); border-radius:.5rem; max-height:12rem; overflow:auto; }
-	legend { padding:0 .3rem; }
-	.invite-person { display:flex; align-items:center; gap:.5rem; margin:.35rem 0; }
-	.empty { padding:1rem; }
-	@media (max-width:800px) { .field-grid, .landing-grid { grid-template-columns:1fr; } .field-pilot { padding:.7rem; } .field-header { flex-wrap:wrap; } }
+	.field-pilot {
+		height: 100%;
+		min-height: 0;
+		overflow: auto;
+		container-type: inline-size;
+	}
+	.page {
+		display: grid;
+		gap: 20px;
+		max-width: 1040px;
+		padding: 24px var(--w-gutter) 48px;
+		color: var(--w-text);
+	}
+	:is(h2, h3, h4, p, fieldset) {
+		margin: 0;
+	}
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px 24px;
+	}
+	.head > :first-child {
+		flex: 1 1 280px;
+		min-width: 0;
+	}
+	h2,
+	.session-title {
+		margin-top: 4px;
+		font: var(--w-t-title);
+		overflow-wrap: anywhere;
+	}
+	.lead {
+		max-width: 64ch;
+		margin-top: 6px;
+		color: var(--w-mute);
+		font: var(--w-t-ui);
+	}
+	.meta,
+	.caption {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.back {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 24px;
+		margin-left: -3px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--w-mute);
+		font: var(--w-t-label-sm);
+		cursor: pointer;
+	}
+	.back:hover {
+		color: var(--w-text);
+	}
+	.head-actions,
+	.row-actions,
+	.checkin {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.ask {
+		color: var(--w-text);
+		font: var(--w-t-label);
+	}
+	.columns {
+		display: grid;
+		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+		align-items: start;
+		gap: 32px;
+	}
+	.columns.single {
+		grid-template-columns: minmax(0, 640px);
+	}
+	.lists {
+		display: grid;
+		gap: 32px;
+	}
+	.where,
+	.create {
+		display: grid;
+		gap: 12px;
+	}
+	.rule {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-bottom: 8px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.note {
+		max-width: 64ch;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.rule + .note,
+	.participant + .note,
+	.note + .note {
+		margin-top: 12px;
+	}
+	.create .note {
+		margin-top: 0;
+	}
+	.note strong {
+		color: var(--w-text);
+	}
+	.next {
+		padding-left: 12px;
+		border-left: 2px solid var(--w-line-strong);
+		color: var(--w-text);
+		font: var(--w-t-small);
+	}
+
+	.schematic {
+		position: relative;
+		aspect-ratio: 1.4;
+		overflow: hidden;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-md);
+		background: var(--w-sink);
+	}
+	.schematic.drawn {
+		background-image: repeating-linear-gradient(to right, var(--w-line) 0 1px, transparent 1px 10%),
+			repeating-linear-gradient(to bottom, var(--w-line) 0 1px, transparent 1px 10%);
+	}
+	.schematic img {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: fill;
+	}
+	.map-hit {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		padding: 0;
+		border: 0;
+		border-radius: inherit;
+		background: none;
+		cursor: crosshair;
+	}
+	.map-hit:disabled {
+		cursor: default;
+	}
+	.map-hit:focus-visible {
+		outline-offset: -4px;
+	}
+	.mark,
+	.draft {
+		position: absolute;
+		z-index: 2;
+		display: grid;
+		place-items: center;
+		translate: -50% -50%;
+		border-radius: 50%;
+		pointer-events: none;
+	}
+	.mark {
+		width: 26px;
+		height: 26px;
+		border: 2px solid var(--w-bg);
+		background: var(--w-text);
+		color: var(--w-bg);
+		font: var(--w-t-label-sm);
+	}
+	.mark.help {
+		background: var(--w-danger);
+	}
+	.draft {
+		width: 18px;
+		height: 18px;
+		border: 2px solid var(--w-accent);
+		background: color-mix(in srgb, var(--w-accent) 24%, transparent);
+	}
+	.blank {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		padding: 16px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		text-align: center;
+		pointer-events: none;
+	}
+	.pin {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 8px;
+	}
+	.axis,
+	.entry {
+		display: grid;
+		gap: 6px;
+	}
+	.axis {
+		width: 96px;
+	}
+	.checkin > * {
+		flex: 1 1 140px;
+	}
+
+	.participant {
+		display: grid;
+		gap: 4px;
+		padding: 12px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.participant p {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.participant .awaiting {
+		color: var(--w-danger);
+	}
+	.who {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		font: var(--w-t-label);
+	}
+	.state {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.urgent .state {
+		color: var(--w-danger);
+	}
+	.row-actions {
+		margin-top: 6px;
+	}
+	.row-actions > .w-btn--quiet:first-child {
+		margin-left: -10px;
+	}
+
+	.session-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 2px 12px;
+		width: 100%;
+		padding: 10px 0;
+		border: 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		background: none;
+		color: var(--w-text);
+		font: var(--w-t-label);
+		text-align: left;
+		cursor: pointer;
+	}
+	.session-row strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.session-row span {
+		grid-row: 2;
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.session-row :global(svg) {
+		grid-row: 1 / 3;
+		grid-column: 2;
+		color: var(--w-faint);
+	}
+	.session-row:hover {
+		background: var(--w-raise);
+		box-shadow: -8px 0 0 var(--w-raise), 8px 0 0 var(--w-raise);
+	}
+	.invitation {
+		display: grid;
+		justify-items: start;
+		gap: 6px;
+		padding: 12px 0 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		font: var(--w-t-label);
+	}
+	.invitation .w-btn {
+		margin-top: 6px;
+	}
+	fieldset {
+		min-width: 0;
+		padding: 0;
+		border: 0;
+	}
+	legend {
+		display: flex;
+		gap: 8px;
+		padding: 0 0 6px;
+	}
+	.people {
+		display: grid;
+		max-height: 216px;
+		overflow: auto;
+		padding: 4px 10px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-md);
+	}
+	.go,
+	.waiting {
+		justify-self: start;
+	}
+	.waiting {
+		display: grid;
+		justify-items: start;
+		gap: 12px;
+	}
+	@container (max-width: 720px) {
+		.columns {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 </style>

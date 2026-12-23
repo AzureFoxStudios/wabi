@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import type { ItemSignature } from '$lib/business/types';
@@ -15,7 +17,7 @@
 	 * Replaces the old mystery "Sign this … with my username" checkbox.
 	 *
 	 * - Signed state: chips with name + relative time; your own chip is removable.
-	 * - Unsigned: quiet "+ Sign off" button.
+	 * - Unsigned: a quiet "Add my name" button.
 	 * - Legacy items with only `signedBy` render as a single read-only chip
 	 *   (no `at` timestamp known, no removal — the legacy field is not authoritative).
 	 */
@@ -25,7 +27,7 @@
 	/** Two-way bound draft used by forms before submit. */
 	export let draftSignatures: ItemSignature[] = [];
 	export let disabled = false;
-	export let label = 'Names attached';
+	export let label = $_('project_modal.names_attached');
 
 	function me(): { by: string; name: string } | null {
 		const u = $currentUser;
@@ -53,12 +55,12 @@
 	function relTime(at: number): string {
 		const diff = Date.now() - at;
 		const mins = Math.floor(diff / 60000);
-		if (mins < 1) return 'just now';
-		if (mins < 60) return `${mins}m ago`;
+		if (mins < 1) return $_('sig_row.now');
+		if (mins < 60) return $_('sig_row.minutes', { values: { count: mins } });
 		const hours = Math.floor(mins / 60);
-		if (hours < 24) return `${hours}h ago`;
+		if (hours < 24) return $_('sig_row.hours', { values: { count: hours } });
 		const days = Math.floor(hours / 24);
-		if (days < 7) return `${days}d ago`;
+		if (days < 7) return $_('sig_row.days', { values: { count: days } });
 		return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 	}
 
@@ -75,119 +77,49 @@
 </script>
 
 <div class="sig-row" role="group" aria-label={label}>
-	<span class="sig-label">{label}</span>
+	<span class="w-label">{label}</span>
 	<div class="sig-chips">
 		{#each legacySignedBy && allSignatures.length === 0 ? [{ by: legacySignedBy, name: legacySignedBy, at: 0 }] : allSignatures as sig (sig.by + ':' + sig.at)}
-			<span class="sig-chip" class:legacy={sig.at === 0} title={sig.at ? `Signed ${new Date(sig.at).toLocaleString()}` : 'Signed (legacy)'}>
-				<PlannerAvatar
-					name={sig.name}
-					color={sigColor(sig.name, sig.by)}
-					src={shownUrl(sigAvatarUrl(sig.name, sig.by))}
-					size="xs"
-				/>
-				<span class="sig-name">{sig.name}</span>
-				{#if sig.at}<span class="sig-time">{relTime(sig.at)}</span>{/if}
+			<span class="sig-chip" title={sig.at ? $_('sig_row.signed_at', { values: { time: new Date(sig.at).toLocaleString() } }) : $_('sig_row.signed_legacy')}>
+				<PlannerAvatar name={sig.name} color={sigColor(sig.name, sig.by)} src={shownUrl(sigAvatarUrl(sig.name, sig.by))} size="xs" />
+				<span>{sig.name}</span>
+				{#if sig.at}<small>{relTime(sig.at)}</small>{/if}
 			</span>
 		{/each}
-
 		{#if !disabled}
-			<button
-				type="button"
-				class="sig-toggle"
-				class:signed={mySigIndex >= 0}
-				on:click={toggleSign}
-				title={mySigIndex >= 0 ? 'Remove your name' : 'Attach your name to this item'}
-			>
-				{#if mySigIndex >= 0}
-					<span aria-hidden="true">✓</span> Name attached
-				{:else}
-					<span aria-hidden="true">＋</span> Add my name
-				{/if}
+			<button type="button" class="w-btn w-btn--sm" aria-pressed={mySigIndex >= 0} on:click={toggleSign} title={mySigIndex >= 0 ? $_('sig_row.remove') : $_('sig_row.attach')}>
+				<Icon name={mySigIndex >= 0 ? 'check' : 'plus'} />{mySigIndex >= 0 ? $_('sig_row.attached') : $_('sig_row.add')}
 			</button>
 		{/if}
 	</div>
-	<p class="sig-explanation">Adds your name to this item. It does not publish or change who can see it.</p>
+	<p>{$_('sig_row.explain')}</p>
 </div>
 
 <style>
- .sig-explanation{flex-basis:100%;font-size:12px;line-height:1.5;color:var(--text-muted);margin:2px 0 0}
 	.sig-row {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px;
-		padding: 8px 10px;
-		border-radius: var(--radius-md, 8px);
-		background: color-mix(in srgb, var(--biz-bg-secondary, #24243e) 72%, transparent);
-		border: 1px solid var(--biz-border, rgba(255, 255, 255, 0.08));
-	}
-	.sig-label {
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--biz-text-muted, #9999ff);
+		display: grid;
+		gap: 6px;
 	}
 	.sig-chips {
 		display: flex;
-		align-items: center;
 		flex-wrap: wrap;
-		gap: 6px;
-		min-height: 26px;
+		align-items: center;
+		gap: 6px 12px;
+		min-height: 28px;
 	}
 	.sig-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
-		padding: 2px 9px;
-		border-radius: 999px;
-		font-size: 12px;
-		color: var(--biz-text-primary, #e0e0ff);
-		background: color-mix(in srgb, var(--biz-accent, #6366f1) 14%, transparent);
-		border: 1px solid color-mix(in srgb, var(--biz-accent, #6366f1) 30%, transparent);
+		gap: 6px;
+		color: var(--w-text);
+		font: var(--w-t-small);
 	}
-	.sig-chip.legacy {
-		background: color-mix(in srgb, var(--biz-text-muted, #9999ff) 10%, transparent);
-		border-color: color-mix(in srgb, var(--biz-text-muted, #9999ff) 22%, transparent);
-		color: var(--biz-text-secondary, #b3b3ff);
+	small,
+	p {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
-	.sig-name {
-		font-weight: 500;
-	}
-	.sig-time {
-		font-size: 10px;
-		color: var(--biz-text-muted, #9999ff);
-	}
-	.sig-toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		border: 1px dashed color-mix(in srgb, var(--biz-accent, #6366f1) 45%, transparent);
-		background: transparent;
-		color: var(--biz-accent, #6366f1);
-		font: inherit;
-		font-size: 12px;
-		font-weight: 500;
-		padding: 3px 10px;
-		border-radius: 999px;
-		cursor: pointer;
-		min-height: 26px;
-		transition:
-			background 120ms ease,
-			border-color 120ms ease,
-			color 120ms ease;
-	}
-	.sig-toggle:hover {
-		background: color-mix(in srgb, var(--biz-accent, #6366f1) 12%, transparent);
-	}
-	.sig-toggle.signed {
-		border-style: solid;
-		background: color-mix(in srgb, var(--biz-success, #22c55e) 14%, transparent);
-		border-color: color-mix(in srgb, var(--biz-success, #22c55e) 40%, transparent);
-		color: var(--biz-success, #22c55e);
-	}
-	.sig-toggle:focus-visible {
-		outline: 2px solid var(--biz-accent, #6366f1);
-		outline-offset: 2px;
+	p {
+		margin: 0;
 	}
 </style>

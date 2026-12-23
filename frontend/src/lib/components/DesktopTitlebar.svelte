@@ -8,6 +8,7 @@
 	import { _ } from '$lib/i18n';
 	import { onMount, tick, type Component } from 'svelte';
 	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { isDetachedWindow } from '$lib/detachedSession';
 	import type { Window as NativeWindow } from '@tauri-apps/api/window';
 	import { brandName } from '$lib/branding';
 	import { openSavedServer, savedServers } from '$lib/savedServers';
@@ -97,7 +98,8 @@
 		if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); }
 	}
 	onMount(() => {
-		if (!isDesktopTauri()) return;
+		// A panel's own window keeps the system's title bar.
+		if (!isDesktopTauri() || isDetachedWindow()) return;
 		let disposed = false;
 		const cleanup: Array<() => void> = [];
 		const register = async (promise: Promise<() => void>) => {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import Icon from '../ui/Icon.svelte';
 	import type { MediaAlbum } from '$lib/api';
 
 	export let album: MediaAlbum | null = null;
@@ -24,15 +25,16 @@
 	<div class="items-header-actions">
 		<button
 			type="button"
-			class="album-plus-btn"
+			class="w-btn w-btn--primary"
 			on:click={onAddMedia}
 			title={$_('album_header.add_file')}
 			aria-label={$_('album_header.add_file')}
 		>
-			+
+			<Icon name="plus" size={16} />{$_('album_header.add_file')}
 		</button>
 		<button
-			class="danger-btn"
+			type="button"
+			class="w-btn w-btn--danger"
 			on:click={onDelete}
 			disabled={isDeleting || !canDelete}
 			title={$_('album_header.delete')}

@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
+	import PreviewState from './PreviewState.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+  import type { Snippet } from 'svelte';
   import { onDestroy } from 'svelte';
   import {
     boundsForCadEntities,
@@ -407,44 +411,96 @@
   });
 
   onDestroy(() => loadAbort?.abort());
+
+  const REVIEW_TOOLS: Array<[CadReviewTool, string]> = [['pan', 'tool_hand'], ['pen', 'tool_pen'], ['arrow', 'tool_arrow'], ['rect', 'tool_box'], ['ellipse', 'tool_circle'], ['text', 'tool_text'], ['eraser', 'tool_erase']];
 </script>
 
-<div class:compact class="cad2d-shell" style={`--cad-height:${Math.max(compact ? 180 : 260, height)}px`}>
-  <div class="cad2d-toolbar" aria-label={$_('cad2d.tools_label')}>
-    <div class="cad2d-title"><strong>{fileName}</strong><span>{drawing ? $_('cad2d.entities_layers', { values: { entities: drawing.entities.length.toLocaleString(), layers: drawing.layers.length } }) : $_('cad2d.title_fallback')}</span></div>
-    <div class="cad2d-actions">
-      <button type="button" onclick={resetView}>{$_('cad2d.fit')}</button>
-      <button type="button" class:active={measureMode} aria-pressed={measureMode} onclick={() => { measureMode = !measureMode; setReviewMode(false); clearMeasure(); }}>{measureMode ? $_('cad2d.measuring') : $_('cad2d.measure')}</button>
-      {#if !compact}<button type="button" class:active={reviewMode} aria-pressed={reviewMode} onclick={() => setReviewMode(!reviewMode)}>{reviewMode ? $_('cad2d.reviewing') : $_('cad2d.review_btn')}</button>{/if}
-      {#if !compact && hiddenLayers.size > 0}<button type="button" onclick={showAllLayers}>{$_('cad2d.show_all_layers_btn')}</button>{/if}
+{#snippet section(id: string, title: string, content: Snippet, count?: number)}
+  <section>
+    <button type="button" class="w-disclosure" aria-expanded={!collapsedSections.has(id)} onclick={() => toggleSection(id)}><Icon name="chevRight" />{title}{#if count}<span class="w-count">{count}</span>{/if}</button>
+    {#if !collapsedSections.has(id)}<div class="cad2d-section">{@render content()}</div>{/if}
+  </section>
+{/snippet}
+
+{#snippet drawingFacts()}
+  {#if drawing}
+    <dl>
+      <div><dt>{$_('cad2d.width')}</dt><dd>{formatCadNumber(drawing.bounds.maxX - drawing.bounds.minX)}</dd></div>
+      <div><dt>{$_('cad2d.height')}</dt><dd>{formatCadNumber(drawing.bounds.maxY - drawing.bounds.minY)}</dd></div>
+      <div><dt>{$_('cad2d.units')}</dt><dd>{drawing.unit === 'unknown' ? $_('cad2d.not_declared') : drawing.unit}</dd></div>
+    </dl>
+  {/if}
+{/snippet}
+
+{#snippet layerList()}
+  {#each drawing?.layers ?? [] as layer (layer)}
+    {@const hidden = hiddenLayers.has(layer)}
+    <div class="cad2d-layer" class:cad2d-layer--off={hidden}>
+      <span class="cad2d-chip" style:background={drawing?.layerStyles[layer]?.color} aria-hidden="true"></span>
+      <span class="cad2d-layer__name" title={layer}>{layer}</span>
+      <span class="w-count">{layerCounts.get(layer) ?? 0}</span>
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" class:on={soloLayer === layer} aria-label={soloLayer === layer ? $_('cad2d.unisolate_layer', { values: { name: layer } }) : $_('cad2d.isolate_layer', { values: { name: layer } })} aria-pressed={soloLayer === layer} title={soloLayer === layer ? $_('cad2d.show_all_layers_btn') : $_('cad2d.isolate_layer_title')} onclick={() => toggleSolo(layer)}>{$_('cad2d.solo')}</button>
+      <button type="button" class="w-ibtn w-ibtn--sm" aria-label={hidden ? $_('cad2d.show_layer', { values: { name: layer } }) : $_('cad2d.hide_layer', { values: { name: layer } })} onclick={() => toggleLayer(layer)}><Icon name={hidden ? 'eyeOff' : 'eye'} /></button>
     </div>
-  </div>
+  {/each}
+{/snippet}
+
+{#snippet reviewNote()}
+  <p>{$_('cad2d.review_info')} {channelId ? $_('cad2d.review_channel_members') : $_('cad2d.review_local_draft')}</p>
+  {#if reviewSync.error}<p class="cad2d-sync--error">{reviewSync.error}</p>{/if}
+{/snippet}
+
+{#snippet coverageNote()}
+  <p>{$_('cad2d.coverage_supported')}</p>
+  {#if ignoredCount > 0}<p>{$_('cad2d.skipped', { values: { count: ignoredCount.toLocaleString() } })}</p>{/if}
+{/snippet}
+
+<div class:compact class="cad2d-shell" style={`--cad-height:${Math.max(compact ? 180 : 260, height)}px`}>
+  <header class="cad2d-bar">
+    <div class="cad2d-facts">
+      {#if drawing}{$_('cad2d.entities_layers', { values: { entities: drawing.entities.length.toLocaleString(), layers: drawing.layers.length } })}{/if}
+    </div>
+    <div class="cad2d-actions" role="toolbar" aria-label={$_('cad2d.tools_label')}>
+      {#if !compact && hiddenLayers.size > 0}<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={showAllLayers}>{$_('cad2d.show_all_layers_btn')}</button>{/if}
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={resetView}>{$_('cad2d.fit')}</button>
+      <button type="button" class="w-btn w-btn--sm w-btn--quiet" class:on={measureMode} aria-pressed={measureMode} onclick={() => { measureMode = !measureMode; setReviewMode(false); clearMeasure(); }}>{$_('cad2d.measure')}</button>
+      {#if !compact}<button type="button" class="w-btn w-btn--sm w-btn--quiet" class:on={reviewMode} aria-pressed={reviewMode} onclick={() => setReviewMode(!reviewMode)}>{$_('cad2d.review_btn')}</button>{/if}
+    </div>
+  </header>
 
   {#if reviewMode && !compact}
-    <div class="cad-review-toolbar" aria-label={$_('cad2d.review_tools_label')}>
-      <div class="cad-review-tools">
-        {#each [['pan',$_('cad2d.tool_hand')],['pen',$_('cad2d.tool_pen')],['arrow',$_('cad2d.tool_arrow')],['rect',$_('cad2d.tool_box')],['ellipse',$_('cad2d.tool_circle')],['text',$_('cad2d.tool_text')],['eraser',$_('cad2d.tool_erase')]] as item}
-          <button type="button" class:active={reviewTool === item[0]} aria-pressed={reviewTool === item[0]} onclick={() => chooseReviewTool(item[0] as CadReviewTool)}>{item[1]}</button>
-        {/each}
-      </div>
-      <div class="cad-review-palette" aria-label={$_('cad2d.markup_color')}>
+    <div class="cad2d-bar cad2d-bar--review" role="toolbar" aria-label={$_('cad2d.review_tools_label')}>
+      <Segmented
+        mode="pressed"
+        label={$_('cad2d.review_tools_label')}
+        value={reviewTool}
+        options={REVIEW_TOOLS.map(([value, key]) => ({ value, label: $_(`cad2d.${key}`) }))}
+        onchange={chooseReviewTool}
+      />
+      <div class="cad2d-palette" role="group" aria-label={$_('cad2d.markup_color')}>
         {#each CAD_REVIEW_COLORS as color}
-          <button type="button" class:active={reviewColor === color} aria-label={$_('cad2d.markup_color_named', { values: { color } })} style={`--review-swatch:${color}`} onclick={() => (reviewColor = color)}></button>
+          <button type="button" aria-pressed={reviewColor === color} aria-label={$_('cad2d.markup_color_named', { values: { color } })} style:--swatch={color} onclick={() => (reviewColor = color)}></button>
         {/each}
       </div>
-      <select aria-label={$_('cad2d.markup_width')} bind:value={reviewWidth}>
-        {#each CAD_REVIEW_WIDTHS as width}<option value={width}>{width}px</option>{/each}
-      </select>
-      <button type="button" disabled={reviewUndo.length === 0} onclick={undoReview}>{$_('cad2d.undo')}</button>
-      <button type="button" disabled={reviewRedo.length === 0} onclick={redoReview}>{$_('cad2d.redo')}</button>
-      <span class:sync-error={reviewSync.status === 'error'} class="cad-review-status" title={reviewSync.error || undefined}>{reviewStatusLabel()} · {$_('cad2d.marks_count', { values: { count: reviewElements.length } })}</span>
+      <Segmented
+        mode="pressed"
+        label={$_('cad2d.markup_width')}
+        value={reviewWidth}
+        options={CAD_REVIEW_WIDTHS.map((width) => ({ value: width, label: String(width) }))}
+        onchange={(width) => (reviewWidth = width)}
+      />
+      <span class="cad2d-steps">
+        <button type="button" class="w-ibtn w-ibtn--sm" disabled={reviewUndo.length === 0} aria-label={$_('cad2d.undo')} title={$_('cad2d.undo')} onclick={undoReview}><Icon name="undo" /></button>
+        <button type="button" class="w-ibtn w-ibtn--sm" disabled={reviewRedo.length === 0} aria-label={$_('cad2d.redo')} title={$_('cad2d.redo')} onclick={redoReview}><Icon name="redo" /></button>
+      </span>
+      <span class="cad2d-sync" class:cad2d-sync--error={reviewSync.status === 'error'} title={reviewSync.error || undefined}>{reviewStatusLabel()} · {$_('cad2d.marks_count', { values: { count: reviewElements.length } })}</span>
     </div>
   {/if}
 
   <div class="cad2d-main">
     <div class="cad2d-canvas-wrap">
-      {#if loading}<div class="cad2d-state">{$_('cad2d.reading')}</div>
-      {:else if error}<div class="cad2d-state cad2d-error"><strong>{$_('cad2d.preview_unavailable')}</strong><span>{error}</span></div>
+      {#if loading}<PreviewState mode="busy" title={$_('cad2d.reading')} />
+      {:else if error}<PreviewState mode="error" title={$_('cad2d.preview_unavailable')} detail={error} />
       {:else if drawing}
         <svg bind:this={svg} class:measure-mode={measureMode} class:review-mode={reviewMode} class:review-pan={reviewMode && reviewTool === 'pan'} viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`}
           role="img" aria-label={$_('cad2d.drawing_label', { values: { name: fileName } })}
@@ -494,10 +550,14 @@
           {/if}
         </svg>
         {#if textPoint}
-          <form class="cad-review-text-entry" onsubmit={(event) => { event.preventDefault(); commitReviewText(); }}>
-            <label for="cad-review-text">{$_('cad2d.review_note')}</label>
-            <input id="cad-review-text" bind:value={textValue} maxlength="2000" placeholder={$_('cad2d.callout_placeholder')} autofocus />
-            <div><button type="submit" disabled={!textValue.trim()}>{$_('cad2d.place')}</button><button type="button" onclick={() => { textPoint = null; textValue = ''; }}>{$_('cad2d.cancel')}</button></div>
+          <form class="cad2d-note" onsubmit={(event) => { event.preventDefault(); commitReviewText(); }}>
+            <label class="w-label" for="cad-review-text">{$_('cad2d.review_note')}</label>
+            <!-- svelte-ignore a11y_autofocus (the note was just placed; writing it is the next step) -->
+            <input id="cad-review-text" class="w-field" bind:value={textValue} maxlength="2000" placeholder={$_('cad2d.callout_placeholder')} autofocus />
+            <div>
+              <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={() => { textPoint = null; textValue = ''; }}>{$_('cad2d.cancel')}</button>
+              <button type="submit" class="w-btn w-btn--sm w-btn--primary" disabled={!textValue.trim()}>{$_('cad2d.place')}</button>
+            </div>
           </form>
         {/if}
         <div class="cad2d-readout">
@@ -510,73 +570,296 @@
 
     {#if drawing && !compact}
       <aside class="cad2d-inspector" aria-label={$_('cad2d.inspector_label')}>
-        <section><button type="button" class="cad2d-section-toggle" aria-expanded={!collapsedSections.has('drawing')} onclick={() => toggleSection('drawing')}><h3>{$_('cad2d.section_drawing')}</h3><span aria-hidden="true">{collapsedSections.has('drawing') ? '▸' : '▾'}</span></button>{#if !collapsedSections.has('drawing')}<dl><div><dt>{$_('cad2d.width')}</dt><dd>{formatCadNumber(drawing.bounds.maxX - drawing.bounds.minX)}</dd></div><div><dt>{$_('cad2d.height')}</dt><dd>{formatCadNumber(drawing.bounds.maxY - drawing.bounds.minY)}</dd></div><div><dt>{$_('cad2d.units')}</dt><dd>{drawing.unit === 'unknown' ? $_('cad2d.not_declared') : drawing.unit}</dd></div></dl>{/if}</section>
-        <section><div class="cad2d-section-head"><button type="button" class="cad2d-section-toggle" aria-expanded={!collapsedSections.has('layers')} onclick={() => toggleSection('layers')}><h3>{$_('cad2d.section_layers')}</h3><span aria-hidden="true">{collapsedSections.has('layers') ? '▸' : '▾'}</span></button>{#if hiddenLayers.size > 0}<button type="button" onclick={showAllLayers}>{$_('cad2d.all_on')}</button>{/if}</div>{#if !collapsedSections.has('layers')}<div class="cad2d-layers">{#each drawing.layers as layer}<div class="cad2d-layer-row" class:hidden={hiddenLayers.has(layer)} class:soloed={soloLayer === layer}><button type="button" class="cad2d-layer-eye" aria-label={hiddenLayers.has(layer) ? $_('cad2d.show_layer', { values: { name: layer } }) : $_('cad2d.hide_layer', { values: { name: layer } })} aria-pressed={!hiddenLayers.has(layer)} onclick={() => toggleLayer(layer)}><span aria-hidden="true">{hiddenLayers.has(layer) ? '🚫' : '👁'}</span></button><span class="cad2d-layer-chip" style={drawing.layerStyles[layer]?.color ? `background:${drawing.layerStyles[layer].color}` : undefined} aria-hidden="true"></span><span class="cad2d-layer-name" title={layer}>{layer}</span><span class="cad2d-layer-count">{layerCounts.get(layer) ?? 0}</span><button type="button" class="cad2d-layer-solo" aria-label={soloLayer === layer ? $_('cad2d.unisolate_layer', { values: { name: layer } }) : $_('cad2d.isolate_layer', { values: { name: layer } })} aria-pressed={soloLayer === layer} title={soloLayer === layer ? $_('cad2d.show_all_layers_btn') : $_('cad2d.isolate_layer_title')} onclick={() => toggleSolo(layer)}>{$_('cad2d.solo_short')}</button></div>{/each}</div>{/if}</section>
-        <section><button type="button" class="cad2d-section-toggle" aria-expanded={!collapsedSections.has('review')} onclick={() => toggleSection('review')}><h3>{$_('cad2d.section_review')}</h3><span aria-hidden="true">{collapsedSections.has('review') ? '▸' : '▾'}</span></button>{#if !collapsedSections.has('review')}<p>{$_('cad2d.review_info')} {channelId ? $_('cad2d.review_channel_members') : $_('cad2d.review_local_draft')}</p>{#if reviewSync.error}<p class="review-error">{reviewSync.error}</p>{/if}{/if}</section>
-        <section><button type="button" class="cad2d-section-toggle" aria-expanded={!collapsedSections.has('coverage')} onclick={() => toggleSection('coverage')}><h3>{$_('cad2d.section_coverage')}</h3><span aria-hidden="true">{collapsedSections.has('coverage') ? '▸' : '▾'}</span></button>{#if !collapsedSections.has('coverage')}<p>{$_('cad2d.coverage_supported')}</p>{#if ignoredCount > 0}<p>{$_('cad2d.skipped', { values: { count: ignoredCount.toLocaleString() } })}</p>{/if}{/if}</section>
+        {@render section('drawing', $_('cad2d.section_drawing'), drawingFacts)}
+        {@render section('layers', $_('cad2d.section_layers'), layerList, drawing.layers.length)}
+        {@render section('review', $_('cad2d.section_review'), reviewNote)}
+        {@render section('coverage', $_('cad2d.section_coverage'), coverageNote)}
       </aside>
     {/if}
   </div>
 </div>
 
 <style>
-  .cad2d-shell { min-width:0;min-height:0;height:100%;display:flex;flex-direction:column;background:var(--surface-app,#10191d);color:var(--text-heading,#e7efef); }
-  .cad2d-shell:not(.compact) { flex:1; }
-  .cad2d-shell.compact { height:var(--cad-height);min-height:180px; }
-  .cad2d-toolbar { display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--border-subtle,#34454b);background:var(--surface-base,#172126); }
-  .cad2d-title { min-width:0;display:flex;flex-direction:column;gap:2px; }
-  .cad2d-title strong { font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-  .cad2d-title span { font-size:9px;color:var(--text-muted,#a9b9bc); }
-  .cad2d-actions { display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end; }
-  .cad2d-actions button,.cad2d-section-head button,.cad-review-toolbar button,.cad-review-toolbar select,.cad-review-text-entry button,.cad-review-text-entry input { border:1px solid var(--border-subtle,#43535a);border-radius:6px;background:var(--surface-raised,#26343a);color:inherit;font:inherit;font-size:10px;padding:5px 8px; }
-  .cad2d-actions button,.cad-review-toolbar button,.cad-review-text-entry button { cursor:pointer; }
-  .cad2d-actions button.active,.cad-review-toolbar button.active { border-color:var(--accent-primary-color,#8fd5c4);background:color-mix(in srgb,var(--accent-primary-color,#8fd5c4) 18%,var(--surface-raised,#26343a)); }
-  .cad-review-toolbar { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--border-subtle,#34454b);background:color-mix(in srgb,var(--surface-base,#172126) 90%,var(--accent-primary-color,#8fd5c4)); }
-  .cad-review-tools,.cad-review-palette { display:flex;align-items:center;gap:4px; }
-  .cad-review-palette button { width:20px;height:20px;padding:0;border-radius:999px;background:var(--review-swatch);border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.2); }
-  .cad-review-palette button.active { border-color:#fff;background:var(--review-swatch); }
-  .cad-review-toolbar button:disabled { opacity:.38;cursor:default; }
-  .cad-review-status { margin-left:auto;font-size:9px;color:var(--text-muted,#a9b9bc); }.cad-review-status.sync-error { color:var(--text-danger,#e5b589); }
-  .cad2d-main { flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px); }
-  .compact .cad2d-main { display:block; }
-  .cad2d-canvas-wrap { position:relative;min-height:0;overflow:hidden;background:#0b1317; }
-  .cad2d-canvas-wrap svg { width:100%;height:100%;display:block;touch-action:none;cursor:grab; }
-  .cad2d-canvas-wrap svg:active { cursor:grabbing; }
-  .cad2d-canvas-wrap svg.measure-mode,.cad2d-canvas-wrap svg.review-mode { cursor:crosshair; }
-  .cad2d-canvas-wrap svg.review-pan { cursor:grab; }.cad2d-canvas-wrap svg.review-pan:active { cursor:grabbing; }
-  .cad-bg { fill:#0b1317; }
-  .cad-entity { fill:none;stroke:#d8e6e3;stroke-width:1.15;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round; }
-  .cad-point { fill:#d8e6e3;stroke:none;vector-effect:non-scaling-stroke; }
-  .cad-text { fill:#c9dbd7;stroke:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:none; }
-  .review-mark { fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round;pointer-events:none; }
-  .review-text { stroke:none;font-family:var(--font-sans,ui-sans-serif,sans-serif);font-weight:650;paint-order:stroke;stroke:#0b1317;stroke-width:.08em;pointer-events:none; }
-  .measure-line { stroke:#89dfc8;stroke-width:1.5;vector-effect:non-scaling-stroke;stroke-dasharray:5 4; }
-  .measure-point { fill:#89dfc8;stroke:#0b1317;stroke-width:1;vector-effect:non-scaling-stroke; }
-  .cad-review-text-entry { position:absolute;right:12px;top:12px;z-index:5;display:grid;gap:7px;width:min(320px,calc(100% - 24px));padding:10px;border:1px solid var(--border-subtle,#43535a);border-radius:9px;background:rgba(16,25,29,.96);box-shadow:0 12px 30px rgba(0,0,0,.3); }
-  .cad-review-text-entry label { font-size:10px;color:var(--text-muted,#a9b9bc); }.cad-review-text-entry input { width:100%;box-sizing:border-box;background:var(--surface-app,#10191d); }.cad-review-text-entry div { display:flex;gap:6px;justify-content:flex-end; }
-  .cad2d-state { position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;padding:18px;text-align:center;color:var(--text-muted,#a9b9bc);font-size:12px; }
-  .cad2d-error strong { color:var(--text-heading,#e7efef); }
-  .cad2d-readout { position:absolute;left:8px;bottom:8px;display:flex;gap:8px;flex-wrap:wrap;max-width:calc(100% - 16px);padding:5px 7px;border:1px solid rgba(120,150,150,.25);border-radius:6px;background:rgba(9,18,22,.82);font-size:9px;color:#b9cdca;pointer-events:none; }
-  .cad2d-readout strong { color:#9be5d2;font-weight:600; }
-  .cad2d-inspector { min-width:0;overflow:auto;border-left:1px solid var(--border-subtle,#34454b);background:var(--surface-base,#172126);padding:10px; }
-  .cad2d-inspector section + section { border-top:1px solid var(--border-subtle,#34454b);margin-top:12px;padding-top:12px; }
-  .cad2d-inspector h3 { margin:0 0 8px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted,#a9b9bc); }
-  .cad2d-inspector p { margin:6px 0 0;font-size:10px;line-height:1.5;color:var(--text-muted,#a9b9bc); }.cad2d-inspector p.review-error { color:var(--text-danger,#e5b589); }
-  .cad2d-inspector dl { display:grid;gap:5px;margin:0; }
-  .cad2d-inspector dl div { display:flex;justify-content:space-between;gap:8px;font-size:10px; }
-  .cad2d-inspector dt { color:var(--text-muted,#a9b9bc); }.cad2d-inspector dd { margin:0; }
-  .cad2d-section-head { display:flex;align-items:center;justify-content:space-between;gap:8px; }
-  .cad2d-section-toggle { all:unset;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;cursor:pointer;border-radius:4px; }
-  .cad2d-section-toggle h3 { margin:0; }.cad2d-section-toggle span { font-size:9px;color:var(--text-muted,#a9b9bc); }
-  .cad2d-section-head .cad2d-section-toggle { width:auto;flex:1;min-width:0; }
-  .cad2d-layers { display:grid;gap:5px;max-height:220px;overflow:auto; }
-  .cad2d-layer-row { display:flex;align-items:center;gap:7px;font-size:10px;min-width:0;padding:2px 4px;border-radius:5px; }.cad2d-layer-row:hover { background:rgba(120,150,150,.08); }
-  .cad2d-layer-row.hidden .cad2d-layer-name { opacity:.45;text-decoration:line-through; }.cad2d-layer-row.soloed { background:rgba(143,213,196,.12); }
-  .cad2d-layer-eye { all:unset;cursor:pointer;font-size:11px;line-height:1;border-radius:4px; }.cad2d-layer-eye:focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:2px; }
-  .cad2d-layer-chip { width:10px;height:10px;border-radius:3px;background:var(--text-muted,#a9b9bc);flex:none;border:1px solid rgba(255,255,255,.25); }
-  .cad2d-layer-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0; }.cad2d-layer-count { color:var(--text-muted,#a9b9bc);font-size:9px;font-variant-numeric:tabular-nums; }
-  .cad2d-layer-solo { all:unset;cursor:pointer;font-size:9px;font-weight:700;color:var(--text-muted,#a9b9bc);border:1px solid var(--border-subtle,#43535a);border-radius:4px;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none; }.cad2d-layer-solo:hover { color:inherit;border-color:var(--accent-primary-color,#8fd5c4); }.cad2d-layer-row.soloed .cad2d-layer-solo { color:#0b1317;background:var(--accent-primary-color,#8fd5c4);border-color:transparent; }
-  .cad2d-layers span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-  :is(button,input,select):focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:2px; }
-  @media (max-width:700px) { .cad2d-shell:not(.compact) .cad2d-main { grid-template-columns:1fr;grid-template-rows:minmax(260px,1fr) minmax(120px,auto);overflow:auto; }.cad2d-inspector { border-left:0;border-top:1px solid var(--border-subtle,#34454b);max-height:230px; }.cad2d-toolbar { align-items:flex-start;flex-direction:column; }.cad2d-actions { justify-content:flex-start; }.cad-review-status { width:100%;margin-left:0; } }
+  .cad2d-shell {
+    /* The sheet is the file's room, not app chrome: drawing colours are made for a dark model space
+       (colour 7 is white), so it stays dark in every theme. */
+    --sheet: #101316;
+    --sheet-ink: #dfe3e1;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    background: var(--w-bg);
+    color: var(--w-text);
+    container-type: inline-size;
+  }
+  .cad2d-shell.compact {
+    flex: none;
+    height: var(--cad-height);
+    min-height: 180px;
+  }
+  .cad2d-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+    padding: 8px 16px;
+    border-bottom: var(--w-bw) solid var(--w-line);
+  }
+  .compact .cad2d-bar {
+    padding: 6px 8px 6px 12px;
+  }
+  .cad2d-facts,
+  .cad2d-sync {
+    flex: none;
+    color: var(--w-faint);
+    font: var(--w-t-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .cad2d-actions,
+  .cad2d-steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .on {
+    background: var(--w-raise);
+    color: var(--w-text);
+  }
+  .cad2d-bar--review {
+    justify-content: flex-start;
+  }
+  .cad2d-palette {
+    display: flex;
+    gap: 4px;
+  }
+  .cad2d-palette button {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 4px solid var(--w-bg);
+    border-radius: 50%;
+    background: var(--swatch);
+    cursor: pointer;
+    box-shadow: 0 0 0 var(--w-bw) var(--w-line);
+  }
+  .cad2d-palette button[aria-pressed='true'] {
+    box-shadow: 0 0 0 2px var(--w-sig);
+  }
+  .cad2d-sync {
+    margin-inline-start: auto;
+  }
+  .cad2d-sync--error,
+  .cad2d-section p.cad2d-sync--error {
+    color: var(--w-danger);
+  }
+  .cad2d-main {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) 260px;
+    min-height: 0;
+  }
+  .compact .cad2d-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cad2d-canvas-wrap {
+    position: relative;
+    display: grid;
+    overflow: hidden;
+    min-height: 0;
+    background: var(--sheet);
+  }
+  .cad2d-canvas-wrap > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: grab;
+  }
+  .cad2d-canvas-wrap > svg:active {
+    cursor: grabbing;
+  }
+  .cad2d-canvas-wrap > svg:is(.measure-mode, .review-mode):not(.review-pan) {
+    cursor: crosshair;
+  }
+  .cad-bg {
+    fill: var(--sheet);
+  }
+  .cad-entity {
+    fill: none;
+    stroke: var(--sheet-ink);
+    stroke-width: 1.15;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .cad-point,
+  .cad-text {
+    fill: var(--sheet-ink);
+    stroke: none;
+  }
+  .cad-text {
+    font-family: var(--w-mono);
+    user-select: none;
+  }
+  .review-mark {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .review-text {
+    font-family: var(--w-sans);
+    font-weight: 600;
+    paint-order: stroke;
+    stroke: var(--sheet);
+    stroke-width: 0.08em;
+    pointer-events: none;
+  }
+  .measure-line {
+    stroke: var(--w-accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    vector-effect: non-scaling-stroke;
+  }
+  .measure-point {
+    fill: var(--w-accent);
+    stroke: var(--sheet);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+  .cad2d-note {
+    position: absolute;
+    z-index: 5;
+    top: 12px;
+    right: 12px;
+    display: grid;
+    gap: 8px;
+    box-sizing: border-box;
+    width: min(320px, calc(100% - 24px));
+    padding: 12px;
+    border: var(--w-bw) solid var(--w-line-strong);
+    border-radius: var(--radius-md);
+    background: var(--w-bg);
+    box-shadow: var(--w-shadow);
+  }
+  .cad2d-note div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .cad2d-readout {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    max-width: calc(100% - 24px);
+    padding: 4px 8px;
+    border: var(--w-bw) solid var(--w-line);
+    border-radius: var(--radius-sm);
+    background: var(--w-bg2);
+    color: var(--w-mute);
+    font: var(--w-t-mono);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .cad2d-readout strong {
+    color: var(--w-text);
+    font-weight: 500;
+  }
+  .cad2d-inspector {
+    overflow: auto;
+    min-width: 0;
+    border-inline-start: var(--w-bw) solid var(--w-line);
+  }
+  .cad2d-inspector section {
+    padding: 0 16px;
+    border-bottom: var(--w-bw) solid var(--w-line);
+  }
+  .cad2d-section {
+    padding-bottom: 14px;
+  }
+  .cad2d-section p {
+    margin: 0;
+    color: var(--w-mute);
+    font: var(--w-t-caption);
+  }
+  .cad2d-section p + p {
+    margin-top: 8px;
+  }
+  dl {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+  }
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  dt {
+    color: var(--w-mute);
+    font: var(--w-t-caption);
+  }
+  dd {
+    margin: 0;
+    font: var(--w-t-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .cad2d-layer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 32px;
+    font: var(--w-t-small);
+  }
+  .cad2d-layer--off .cad2d-layer__name {
+    color: var(--w-faint);
+  }
+  .cad2d-chip {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--w-mute);
+    box-shadow: 0 0 0 var(--w-bw) var(--w-line-strong);
+  }
+  .cad2d-layer__name {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cad2d-layer .w-btn {
+    padding: 0 6px;
+  }
+  .cad2d-layer .w-ibtn {
+    margin-inline-end: -6px;
+  }
+  @container (max-width: 700px) {
+    .cad2d-shell:not(.compact) .cad2d-main {
+      grid-template-rows: minmax(260px, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr);
+      overflow: auto;
+    }
+    .cad2d-inspector {
+      overflow: visible;
+      border-inline-start: 0;
+      border-top: var(--w-bw) solid var(--w-line);
+    }
+    .cad2d-sync {
+      width: 100%;
+      margin-inline-start: 0;
+    }
+  }
 </style>

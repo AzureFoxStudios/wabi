@@ -17,13 +17,3 @@
 	height: 100dvh;
 	overflow: hidden;
 }
-
-/* Kept for TaskPanel's header (business/TaskPanel.svelte), which still leans on this generic
-   rule; the sidebar no longer renders .header-buttons. */
-.header-buttons {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	flex-shrink: 0;
-	margin-left: auto;
-}

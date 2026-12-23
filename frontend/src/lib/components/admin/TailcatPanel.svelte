@@ -9,6 +9,9 @@
 	 * - Every change is audited (who/what/when) and one-step reversible.
 	 */
 	import { onMount } from 'svelte';
+	import BaseModal from '$lib/components/BaseModal.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 	import { getAuthToken } from '$lib/authSession';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import {
@@ -123,251 +126,199 @@
 	onMount(() => () => { requestEpoch++; });
 </script>
 
-<section class="tailcat-panel" aria-labelledby="tailcat-panel-title">
+<section class="tailcat-panel" aria-labelledby="tailcat-panel-title" aria-busy={busy}>
 	<h3 id="tailcat-panel-title">{$_('tailcat.title')}</h3>
-	<p class="muted">
-		{$_('tailcat.intro')}
-		
-		
-	</p>
-
-	{#if loading && !status}
-		<p class="muted">{$_('common.loading')}</p>
-	{/if}
-	{#if error}
-		<p class="error">{error}</p>
-	{/if}
-	{#if notice}
-		<p class="notice">{notice}</p>
-	{/if}
+	<p class="note">{$_('tailcat.intro')}</p>
+	{#if loading && !status}<LoadLine active label={$_('common.loading')} />{/if}
+	{#if error}<Notice title={error} ondismiss={() => (error = '')} />{/if}
+	{#if notice}<Notice tone="info" title={notice} ondismiss={() => (notice = '')} />{/if}
 
 	{#if status}
-		<div class="status-row">
-			<span class={`dot ${status.running ? 'on' : status.enabled ? 'warn' : 'off'}`}></span>
-			<span>
-				{#if status.running}
-					{$_('tailcat.running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
-				{:else if status.enabled}
-					{$_('tailcat.enabled_not_running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}.
-				{:else}
-					{$_('audio_settings.off')}.
-				{/if}
-			</span>
-			{#if status.binaryVersion}
-				<span class="muted">tailcat {status.binaryVersion}</span>
-			{:else}
-				<span class="muted">
-					{$_('tailcat.binary_missing', { values: { path: status.binaryPath } })}
-					
+		<div class="w-srows">
+			<div class="w-srow">
+				<span class="w-srow__text">
+					<span class="w-srow__label state">
+						<span class="w-dot {status.running ? 'w-dot--ok' : status.enabled ? 'w-dot--warn' : 'w-dot--off'}"></span>
+						{#if status.running}{$_('tailcat.running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
+						{:else if status.enabled}{$_('tailcat.enabled_not_running')}{status.lastError ? $_('tailcat.last_error', { values: { error: status.lastError } }) : ''}
+						{:else}{$_('audio_settings.off')}{/if}
+					</span>
+					<span class="w-srow__hint">{status.binaryVersion ? `tailcat ${status.binaryVersion}` : $_('tailcat.binary_missing', { values: { path: status.binaryPath } })}</span>
 				</span>
+				{#if canManageAdmin}
+					<span class="acts">
+						<button type="button" class="w-btn w-btn--quiet" disabled={busy || loading} onclick={refresh}>{$_('yt.refresh')}</button>
+						{#if status.enabled}<button type="button" class="w-btn w-btn--danger" disabled={busy} onclick={doDisable}>{$_('tailcat.turn_off')}</button>
+						{:else}<button type="button" class="w-btn" disabled={busy} onclick={() => (confirmOpen = true)}>{$_('tailcat.turn_on')}</button>{/if}
+					</span>
+				{/if}
+			</div>
+			<div class="w-srow">
+				<span class="w-srow__text">
+					<span class="w-srow__label">{$_('tailcat.service_title')}</span>
+					<span class="w-srow__hint">{$_('tailcat.pipe_label')} <code>{status.pipePort}</code> → {$_('tailcat.wabi_on')} <code>127.0.0.1:{status.serverPort}</code>. {$_('tailcat.service_desc')}</span>
+				</span>
+			</div>
+			{#if canManageAdmin}
+				<div class="w-srow">
+					<label class="w-srow__text" for="tailcat-pipe-port">
+						<span class="w-srow__label" id="tailcat-port-label">{$_('tailcat.port_label')}</span>
+						<span class="w-srow__hint" id="tailcat-port-hint">{$_('tailcat.port_desc')}</span>
+					</label>
+					<span class="acts">
+						<input id="tailcat-pipe-port" aria-labelledby="tailcat-port-label" aria-describedby="tailcat-port-hint" class="w-field w-mono port" type="number" min="1024" max="65535" bind:value={port} disabled={busy} />
+						<button type="button" class="w-btn" disabled={busy || port === status.pipePort || port < 1024 || port > 65535 || port === status.serverPort} onclick={savePort}>{$_('tailcat.save_port')}</button>
+					</span>
+				</div>
 			{/if}
 		</div>
 
-		{#if canManageAdmin}
-			<div class="actions">
-				{#if !status.enabled}
-					<button class="primary" disabled={busy} onclick={() => (confirmOpen = true)}>
-						{$_('tailcat.turn_on')}
-					</button>
-				{:else}
-					<button class="danger" disabled={busy} onclick={doDisable}>
-						{$_('tailcat.turn_off')}
-					</button>
-				{/if}
-				<button disabled={busy || loading} onclick={refresh}>{$_('yt.refresh')}</button>
-			</div>
-		{/if}
-
-
-        <section class="service-access" aria-label={$_('tailcat.service_label')}>
-            <h4>{$_('tailcat.service_title')}</h4>
-            <p class="muted">{$_('tailcat.pipe_label')} <code>{status.pipePort}</code> → {$_('tailcat.wabi_on')} <code>127.0.0.1:{status.serverPort}</code>. {$_('tailcat.service_desc')}</p>
-            {#if canManageAdmin}
-                <label for="tailcat-pipe-port">{$_('tailcat.port_label')}</label>
-                <input id="tailcat-pipe-port" type="number" min="1024" max="65535" bind:value={port} disabled={busy} />
-                <button disabled={busy || port === status.pipePort || port < 1024 || port > 65535 || port === status.serverPort} onclick={savePort}>{$_('tailcat.save_port')}</button>
-                <p class="muted">{$_('tailcat.port_desc')}</p>
-            {/if}
-        </section>
 		{#if status.enabled && status.address}
-			<div class="address-box">
-				<div class="muted">{$_('tailcat.code_label')}</div>
-				<code>{status.address}</code>
-			</div>
+			<div class="code"><span class="w-label">{$_('tailcat.code_label')}</span><code>{status.address}</code></div>
 		{/if}
 
 		{#if status.keysUnreadable}
-			<p class="error" role="alert">{$_('tailcat.keys_unreadable')}</p>
+			<Notice title={$_('tailcat.keys_unreadable')} />
 		{:else if status.keys.length > 0}
-			<h4>{$_('tailcat.member_keys', { values: { count: status.keys.length } })}</h4>
-			<p class="muted">{$_('tailcat.keys_desc')}</p>
-			<table>
-				<thead>
-					<tr>
-						<th>{$_('upop.role_member')}</th>
-						<th>{$_('tailcat.th_key')}</th>
-						<th>{$_('map.label')}</th>
-						<th>{$_('tailcat.th_added')}</th>
-						<th>{$_('tailcat.th_access')}</th>
-						{#if canManageAdmin}<th></th>{/if}
-					</tr>
-				</thead>
-				<tbody>
-					{#each status.keys as key (key.id)}
-						{@const access = tailcatKeyAccess(key)}
-						<tr>
-							<td data-label={$_('upop.role_member')}>{key.userId}</td>
-							<td data-label={$_('tailcat.th_key')}><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
-							<td data-label={$_('map.label')}>{key.label ?? '—'}</td>
-							<td data-label={$_('tailcat.th_added')}>{new Date(key.createdAt).toLocaleString()}</td>
-							<td data-label={$_('tailcat.th_access')} class="access">
-								{access.state === 'blocked' ? $_('tailcat.blocked') : access.state === 'allowed' ? $_('tailcat.allowed') : access.state === 'unknown' ? $_('tailcat.access_unknown') : $_('tailcat.not_accepted')}
-								{#if access.reason}<p class="muted">{$_(TAILCAT_REASON_KEYS[access.reason])}</p>
-								{:else if access.state === 'unknown'}<p class="muted">{$_('tailcat.owner_check_failed')}</p>{/if}
-							</td>
-							{#if canManageAdmin}
-								<td class="key-actions">
-									<button disabled={busy} onclick={() => setAccess(key.id, key.allowed === false)}>{key.allowed === false ? $_('tailcat.allow') : $_('tailcat.block')}</button>
-									<button disabled={busy} onclick={() => doRevoke(key.id)}>{$_('tailcat.forget_key')}</button>
-								</td>
-							{/if}
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		{:else if status.enabled}
-			<p class="muted">
-				{$_('tailcat.no_keys')}
-				
-			</p>
-		{/if}
+			<div>
+				<h4>{$_('tailcat.member_keys', { values: { count: status.keys.length } })}</h4>
+				<p class="note">{$_('tailcat.keys_desc')}</p>
+				<table>
+						<thead><tr><th>{$_('upop.role_member')}</th><th>{$_('tailcat.th_key')}</th><th>{$_('map.label')}</th><th>{$_('tailcat.th_added')}</th><th>{$_('tailcat.th_access')}</th>{#if canManageAdmin}<th></th>{/if}</tr></thead>
+						<tbody>
+							{#each status.keys as key (key.id)}
+								{@const access = tailcatKeyAccess(key)}
+								<tr>
+									<td data-label={$_('upop.role_member')}>{key.userId}</td>
+									<td data-label={$_('tailcat.th_key')}><code title={key.publicKey}>{shortKey(key.publicKey)}</code></td>
+									<td data-label={$_('map.label')}>{key.label ?? '—'}</td>
+									<td data-label={$_('tailcat.th_added')}>{new Date(key.createdAt).toLocaleString()}</td>
+									<td data-label={$_('tailcat.th_access')} class="access">
+										<span class="state"><span class="w-dot {access.state === 'allowed' ? 'w-dot--ok' : access.state === 'unknown' ? 'w-dot--off' : 'w-dot--danger'}"></span>{access.state === 'blocked' ? $_('tailcat.blocked') : access.state === 'allowed' ? $_('tailcat.allowed') : access.state === 'unknown' ? $_('tailcat.access_unknown') : $_('tailcat.not_accepted')}</span>
+										{#if access.reason}<p>{$_(TAILCAT_REASON_KEYS[access.reason])}</p>
+										{:else if access.state === 'unknown'}<p>{$_('tailcat.owner_check_failed')}</p>{/if}
+									</td>
+									{#if canManageAdmin}
+										<td class="acts">
+											<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => setAccess(key.id, key.allowed === false)}>{key.allowed === false ? $_('tailcat.allow') : $_('tailcat.block')}</button>
+											<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={busy} onclick={() => doRevoke(key.id)}>{$_('tailcat.forget_key')}</button>
+										</td>
+									{/if}
+								</tr>
+							{/each}
+						</tbody>
+				</table>
+			</div>
+		{:else if status.enabled}<p class="note">{$_('tailcat.no_keys')}</p>{/if}
 
 		{#if audit.length > 0}
-			<h4>{$_('tailcat.recent_changes')}</h4>
-			<ul class="audit">
-				{#each audit as entry}
-					<li>
-						<span class="muted">{new Date(entry.ts).toLocaleString()}</span>
-						<strong>{entry.action}</strong>
-						{$_('tailcat.by_member', { values: { actor: entry.actor } })}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	{/if}
-
-	{#if confirmOpen}
-		<div class="modal-backdrop" role="presentation">
-			<div class="modal" role="dialog" aria-modal="true" aria-label={$_('tailcat.enable_label')}>
-				<h4>{$_('tailcat.enable_heading')}</h4>
-				<ul>
-					<li>{$_('tailcat.enable_1')}</li>
-					<li>{$_('tailcat.enable_2')}</li>
-					<li>{$_('tailcat.enable_3')}</li>
+			<div>
+				<h4>{$_('tailcat.recent_changes')}</h4>
+				<ul class="audit">
+					{#each audit as entry}
+						<li><time class="w-mono">{new Date(entry.ts).toLocaleString()}</time><strong>{entry.action}</strong><span>{$_('tailcat.by_member', { values: { actor: entry.actor } })}</span></li>
+					{/each}
 				</ul>
-				<div class="actions">
-					<button class="primary" disabled={busy} onclick={doEnable}>{$_('tailcat.yes_enable')}</button>
-					<button disabled={busy} onclick={() => (confirmOpen = false)}>{$_('common.cancel')}</button>
-				</div>
 			</div>
-		</div>
+		{/if}
 	{/if}
 </section>
 
+<BaseModal isOpen={confirmOpen} onClose={() => (confirmOpen = false)} size="md" padded title={$_('tailcat.enable_heading')} closeLabel={$_('common.close')}>
+	<ul class="means">
+		<li>{$_('tailcat.enable_1')}</li>
+		<li>{$_('tailcat.enable_2')}</li>
+		<li>{$_('tailcat.enable_3')}</li>
+	</ul>
+	<div slot="footer" class="w-dialog__foot">
+		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (confirmOpen = false)}>{$_('common.cancel')}</button>
+		<button type="button" class="w-btn w-btn--primary" disabled={busy} aria-busy={busy} onclick={doEnable}>{$_('tailcat.yes_enable')}</button>
+	</div>
+</BaseModal>
+
 <style>
-    .service-access { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); }
-    .service-access input { max-width: 12rem; padding: var(--space-2); background: var(--w-bg2); color: var(--w-text); border: 1px solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); }
 	.tailcat-panel {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		padding: 16px;
-		border: 1px solid var(--w-line-strong);
-		border-radius: 10px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 16px;
+		padding: 20px 0;
+		border-top: var(--w-bw) solid var(--w-line-strong);
 	}
-	h3,
+	:is(h3, h4, p, ul) {
+		margin: 0;
+	}
 	h4 {
-		margin: 0;
+		margin-bottom: 4px;
+		font: var(--w-t-label);
 	}
-	.muted {
-		margin: 0;
+	.note {
+		max-width: 68ch;
 		color: var(--w-mute);
-		font-size: 0.9em;
-		overflow-wrap: anywhere;
+		font: var(--w-t-small);
 	}
-	.error {
-		color: var(--w-danger);
+	code {
+		font: var(--w-t-mono);
 	}
-	.notice {
-		color: var(--w-text);
-	}
-	.status-row {
-		display: flex;
+	.state,
+	.acts {
+		display: inline-flex;
 		align-items: center;
-		gap: 10px;
-		flex-wrap: wrap;
-	}
-	.dot {
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		display: inline-block;
-	}
-	.dot.on {
-		background: #6bcb77;
-	}
-	.dot.warn {
-		background: #e8b93e;
-	}
-	.dot.off {
-		background: #666;
-	}
-	.actions {
-		display: flex;
 		gap: 8px;
-		flex-wrap: wrap;
 	}
-	.address-box {
-		padding: 10px;
-		border-radius: 8px;
-		background: var(--w-sink);
-		display: flex;
-		flex-direction: column;
+	.port {
+		width: 104px;
+	}
+	/* On a phone the controls go under their words: the field and a long button do not fit beside them. */
+	@media (max-width: 640px) {
+		.w-srow:has(.acts) {
+			grid-template-columns: minmax(0, 1fr);
+			row-gap: 10px;
+		}
+		.acts {
+			flex-wrap: wrap;
+		}
+	}
+	.code {
+		display: grid;
 		gap: 6px;
+	}
+	.code code {
+		padding: 10px 12px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-md);
+		background: var(--w-sink);
+		color: var(--w-text);
 		word-break: break-all;
+		user-select: all;
 	}
 	table {
+		width: 100%;
+		margin-top: 8px;
 		border-collapse: collapse;
-		font-size: 0.9em;
+		font: var(--w-t-small);
 	}
 	th,
 	td {
-		text-align: left;
-		padding: 6px 10px;
-		border-bottom: 1px solid var(--w-line-strong);
+		padding: 8px 12px 8px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		text-align: start;
+		white-space: nowrap;
 	}
-	button {
-		min-height: 34px;
-		padding: 6px 13px;
-		border: 1px solid var(--w-line-strong);
-		border-radius: calc(10px * var(--w-rs, 1));
-		background: var(--w-raise);
-		color: var(--w-text);
-		cursor: pointer;
+	th {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
 	}
-	button:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
+	td.acts {
+		display: table-cell;
+		text-align: end;
 	}
-	button:focus-visible {
-		outline: 2px solid var(--w-accent);
-		outline-offset: 2px;
+	td.access {
+		white-space: normal;
 	}
-	.service-access button {
-		justify-self: start;
-	}
-	.key-actions button {
-		margin: 2px;
+	.access p {
+		max-width: 26rem;
+		margin-top: 2px;
+		color: var(--w-mute);
 	}
 	/* The key list as blocks where six columns do not fit. */
 	@media (max-width: 900px) {
@@ -377,16 +328,19 @@
 		table,
 		tbody,
 		tr,
-		td {
+		td,
+		td.acts {
 			display: block;
 		}
 		tr {
 			padding: 8px 0;
-			border-bottom: 1px solid var(--w-line-strong);
+			border-bottom: var(--w-bw) solid var(--w-line);
 		}
 		td {
 			padding: 3px 0;
 			border: 0;
+			text-align: start;
+			white-space: normal;
 			overflow-wrap: anywhere;
 		}
 		td[data-label]::before {
@@ -394,43 +348,31 @@
 			color: var(--w-mute);
 		}
 	}
-	.access p {
-		margin: 4px 0 0;
-		max-width: 26rem;
-	}
-	.audit {
-		list-style: none;
-		padding: 0;
-		margin: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		font-size: 0.85em;
-	}
-	.modal-backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.55);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		z-index: 100;
-	}
-	.modal {
-		background: var(--w-bg2);
-		border: 1px solid var(--w-line-strong);
-		border-radius: 12px;
-		padding: 20px;
-		max-width: 460px;
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-	.modal ul {
-		margin: 0;
-		padding-left: 18px;
-		display: flex;
-		flex-direction: column;
+	.audit,
+	.means {
+		display: grid;
 		gap: 6px;
+		padding: 0;
+		list-style: none;
+		font: var(--w-t-small);
+	}
+	.audit li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 2px 12px;
+	}
+	.audit :is(time, span) {
+		color: var(--w-mute);
+	}
+	.means {
+		gap: 10px;
+		padding-left: 18px;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+		list-style: disc;
+	}
+	.means li::marker {
+		color: var(--w-faint);
 	}
 </style>

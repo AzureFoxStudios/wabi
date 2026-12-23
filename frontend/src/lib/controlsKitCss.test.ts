@@ -628,7 +628,8 @@ describe('touch targets reach 44px under a coarse pointer (§10)', () => {
 	const coarseFor = (selector: string) => coarse.filter((r) => r.selectors.includes(selector));
 
 	test('buttons, fields, selects, segment keys, choices and disclosures are 44px', () => {
-		expect(decl(coarseFor('.w-btn')[0].body, 'height')).toBe('44px');
+		// A floor, not a fixed height: a long label may wrap to two lines on a phone.
+		expect(decl(coarseFor('.w-btn')[0].body, 'min-height')).toBe('44px');
 		expect(decl(coarseFor('.w-ibtn')[0].body, 'height')).toBe('44px');
 		expect(decl(coarseFor('.w-select')[0].body, 'height')).toBe('44px');
 		expect(decl(coarseFor(".w-seg > :is(button, a, [role='radio'], [role='tab'])")[0].body, 'height')).toBe('44px');

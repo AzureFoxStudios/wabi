@@ -84,7 +84,6 @@
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onHandleMarkdownContentClick: (event: MouseEvent) => void;
 	export let LinkPreviewComponent: any;
 	export let ensureLinkPreviewLoaded: () => void;
@@ -398,7 +397,6 @@
 					{onOpenAlbumPreview}
 					{onEnlargeImage}
 					{onEnlargeVideo}
-					{onOpenModelInDedicatedTab}
 					{onOpenBlendImportSettings}
 					{onDownloadAttachment}
 					{onImageContextMenu}
@@ -419,7 +417,6 @@
 			{onOpenAlbumPreview}
 			{onEnlargeImage}
 			{onEnlargeVideo}
-			{onOpenModelInDedicatedTab}
 			{onOpenBlendImportSettings}
 			{onDownloadAttachment}
 			{onImageContextMenu}
@@ -489,7 +486,6 @@
 			{displayEnhancementSettingsStore}
 			{LinkPreviewComponent}
 			{ensureLinkPreviewLoaded}
-			{onOpenModelInDedicatedTab}
 		/>
 	{/if}
 
@@ -517,6 +513,6 @@
 	.message-opening .w-skel:nth-of-type(3) {
 		width: 52%;
 	}
-		.chat-citation-list { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-1); }
+		.chat-citation-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
 	</style>
 </div>

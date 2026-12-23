@@ -6,11 +6,11 @@
 
 
 	.directions-card {
-		border: 1px solid color-mix(in srgb, var(--accent-primary-color) 18%, var(--border-subtle) 82%);
+		border: 1px solid color-mix(in srgb, var(--w-accent) 18%, var(--w-line) 82%);
 		border-radius: var(--radius-lg);
 		padding: var(--space-3) var(--space-3);
 		background:
-			linear-gradient(160deg, color-mix(in srgb, var(--accent-primary-color) 10%, var(--surface-raised) 90%), var(--surface-raised));
+			linear-gradient(160deg, color-mix(in srgb, var(--w-accent) 10%, var(--w-bg2) 90%), var(--w-bg2));
 		display: grid;
 		gap: 0.7rem;
 	}
@@ -33,7 +33,7 @@
 		font-size: var(--text-xs);
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
-		color: var(--text-secondary);
+		color: var(--w-mute);
 		margin-bottom: var(--space-1);
 	}
 
@@ -41,14 +41,14 @@
 	.directions-card-title {
 		font-size: var(--text-lg);
 		font-weight: 700;
-		color: var(--text-heading);
+		color: var(--w-text);
 		word-break: break-word;
 	}
 
 
 	.directions-card-expiry {
 		font-size: var(--text-xs);
-		color: var(--text-secondary);
+		color: var(--w-mute);
 		white-space: nowrap;
 	}
 
@@ -69,13 +69,13 @@
 
 
 	.directions-detail-label {
-		color: var(--text-secondary);
+		color: var(--w-mute);
 		font-weight: 600;
 	}
 
 
 	.directions-detail-value {
-		color: var(--text-heading);
+		color: var(--w-text);
 		word-break: break-word;
 	}
 
@@ -88,10 +88,10 @@
 
 
 	.directions-card-btn {
-		border: 1px solid var(--border-subtle);
+		border: 1px solid var(--w-line);
 		border-radius: var(--radius-full);
 		background: var(--surface-app);
-		color: var(--text-heading);
+		color: var(--w-text);
 		padding: var(--space-1) var(--space-2);
 		font-size: var(--text-sm);
 		font-weight: 600;
@@ -101,22 +101,22 @@
 
 
 	.directions-card-btn:hover {
-		background: var(--surface-hover);
-		border-color: color-mix(in srgb, var(--accent-primary-color) 26%, var(--border-subtle) 74%);
+		background: var(--w-raise);
+		border-color: color-mix(in srgb, var(--w-accent) 26%, var(--w-line) 74%);
 	}
 
 
 	.directions-card-btn.primary {
-		background: color-mix(in srgb, var(--accent-primary-color) 18%, var(--surface-app) 82%);
-		border-color: color-mix(in srgb, var(--accent-primary-color) 32%, var(--border-subtle) 68%);
+		background: color-mix(in srgb, var(--w-accent) 18%, var(--surface-app) 82%);
+		border-color: color-mix(in srgb, var(--w-accent) 32%, var(--w-line) 68%);
 	}
 
 
 	.role-gate-card {
-		border: 1px solid var(--border-subtle);
+		border: 1px solid var(--w-line);
 		border-radius: var(--radius-md);
 		padding: var(--space-2) var(--space-3);
-		background: var(--surface-raised);
+		background: var(--w-bg2);
 	}
 
 
@@ -124,7 +124,7 @@
 		font-size: var(--text-xs);
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
-		color: var(--text-secondary);
+		color: var(--w-mute);
 		margin-bottom: var(--space-1);
 	}
 
@@ -132,23 +132,23 @@
 	.role-gate-title {
 		font-size: var(--text-base);
 		font-weight: 700;
-		color: var(--text-heading);
+		color: var(--w-text);
 	}
 
 
 	.role-gate-description {
 		margin-top: 0.25rem;
 		white-space: pre-wrap;
-		color: var(--text-heading);
+		color: var(--w-text);
 		max-height: min(22rem, 55vh);
 		overflow-y: auto;
 		scrollbar-width: thin;
-		scrollbar-color: color-mix(in srgb, var(--accent-primary-color) 24%, var(--border-subtle) 76%) transparent;
+		scrollbar-color: color-mix(in srgb, var(--w-accent) 24%, var(--w-line) 76%) transparent;
 	}
 
 
 	.role-gate-hint {
 		margin-top: var(--space-1);
 		font-size: var(--text-xs);
-		color: var(--text-secondary);
+		color: var(--w-mute);
 	}

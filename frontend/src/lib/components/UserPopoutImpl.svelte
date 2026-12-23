@@ -58,6 +58,7 @@
 	} from '$lib/userNotes';
 	import { notebookOwner } from '$lib/notes/scope';
 	import type { NotebookOwner } from '$lib/notes/types';
+	import { pageTop } from '$lib/pageTop';
 	import {
 		MAX_LOCAL_NICKNAME_LENGTH,
 		clearLocalNicknameForUser,
@@ -350,12 +351,7 @@
 		}
 
 		// Vertical positioning - try to align with anchor, but keep in viewport
-		if (top + popoutHeight > window.innerHeight - padding) {
-			top = Math.max(padding, window.innerHeight - popoutHeight - padding);
-		}
-		if (top < padding) {
-			top = padding;
-		}
+		top = Math.max(pageTop() + padding, Math.min(top, window.innerHeight - popoutHeight - padding));
 
 		position = { top, left };
 	}

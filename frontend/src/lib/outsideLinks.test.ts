@@ -295,4 +295,6 @@ test('the window leaves drag and drop to the page on every system', async () => 
 		const { app } = JSON.parse(await Bun.file(new URL(`../../../src-tauri/${name}`, import.meta.url)).text());
 		expect([name, app.windows[0].dragDropEnabled]).toEqual([name, false]);
 	}
+	// A pop-out is made in code, so it says the same there.
+	expect(await Bun.file(new URL('../../../src-tauri/src/pop_out.rs', import.meta.url)).text()).toContain('.disable_drag_drop_handler()');
 });

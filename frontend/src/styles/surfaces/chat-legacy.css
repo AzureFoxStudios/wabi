@@ -13,8 +13,7 @@
 /* Scroll padding of the center-stage scroller for the surfaces that share it (forum, wiki,
    gallery, reception). The chat stream sets its own page padding on .messages-pane. */
 .messages,
-.message-list,
-.chat-messages {
+.message-list {
 	padding: var(--space-1) 0 var(--space-4);
 }
 

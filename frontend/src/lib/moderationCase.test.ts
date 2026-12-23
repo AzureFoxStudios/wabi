@@ -39,6 +39,6 @@ describe('what a report offers', () => {
 		expect(failed.lastIndexOf('error =')).toBeGreaterThan(failed.indexOf('await refresh()'));
 	});
 	test('the state label sets its own text colour; a shared .status rule once made it unreadable', () => {
-		expect(center).toMatch(/\.status\{[^}]*(?<![-\w])color:var\(--w-text\)/);
+		expect(center).toMatch(/\.status\s*\{[^}]*(?<![-\w])color:\s*var\(--w-text\)/);
 	});
 });

@@ -49,3 +49,7 @@ export function buildReverseImageSearchUrl(
 	return `https://lens.google.com/uploadbyurl?url=${encoded}`;
 }
 
+/** A picture that exists only on this device (a journal page, a paste): it has no address to share or search for. */
+export function staysOnDevice(url: string): boolean {
+	return /^\s*(data|blob):/i.test(url);
+}

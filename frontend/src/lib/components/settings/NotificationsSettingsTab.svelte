@@ -38,6 +38,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import Select from '../ui/Select.svelte';
 	import Icon from '../ui/Icon.svelte';
+	import { channelGlyph } from '$lib/channelGlyph';
 	import { brandName } from '$lib/branding';
 
 	/** "Classic Bell" → "Classic bell": option words in sentence case (§9.6). */
@@ -673,7 +674,7 @@
 					<ul class="notif-channels" aria-label={$_('notif.channels_alert')}>
 						{#each pushChannelRows as row (row.id)}
 							<li class="notif-channel">
-								<Icon name={row.type === 'voice' ? 'voice' : row.type === 'forum' ? 'forum' : row.type === 'wiki' ? 'book' : 'hash'} size={16} />
+								<Icon name={channelGlyph(row.type) ?? 'hash'} size={16} />
 								<span class="notif-channel__name" id={`notif-push-${row.id}`}>{row.label}</span>
 								<button type="button" class="w-switch" role="switch" aria-labelledby={`notif-push-${row.id}`} aria-checked={pushChannelsEnabled.includes(row.id)} disabled={pushBusy} on:click={() => togglePushChannel(row.id)}></button>
 							</li>

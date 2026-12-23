@@ -1,5 +1,7 @@
 <script lang="ts">
-	import type { LoreFileInfo } from '$lib/api/lore';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import type { IconName } from '$lib/components/ui/icons';
+	import { formatBytes, previewKind } from '$lib/lore/workspacePresentation';
 	import type { FileTreeNode } from '$lib/lore/fileTree';
 	import TreeNode from './LoreTreeNode.svelte';
 
@@ -15,119 +17,59 @@
 
 	let expanded = $state(false);
 
-	function fileIcon(file: LoreFileInfo): string {
-		const ext = file.path.split('.').pop()?.toLowerCase() || '';
-		const codeExts = ['ts', 'js', 'py', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'css', 'scss', 'html', 'svelte', 'vue', 'jsx', 'tsx', 'json', 'yaml', 'yml', 'toml', 'md', 'sh', 'bash', 'sql', 'rb', 'php', 'swift', 'kt'];
-		const imageExts = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'];
-		if (codeExts.includes(ext)) return '📄';
-		if (imageExts.includes(ext)) return '🖼';
-		if (file.size > 1024 * 1024) return '📦';
-		return '📃';
-	}
-
-	function formatSize(bytes: number): string {
-		if (bytes < 1024) return `${bytes}B`;
-		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+	const GLYPHS = { image: 'image', video: 'video', audio: 'headphones', download: 'box' } as const;
+	/** Pictures, sound and models are told apart from text, which is most of a project. */
+	function fileIcon(path: string): IconName {
+		const kind = previewKind(path);
+		return kind === 'text' ? 'file' : GLYPHS[kind];
 	}
 </script>
 
 {#if node.isFolder}
-	<li role="treeitem" aria-expanded={expanded}>
+	<li role="treeitem" aria-expanded={expanded} aria-selected="false">
 		<button
-			class="tree-folder"
+			type="button"
+			class="node"
 			onclick={() => expanded = !expanded}
 			oncontextmenu={(e) => { e.preventDefault(); onContextMenu(node.path, e, true); }}
 		>
-			<span class="folder-arrow">{expanded ? '▼' : '▶'}</span>
-			<span class="folder-icon">📁</span>
-			<span class="node-name">{node.name}</span>
+			<Icon name={expanded ? 'chevDown' : 'chevRight'} size={14} />
+			<span class="node__name node__name--folder">{node.name}</span>
 		</button>
 		{#if expanded && node.children.length > 0}
 			<ul class="tree-children" role="group">
 				{#each node.children as child (child.path)}
-					<TreeNode
-						node={child}
-						{selectedPath}
-						{onSelect}
-						{onOpen}
-						{onContextMenu}
-					/>
+					<TreeNode node={child} {selectedPath} {onSelect} {onOpen} {onContextMenu} />
 				{/each}
 			</ul>
 		{/if}
 	</li>
 {:else}
-	<li role="treeitem">
+	<li role="treeitem" aria-selected={selectedPath === node.path}>
 		<button
-			class="tree-file"
+			type="button"
+			class="node"
 			class:selected={selectedPath === node.path}
 			onclick={() => { onSelect(node.path); onOpen(node.path); }}
 			oncontextmenu={(e) => { e.preventDefault(); onContextMenu(node.path, e); }}
 		>
-			<span class="file-icon">{node.file ? fileIcon(node.file) : '📃'}</span>
-			<span class="node-name">{node.name}</span>
-			{#if node.file}
-				<span class="file-size">{formatSize(node.file.size)}</span>
-			{/if}
+			<Icon name={fileIcon(node.path)} size={14} />
+			<span class="node__name">{node.name}</span>
+			{#if node.file}<span class="node__size">{formatBytes(node.file.size)}</span>{/if}
 		</button>
 	</li>
 {/if}
 
 <style>
-	.tree-children {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		padding-left: var(--space-3);
-	}
-
-	.tree-folder, .tree-file {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		width: 100%;
-		padding: 3px var(--space-1);
-		background: transparent;
-		border: none;
-		border-radius: var(--radius-sm);
-		color: var(--text-secondary);
-		cursor: pointer;
-		font-size: var(--font-size-sm);
-		text-align: left;
-		transition: background var(--duration-fast) var(--ease-out);
-	}
-
-	.tree-folder:hover, .tree-file:hover {
-		background: var(--surface-raised);
-	}
-
-	.tree-file.selected {
-		background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-		color: var(--text-heading);
-	}
-
-	.folder-arrow {
-		width: 12px;
-		font-size: 10px;
-		color: var(--text-muted);
-	}
-
-	.folder-icon, .file-icon {
-		font-size: 14px;
-	}
-
-	.node-name {
-		flex: 1;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.file-size {
-		font-size: var(--font-size-xs);
-		color: var(--text-muted);
-		margin-left: auto;
-		flex-shrink: 0;
-	}
+	/* The rule under an open folder's own arrow carries the depth. */
+	.tree-children { margin: 0 0 0 14px; padding: 0 0 0 6px; border-inline-start: var(--w-bw) solid var(--w-line); list-style: none; }
+	.node { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--w-mute); font: var(--w-t-small); text-align: start; cursor: pointer; }
+	.node > :global(svg) { flex: none; color: var(--w-faint); }
+	.node:is(:hover, .selected) { background: var(--w-raise); color: var(--w-text); }
+	.node.selected > :global(svg) { color: var(--w-sig); }
+	.node:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.node__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.node__name--folder { color: var(--w-text); }
+	.node__size { flex: none; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
+	@media (pointer: coarse) { .node { height: 44px; } }
 </style>

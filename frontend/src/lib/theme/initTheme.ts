@@ -8,7 +8,18 @@ import { applyTheme, loadThemeFromLocalStorage, saveThemeToLocalStorage, resolve
 import { applyPanelColors } from './panelColors';
 import { fetchThemePreferences, getBackgroundImageFromPrefs } from './themeApi';
 import { get } from 'svelte/store';
+import { themeRecord } from './themeRecord';
 import { startupMark, startupMeasure } from '$lib/startupProfiler';
+
+/**
+ * Paints the document from the stores. The background is theme-agnostic: the independent top-level
+ * setting wins, and the older customTheme.backgroundImage still shows for people who never moved.
+ */
+function applyFromStores(): void {
+	const state = get(themeStore);
+	applyTheme(get(currentTheme), resolveThemeBackground(get(backgroundImageSetting), state.customTheme));
+	applyPanelColors(state.customTheme?.panelColors);
+}
 
 /**
  * Initialize theme system
@@ -18,24 +29,6 @@ import { startupMark, startupMeasure } from '$lib/startupProfiler';
  */
 export async function initializeTheme(isRegistered: boolean = false): Promise<void> {
 	startupMark('theme:initialize:start');
-	// Shared applier so we can paint twice (snapshot first, server reconcile second)
-	// without duplicating the block. Background is theme-agnostic: prefer the
-	// independent top-level setting, fall back to legacy customTheme for
-	// migration — so it paints on preset themes too.
-	const applyCurrentTheme = () => {
-		const theme = get(currentTheme);
-		const state = get(themeStore);
-		const bgImage = resolveThemeBackground(get(backgroundImageSetting), state.customTheme);
-		applyTheme(theme, bgImage, {
-			enabled: state.uniformFontEnabled,
-			family: state.uniformFontFamily,
-			size: state.uniformFontSize,
-			weight: state.uniformFontWeight,
-			style: state.uniformFontStyle
-		});
-		applyPanelColors(state.customTheme?.panelColors);
-	};
-
 	try {
 		themeStore.setLoading(true);
 
@@ -51,7 +44,7 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 				// legacy customTheme.backgroundImage (old) — the applier
 				// resolves either way via resolveThemeBackground.
 				loadBackgroundImageSetting(snapshot.background_image ?? null);
-				applyCurrentTheme();
+				applyFromStores();
 			}
 			try {
 				console.log('[Theme] Attempting to load preferences from server (registered user)...');
@@ -70,7 +63,8 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 				saveThemeToLocalStorage(
 					prefs.theme_id,
 					prefs.custom_theme ?? undefined,
-					getBackgroundImageFromPrefs(prefs)
+					getBackgroundImageFromPrefs(prefs),
+					themeRecord(get(themeStore))
 				);
 				console.log('[Theme] ✅ Successfully loaded preferences from server:', {
 					theme_id: prefs.theme_id,
@@ -106,18 +100,7 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 		}
 
 		// Apply the theme to DOM
-		const theme = get(currentTheme);
-		const stateInit = get(themeStore);
-	const bgImage = resolveThemeBackground(get(backgroundImageSetting), stateInit.customTheme);
-	applyTheme(theme, bgImage, {
-		enabled: stateInit.uniformFontEnabled,
-		family: stateInit.uniformFontFamily,
-		size: stateInit.uniformFontSize,
-		weight: stateInit.uniformFontWeight,
-		style: stateInit.uniformFontStyle
-	});
-	applyPanelColors(stateInit.customTheme?.panelColors);
-
+		applyFromStores();
 		themeStore.setLoading(false);
 	console.log('[Theme] ✅ Theme initialization complete');
 		startupMark('theme:initialize:end');
@@ -127,17 +110,7 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 		themeStore.setError('Failed to initialize theme');
 
 		// Apply default theme as fallback
-		const theme = get(currentTheme);
-		const state = get(themeStore);
-		const backgroundImage = resolveThemeBackground(get(backgroundImageSetting), state.customTheme);
-		applyTheme(theme, backgroundImage, {
-			enabled: state.uniformFontEnabled,
-			family: state.uniformFontFamily,
-			size: state.uniformFontSize,
-			weight: state.uniformFontWeight,
-			style: state.uniformFontStyle
-		});
-		applyPanelColors(state.customTheme?.panelColors);
+		applyFromStores();
 		startupMark('theme:initialize:end');
 		startupMeasure('theme:initialize', 'theme:initialize:start', 'theme:initialize:end');
 	}
@@ -148,21 +121,6 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
  * Call this once on app initialization
  */
 export function watchThemeChanges(): () => void {
-	const applyFromStores = () => {
-		const theme = get(currentTheme);
-		const state = get(themeStore);
-		// Theme-agnostic: independent setting wins, legacy customTheme migrates.
-		// applyTheme → applyBackgroundImageVars repaints on every change, any theme.
-		const backgroundImage = resolveThemeBackground(get(backgroundImageSetting), state.customTheme);
-		applyTheme(theme, backgroundImage, {
-			enabled: state.uniformFontEnabled,
-			family: state.uniformFontFamily,
-			size: state.uniformFontSize,
-			weight: state.uniformFontWeight,
-			style: state.uniformFontStyle
-		});
-		applyPanelColors(state.customTheme?.panelColors);
-	};
 	// currentTheme, not themeStore: a derived store that others already watch (MainLayout does) still holds the
 	// previous theme while themeStore's own subscribers run, so every choice showed one step late.
 	const unsubTheme = currentTheme.subscribe(() => applyFromStores());
@@ -180,7 +138,7 @@ export function watchThemeChanges(): () => void {
 export function syncThemeToLocalStorage(): () => void {
 	return themeStore.subscribe((state) => {
 		if (!state.isLoading && !state.error) {
-			saveThemeToLocalStorage(state.themeId, state.customTheme, get(backgroundImageSetting));
+			saveThemeToLocalStorage(state.themeId, state.customTheme, get(backgroundImageSetting), themeRecord(state));
 		}
 	});
 }

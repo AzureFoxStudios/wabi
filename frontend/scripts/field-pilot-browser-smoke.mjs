@@ -134,6 +134,9 @@ try {
   });
   await check('Text-only okay keeps older manual position and an open help stays visible',async()=>{
     const before=await page.evaluate(()=>window.fieldFixture.lastPosition.receivedAt);
+    await page.getByLabel('X %').fill('42');
+    await page.getByLabel('Y %').fill('61.5');
+    await page.getByText('Ready to share a manual pin at X 42%, Y 61.5%',{exact:false}).waitFor();
     await page.getByRole('button',{name:'Clear pin'}).click();
     await page.getByRole('button',{name:'Need help'}).click();
     await page.getByText(/awaiting leader acknowledgement/).waitFor();

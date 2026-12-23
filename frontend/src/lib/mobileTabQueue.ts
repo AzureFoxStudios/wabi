@@ -16,6 +16,8 @@ const channelQueue = writable<string[]>([]);
 const addonTabs = writable<AddonTabSpec[]>([]);
 const openAddonQueue = writable<string[]>([]);
 const activeTabId = writable<string | null>(null);
+/** Goes up each time a workspace is asked for, also when its tab is already the active one. */
+const addonAsked = writable(0);
 const MAX_CHANNEL_TABS = 5;
 
 function toChannelTabId(channelId: string): string {
@@ -108,6 +110,7 @@ function openAddonTab(addonId: string): void {
 	if (!addonId) return;
 	openAddonQueue.update((queue) => ensureInQueue(queue, addonId));
 	activeTabId.set(toAddonTabId(addonId));
+	addonAsked.update((count) => count + 1);
 }
 
 const tabs = derived([channelQueue, addonTabs, openAddonQueue], ([$channelQueue, $addonTabs, $openAddonQueue]): MobileQueueTab[] => {
@@ -133,6 +136,7 @@ export const mobileTabQueue = {
 	setActiveTab,
 	setActiveChannel,
 	enqueueChannel,
+	addonAsked: { subscribe: addonAsked.subscribe },
 	openAddonTab,
 	closeAddonTab,
 	closeAllAddonTabs,

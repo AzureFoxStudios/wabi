@@ -48,18 +48,15 @@
 	);
 </script>
 
-<div class="intent-card">
-	<div class="intent-header">
-		<div class="intent-heading">
-			<span class="status-light status-light-{activeIntent.status}"></span>
-			<h3>{isThaiQrIntent ? 'PromptPay QR' : $_('payment_intent.request_title', { values: { id: activeIntent.intentId } })}</h3>
-		</div>
-		<span class="status status-{activeIntent.status}">{getPaymentIntentStatusLabel(activeIntent)}</span>
+<div class="block">
+	<div class="head">
+		<h3>{isThaiQrIntent ? 'PromptPay QR' : $_('payment_intent.request_title', { values: { id: activeIntent.intentId } })}</h3>
+		<span class="state state-{activeIntent.status}">{getPaymentIntentStatusLabel(activeIntent)}</span>
 	</div>
-	<p class="intent-meta">
+	<p class="meta">
 		{formatMinorAmount(activeIntent.amountMinor, activeIntent.currency)} {$_('payment_intent.via', { values: { provider: activeIntent.providerName } })}
 		{#if targetHeaderLabel}
-			• {targetHeaderLabel}
+			· {targetHeaderLabel}
 		{/if}
 	</p>
 	{#if formatExpiryTimestamp(activeIntent.expiresAt) && !terminalStatuses.has(activeIntent.status)}
@@ -69,21 +66,22 @@
 		<p class="hint emphasis">{getPaymentIntentStatusHelp(activeIntent)}</p>
 	{/if}
 	{#if activeIntent.failureMessage}
-		<p class="error">{activeIntent.failureMessage}</p>
+		<p class="error" role="alert">{activeIntent.failureMessage}</p>
 	{/if}
 
 	{#if presentationMode === 'qr'}
-		<div class="qr-block">
+		<div class="qr">
 			{#if typeof presentation.qrImageUrl === 'string' && presentation.qrImageUrl}
-				<img src={presentation.qrImageUrl} alt={$_('payment_intent.qr_alt')} class="qr-image" />
+				<!-- A code is read by a camera: black on white in every theme. -->
+				<img style:background="#ffffff" src={presentation.qrImageUrl} alt={$_('payment_intent.qr_alt')} />
 			{:else if qrDataUrl}
-				<img src={qrDataUrl} alt={$_('payment_intent.qr_alt')} class="qr-image" />
+				<img style:background="#ffffff" src={qrDataUrl} alt={$_('payment_intent.qr_alt')} />
 			{:else}
 				<p class="hint">{$_('payment_intent.qr_unavailable')}</p>
 			{/if}
-			<div class="link-actions">
-				<button class="action" onclick={() => onSaveQrImage?.()} disabled={!qrImageSource}>{$_('payment_intent.save_qr')}</button>
-				<button class="action" onclick={() => onSharePaymentTarget?.()}>{$_('payment_intent.share_payment')}</button>
+			<div class="buttons">
+				<button class="w-btn" onclick={() => onSaveQrImage?.()} disabled={!qrImageSource}>{$_('payment_intent.save_qr')}</button>
+				<button class="w-btn" onclick={() => onSharePaymentTarget?.()}>{$_('payment_intent.share_payment')}</button>
 			</div>
 			{#if getPaymentVerificationMode(activeIntent) === 'external_confirmation'}
 				<p class="hint emphasis">{qrExternalConfirmationHint}</p>
@@ -91,23 +89,23 @@
 		</div>
 	{:else if presentationMode === 'payment_link' || presentationMode === 'redirect'}
 		{#if typeof presentation.url === 'string' && presentation.url}
-			<div class="link-actions">
-				<button class="action primary" onclick={() => onOpenSheetUrl?.(String(presentation.url))}>{$_('payment_intent.open_checkout')}</button>
-				<button class="action" onclick={() => onCopyToClipboard?.(String(presentation.url))}>{$_('payment_intent.copy_link')}</button>
-				<button class="action" onclick={() => onSharePaymentTarget?.()}>{$_('payment_intent.share_payment')}</button>
+			<div class="buttons">
+				<button class="w-btn w-btn--primary" onclick={() => onOpenSheetUrl?.(String(presentation.url))}>{$_('payment_intent.open_checkout')}</button>
+				<button class="w-btn" onclick={() => onCopyToClipboard?.(String(presentation.url))}>{$_('payment_intent.copy_link')}</button>
+				<button class="w-btn" onclick={() => onSharePaymentTarget?.()}>{$_('payment_intent.share_payment')}</button>
 			</div>
 		{/if}
 	{:else if presentationMode === 'app_switch'}
-		<div class="link-actions">
+		<div class="buttons">
 			{#if typeof presentation.deepLinkUrl === 'string' && presentation.deepLinkUrl}
-				<button class="action primary" onclick={() => onOpenSheetUrl?.(String(presentation.deepLinkUrl))}>{$_('payment_intent.open_app')}</button>
+				<button class="w-btn w-btn--primary" onclick={() => onOpenSheetUrl?.(String(presentation.deepLinkUrl))}>{$_('payment_intent.open_app')}</button>
 			{/if}
 			{#if typeof presentation.fallbackUrl === 'string' && presentation.fallbackUrl}
-				<button class="action" onclick={() => onOpenSheetUrl?.(String(presentation.fallbackUrl))}>{$_('payment_intent.open_fallback')}</button>
+				<button class="w-btn" onclick={() => onOpenSheetUrl?.(String(presentation.fallbackUrl))}>{$_('payment_intent.open_fallback')}</button>
 			{/if}
 			{#if typeof presentation.pointer === 'string' && presentation.pointer}
 				<button
-					class="action"
+					class="w-btn"
 					onclick={() => onCopyToClipboard?.(String(presentation.pointer))}
 				>
 					{$_('payment_intent.copy')} {typeof presentation.pointerLabel === 'string' && presentation.pointerLabel ? String(presentation.pointerLabel) : $_('payment_intent.payment_handle')}
@@ -129,19 +127,18 @@
 		</p>
 	{/if}
 
-	<div class="actions">
-		<button class="action" onclick={() => onRefreshIntent?.(activeIntent.intentId, true)}>{$_('payment_intent.refresh_status')}</button>
-		<button class="action" onclick={() => onResetForNewIntent?.()}>{$_('payment_intent.new_request')}</button>
+	<div class="buttons">
+		<button class="w-btn" onclick={() => onRefreshIntent?.(activeIntent.intentId, true)}>{$_('payment_intent.refresh_status')}</button>
+		<button class="w-btn" onclick={() => onResetForNewIntent?.()}>{$_('payment_intent.new_request')}</button>
 	</div>
 
 	{#if activeEvents.length > 0}
-		<div class="events">
-			<h4>{$_('payment_intent.events')}</h4>
+		<div class="ledger">
+			<h4 class="w-kicker">{$_('payment_intent.events')}</h4>
 			<ul>
 				{#each activeEvents as event (event.eventId)}
 					<li>
-						<span>{event.eventType}</span>
-						<span>{event.status || $_('payment_intent.na')}</span>
+						<div><strong>{event.eventType}</strong><small>{event.status || $_('payment_intent.na')}</small></div>
 						<time>{new Date(event.createdAt).toLocaleString()}</time>
 					</li>
 				{/each}
