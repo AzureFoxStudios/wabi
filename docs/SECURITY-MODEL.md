@@ -1696,7 +1696,7 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
     on a board, cursors, typing) has a lane of its own, 800 saved up and 400 a second, and beyond that
     is left out without a word; the saved board holds the last positions.
   - **What may wait** is bounded: 5,000 events and 16 MB for an account, 256 MB for everybody together. The next one is
-    refused, and the sender is told which: `rate-limited` with the ids, and for a message or a board also its
+    refused, and the sender is told which. An account always keeps a small share (256 KB, or one saved board), so that a few cannot stop everybody. It hears `rate-limited` with the ids, and for a message or a board also its
     ordinary error. The app keeps an unsaved board and saves it again after 3 seconds.
   - **Sound and picture of calls** have a larger limit for each connection, asked before anything else.
   - **New connections**: 200 at once from one address and 20 more each second. One that does not sign in is closed after 20 seconds.

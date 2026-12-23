@@ -37,6 +37,9 @@ const WAITING: usize = 5_000;
 const WAITING_BYTES: usize = 16 * 1024 * 1024;
 /// And of everybody together.
 const WAITING_BYTES_OF_ALL: usize = 256 * 1024 * 1024;
+/// Not taken from an account by the others: this much, or one event of any size.
+/// Otherwise a few accounts that keep the common queue full stop everybody's messages.
+const OWN_SHARE: usize = 256 * 1024;
 static BYTES_OF_ALL: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -222,7 +225,8 @@ impl EventBudget {
         {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
             let of_all = BYTES_OF_ALL.fetch_add(event.bytes, Ordering::Relaxed);
-            if waiting.0 >= WAITING || waiting.1 + event.bytes > WAITING_BYTES || of_all + event.bytes > WAITING_BYTES_OF_ALL {
+            let own_share = waiting.0 == 0 || waiting.1 + event.bytes <= OWN_SHARE;
+            if waiting.0 >= WAITING || waiting.1 + event.bytes > WAITING_BYTES || (!own_share && of_all + event.bytes > WAITING_BYTES_OF_ALL) {
                 BYTES_OF_ALL.fetch_sub(event.bytes, Ordering::Relaxed);
                 return Entry::Refused;
             }
@@ -366,5 +370,24 @@ mod tests {
         assert!(!told[0].1.to_string().contains("xxx"));
         kept.remove(0).turn().await;
         assert!(matches!(budget.enter(&save), Entry::Goes(Some(_))));
+
+        // A few accounts fill what everybody together may keep waiting. Somebody else still
+        // writes, and saves a board. In this test, because the count is of the whole process.
+        drop(kept);
+        let budgets = EventBudgets::default();
+        let mut full = vec![];
+        for account in 100..120 {
+            let theirs = budgets.of(account);
+            for bytes in [2_000_000, 200_000, 20_000, 2_000, 200, 32] {
+                while let Entry::Goes(Some(ticket)) = theirs.enter(&Event { bytes, ..Event::new(Kind::Start, "join", &()) }) {
+                    full.push(ticket);
+                    if full.len() > 20_000 { break; }
+                }
+            }
+        }
+        let other = budgets.of(7);
+        let words = other.enter(&Event::new(Kind::Message, "message", &json!({"text": "hello"})));
+        assert!(matches!(words, Entry::Goes(Some(_))), "a few accounts stop everybody's messages");
+        assert!(matches!(budgets.of(8).enter(&save), Entry::Goes(Some(_))), "and saved boards");
     }
 }
