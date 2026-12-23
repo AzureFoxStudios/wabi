@@ -159,14 +159,33 @@ try {
 		// Evidence for a connection that never opens: what each side gathered and where it stopped.
 		await context.addInitScript(() => {
 			const Native = window.RTCPeerConnection;
-			const seen = window.__directDmRtc = { candidates: [], states: [] };
+			const seen = window.__directDmRtc = { candidates: [], states: [], channel: [] };
+			// Only the kind of each frame is kept, never its text.
+			const started = performance.now();
+			const note = (what, data) => {
+				let kind = '';
+				try { kind = typeof data === 'string' ? ` ${JSON.parse(data).t}` : ''; } catch { kind = ' not a frame'; }
+				seen.channel.push(`${Math.round(performance.now() - started)}ms ${what}${kind}`);
+			};
+			const watch = (channel) => {
+				for (const name of ['open', 'message', 'closing', 'close', 'error']) channel.addEventListener(name, (event) => note(name, event.data));
+				const send = channel.send.bind(channel);
+				channel.send = (data) => { note(`send while ${channel.readyState}`, data); send(data); };
+				note(`channel while ${channel.readyState}`);
+			};
 			window.RTCPeerConnection = class extends Native {
 				constructor(...args) {
 					super(...args);
+					this.addEventListener('datachannel', (event) => watch(event.channel));
 					this.addEventListener('icecandidate', (event) => { if (event.candidate) seen.candidates.push(`${event.candidate.type} ${event.candidate.protocol} ${event.candidate.address}`); });
 					for (const name of ['iceconnectionstatechange', 'connectionstatechange', 'icegatheringstatechange']) {
 						this.addEventListener(name, () => seen.states.push(`${name}: ${this.iceGatheringState}/${this.iceConnectionState}/${this.connectionState}`));
 					}
+				}
+				createDataChannel(...args) {
+					const channel = super.createDataChannel(...args);
+					watch(channel);
+					return channel;
 				}
 			};
 			window.RTCPeerConnection.generateCertificate = Native.generateCertificate.bind(Native);
