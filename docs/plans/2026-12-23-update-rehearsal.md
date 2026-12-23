@@ -1,7 +1,8 @@
 # Rehearsal of the next update
 
 23 December 2026. From the version that runs on the live server (`f66c6aa`) to
-the newest one on the audit branch (`0a809e6d`), and back. Everything here was
+the newest one on the audit branch, and back. Rehearsed was `07066568`: the
+audit branch at `b8c45188` and the one repair named below. @@VERSION@@ Everything here was
 done with made-up people and made-up content on a test machine. Nothing touched
 the live server.
 
@@ -135,7 +136,7 @@ So nothing is lost at once, but the way to recover is gone, and nobody is told. 
 **Smaller things, in both versions, not repaired:**
 
 - In a community room people can see only the last 100 messages. Older ones are stored and safe, but no screen reaches them. In DMs and groups one can page back to the beginning.
-- Ten people an hour can sign up from one address, and five guests an hour can come in. Behind a proxy or tunnel the server counts everybody as one address there, also when `WABI_TRUSTED_PROXIES` is set, so these are the limits for the whole community. (Seen for sign-ups; for guests read from the code.)
+- Ten people an hour can sign up from one address, and five guests an hour can come in. Behind a proxy or tunnel the server counts everybody as one address there, also when `WABI_TRUSTED_PROXIES` is set, so these are the limits for the whole community. (Seen for sign-ups; for guests read from the code.) The place: `api/auth.rs` in `core/crates/wabi-server/src`, the limiters `registration_rate_limiter` and the guest one take their key from `state.tailcat.rate_limit_key(&headers, &peer)` (`core/addons/tailcat/backend/src/lib.rs`), which knows the address of the connection and private access, but not `TrustedProxyConfig::client_ip` in `rate_limit.rs`, which every other limit uses.
 - When somebody is connected at the stop, the server does not write its last snapshot. Nothing is lost (it reads its log again at the next start), but it is why the old version may refuse to start after an ordinary stop.
 - A missing side file is not told (the table above), and three of them open something. A start that finds the database but not the file could say so in the log. Not built.
 
