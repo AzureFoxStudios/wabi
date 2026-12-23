@@ -152,7 +152,8 @@ export async function runAdminPolishChecks(page, scratch) {
       'Settings launches administration instead of mounting a duplicate users/workspace panel');
     assert.equal(await settings.getByRole('button', { name: /purge|wipe|clear all uploads|delete all uploads/i }).count(), 0,
       'Settings does not expose orphaned destructive purge controls');
-    assert.equal(await launcher.locator('.admin-destination').count(), 4);
+    assert.deepEqual(await launcher.locator('.admin-destination__title').allTextContents(),
+      ['Rules overview', 'People', 'Server identity', 'Roles', 'Server health'], 'Settings leads to these Admin pages and no others');
   }
   await assertCompactLauncher();
   const isStatsResponse = response => response.request().method() === 'GET' &&
@@ -168,7 +169,7 @@ export async function runAdminPolishChecks(page, scratch) {
   await admin.waitFor();
   assert.equal(await page.locator('.admin-center-stage').count(), 1);
   assert.equal(await admin.getByText('System Online', { exact: true }).count(), 0, 'no unconditional system-health claim');
-  const sections = ['Overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'AI', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
+  const sections = ['Overview', 'Rules overview', 'Moderation', 'Safety rules', 'Privacy & retention', 'People', 'Roles', 'Channels', 'AI', 'Storage', 'Infrastructure', 'Diagnostics', 'Branding', 'Payments'];
   const navigation = admin.getByRole('navigation', { name: 'Server Center sections', exact: true });
   assert.deepEqual(await navigation.locator('.admin-nav-label').allTextContents(), sections);
   assert.equal(await navigation.getByRole('button', { name: /Role Gates|Server policy|Runtime|Users/ }).count(), 0,

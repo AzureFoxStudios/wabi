@@ -86,7 +86,7 @@ A switch that is missing or cannot be read means the owner alone. An admin can e
 
 ## Who handles reports
 
-On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet.
+On the branch `claude/bold-pasteur-gfch5s` only (22 December 2026), not in `main` yet.
 
 | | Moderators handle reports (default) | Admins only |
 |---|---|---|
