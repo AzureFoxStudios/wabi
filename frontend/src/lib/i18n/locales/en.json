@@ -10312,5 +10312,12 @@
     "today": "today",
     "yesterday": "yesterday",
     "days_ago": "{count} days ago"
+  },
+  "connection_badge": {
+    "offline": "Offline",
+    "connecting": "Connecting…",
+    "reconnecting": "Reconnecting…",
+    "unreachable": "Server unreachable",
+    "keeps_trying": "Wabi keeps trying and connects by itself when the server answers. What you typed stays here."
   }
 }

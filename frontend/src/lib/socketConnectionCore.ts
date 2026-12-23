@@ -361,14 +361,21 @@ export class SocketManager {
 
 	// ==================== RECONNECTION ====================
 
+	/** "Connection lost" was said for this outage. */
+	private lossTold = false;
+
 	private scheduleReconnect(): void {
 		if (!this.canTransition('reconnecting')) return;
 		if (!this.transition('reconnecting')) return;
 
+		// The person is told, and it goes on once every half minute: an update, a power cut or a lost
+		// signal can last longer than the quick tries, and nobody should have to load the page again.
 		if (this.reconnect.hasExhaustedAttempts()) {
-			console.error('[SocketManager] Max reconnect attempts reached');
+			console.error('[SocketManager] Max reconnect attempts reached, trying on slowly');
 			this.transition('failed');
-			authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
+			if (!this.lossTold) authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
+			this.lossTold = true;
+			this.reconnect.setReconnectTimer(setTimeout(() => void this.retryConnection(), this.reconnect.getMaxDelay()));
 			return;
 		}
 
@@ -390,35 +397,47 @@ export class SocketManager {
 
 		console.log(`[SocketManager] Scheduling reconnect (attempt ${this.reconnect.getAttemptCount()}/${this.reconnect.getMaxAttempts()}) in ${Math.round(delay)}ms`);
 
-		this.reconnect.setReconnectTimer(
-			setTimeout(() => {
-				void (async () => {
-					this.reconnect.setReconnectTimer(null);
-					const currentUrl = normalizeServerUrl(this.currentServerUrl || getServerUrl());
-					if (!currentUrl) {
-						this.transition('failed');
-						return;
-					}
-					const attempt = this.reconnect.getAttemptCount();
-					const { rotated, nextUrl } = await this.reconnect.rotateToNextFailoverCandidate(this.currentServerUrl);
-					if (this.state !== 'reconnecting' || this.reconnect.getAttemptCount() !== attempt ||
-						(!rotated && normalizeServerUrl(getServerUrl()) !== currentUrl)) return;
-					if (rotated && nextUrl) {
-						this.currentServerUrl = nextUrl;
-						this.reconnect.primeFailoverCandidates(nextUrl);
-					}
+		this.reconnect.setReconnectTimer(setTimeout(() => void this.retryConnection(), delay));
+	}
 
-					// Prefer a token refreshed while the timer waited. Guests still
-					// use the previously captured session credential.
-					const liveToken = getAuthToken() || undefined;
-					this.authToken = liveToken || this.authToken;
-					// The attempt before this one is over; the guard against a second connect()
-					// at once must not swallow the retry, or nothing would ever try again.
-					this.lastConnectStartedAt = 0;
-					this.connect(this.username, this.authToken || undefined);
-				})();
-			}, delay)
-		);
+	private waitsToRetry(): boolean {
+		return this.state === 'reconnecting' || this.state === 'failed';
+	}
+
+	private async retryConnection(): Promise<void> {
+		this.reconnect.setReconnectTimer(null);
+		const currentUrl = normalizeServerUrl(this.currentServerUrl || getServerUrl());
+		if (!currentUrl) {
+			this.transition('failed');
+			return;
+		}
+		const attempt = this.reconnect.getAttemptCount();
+		const { rotated, nextUrl } = await this.reconnect.rotateToNextFailoverCandidate(this.currentServerUrl);
+		if (!this.waitsToRetry() || this.reconnect.getAttemptCount() !== attempt ||
+			(!rotated && normalizeServerUrl(getServerUrl()) !== currentUrl)) return;
+		if (rotated && nextUrl) {
+			this.currentServerUrl = nextUrl;
+			this.reconnect.primeFailoverCandidates(nextUrl);
+		}
+
+		// Prefer a token refreshed while the timer waited. Guests still
+		// use the previously captured session credential.
+		const liveToken = getAuthToken() || undefined;
+		this.authToken = liveToken || this.authToken;
+		// The attempt before this one is over; the guard against a second connect()
+		// at once must not swallow the retry, or nothing would ever try again.
+		this.lastConnectStartedAt = 0;
+		this.connect(this.username, this.authToken || undefined);
+	}
+
+	/**
+	 * The network is back, the page is looked at again or something was sent: try now instead of at the
+	 * next turn. Only while a turn is waited for, so a refused sign-in is not asked again.
+	 */
+	wake(): void {
+		if (!this.waitsToRetry() || !this.reconnect.isWaiting() || Date.now() - this.lastConnectStartedAt < 2000) return;
+		this.reconnect.cancelReconnect();
+		void this.retryConnection();
 	}
 
 	private destroySocket(): void {
@@ -577,6 +596,7 @@ export class SocketManager {
 			this.lastConnected = Date.now();
 			this.fastReconnectCount = 0;
 			this.reconnect.resetAttempts();
+			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
 			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;

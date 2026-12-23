@@ -31,6 +31,12 @@ export type { SocketManager } from './socketConnectionCore';
 // ============================================================================
 
 export const socketManager = new SocketManager();
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.addEventListener && document.addEventListener) {
+	const wake = () => { if (document.visibilityState === 'visible') socketManager.wake(); };
+	window.addEventListener('online', wake);
+	window.addEventListener('focus', wake);
+	document.addEventListener('visibilitychange', wake);
+}
 let localMockSocket: LocalMockSocket | null = null;
 
 export function getSocket(): Socket | null {

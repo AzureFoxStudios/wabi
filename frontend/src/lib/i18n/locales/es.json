@@ -10312,5 +10312,12 @@
     "today": "hoy",
     "yesterday": "ayer",
     "days_ago": "hace {count} días"
+  },
+  "connection_badge": {
+    "offline": "Sin conexión",
+    "connecting": "Conectando…",
+    "reconnecting": "Reconectando…",
+    "unreachable": "No se puede acceder al servidor",
+    "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí."
   }
 }

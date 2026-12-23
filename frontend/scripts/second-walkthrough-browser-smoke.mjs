@@ -100,6 +100,25 @@ try {
 	}
 	await app.setLanguage(page, 'en');
 
+	// ---- The server is away for longer than the quick tries: seen, and everybody is back by themselves ----
+	await runInPage(page, async () => { (await import('/src/lib/socketConnection.ts')).socketManager.reconnect.setConfig({ maxAttempts: 2, baseDelay: 100 }); });
+	await box(page).fill('half a sentence');
+	const badge = page.locator('.badge[data-status=unreachable]');
+	await app.server.restart(async () => {
+		await badge.waitFor();
+		assert.ok(await badge.evaluate((node) => {
+			const { left, right, top, bottom } = node.getBoundingClientRect();
+			const corner = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+			return right <= innerWidth && bottom <= innerHeight && !corner.some((other) => other.matches('.scratch-band, .mnav-tab, .w-rail'));
+		}), 'the badge stands where nothing covers it');
+		await app.picture(page, 'unreachable');
+		await page.waitForTimeout(1500);
+	});
+	await page.locator('[data-connection=online]').waitFor({ state: 'attached', timeout: 15_000 });
+	assert.equal(await box(page).inputValue(), 'half a sentence');
+	await say(page, 'here again');
+	await row(page, 'here again').waitFor();
+
 	// ---- The owner's Server home on a phone: the buttons are above the tabs, not under them ---------
 	const phone = await app.tab(await app.device(phoneSize), mara);
 	await runInPage(phone, async () => {
