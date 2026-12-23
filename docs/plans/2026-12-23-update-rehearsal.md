@@ -226,8 +226,8 @@ So nothing is lost at once, but the way to recover is gone, and nobody is told. 
 
 **Smaller things, in both versions, not repaired in this rehearsal:**
 
-- In a community room people can see only the last 100 messages. Older ones are stored and safe, but no screen reaches them. In DMs and groups one can page back to the beginning.
-- When somebody is connected at the stop, the server does not write its last snapshot. Nothing is lost (it reads its log again at the next start), but it is why the old version may refuse to start after an ordinary stop.
+- In a community room people can see only the last 100 messages. Older ones are stored and safe, but no screen reaches them. In DMs and groups one can page back to the beginning. Repaired on the audit branch since, and not part of this rehearsal.
+- When somebody is connected at the stop, the server does not write its last snapshot. Nothing is lost (it reads its log again at the next start), but it is why the old version may refuse to start after an ordinary stop. Repaired on the audit branch since, and not part of this rehearsal: the snapshot is written at every ordinary stop, and a request that never ends holds it for four seconds at most.
 - A missing side file is not told (the table above), and three of them open something. Repaired on the audit branch since, and not part of this rehearsal: a file that was there and is gone opens nothing it had closed ([a file that is gone](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)).
 
 **Repaired:**
