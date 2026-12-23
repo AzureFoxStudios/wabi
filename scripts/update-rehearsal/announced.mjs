@@ -2,7 +2,7 @@
 // difference no rule here covers is a finding. Keep the rules narrow: name the
 // door, the place in the answer, and where it can be told the new value.
 // Before the next update, empty `update`, `back` and `restore`, run, and fill
-// them again from the documents: these are the differences of f66c6aa -> d892d7b.
+// them again from the documents: these are the differences of f66c6aa -> 97b0fa6.
 
 /** A rule by door and place; `now`/`was` are what the values must look like. */
 const rule = (text, doc, door, where, { now, was, who, room, shows } = {}) => ({
@@ -78,4 +78,4 @@ export const announcedRows = { update: {}, used: {
 }, restore: { 'auth_revocations_v1 changed': { count: 1, text: 'the restore signs everybody out' } } };
 
 /** Side files that may differ, as a pattern of the line stored.mjs writes. */
-export const announcedFiles = { update: [], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };
+export const announcedFiles = { update: [{ line: /^seen_files\.json is new$/ }], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };
