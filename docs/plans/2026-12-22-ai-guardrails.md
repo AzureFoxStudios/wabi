@@ -1,0 +1,94 @@
+# Guardrails for AI use: who pays, and how much an AI writes
+
+22 December 2026. Branch `claude/ai-guardrails` only: not in `main`, not live.
+Asked for by the owner: anyone may use any bot or program, but nobody's paid AI is used up because a
+group forgets to switch, and AIs can work in forums, the wiki and on cards without flooding them or
+overruling people.
+
+Built from the tasks `q32-g1-*`, `q32-g2-*`, `ai-19-*`, `ai-5`, `ai-16`, `ai-17-*`, `ai-6`,
+`p4-assistant-ui-waiting-says-bots-paused` and `ai-3` in
+`docs/audits/evidence/2026-12-authz/results/round8-build-order.json`. This page says how, and where it
+differs from those records.
+
+## 1. A request stays with the AI it was sent to
+
+A Project Assistant request is moved to a computer of **another** bot only by the member who asked, or by
+staff who strictly outrank them. "Admins can act on other admins" does not count here. Everybody else
+still pauses, cancels, takes over, and resumes on the bot it uses now. The run list tells each person
+(`viewerMayMove`), so the screen offers only what works.
+
+## 2. "Paid for by a member"
+
+`bot_ai_sponsors.json`, on the shared settings store (`sidecar_store`): bot -> the member who pays, and
+the Projects they shared it with.
+
+| Who | May |
+|---|---|
+| owner | mark a bot with a member, change or remove the mark, withdraw a share |
+| the marked member | share the bot with a Project they are really in, withdraw it |
+| anybody else | nothing, and the app does not show them who the member is |
+
+A request may use a marked bot when the marked member asked for it, or shared the bot with that Project.
+The share is tied to that stay in the Project (the time they joined): it ends when they leave, also if they
+come back, and a server ban ends all their shares. While they are banned from the room, or lack its role,
+or their account is off, it does not count.
+
+Asked under the same lock as the write, at every place where AI work starts: a new request, each backup
+computer, resume, claim, recovery. Differences from the record:
+
+- **Also while a run is going.** The record let a started run finish. Here it stops: before the program's next
+  AI call (it reads its run list first, and finds the run paused) and before every tool step. An AI call already sent
+  cannot be called back.
+- **A change waits for what was let in before it** (the membership gate's writer), so nothing starts on the old
+  answer after "withdraw" has returned.
+- **Repair.** With an unreadable file no Assistant work starts on any bot. The owner can start again
+  from the screen: the damaged file is kept aside and every bot is then marked as the owner's own, shared
+  with nobody. No member's AI opens by that; the owner sets the marks again. Taking the file away by hand is
+  different: then no bot is marked.
+
+The mark covers Assistant requests only. A marked bot in a chat room still answers an @-mention there, and
+an AI invite works for the member who pressed Allow. The screen says so.
+
+## 3. How much an AI writes outside chat
+
+One setting next to the four limits for AIs that talk to each other: `bot_surface_limits` in
+`admin_policies.json`, changed by the owner, read by admins.
+
+- `forumWaitAfter` (1 to 100, usual 10): so many posts of AIs in a row in a thread, or threads started by AIs
+  in a row in a room, and every AI waits until a registered member writes. Counted from the stored posts, removed ones
+  too, so a restart changes nothing. A guest neither counts nor ends the wait.
+- `writesPerMinutePerRoom` (1 to 600, usual 20): forum, wiki and card writes of one AI account in one room.
+  Counted in memory, as the chat limits are: a restart starts the minute again.
+
+Unreadable: 1 and 1. The record allowed up to 1000 and let admins change it; the later notes say owner only, and the page
+already uses 100 and 600. Over the budget: 429, before anything is written. "Waiting for a person": 403. People are never asked.
+An Assistant step over the budget leaves the run as it was; the worker programs wait and send the same step again.
+
+## 4. People decide
+
+- An AI account does not vote on forum posts, until a vote counts once per account.
+- It can raise a decision on a card, not change or clear one. It does not take or hand on a card somebody
+  else holds.
+- An earlier wiki text comes back in one step, and the AI's text stays as a version (a test holds this). The list of versions
+  says who **replaced** a text, not that they wrote it.
+
+## 5. The bot log
+
+One line, ids only, for each forum, wiki and card write of a bot and for each new bot. Written after the
+locks are gone, and also when the caller has hung up. In a DM or group the existing `workspace_write` line stays the only
+one. Refusals by a limit get five lines an hour for each bot, then a count, so they cannot push the rest out.
+
+Word filters: a bot with its own key now meets them like a member, timeout and ban included. An AI
+that works for a member (an AI invite) keeps the rule built on 22 December: its text is refused and nobody is
+timed out for it, because one bot serves many people there. A "flag" rule now opens a report for both.
+
+## Locks
+
+Membership gate, then the credential (revocations, or the bot's own key), then `project_run_write`. The marks and
+the write counts are read from memory under their own short locks, never across a wait. `is_bot` is the only
+question about the bot list under a held bot key.
+
+## Not in this work
+
+Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), the one page with every rule
+(`claude/rules-overview`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents.

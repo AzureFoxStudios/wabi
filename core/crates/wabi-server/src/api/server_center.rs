@@ -1935,6 +1935,7 @@ async fn apply_report_action(
         crate::api::tailcat::refresh_private_access(&state.tailcat);
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ServerBan) {
+        state.bot_sponsors.end_shares_of(target_user_id);
         if let Err(error) = state.revoke_user(target_user_id).await {
             // The ban itself is saved, and the account is cut off below.
             state.livekit_removals().signed_out(

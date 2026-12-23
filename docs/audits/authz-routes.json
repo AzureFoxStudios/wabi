@@ -907,6 +907,34 @@
   },
   {
    "method": "POST",
+   "path": "/bot/sponsor",
+   "handler": "mark",
+   "source": "core/crates/wabi-server/src/api/bot_sponsors.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/sponsor/share",
+   "handler": "share",
+   "source": "core/crates/wabi-server/src/api/bot_sponsors.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/sponsors",
+   "handler": "list",
+   "source": "core/crates/wabi-server/src/api/bot_sponsors.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/sponsors/reset",
+   "handler": "reset",
+   "source": "core/crates/wabi-server/src/api/bot_sponsors.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/bot/unprompted",
    "handler": "handle_unprompted",
    "source": "core/crates/wabi-server/src/api/bots.rs",

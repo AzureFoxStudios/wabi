@@ -12,6 +12,8 @@ use crate::adapter::project_tasks::{
     EstimateChange, FieldChange, ProjectTaskFields, ProjectTaskWriteError,
 };
 use crate::auth_extractor::AuthUser;
+use crate::bot_surface_limits::admit_write;
+use crate::bot_work_log::{self, Target};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -212,6 +214,49 @@ pub(crate) async fn validate_assignee(
     Ok(())
 }
 
+// The helper programs repeat both to their AI, word for word (a test compares them).
+pub(super) const DECISION_OF_PEOPLE: &str = "An AI account can raise a decision on a card but cannot change or clear one. A person does that.";
+pub(super) const CARD_OF_ANOTHER: &str = "This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.";
+
+/// People decide, and a card belongs to whoever holds it. An AI account may ask
+/// for a decision on a card that has none, and let go of a card it holds itself.
+pub(crate) fn bot_card_guard(
+    existing: &wabidb::projections::project_tasks::ProjectTaskRecord,
+    fields: &ProjectTaskFields,
+    bot: u64,
+) -> Result<()> {
+    if let (Some(open), FieldChange::Set(new)) = (&existing.decision, &fields.decision) {
+        if new.as_ref() != Some(open) {
+            return Err(AppError::Forbidden(
+                DECISION_OF_PEOPLE.into(),
+            ));
+        }
+    }
+    if existing.assignee_user_id.is_some_and(|holder| holder != bot && fields.assignee_user_id != Some(holder)) {
+        return Err(AppError::Forbidden(
+            CARD_OF_ANOTHER.into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `bot_card_guard` for the card as the bot last read it. The write checks the
+/// revision again, so it changes the very card that was looked at here.
+pub(crate) fn require_card_left_to_people(
+    state: &AppState,
+    channel_id: &str,
+    task_id: &str,
+    expected_revision: u64,
+    fields: &ProjectTaskFields,
+    bot: u64,
+) -> Result<()> {
+    let existing = state.wdb.get_project_task(channel_id, task_id)?.ok_or_else(|| write_error(ProjectTaskWriteError::NotFound))?;
+    if existing.revision != expected_revision {
+        return Err(write_error(ProjectTaskWriteError::Conflict));
+    }
+    bot_card_guard(&existing, fields, bot)
+}
+
 pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
     match error {
         ProjectTaskWriteError::Storage(error) => AppError::Wdb(error),
@@ -255,11 +300,14 @@ async fn list_members(
     for member in state.wdb.list_channel_members(&channel_id).await? {
         if let Some(user) = state.wdb.get_user(member.user_id).await? {
             if user.is_active {
-                members.push(json!({
-                    "id": user.user_id,
-                    "name": user.username,
-                    "isBot": authorization.is_bot_user(&state, user.user_id).await,
-                }));
+                let is_bot = authorization.is_bot_user(&state, user.user_id).await;
+                let mut row = json!({ "id": user.user_id, "name": user.username, "isBot": is_bot });
+                if is_bot {
+                    // Whether the caller's Assistant requests may use it, not whose it is.
+                    row["usableByYou"] = json!(!auth.is_guest
+                        && crate::bot_sponsor::may_use(&state, user.user_id, auth.user_id as u64, &channel_id).await.unwrap_or(false));
+                }
+                members.push(row);
             }
         }
     }
@@ -298,25 +346,25 @@ pub(super) async fn create_task(
     Json(mut payload): Json<CreateTaskPayload>,
 ) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
-            require_project(&state, &channel_id).await?;
-            estimate_guard(&auth, &payload.fields)?;
-            validate(&mut payload.fields)?;
-            validate_assignee(&state, &channel_id, &payload.fields).await?;
-            let operation_id = uuid::Uuid::parse_str(&payload.operation_id)
-                .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
-            let task_id = format!("task_{}", operation_id.simple());
-            let task = state
-                .wdb
-                .create_project_task(&channel_id, &task_id, payload.fields, auth.user_id as u64)
-                .await
-                .map_err(write_error)?;
-            Ok(Json(task_json(task, auth.is_bot)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Answered("card", "taskId");
+    bot_work_log::run(&log_state, &caller, authorization, &room, "card_created", target, async move {
+        crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+        require_project(&state, &channel_id).await?;
+        estimate_guard(&auth, &payload.fields)?;
+        validate(&mut payload.fields)?;
+        validate_assignee(&state, &channel_id, &payload.fields).await?;
+        let operation_id = uuid::Uuid::parse_str(&payload.operation_id)
+            .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
+        let task_id = format!("task_{}", operation_id.simple());
+        admit_write(&state, &auth, &channel_id).await?;
+        let task = state
+            .wdb
+            .create_project_task(&channel_id, &task_id, payload.fields, auth.user_id as u64)
+            .await
+            .map_err(write_error)?;
+        Ok(Json(task_json(task, auth.is_bot)))
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -334,28 +382,31 @@ pub(super) async fn update_task(
     Json(mut payload): Json<UpdateTaskPayload>,
 ) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
-            require_project(&state, &channel_id).await?;
-            estimate_guard(&auth, &payload.fields)?;
-            validate(&mut payload.fields)?;
-            validate_assignee(&state, &channel_id, &payload.fields).await?;
-            let task = state
-                .wdb
-                .update_project_task(
-                    &channel_id,
-                    &task_id,
-                    payload.expected_revision,
-                    payload.fields,
-                    auth.user_id as u64,
-                )
-                .await
-                .map_err(write_error)?;
-            Ok(Json(task_json(task, auth.is_bot)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("card", task_id.clone());
+    bot_work_log::run(&log_state, &caller, authorization, &room, "card_edited", target, async move {
+        crate::channel_access::require_participation(&state, auth.user_id, &channel_id).await?;
+        require_project(&state, &channel_id).await?;
+        estimate_guard(&auth, &payload.fields)?;
+        validate(&mut payload.fields)?;
+        validate_assignee(&state, &channel_id, &payload.fields).await?;
+        if auth.is_bot {
+            require_card_left_to_people(&state, &channel_id, &task_id, payload.expected_revision, &payload.fields, auth.user_id as u64)?;
+        }
+        admit_write(&state, &auth, &channel_id).await?;
+        let task = state
+            .wdb
+            .update_project_task(
+                &channel_id,
+                &task_id,
+                payload.expected_revision,
+                payload.fields,
+                auth.user_id as u64,
+            )
+            .await
+            .map_err(write_error)?;
+        Ok(Json(task_json(task, auth.is_bot)))
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -370,17 +421,17 @@ pub(super) async fn claim_task(
     Json(p): Json<ClaimTask>,
 ) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            crate::channel_access::require_participation(&state, auth.user_id, &channel).await?;
-            require_project(&state, &channel).await?;
-            Ok(Json(task_json(
-                claim_task_internal(&state, &auth, &channel, &id, p.expected_revision).await?,
-                auth.is_bot,
-            )))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel.clone());
+    let target = Target::Known("card", id.clone());
+    bot_work_log::run(&log_state, &caller, authorization, &room, "card_claimed", target, async move {
+        crate::channel_access::require_participation(&state, auth.user_id, &channel).await?;
+        require_project(&state, &channel).await?;
+        admit_write(&state, &auth, &channel).await?;
+        Ok(Json(task_json(
+            claim_task_internal(&state, &auth, &channel, &id, p.expected_revision).await?,
+            auth.is_bot,
+        )))
+    }).await
 }
 pub(crate) async fn claim_task_internal(
     state: &AppState,

@@ -185,6 +185,10 @@ pub struct AppState {
     pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
     /// DMs and groups that let bots change notes, whiteboards and albums.
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
+    /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
+    pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Forum, wiki and card writes of AI accounts in the last minute.
+    pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// Who may send a person direct file offers.
     pub file_offers: crate::api::file_offers::FileOffers,
     /// Serializes every change of a channel's parent from its loop check to
@@ -590,6 +594,7 @@ impl AppState {
         )?;
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
+        let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -854,6 +859,8 @@ impl AppState {
             membership_gate: Default::default(),
             conversation_hidden,
             conversation_bots,
+            bot_sponsors,
+            bot_write_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),

@@ -53,7 +53,14 @@ pub struct AuditEvent {
     /// `unprompted_allowed`, `unprompted_removed`, `token_rotated`, `disabled`,
     /// `ai_space_closed`, `ai_space_opened`,
     /// `workspace_write`, `workspace_write_refused` (a DM's or group's switch),
-    /// `ai_allowed` (a member let an AI app use this bot's connection).
+    /// `ai_allowed` (a member let an AI app use this bot's connection),
+    /// `sponsor_set`, `sponsor_cleared` (the owner's mark for who pays),
+    /// `sponsor_shared`, `sponsor_unshared` (with one Project), `sponsors_reset`,
+    /// `created` (a new bot),
+    /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,
+    /// `forum_post_deleted`, `forum_solution_marked`, `wiki_page_created`,
+    /// `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`,
+    /// `card_claimed`, and `write_refused` for what a limit stopped.
     pub event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
@@ -66,6 +73,14 @@ pub struct AuditEvent {
     pub actor_user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// `forum_post`, `wiki_page` or `card`, and its id. No title, no text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    /// `project_run` for a step of a Project Assistant run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'static str>,
 }
 
 impl AuditEvent {
@@ -79,7 +94,19 @@ impl AuditEvent {
             reply_to: None,
             actor_user_id: None,
             reason: None,
+            target_kind: None,
+            target_id: None,
+            via: None,
         }
+    }
+    pub fn target(mut self, kind: &'static str, id: &str) -> Self {
+        self.target_kind = Some(kind);
+        self.target_id = Some(id.to_owned());
+        self
+    }
+    pub fn via(mut self, via: &'static str) -> Self {
+        self.via = Some(via);
+        self
     }
     pub fn channel(mut self, channel_id: &str) -> Self {
         self.channel_id = Some(channel_id.to_owned());
@@ -178,6 +205,9 @@ impl BotPolicy {
     /// Append one audit line. Failures are logged, not returned: by the time
     /// a post is recorded it is already stored, and refusing to report a
     /// refusal would hide it.
+    ///
+    /// It waits while the owner reads the log. Do not call it while a room's
+    /// lock, the membership gate or a credential is held; see `bot_work_log`.
     pub async fn record(&self, event: AuditEvent) {
         let _guard = self.audit_lock.lock().await;
         let path = self.data_dir.join(AUDIT_FILE);
@@ -196,25 +226,43 @@ impl BotPolicy {
     /// event without a member is always written.
     pub async fn record_repeatable(&self, mut event: AuditEvent) {
         if let Some(member) = event.actor_user_id {
-            let mut repeats = self.repeats.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let now = event.at_micros;
-            // An hour that is over and left nothing out is not needed again.
-            repeats.retain(|_, (began, count)| now - *began < REPEAT_MICROS || *count > REPEAT_LINES);
-            let (began, count) = repeats.entry((event.bot_user_id, member, event.event)).or_insert((now, 0));
-            if now - *began >= REPEAT_MICROS {
-                let left_out = count.saturating_sub(REPEAT_LINES);
-                (*began, *count) = (now, 0);
-                if left_out > 0 {
-                    let why = event.reason.take().map(|why| format!("{why}. ")).unwrap_or_default();
-                    event.reason = Some(format!("{why}Before this, {left_out} more were not written down"));
-                }
-            }
-            *count = count.saturating_add(1);
-            if *count > REPEAT_LINES {
+            if !self.is_worth_a_line(&mut event, member) {
                 return;
             }
         }
         self.record(event).await;
+    }
+
+    /// The same for a refusal by one of the limits, which a program can cause as
+    /// often as it likes: a few lines an hour for each bot.
+    pub async fn record_refusal(&self, mut event: AuditEvent) {
+        if self.is_worth_a_line(&mut event, 0) {
+            self.record(event).await;
+        }
+    }
+
+    fn is_worth_a_line(&self, event: &mut AuditEvent, member: i64) -> bool {
+        let mut repeats = self.repeats.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = event.at_micros;
+        // An hour that is over and left nothing out is not needed again.
+        repeats.retain(|_, (began, count)| now - *began < REPEAT_MICROS || *count > REPEAT_LINES);
+        let (began, count) = repeats.entry((event.bot_user_id, member, event.event)).or_insert((now, 0));
+        if now - *began >= REPEAT_MICROS {
+            let left_out = count.saturating_sub(REPEAT_LINES);
+            (*began, *count) = (now, 0);
+            if left_out > 0 {
+                let why = event.reason.take().map(|why| format!("{why}. ")).unwrap_or_default();
+                event.reason = Some(format!("{why}Before this, {left_out} more were not written down"));
+            }
+        }
+        *count = count.saturating_add(1);
+        *count <= REPEAT_LINES
+    }
+
+    /// Tests only: the log is busy for as long as the answer is kept.
+    #[doc(hidden)]
+    pub async fn hold_audit_lock_for_tests(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.audit_lock.lock().await
     }
 
     /// The newest `limit` entries for one bot, oldest first, across the

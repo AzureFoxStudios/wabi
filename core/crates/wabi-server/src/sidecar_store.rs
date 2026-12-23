@@ -73,6 +73,27 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
         *self.current.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Ok(Arc::new(next));
         Ok(answer)
     }
+
+    /// Start again with `fresh` after the file could not be read. The damaged
+    /// file is kept next to it as `<name>.bad-<seconds>`. A file that reads well
+    /// is taken as it is, and the answer is false.
+    pub fn replace_unreadable(&self, fresh: T) -> Result<bool, SidecarError> {
+        let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (content, replaced) = match read(&self.path) {
+            Ok(repaired) => (repaired, false),
+            Err(_) => {
+                let mut aside = self.path.clone().into_os_string();
+                aside.push(format!(".bad-{}", chrono::Utc::now().timestamp()));
+                // Copied first, so that the name never stands for "nothing saved".
+                let kept = if self.path.is_file() { std::fs::copy(&self.path, &aside).map(|_| ()) } else { std::fs::rename(&self.path, &aside) };
+                kept.map_err(|error| SidecarError::NotSaved(error.to_string()))?;
+                persist(&self.path, &fresh).map_err(SidecarError::NotSaved)?;
+                (fresh, true)
+            }
+        };
+        *self.current.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Ok(Arc::new(content));
+        Ok(replaced)
+    }
 }
 
 fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -162,6 +183,23 @@ mod tests {
             store.update(|sample| sample.values.push(4)).unwrap();
             assert_eq!(store.get().unwrap().values, [3, 4]);
         }
+    }
+
+    #[test]
+    fn starting_again_keeps_the_damaged_file_and_leaves_a_good_one_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        let path = dir.path().join("sample.json");
+        std::fs::write(&path, "damaged").unwrap();
+        let store = SidecarStore::<Sample>::open(data_dir, "sample.json");
+        assert!(store.replace_unreadable(Sample { values: vec![9] }).unwrap());
+        assert_eq!(store.get().unwrap().values, [9]);
+        assert_eq!(SidecarStore::<Sample>::open(data_dir, "sample.json").get().unwrap().values, [9]);
+        let kept = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().contains("sample.json.bad-")).unwrap();
+        assert_eq!(std::fs::read(kept).unwrap(), b"damaged");
+        assert!(!store.replace_unreadable(Sample::default()).unwrap());
+        assert_eq!(store.get().unwrap().values, [9]);
     }
 
     #[test]

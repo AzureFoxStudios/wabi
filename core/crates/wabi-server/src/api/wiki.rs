@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::auth_extractor::AuthUser;
+use crate::bot_surface_limits::admit_write;
+use crate::bot_work_log::{self, Target};
 use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
@@ -126,33 +128,33 @@ pub(super) async fn create_page(
 ) -> Result<Json<Value>, AppError> {
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
     let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "wiki_create").await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            let _encryption_policy =
-                crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
-            let page_id = state
-                .wdb
-                .create_wiki_page(
-                    &channel_id,
-                    &payload.title,
-                    &payload.body,
-                    auth.user_id as u64,
-                    payload.parent_page_id.as_deref().unwrap_or(""),
-                    payload.slug.as_deref().unwrap_or(""),
-                    payload.order_index.unwrap_or(0),
-                )
-                .await?;
-            let page = state
-                .wdb
-                .get_wiki_page(&channel_id, &page_id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Internal("page created but not found in projection".into())
-                })?;
-            Ok(Json(json!(page)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Answered("wiki_page", "pageId");
+    bot_work_log::run(&log_state, &caller, authorization, &room, "wiki_page_created", target, async move {
+        let _encryption_policy =
+            crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
+        admit_write(&state, &auth, &channel_id).await?;
+        let page_id = state
+            .wdb
+            .create_wiki_page(
+                &channel_id,
+                &payload.title,
+                &payload.body,
+                auth.user_id as u64,
+                payload.parent_page_id.as_deref().unwrap_or(""),
+                payload.slug.as_deref().unwrap_or(""),
+                payload.order_index.unwrap_or(0),
+            )
+            .await?;
+        let page = state
+            .wdb
+            .get_wiki_page(&channel_id, &page_id)
+            .await?
+            .ok_or_else(|| {
+                AppError::Internal("page created but not found in projection".into())
+            })?;
+        Ok(Json(json!(page)))
+    }).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -203,45 +205,45 @@ pub(super) async fn update_page(
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
     let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "wiki_edit").await?;
     require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            let _encryption_policy =
-                crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
-            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
-            state
-                .wdb
-                .update_wiki_page_checked(
-                    &channel_id,
-                    &page_id,
-                    payload.expected_updated_at_micros,
-                    &payload.title,
-                    &payload.body,
-                    auth.user_id as u64,
-                    payload.parent_page_id.as_deref(),
-                    payload.slug.as_deref(),
-                    payload.order_index,
-                )
-                .await
-                .map_err(|error| match error {
-                    crate::adapter::wiki_checks::WikiWriteError::Storage(error) => {
-                        AppError::Wdb(error)
-                    }
-                    crate::adapter::wiki_checks::WikiWriteError::NotFound => {
-                        AppError::NotFound("wiki page not found".into())
-                    }
-                    crate::adapter::wiki_checks::WikiWriteError::Conflict => {
-                        AppError::Conflict("Wiki page changed; reload before editing".into())
-                    }
-                })?;
-            let page = state
-                .wdb
-                .get_wiki_page(&channel_id, &page_id)
-                .await?
-                .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
-            Ok(Json(json!(page)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("wiki_page", page_id.clone());
+    bot_work_log::run(&log_state, &caller, authorization, &room, "wiki_page_edited", target, async move {
+        let _encryption_policy =
+            crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Wiki pages").await?;
+        require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
+        admit_write(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .update_wiki_page_checked(
+                &channel_id,
+                &page_id,
+                payload.expected_updated_at_micros,
+                &payload.title,
+                &payload.body,
+                auth.user_id as u64,
+                payload.parent_page_id.as_deref(),
+                payload.slug.as_deref(),
+                payload.order_index,
+            )
+            .await
+            .map_err(|error| match error {
+                crate::adapter::wiki_checks::WikiWriteError::Storage(error) => {
+                    AppError::Wdb(error)
+                }
+                crate::adapter::wiki_checks::WikiWriteError::NotFound => {
+                    AppError::NotFound("wiki page not found".into())
+                }
+                crate::adapter::wiki_checks::WikiWriteError::Conflict => {
+                    AppError::Conflict("Wiki page changed; reload before editing".into())
+                }
+            })?;
+        let page = state
+            .wdb
+            .get_wiki_page(&channel_id, &page_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+        Ok(Json(json!(page)))
+    }).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,52 +261,52 @@ async fn delete_page(
     let authorization = crate::channel_access::admit_mutation(&state, &auth).await?;
     let channel = crate::api::conversation_bots::require_write(&state, auth.user_id, &channel_id, "wiki_delete").await?;
     require_page_there(&state, auth.user_id, &channel_id, &page_id).await?;
-    let operation_state = state.clone();
-    authorization
-        .run(&operation_state, async move {
-            require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
-            // Only the author, or server staff who strictly outrank the author
-            // outside a DM or group, delete a page; editing stays open. Wiki
-            // pages are a strict site, so the admins-on-admins switch does not
-            // reach this check. An edit never changes the author, so reading it
-            // before the wiki write lock is safe.
-            let page = state
-                .wdb
-                .get_wiki_page(&channel_id, &page_id)
-                .await?
-                .filter(|page| !page.is_deleted)
-                .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
-            crate::api::gallery::require_author_or_moderator(
-                &state,
-                &auth,
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("wiki_page", page_id.clone());
+    bot_work_log::run(&log_state, &caller, authorization, &room, "wiki_page_deleted", target, async move {
+        require_bypass_rank(&state, auth.user_id, &channel, &page_id).await?;
+        // Only the author, or server staff who strictly outrank the author
+        // outside a DM or group, delete a page; editing stays open. Wiki
+        // pages are a strict site, so the admins-on-admins switch does not
+        // reach this check. An edit never changes the author, so reading it
+        // before the wiki write lock is safe.
+        let page = state
+            .wdb
+            .get_wiki_page(&channel_id, &page_id)
+            .await?
+            .filter(|page| !page.is_deleted)
+            .ok_or_else(|| AppError::NotFound("wiki page not found".into()))?;
+        crate::api::gallery::require_author_or_moderator(
+            &state,
+            &auth,
+            &channel_id,
+            page.author_user_id,
+            None,
+        )
+        .await?;
+        admit_write(&state, &auth, &channel_id).await?;
+        state
+            .wdb
+            .delete_wiki_page_checked(
                 &channel_id,
-                page.author_user_id,
-                None,
+                &page_id,
+                query.expected_updated_at_micros,
+                auth.user_id as u64,
             )
-            .await?;
-            state
-                .wdb
-                .delete_wiki_page_checked(
-                    &channel_id,
-                    &page_id,
-                    query.expected_updated_at_micros,
-                    auth.user_id as u64,
-                )
-                .await
-                .map_err(|error| match error {
-                    crate::adapter::wiki_checks::WikiWriteError::Storage(error) => {
-                        AppError::Wdb(error)
-                    }
-                    crate::adapter::wiki_checks::WikiWriteError::NotFound => {
-                        AppError::NotFound("wiki page not found".into())
-                    }
-                    crate::adapter::wiki_checks::WikiWriteError::Conflict => {
-                        AppError::Conflict("Wiki page changed; reload before deleting".into())
-                    }
-                })?;
-            Ok(Json(json!({ "deleted": true })))
-        })
-        .await
+            .await
+            .map_err(|error| match error {
+                crate::adapter::wiki_checks::WikiWriteError::Storage(error) => {
+                    AppError::Wdb(error)
+                }
+                crate::adapter::wiki_checks::WikiWriteError::NotFound => {
+                    AppError::NotFound("wiki page not found".into())
+                }
+                crate::adapter::wiki_checks::WikiWriteError::Conflict => {
+                    AppError::Conflict("Wiki page changed; reload before deleting".into())
+                }
+            })?;
+        Ok(Json(json!({ "deleted": true })))
+    }).await
 }
 
 async fn list_revisions(
