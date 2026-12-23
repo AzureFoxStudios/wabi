@@ -6,14 +6,14 @@
  import { fetchChannel } from '$lib/api/channelAccess';
  import ProjectAIConnection from './ProjectAIConnection.svelte';
  import BotSponsorPanel from './BotSponsorPanel.svelte';
- import { backupTargetsFor, mayMoveRun, resumeTargetsFor, usableBot } from './projectAssistantTargets';
+ import { backupTargetsFor, mayMoveRun, pausedAi, resumeTargetsFor, usableBot } from './projectAssistantTargets';
  import { bannerKey, checkpointKey, projectHasRunning, readBotsPaused, runWaitNoteKey } from './projectAssistantQueue';
  import { currentUser } from '$lib/presenceIdentity';
  let { channelId }: { channelId: string } = $props();
  type Step = { operationId:string; tool:string; arguments:unknown; result:unknown };
- type Run = { runId:string; botUserId:number; createdByUserId:number; mode:string; prompt:string; reply:string; status:string; revision:number; attempt:number; leaseUntilMicros:number; provider:string; model:string; checkpoint:string; pending:Step|null; steps:Step[]; workerId?:string; targetWorkerId?:string; viewerMayMove?:boolean; recoveryCount?:number; recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[];maxRecoveries:number} };
+ type Run = { runId:string; botUserId:number; createdByUserId:number; mode:string; prompt:string; reply:string; status:string; revision:number; attempt:number; leaseUntilMicros:number; provider:string; model:string; checkpoint:string; pending:Step|null; steps:Step[]; workerId?:string; targetWorkerId?:string; viewerMayMove?:boolean; aiPaused?:boolean; recoveryCount?:number; recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[];maxRecoveries:number} };
  type Worker = {workerId:string;botUserId:number;name:string;harness:string;provider:string;model:string;lastSeenMicros:number};
- type Member = { id:number; name:string; isBot:boolean; usableByYou?:boolean };
+ type Member = { id:number; name:string; isBot:boolean; usableByYou?:boolean; aiPaused?:boolean };
  let runs:Run[] = $state([]), members:Member[] = $state([]);
  let workers:Worker[]=$state([]), workerId=$state(''), backups:string[]=$state([]), automatic=$state(false), resumeTargets:Record<string,string>=$state({});
  let clockOffset=$state(0), contactWindow=$state(180_000_000);
@@ -117,7 +117,7 @@
   <p class="worker-note">{$_('project_assistant.worker_note')}</p>
   {#if !bots.length}<p>{$_('project_assistant.no_bot')}</p>{/if}
   <div class="composer-options"><label>{$_('project_assistant.worker_service')}<select bind:value={bot} onchange={resetSelection} disabled={!bots.length}>{#each bots as member (member.id)}<option value={String(member.id)} disabled={!usableBot(members, member.id)}>{member.name}{usableBot(members, member.id)?'':` (${$_('project_assistant.bot_sponsored')})`}</option>{/each}</select></label><label>{$_('project_assistant.what_it_can')}<select bind:value={mode} onchange={() => {operationId=null;consent=false;}}><option value="chat">{$_('project_assistant.reply_only')}</option><option value="work">{$_('project_assistant.work_cards')}</option></select></label></div>
-  {#if bot && !botUsable}<p class="worker-note" role="note">{name(Number(bot))}: {$_('project_assistant.bot_sponsored')}.</p>{/if}
+  {#if bot && !botUsable}<p class="worker-note" role="note">{name(Number(bot))}: {$_('project_assistant.bot_sponsored')}.</p>{:else if pausedAi(members, Number(bot)) && !botsPaused}<p class="paused-banner" role="status">{$_('project_assistant.ai_paused_note', { values: { ai: name(Number(bot)) } })}</p>{/if}
   <label class="prompt-label">{$_('project_assistant.computer')}<select aria-label={$_('project_assistant.worker_computer_aria')} bind:value={workerId} onchange={()=>{backups=[];automatic=false;consent=false;operationId=null;}}><option value="">{$_('project_assistant.service_default')}</option>{#each workers.filter(w=>w.botUserId===Number(bot)) as computer (computer.workerId)}<option value={computer.workerId} disabled={!ready(computer)}>{computer.name}{ready(computer)?'':$_('project_assistant.contact_lost')}</option>{/each}</select></label>
   {#if selectedWorker}<fieldset class="recovery"><legend>{$_('project_assistant.recovery_legend')}</legend><p>{$_('project_assistant.recovery_desc')}</p><label class="consent"><input type="checkbox" bind:checked={automatic} onchange={()=>{operationId=null;consent=false;}} /><span>{$_('project_assistant.auto_recovery_consent')}</span></label>{#if automatic}{#each compatibleBackups as computer (computer.workerId)}<label class="consent"><input type="checkbox" bind:group={backups} value={computer.workerId} disabled={!ready(computer)} onchange={()=>{operationId=null;consent=false;}} /><span>{computer.name} · {ready(computer)?$_('project_assistant.contact_reported'):$_('project_assistant.contact_lost_plain')}</span></label>{/each}{#if !compatibleBackups.length}<p>{$_('project_assistant.no_compatible')}</p>{/if}{/if}</fieldset>{/if}
   <label class="prompt-label">{$_('project_assistant.your_request')}<textarea bind:value={prompt} maxlength="16000" rows="3" placeholder={$_('project_assistant.prompt_ph')} oninput={() => {operationId=null;}} required></textarea></label>

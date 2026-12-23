@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (408 declarations; 363 under `api/`)
+## HTTP routes (409 declarations; 364 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -225,20 +225,21 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/media.rs:95` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
 | `core/crates/wabi-server/src/api/media.rs:96` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/media.rs:97` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | AuthUser bearer, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:51` | API | `(nested)` | `/request` | POST | `request` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:52` | API | `(nested)` | `/mine` | GET | `mine` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/member_ai.rs:53` | API | `(nested)` | `/requests` | GET | `requests` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/member_ai.rs:54` | API | `(nested)` | `/approve` | POST | `approve` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/member_ai.rs:55` | API | `(nested)` | `/deny` | POST | `deny` | AuthUser bearer, owner |
-| `core/crates/wabi-server/src/api/member_ai.rs:56` | API | `(nested)` | `/pause` | POST | `pause` | AuthUser bearer, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:57` | API | `(nested)` | `/retire` | POST | `retire` | AuthUser bearer, channel_access module, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:58` | API | `(nested)` | `/connect` | POST | `super::member_ai_connect::connect` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/member_ai.rs:59` | API | `(nested)` | `/connections` | GET | `super::member_ai_connect::connections` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/member_ai.rs:60` | API | `(nested)` | `/disconnect` | POST | `super::member_ai_connect::disconnect` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/member_ai.rs:61` | API | `(nested)` | `/channel-access` | POST | `super::member_ai_rooms::channel_access` | AuthUser bearer, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:62` | API | `(nested)` | `/rooms` | GET | `super::member_ai_rooms::rooms` | AuthUser bearer, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/member_ai.rs:63` | API | `(nested)` | `/audit` | GET | `super::member_ai_log::audit` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/member_ai.rs:64` | API | `(nested)` | `/wake` | POST | `super::member_ai_wake::wake` | AuthUser bearer, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:53` | API | `(nested)` | `/request` | POST | `request` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:54` | API | `(nested)` | `/mine` | GET | `mine` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:55` | API | `(nested)` | `/requests` | GET | `requests` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/member_ai.rs:56` | API | `(nested)` | `/approve` | POST | `approve` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/member_ai.rs:57` | API | `(nested)` | `/deny` | POST | `deny` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/member_ai.rs:58` | API | `(nested)` | `/withdraw` | POST | `withdraw` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:59` | API | `(nested)` | `/pause` | POST | `pause` | AuthUser bearer, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:60` | API | `(nested)` | `/retire` | POST | `retire` | AuthUser bearer, channel_access module, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:61` | API | `(nested)` | `/connect` | POST | `super::member_ai_connect::connect` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:62` | API | `(nested)` | `/connections` | GET | `super::member_ai_connect::connections` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:63` | API | `(nested)` | `/disconnect` | POST | `super::member_ai_connect::disconnect` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:64` | API | `(nested)` | `/channel-access` | POST | `super::member_ai_rooms::channel_access` | AuthUser bearer, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:65` | API | `(nested)` | `/rooms` | GET | `super::member_ai_rooms::rooms` | AuthUser bearer, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/member_ai.rs:66` | API | `(nested)` | `/audit` | GET | `super::member_ai_log::audit` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/member_ai.rs:67` | API | `(nested)` | `/wake` | POST | `super::member_ai_wake::wake` | AuthUser bearer, owner, membership gate, gate |
 | `core/crates/wabi-server/src/api/mesh.rs:58` | API | `(nested)` | `/status` | GET | `get_mesh_status` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/mesh.rs:59` | API | `(nested)` | `/config` | GET | `get_mesh_config` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/mesh.rs:60` | API | `(nested)` | `/heartbeat` | POST | `post_heartbeat` | no handler-level token — REVIEW |

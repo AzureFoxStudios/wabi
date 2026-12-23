@@ -186,7 +186,7 @@ keeper cannot open. Proved and repaired:
 - Staff saw who had reported their own AI.
 - Lore repositories made by a member's AI did not count its keeper's rank. Test: `tests/lore_member_ai_contract.rs`, with the Lore add-on.
 
-Kept, and written down: people can queue Project work for a paused AI that is shared with them; it waits. An admin cannot
+Kept, and written down: people can queue Project work for a paused AI that is shared with them; it waits. (They are told so since [the third round of small gaps](2026-12-23-small-gaps-3.md).) An admin cannot
 delete their own AI's messages as staff; the owner can. After a restart with an older or missing file a member's AI looks like the owner's.
 
 # Part two: signing in, who may call it, choosing rooms (round 8l, server side)
@@ -312,7 +312,7 @@ For a registered member; Settings does not list it for a guest or a bot, and eve
 - Signing an app out is the route `disconnect` that was there. It removes the address too.
 - The page shows an address, never a key. Nothing of it is kept in the browser.
 
-What the page does not offer, because the server has no way for it: taking an open request back, and a reason for a denial. The page says so.
+What the page does not offer, because the server has no way for it: taking an open request back, and a reason for a denial. The page says so. (Both were added in [the third round of small gaps](2026-12-23-small-gaps-3.md).)
 
 ## The owner's second switch
 
@@ -346,7 +346,7 @@ the owner's pause. Proved and repaired:
 - A refused room was hidden by the next one that worked; an older list of rooms replaced a newer one; while the AI was paused the choice of apps could vanish.
 - Signing out of another saved server ended this page. Two texts about pauses promised too much. An AI in the Welcome room was not listed.
 
-Kept, and written down: what a member wrote just before they were banned can still be answered by a bot marked for them, for 15 minutes at most. The page reads each room one after the other; with hundreds of rooms that was not measured.
+Kept, and written down: what a member wrote just before they were banned can still be answered by a bot marked for them, for 15 minutes at most (ended in [the third round of small gaps](2026-12-23-small-gaps-3.md)). The page reads each room one after the other; with hundreds of rooms that was not measured.
 
 Found afterwards, when this check ran on a busy machine: a room list that arrived between two quick clicks turned the next click around. Repaired, with a check that holds the list back on purpose.
 
