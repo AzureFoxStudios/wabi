@@ -65,7 +65,6 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
 	{ where: 'routes/business/+page.svelte: page', why: ownPage },
-	{ where: 'routes/detached/+page.svelte: page', why: ownPage },
 	{ where: 'routes/personal/+page.svelte: page', why: ownPage },
 	{ where: 'routes/showcase/+page.svelte: page', why: ownPage },
 	{ where: 'routes/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
