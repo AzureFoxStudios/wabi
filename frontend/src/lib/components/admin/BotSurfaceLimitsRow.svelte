@@ -77,7 +77,7 @@
 </script>
 
 {#if isStaff}
-	<section class="ai-work" aria-labelledby="{uid}-label" aria-busy={view === 'loading' || saving}>
+	<section class="sc-panel ai-work" aria-labelledby="{uid}-label" aria-busy={view === 'loading' || saving}>
 		<h3 id="{uid}-label">{$_('ai_work.label')}</h3>
 		<p>{$_('ai_work.hint')}</p>
 
@@ -119,21 +119,18 @@
 {/if}
 
 <style>
-	.ai-work { display: grid; gap: 12px; padding: 20px; margin-bottom: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
-	h3 { margin: 0; font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
-	p { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
-	form { display: grid; gap: 14px; }
+	p { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	form { display: grid; gap: 16px; }
 	fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-	legend { padding: 0; margin-bottom: 10px; font-weight: 600; color: var(--w-text); }
-	.limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+	legend { margin-bottom: 8px; padding: 0; color: var(--w-text); font: var(--w-t-label); }
+	.limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
 	.limit { display: grid; gap: 4px; align-content: start; }
-	label, .name { font-weight: 600; color: var(--w-text); }
+	label, .name { color: var(--w-text); font: var(--w-t-label); }
 	input { width: 7rem; margin-top: 2px; }
-	.range { font-size: calc(12.5px * var(--w-fs, 1)); }
+	.range { font: var(--w-t-caption); }
 	.is-error { color: var(--w-danger); }
-	.choices { display: flex; flex-wrap: wrap; gap: 10px; }
+	.choices { display: flex; flex-wrap: wrap; gap: 8px; }
 	@media (max-width: 640px) {
-		.ai-work { padding: 14px; }
 		.limits { grid-template-columns: minmax(0, 1fr); }
 		input { width: 100%; min-height: 44px; }
 		.choices > button { flex: 1 1 auto; min-height: 44px; }

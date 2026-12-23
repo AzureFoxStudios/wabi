@@ -55,7 +55,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/components/plugins/OcctCadViewer.svelte: worker', why: 'It gives the worker the bytes of the drawing, not an address.' },
 	{ where: 'lib/components/plugins/SteamJoinButton.svelte: page', why: 'steam://, which the desktop app does not offer.' },
 	{ where: 'lib/games/GamesWorkspace.svelte: page', why: 'steam://, which the desktop app does not offer.' },
-	{ where: 'lib/effects/EffectsTab.svelte: import', why: 'A file the person picked, as a blob: address.' },
+	{ where: 'lib/effects/importEffect.ts: import', why: 'A file the person picked, as a blob: address.' },
 	{ where: 'lib/desktopHosting.ts: page', why: ownPage },
 	{ where: 'lib/savedServerActions.ts: page', why: ownPage },
 	{ where: 'lib/styleNonce.ts: style sheet', why: 'It marks the style elements of the app; it writes no address.' },
@@ -65,7 +65,6 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },
 	{ where: 'routes/business/+page.svelte: page', why: ownPage },
-	{ where: 'routes/detached/+page.svelte: page', why: ownPage },
 	{ where: 'routes/personal/+page.svelte: page', why: ownPage },
 	{ where: 'routes/showcase/+page.svelte: page', why: ownPage },
 	{ where: 'routes/connect-ai/[id]/+page.svelte: page', why: 'It goes back to the AI program that asked, never to the server.' }
@@ -82,7 +81,7 @@ async function sources(): Promise<[string, string][]> {
 	for await (const path of new Glob('**/*.{ts,js,svelte,html}').scan(SRC)) {
 		if (/\.test\.ts$|^lib\/tunnelDoor\.ts$|^lib\/showcase\/|^routes\/__|\.d\.ts$/.test(path)) continue;
 		const text = await Bun.file(SRC + path).text();
-		all.push([path, text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '').replace(/<!--[\s\S]*?-->/g, '')]);
+		all.push([path, text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '')]);
 	}
 	return all.sort(([a], [b]) => (a < b ? -1 : 1));
 }

@@ -328,10 +328,11 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 					{#if !activeLaunchPageConfig && hostBrandName}<span class="login-title">{hostBrandName}</span>{/if}
 				</div>
 				{#if activeLaunchPageConfig}
-					{#if activeLaunchPageConfig.headline}
+					<!-- The panel beside this already says the host's headline; only say here what it does not. -->
+					{#if activeLaunchPageConfig.headline && activeLaunchPageConfig.heroTitle && activeLaunchPageConfig.heroTitle !== activeLaunchPageConfig.headline}
 						<h2 class="launch-headline">{activeLaunchPageConfig.headline}</h2>
 					{/if}
-					{#if activeLaunchPageConfig.subheadline}
+					{#if activeLaunchPageConfig.subheadline && activeLaunchPageConfig.heroBody && !activeLaunchPageConfig.heroBody.startsWith(activeLaunchPageConfig.subheadline)}
 						<p class="launch-subheadline">{activeLaunchPageConfig.subheadline}</p>
 					{/if}
 				{:else}

@@ -1,159 +1,147 @@
 .whiteboard-canvas-container {
-  position: relative;
-  flex: 1;
-  overflow: hidden;
-  background-color: var(--surface-base, #1a1a2e);
-  background-image:
-    linear-gradient(45deg, color-mix(in srgb, var(--accent-secondary, #818cf8) 12%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--accent-secondary, #818cf8) 12%, transparent) 75%),
-    linear-gradient(45deg, color-mix(in srgb, var(--accent-secondary, #818cf8) 12%, transparent) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--accent-secondary, #818cf8) 12%, transparent) 75%);
-  background-size: 24px 24px;
-  background-position: 0 0, 12px 12px;
-  border-radius: var(--radius-md, 8px);
+	position: relative;
+	flex: 1;
+	overflow: hidden;
+	background: var(--w-sink);
 }
 
 .whiteboard-layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
 }
 
 .base-layer {
-  z-index: 1;
+	z-index: 1;
 }
 
 .interaction-layer {
-  z-index: 2;
-  touch-action: none;
+	z-index: 2;
+	touch-action: none;
 }
 
 .text-edit-overlay {
-  position: absolute;
-  z-index: 3;
-  background: transparent;
-  border: none;
-  outline: 2px solid var(--accent-primary, #6366f1);
-  color: var(--text-heading, #ffffff);
-  font: 16px sans-serif;
-  padding: 2px 4px;
-  min-width: 60px;
-  min-height: 24px;
-  resize: none;
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-wrap: break-word;
+	position: absolute;
+	z-index: 3;
+	min-width: 60px;
+	min-height: 24px;
+	padding: 2px 4px;
+	overflow: hidden;
+	border: 0;
+	outline: 2px solid var(--w-accent);
+	background: transparent;
+	color: var(--w-text);
+	font: 16px sans-serif;
+	resize: none;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
 }
 
-/* Editing a code element: mirror the code card look. */
+/* Editing a code element: mirror the code card the canvas draws (fixed colours, not theme roles). */
 .text-edit-overlay.is-code {
-  background: #1e1e1e;
-  color: #d4d4d4;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  padding: 12px;
-  border-radius: 8px;
-  min-width: 240px;
-  min-height: 60px;
-  overflow: auto;
+	min-width: 240px;
+	min-height: 60px;
+	padding: 12px;
+	overflow: auto;
+	border-radius: 8px;
+	background: #1e1e1e;
+	color: #d4d4d4;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
+/* Above the tools and notices, so an import's progress or failure is never hidden. */
 .whiteboard-import-hud {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  /* Above .wb-toolbar (z-index 20) and .whiteboard-banner (z-index 30) so
-     import errors/status are never hidden behind the toolbar. */
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 16px;
-  pointer-events: none;
-  gap: 8px;
+	position: absolute;
+	inset: 0;
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 12px;
+	pointer-events: none;
+}
+
+.whiteboard-import-overlay,
+.whiteboard-import-card {
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--radius-md);
+	background: var(--w-bg);
+	color: var(--w-text);
 }
 
 .whiteboard-import-overlay {
-  background: rgba(0,0,0,0.75);
-  color: var(--text-heading, #fff);
-  padding: 12px 24px;
-  border-radius: var(--radius-md, 8px);
-  font-size: var(--text-sm, 14px);
-  backdrop-filter: blur(4px);
-  max-width: min(420px, 90%);
-  text-align: center;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+	max-width: min(420px, 90%);
+	padding: 8px 14px;
+	font: var(--w-t-small);
+	text-align: center;
 }
 
 .whiteboard-import-overlay.is-error {
-  background: rgba(220,38,38,0.85);
+	border-color: var(--w-danger);
+	color: var(--w-danger);
 }
 
 .whiteboard-import-queue {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 320px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	max-width: 320px;
 }
 
 .whiteboard-import-card {
-  display: flex;
-  gap: 8px;
-  background: var(--surface-raised, #2a2a4e);
-  border-radius: var(--radius-sm, 6px);
-  padding: 8px;
-  pointer-events: auto;
+	display: flex;
+	gap: 10px;
+	padding: 8px;
+	pointer-events: auto;
 }
 
 .whiteboard-import-card.is-active {
-  outline: 1px solid var(--accent-primary, #6366f1);
+	border-color: var(--w-accent);
 }
 
 .whiteboard-import-thumb {
-  width: 40px;
-  height: 40px;
-  object-fit: cover;
-  border-radius: var(--radius-sm, 4px);
-  background: var(--surface-base, #1a1a2e);
-}
-
-.whiteboard-import-thumb--empty {
-  background: var(--surface-base, #1a1a2e);
+	width: 40px;
+	height: 40px;
+	border-radius: var(--radius-sm);
+	background: var(--w-sink);
+	object-fit: cover;
 }
 
 .whiteboard-import-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
 }
 
 .whiteboard-import-name {
-  font-size: var(--text-sm, 13px);
-  color: var(--text-heading, #fff);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+	overflow: hidden;
+	font: var(--w-t-label);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.whiteboard-import-meta,
+.whiteboard-import-more {
+	color: var(--w-mute);
+	font: var(--w-t-caption);
 }
 
 .whiteboard-import-meta {
-  font-size: var(--text-xs, 11px);
-  color: var(--text-muted, #888);
-  display: flex;
-  gap: 6px;
-  align-items: center;
+	display: flex;
+	align-items: center;
+	gap: 6px;
 }
 
 .whiteboard-import-more {
-  font-size: var(--text-xs, 11px);
-  color: var(--text-muted, #888);
-  text-align: center;
-  padding: 4px;
+	padding: 4px;
+	text-align: center;
 }
 
 .whiteboard-hidden-input {
-  display: none;
+	display: none;
 }

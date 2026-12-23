@@ -21,7 +21,7 @@
 		left: 50%;
 		transform: translate(-50%, -50%);
 		background: rgba(0, 0, 0, var(--opacity-heavy));
-		color: var(--text-heading);
+		color: var(--w-text);
 		padding: 0.5rem 1rem;
 		border-radius: var(--radius-sm);
 		font-size: var(--text-base);

@@ -427,8 +427,8 @@ describe('controls.css: the legacy buttons are drawn like the kit (§7.1, forum-
 		expect(withoutComments(controlsCss)).not.toContain('--accent-primary');
 	});
 
-	test('danger stays outlined until hover; focus is the accent outline', () => {
-		expect(get('.ui-btn-danger', 'background')).toBe('transparent');
+	test('danger is never a fill at rest; focus is the accent outline', () => {
+		expect(get('.ui-btn-danger-ghost', 'background')).toBe('transparent');
 		expect(get('.ui-btn:focus-visible', 'outline')).toBe('2px solid var(--w-accent)');
 		expect(withoutComments(controlsCss)).not.toContain('--focus-ring-color');
 	});

@@ -10,7 +10,7 @@ console.log(`Svelte compiler ${require('svelte/package.json').version}`);
 import { readFileSync } from 'node:fs';
 const files = [
   'LoreWorkspace.svelte', 'LoreRepositoryWorkspace.svelte',
-  ...['LoreChannelShell','LoreProjectWorkspace','LoreFileViewer','LoreHistoryBrowser','LoreRolesAdmin','LoreDialog','LoreIcon'].map(name => `lore/${name}.svelte`)
+  ...['LoreChannelShell','LoreProjectWorkspace','LoreFileViewer','LoreHistoryBrowser','LoreRolesAdmin','LoreDialog'].map(name => `lore/${name}.svelte`)
 ];
 let errors = 0, warnings = 0;
 for (const file of files) {

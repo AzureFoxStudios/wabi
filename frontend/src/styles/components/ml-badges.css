@@ -5,11 +5,7 @@
    custom badges, the profile popout's role line) on roles, and style the retention timer.
    ========================================================================== */
 
-.role-inline-badge,
-.staff-inline-tag,
-.bot-inline-badge,
-.popout-container .popout-role-badge,
-.popout-container .popout-staff-tag {
+.role-inline-badge {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
@@ -27,16 +23,11 @@
 	vertical-align: baseline;
 }
 
-.role-inline-badge::before,
-.staff-inline-tag::before,
-.bot-inline-badge::before,
-.popout-container .popout-role-badge::before,
-.popout-container .popout-staff-tag::before {
+.role-inline-badge::before {
 	content: none;
 }
 
-.role-badge-md .role-inline-badge,
-.popout-container .popout-role-badge {
+.role-badge-md .role-inline-badge {
 	font-size: calc(11px * var(--w-fs));
 }
 

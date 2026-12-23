@@ -4,7 +4,8 @@
 	import { currentChannel } from '$lib/socket-manager';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
-	import './FfxivReferencePanel.css';
+	import Icon from './ui/Icon.svelte';
+	import Select from './ui/Select.svelte';
 
 	type LookupKind = 'item' | 'job' | 'action' | 'quest' | 'status' | 'zone' | 'map' | 'market' | 'profile';
 	interface LookupCard { id: string; kind: LookupKind; title: string; subtitle?: string; detail?: string; iconUrl?: string; link?: string; source: 'xivapi' | 'universalis' | 'fallback'; pinKey?: string; }
@@ -66,68 +67,215 @@
 	async function saveTemplate(): Promise<void> { if (!channelId || !templateName.trim()) return; isSubmitting = true; const payload = await fetchJson(`/api/plugins/runtime/ffxiv-super-addon/template`, { method: 'POST', body: JSON.stringify({ channelId, name: templateName, description: templateDescription, notes: state?.raidNotes || [] }) }); if (payload?.state) state = payload.state as FfxivChannelState; templateName = ''; templateDescription = ''; isSubmitting = false; }
 	function formatTime(timestamp: number): string { return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(timestamp); }
 	onMount(() => { void refreshState(); });
+
+	/** Which of the three forms is open: writing is the rare thing here, reading is the common one. */
+	let writing: 'note' | 'wipe' | 'template' | null = null;
+	$: ready = Boolean(channelId) && !isSubmitting;
 </script>
 
-<div class="ffxiv-panel">
-	<div class="panel-header"><div><div class="eyebrow">{$_('ffxiv.eyebrow')}</div><h3>{$_('ffxiv.heading')}</h3><p>{$_('ffxiv.intro')}</p></div><div class="channel-pill">{channelId || $_('ffxiv.no_channel')}</div></div>
-
-	<div class="search-card">
-		<div class="search-grid">
-			<label><span>{$_('ffxiv.kind_label')}</span><select bind:value={searchKind}>{#each lookupKinds as kind}<option value={kind.id}>{kind.label}</option>{/each}</select></label>
-			<label class="wide"><span>{$_('ffxiv.query_label')}</span><input bind:value={searchQuery} placeholder={$_('ffxiv.query_placeholder')} /></label>
-			<label><span>{$_('ffxiv.world_label')}</span><input bind:value={searchWorld} placeholder="Ultros" /></label>
-			<label><span>{$_('ffxiv.dc_label')}</span><input bind:value={searchDataCenter} placeholder="Aether" /></label>
+{#snippet card(item: LookupCard, pinned: boolean)}
+	<li class="card">
+		{#if item.iconUrl}<img src={item.iconUrl} alt="" loading="lazy" />{/if}
+		<div class="words">
+			<strong>{item.title}</strong>
+			<small>{lookupKinds.find((kind) => kind.id === item.kind)?.label ?? item.kind}{item.subtitle ? ` · ${item.subtitle}` : ''}</small>
+			{#if item.detail}<p>{item.detail}</p>{/if}
+			{#if item.link && !pinned}<a href={item.link} target="_blank" rel="noreferrer">{$_('ffxiv.open_source')}</a>{/if}
 		</div>
-		<div class="actions"><button type="button" on:click={search} disabled={isLoading || isSubmitting || !channelId}>{$_('ffxiv.search')}</button><button type="button" class="ghost" on:click={refreshState} disabled={isLoading || !channelId}>{$_('ffxiv.refresh')}</button></div>
+		{#if pinned}
+			<button type="button" class="w-ibtn w-ibtn--sm" title={$_('ffxiv.unpin')} aria-label="{$_('ffxiv.unpin')}: {item.title}" on:click={() => unpinCard(item.id)} disabled={isSubmitting}><Icon name="x" size={16} /></button>
+		{:else}
+			<button type="button" class="w-ibtn w-ibtn--sm" title={$_('ffxiv.pin')} aria-label="{$_('ffxiv.pin')}: {item.title}" on:click={() => pinCard(item)} disabled={!ready}><Icon name="pin" size={16} /></button>
+		{/if}
+	</li>
+{/snippet}
+
+{#snippet sectionHead(title: string, count: number, form: 'note' | 'wipe' | 'template', add: string)}
+	<div class="section-head">
+		<h4 class="w-kicker">{title}</h4>
+		<span class="w-count">{count}</span>
+		<button type="button" class="w-ibtn w-ibtn--sm" aria-expanded={writing === form} aria-label={add} title={add} on:click={() => (writing = writing === form ? null : form)}><Icon name={writing === form ? 'x' : 'plus'} size={16} /></button>
 	</div>
+{/snippet}
 
-	{#if statusMessage}<div class="status">{statusMessage}</div>{/if}
+<div class="ffxiv">
+	<form class="search" on:submit|preventDefault={search}>
+		<label class="w-field w-field--chrome"><Icon name="search" size={16} /><input type="search" bind:value={searchQuery} placeholder={$_('ffxiv.query_placeholder')} aria-label={$_('ffxiv.query_label')} /></label>
+		<div class="row">
+			<Select label={$_('ffxiv.kind_label')} options={lookupKinds.map(({ id, label }) => ({ value: id, label }))} value={searchKind} onchange={(kind) => (searchKind = kind as LookupKind)} />
+			<button type="submit" class="w-btn w-btn--sm" disabled={!ready || isLoading || !searchQuery.trim()}>{$_('ffxiv.search')}</button>
+			<button type="button" class="w-ibtn w-ibtn--sm" title={$_('ffxiv.refresh')} aria-label={$_('ffxiv.refresh')} on:click={refreshState} disabled={isLoading || !channelId}><Icon name="refresh" size={16} /></button>
+		</div>
+		{#if searchKind === 'market' || searchKind === 'profile'}
+			<div class="row pair">
+				<input class="w-field w-field--chrome" bind:value={searchWorld} placeholder={$_('ffxiv.world_label')} aria-label={$_('ffxiv.world_label')} />
+				<input class="w-field w-field--chrome" bind:value={searchDataCenter} placeholder={$_('ffxiv.dc_label')} aria-label={$_('ffxiv.dc_label')} />
+			</div>
+		{/if}
+		{#if statusMessage}<p class="status" role="status">{statusMessage}</p>{/if}
+	</form>
 
-	<div class="two-col">
-		<section class="card-list">
-			<div class="section-title"><h4>{$_('ffxiv.results')}</h4><span>{$_('ffxiv.count_cards', { values: { count: cards.length } })}</span></div>
-			{#if cards.length === 0}<div class="empty">{$_('ffxiv.empty_search')}</div>{:else}
-				{#each cards as card (card.id)}
-					<article class="lookup-card">
-						<div class="card-top">{#if card.iconUrl}<img src={card.iconUrl} alt="" />{/if}<div><div class="card-kind">{card.kind}</div><h5>{card.title}</h5>{#if card.subtitle}<p class="subtitle">{card.subtitle}</p>{/if}</div></div>
-						{#if card.detail}<p class="detail">{card.detail}</p>{/if}
-						<div class="card-actions">{#if card.link}<a href={card.link} target="_blank" rel="noreferrer">{$_('ffxiv.open_source')}</a>{/if}<button type="button" on:click={() => pinCard(card)} disabled={isSubmitting || !channelId}>{$_('ffxiv.pin')}</button></div>
-					</article>
-				{/each}
-			{/if}
+	{#if cards.length}
+		<section>
+			<div class="section-head"><h4 class="w-kicker">{$_('ffxiv.results')}</h4><span class="w-count">{cards.length}</span></div>
+			<ul>{#each cards as item (item.id)}{@render card(item, false)}{/each}</ul>
 		</section>
+	{/if}
 
-		<section class="card-list">
-			<div class="section-title"><h4>{$_('ffxiv.pinned')}</h4><span>{$_('ffxiv.count_saved', { values: { count: state?.pinnedCards.length || 0 } })}</span></div>
-			{#if !state?.pinnedCards?.length}<div class="empty">{$_('ffxiv.pinned_empty')}</div>{:else}
-				{#each state.pinnedCards as card (card.id)}
-					<article class="lookup-card pinned">
-						<div class="card-top"><div><div class="card-kind">{card.kind}</div><h5>{card.title}</h5>{#if card.subtitle}<p class="subtitle">{card.subtitle}</p>{/if}</div></div>
-						{#if card.detail}<p class="detail">{card.detail}</p>{/if}
-						<div class="card-actions"><button type="button" class="ghost" on:click={() => unpinCard(card.id)} disabled={isSubmitting}>{$_('ffxiv.unpin')}</button></div>
-					</article>
-				{/each}
-			{/if}
-		</section>
-	</div>
+	<section>
+		<div class="section-head"><h4 class="w-kicker">{$_('ffxiv.pinned')}</h4><span class="w-count">{state?.pinnedCards.length || 0}</span></div>
+		{#if state?.pinnedCards?.length}
+			<ul>{#each state.pinnedCards as item (item.id)}{@render card(item, true)}{/each}</ul>
+		{:else}<p class="none">{$_('ffxiv.pinned_empty')}</p>{/if}
+	</section>
 
-	<div class="three-col">
-		<section class="card-list">
-			<div class="section-title"><h4>{$_('ffxiv.raid_notes')}</h4><span>{state?.raidNotes.length || 0}</span></div>
-			<div class="note-form"><input bind:value={noteTitle} placeholder={$_('ffxiv.phase_title')} /><input bind:value={notePhase} placeholder={$_('ffxiv.phase_mechanic')} /><textarea bind:value={noteBody} placeholder={$_('ffxiv.note_body')} rows="4"></textarea><button type="button" on:click={addNote} disabled={isSubmitting || !channelId}>{$_('ffxiv.add_note')}</button></div>
-			{#if state?.raidNotes?.length}{#each state.raidNotes.slice().reverse() as note (note.id)}<article class="mini-card"><div class="mini-top"><h5>{note.title}</h5>{#if note.phase}<span>{note.phase}</span>{/if}</div><p>{note.body}</p><div class="mini-meta">{formatTime(note.createdAt)}</div></article>{/each}{/if}
-		</section>
+	<section>
+		{@render sectionHead($_('ffxiv.raid_notes'), state?.raidNotes.length || 0, 'note', $_('ffxiv.add_note'))}
+		{#if writing === 'note'}
+			<form class="write" on:submit|preventDefault={addNote}>
+				<input class="w-field" bind:value={noteTitle} placeholder={$_('ffxiv.phase_title')} aria-label={$_('ffxiv.phase_title')} />
+				<input class="w-field" bind:value={notePhase} placeholder={$_('ffxiv.phase_mechanic')} aria-label={$_('ffxiv.phase_mechanic')} />
+				<textarea class="w-field" bind:value={noteBody} placeholder={$_('ffxiv.note_body')} aria-label={$_('ffxiv.note_body')} rows="4"></textarea>
+				<button type="submit" class="w-btn w-btn--sm" disabled={!ready || !noteTitle.trim() || !noteBody.trim()}>{$_('ffxiv.add_note')}</button>
+			</form>
+		{/if}
+		<ul>
+			{#each (state?.raidNotes ?? []).slice().reverse() as note (note.id)}
+				<li class="entry"><strong>{note.title}</strong><small>{note.phase ? `${note.phase} · ` : ''}{formatTime(note.createdAt)}</small><p>{note.body}</p></li>
+			{/each}
+		</ul>
+	</section>
 
-		<section class="card-list">
-			<div class="section-title"><h4>{$_('ffxiv.wipe_log')}</h4><span>{state?.wipeLogs.length || 0}</span></div>
-			<div class="note-form"><input bind:value={wipeEncounter} placeholder={$_('ffxiv.encounter_name')} /><input bind:value={wipePhase} placeholder={$_('ffxiv.phase')} /><textarea bind:value={wipeReason} placeholder={$_('ffxiv.what_happened')} rows="4"></textarea><button type="button" on:click={addWipe} disabled={isSubmitting || !channelId}>{$_('ffxiv.log_wipe')}</button></div>
-			{#if state?.wipeLogs?.length}{#each state.wipeLogs.slice().reverse() as wipe (wipe.id)}<article class="mini-card"><div class="mini-top"><h5>{wipe.encounter}</h5>{#if wipe.phase}<span>{wipe.phase}</span>{/if}</div><p>{wipe.reason}</p><div class="mini-meta">{formatTime(wipe.createdAt)}</div></article>{/each}{/if}
-		</section>
+	<section>
+		{@render sectionHead($_('ffxiv.wipe_log'), state?.wipeLogs.length || 0, 'wipe', $_('ffxiv.log_wipe'))}
+		{#if writing === 'wipe'}
+			<form class="write" on:submit|preventDefault={addWipe}>
+				<input class="w-field" bind:value={wipeEncounter} placeholder={$_('ffxiv.encounter_name')} aria-label={$_('ffxiv.encounter_name')} />
+				<input class="w-field" bind:value={wipePhase} placeholder={$_('ffxiv.phase')} aria-label={$_('ffxiv.phase')} />
+				<textarea class="w-field" bind:value={wipeReason} placeholder={$_('ffxiv.what_happened')} aria-label={$_('ffxiv.what_happened')} rows="4"></textarea>
+				<button type="submit" class="w-btn w-btn--sm" disabled={!ready || !wipeEncounter.trim() || !wipeReason.trim()}>{$_('ffxiv.log_wipe')}</button>
+			</form>
+		{/if}
+		<ul>
+			{#each (state?.wipeLogs ?? []).slice().reverse() as wipe (wipe.id)}
+				<li class="entry"><strong>{wipe.encounter}</strong><small>{wipe.phase ? `${wipe.phase} · ` : ''}{formatTime(wipe.createdAt)}</small><p>{wipe.reason}</p></li>
+			{/each}
+		</ul>
+	</section>
 
-		<section class="card-list">
-			<div class="section-title"><h4>{$_('ffxiv.prep_templates')}</h4><span>{state?.templates.length || 0}</span></div>
-			<div class="note-form"><input bind:value={templateName} placeholder={$_('ffxiv.template_name')} /><input bind:value={templateDescription} placeholder={$_('ffxiv.description')} /><button type="button" on:click={saveTemplate} disabled={isSubmitting || !channelId}>{$_('ffxiv.save_template')}</button></div>
-			{#if state?.templates?.length}{#each state.templates.slice().reverse() as template (template.id)}<article class="mini-card"><div class="mini-top"><h5>{template.name}</h5><span>{$_('ffxiv.count_notes', { values: { count: template.notes.length } })}</span></div>{#if template.description}<p>{template.description}</p>{/if}<div class="mini-meta">{formatTime(template.createdAt)}</div></article>{/each}{/if}
-		</section>
-	</div>
+	<section>
+		{@render sectionHead($_('ffxiv.prep_templates'), state?.templates.length || 0, 'template', $_('ffxiv.save_template'))}
+		{#if writing === 'template'}
+			<form class="write" on:submit|preventDefault={saveTemplate}>
+				<input class="w-field" bind:value={templateName} placeholder={$_('ffxiv.template_name')} aria-label={$_('ffxiv.template_name')} />
+				<input class="w-field" bind:value={templateDescription} placeholder={$_('ffxiv.description')} aria-label={$_('ffxiv.description')} />
+				<button type="submit" class="w-btn w-btn--sm" disabled={!ready || !templateName.trim()}>{$_('ffxiv.save_template')}</button>
+			</form>
+		{/if}
+		<ul>
+			{#each (state?.templates ?? []).slice().reverse() as template (template.id)}
+				<li class="entry"><strong>{template.name}</strong><small>{$_('ffxiv.count_notes', { values: { count: template.notes.length } })} · {formatTime(template.createdAt)}</small>{#if template.description}<p>{template.description}</p>{/if}</li>
+			{/each}
+		</ul>
+	</section>
 </div>
+
+<style>
+	.ffxiv {
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+		height: 100%;
+		padding: 12px var(--w-gutter, 16px) 24px;
+		overflow-y: auto;
+	}
+	.search,
+	.write {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.write {
+		padding: 10px 0 12px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.write .w-btn {
+		align-self: flex-start;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.pair > * {
+		flex: 1;
+	}
+	.section-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 32px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.section-head h4 {
+		margin: 0;
+	}
+	.section-head .w-ibtn {
+		margin-left: auto;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li {
+		padding: 10px 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+	}
+	.card {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+	}
+	.card img {
+		width: 36px;
+		height: 36px;
+		border-radius: var(--radius-sm);
+	}
+	.words {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+	}
+	strong {
+		display: block;
+		color: var(--w-text);
+		font: var(--w-t-label);
+	}
+	small {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	p {
+		margin: 4px 0 0;
+		color: var(--w-text);
+		font: var(--w-t-small);
+		overflow-wrap: anywhere;
+		white-space: pre-line;
+	}
+	.status,
+	.none {
+		margin: 0;
+		color: var(--w-mute);
+	}
+	.none {
+		padding: 10px 0;
+	}
+	a {
+		align-self: flex-start;
+		margin-top: 4px;
+		color: var(--w-accent);
+		font: var(--w-t-small);
+	}
+</style>

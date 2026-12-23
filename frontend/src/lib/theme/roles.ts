@@ -72,7 +72,7 @@ export function toHex(color: string): string | null {
 }
 
 /** Mix two colors in sRGB and return `#rrggbb`; `t` is the share of `b`. */
-function mixHex(a: string, b: string, t: number): string {
+export function mixHex(a: string, b: string, t: number): string {
 	const x = parseColor(a);
 	const y = parseColor(b);
 	if (!x || !y) return a;
@@ -346,8 +346,9 @@ let lastAppliedTheme: Theme | null = null;
 export const appliedTheme: Readable<Theme | null> = { subscribe: appliedThemeStore.subscribe };
 
 /** Apply roles and character to the document root. Safe to call on every theme change. */
-export function applyRoles(theme: Theme, root: HTMLElement = document.documentElement): void {
-	for (const [name, value] of Object.entries(deriveRoles(theme))) {
+export function applyRoles(theme: Theme, root: HTMLElement = document.documentElement): Record<string, string> {
+	const roles = deriveRoles(theme);
+	for (const [name, value] of Object.entries(roles)) {
 		root.style.setProperty(name, value);
 	}
 	root.setAttribute('data-char', characterFor(theme));
@@ -357,4 +358,5 @@ export function applyRoles(theme: Theme, root: HTMLElement = document.documentEl
 		lastAppliedTheme = theme;
 		appliedThemeStore.set(theme);
 	}
+	return roles;
 }

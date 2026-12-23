@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import type { Message } from '$lib/socket-types';
 
 	let {
@@ -13,13 +14,13 @@
 
 	let statusText = $derived(
 		deliveryState === 'queued'
-			? 'Queued — will send when online'
+			? $_('delivery.queued')
 			: deliveryState === 'sending'
-			? 'Sending…'
+			? $_('delivery.sending')
 			: deliveryState === 'failed'
 				? deliveryError?.trim()
 					? deliveryError
-					: 'Delivery not confirmed. Check this conversation before sending again.'
+					: $_('delivery.unconfirmed')
 				: null
 	);
 </script>
@@ -38,19 +39,14 @@
 
 <style>
 	.message-delivery-row {
-		min-width: 0;
 		max-width: 100%;
-		margin-block: var(--space-1, 4px);
-		color: var(--text-secondary);
-		font-size: var(--text-sm, 0.8125rem);
-		font-weight: 500;
-		line-height: 1.45;
-		white-space: normal;
+		margin-block: 4px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
 		overflow-wrap: anywhere;
 		text-wrap: pretty;
 	}
-
 	.message-delivery-row.is-failed {
-		color: color-mix(in srgb, var(--text-danger) 65%, var(--text-heading));
+		color: var(--w-danger);
 	}
 </style>

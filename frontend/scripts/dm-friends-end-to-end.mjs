@@ -406,7 +406,7 @@ try {
 	});
 	constrainedPhone.setDefaultTimeout(30000); constrainedPhone.setDefaultNavigationTimeout(90_000);
 	await constrainedPhone.goto(pwaOrigin, { waitUntil: 'domcontentloaded' });
-	await constrainedPhone.locator('.badge--online').waitFor({ state: 'visible', timeout: 60000 });
+	await constrainedPhone.locator('.badge-region[data-connection="online"]').waitFor({ state: 'attached', timeout: 60000 });
 	assert.ok(pollingRequests > 0, 'constrained phone connected through HTTP polling');
 	const constrainedSwReady = await constrainedPhone.evaluate(() => Promise.race([
 		navigator.serviceWorker.ready.then(() => true),
@@ -460,7 +460,7 @@ try {
 	assert.equal(transport?.isClosed(), false, 'PWA has a Socket.IO transport to lose');
 	await pwaContext.setOffline(true);
 	for (const connection of phoneConnections) connection.destroy();
-	await pwaPhone.locator('.badge--offline').waitFor({ state: 'visible' });
+	await pwaPhone.locator('.badge-region .badge[data-status="offline"]').waitFor({ state: 'visible' });
 	assert.equal(await pwaPhone.evaluate(() => navigator.onLine), false, 'PWA browser reports offline');
 	const transportDeadline = Date.now() + 15000;
 	while (!transport.isClosed() && Date.now() < transportDeadline) {
@@ -488,7 +488,7 @@ try {
 	}
 	await pwaPhone.screenshot({ path: `${scratch}/dm-phone-pwa-offline.png` });
 	await pwaContext.setOffline(false);
-	await pwaPhone.locator('.badge--online').waitFor({ state: 'visible', timeout: 45000 });
+	await pwaPhone.locator('.badge-region[data-connection="online"]').waitFor({ state: 'attached', timeout: 45000 });
 	if (offlineResult === 'queued') {
 		const deliveryDeadline = Date.now() + 30000;
 		while (offlineArrivals.length === 0 && Date.now() < deliveryDeadline) {

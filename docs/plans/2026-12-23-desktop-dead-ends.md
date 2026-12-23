@@ -145,6 +145,11 @@ Written down, not repaired:
 - **"Open in a new window"** would need the right to make windows. A page could then make any
   window, so a command that opens only Wabi's own pop-out is the better way. The new window
   also does not know a sign-in that is not remembered.
+  *Done on `design/polish-2026-12` (23 December):* the command is `open_panel_window` in
+  `src-tauri/src/pop_out.rs`. Only the main window on Wabi's own page may call it. The page says which
+  panel, which server, a title, and wide or narrow; the app writes the address (always `/detached`) and
+  the window's name (`detached-` and a random number). No page may make a window by itself. The new
+  window may only exchange events and close itself, and borrows the main window's sign-in.
 - **Steam games** would need `steam://run/<number>` in the list of links the app may hand over,
   for a button and never for a link in a message.
 - **"Export audience PDF" in Present** opens an empty window to print from. The app gets none, so

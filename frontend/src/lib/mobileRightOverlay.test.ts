@@ -56,3 +56,23 @@ describe('phone side-panel sheet (.mobile-right-overlay)', () => {
 		expect(mainLayout).toContain('on:keydown={handleMobileOverlayKeydown}');
 	});
 });
+
+describe('the Channels drawer', () => {
+	const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+	// Regression: narrowing a window turned the sidebar into a closing drawer that swept across the page.
+	test('slides only once the phone shell has settled', () => {
+		const css = read('../styles/surfaces/mobile.css');
+		const plain = css.match(/\n\t\.channel-sidebar-container \{([^}]*)\}/)?.[1] ?? '';
+		expect(plain).toContain('visibility: hidden');
+		expect(plain).not.toContain('transition');
+		expect(css).toMatch(/\.channel-sidebar-container\.drawer-ready \{\s*transition:\s*transform/);
+	});
+
+	// Following the whole layout store reset the flag on every open and close, and nothing slid at all.
+	test('the flag follows the phone shell alone', () => {
+		const layout = read('./components/MainLayout.svelte');
+		expect(layout).toContain('$: phoneShell = $layoutStore.isMobile;');
+		expect(layout).toContain('$: settleDrawer(phoneShell);');
+	});
+});

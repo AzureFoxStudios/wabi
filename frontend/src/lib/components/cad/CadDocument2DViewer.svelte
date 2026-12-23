@@ -2,6 +2,7 @@
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
+	import PreviewState from './PreviewState.svelte';
   import { onDestroy } from 'svelte';
   import Cad2DViewer from './Cad2DViewer.svelte';
   import { cadReviewAssetKey } from '$lib/cadReview';
@@ -120,50 +121,37 @@
   onDestroy(() => loadAbort?.abort());
 </script>
 
-<div class="cad-document-shell" class:compact>
+<div class="cad-document" class:compact>
   {#if loading}
-    <div class="document-state" role="status">{$_('cdv.inspecting')}</div>
+    <PreviewState mode="busy" title={$_('cdv.inspecting')} />
   {:else if error}
-    <div class="document-state error" role="alert"><strong>{$_('cdv.unavailable')}</strong><span>{error}</span></div>
+    <PreviewState mode="error" title={$_('cdv.unavailable')} detail={error} />
   {:else if viewSet && activeView}
     {#if hasViewBar}
-      <div class="document-viewbar" aria-label={$_('cdv.views_aria')}>
-        <div class="view-tabs" role="tablist" aria-label={$_('cdv.layouts_aria')}>
+      <div class="views">
+        <div class="views__tabs" role="tablist" aria-label={$_('cdv.layouts_aria')}>
           {#each viewSet.views as view (view.id)}
             <button
               type="button"
               role="tab"
               aria-selected={activeView.id === view.id}
-              class:active={activeView.id === view.id}
               onclick={() => (activeId = view.id)}
               title={view.kind === 'model' && view.hasSpatialEntities ? $_('cdv.spatial_content', { values: { name: view.name } }) : view.name}
             >
-              <span>{view.name}</span>
-              {#if view.kind === 'model' && view.hasSpatialEntities}
-                <small>{viewSet.modelDimensionality === 'mixed' ? '2D + 3D' : '3D'}</small>
-              {:else if view.kind === 'layout'}<small>{$_('cdv.sheet')}</small>{/if}
+              {view.name}
+              {#if view.kind === 'model' && view.hasSpatialEntities}<span class="views__kind">{viewSet.modelDimensionality === 'mixed' ? '2D + 3D' : '3D'}</span>
+              {:else if view.kind === 'layout'}<span class="views__kind">{$_('cdv.sheet')}</span>{/if}
             </button>
           {/each}
         </div>
-        {#if viewSet.hasSpatialModel}
-          <span class="spatial-summary" title={viewSet.spatialEntityTypes.join(', ')}>
-            {$_('cdv.spatial_detected')}
-          </span>
-        {/if}
       </div>
     {/if}
 
     {#if hasRepresentationNote}
-      <div class="representation-note" class:spatial-only={!activeView.previewable2d}>
-        <div>
-          <strong>{viewSet.modelDimensionality === 'mixed' ? $_('cdv.mixed_title') : $_('cdv.spatial_title')}</strong>
-          {#if activeView.previewable2d}
-            <span>{$_('cdv.projection_note')}</span>
-          {:else}
-            <span>{$_('cdv.no_projection')}</span>
-          {/if}
-        </div>
-        <small>{activeView.spatialEntityTypes.join(' · ')}</small>
+      <div class="solid-note">
+        <strong>{viewSet.modelDimensionality === 'mixed' ? $_('cdv.mixed_title') : $_('cdv.spatial_title')}</strong>
+        {#if !compact}<span>{activeView.previewable2d ? $_('cdv.projection_note') : $_('cdv.no_projection')}</span>{/if}
+        <span class="solid-note__types">{activeView.spatialEntityTypes.join(' · ')}</span>
       </div>
     {/if}
 
@@ -178,32 +166,85 @@
         allowConvertedSource
       />
     {:else if activeView.hasSpatialEntities}
-      <div class="spatial-placeholder" role="status">
-        <strong>{$_('cdv.solid_title')}</strong>
-        <span>{$_('cdv.solid_desc')}</span>
-      </div>
+      <PreviewState mode="note" title={$_('cdv.solid_title')} detail={$_('cdv.solid_desc')} />
     {:else}
-      <div class="document-state"><strong>{$_('cdv.no_entities', { values: { name: activeView.name } })}</strong><span>{$_('cdv.no_entities_desc')}</span></div>
+      <PreviewState mode="note" title={$_('cdv.no_entities', { values: { name: activeView.name } })} detail={$_('cdv.no_entities_desc')} />
     {/if}
   {/if}
 </div>
 
 <style>
-  .cad-document-shell { min-width:0;background:var(--surface-app,#10191d);color:var(--text-heading,#e7efef); }
-  .document-viewbar { display:flex;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid var(--border-subtle,#304047);background:var(--surface-base,#172126);min-width:0; }
-  .view-tabs { display:flex;align-items:center;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:thin; }
-  .view-tabs button { display:flex;align-items:center;gap:6px;flex:0 0 auto;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-muted,#a9b9bc);font:inherit;font-size:10px;min-height:30px;padding:5px 8px;cursor:pointer; }
-  .view-tabs button:hover { color:var(--text-heading,#e7efef);background:var(--surface-raised,#223138); }
-  .view-tabs button.active { color:var(--text-heading,#e7efef);border-color:var(--accent-primary-color,#78c7b8);background:color-mix(in srgb,var(--accent-primary-color,#78c7b8) 12%,transparent); }
-  .view-tabs small { border-radius:999px;padding:2px 5px;background:var(--surface-raised,#24343b);color:var(--text-muted,#a9b9bc);font-size:8px;text-transform:uppercase;letter-spacing:.05em; }
-  .spatial-summary { flex:0 0 auto;border:1px solid #b18b4d55;border-radius:999px;background:#b18b4d18;color:#e4c68e;padding:4px 7px;font-size:9px;white-space:nowrap; }
-  .representation-note { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border-bottom:1px solid #b18b4d44;background:#b18b4d0d;color:var(--text-heading,#e7efef); }
-  .representation-note>div { min-width:0; }.representation-note strong { display:block;font-size:10px; }.representation-note span { display:block;margin-top:3px;color:var(--text-muted,#a9b9bc);font-size:9px;line-height:1.4; }
-  .representation-note>small { flex:0 0 auto;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d7ba83;font-size:8px; }
-  .representation-note.spatial-only { border-bottom:0; }
-  .spatial-placeholder,.document-state { min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:20px;text-align:center;background:radial-gradient(circle at 25% 20%,rgba(98,168,156,.12),transparent 45%),var(--surface-app,#10191d); }
-  .spatial-placeholder strong,.document-state strong { font-size:12px; }.spatial-placeholder span,.document-state span { max-width:620px;color:var(--text-muted,#a9b9bc);font-size:10px;line-height:1.5; }
-  .document-state.error { color:var(--text-danger,#e5b589); }
-  .compact .document-viewbar { padding:5px 6px; }.compact .representation-note { padding:6px 8px; }.compact .representation-note span { display:none; }
-  button:focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:2px; }
+  .cad-document {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    color: var(--w-text);
+  }
+  .views {
+    flex: none;
+    border-bottom: var(--w-bw) solid var(--w-line);
+    background: var(--w-bg);
+  }
+  .views__tabs {
+    display: flex;
+    gap: 20px;
+    overflow-x: auto;
+    padding: 0 16px;
+    scrollbar-width: none;
+  }
+  .views button {
+    display: flex;
+    flex: none;
+    align-items: baseline;
+    gap: 6px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--w-mute);
+    font: var(--w-t-label-sm);
+    line-height: 40px;
+    cursor: pointer;
+  }
+  .views button:hover {
+    color: var(--w-text);
+  }
+  .views button[aria-selected='true'] {
+    box-shadow: inset 0 -2px var(--w-sig);
+    color: var(--w-text);
+  }
+  .views__kind {
+    color: var(--w-faint);
+    font: var(--w-t-micro);
+  }
+  .solid-note {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 8px 16px;
+    border-bottom: var(--w-bw) solid var(--w-line);
+    color: var(--w-mute);
+    font: var(--w-t-caption);
+  }
+  .solid-note strong {
+    color: var(--w-text);
+    font: var(--w-t-label-sm);
+  }
+  .solid-note__types {
+    overflow: hidden;
+    margin-inline-start: auto;
+    max-width: 40%;
+    color: var(--w-faint);
+    font: var(--w-t-micro);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .compact .views__tabs,
+  .compact .solid-note {
+    padding-inline: 12px;
+  }
 </style>

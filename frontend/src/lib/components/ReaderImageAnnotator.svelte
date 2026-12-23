@@ -7,6 +7,8 @@
 	import { getAuthToken, getGuestSessionId, getStoredDbUserId } from '$lib/authSession';
 	import { getReaderAnonymousDeviceId, makeReaderDocumentScope } from '$lib/readerDocumentScope';
 	import type { ImagePage } from '$lib/readerWorkspace';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
 
 	type Point = { x: number; y: number; pressure: number };
 	type Mark = { id: string; kind: 'pen' | 'highlight'; color: string; width: number; points: Point[] } | { id: string; kind: 'note'; color: string; x: number; y: number; text: string };
@@ -24,6 +26,13 @@
 	let redoStack: Mark[][] = $state([]);
 	let saveError = $state('');
 	let svg = $state<SVGSVGElement | null>(null);
+	const modes = $derived([
+		{ value: 'read', label: $_('office.editor.read') },
+		{ value: 'pen', label: $_('notebook.pen') },
+		{ value: 'highlight', label: $_('rann.mode_highlight') },
+		{ value: 'note', label: $_('rann.mode_note') },
+		{ value: 'erase', label: $_('rann.mode_erase') }
+	]);
 	function makeId(): string { return (typeof crypto !== 'undefined' ? crypto.randomUUID?.() : undefined) || `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
 	const identity = $derived.by(() => {
 		const server = $activeServerUrl;
@@ -44,7 +53,7 @@
 			if (saved?.version === 1 && saved.sourceDigest === image.digest && Array.isArray(saved.marks)) marks = saved.marks;
 		} catch { saveError = $_('rann.err_read'); }
 	});
-	function remember(): void { undoStack = [...undoStack.slice(-49), structuredClone(marks)]; redoStack = []; }
+	function remember(): void { undoStack = [...undoStack.slice(-49), $state.snapshot(marks) as Mark[]]; redoStack = []; }
 	function save(): void {
 		if (!storageKey || !naturalWidth || !naturalHeight) return;
 		try {
@@ -80,8 +89,8 @@
 		marks = [...marks, drawing]; drawing = null; save();
 	}
 	function erase(id: string): void { if (mode !== 'erase') return; remember(); marks = marks.filter(mark => mark.id !== id); save(); }
-	function undo(): void { const previous = undoStack.at(-1); if (!previous) return; redoStack = [...redoStack, structuredClone(marks)]; undoStack = undoStack.slice(0, -1); marks = previous; save(); }
-	function redo(): void { const next = redoStack.at(-1); if (!next) return; undoStack = [...undoStack, structuredClone(marks)]; redoStack = redoStack.slice(0, -1); marks = next; save(); }
+	function undo(): void { const previous = undoStack.at(-1); if (!previous) return; redoStack = [...redoStack, $state.snapshot(marks) as Mark[]]; undoStack = undoStack.slice(0, -1); marks = previous; save(); }
+	function redo(): void { const next = redoStack.at(-1); if (!next) return; undoStack = [...undoStack, $state.snapshot(marks) as Mark[]]; redoStack = redoStack.slice(0, -1); marks = next; save(); }
 	function exportMarks(): void {
 		const content = JSON.stringify({ version: 1, sourceDigest: image.digest, documentKey, pageIndex, width: naturalWidth, height: naturalHeight, marks }, null, 2);
 		const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
@@ -92,15 +101,20 @@
 
 <div class="annotation-page">
 	<div class="annotation-tools" role="toolbar" aria-label={$_('rann.tools_label', { values: { n: pageIndex + 1 } })}>
-		{#each ['read', 'pen', 'highlight', 'note', 'erase'] as choice}
-			<button type="button" class:active={mode === choice} aria-pressed={mode === choice} disabled={!image.digest} onclick={() => mode = choice as Mode}>{choice === 'read' ? $_('office.editor.read') : choice === 'pen' ? $_('notebook.pen') : choice === 'highlight' ? $_('rann.mode_highlight') : choice === 'note' ? $_('rann.mode_note') : $_('rann.mode_erase')}</button>
-		{/each}
-		{#if mode !== 'read'}<label>{$_('project_modal.color')} <input type="color" bind:value={color} /></label><label>{$_('rann.width')} <input type="range" min="1" max="20" bind:value={width} /></label>{/if}
-		<button type="button" disabled={!undoStack.length} onclick={undo}>{$_('project_detail.undo')}</button><button type="button" disabled={!redoStack.length} onclick={redo}>{$_('rann.redo')}</button><button type="button" disabled={!marks.length} onclick={exportMarks}>{$_('rann.export')}</button>
-		{#if mode === 'erase'}{#each marks as mark, index (mark.id)}<button type="button" onclick={() => erase(mark.id)}>{$_('rann.remove_mark', { values: { kind: mark.kind === 'pen' ? $_('rann.kind_pen') : mark.kind === 'highlight' ? $_('rann.kind_highlight') : $_('rann.kind_note'), n: index + 1 } })}</button>{/each}{/if}
+		<Segmented options={modes} value={mode} label={$_('rann.tools_label', { values: { n: pageIndex + 1 } })} disabled={!image.digest} onchange={(value) => (mode = value as Mode)} />
+		{#if mode !== 'read' && mode !== 'erase'}
+			<label>{$_('project_modal.color')}<input type="color" bind:value={color} /></label>
+			{#if mode !== 'note'}<label>{$_('rann.width')}<input class="w-range" type="range" min="1" max="20" bind:value={width} /></label>{/if}
+		{/if}
+		<span class="history">
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!undoStack.length} onclick={undo}>{$_('project_detail.undo')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!redoStack.length} onclick={redo}>{$_('rann.redo')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" disabled={!marks.length} onclick={exportMarks}>{$_('rann.export')}</button>
+		</span>
+		{#if mode === 'erase'}{#each marks as mark, index (mark.id)}<button type="button" class="w-btn w-btn--sm" onclick={() => erase(mark.id)}>{$_('rann.remove_mark', { values: { kind: mark.kind === 'pen' ? $_('rann.kind_pen') : mark.kind === 'highlight' ? $_('rann.kind_highlight') : $_('rann.kind_note'), n: index + 1 } })}</button>{/each}{/if}
 	</div>
 	{#if !image.digest}<p class="annotation-note">{$_('rann.import_note')}</p>{/if}
-	{#if saveError}<p class="annotation-error" role="alert">{saveError}</p>{/if}
+	{#if saveError}<Notice title={saveError} />{/if}
 	<div class="annotation-image-wrap">
 		<button type="button" class="annotation-image-button" aria-label={$_('rann.open_image', { values: { n: pageIndex + 1, alt: image.alt || $_('wb.export_image') } })} onclick={() => { if (mode === 'read') dispatch('open'); }}><img src={shownUrl(image.url)} alt={image.alt || $_('rann.image_n', { values: { n: pageIndex + 1 } })} width={image.width} height={image.height} decoding="async" onload={(event) => { naturalWidth = (event.currentTarget as HTMLImageElement).naturalWidth; naturalHeight = (event.currentTarget as HTMLImageElement).naturalHeight; }} /></button>
 		{#if naturalWidth && naturalHeight}<svg bind:this={svg} class:interactive={mode !== 'read'} viewBox={`0 0 ${naturalWidth} ${naturalHeight}`} preserveAspectRatio="none" aria-label={$_('rann.annotations_label')} onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerEnd} onpointercancel={pointerEnd}>
@@ -112,18 +126,18 @@
 </div>
 
 <style>
-	.annotation-page { display: grid; justify-items: center; gap: 8px; }
-	.annotation-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
-	.annotation-tools button { border: 1px solid var(--border-default); border-radius: 6px; background: var(--surface-raised); color: var(--text-primary); padding: 6px 9px; font: inherit; cursor: pointer; }
-	.annotation-tools button.active { border-color: var(--accent-primary); color: var(--accent-primary); }
-	.annotation-tools button:disabled { opacity: .5; cursor: default; }
-	.annotation-tools label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+	.annotation-page { display: grid; justify-items: center; gap: 12px; }
+	.annotation-tools, .history, label { display: flex; align-items: center; gap: 8px; }
+	.annotation-tools { flex-wrap: wrap; justify-content: center; }
+	.history { gap: 0; }
+	label { color: var(--w-mute); font: var(--w-t-small); }
+	label .w-range { width: 96px; }
+	input[type='color'] { width: 28px; height: 24px; padding: 2px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-sm); background: var(--w-bg); cursor: pointer; }
 	.annotation-image-wrap { position: relative; display: inline-block; max-width: 100%; }
-	.annotation-image-button { display: block; border: 0; padding: 0; background: transparent; max-width: 100%; cursor: zoom-in; }
+	.annotation-image-button { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 	.annotation-image-button img { display: block; max-width: 100%; height: auto; }
 	svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 	svg.interactive { pointer-events: auto; touch-action: none; cursor: crosshair; }
-	svg.interactive path, svg.interactive text { cursor: pointer; }
-	.annotation-note, .annotation-error { color: var(--text-secondary); font-size: 12px; }
-	.annotation-error { color: var(--text-danger); }
+	svg.interactive :is(path, text) { cursor: pointer; }
+	.annotation-note { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 </style>

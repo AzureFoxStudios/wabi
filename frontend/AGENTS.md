@@ -88,7 +88,7 @@ Sources of truth, in order: the code on the branch you are changing, then `../do
     - The companion panel is optional. It pins only while the stage keeps 600px or more, and otherwise opens as a peek.
     - Hover, focus or right-click on a stub never swaps the pinned panel.
 
-## Audit findings (full-site audit, 2026-07) — status October 2026
+## Audit findings (full-site audit, 2026-07) — status December 2026
 
 Item numbers are the original audit's. Each status was re-checked against the code; re-check again before relying on it.
 
@@ -99,43 +99,18 @@ Resolved:
 6. ~~Dead sheets in `styles/components/` and served `.bak` files~~ — deleted.
 11. ~~a11y gaps in CreateDM/CreateGroup close buttons, Settings, PinnedMessages, Incoming/Outgoing call overlays~~ — labelled; dialogs use `role="dialog"` + `aria-modal`.
 
-Partly resolved:
-
-3. **Undefined tokens.** Every name the audit listed is now defined, or, for `--modal-text-muted`, no longer referenced; it is still undefined, so don't reintroduce it. `--accent-color`, `--pinned-*` and `--modal-text-secondary` resolve to roles. These are still raw literals that do not follow the theme:
-   - `--accent-blue/green/purple/red`, which are hex, and `--color-glass-black-25`, which is `rgba`. Users: `settings-appearance.css`, `notesStore.ts` and `admin/ui/StatusDot.svelte`.
-   - `--color-*-hover`, which mixes toward `#ffffff` with raw hex fallbacks.
-
-   Don't reuse these names. Move their users to roles.
-7. **Duplicates.**
-   - `BaseModal.svelte` now renders the kit `.w-scrim` + `.w-dialog` frame, and the ServerRail pair is gone.
-   - Still open: `lib/components/StorageSettings.css` is not imported. It is dead; `styles/components/storage-settings.css` is the live copy.
-10. **`100vh` stragglers.** The listed ones (`reader-tab.css`, `user-popout.css`, `call-view.css`) are fixed, and most other uses now have a `100dvh` line after them. `:fullscreen` rules use `100vh` on purpose. Still bare `100vh`, with no `100dvh`:
-    - `EmojiPicker.svelte:553-554`
-    - `routes/business/+page.svelte:31`
-    - the dev review routes `__annotated_review` and `__forum_review`
-- **Old indigo brand** (foundation#19). Done:
-  - This file and `docs/design/` describe the role system.
-  - `app.html` boots on Wabi Ink `#101315`.
-  - Scrollbars use `--w-line-strong` (`base.css`).
-
-  Still indigo:
-  - `static/manifest.webmanifest`: `background_color` and `theme_color` are both `#0D1024`.
-  - `static/offline.html`: theme-color `#0f0c29`, indigo and sky radial gradients, an inverted logo and `font-weight: 650`.
-  - The theme-color meta does not follow a runtime theme switch (see Boot shell above).
+3. ~~**Undefined tokens.**~~ Every name the audit listed is now defined, or, for `--modal-text-muted`, no longer referenced; it is still undefined, so don't reintroduce it.
+7. ~~**Duplicates.**~~ `BaseModal.svelte` renders the kit frame, the ServerRail pair and the dead `StorageSettings.css` are gone.
+10. ~~**`100vh` stragglers.**~~ Every use has a `100dvh` line after it. `:fullscreen` rules use `100vh` on purpose.
+- ~~**Old indigo brand**~~ (foundation#19). The boot shell, the manifest and the offline page are on Wabi Ink; scrollbars use `--w-line-strong`. The browser bar follows the theme (`paintBrowserBar`) unless the server put the operator's brand colour there.
 
 Still open. Fold each into the surface package that owns the file:
 
-4. **Legacy color names and raw hex** in the DM and Lore surfaces: `DMTab.svelte`, `DMMessageView.svelte`, `DmHub.svelte`, `FollowingFeed.svelte` and `LoreChannel.svelte`. The bridge keeps them themed; move them to `--w-*` roles.
-5. **`admin-center-stage.css`.** The Space Grotesk/Space Mono fonts are gone, but about 80 raw hex literals remain.
-8. **Off-scale radii and the `ml-core` duplicate.**
-   - Four radius literals remain in `UserListTabImpl.css` (6px and 10px). Use the `--radius-*` codemod (contract §4.4).
-   - `styles/components/ml-core.css` still defines `.message` twice: the base rule at line 46, then a second unscoped "Cozy default" block at line 580 that overrides it. The density blocks after it use `!important`.
-9. ~~**Raw z-index** in `ModeTabsDrawer.css` (1999/2000)~~ — rebuilt on the kit in wave 2 (no z-index, no `100vh`). The other listed files use `--z-*` tokens, or small local values inside their own stacking context.
-12. **Font-size drift.** Hardcoded `rem` sizes remain:
-    - `FollowingFeed.svelte`: six of them, 0.7–1.2rem.
-    - `DmHub.svelte:570` (`.85rem`) and `:575` (`1.25rem`).
-
-    Use `--w-t-*` tokens.
+4. **Legacy color names and raw hex.** The DM surfaces are done. `components/LoreChannel.svelte` still has them, and nothing opens it: the live screen is `lore/LoreChannelShell.svelte`. `lib/designLint.test.ts` holds a ledger of what remains per stylesheet; it may only shrink.
+5. ~~**`admin-center-stage.css`.**~~ Gone.
+8. **The `ml-core` family.** `ml-*.css` still carries `!important` density blocks over the base row.
+9. ~~**Raw z-index.**~~ `--z-*` tokens, or small local values inside their own stacking context.
+12. ~~**Font-size drift.**~~ `FollowingFeed` and `DmHub` use `--w-t-*`.
 
 ## Plan
 
@@ -145,16 +120,7 @@ The redesign waves in DESIGN_CONTRACT.md §14 supersede the 2026-07 five-pass po
 - **Wave 1, surfaces:** one package per surface.
 - **Wave 2:** phone and tablet, beta and dev sweep, dead-code purge, legacy retirement.
 
-No pass of the old plan is fully closed. The open and partly resolved items above are what remains of each pass. They fold into the wave packages that own those files:
-
-| Old pass | Remaining items |
-|---|---|
-| Pass 0, foundation | item 3 (raw literals) |
-| Pass 1, re-tokenize surfaces | items 4, 5, 8 and 12 |
-| Pass 2, z-index | item 9 |
-| Pass 3, a11y and viewport | item 10 |
-| Pass 4, dead CSS | item 7 |
-| Pass 5, taste | continues in the wave 1 surface packages |
+Of the old plan, items 4 and 8 above are what is left.
 
 ## Token-efficiency practices (apply every session)
 

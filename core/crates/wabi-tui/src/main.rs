@@ -2,8 +2,11 @@
 
 mod api;
 mod app;
+mod commands;
 mod config;
 mod live;
+mod text;
+mod theme;
 mod ui;
 
 use anyhow::Result;
@@ -20,6 +23,7 @@ impl Drop for TerminalGuard {
             std::io::stdout(),
             crossterm::terminal::LeaveAlternateScreen,
             crossterm::event::DisableMouseCapture,
+            crossterm::event::DisableBracketedPaste,
             crossterm::cursor::Show,
         );
     }
@@ -54,6 +58,7 @@ async fn main() -> Result<()> {
         std::io::stdout(),
         crossterm::terminal::EnterAlternateScreen,
         crossterm::event::EnableMouseCapture,
+        crossterm::event::EnableBracketedPaste,
     )?;
 
     let _guard = TerminalGuard;
@@ -75,53 +80,59 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// How often an idle screen is drawn anyway, for what changes with the clock alone: "is typing…"
+/// going away, and the day dividers at midnight.
+const IDLE_REDRAW: Duration = Duration::from_secs(1);
+
 async fn run_app(
     terminal: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>,
     app: &mut App,
 ) -> Result<()> {
-    let mut last_draw = Instant::now()
-        .checked_sub(Duration::from_secs(60))
-        .unwrap_or_else(Instant::now);
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    let mut last_draw: Option<Instant> = None;
 
     loop {
         // Drain network/bg results first so dirty is accurate.
         app.poll_bg();
 
-        let frame_ms = app.config.frame_ms();
-        let frame_budget = Duration::from_millis(frame_ms);
-        let due_for_frame = last_draw.elapsed() >= frame_budget;
-
-        // Redraw only when something changed OR the FPS budget says so.
-        // E-ink: low fps => fewer full terminal paints (ghosting / power).
-        if app.dirty || due_for_frame {
+        // Drawing costs, even when nothing differs: only on a change, or at the slow idle beat.
+        // E-ink: a low fps also stretches that beat (less ghosting, less power).
+        let frame_budget = Duration::from_millis(app.config.frame_ms());
+        let idle_beat = IDLE_REDRAW.max(frame_budget);
+        if app.dirty || last_draw.map_or(true, |at| at.elapsed() >= idle_beat) {
             terminal.draw(|frame| ui::render(frame, app))?;
             app.dirty = false;
-            last_draw = Instant::now();
+            last_draw = Some(Instant::now());
         }
 
-        // Sleep up to the remaining frame budget (or a short slice) waiting for keys.
-        // Always wake often enough to process bg results, but never busier than fps.
-        let wait = frame_budget
-            .checked_sub(last_draw.elapsed())
-            .unwrap_or(Duration::from_millis(1))
-            .min(Duration::from_millis(frame_ms.max(1)))
-            .max(Duration::from_millis(1));
-
-        if crossterm::event::poll(wait)? {
-            if let crossterm::event::Event::Key(key) = crossterm::event::read()? {
-                if key.kind == crossterm::event::KeyEventKind::Press {
-                    match app.handle_key(key.code) {
-                        Ok(false) => break,
-                        Ok(true) => {}
-                        Err(e) => app.set_error(e.to_string()),
+        // Wakes at the frame rate to pick up network results, never busier than that.
+        if crossterm::event::poll(frame_budget)? {
+            match crossterm::event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    // AltGr arrives as Ctrl+Alt on some terminals and types real letters.
+                    let chord = key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT);
+                    match key.code {
+                        KeyCode::Char('c') if chord => break,
+                        KeyCode::Char(_) if chord => {}
+                        code => match app.handle_key(code) {
+                            Ok(false) => break,
+                            Ok(true) => {}
+                            Err(e) => app.set_error(e.to_string()),
+                        },
                     }
                     if app.should_quit {
                         break;
                     }
                 }
-            } else {
-                // Resize etc. — force paint
-                app.mark_dirty();
+                Event::Key(_) => {}
+                Event::Mouse(mouse) => {
+                    let size = terminal.size()?;
+                    app.handle_mouse(mouse, ratatui::layout::Rect::new(0, 0, size.width, size.height));
+                }
+                Event::Paste(text) => app.handle_paste(&text),
+                // Resize, focus: force paint
+                _ => app.mark_dirty(),
             }
         }
 

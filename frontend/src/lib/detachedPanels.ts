@@ -1,96 +1,74 @@
-import { browser } from '$app/environment';
-import { isDesktopTauri } from '$lib/tauri-platform';
+/**
+ * Move a companion panel into a window of its own: a desktop window, or a pop-up on the web. The
+ * window shows /detached, which reads its panel from the address (readDetachedPanel).
+ */
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+import { brandName } from '$lib/branding';
+import { channelIdOfPanel, channelPanelManifest } from './channelDockPanelIds';
+import { liftPanel } from './layoutStoreRightPanel';
+import { getServerUrl, serverIsThisWindowsOnly } from './serverUrl';
+import { isDesktopTauri } from './tauri-platform';
+import type { Channel } from './socket-types';
+import { windowsEnabled } from './motion/animationQuality';
+import { toast } from './toast';
+import { focusPanelWindow, openWindow } from './windowing/panelWindows';
+import { getWorkspacePanelManifest, type WorkspacePanelManifest } from './workspacePanels';
 
-export type DetachedPanelKind = 'channel-chat' | 'server-map' | 'workspace-panel';
+/** Panels that work without the page around them. Calls and media stay with the page that runs them. */
+const STANDALONE: ReadonlySet<string> = new Set(['users', 'dms', 'notes', 'scratchpad', 'planner-tasks', 'wiki', 'forum', 'map', 'channel-chat']);
 
-export interface DetachedPanelState {
-	kind: DetachedPanelKind;
-	channelId?: string;
-	channelName?: string;
-	placeId?: string;
-	panelId?: string; // for workspace-panel kind
+type PanelKind = Pick<WorkspacePanelManifest, 'component' | 'source'>;
+const standsAlone = (panel: PanelKind): boolean => panel.source === 'core' && STANDALONE.has(panel.component);
+
+/**
+ * Whether a window of its own would work, so that no menu offers one that does not. Settings › Layout
+ * & panels "Keep panels inline" (on by itself on weak devices) rules them out, and so does a server
+ * address that a new desktop window would not know.
+ */
+export const canOpenDetachedPanel = (): boolean => get(windowsEnabled) && !(isDesktopTauri() && serverIsThisWindowsOnly());
+
+export function canOpenInWindow(panel: PanelKind): boolean {
+	return standsAlone(panel) && canOpenDetachedPanel();
 }
 
-function makeDetachedUrl(state: DetachedPanelState): string {
-	const url = new URL('/detached', window.location.origin);
-	url.searchParams.set('kind', state.kind);
-
-	if (state.channelId) {
-		url.searchParams.set('channelId', state.channelId);
+async function open(panel: WorkspacePanelManifest): Promise<boolean> {
+	if (!canOpenInWindow(panel)) return false;
+	if (focusPanelWindow(panel.id)) return true;
+	const opened = await openWindow({
+		panel: panel.id,
+		server: getServerUrl(),
+		title: `${panel.label} · ${brandName}`,
+		wide: panel.component === 'map' || panel.component === 'channel-chat'
+	});
+	if (!opened) {
+		toast(get(_)('panels.window_failed'), { tone: 'error' });
+		return false;
 	}
+	// Only once it is open: a refused window must not cost the person their panel.
+	liftPanel(panel.id);
+	return true;
+}
 
-	if (state.channelName) {
-		url.searchParams.set('channelName', state.channelName);
-	}
+export async function openPanelWindow(panelId: string): Promise<boolean> {
+	const panel = getWorkspacePanelManifest(panelId);
+	return panel ? open(panel) : false;
+}
 
-	if (state.placeId) {
-		url.searchParams.set('placeId', state.placeId);
-	}
-
-	if (state.panelId) {
-		url.searchParams.set('panelId', state.panelId);
-	}
-
-	return url.toString();
+export async function openChannelWindow(channel: Pick<Channel, 'id' | 'name'>): Promise<boolean> {
+	const panel = channelPanelManifest(channel);
+	return panel ? open(panel) : false;
 }
 
 /**
- * Whether a window of its own can open. The desktop app does not let its page
- * make windows, and a new window there would not know a sign-in that is not
- * remembered, so its menus do not offer one.
+ * The panel and server a /detached address asks for, or null when it names nothing this build has.
+ * Anyone can write such an address, so a channel is only called by its name once the page has it
+ * from the server.
  */
-export const canOpenDetachedPanel = (): boolean => !isDesktopTauri();
-
-export async function openDetachedPanel(state: DetachedPanelState): Promise<void> {
-	if (!browser) return;
-
-	const url = makeDetachedUrl(state);
-
-	if (!canOpenDetachedPanel()) return;
-
-	window.open(
-		url,
-		`wabi-detached-${Date.now()}`,
-		'popup=yes,width=1100,height=760,noopener,noreferrer'
-	);
-}
-
-export function readDetachedPanelState(url: URL): DetachedPanelState | null {
-	const kind = url.searchParams.get('kind');
-	if (kind !== 'channel-chat' && kind !== 'server-map' && kind !== 'workspace-panel') return null;
-
-	return {
-		kind,
-		channelId: url.searchParams.get('channelId') || undefined,
-		channelName: url.searchParams.get('channelName') || undefined,
-		placeId: url.searchParams.get('placeId') || undefined,
-		panelId: url.searchParams.get('panelId') || undefined
-	};
-}
-
-export function listenForDetachedWindowClose(callback: (panelId: string) => void): () => void {
-	if (!browser) return () => {};
-
-	// Tauri: listen for detached-window-closed event from child windows
-	if (isDesktopTauri()) {
-		let unlisten: (() => void) | null = null;
-		import('@tauri-apps/api/event').then(({ listen }) => {
-			listen('detached-window-closed', (event) => {
-				const payload = event.payload as { panelId?: string };
-				if (payload?.panelId) {
-					callback(payload.panelId);
-				}
-			}).then((fn) => {
-				unlisten = fn;
-			});
-		}).catch((err) => {
-			console.warn('[DetachedPanel] Failed to listen for window close events:', err);
-		});
-		return () => {
-			if (unlisten) unlisten();
-		};
-	}
-
-	// Web: BroadcastChannel handles cross-tab state sync; nothing extra needed here
-	return () => {};
+export function readDetachedPanel(url: URL): { panel: WorkspacePanelManifest; server: string } | null {
+	const panelId = url.searchParams.get('panel') || '';
+	const channelId = channelIdOfPanel(panelId);
+	const channel = channelId ? channelPanelManifest({ id: channelId, name: '' }) : null;
+	const panel = channel ? { ...channel, label: get(_)('chat_header.channel_word') } : getWorkspacePanelManifest(panelId);
+	return panel && standsAlone(panel) ? { panel, server: url.searchParams.get('server') || '' } : null;
 }

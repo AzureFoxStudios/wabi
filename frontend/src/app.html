@@ -129,7 +129,7 @@
 
 			/* --- Stage: one mark at a time, chosen by data-boot-mark (see the script at the end):
 			   glyph  default brand, painted at once while the real ensō decodes;
-			   enso   default brand: the real ensō (contract §6: wabi-logo-small.webp as a mask in the sig color);
+			   enso   default brand: the real ensō (contract §6: wabi-mark-lg.webp as a mask in the sig color);
 			   logo   an operator logo, only once it has loaded, so no other mark ever shows through it;
 			   mono   a custom brand without a usable logo: the initial of its name, as in the server rail;
 			   plain  neutral branding, or a custom brand with neither a name nor a usable logo:
@@ -173,8 +173,8 @@
 			}
 			/* The mask is requested only for the default brand, never by a custom or neutral host. */
 			#wabi-boot-shell[data-boot-brand='wabi'] .wabi-boot-shell__enso {
-				-webkit-mask: url('/wabi-logo-small.webp') center / contain no-repeat;
-				mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+				-webkit-mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
+				mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
 			}
 
 			.wabi-boot-shell__logo {
@@ -818,7 +818,7 @@
 						shell.dataset.bootEnso = '1';
 						updateMark();
 					};
-					enso.src = '/wabi-logo-small.webp';
+					enso.src = '/wabi-mark-lg.webp';
 				};
 
 				/**

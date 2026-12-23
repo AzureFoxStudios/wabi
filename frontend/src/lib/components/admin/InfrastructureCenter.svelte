@@ -26,7 +26,7 @@
     onMount(() => { void refresh(); const timer = setInterval(() => { now = Date.now() + clockOffset; if (!document.hidden) void refresh(); }, 10000); return () => { epoch++; clearInterval(timer); }; });
 </script>
 <div class="infra-center">
-    <header><div><h2>{$_('infra.title')}</h2><p>{$_('infra.health_desc')}</p></div><button onclick={refresh} disabled={loading}>{loading ? $_('privacy.state.checking_short') : $_('infra.refresh_helpers')}</button></header>
+    <header><div><h2>{$_('infra.title')}</h2><p>{$_('infra.health_desc')}</p></div><button type="button" class="w-btn w-btn--sm" onclick={refresh} disabled={loading}>{loading ? $_('privacy.state.checking_short') : $_('infra.refresh_helpers')}</button></header>
     <NetworkHealthPanel />
     <CommunityEntryPointsPanel {owner} />
     <VolunteerBoostersPanel />
@@ -53,5 +53,52 @@
     <TailcatPanel canManageAdmin />
 </div>
 <style>
-.infra-center{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}header{display:flex;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}h2,h3,p{margin:0 0 var(--space-3)}p,dt,header span{color:var(--w-mute)}.helper-panel{padding:var(--space-5);border:1px solid var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));background:var(--w-bg2)}article{padding:var(--space-3);margin-top:var(--space-3);border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1))}dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}dd{margin:var(--space-2) 0;overflow-wrap:anywhere}button{align-self:start;padding:var(--space-2) var(--space-3);background:var(--w-raise);color:var(--w-text);border:1px solid var(--w-line-strong);border-radius:calc(10px * var(--w-rs, 1));cursor:pointer}summary{cursor:pointer}.error{color:var(--w-danger)}@media(max-width:480px){dl{grid-template-columns:1fr}}
+	/* One column that may be narrower than its content: a wide panel scrolls inside itself. */
+	.infra-center {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 20px;
+	}
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	h2,
+	h3,
+	p {
+		margin: 0 0 12px;
+	}
+	p,
+	dt,
+	header span {
+		color: var(--w-mute);
+	}
+	.helper-panel {
+		min-width: 0;
+		padding: 20px 0;
+		border-top: var(--w-bw) solid var(--w-line-strong);
+	}
+	article {
+		padding: 12px 0;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	dl {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+		gap: 4px 24px;
+		margin: 0;
+	}
+	dd {
+		margin: 4px 0;
+		overflow-wrap: anywhere;
+	}
+	summary {
+		cursor: pointer;
+	}
+	.error {
+		color: var(--w-danger);
+	}
 </style>

@@ -272,7 +272,7 @@ export function refreshCallRecordingMix(): void {
 	currentSession?.refresh();
 }
 
-/** mm:ss / h:mm:ss for REC banners (CallRecordingPanel + VoiceView footer). */
+/** mm:ss / h:mm:ss for REC banners (the call header and the VoiceView footer). */
 export function formatRecordingElapsedForUi(elapsedMs: number): string {
 	const totalSeconds = Math.max(0, Math.floor((elapsedMs || 0) / 1000));
 	const hours = Math.floor(totalSeconds / 3600);

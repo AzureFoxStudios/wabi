@@ -3,6 +3,7 @@
 	import { profileNamesVisible, profilePlatesVisible, profileMotionAllowed } from '$lib/profileAppearance';
 	import { normalizeNameDesign, nameDesignPlateStyle, type EditableUsernameFont } from '$lib/profileDesign';
 	import { identityFor } from '$lib/theme/identity';
+	import { sharedNameFont } from '$lib/theme/themeStore';
 	let { username, font = null, color = '', preview = false }: {
 		username: string; font?: EditableUsernameFont | null; color?: string; preview?: boolean;
 	} = $props();
@@ -13,7 +14,7 @@
 	// Any color identityInk can read (#rgb, #rrggbb, rgb()) is inked; the result is a computed hex, so the user's
 	// string never reaches the style attribute. Anything else (a CSS variable, a gradient) inherits the row's text.
 	const ink = $derived($identityFor(color)?.ink ?? '');
-	const textStyle = $derived((ink ? `--ink:${ink};color:var(--ink);` : '') + safeNameStyle(font, showName));
+	const textStyle = $derived((ink ? `--ink:${ink};color:var(--ink);` : '') + (!preview && $sharedNameFont ? safeNameStyle($sharedNameFont as EditableUsernameFont) : safeNameStyle(font, showName)));
 </script>
 
 <span class="profile-nameplate" class:decorated={showPlate && !!design} style={showPlate ? nameDesignPlateStyle(design) : ''}>

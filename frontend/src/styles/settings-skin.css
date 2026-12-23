@@ -151,9 +151,31 @@
 	padding: 10px var(--settings-nav-pad) 0;
 	border-top: var(--w-bw) solid var(--w-line);
 }
-/* Short dialogs (under ~650px of nav, e.g. a 900×700 window): the groups tighten before the nav
-   has to scroll for a few pixels. */
-@media (max-height: 760px) {
+/* The groups scroll; the title, About and Sign out stay. (Phones scroll the whole list.) */
+@media (min-width: 768.02px) {
+	.settings-nav {
+		overflow: hidden;
+	}
+	.settings-nav__list {
+		flex: 1 1 auto;
+		min-height: 0;
+		margin-inline: calc(-1 * var(--settings-nav-pad));
+		padding-inline: var(--settings-nav-pad);
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.settings-nav__section {
+		flex: none;
+	}
+	.settings-nav__foot {
+		position: sticky;
+		bottom: 0;
+		background: var(--w-bg2);
+	}
+}
+/* Short windows: the groups tighten before they have to scroll for a few pixels. */
+@media (max-height: 880px) {
 	.settings-nav__kicker {
 		padding-bottom: 4px;
 	}
@@ -165,6 +187,11 @@
 	}
 	.settings-nav__foot {
 		padding-top: 6px;
+	}
+}
+@media (max-height: 830px) and (min-width: 768.02px) {
+	.wabi-settings-modal :is(.settings-nav__item, .settings-signout) {
+		height: 30px;
 	}
 }
 /* Sign out is a quiet item with a confirm, never a danger colour (§8.9). */
@@ -388,12 +415,6 @@
 .settings-disclosure__body > .w-srow:last-child {
 	border-bottom: 0;
 }
-/* Older editors embedded in a section (theme tuning, effects) are separated by rules. */
-.settings-embed + .settings-embed {
-	margin-top: 20px;
-	padding-top: 20px;
-	border-top: var(--w-bw) solid var(--w-line);
-}
 .settings-range {
 	width: 220px;
 	max-width: 100%;
@@ -473,7 +494,7 @@
 	font: var(--w-t-label);
 }
 /* A group of rows: a top rule, never a box. */
-.settings-content :is(.settings-group-card, .admin-block) {
+.settings-content :is(.settings-group-card) {
 	display: flex;
 	flex-direction: column;
 	margin: 0;
@@ -484,18 +505,13 @@
 	background: transparent;
 	box-shadow: none;
 }
-.settings-content :is(.settings-group-title, .subsection-label, .admin-block-title) {
+.settings-content :is(.settings-group-title) {
 	margin: 16px 0 6px;
 	padding: 0;
 	color: var(--w-faint);
 	font: var(--w-t-kicker);
 	letter-spacing: 0.12em;
 	text-transform: uppercase;
-}
-.settings-content .settings-subsection {
-	margin-top: 20px;
-	padding-top: 0;
-	border-top: 0;
 }
 /* A row: label over hint on the left, the control on the right, a rule under it. */
 .settings-content :is(.setting-item, .setting-item-full) {
@@ -521,13 +537,12 @@
 .settings-content .setting-item {
 	flex-direction: row;
 }
-.settings-content .setting-item-full,
-.settings-content .setting-item-stack {
+.settings-content .setting-item-full {
 	flex-direction: column;
 	align-items: stretch;
 	justify-content: flex-start;
 }
-.settings-content :is(.setting-item-full, .setting-item-stack) > .setting-info {
+.settings-content :is(.setting-item-full) > .setting-info {
 	flex: none;
 }
 .settings-content :is(.setting-item, .setting-item-full):hover,
@@ -551,7 +566,7 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
-.settings-content :is(.runtime-note, .notification-status-note, .admin-help) {
+.settings-content :is(.runtime-note, .admin-help) {
 	margin: 0;
 	padding: 8px 0;
 	border: 0;
@@ -560,54 +575,13 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
-.settings-content .warning-text {
-	margin: 0 0 6px;
-	color: var(--w-text);
-	font: var(--w-t-label);
-}
-.settings-content .auto-badge {
-	display: inline-flex;
-	align-items: center;
-	height: 18px;
-	margin-left: 6px;
-	padding: 0 7px;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--w-pill);
-	background: transparent;
-	color: var(--w-mute);
-	font: var(--w-t-caption);
-	vertical-align: middle;
-}
-/* Nested settings are flat: no bar, no fade to near-invisible. */
-.settings-content .setting-nested {
-	display: flex;
-	flex-direction: column;
-	gap: 0;
-	margin: 0;
-	padding: 0 0 0 16px;
-	border: 0;
-}
-.settings-content .setting-nested.is-disabled {
-	opacity: 0.45;
-}
-.settings-content :is(.setting-inline-save, .settings-row-actions) {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-}
-.settings-content .setting-inline-save :is(input, select, textarea) {
-	flex: 1 1 180px;
-	min-width: 0;
-}
 
 /* Switches written as .toggle-btn (in settings) or .settings-switch (anywhere, e.g. the upload
    spoiler switch) draw the kit switch (§7.6): 36×20, 14px thumb, accent when on, no ON/OFF
    text; any text inside stays for assistive tech. The theme gradient editor's disclosure button
    shares the class name and is left alone. :root outweighs tab-scoped generic button rules
    (the pointer-effects tab gives every button a 40px min-height). */
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch) {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)) {
 	position: relative;
 	flex: none;
 	box-sizing: border-box;
@@ -632,10 +606,10 @@
 		background-color var(--w-dur-2) var(--w-ease),
 		border-color var(--w-dur-2) var(--w-ease);
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch) > :where(svg) {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)) > :where(svg) {
 	display: none;
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch)::after {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *))::after {
 	content: '';
 	position: absolute;
 	top: calc(3px - var(--w-bw));
@@ -649,26 +623,26 @@
 		transform var(--w-dur-2) var(--w-ease),
 		background-color var(--w-dur-2) var(--w-ease);
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch):is(.active, [aria-checked='true']) {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)):is(.active, [aria-checked='true']) {
 	border-color: var(--w-accent);
 	background: var(--w-accent);
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch):is(.active, [aria-checked='true'])::after {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)):is(.active, [aria-checked='true'])::after {
 	transform: translateX(16px);
 	background: var(--w-on-accent);
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch):focus-visible {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)):focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 2px;
 	box-shadow: none;
 }
-:root :is(.settings-content .toggle-btn:not(.editor-header > *), button.settings-switch):disabled {
+:root :is(.settings-content .toggle-btn:not(.editor-header > *)):disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
 
 /* Segmented controls written as .segmented / .density-toggle: the kit track and paper key. */
-.settings-content :is(.segmented, .density-toggle) {
+.settings-content :is(.segmented) {
 	display: inline-flex;
 	align-items: center;
 	flex: none;
@@ -680,7 +654,7 @@
 	border-radius: calc(var(--radius-md) + 2px);
 	background: var(--w-bg2);
 }
-.settings-content :is(.segmented, .density-toggle) > button {
+.settings-content :is(.segmented) > button {
 	height: 26px;
 	margin: 0;
 	padding: 0 12px;
@@ -696,63 +670,24 @@
 		background-color var(--w-dur-1) var(--w-ease),
 		color var(--w-dur-1) var(--w-ease);
 }
-.settings-content :is(.segmented, .density-toggle) > button:hover {
+.settings-content :is(.segmented) > button:hover {
 	color: var(--w-text);
 }
-.settings-content :is(.segmented, .density-toggle) > button:is(.active, [aria-pressed='true'], [aria-checked='true']) {
+.settings-content :is(.segmented) > button:is(.active, [aria-pressed='true'], [aria-checked='true']) {
 	background: var(--w-bg);
 	box-shadow: 0 0 0 var(--w-bw) var(--w-line-strong), var(--w-shadow-1);
 	color: var(--w-text);
 }
-:root[data-mode='light'] .settings-content :is(.segmented, .density-toggle) > button:is(.active, [aria-pressed='true'], [aria-checked='true']) {
+:root[data-mode='light'] .settings-content :is(.segmented) > button:is(.active, [aria-pressed='true'], [aria-checked='true']) {
 	background: var(--w-lift);
 }
-.settings-content :is(.segmented, .density-toggle) > button:focus-visible {
+.settings-content :is(.segmented) > button:focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: -2px;
 }
 
-/* Choice chips (sound picker): selection is a raised fill and a strong edge, not an accent fill. */
-.settings-content .sound-options,
-.settings-content .font-scale-presets {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.settings-content .sound-option {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	box-sizing: border-box;
-	height: 28px;
-	min-width: 0;
-	max-width: 100%;
-	padding: 0 10px;
-	overflow: hidden;
-	border: var(--w-bw) solid var(--w-line);
-	border-radius: var(--radius-md);
-	background: transparent;
-	box-shadow: none;
-	color: var(--w-mute);
-	font: var(--w-t-caption);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	cursor: pointer;
-	transform: none;
-}
-.settings-content .sound-option:hover {
-	background: color-mix(in srgb, var(--w-raise) 70%, transparent);
-	color: var(--w-text);
-}
-.settings-content .sound-option:is(.active, [aria-pressed='true']) {
-	border-color: var(--w-line-strong);
-	background: var(--w-raise);
-	color: var(--w-text);
-}
-
 /* Buttons: .action-btn is the kit default; .danger the outlined destructive; primary is ink. */
-.settings-content :is(.action-btn, .btn-small, .mic-test-btn, .test-sound-btn, .addon-open-dashboard-btn) {
+.settings-content :is(.action-btn, .addon-open-dashboard-btn) {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -781,12 +716,12 @@
 		border-color var(--w-dur-1) var(--w-ease),
 		color var(--w-dur-1) var(--w-ease);
 }
-.settings-content :is(.btn-small, .mic-test-btn, .test-sound-btn, .action-btn.small) {
+.settings-content :is(.action-btn.small) {
 	height: 28px;
 	padding: 0 10px;
 	font: var(--w-t-caption);
 }
-.settings-content :is(.action-btn, .btn-small, .mic-test-btn, .test-sound-btn):hover:not(:disabled) {
+.settings-content :is(.action-btn):hover:not(:disabled) {
 	background: var(--w-raise);
 	color: var(--w-text);
 	transform: none;
@@ -801,33 +736,32 @@
 	background: var(--w-danger);
 	color: var(--w-on-accent);
 }
-.settings-content :is(button.primary, .primary-upload, button.save-btn, .action-btn.primary) {
+.settings-content :is(button.primary, button.save-btn, .action-btn.primary) {
 	border-color: var(--w-text);
 	background: var(--w-text);
 	color: var(--w-bg);
 }
-.settings-content :is(button.primary, .primary-upload, button.save-btn, .action-btn.primary):hover:not(:disabled) {
+.settings-content :is(button.primary, button.save-btn, .action-btn.primary):hover:not(:disabled) {
 	border-color: color-mix(in srgb, var(--w-text) 86%, var(--w-bg));
 	background: color-mix(in srgb, var(--w-text) 86%, var(--w-bg));
 	color: var(--w-bg);
 }
-.settings-content :is(.action-btn, .btn-small, .mic-test-btn, .test-sound-btn, button.primary, button.save-btn):disabled {
+.settings-content :is(.action-btn, button.primary, button.save-btn):disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
-.settings-content :is(.action-btn, .btn-small, .mic-test-btn, .test-sound-btn, button.primary, button.save-btn):focus-visible {
+.settings-content :is(.action-btn, button.primary, button.save-btn):focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 2px;
 }
-:root[data-char='contrast'] .settings-content :is(.action-btn, .btn-small, .mic-test-btn, .test-sound-btn):not(.danger):hover:not(:disabled) {
+:root[data-char='contrast'] .settings-content :is(.action-btn):not(.danger):hover:not(:disabled) {
 	background: transparent;
 	box-shadow: inset 0 0 0 1px var(--w-line-strong);
 }
 
 /* Fields written as plain inputs: the kit form field (§7.3). Kit fields and inputs inside a kit
    field wrapper (the add-on filter) are left alone, so no field draws a box inside another. */
-.settings-content :is(
-	input[type='text'],
+.settings-content :is(input[type='text'],
 	input[type='password'],
 	input[type='number'],
 	input[type='email'],
@@ -836,8 +770,7 @@
 	input[type='search'],
 	input:not([type]),
 	textarea,
-	select
-):where(:not(.w-field, .w-field *, .w-range)) {
+	select):where(:not(.w-field, .w-field *, .w-range)) {
 	box-sizing: border-box;
 	min-width: 0;
 	min-height: 38px;
@@ -964,8 +897,7 @@
 		min-height: 44px;
 	}
 	/* Plain fields too (§7.3): their 38px and 32px above are for a mouse. */
-	.settings-content :is(
-		input[type='text'],
+	.settings-content :is(input[type='text'],
 		input[type='password'],
 		input[type='number'],
 		input[type='email'],
@@ -973,8 +905,7 @@
 		input[type='time'],
 		input[type='search'],
 		input:not([type]),
-		select
-	):where(:not(.w-field, .w-field *, .w-range)) {
+		select):where(:not(.w-field, .w-field *, .w-range)) {
 		min-height: 44px;
 	}
 }

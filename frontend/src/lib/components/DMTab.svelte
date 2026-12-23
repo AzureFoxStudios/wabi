@@ -14,11 +14,12 @@
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuIcon } from '$lib/context-menu/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import DMMessageView from './DMMessageView.svelte';
-	import KeepNotesView from './KeepNotesView.svelte';
 	import GroupAvatar from './GroupAvatar.svelte';
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
@@ -620,7 +621,14 @@
 				{#if showGroupSettings && activeGroup}
 					<GroupSettingsPanel channel={activeGroup} />
 				{:else if isKeepNotesSelected}
-					<KeepNotesView />
+					<!-- Notes bring a whole text editor with them; talking to someone does not need it. -->
+					{#await import('./KeepNotesView.svelte')}
+						<div class="dm-tab-wait"><LoadLine label={$_('panel_host.loading', { values: { panel: $_('places.notes') } })} /></div>
+					{:then module}
+						<svelte:component this={module.default} />
+					{:catch}
+						<Notice title={$_('panel_host.failed')} text={$_('panel_host.failed_hint')} />
+					{/await}
 				{:else if activeGroup}
 					<DMMessageView
 						channelId={selectedDmId}
@@ -911,6 +919,10 @@
 		translate: -50% -50%;
 	}
 
+	.dm-tab-wait {
+		position: relative;
+		height: 2px;
+	}
 	.dm-tab-messages {
 		flex: 1;
 		min-height: 0;

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
 	interface Props { before: string; after: string; beforeLabel?: string; afterLabel?: string; }
 	let { before, after, beforeLabel = $_('lore_compare.before'), afterLabel = $_('lore_compare.after') }: Props = $props();
 	let mode = $state<'split' | 'overlay'>('split');
@@ -7,30 +9,33 @@
 	let zoom = $state(1);
 </script>
 
-<div class="image-compare" aria-label={$_('lore_compare.label')}>
-	<div class="compare-toolbar">
-		<div class="mode-tabs"><button class:active={mode === 'split'} onclick={() => mode = 'split'}>{$_('lore_compare.split')}</button><button class:active={mode === 'overlay'} onclick={() => mode = 'overlay'}>{$_('lore_compare.overlay')}</button></div>
-		<label>{$_('lore_compare.reveal')} <input type="range" min="0" max="100" bind:value={reveal} /></label>
-		<button onclick={() => zoom = Math.min(3, zoom + 0.25)}>+</button><span>{Math.round(zoom * 100)}%</span><button onclick={() => zoom = Math.max(0.5, zoom - 0.25)}>−</button>
+<div class="compare" role="group" aria-label={$_('lore_compare.label')}>
+	<div class="tools">
+		<Segmented mode="pressed" label={$_('lore_compare.label')} options={[{ value: 'split', label: $_('lore_compare.split') }, { value: 'overlay', label: $_('lore_compare.overlay') }]} bind:value={mode} />
+		<label>{$_('lore_compare.reveal')}<input class="w-range" style:--w-range-fill={`${reveal}%`} type="range" min="0" max="100" bind:value={reveal} /></label>
+		<div class="zoom"><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('messages.viewer.zoom_out')} onclick={() => zoom = Math.max(0.5, zoom - 0.25)}><Icon name="minus" size={16} /></button><output>{Math.round(zoom * 100)}%</output><button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('messages.viewer.zoom_in')} onclick={() => zoom = Math.min(3, zoom + 0.25)}><Icon name="plus" size={16} /></button></div>
 	</div>
-	<div class="compare-stage" style={`--reveal: ${reveal}%;`}>
-		<div class="image-pane before"><span>{beforeLabel}</span><img src={before} alt={beforeLabel} style={`transform: scale(${zoom})`} /></div>
-		<div class="image-pane after"><span>{afterLabel}</span><img src={after} alt={afterLabel} style={`transform: scale(${zoom})`} /></div>
-		{#if mode === 'overlay'}<div class="overlay-image"><img src={before} alt={$_('lore_compare.overlay_alt')} style={`transform: scale(${zoom})`} /></div>{/if}
+	<div class="stage" style={`--reveal: ${reveal}%; --zoom: ${zoom};`}>
+		<div class="pane"><img src={before} alt={beforeLabel} /><span>{beforeLabel}</span></div>
+		<div class="pane pane--after" class:pane--over={mode === 'overlay'}><img src={after} alt={afterLabel} /><span>{afterLabel}</span></div>
+		{#if mode === 'split'}<i aria-hidden="true"></i>{/if}
 	</div>
 </div>
 
 <style>
-	.image-compare { display: flex; flex-direction: column; height: 100%; min-height: 280px; background: var(--surface-sunken); color: var(--text-heading); }
-	.compare-toolbar { display: flex; align-items: center; justify-content: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); background: var(--surface-raised); border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 15%, transparent); font-size: var(--font-size-xs); }
-	.compare-toolbar button, .mode-tabs button { padding: var(--space-1) var(--space-2); border: 1px solid color-mix(in srgb, var(--text-muted) 20%, transparent); border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
-	.compare-toolbar button.active, .mode-tabs button.active { background: var(--accent-primary); color: var(--text-inverse, white); }
-	.mode-tabs { display: flex; gap: var(--space-1); }
-	.compare-stage { position: relative; flex: 1; min-height: 240px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(var(--surface-base) 0 25%, var(--surface-raised) 0 50%) 50% / 20px 20px; }
-	.image-pane { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-	.image-pane img, .overlay-image img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform var(--duration-fast) var(--ease-out); }
-	.image-pane span { position: absolute; z-index: 2; top: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface-sunken) 80%, transparent); color: var(--text-heading); font-size: var(--font-size-xs); }
-	.before span { left: var(--space-2); }.after span { right: var(--space-2); }
-	.after { clip-path: inset(0 0 0 var(--reveal)); }
-	.overlay-image { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: calc(var(--reveal) / 100); pointer-events: none; overflow: hidden; }
+	.compare { display: flex; flex-direction: column; min-height: 320px; height: 100%; }
+	.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 12px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.tools label { display: flex; align-items: center; gap: 10px; color: var(--w-mute); font: var(--w-t-small); }
+	.tools input { width: 160px; }
+	.zoom { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+	output { min-width: 40px; color: var(--w-mute); font: var(--w-t-mono); text-align: center; }
+	.stage { position: relative; flex: 1; min-height: 260px; overflow: hidden; background: repeating-conic-gradient(var(--w-sink) 0 25%, var(--w-lift) 0 50%) 50% / 20px 20px; }
+	.pane { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; }
+	.pane img { max-width: 100%; max-height: 100%; object-fit: contain; scale: var(--zoom); }
+	.pane span { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: var(--radius-sm); background: var(--w-bg); color: var(--w-text); font: var(--w-t-mono); }
+	/* Split: the later picture covers the right of the line. Overlay: it fades in over the earlier one. */
+	.pane--after { clip-path: inset(0 0 0 var(--reveal)); }
+	.pane--after span { right: 8px; left: auto; }
+	.pane--over { clip-path: none; opacity: calc(var(--reveal) / 100%); }
+	i { position: absolute; inset-block: 0; left: var(--reveal); width: 2px; background: var(--w-accent); translate: -50%; }
 </style>

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { parseLoreChannelId, getSignedLoreUrl } from '$lib/api/lore';
@@ -46,14 +48,11 @@
 				type="button"
 				class="lore-ref-chip"
 				disabled={busy}
-				title={`Open ${ref.path}${ref.startLine ? `:${ref.startLine}` : ''} in Project files`}
+				title={$_('lore_ref.open', { values: { path: `${ref.path}${ref.startLine ? `:${ref.startLine}` : ''}` } })}
 				on:click={() => open(ref)}
 			>
-				<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-					<polyline points="16 18 22 12 16 6" />
-					<polyline points="8 6 2 12 8 18" />
-				</svg>
-				{chipLabel(ref)}
+				<Icon name="code" size={12} />
+				<span>{chipLabel(ref)}</span>
 			</button>
 		{/each}
 	</span>
@@ -63,37 +62,39 @@
 	.lore-ref-chips {
 		display: inline-flex;
 		flex-wrap: wrap;
-		gap: 4px;
 		align-items: center;
+		gap: 4px;
 	}
 	.lore-ref-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 3px;
-		font-size: 0.65rem;
-		font-family: var(--font-mono, monospace);
-		padding: 1px 6px;
-		border-radius: 999px;
-		border: 1px solid color-mix(in srgb, var(--biz-accent, #6366f1) 30%, transparent);
-		background: color-mix(in srgb, var(--biz-accent, #6366f1) 10%, transparent);
-		color: var(--biz-text-secondary, #b3b3ff);
+		gap: 4px;
+		max-width: 160px;
+		height: 20px;
+		padding: 0 6px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-mute);
+		font: var(--w-t-mono);
 		cursor: pointer;
-		max-width: 140px;
+		transition: color var(--w-dur-1) var(--w-ease), border-color var(--w-dur-1) var(--w-ease);
+	}
+	.lore-ref-chip span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		transition: background 120ms ease, color 120ms ease;
 	}
 	.lore-ref-chip:hover:not(:disabled) {
-		background: color-mix(in srgb, var(--biz-accent, #6366f1) 22%, transparent);
-		color: var(--biz-text-primary, #e0e0ff);
+		border-color: var(--w-line-strong);
+		color: var(--w-text);
 	}
 	.lore-ref-chip:disabled {
 		opacity: 0.55;
 		cursor: wait;
 	}
 	.size-sm .lore-ref-chip {
-		font-size: 0.72rem;
-		padding: 2px 8px;
+		height: 24px;
+		padding: 0 8px;
 	}
 </style>

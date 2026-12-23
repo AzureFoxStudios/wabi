@@ -26,8 +26,9 @@ describe("sheets made while the app runs carry the page's key", () => {
 	// editors had none of their own layout (a stray cursor, a frame round the page).
 	test('nothing in the app adds one without it', () => {
 		const bare = files.filter((file) => /createElement\(['"]style['"]\)/.test(readFileSync(`${src}${file}`, 'utf8')));
-		// The print page is a window of its own with no policy of ours.
+		// The print page is a window of its own, which takes on the policy of the page that opened it.
 		expect(bare.sort()).toEqual(['lib/styleNonce.ts', 'lib/workspaces/present/files.ts']);
+		for (const file of bare) expect(readFileSync(`${src}${file}`, 'utf8'), file).toContain('styleNonce()');
 		const editors = files.filter((file) => /new EditorView\(/.test(readFileSync(`${src}${file}`, 'utf8')));
 		expect(editors.length).toBeGreaterThan(0);
 		for (const file of editors) expect(readFileSync(`${src}${file}`, 'utf8'), file).toContain('EditorView.cspNonce.of(styleNonce())');

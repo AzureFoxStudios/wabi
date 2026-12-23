@@ -10,8 +10,8 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
-	import { currentUser, users, serverMembers } from '$lib/socket';
-	import { resolveUserDisplayName } from '$lib/localNicknames';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import { revisionAuthor } from '$lib/lore/revisionAuthor';
 	import { copyToClipboard } from '$lib/shareToChannel';
 	import { getLoreChanges, getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreChangeEntry } from '$lib/api/lore';
 	import { newestFirst, revisionSummary, revisionTime, formatRevisionTime, previewKind, SelectionEpoch } from '$lib/lore/workspacePresentation';
@@ -67,14 +67,7 @@
 			if (isActive()) feed = result.changes;
 		} catch (e) { if (isActive()) { feed = []; feedError = e instanceof Error ? e.message : String(e); } }
 	}
-	function author(revision: LoreRevision) {
-		const id = revision.authorId;
-		// You, then people online, then the server's member list: whichever knows this id first.
-		const user = id ? [$currentUser, ...$users, ...$serverMembers].find((member) => member?.dbUserId === id) : undefined;
-		if (user) return resolveUserDisplayName(user, revision.authorName ?? $_('lore_log.unknown_author', { values: { id } }));
-		if (revision.authorName) return revision.authorName;
-		return id ? $_('lore_log.unknown_author', { values: { id } }) : $_('lore_history.author_unavailable');
-	}
+	const author = $derived($revisionAuthor);
 	function initial(name: string) { return (name.trim()[0] ?? '?').toUpperCase(); }
 	function shortTime(value: number) {
 		const millis = revisionTime(value);
@@ -136,7 +129,7 @@
 <div class="cl" style:--cl-split={`${split}%`}>
 	<div class="cl-top">
 		<div class="cl-filter">
-			<input class="w-field" type="search" bind:value={query} placeholder={$_('lore_log.filter_placeholder')} aria-label={$_('lore_log.filter_placeholder')} />
+			<label class="w-field w-field--chrome"><Icon name="search" /><input type="search" bind:value={query} placeholder={$_('lore_log.filter_placeholder')} aria-label={$_('lore_log.filter_placeholder')} /></label>
 			<span class="cl-count">{$_('lore_log.revision_count', { values: { count: visible.length } })}</span>
 		</div>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -227,68 +220,68 @@
 {/snippet}
 
 <style>
-	.cl { display: grid; grid-template-rows: minmax(120px, var(--cl-split)) 6px minmax(160px, 1fr); height: 100%; min-height: 0; color: var(--w-text, var(--lw-text)); font: var(--w-t-ui, inherit); }
+	.cl { display: grid; grid-template-rows: minmax(120px, var(--cl-split)) 6px minmax(160px, 1fr); height: 100%; min-height: 0; color: var(--w-text); font: var(--w-t-ui); }
 	.cl-top { display: flex; flex-direction: column; min-height: 0; }
-	.cl-filter { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
-	.cl-filter input { max-width: 320px; flex: 1; }
-	.cl-count { font: var(--w-t-micro, 400 11px/14px monospace); color: var(--w-faint, var(--lw-muted)); }
+	.cl-filter { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.cl-filter label { max-width: 320px; flex: 1; }
+	.cl-count { font: var(--w-t-micro); color: var(--w-faint); }
 	.cl-list { overflow: auto; min-height: 0; flex: 1; outline: none; }
-	.cl-list:focus-visible { box-shadow: inset 0 0 0 2px var(--w-accent, var(--lw-accent)); }
+	.cl-list:focus-visible { box-shadow: inset 0 0 0 2px var(--w-accent); }
 	.cl-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 12rem) 5.5rem 8.5rem; align-items: center; gap: 12px; height: 32px; padding-right: 16px; cursor: default; }
 	.cl-row:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
-	.cl-row[aria-selected='true'] { background: var(--w-raise, var(--lw-panel)); }
+	.cl-row[aria-selected='true'] { background: var(--w-raise); }
 	.cl-row[aria-selected='true'] .cl-title { font-weight: 500; }
 	.cl-graph { position: relative; align-self: stretch; display: grid; place-items: center; }
-	.cl-graph::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: var(--w-sig, var(--lw-accent)); }
+	.cl-graph::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); background: var(--w-sig); }
 	.cl-graph.first::before { top: 50%; }
 	.cl-graph.last::before { bottom: 50%; }
 	.cl-graph.first.last::before { display: none; }
-	.cl-node { position: relative; width: 10px; height: 10px; border-radius: 50%; background: var(--w-bg, var(--lw-canvas)); border: 2px solid var(--w-sig, var(--lw-accent)); }
+	.cl-node { position: relative; width: 10px; height: 10px; border-radius: 50%; background: var(--w-bg); border: 2px solid var(--w-sig); }
 	.cl-message { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.cl-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.cl-chip { flex: none; font: var(--w-t-caption, 500 12px/16px sans-serif); padding: 1px 8px; border-radius: var(--w-pill, 999px); border: var(--w-bw, 1px) solid var(--w-sig, var(--lw-accent)); color: var(--w-text, var(--lw-text)); }
-	.cl-author { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--w-mute, var(--lw-muted)); }
+	.cl-chip { flex: none; font: var(--w-t-caption); padding: 1px 8px; border-radius: var(--w-pill); border: var(--w-bw) solid var(--w-sig); color: var(--w-text); }
+	.cl-author { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--w-mute); }
 	.cl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.cl-stamp { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--w-raise, var(--lw-panel)); color: var(--w-text, var(--lw-text)); font: 500 10px/1 var(--w-sans, sans-serif); }
-	.cl-hash, .cl-time { font: var(--w-t-mono, 400 12px/16px monospace); color: var(--w-faint, var(--lw-muted)); white-space: nowrap; }
+	.cl-stamp { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--w-raise); color: var(--w-text); font: 500 10px/1 var(--w-sans); }
+	.cl-hash, .cl-time { font: var(--w-t-mono); color: var(--w-faint); white-space: nowrap; }
 	.cl-time { text-align: right; }
 
-	.cl-resize { cursor: row-resize; border-top: var(--w-bw, 1px) solid var(--w-line-strong, var(--lw-line)); background: transparent; }
+	.cl-resize { cursor: row-resize; border-top: var(--w-bw) solid var(--w-line-strong); background: transparent; }
 	.cl-resize:hover, .cl-resize:focus-visible { background: color-mix(in srgb, var(--w-accent) 30%, transparent); outline: none; }
 
 	.cl-detail { display: flex; flex-direction: column; min-height: 0; }
-	.cl-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); }
-	.cl-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--w-mute, var(--lw-muted)); font: var(--w-t-label, 500 14px/20px sans-serif); cursor: pointer; }
-	.cl-tabs button[aria-selected='true'] { color: var(--w-text, var(--lw-text)); border-bottom-color: var(--w-sig, var(--lw-accent)); }
+	.cl-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.cl-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
+	.cl-tabs button[aria-selected='true'] { color: var(--w-text); border-bottom-color: var(--w-sig); }
 	.cl-commit { overflow: auto; padding: 18px 24px 28px; }
 	.cl-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0 0 18px; }
-	.cl-facts dt { font: var(--w-t-kicker, 500 11px/16px monospace); text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-faint, var(--lw-muted)); align-self: center; }
+	.cl-facts dt { font: var(--w-t-kicker); text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-faint); align-self: center; }
 	.cl-facts dd { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; }
-	.cl-facts code { font: var(--w-t-mono, 400 12px/16px monospace); overflow-wrap: anywhere; }
-	.cl-subject { font: var(--w-t-heading, 600 18px/24px serif); margin: 0 0 6px; }
-	.cl-body { white-space: pre-wrap; color: var(--w-mute, var(--lw-muted)); margin: 0 0 12px; max-width: 72ch; }
-	h4 { font: var(--w-t-kicker, 500 11px/16px monospace); text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-faint, var(--lw-muted)); margin: 18px 0 6px; }
+	.cl-facts code { font: var(--w-t-mono); overflow-wrap: anywhere; }
+	.cl-subject { font: var(--w-t-heading); margin: 0 0 6px; }
+	.cl-body { white-space: pre-wrap; color: var(--w-mute); margin: 0 0 12px; max-width: 72ch; }
+	h4 { font: var(--w-t-kicker); text-transform: uppercase; letter-spacing: 0.08em; color: var(--w-faint); margin: 18px 0 6px; }
 	.cl-changes { display: grid; grid-template-columns: minmax(200px, 30%) minmax(0, 1fr); min-height: 0; flex: 1; }
-	.cl-files { overflow: auto; border-right: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); padding: 6px 0; }
+	.cl-files { overflow: auto; border-right: var(--w-bw) solid var(--w-line); padding: 6px 0; }
 	.cl-diff { overflow: auto; min-width: 0; padding: 0 0 16px; }
-	.cl-diff-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); position: sticky; top: 0; background: var(--w-bg, var(--lw-canvas)); z-index: 1; }
-	.cl-diff-head code { font: var(--w-t-mono, 400 12px/16px monospace); overflow-wrap: anywhere; }
+	.cl-diff-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: var(--w-bw) solid var(--w-line); position: sticky; top: 0; background: var(--w-bg); z-index: 1; }
+	.cl-diff-head code { font: var(--w-t-mono); overflow-wrap: anywhere; }
 	.cl-actions { display: flex; gap: 4px; flex: none; }
 	.cl-filelist { list-style: none; margin: 0; padding: 0; }
-	.cl-filelist button { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; min-height: 30px; padding: 0 12px; background: none; border: 0; color: var(--w-text, var(--lw-text)); font: var(--w-t-small, 400 13px/18px sans-serif); text-align: left; cursor: pointer; }
+	.cl-filelist button { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; min-height: 30px; padding: 0 12px; background: none; border: 0; color: var(--w-text); font: var(--w-t-small); text-align: left; cursor: pointer; }
 	.cl-filelist button:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
-	.cl-filelist button.is-selected { background: var(--w-raise, var(--lw-panel)); }
-	.cl-kind { display: inline-flex; align-items: center; gap: 6px; font: var(--w-t-caption, 500 12px/16px sans-serif); color: var(--w-mute, var(--lw-muted)); }
-	.cl-kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--w-info, var(--lw-accent)); }
+	.cl-filelist button.is-selected { background: var(--w-raise); }
+	.cl-kind { display: inline-flex; align-items: center; gap: 6px; font: var(--w-t-caption); color: var(--w-mute); }
+	.cl-kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--w-info); }
 	.cl-kind[data-kind='delete']::before { background: var(--w-danger); }
 	.cl-path { overflow-wrap: anywhere; }
-	.cl-empty { padding: 16px; color: var(--w-mute, var(--lw-muted)); font: var(--w-t-small, 400 13px/18px sans-serif); margin: 0; }
+	.cl-empty { padding: 16px; color: var(--w-mute); font: var(--w-t-small); margin: 0; }
 	.cl-image { max-width: 100%; max-height: 60vh; margin: 0 16px; }
 
 	@container (max-width: 760px) {
 		.cl-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
 		.cl-author, .cl-hash { display: none; }
 		.cl-changes { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-		.cl-files { border-right: 0; border-bottom: var(--w-bw, 1px) solid var(--w-line, var(--lw-line)); max-height: 30vh; }
+		.cl-files { border-right: 0; border-bottom: var(--w-bw) solid var(--w-line); max-height: 30vh; }
 	}
 </style>

@@ -12,6 +12,10 @@
 	let frame = 0;
 	let mounted = false;
 	let reducedMotion = false;
+	// Slow scenery: 30 pictures a second is plenty, and `step` keeps its speed the same on every screen.
+	const FRAME_MS = 32;
+	let last = 0;
+	let step = 1;
 
 	type Fish = {
 		x: number;
@@ -49,9 +53,9 @@
 		const sway = Math.sin(t * 0.0012 + f.phase) * 0.006;
 		const dx = Math.cos(f.phase) * f.speed * motion + sway * 0.00015;
 		const dy = Math.sin(f.phase) * f.speed * motion + Math.cos(t * 0.0009 + f.phase) * 0.00001;
-		f.x += dx;
-		f.y += dy;
-		f.phase += f.turn * motion;
+		f.x += dx * step;
+		f.y += dy * step;
+		f.phase += f.turn * motion * step;
 		if (f.x < -0.08) f.x = 1.08;
 		if (f.x > 1.08) f.x = -0.08;
 		if (f.y < -0.08) f.y = 1.08;
@@ -95,10 +99,14 @@
 	}
 
 	/** Theme colours for the abstract scenes, read from the role tokens so every theme paints its own. */
+	let colours: Record<'accent' | 'seal' | 'bg' | 'sink' | 'text', string> | null = null;
+	let coloursAt = 0;
 	function palette() {
+		if (colours && performance.now() - coloursAt < 1000) return colours;
+		coloursAt = performance.now();
 		const css = getComputedStyle(canvas);
 		const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-		return { accent: read('--w-accent', '#d6ad5f'), seal: read('--w-seal', '#e0553f'), bg: read('--w-bg', '#101315'), sink: read('--w-sink', '#0a0c0d'), text: read('--w-text', '#e8e7e0') };
+		return (colours = { accent: read('--w-accent', '#d6ad5f'), seal: read('--w-seal', '#e0553f'), bg: read('--w-bg', '#101315'), sink: read('--w-sink', '#0a0c0d'), text: read('--w-text', '#e8e7e0') });
 	}
 
 	function blob(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number) {
@@ -167,8 +175,8 @@
 		ctx.fillStyle = g;
 		ctx.fillRect(0, 0, w, h);
 		for (const m of motes) {
-			m.x += m.vx * (0.4 + motion) * 16;
-			m.y += m.vy * (0.4 + motion) * 16;
+			m.x += m.vx * (0.4 + motion) * 16 * step;
+			m.y += m.vy * (0.4 + motion) * 16 * step;
 			if (m.y < -0.05) { m.y = 1.05; m.x = Math.random(); }
 			if (m.x < -0.05) m.x = 1.05;
 			if (m.x > 1.05) m.x = -0.05;
@@ -191,6 +199,12 @@
 			frame = 0;
 			return;
 		}
+		if (last && !reducedMotion && t - last < FRAME_MS - 4 && t > last) {
+			frame = requestAnimationFrame(draw);
+			return;
+		}
+		step = last ? Math.min(4, Math.max(0, (t - last) / 16.7)) : 1;
+		last = t;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
 		resize(ctx);
@@ -231,6 +245,8 @@
 		if (!mounted) return;
 		cancelAnimationFrame(frame);
 		frame = 0;
+		last = 0;
+		colours = null;
 		draw(performance.now());
 	}
 
@@ -299,9 +315,8 @@
 	}
 
 	.chat-backdrop-wash {
-		background:
-			linear-gradient(rgba(5, 10, 14, var(--chat-backdrop-dim, .16)), rgba(5, 10, 14, var(--chat-backdrop-dim, .16))),
-			rgba(var(--surface-base-rgb, 15, 23, 42), var(--chat-backdrop-frost, .32));
+		background: linear-gradient(color-mix(in srgb, var(--w-sink) calc(var(--chat-backdrop-dim, 0.16) * 100%), transparent) 0 100%),
+			color-mix(in srgb, var(--w-bg) calc(var(--chat-backdrop-frost, 0.32) * 100%), transparent);
 		backdrop-filter: blur(calc(var(--chat-backdrop-frost, .32) * 14px)) saturate(1.08);
 		-webkit-backdrop-filter: blur(calc(var(--chat-backdrop-frost, .32) * 14px)) saturate(1.08);
 	}

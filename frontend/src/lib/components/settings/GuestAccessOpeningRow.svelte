@@ -18,5 +18,5 @@
 </div>
 
 <style>
-	.row { margin: 14px 0; }
+	.row { margin: 0; }
 </style>

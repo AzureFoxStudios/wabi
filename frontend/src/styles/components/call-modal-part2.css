@@ -303,46 +303,6 @@
 	}
 }
 
-/* ---------- DM / group tiles: the shared-screen hero edge and the tile status marks ----------
-   CallParticipantTile / CallParticipantGrid own the rest of their look in scoped styles; these
-   two global rules were always this file's, now on roles. */
-.call-room .media-tile.hero {
-	border-color: var(--w-line-strong);
-}
-
-:is(.media-tile, .bubble-tile) .tile-status-chips {
-	position: absolute;
-	left: 8px;
-	bottom: 34px;
-	z-index: 3;
-	display: flex;
-	gap: 4px;
-	pointer-events: none;
-}
-
-.bubble-tile .tile-status-chips {
-	left: 4px;
-	bottom: 4px;
-}
-
-:is(.media-tile, .bubble-tile) .status-chip {
-	display: inline-grid;
-	place-items: center;
-	box-sizing: border-box;
-	width: 22px;
-	height: 22px;
-	border: var(--w-bw) solid var(--w-line-strong);
-	border-radius: var(--w-avr);
-	background: var(--w-bg2);
-	color: var(--w-mute);
-}
-
-:is(.media-tile, .bubble-tile) .status-chip svg {
-	width: 14px;
-	height: 14px;
-	stroke: currentColor;
-}
-
 /* ---------- developer instrument: spatial seats and relay counters (dev builds only) ---------- */
 .spatial-debug-overlay {
 	position: absolute;

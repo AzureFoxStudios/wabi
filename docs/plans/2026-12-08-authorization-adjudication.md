@@ -989,3 +989,8 @@ Departures: other people are not told `ownerSetupPending: false`, the field is l
 download switch (`q15b-ui-bot-blob-download-switch`) was built as well, because a rule needs a control outside
 the walkthrough. The screens were looked at in Chromium by an agent; the owner has not seen them. See
 [the design](2026-12-22-owner-walkthrough.md).
+
+Agent's note, 23 December: asked whether the new look may go into the audit branch, the owner answered
+"Add the new look". It was merged at `cd967a2` (audit branch only; not in `main`, not live). The question had
+told the owner of section tabs across the top. They are not built, only drawn in a mockup; the owner was told
+so after the merge. Building them is a piece of work of its own.

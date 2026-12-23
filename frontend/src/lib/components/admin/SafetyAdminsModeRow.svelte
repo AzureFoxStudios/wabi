@@ -43,19 +43,19 @@
 	}
 </script>
 
-<section class="admins-mode" aria-busy={$safetyRulesForAdmins.state === 'loading' || saving !== null}>
+<section class="sc-panel admins-mode" aria-busy={$safetyRulesForAdmins.state === 'loading' || saving !== null}>
 	<h3 id="safety-admins-mode">{$_('safety.admins_mode_label')}</h3>
 	{#if $safetyRulesForAdmins.state === 'error'}
 		<p class="note is-error" role="alert">{$_('safety.admins_mode_load_failed')}
-			<button type="button" onclick={() => void safetyRulesForAdmins.refresh()}>{$_('rnp.peer_retry')}</button></p>
+			<button type="button" class="w-btn w-btn--sm" onclick={() => void safetyRulesForAdmins.refresh()}>{$_('rnp.peer_retry')}</button></p>
 	{:else if $safetyRulesForAdmins.state === 'loading' && !saving}
 		<p class="note" role="status">{$_('safety.admins_mode_loading')}</p>
 	{:else if isOwner}
 		{#key drawn}
 			<div class="choices" role="radiogroup" aria-labelledby="safety-admins-mode" aria-describedby="safety-admins-hint">
 				{#each SAFETY_ADMINS_MODES as mode (mode)}
-					<label class="choice" class:is-on={shown === mode}>
-						<input type="radio" name="safety-admins-mode" value={mode} checked={shown === mode} disabled={saving !== null} onchange={() => void choose(mode)} />
+					<label class="w-choice choice">
+						<input class="w-radio" type="radio" name="safety-admins-mode" value={mode} checked={shown === mode} disabled={saving !== null} onchange={() => void choose(mode)} />
 						<span><strong>{$_(`safety.admins_mode_${mode}`)}</strong><span>{$_(`safety.admins_mode_${mode}_desc`)}</span></span>
 					</label>
 				{/each}
@@ -70,16 +70,12 @@
 </section>
 
 <style>
-	.admins-mode { display: grid; gap: 10px; min-width: 0; padding: 16px; border: 1px solid var(--w-line-strong); border-radius: 15px; background: var(--w-bg2); }
-	h3, p { margin: 0; }
-	h3 { font-size: 1rem; }
-	.choices { display: grid; gap: 8px; }
-	.choice { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px 12px; border: 1px solid var(--w-line); border-radius: 10px; cursor: pointer; }
-	.choice.is-on { border-color: var(--w-accent); background: var(--w-raise); }
-	.choice:focus-within { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	.choice input { flex: none; margin: 3px 0 0; accent-color: var(--w-accent); }
+	p { margin: 0; }
+	.choices { border-bottom: var(--w-bw) solid var(--w-line); }
+	.choice { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px 0; border-top: var(--w-bw) solid var(--w-line); box-sizing: border-box; }
+	.choice input { flex: none; margin-top: 2px; }
 	.choice > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-	.choice > span > span, .note { color: var(--w-mute); font-size: .86rem; line-height: 1.5; }
+	.choice strong, .current strong { color: var(--w-text); font: var(--w-t-label); }
+	.choice > span > span, .note { color: var(--w-mute); font: var(--w-t-small); }
 	.note.is-error { color: var(--w-danger); }
-	button { min-height: 34px; padding: 6px 12px; border: 1px solid var(--w-line-strong); border-radius: 9px; background: var(--w-bg); color: var(--w-text); font: inherit; cursor: pointer; }
 </style>

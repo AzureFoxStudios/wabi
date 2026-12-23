@@ -1,3 +1,5 @@
+import { initI18n } from '../src/lib/i18n';
+initI18n();
 import { mount } from 'svelte';
 import '../src/styles/styles.css';
 import MessageDeliveryFixture from './MessageDeliveryFixture.svelte';
