@@ -401,6 +401,8 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 
 	if (settings) { say('every setting once'); await changeEverySetting(world, server); }
 
+	// Before the long writing: the server also removes a guest who stays away for some minutes.
+	if (!P.guest_two.socket) await P.guest_two.connect();
 	say(`about ${messages} messages`);
 	const writers = ['member_01', 'member_02', 'member_03', 'member_04', 'member_06', 'member_07', 'admin_one', 'admin_two'];
 	for (const name of writers) await P[name].enter(R.long);
@@ -420,7 +422,6 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	// The server removes a guest whose last connection ends, so they stay until it has stopped.
 	server.leaving = () => { for (const person of people(world)) person.disconnect(); };
 	for (const [name, person] of Object.entries(P)) if (!name.startsWith('guest')) person.disconnect();
-	if (!P.guest_two.socket) await P.guest_two.connect();
 	return world;
 }
 

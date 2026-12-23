@@ -42,7 +42,9 @@ The speed check says `WORSE` when every round of NEW is behind every round of OL
 by more than the spread, `probably WORSE` when chance would hardly do it, and
 `cannot tell` when the rounds differ too much. It never says "not slower" for sure.
 
-`--keep FOLDER` keeps the filled servers and uses them again. `--only update,back`
+`--keep FOLDER` keeps the filled servers and uses them again. Use them within
+the hour: after that some made-up things have run out (a shared walk, the sign-in of
+an AI app), and the comparison reports them. `--only update,back`
 runs parts, `--data full` one of the three servers. `--spoil NAME` and
 `--spoil-back NAME` do damage before the update, or after the old version was used.
 
