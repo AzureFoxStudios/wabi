@@ -28,6 +28,7 @@ pub fn run() {
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
             }
         })
+        .plugin(own_page::never_show_files())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
 

@@ -266,12 +266,14 @@ describe('a save button', () => {
 
 test('a file dropped where nothing takes it does not replace the app', () => {
 	const at = page();
-	const drop = (types: string[], defaultPrevented = false) => {
-		const event = { type: 'drop', defaultPrevented, dataTransfer: { types, dropEffect: '' }, stopped: false, preventDefault() { this.stopped = true; } };
-		at.listeners.get('drop')!(event);
+	const drop = (types: string[], defaultPrevented = false, field = false, type = 'drop') => {
+		const event = { type, defaultPrevented, composedPath: () => [{ closest: () => (field ? {} : null) }], dataTransfer: { types, dropEffect: '' }, stopped: false, preventDefault() { this.stopped = true; } };
+		at.listeners.get(type)!(event);
 		return event.stopped;
 	};
 	expect([drop(['Files']), drop(['Files'], true), drop(['text/plain'])]).toEqual([true, false, false]);
+	expect([drop(['text/uri-list']), drop(['text/uri-list'], false, true), drop(['Files'], false, true)]).toEqual([true, false, true]);
+	expect([drop(['Files'], false, false, 'dragenter'), drop(['Files'], false, false, 'dragover')]).toEqual([true, true]);
 });
 
 test('the window leaves drag and drop to the page on every system', async () => {

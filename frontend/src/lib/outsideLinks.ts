@@ -107,11 +107,17 @@ export function installOutsideLinks(
 	const anchor = view.HTMLAnchorElement?.prototype, nativeClick = anchor?.click;
 	if (anchor) anchor.click = function () { if (this.isConnected || !saves(this)) nativeClick.call(this); };
 
-	/** A file dropped where nothing takes it would open in place of Wabi. */
+	/**
+	 * A file or an address dropped where nothing takes it would open in place of
+	 * Wabi. On Linux that also needs an answer to `dragenter`, and a file is only
+	 * a `text/uri-list` there. A text field may take an address as text.
+	 */
 	function onDrop(event: DragEvent): void {
-		if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+		const types = event.dataTransfer?.types ?? [];
+		const field = (event.composedPath()[0] as Element | undefined)?.closest?.('input,textarea,[contenteditable]:not([contenteditable="false"])');
+		if (event.defaultPrevented || !(types.includes('Files') || (types.includes('text/uri-list') && !field))) return;
 		event.preventDefault();
-		if (event.type === 'dragover') event.dataTransfer.dropEffect = 'none';
+		if (event.type === 'dragover') event.dataTransfer!.dropEffect = 'none';
 	}
 
 	function onClick(event: MouseEvent): void {
@@ -166,11 +172,9 @@ export function installOutsideLinks(
 	// Before the page's own handlers: one that stops the event must not hide it.
 	view.addEventListener('click', onClick, true);
 	view.addEventListener('auxclick', onClick, true);
-	view.addEventListener('dragover', onDrop);
-	view.addEventListener('drop', onDrop);
+	for (const type of ['dragenter', 'dragover', 'drop'] as const) view.addEventListener(type, onDrop);
 	return () => {
-		view.removeEventListener('dragover', onDrop);
-		view.removeEventListener('drop', onDrop);
+		for (const type of ['dragenter', 'dragover', 'drop'] as const) view.removeEventListener(type, onDrop);
 		if (anchor) anchor.click = nativeClick!;
 		view.removeEventListener('click', onClick, true);
 		view.removeEventListener('auxclick', onClick, true);
