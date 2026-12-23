@@ -10,7 +10,7 @@ import { adminSectionsFor, type AdminSection } from './adminNavigation';
 const CODE = /^[a-z0-9_]{1,48}$/;
 const FILE = /^(tailcat\/keys\.json|[a-z0-9_-]{1,60}\.(json|txt))$/i;
 /** Damaged, these leave rules on the page unknown; the others hold what people or programs did. */
-const RULE_FILES = ['admin_policies.json', 'server_center.json', 'ai_spaces.json', 'upload_links.json', 'addons.json', 'lore_roles.json'];
+const RULE_FILES = ['admin_policies', 'server_center', 'ai_spaces', 'upload_links', 'addons', 'lore_roles'].map((name) => `${name}.json`);
 const STATES = ['ok', 'malformed', 'unreadable'] as const;
 
 type RuleState = (typeof STATES)[number];
