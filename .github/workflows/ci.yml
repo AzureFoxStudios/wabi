@@ -218,6 +218,7 @@ jobs:
       - name: Lore integration tests
         run: |
           for file in core/crates/wabi-server/tests/lore_*.rs \
+            core/crates/wabi-server/tests/attack_closing_contract.rs \
             core/crates/wabi-server/tests/ai_space_lore_contract.rs \
             core/crates/wabi-server/tests/authz_default_deny_contract.rs \
             core/crates/wabi-server/tests/bots_paused_contract.rs \

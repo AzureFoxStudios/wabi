@@ -154,3 +154,6 @@ frontend/wabi-failover.spec.js
 .zcode/
 
 /.local/inbox.sqlite*
+
+# Type files that a test run with the ts feature leaves behind; the tracked ones are in packages/wabi-protocol.
+/core/crates/*/bindings/

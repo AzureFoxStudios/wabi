@@ -227,6 +227,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         }
     };
     let document = normalize_document(document, &board_id);
+    let document = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
 
     // Policy enforcement.
     let access = document
@@ -369,7 +370,7 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
 
     // Bump, persist, update map, fan out to the room except sender, ack sender.
     let new_version = client_version + 1;
-    let mut doc = document;
+    let mut doc = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
     doc["version"] = json!(new_version);
 
     let serialized = serde_json::to_string(&doc).unwrap_or_default();

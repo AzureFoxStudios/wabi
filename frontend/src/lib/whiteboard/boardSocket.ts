@@ -92,9 +92,41 @@ export function leaveWhiteboard(boardId: string): void {
 	socket.emit('whiteboard:leave', { boardId: boardId.trim() });
 }
 
+/**
+ * Boards the server has not confirmed yet. When it had too much to do at once it
+ * refuses a save (`RATE_LIMITED`); then the board is saved again from here, also
+ * after the person has left it.
+ */
+const unconfirmed = new Map<string, WhiteboardDocument>();
+const listening = new WeakSet<Socket>();
+const SAVE_AGAIN_MS = 3000;
+
+function listenForSaves(socket: Socket): void {
+	if (listening.has(socket)) return;
+	listening.add(socket);
+	socket.on('whiteboard:ack', (payload?: { boardId?: string; patchId?: string | null }) => {
+		// The answer to a save names no patch; that to a patch has at least an empty name.
+		if (payload?.boardId && payload.patchId === null) unconfirmed.delete(payload.boardId);
+	});
+	socket.on('whiteboard:error', (payload?: { boardId?: string; code?: string }) => {
+		const boardId = payload?.boardId;
+		if (!boardId) return;
+		const document = unconfirmed.get(boardId);
+		if (payload.code !== 'RATE_LIMITED') {
+			unconfirmed.delete(boardId);
+		} else if (document) {
+			setTimeout(() => {
+				if (unconfirmed.get(boardId) === document && getSocket() === socket) saveWhiteboardSnapshot(boardId, document);
+			}, SAVE_AGAIN_MS);
+		}
+	});
+}
+
 export function saveWhiteboardSnapshot(boardId: string, document: WhiteboardDocument): void {
 	const socket = getSocket();
 	if (!socket || !boardId.trim()) return;
+	listenForSaves(socket);
+	unconfirmed.set(boardId.trim(), document);
 	socket.emit('whiteboard:snapshot', { boardId: boardId.trim(), document });
 }
 

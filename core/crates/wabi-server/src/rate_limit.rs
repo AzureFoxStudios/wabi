@@ -364,6 +364,37 @@ pub async fn rate_limit_middleware(
     next.run(request).await
 }
 
+/// Whether the library will look for an open connection. A `sid` it cannot read it
+/// passes over, and opens a new one.
+fn names_a_connection(query: &str) -> bool {
+    query.split('&').find_map(|part| part.strip_prefix("sid="))
+        .is_some_and(|sid| sid.len() == 16 && sid.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+}
+
+/// The live connection answers before the limit above is asked. Opening one costs a
+/// stranger nothing and the server a place to keep it, so that has a limit of its
+/// own. A request of an open connection (it names its `sid`) passes; what comes
+/// through it is counted for each account (`event_budget`).
+pub async fn live_connection_middleware(
+    State((limit, shared)): State<(RateLimitState, RateLimitState)>,
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+    request: axum::http::Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let opens = request.uri().path().starts_with("/socket.io")
+        && !names_a_connection(request.uri().query().unwrap_or_default());
+    if let (true, Some(axum::Extension(ConnectInfo(peer)))) = (opens, peer) {
+        // Behind the operator's own proxy, when nobody told the server about it, all
+        // people have one address. They share a wider limit, or one stranger could
+        // keep everybody out.
+        let limit = if limit.trusted_proxies.is_hidden_proxy(request.headers(), peer) { shared } else { limit };
+        if let Err(response) = limit.check_rate_limit(request.headers(), peer, "/socket.io").await {
+            return response;
+        }
+    }
+    next.run(request).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,5 +741,39 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn opening_live_connections_is_limited_and_open_ones_go_on() {
+        let app = Router::new().route("/socket.io/", get(|| async { "opened" })).route("/other", get(|| async { "there" }))
+            .layer(axum::middleware::from_fn_with_state((RateLimitState::new(1, 3), RateLimitState::new(1, 5)), live_connection_middleware));
+        let ask = |path: &'static str, peer: &'static str| {
+            let mut request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            let app = app.clone();
+            async move { app.oneshot(request).await.unwrap().status() }
+        };
+        let open = "/socket.io/?EIO=4&transport=polling";
+        for _ in 0..3 {
+            assert_eq!(ask(open, "192.0.2.1:1").await, StatusCode::OK);
+        }
+        assert_eq!(ask(open, "192.0.2.1:2").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(ask("/socket.io/?EIO=4&transport=polling&sid=AAAAAAAAAAAAAAHs", "192.0.2.1:2").await, StatusCode::OK);
+        assert_eq!(ask("/socket.io/?EIO=4&transport=polling&sid=abc", "192.0.2.1:2").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(ask("/other", "192.0.2.1:2").await, StatusCode::OK);
+        assert_eq!(ask(open, "192.0.2.2:1").await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn people_behind_a_proxy_nobody_named_share_the_wider_limit() {
+        let app = Router::new().route("/socket.io/", get(|| async { "opened" }))
+            .layer(axum::middleware::from_fn_with_state((RateLimitState::new(1, 2), RateLimitState::new(1, 5)), live_connection_middleware));
+        let mut opened = 0;
+        for _ in 0..8 {
+            let mut request = Request::builder().uri("/socket.io/?EIO=4").header("x-forwarded-for", "203.0.113.9").body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ConnectInfo("127.0.0.1:1".parse::<SocketAddr>().unwrap()));
+            opened += usize::from(app.clone().oneshot(request).await.unwrap().status() == StatusCode::OK);
+        }
+        assert_eq!(opened, 5);
     }
 }

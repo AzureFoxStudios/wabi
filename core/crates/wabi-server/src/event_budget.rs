@@ -1,0 +1,370 @@
+//! How fast one account may send live events (Socket.IO).
+//!
+//! The rate limit of ordinary requests is per address and never sees an event,
+//! because the live connection answers before it. Here every account has one
+//! budget for all its connections, in two lanes:
+//!
+//! - **Work** (a message, a saved board, a delete, everything that is not below)
+//!   is never dropped for being too fast. It waits its turn, in the order it came;
+//!   messages also end in that order. Only when far more is waiting than anybody
+//!   writes (`WAITING`, `WAITING_BYTES`) is the next one refused, and the sender is
+//!   told which one, so that the app keeps it.
+//! - **Live** (what moves on a board, a cursor, who is typing) never waits and never
+//!   holds up work. Too much of it is left out: the next one, or the saved board,
+//!   takes its place.
+//!
+//! The wait comes before an event takes any lock, so it holds up nobody else.
+//! Sound and picture of a call (`wabidb-media`) have their own, larger budget
+//! (`socketio/call_security.rs`).
+
+use serde_json::{json, Map, Value};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, PoisonError,
+    },
+    time::Duration,
+};
+use tokio::{sync::oneshot, time::Instant};
+
+/// Points that come back in a second, and the most that are saved up.
+const WORK: (f64, f64) = (100.0, 600.0);
+const LIVE: (f64, f64) = (400.0, 800.0);
+/// What may wait of one account: events, and what they hold in memory. A saved
+/// board may have 2 MB.
+const WAITING: usize = 5_000;
+const WAITING_BYTES: usize = 16 * 1024 * 1024;
+/// And of everybody together.
+const WAITING_BYTES_OF_ALL: usize = 256 * 1024 * 1024;
+static BYTES_OF_ALL: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    /// Most events.
+    Ordinary,
+    /// Changes what others see at once.
+    Told,
+    /// A message: as `Told`, and one after the other.
+    Message,
+    /// Reads old messages. Nobody needs it once the connection is gone.
+    History,
+    /// Everything the app shows at the start.
+    Start,
+    /// Moving things, cursors, typing.
+    Live,
+    /// Has a budget of its own.
+    Media,
+}
+
+impl Kind {
+    fn cost(self, bytes: usize) -> f64 {
+        match self {
+            Kind::Ordinary => 1.0,
+            Kind::Message => 2.0,
+            Kind::History => 3.0,
+            Kind::Told => 4.0,
+            Kind::Start => 30.0,
+            Kind::Live => 1.0 + bytes as f64 / 8192.0,
+            Kind::Media => 0.0,
+        }
+    }
+
+    /// Whether it is of no use once the connection is gone. Work is done all the same:
+    /// people close the app right after they wrote something.
+    pub(crate) fn only_answers(self) -> bool {
+        matches!(self, Kind::History | Kind::Start | Kind::Live)
+    }
+}
+
+pub(crate) trait Weight {
+    fn bytes(&self) -> usize;
+    fn field(&self, _name: &str) -> Option<&str> {
+        None
+    }
+}
+impl Weight for Value {
+    fn bytes(&self) -> usize {
+        // What a parsed value takes, roughly.
+        match self {
+            Value::String(text) => 32 + text.len(),
+            Value::Array(items) => 32 + items.iter().map(Weight::bytes).sum::<usize>(),
+            Value::Object(fields) => 32 + fields.iter().map(|(name, value)| 48 + name.len() + value.bytes()).sum::<usize>(),
+            _ => 32,
+        }
+    }
+    fn field(&self, name: &str) -> Option<&str> {
+        self.get(name)?.as_str().filter(|id| id.len() <= 200)
+    }
+}
+/// An event that carries nothing.
+impl Weight for () {
+    fn bytes(&self) -> usize {
+        32
+    }
+}
+impl Weight for String {
+    fn bytes(&self) -> usize {
+        32 + self.len()
+    }
+}
+
+/// One event as it comes in.
+pub(crate) struct Event {
+    pub(crate) kind: Kind,
+    name: &'static str,
+    pub(crate) bytes: usize,
+    ids: Map<String, Value>,
+}
+
+impl Event {
+    pub(crate) fn new(kind: Kind, name: &'static str, data: &impl Weight) -> Self {
+        let bytes = data.bytes();
+        let ids = ["channelId", "clientMessageId", "messageId", "boardId", "requestId"].into_iter()
+            .filter(|_| !matches!(kind, Kind::Live | Kind::Media))
+            .filter_map(|id| Some((id.to_owned(), json!(data.field(id)?))))
+            .collect();
+        Self { kind, name, bytes, ids }
+    }
+
+    /// What the sender hears when it was refused: always `rate-limited`, and the
+    /// answer the app already understands for a message or a saved board.
+    pub(crate) fn refusals(&self) -> Vec<(&'static str, Value)> {
+        const TEXT: &str = "Too much was sent at once. This one was not done. Try again in a moment.";
+        let with = |more: Value| {
+            let mut answer = self.ids.clone();
+            answer.extend(more.as_object().cloned().unwrap_or_default());
+            Value::Object(answer)
+        };
+        let mut answers = vec![("rate-limited", with(json!({ "event": self.name, "error": TEXT })))];
+        match self.name {
+            "message" => answers.push(("message-error", with(json!({ "code": "rate_limited", "outcome": "rejected", "error": TEXT })))),
+            "whiteboard:snapshot" => answers.push(("whiteboard:error", with(json!({ "code": "RATE_LIMITED", "message": TEXT })))),
+            _ => {}
+        }
+        answers
+    }
+}
+
+type Line = Mutex<Option<oneshot::Receiver<()>>>;
+
+pub(crate) struct EventBudget {
+    work: tokio::sync::Mutex<(f64, Instant)>,
+    live: Mutex<(f64, Instant)>,
+    waiting: Mutex<(usize, usize)>,
+    /// The last one in line for a turn, and the last message that is being done.
+    turns: Line,
+    messages: Line,
+}
+
+fn refilled((points, since): (f64, Instant), (rate, most): (f64, f64)) -> f64 {
+    (points + since.elapsed().as_secs_f64() * rate).min(most)
+}
+
+fn step_in_line(line: &Line) -> (Option<oneshot::Receiver<()>>, oneshot::Sender<()>) {
+    let (done, wait) = oneshot::channel();
+    (line.lock().unwrap_or_else(PoisonError::into_inner).replace(wait), done)
+}
+
+/// What an event that waits takes up.
+struct Place(Arc<EventBudget>, usize);
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.0 -= 1;
+        waiting.1 -= self.1;
+        BYTES_OF_ALL.fetch_sub(self.1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) enum Entry {
+    Goes(Option<Ticket>),
+    LeftOut,
+    Refused,
+}
+
+pub(crate) struct Ticket {
+    place: Place,
+    cost: f64,
+    turn: (Option<oneshot::Receiver<()>>, oneshot::Sender<()>),
+    message: Option<(Option<oneshot::Receiver<()>>, oneshot::Sender<()>)>,
+}
+
+impl EventBudget {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            work: tokio::sync::Mutex::new((WORK.1, now)),
+            live: Mutex::new((LIVE.1, now)),
+            waiting: Mutex::default(),
+            turns: Line::default(),
+            messages: Line::default(),
+        }
+    }
+
+    /// Called while the connection is being read, so tickets have the order in which
+    /// the events came.
+    pub(crate) fn enter(self: &Arc<Self>, event: &Event) -> Entry {
+        let cost = event.kind.cost(event.bytes);
+        match event.kind {
+            Kind::Media => return Entry::Goes(None),
+            Kind::Live => {
+                let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+                let points = refilled(*live, LIVE);
+                if points < cost {
+                    return Entry::LeftOut;
+                }
+                *live = (points - cost, Instant::now());
+                return Entry::Goes(None);
+            }
+            _ => {}
+        }
+        {
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let of_all = BYTES_OF_ALL.fetch_add(event.bytes, Ordering::Relaxed);
+            if waiting.0 >= WAITING || waiting.1 + event.bytes > WAITING_BYTES || of_all + event.bytes > WAITING_BYTES_OF_ALL {
+                BYTES_OF_ALL.fetch_sub(event.bytes, Ordering::Relaxed);
+                return Entry::Refused;
+            }
+            waiting.0 += 1;
+            waiting.1 += event.bytes;
+        }
+        Entry::Goes(Some(Ticket {
+            place: Place(self.clone(), event.bytes),
+            cost,
+            turn: step_in_line(&self.turns),
+            message: (event.kind == Kind::Message).then(|| step_in_line(&self.messages)),
+        }))
+    }
+
+    fn at_rest(&self) -> bool {
+        self.work.try_lock().is_ok_and(|work| refilled(*work, WORK) >= WORK.1)
+            && refilled(*self.live.lock().unwrap_or_else(PoisonError::into_inner), LIVE) >= LIVE.1
+    }
+}
+
+impl Ticket {
+    /// Wait for the turn. Keep what comes back until the event is done: the next
+    /// message of this account starts after it.
+    pub(crate) async fn turn(self) -> impl Send {
+        let Self { place, cost, turn: (before, next), message } = self;
+        // An error means that whoever stood before is gone.
+        if let Some(before) = before {
+            let _ = before.await;
+        }
+        {
+            let mut work = place.0.work.lock().await;
+            let points = refilled(*work, WORK);
+            if points < cost {
+                tokio::time::sleep(Duration::from_secs_f64((cost - points) / WORK.0)).await;
+            }
+            *work = (refilled(*work, WORK).max(cost) - cost, Instant::now());
+        }
+        drop(next);
+        let done = match message {
+            Some((before, done)) => {
+                if let Some(before) = before {
+                    let _ = before.await;
+                }
+                Some(done)
+            }
+            None => None,
+        };
+        drop(place);
+        done
+    }
+}
+
+/// The budgets of the accounts that were connected lately. A new connection does
+/// not bring a full one: an old one stays until it is full again.
+#[derive(Clone, Default)]
+pub struct EventBudgets(Arc<Mutex<HashMap<i64, Arc<EventBudget>>>>);
+
+impl EventBudgets {
+    pub(crate) fn of(&self, account: i64) -> Arc<EventBudget> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !all.contains_key(&account) {
+            all.retain(|_, budget| Arc::strong_count(budget) > 1 || !budget.at_rest());
+        }
+        all.entry(account).or_insert_with(|| Arc::new(EventBudget::new())).clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn take(budget: &Arc<EventBudget>, kind: Kind) -> bool {
+        match budget.enter(&Event::new(kind, "test", &json!({}))) {
+            Entry::Goes(Some(ticket)) => { ticket.turn().await; true }
+            Entry::Goes(None) => true,
+            _ => false,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_waits_its_turn_and_live_never_holds_it_up() {
+        let budget = EventBudgets::default().of(7);
+        let began = Instant::now();
+        for _ in 0..600 {
+            assert!(take(&budget, Kind::Ordinary).await);
+        }
+        assert!(began.elapsed() < Duration::from_millis(100), "ordinary use waited");
+        for _ in 0..100 {
+            assert!(take(&budget, Kind::Ordinary).await);
+        }
+        assert!(began.elapsed() >= Duration::from_millis(900), "nobody waited: {:?}", began.elapsed());
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let mut passed = 0;
+        for _ in 0..5000 {
+            passed += usize::from(take(&budget, Kind::Live).await);
+        }
+        // Each costs one point and a little for its size.
+        assert!((750..=800).contains(&passed), "{passed} passed");
+        let began = Instant::now();
+        assert!(take(&budget, Kind::Told).await);
+        assert_eq!(began.elapsed(), Duration::ZERO, "a save waited for what moves");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connecting_again_brings_no_full_bucket_and_others_have_their_own() {
+        let budgets = EventBudgets::default();
+        for _ in 0..20 {
+            assert!(take(&budgets.of(7), Kind::Start).await);
+        }
+        let _other = budgets.of(8);
+        let began = Instant::now();
+        take(&budgets.of(7), Kind::Start).await;
+        assert!(began.elapsed() >= Duration::from_millis(250));
+        let began = Instant::now();
+        take(&budgets.of(8), Kind::Start).await;
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        budgets.of(9);
+        assert!(!budgets.0.lock().unwrap().contains_key(&7), "a full bucket nobody uses is kept");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_waits_has_an_end_in_number_and_in_bytes_and_gives_its_place_back() {
+        let budget = EventBudgets::default().of(7);
+        let small = Event::new(Kind::Ordinary, "typing-like", &json!({}));
+        let waiting: Vec<_> = (0..WAITING).map(|_| budget.enter(&small)).collect();
+        assert!(waiting.iter().all(|entry| matches!(entry, Entry::Goes(Some(_)))));
+        assert!(matches!(budget.enter(&small), Entry::Refused));
+        drop(waiting);
+        assert_eq!(*budget.waiting.lock().unwrap(), (0, 0));
+        let board = json!({"boardId": "channel:a", "document": "x".repeat(2 * 1024 * 1024)});
+        let save = Event::new(Kind::Told, "whiteboard:snapshot", &board);
+        let mut kept = vec![];
+        while let Entry::Goes(Some(ticket)) = budget.enter(&save) {
+            kept.push(ticket);
+        }
+        assert_eq!(kept.len(), 7, "16 MB hold seven boards of a little over 2 MB");
+        let told = save.refusals();
+        assert_eq!(told[1].0, "whiteboard:error");
+        assert_eq!((&told[1].1["boardId"], &told[1].1["code"]), (&json!("channel:a"), &json!("RATE_LIMITED")));
+        assert!(!told[0].1.to_string().contains("xxx"));
+        kept.remove(0).turn().await;
+        assert!(matches!(budget.enter(&save), Entry::Goes(Some(_))));
+    }
+}

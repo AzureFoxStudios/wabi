@@ -497,7 +497,8 @@ checkout; no package, release, or deployment of this pilot is recorded. An
 existing installed Wabi will not show it. A build from this checkout needs the flag on
 the Authority to show the field board. An owner/admin starts a time-bounded
 session, invited registered members consent before reporting, and the leader
-can acknowledge help or remove a participant. Reports and positions are kept
+can acknowledge help or remove a participant. On the audit branch a leader who is no
+admin any more no longer sees the session and may only end it. Reports and positions are kept
 in a separate plaintext sidecar with a bounded expiry sweep; see
 [backup and privacy limits](deployment/BACKUP_AND_RECOVERY.md#field-pilot-sessions)
 and the [local trial plan](plans/2026-09-27-local-field-communications-trial.md).
