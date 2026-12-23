@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import UploadLinksRow from './UploadLinksRow.svelte';
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
@@ -36,6 +37,7 @@
 </script>
 
 <div class="storage-center">
+	<UploadLinksRow />
 	<section class="hero"><div><span class="eyebrow">{$_('settings.tabs.storage')}</span><h2>{$_('storage_center.hero_title')}</h2><p>{$_('storage_center.hero_body')}</p></div><button onclick={refresh} disabled={loading}>{loading?$_('storage_center.scanning'):$_('storage_center.refresh')}</button></section>
 	<div class="meter-card"><div><span>{$_('storage_center.recorded')}</span><strong>{formatBytes(totalBytes)}</strong><small>{$_('storage_center.files_in_registry', { values: { count: fileCount.toLocaleString() } })}</small></div><div class="bar"><span style={`width:${Math.min(100, Math.max(2, fileCount ? 100 : 0))}%`}></span></div><p>{$_('storage_center.meter_note')}</p></div>
 	<div class="summary">{#each [...summary].sort((a,b)=>b.bytes-a.bytes) as row (row.kind)}<button class:active={kind===row.kind} onclick={()=>kind=kind===row.kind?'all':row.kind}><span>{row.kind}</span><strong>{formatBytes(row.bytes)}</strong><small>{$_('storage_center.files_count', { values: { count: row.count } })}</small></button>{/each}</div>

@@ -52,6 +52,19 @@ from the disk**.
   link has left by the server's clock, so a device with a wrong clock renews at
   the right moment. The server accepts a link up to 60 seconds longer than the
   setting, for a clock that was set back a little; it accepts none that ran out.
+- **While plain links are on, the app signs nothing.** It asks the server once per
+  session how files open and is told at once when the owner changes it.
+- **The app keeps addresses plain in its data** and signs where something is
+  drawn. One watcher for the whole page renews every file address before it runs
+  out and repairs one that failed, so a picture cannot be forgotten by one screen.
+- **"Copy link", share and reverse image search use the plain address.** A search
+  site can therefore not fetch a file while plain links are off. Handing it a link
+  that opens the file would give it a key.
+- **The life of a link is a number in hours**, shown as a row in Admin › Storage
+  and in the Rules overview.
+- **The desktop app may now send the "password typed again" proof**
+  (`X-Stepup-Token`). The server did not list that header for pages from another
+  origin, so the desktop app could save no setting that asks for the password.
 - **Room membership is not checked**, before or after. Anyone signed in who has
   a file's address can open it, and a signed link opens it for whoever holds it.
 
@@ -66,4 +79,5 @@ the server's icon and banner, and the front-page pictures that `GET
 
 Server: `message_delete_upload_contract`, `upload_link_contract`,
 `upload_range_contract` (unchanged), `regional_upload_cache_contract`. App:
-`src/lib/uploads/*.test.ts` and `scripts/signed-file-links-browser-smoke.mjs`.
+`src/lib/uploads/*.test.ts`, `scripts/signed-file-links-browser-smoke.mjs` and
+`scripts/upload-links-setting-browser-smoke.mjs`.

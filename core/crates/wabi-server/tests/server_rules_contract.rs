@@ -71,7 +71,10 @@ impl Server {
     }
 
     async fn open(desktop: Option<String>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::open_in(tempfile::tempdir().unwrap(), desktop).await
+    }
+
+    async fn open_in(dir: tempfile::TempDir, desktop: Option<String>) -> Self {
         let mut state = AppState::new_with_desktop_bootstrap(config(dir.path()), desktop).await.unwrap();
         let mut ids = Vec::new();
         for name in ["owner", "admin", "configured", "moderator", "member"] {
@@ -777,4 +780,35 @@ async fn no_name_address_key_or_chat_is_in_the_answer() {
         assert!(!text.contains(needle), "the answer holds {needle}");
     }
     assert_eq!(at(&s.rules().await, "guest_default_media"), ("ok", &json!("both")));
+}
+
+/// How files open: two rows, each with its own state, read from the function
+/// that decides at `/uploads`.
+#[tokio::test]
+async fn the_file_link_rows_say_what_the_server_does() {
+    let s = Server::start().await;
+    let rules = s.rules().await;
+    assert_rows(&rules, "ok", &[("plain_upload_links", json!("on")), ("upload_link_lifetime", json!(12))]);
+    assert_eq!((&rules["upload_link_lifetime"]["range"], &rules["upload_link_lifetime"]["default"]), (&json!([1, 168]), &json!(12)));
+    for id in ["plain_upload_links", "upload_link_lifetime"] {
+        assert_eq!((&rules[id]["home"], &rules[id]["whoMayChange"]), (&json!("admin:storage"), &json!("owner")));
+        assert_eq!(by_id(&s.list(&s.admin).await)[id]["youMayChange"], false);
+    }
+    s.policy("upload_links", json!({"plainLinksWork": false, "linkHours": 1})).await;
+    assert_rows(&s.rules().await, "ok", &[("plain_upload_links", json!("off")), ("upload_link_lifetime", json!(1))]);
+
+    for (saved, plain, hours) in [
+        (r#"{"linkHours":"x"}"#, ("ok", json!("on")), ("malformed", json!(1))),
+        (r#"{"plainLinksWork":"yes"}"#, ("malformed", json!("off")), ("ok", json!(12))),
+        ("{not json", ("unreadable", json!("off")), ("unreadable", json!(1))),
+    ] {
+        // The file is read when the server starts.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("upload_links.json"), saved).unwrap();
+        let s = Server::open_in(dir, None).await;
+        let list = s.list(&s.owner).await;
+        let rules = by_id(&list);
+        assert_eq!((at(&rules, "plain_upload_links"), at(&rules, "upload_link_lifetime")), ((plain.0, &plain.1), (hours.0, &hours.1)), "{saved}");
+        assert_eq!(list["unreadableFiles"], if plain.0 == "unreadable" { json!(["upload_links.json"]) } else { json!([]) });
+    }
 }

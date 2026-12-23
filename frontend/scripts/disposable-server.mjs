@@ -1,7 +1,7 @@
 // An empty Wabi server for one browser check: its own port and data folder, gone afterwards.
 // WABI_E2E_URL names a server to use instead. It must be empty; never point it at one in use.
 // `data` is its data folder, for a check that damages a settings file; null with WABI_E2E_URL.
-// `env` adds environment variables; `logs` is the folder the server writes its log to.
+// `env` adds environment variables; `folder` is a folder with a `data` folder made beforehand; `logs` is the folder the server writes its log to.
 // WABI_SMOKE_SERVER_BINARY names the program to start (default target/debug/wabi-server).
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export async function emptyServer({ env = {} } = {}) {
+export async function emptyServer({ env = {}, folder: given } = {}) {
 	if (process.env.WABI_E2E_URL) return { origin: new URL(process.env.WABI_E2E_URL).origin, data: null, logs: null, stop: async () => {} };
-	const folder = await mkdtemp(join(tmpdir(), 'wabi-empty-server-'));
+	const folder = given ?? await mkdtemp(join(tmpdir(), 'wabi-empty-server-'));
 	const listener = net.createServer();
 	await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
 	const { port } = listener.address();

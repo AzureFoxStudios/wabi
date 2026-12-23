@@ -77,7 +77,7 @@ admins change it, the same people who write the desk.
 have it, every field starting with `desk` is left out. People signed in, guests included, always get it, so
 the app now sends its sign-in with that request. Name, icon, banner and colour stay public.
 
-Uploaded desk pictures can still be opened by anyone who has their link; the screen says so.
+Uploaded desk pictures can still be opened by anyone who has their link while plain file links work, and by anyone signed in who has it otherwise; the screen says so.
 
 ## C. Who handles reports
 

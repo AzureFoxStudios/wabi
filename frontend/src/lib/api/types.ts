@@ -185,6 +185,7 @@ export type AdminPolicyKey =
 	| 'auth_policy'
 	| 'translator_assist'
 	| 'staff_peer_actions'
+	| 'upload_links'
 	| 'ai_space_marking'
 	| 'bot_activity_log'
 	| 'bot_wake'

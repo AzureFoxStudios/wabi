@@ -98,7 +98,7 @@ in `private_chat_choices_contract.rs`.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
   read the data until it is erased, and the event log and backups keep the
   original records after that. An `/uploads/` address that somebody copied
-  works until the file is erased. The record of the last direct call
+  works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file). The record of the last direct call
   between the two stays for them.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
@@ -268,7 +268,7 @@ check for people. The owner decides whether bots keep these two routes with the
 setting `bot_blob_downloads` (since 22 December 2026, not in `main` yet): on while nothing is saved, off when the settings
 file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
-`/uploads` links, which open for anyone who has the link.
+`/uploads` links ([who can open an uploaded file](#who-can-open-an-uploaded-file)).
 
 **One page lists the rules (branch `claude/rules-overview` only, not in `main` yet).**
 `GET /api/admin/server-rules` (Admin › Rules overview) answers the owner and admins:
@@ -286,7 +286,8 @@ left out for them. It is shown while nothing is saved, and hidden when the setti
 cannot be read. Everybody signed in, guests and bots included, gets it; an app from before
 this change does not say who asks, so its people miss the desk until it is updated. On a server that lets
 guests in, anybody can therefore still read it by joining as one. Uploaded desk pictures open
-for anyone who has their link, and a browser keeps the last desk it was sent.
+for anyone who has their link while plain file links work, and for anyone signed in who has it
+otherwise; a browser keeps the last desk it was sent.
 
 **Who handles reports (same branch).** The owner's `report_handling` setting: moderators and
 admins while nothing is saved, admins only when the owner says so or the setting cannot be
@@ -370,8 +371,9 @@ A human space keeps AI accounts out and nothing more. It does not stop:
 - people's own tools: a person can still give what they read to an AI tool or a
   translator, and a program that signs in with a person's own account is a
   person to the server;
-- `/uploads` links, which open for anyone who has the link, signed in or not
-  (`app_router.rs`);
+- `/uploads` links: while plain file links work they open for anyone who has
+  the link, and otherwise for every signed-in account, an AI's too, that has the
+  address ([who can open an uploaded file](#who-can-open-an-uploaded-file));
 - untagged files, and files first tagged with another room;
 - copies already made, by a person or by an AI account before the room closed;
 - whoever runs the server. A human space is not private from whoever runs the
@@ -415,8 +417,9 @@ What a pause does not stop:
 - A bot's own program. It keeps running wherever it runs, and can spend its own AI
   allowance there. What it has already read, it has.
 - A download a bot had already begun, and a webhook already on its way.
-- `/uploads` links and anything else that is open without signing in: a bot's
-  program can open those like anyone.
+- Anything that is open without signing in: a bot's program can open it like
+  anyone. `/uploads` links are among those while plain file links work, and a
+  signed link the bot fetched before the pause opens its file until it runs out.
 - Members' Project requests. They are not refused; they wait.
 - People, whatever the state of the settings file. Bots never had Socket.IO
   sessions, call relay credentials or private access (Tailcat): their own rules
@@ -1084,6 +1087,75 @@ delete the file: an existing community then refuses to start. See
 
 ---
 
+## Who can open an uploaded file
+
+On the branch `claude/signed-file-links` only (23 December 2026), not in `main`
+yet. Code: `upload_links.rs`, `upload_uses.rs`. Tests: `upload_link_contract`,
+`message_delete_upload_contract`, `upload_range_contract`,
+`regional_upload_cache_contract`.
+
+Files people upload are served at `/uploads/<name>`. The name is long and
+random. **No room membership is checked, with or without the settings below**:
+somebody who left a room, or was never in it, can open its file if they have the
+address.
+
+| The owner's switch "Files open from a plain link" | Who can open a file |
+|---|---|
+| On: what holds until the owner switches it off | anyone who has its address, signed in or not |
+| Off | a signed-in account, guest or bot that has its address; and whoever holds a signed link that still counts |
+
+While it is off, the server's icon and banner, and the Reference Desk pictures
+while the desk is shown before sign-in, still open for everyone.
+
+**A signed link is a key.** The app asks for one for each file it shows
+(`POST /api/upload/links`), because a picture or a video player in a web page
+cannot send a sign-in with its request. The link opens that one file for whoever
+holds it, signed in or not, until it runs out. That is weaker than "you must be
+signed in". It lasts at most as long as the owner sets (1 to 168 hours, 12 unless
+changed; at least half of that; a guest's 24 hours at most). It gives nothing its
+account does not have already.
+
+What ends a link before its time: its account is banned or switched off, signs
+out (that sign-in's links), signs out everywhere, or changes its password; a
+reset or a "sign out" by staff; and the owner setting a shorter life. Making links
+last longer, or turning plain links on again, asks for the owner's password.
+
+**Order of the answers while plain links are off:** 400 for a malformed name, then
+401, then 410 "removed", then 404. A stranger gets the same 401 for a file that
+exists, was closed, or never was. While plain links are on, the old order holds.
+
+**Where the secret part of a link stays out of.** The server's request log keeps
+only the path of an address. A signed address that arrives in a message, a
+profile, an album or another picture field is stored without its signed part. The
+app copies and shares the plain address. A reverse proxy in front of Wabi
+writes its own log: if it logs whole addresses, it logs links that work until they
+run out. Text a person types by hand (a wiki page, a note) is not searched.
+
+**A settings file that cannot be read** (`upload_links.json`) means the strict
+side: plain links are refused and links last at most one hour. The log says so as
+an error and Admin › Storage and Admin › Rules overview show it in red. The owner
+repairs it by saving the settings there again.
+
+**A deleted message closes its files.** When its author deletes a message, or
+staff who may delete it do, each file answers 410 from then on, for everybody
+and with any link, if its author uploaded it to that very room and nothing else
+uses it. "Something else" is any other message, a forward, an album, a profile,
+an emoji, a wiki page, branding, or any other stored row or settings file that
+names the file. An error while looking counts as "in use". This holds whether
+plain links are on or off.
+
+- **The file is refused, not erased from the disk.** Whoever runs the machine can
+  still read it, and backups keep it.
+- Messages that run out by retention, a cleared channel and a deleted account
+  close no file.
+- A forward keeps the file open. When the last message with it is deleted by
+  somebody who did not upload it to that room, the file stays open too.
+- In an encrypted room the server knows a message's files from the addresses it
+  issued for that room. It cannot see an address that somebody wrote inside an
+  encrypted text or note, so it can close a file that such a text still points to.
+- A download that has begun runs to its end, and copies people have already saved
+  are theirs.
+
 ## 15. Recent security remediation (2026-08-18)
 
 A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
@@ -1162,7 +1234,7 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   posted in (see the caveat below). This hides rows in the app and its API
   only: whoever runs the machine can read `upload_registry.json` and the
   uploads folder, and `/uploads/{filename}` still serves the file to anyone
-  who holds its name.
+  who holds its name (signed in, once the owner turned plain links off).
 - The same rule applies to the admin blob list (`GET /api/blobs`): it leaves
   out, for an admin who is not the owner, a blob tagged with a DM or group
   that admin is not in, unless the admin uploaded it. The owner and members

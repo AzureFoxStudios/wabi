@@ -68,7 +68,7 @@ For each DM and account: `hiddenBeforeMicros` (the mark), `deleted` (still gone,
 
 Not covered, and said plainly:
 
-- a direct address of an uploaded file (`/uploads/...`) that somebody already copied opens for anyone who has it, as it does everywhere in Wabi today;
+- a direct address of an uploaded file (`/uploads/...`) that somebody already copied opens for anyone who has it, as it does everywhere in Wabi while plain file links work (once the owner switches them off: anyone signed in who has it);
 - messages that a device already decrypted or saved, screenshots, and the operator's backups;
 - in an encrypted chat the server cannot see quotes inside a new message. The app shows a quote only when it has the quoted message.
 
