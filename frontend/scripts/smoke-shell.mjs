@@ -19,8 +19,14 @@
 export async function waitForAppShell(page, { timeout = 60000 } = {}) {
 	await page.locator('.main-content .chat-surface, .owner-setup').first().waitFor({ state: 'visible', timeout });
 	await skipOwnerSetup(page);
+	// On a busy machine the set-up can come later still: whichever is there, then on.
+	await page.locator('.main-content .chat-surface, .owner-setup').first().waitFor({ state: 'visible', timeout });
+	if (await page.locator('.owner-setup').isVisible()) await skipOwnerSetup(page);
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
+
+/** Pages where the set-up was waited for once. It opens at most once by itself, soon after loading. */
+const waitedForSetup = new WeakMap();
 
 /**
  * The owner of a new server is taken to the first-time set-up. A check that is about something else
@@ -39,7 +45,12 @@ export async function skipOwnerSetup(page) {
 		return false;
 	}).catch(() => false);
 	const setup = page.locator('.owner-setup');
-	if (!pending || !(await setup.waitFor({ timeout: 6000 }).then(() => true, () => false))) return;
+	if (!pending) return;
+	// The owner's rank arrives with the live connection, which can take long next to other checks.
+	const loaded = await page.evaluate(() => performance.timeOrigin);
+	const patience = waitedForSetup.get(page) === loaded ? 1 : 20_000;
+	waitedForSetup.set(page, loaded);
+	if (!(await setup.waitFor({ timeout: patience }).then(() => true, () => false))) return;
 	const noted = page.waitForResponse((response) => response.url().endsWith('/owner-setup/done'), { timeout: 10000 });
 	await setup.locator('.leave button').last().click();
 	await noted;
