@@ -1057,6 +1057,11 @@ belongs to whoever is guessing.
   `type: "TooManyAttempts"` and `retryAfter`, given before the lookup and the hash.
 - An IPv6 /64 is one address, here and in the general rate limiter. One IPv4 address
   holds at most 1,024 counts, an IPv6 block between 64 (/64) and 1,024 (/48).
+- Ten sign-ups and five new guests an hour are allowed from one address, counted by the
+  same rule since 23 December 2026 (audit branch only): the visitor's own address when the
+  proxy is named in `WABI_TRUSTED_PROXIES`, and one IPv6 /64 as one address. Before, everybody
+  behind a proxy or tunnel shared these ten and five, also when the variable was set. Without
+  the variable they still do.
 - Password checks take turns: two at a time for one address or account, all
   processors but one for strangers, and places of their own for signed-in and known
   devices. Who waits longer than 8 seconds gets 429 with `type: "PasswordChecksBusy"`.

@@ -83,7 +83,10 @@ try {
 	await page.getByText(/Added 0 items/).waitFor();
 	await center.locator('input[type=file]').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
 	await page.getByText('That file is not a Planner export Wabi can read. Nothing was added.').waitFor();
-	assert.ok(consoleErrors.some(text => text.includes('Missing or invalid todos')), 'the console names the cause');
+	// The browser reports a console line on its own channel, so it can arrive just after the notice is seen: wait for it.
+	const namesTheCause = () => consoleErrors.some(text => text.includes('Missing or invalid todos'));
+	for (const until = Date.now() + 5000; !namesTheCause() && Date.now() < until;) await new Promise(done => setTimeout(done, 25));
+	assert.ok(namesTheCause(), 'the console names the cause');
 	assert.equal(await page.evaluate(async () => (await import('/src/lib/business/snapshot.ts')).getBusinessDataSnapshot().calendarEvents.length), 1);
 	const responseB = await fetch(`${backend}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'planner_second_account', password: 'Local-second-fixture-9825!' }) });
 	assert.equal(responseB.status, 200);
