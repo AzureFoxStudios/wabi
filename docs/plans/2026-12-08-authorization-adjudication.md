@@ -993,4 +993,7 @@ the walkthrough. The screens were looked at in Chromium by an agent; the owner h
 Agent's note, 23 December: asked whether the new look may go into the audit branch, the owner answered
 "Add the new look". It was merged at `cd967a2` (audit branch only; not in `main`, not live). The question had
 told the owner of section tabs across the top. They are not built, only drawn in a mockup; the owner was told
-so after the merge. Building them is a piece of work of its own.
+so after the merge. **They are undecided, not approved:** later that day the owner wrote in the design chat
+"I'm not sure about sections, I'm like 50/50." That chat proposed something smaller, a "My desk" group in the
+left sidebar for the views that belong to a person and not to a room (Activity, My Planner, Notes, Documents,
+Sheets, Present). The owner has not answered. Build neither before they do.
