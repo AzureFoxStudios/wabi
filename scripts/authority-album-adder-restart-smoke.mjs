@@ -111,6 +111,7 @@ try {
 	const before = await everything(server, room, member);
 	assert.deepEqual(names(before), ['first: old-1.png, old-2.png', 'second: old-4.png']);
 	await stop(server);
+	const arranged = await copy('arranged');
 
 	server = await start(newer, home);
 	assert.deepEqual(await everything(server, room, member), before, 'the newer build lists what the older one listed, item by item');
@@ -185,6 +186,27 @@ try {
 		await stop(server);
 		console.log('  and the newer build after it lists everything again, with who added it.');
 	}
+	// An order made by hand, in a directory where nothing else is new.
+	const order = async server => (await ok(server, `/api/albums/${first}/items`, 'GET', undefined, member.token)).items.map(item => item.attachment_name);
+	server = await start(newer, arranged);
+	assert.deepEqual(await order(server), ['old-1.png', 'old-2.png']);
+	await ok(server, `/api/albums/${first}/items/reorder`, 'PUT', { itemIds: [old[1].id, old[0].id] }, owner.token);
+	await stop(server, 'SIGKILL');
+	for (const [who, program] of [['newer', newer], ['older', older]]) {
+		server = await start(program, arranged);
+		assert.deepEqual(await order(server), ['old-2.png', 'old-1.png'], `the ${who} build after a crash`);
+		await stop(server);
+	}
+	server = await start(older, arranged);
+	await add(server, first, member, 'added-there.png');
+	const there = await order(server);
+	await stop(server);
+	server = await start(newer, arranged);
+	assert.deepEqual(await order(server), there, 'forward again');
+	await add(server, first, member, 'added-here.png');
+	assert.deepEqual(await order(server), [...there, 'added-here.png']);
+	await stop(server);
+	console.log(`An order made by hand: the older build shows it, also after a crash. An item added there: ${there.join(', ')}.`);
 	console.log(`Album adder rehearsal passed (${root}).`);
 } catch (error) {
 	for (const child of running) child.kill('SIGKILL');
