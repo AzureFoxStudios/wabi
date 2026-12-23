@@ -1,4 +1,4 @@
-// Makes static/sample-model.glb, the model behind "Try a sample": a small flanged bearing made here,
+// Makes static/sample-model.glb, the model behind "Try sample": a small flanged bearing made here,
 // so that trying the viewer calls no other site. Run it again only to change the model.
 import { writeFile } from 'node:fs/promises';
 import * as THREE from 'three';

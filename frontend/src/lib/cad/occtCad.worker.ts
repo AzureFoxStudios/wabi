@@ -22,18 +22,18 @@ interface RawNode {
 interface RawFace {
 	first?: number;
 	last?: number;
-	color?: number[] | null;
+	color?: ArrayLike<number> | null;
 }
 
 interface RawMesh {
 	name?: string;
-	color?: number[];
+	color?: ArrayLike<number>;
 	brep_faces?: RawFace[];
 	attributes?: {
-		position?: { array?: number[] };
-		normal?: { array?: number[] };
+		position?: { array?: ArrayLike<number> };
+		normal?: { array?: ArrayLike<number> };
 	};
-	index?: { array?: number[] };
+	index?: { array?: ArrayLike<number> };
 }
 
 interface RawResult {
@@ -56,9 +56,14 @@ async function getOcct(): Promise<any> {
 	return occtPromise;
 }
 
+/** The library gives numbers as typed arrays; its older versions gave plain ones. */
+function isNumberList(value: unknown): value is ArrayLike<number> {
+	return Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
+}
+
 function finiteColor(value: unknown): [number, number, number] | null {
-	if (!Array.isArray(value) || value.length < 3) return null;
-	const color = value.slice(0, 3).map(Number);
+	if (!isNumberList(value) || value.length < 3) return null;
+	const color = Array.from(value).slice(0, 3).map(Number);
 	if (!color.every(Number.isFinite)) return null;
 	return [color[0], color[1], color[2]];
 }
@@ -77,15 +82,15 @@ function normalizeResult(result: RawResult): { root: ReturnType<typeof normalize
 	const meshes = result.meshes.map((mesh, meshIndex) => {
 		const positionValues = mesh.attributes?.position?.array;
 		const indexValues = mesh.index?.array;
-		if (!Array.isArray(positionValues) || positionValues.length < 3 || positionValues.length % 3 !== 0) {
+		if (!isNumberList(positionValues) || positionValues.length < 3 || positionValues.length % 3 !== 0) {
 			throw new Error(`Imported mesh ${meshIndex + 1} has invalid vertex data.`);
 		}
-		if (!Array.isArray(indexValues) || indexValues.length < 3 || indexValues.length % 3 !== 0) {
+		if (!isNumberList(indexValues) || indexValues.length < 3 || indexValues.length % 3 !== 0) {
 			throw new Error(`Imported mesh ${meshIndex + 1} has invalid triangle data.`);
 		}
 		const position = new Float32Array(positionValues);
 		const normalsRaw = mesh.attributes?.normal?.array;
-		const normal = Array.isArray(normalsRaw) && normalsRaw.length === positionValues.length
+		const normal = isNumberList(normalsRaw) && normalsRaw.length === positionValues.length
 			? new Float32Array(normalsRaw)
 			: null;
 		const index = new Uint32Array(indexValues);

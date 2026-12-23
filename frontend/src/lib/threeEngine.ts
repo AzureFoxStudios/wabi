@@ -5,6 +5,7 @@
  * `foreignCode.test.ts` fails when program code is loaded from another host again.
  */
 import { fetchUpload } from './fileLinks/fetchSigned';
+import { bytesAt } from './fileLinks/localFiles';
 
 export const loadThree = (): Promise<any> => import('three');
 export const loadOrbitControls = async (): Promise<any> => (await import('three/examples/jsm/controls/OrbitControls.js')).OrbitControls;
@@ -36,7 +37,7 @@ export function isOwnModelPart(part: string, model: string, page: string): boole
 }
 
 /** `onRefused` hears about every part that was not loaded. */
-export async function readGltf(bytes: ArrayBuffer, address: string, onRefused: () => void): Promise<any> {
+export async function readGltf(bytes: ArrayBuffer, address: string, onRefused: () => void, signal?: AbortSignal): Promise<any> {
 	const [THREE, { GLTFLoader }] = await Promise.all([loadThree(), import('three/examples/jsm/loaders/GLTFLoader.js') as Promise<any>]);
 	const manager = new THREE.LoadingManager();
 	manager.setURLModifier((part: string) => {
@@ -45,11 +46,17 @@ export async function readGltf(bytes: ArrayBuffer, address: string, onRefused: (
 		throw new Error('A part of this model is in another place.');
 	});
 	const loader = new GLTFLoader(manager);
-	// The engine's own way of reading a picture inside the file is `fetch` of a blob: address, which
-	// the desktop app and some front doors refuse. An img may show one.
+	// The engine reads what is inside the file with `fetch` of a blob: or data: address, which the
+	// desktop app and front doors refuse. An img may show such a picture; shapes are decoded here.
 	loader.register((parser: any) => {
 		parser.textureLoader = new THREE.TextureLoader(manager);
-		return { name: 'WABI_pictures_as_img' };
+		parser.fileLoader = {
+			load(part: string, onLoad: (bytes: ArrayBuffer) => void, _progress: unknown, onError: (reason: unknown) => void) {
+				const inside = bytesAt(manager.resolveURL(part));
+				(inside ? inside.arrayBuffer() : readModel(part, signal)).then(onLoad).catch(onError);
+			}
+		};
+		return { name: 'WABI_parts_without_fetch' };
 	});
 	const base = /^(?:blob|data):/i.test(address) ? '' : THREE.LoaderUtils.extractUrlBase(address.split(/[?#]/, 1)[0]);
 	return await loader.parseAsync(bytes, base);

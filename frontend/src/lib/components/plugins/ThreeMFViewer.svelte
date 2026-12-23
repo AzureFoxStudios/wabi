@@ -3,7 +3,7 @@
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { _ } from '$lib/i18n';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import ModelViewer3D from './ModelViewer3D.svelte';
 
 	let {
@@ -97,12 +97,14 @@
 		if (!shouldStart) return;
 
 		const requestGeneration = ++generation;
-		revokePreview();
-		error = '';
-		converting = true;
 		const reading = new AbortController();
-		void convert3mf(source, sourceName, requestGeneration, reading.signal);
-
+		// Not tracked: this reads the finished preview, and would start again each time one is finished.
+		untrack(() => {
+			revokePreview();
+			error = '';
+			converting = true;
+			void convert3mf(source, sourceName, requestGeneration, reading.signal);
+		});
 		return () => {
 			reading.abort();
 			if (generation === requestGeneration) generation += 1;

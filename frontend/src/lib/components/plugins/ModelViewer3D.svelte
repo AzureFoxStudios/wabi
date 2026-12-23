@@ -803,7 +803,7 @@
           const bytes = await readModel(src, reading.signal);
           if (disposed) return;
           let partMissing = false;
-          const gltf = await readGltf(bytes, src, () => { partMissing = true; })
+          const gltf = await readGltf(bytes, src, () => { partMissing = true; }, reading.signal)
             .catch((reason) => { throw partMissing ? new Error($_('model_viewer.part_elsewhere')) : reason; });
           if (partMissing) threadingNotice = $_('model_viewer.part_elsewhere');
           if (disposed) { releaseLateObject(gltf.scene); return; }
