@@ -3,6 +3,8 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
+	import { embedsBlocked } from '$lib/desktopEmbeds';
+	import EmbedNotice from './EmbedNotice.svelte';
 
 	export let url: string;
 
@@ -119,7 +121,10 @@
 {#if !loading && !error && !empty && preview}
 	{#if kind === 'video' && preview.youtubeId}
 		<div class="lc lc-video">
-			{#if playing}
+			{#if embedsBlocked()}
+				{#if heroImage}<img class="lc-still" src={heroImage} alt="" loading="lazy" />{/if}
+				<EmbedNotice name="YouTube" href={url} />
+			{:else if playing}
 				<div class="lc-embed">
 					<iframe
 						src="https://www.youtube.com/embed/{preview.youtubeId}?autoplay=1"
@@ -240,6 +245,7 @@
 	.lc-video { padding: 0; }
 	.lc-video .lc-body { padding: 10px 12px; }
 	.lc-poster, .lc-embed { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; background: var(--w-sink); cursor: pointer; }
+	.lc-still { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 	.lc-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 	.lc-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 	.lc-play { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; display: grid; place-items: center; border-radius: var(--w-pill); background: var(--w-bg); border: var(--w-bw) solid var(--w-line-strong); color: var(--w-text); transition: background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease); }

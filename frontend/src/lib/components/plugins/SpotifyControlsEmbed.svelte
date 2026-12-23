@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { embedsBlocked } from '$lib/desktopEmbeds';
+	import EmbedNotice from '../EmbedNotice.svelte';
 	import { buildSpotifyEmbedUrl, buildSpotifyOpenUrl } from '$lib/spotifyControls';
 
 	export let url: string;
@@ -9,7 +11,9 @@
 	$: openUrl = buildSpotifyOpenUrl(url);
 </script>
 
-{#if embedUrl}
+{#if embedUrl && embedsBlocked()}
+	<EmbedNotice name="Spotify" href={openUrl ?? url} />
+{:else if embedUrl}
 	<div class="spotify-controls-card">
 		<iframe
 			src={embedUrl}

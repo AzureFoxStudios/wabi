@@ -223,7 +223,7 @@ Realtime channel settings delegate retention changes to `api::channels::apply_ch
 
 ### Desktop app: who may call native code
 
-The desktop shell answers its native commands only to Wabi's own bundled page: all of them in the main window, two in a pop-out. A page of another site gets none, in any window. Links to other sites leave for the person's browser. The rules, their files and the check are in [Build the desktop client](../deployment/BUILD-NATIVE.md#what-a-page-may-do-in-the-desktop-app).
+The desktop shell answers its native commands only to Wabi's own bundled page: all of them in the main window, two in a pop-out. A page of another site gets none, in any window. Web, mail and phone links leave for the person's own programs; a file of a community does not, because its address can be a key. The rules, their files and the check are in [Build the desktop client](../deployment/BUILD-NATIVE.md#what-a-page-may-do-in-the-desktop-app).
 
 ### Independent personal Planner (development candidate)
 

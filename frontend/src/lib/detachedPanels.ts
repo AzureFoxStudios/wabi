@@ -1,6 +1,5 @@
 import { browser } from '$app/environment';
 import { isDesktopTauri } from '$lib/tauri-platform';
-import { brandName } from '$lib/branding';
 
 export type DetachedPanelKind = 'channel-chat' | 'server-map' | 'workspace-panel';
 
@@ -35,48 +34,20 @@ function makeDetachedUrl(state: DetachedPanelState): string {
 	return url.toString();
 }
 
-function makeDetachedTitle(state: DetachedPanelState): string {
-	if (state.kind === 'channel-chat') {
-		return state.channelName ? `${brandName} - #${state.channelName}` : `${brandName} - Detached Channel`;
-	}
-	if (state.kind === 'server-map') {
-		return `${brandName} - Map`;
-	}
-	if (state.kind === 'workspace-panel') {
-		return state.panelId ? `${brandName} - ${state.panelId}` : `${brandName} - Detached Panel`;
-	}
-	return `${brandName} - Detached Panel`;
-}
+/**
+ * Whether a window of its own can open. The desktop app does not let its page
+ * make windows, and a new window there would not know a sign-in that is not
+ * remembered, so its menus do not offer one.
+ */
+export const canOpenDetachedPanel = (): boolean => !isDesktopTauri();
 
 export async function openDetachedPanel(state: DetachedPanelState): Promise<void> {
 	if (!browser) return;
 
 	const url = makeDetachedUrl(state);
-	const title = makeDetachedTitle(state);
 
-	if (isDesktopTauri()) {
-		const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-		const label = `detached-${state.kind}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-		const detachedWindow = new WebviewWindow(label, {
-			url,
-			title,
-			width: 1100,
-			height: 760,
-			minWidth: 420,
-			minHeight: 320,
-			focus: true,
-			center: true
-		});
+	if (!canOpenDetachedPanel()) return;
 
-		detachedWindow.once('tauri://error', (error) => {
-			console.error('[DetachedPanel] Failed to open detached Tauri window:', error);
-		});
-		return;
-	}
-
-	// Web fallback: open a separate browser window.
-	// To match Tauri behavior on web later, wire BroadcastChannel or SharedWorker
-	// to sync tab state and lifecycle between windows.
 	window.open(
 		url,
 		`wabi-detached-${Date.now()}`,

@@ -1557,7 +1557,21 @@
     "tool_eraser": "Borrador"
   },
   "outside_link": {
-    "failed": "No se pudo abrir el enlace en tu navegador."
+    "failed": "No se pudo abrir el enlace en tu navegador.",
+    "system_failed": "Ningún programa de este equipo abrió ese enlace.",
+    "refused": "Wabi no abre este tipo de enlace.",
+    "file_saved": "El archivo se guardó.",
+    "file_downloads": "El archivo va camino de tu carpeta de descargas.",
+    "file_failed": "No se pudo abrir ese archivo. Puede que ya no exista o que su enlace haya caducado."
+  },
+  "embed_notice": {
+    "title": "{name} no se puede mostrar dentro de la aplicación de escritorio",
+    "text": "Se abre en tu propio navegador.",
+    "open": "Abrir en el navegador",
+    "file_title": "La aplicación de escritorio no puede mostrar archivos {name}",
+    "file_text": "Guárdalo o abre esta comunidad en tu navegador para verlo allí.",
+    "save_text": "Guárdalo para verlo en este equipo.",
+    "save": "Guardar el archivo"
   },
   "error_page": {
     "page_not_found": "Página no encontrada",
@@ -3209,21 +3223,6 @@
     "next_due_title": "Próxima fecha límite: {title}",
     "sub_one": "{count} subproyecto",
     "sub_other": "{count} subproyectos"
-  },
-  "ssp": {
-    "title": "Canal de capturas de FFXIV",
-    "hint": "Dirige las capturas de escritorio al ámbito del álbum actual.",
-    "disabled": "Desactivado",
-    "scanning": "Escaneando...",
-    "scan_now": "Escanear ahora",
-    "folder_ph": "Ruta de la carpeta de capturas de FFXIV",
-    "detecting": "Detectando...",
-    "detect": "Detectar carpeta",
-    "pipe": "Enviar al álbum seleccionado",
-    "clear": "Borrar destino",
-    "target": "Álbum de destino: {name}",
-    "no_target": "No hay álbum de destino para este ámbito.",
-    "no_folder": "Aún no se ha seleccionado ninguna carpeta."
   },
   "crt": {
     "light": "Fósforo ligero",

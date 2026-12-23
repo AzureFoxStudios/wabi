@@ -1557,7 +1557,21 @@
     "tool_eraser": "Eraser"
   },
   "outside_link": {
-    "failed": "That link couldn’t be opened in your browser."
+    "failed": "That link couldn’t be opened in your browser.",
+    "system_failed": "No program on this computer opened that link.",
+    "refused": "Wabi doesn’t open this kind of link.",
+    "file_saved": "The file is saved.",
+    "file_downloads": "The file is on its way to your downloads folder.",
+    "file_failed": "That file couldn’t be opened. It may be gone, or its link may have run out."
+  },
+  "embed_notice": {
+    "title": "{name} can’t be shown inside the desktop app",
+    "text": "It opens in your own browser instead.",
+    "open": "Open in browser",
+    "file_title": "The desktop app can’t show {name} files",
+    "file_text": "Save it, or open this community in your browser to look at it there.",
+    "save_text": "Save it to look at it on this computer.",
+    "save": "Save the file"
   },
   "error_page": {
     "page_not_found": "Page not found",
@@ -3209,21 +3223,6 @@
     "next_due_title": "Next due: {title}",
     "sub_one": "{count} sub-project",
     "sub_other": "{count} sub-projects"
-  },
-  "ssp": {
-    "title": "FFXIV screenshot pipe",
-    "hint": "Route desktop screenshots into the current album scope.",
-    "disabled": "Disabled",
-    "scanning": "Scanning...",
-    "scan_now": "Scan now",
-    "folder_ph": "FFXIV screenshot folder path",
-    "detecting": "Detecting...",
-    "detect": "Detect folder",
-    "pipe": "Pipe into selected album",
-    "clear": "Clear target",
-    "target": "Target album: {name}",
-    "no_target": "No target album set for this scope.",
-    "no_folder": "No folder selected yet."
   },
   "crt": {
     "light": "Light phosphor",

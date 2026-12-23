@@ -61,7 +61,7 @@ pub async fn workspace_export_file(window: WebviewWindow, input: ExportInput)->R
             let bytes=STANDARD.decode(&input.bytes_base64).map_err(|_|"Invalid export encoding. Nothing was written.".to_owned())?;
             if bytes.len()!=input.byte_length || bytes.len()>disk::MAX_EXPORT_BYTES { return Err("Export length did not match. Nothing was written.".into()); }
             let name=disk::safe_name(&input.suggested_name);
-            let selection=window.app_handle().dialog().file().set_parent(&window).set_title("Save Wabi workspace export — local file only").set_file_name(name).blocking_save_file();
+            let selection=window.app_handle().dialog().file().set_parent(&window).set_title("Save a file from Wabi").set_file_name(name).blocking_save_file();
             let Some(selection)=selection else{return Ok(ExportResult::Cancelled)};
             trusted(&window)?;
             let path=selection.into_path().map_err(|_|"This destination is not a desktop file path.".to_owned())?;

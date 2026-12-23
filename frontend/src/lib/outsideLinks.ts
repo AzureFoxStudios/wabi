@@ -1,37 +1,40 @@
 /**
- * Links to other sites, in the desktop app only.
+ * Links, in the desktop app only.
  *
  * The app's window has no address bar and no way back, so another site must not
- * load in it, and `target="_blank"` does nothing there. Both go to the person's
- * own browser through the native `open_external_url`.
+ * load in it, and `target="_blank"` does nothing there. Web, mail and phone links
+ * go to the person's own programs through the native `open_external_url`. A file
+ * of a community stays in Wabi (`openUpload.ts`).
  */
-import { linkEnd, uploadNameOf } from './fileLinks/uploadLinks';
-import { serverOf, uploadLinks } from './fileLinks/uploadLinkStore';
+import { realUrl } from './fileLinks/uploadLinks';
+import { currentServer } from './fileLinks/uploadLinkStore';
+import { isUploadAddress, openUploadAndTell } from './openUpload';
 
 export type LinkPlace =
-	/** Not ours to touch: our own page, an anchor, `mailto:`, `blob:`, … */
+	/** Not ours to touch: our own page, an anchor, `blob:`, … */
 	| 'leave'
-	/** A file whose address is a key. It neither goes to another program nor replaces the app. */
-	| 'keep'
+	/** A file of a community. Its address can be a key, so it goes to no other program as it is. */
+	| 'file'
+	/** `mailto:` and `tel:`: the system's own program. */
+	| 'system'
+	/** Another kind (`xmpp:`, `ftp:`, …). The window would show an error page in place of Wabi. */
+	| 'refuse'
 	/** Another site. */
 	| 'browser';
 
-/** Whether this address opens a file only for people who are let in, so that it must stay here. */
-function isGuardedFile(url: URL): boolean {
-	if (linkEnd(url.href) !== null) return true;
-	const server = serverOf(url.href);
-	return !!server && uploadNameOf(url.href.slice(server.length)) !== null && !['open', 'old'].includes(uploadLinks.mode(server));
-}
-
-export function placeOf(url: URL, ownOrigin: string, guarded: (url: URL) => boolean = isGuardedFile): LinkPlace {
-	if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin === ownOrigin) return 'leave';
-	return guarded(url) ? 'keep' : 'browser';
+export function placeOf(url: URL, ownOrigin: string, isFile: (url: URL) => boolean = isUploadAddress): LinkPlace {
+	if (url.protocol === 'mailto:' || url.protocol === 'tel:') return 'system';
+	if (url.href.startsWith(`${ownOrigin}/`) || ['blob:', 'data:', 'javascript:'].includes(url.protocol)) return 'leave';
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'refuse';
+	return isFile(url) ? 'file' : 'browser';
 }
 
 type Deps = {
 	open: (url: string) => Promise<unknown>;
-	failed: () => void;
-	guarded?: (url: URL) => boolean;
+	failed: (place: LinkPlace) => void;
+	openFile: (url: string, options: { view?: boolean; save?: boolean; name?: string }) => Promise<void>;
+	isFile?: (url: URL) => boolean;
+	server?: () => string;
 };
 
 async function openNatively(url: string): Promise<void> {
@@ -39,39 +42,60 @@ async function openNatively(url: string): Promise<void> {
 	await invoke('open_external_url', { url });
 }
 
-async function tellFailed(): Promise<void> {
+async function tellFailed(place: LinkPlace): Promise<void> {
 	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);
-	toast(get(_)('outside_link.failed'), { tone: 'error' });
+	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : place === 'refuse' ? 'outside_link.refused' : 'outside_link.failed'), { tone: 'error' });
 }
 
 export function installOutsideLinks(
 	view: Window & typeof globalThis = window,
-	deps: Deps = { open: openNatively, failed: () => void tellFailed() }
+	deps: Deps = { open: openNatively, failed: (place) => void tellFailed(place), openFile: openUploadAndTell }
 ): () => void {
 	const doc = view.document;
-	const parse = (address: string): URL | null => {
-		try { return new URL(address, doc.baseURI); } catch { return null; }
+	const parse = (written: string): URL | null => {
+		// `/uploads/x` is a file of the server, not of the app; the address can still wait for its link.
+		const address = realUrl(written);
+		try { return new URL(address.startsWith('/uploads/') ? currentServer() + address : address, doc.baseURI); } catch { return null; }
 	};
-	const place = (url: URL) => placeOf(url, view.location.origin, deps.guarded);
-	const send = (url: URL) => void deps.open(url.href).catch(deps.failed);
+	const place = (url: URL) => placeOf(url, view.location.origin, deps.isFile);
+	/** "A page of ours in a new tab": no tab opens here, and the server has the same page for the browser. */
+	const asOnServer = (url: URL): URL => {
+		const own = `${view.location.origin}/`, server = (deps.server ?? currentServer)();
+		if (!server || !url.href.startsWith(own) || url.href.split('#')[0] === doc.baseURI.split('#')[0]) return url;
+		return parse(`${server}/${url.href.slice(own.length)}`) ?? url;
+	};
+	const send = (url: URL, where: LinkPlace) => void deps.open(url.href).catch(() => deps.failed(where));
 
 	function onClick(event: MouseEvent): void {
 		// Middle click arrives as `auxclick`; the right button opens a menu.
 		if (event.button !== (event.type === 'click' ? 0 : 1)) return;
 		const link = event.composedPath().find((node) => (node as Element).matches?.('a[href],area[href]')) as Element | undefined;
-		if (!link || link.hasAttribute('download')) return;
-		const url = parse(link.getAttribute('href')!);
+		if (!link) return;
+		const written = parse(link.getAttribute('href')!);
+		const target = link.getAttribute('target');
+		const url = written && (target === '_blank' ? asOnServer(written) : written);
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return;
-		const target = link.getAttribute('target');
+		if (where === 'refuse') {
+			event.preventDefault();
+			deps.failed(where);
+			return;
+		}
+		// "Save this file": the browser part ignores that wish for a file of another
+		// address, and the community's server is one here.
+		const download = link.getAttribute('download');
+		if (download !== null && where !== 'file') return;
 		if (target && Array.from(doc.querySelectorAll('iframe[name]')).some((frame) => frame.getAttribute('name') === target)) return;
 		// A new window never opens in the desktop app, so with this target the
 		// link does nothing by itself, even when a handler stops the event before
 		// it could be cancelled here.
 		link.setAttribute('target', '_blank');
-		if (where === 'keep') return;
 		// Every other handler goes first: what one of them cancelled is done.
-		view.setTimeout(() => { if (!event.defaultPrevented) send(url); }, 0);
+		view.setTimeout(() => {
+			if (event.defaultPrevented) return;
+			if (where === 'file') void deps.openFile(url.href, download === null ? {} : { save: true, name: download || undefined });
+			else send(url, where);
+		}, 0);
 	}
 
 	const windowOpen = view.open;
@@ -80,7 +104,9 @@ export function installOutsideLinks(
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return windowOpen.call(view, address, target, features);
 		// `_self` and its like would put the other site in the app's window.
-		if (where === 'browser') send(url);
+		if (where === 'refuse') deps.failed(where);
+		else if (where === 'file') void deps.openFile(url.href, { view: false });
+		else send(url, where);
 		return null;
 	};
 
