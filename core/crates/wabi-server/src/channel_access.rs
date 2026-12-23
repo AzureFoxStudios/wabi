@@ -181,6 +181,14 @@ pub async fn room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) 
         || crate::member_ai::room_is_closed(state, user_id, &channel).await)
 }
 
+/// `room_hidden_from` for the name of a room that is kept with something else, such as a
+/// file or a link. A room that is gone counts as hidden, because nobody can tell any more who
+/// was allowed to know of it, and so does one that cannot be looked up.
+pub async fn kept_room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> bool {
+    !matches!(state.wdb.get_channel(channel_id).await, Ok(Some(_)))
+        || !matches!(room_hidden_from(state, user_id, channel_id).await, Ok(false))
+}
+
 /// Persisted Server Center role gate for ordinary channels. Existing channel
 /// membership never overrides a stricter current role requirement.
 ///

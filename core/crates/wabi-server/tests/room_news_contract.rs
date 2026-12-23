@@ -162,22 +162,29 @@ async fn a_reorder_names_each_person_only_the_rooms_they_see() {
         entry(&voice, 14, json!(null)),
         entry(&breakout, 15, json!(voice)),
     ];
-    // A moderator moves them. The mover gets its own batch back.
+    // An admin moves them. The mover gets its own batch back. A moderator who is not
+    // in the voice room is not shown its breakout, so a batch with it is refused as one with
+    // a room that is not there.
     all.of("moderator").emit("reorder-channels", json!({"channels": full})).await;
-    let echo = all.of("moderator").event("channels-reordered").await;
+    let refused = all.of("moderator").event("reorder-channels-error").await;
+    all.of("moderator").emit("reorder-channels", json!({"channels": [entry("ch_ffff", 1, json!(null))]})).await;
+    assert_eq!(refused, all.of("moderator").event("reorder-channels-error").await);
+    all.of("admin").emit("reorder-channels", json!({"channels": full})).await;
+    let echo = all.of("admin").event("channels-reordered").await;
     assert_eq!(echo, json!({"channels": full}));
     let only = |picked: &[usize]| vec![reordered(picked.iter().map(|at| full[*at].clone()).collect())];
     all.heard_exactly("reorder", &[
-        (&["owner", "admin"], only(&[0, 1, 2, 3, 4, 5])),
+        (&["owner"], only(&[0, 1, 2, 3, 4, 5])),
+        (&["moderator"], only(&[0, 1, 2, 3, 4])),
         (&["holder"], only(&[0, 2, 3, 4])),
         (&["member", "guest"], only(&[0, 3, 4, 5])),
     ]).await;
 
     // Only a hidden room moved: nobody else is told that something did.
     let again = vec![entry(&r.open, 10, json!(folder)), entry(&r.staff, 99, json!(folder))];
-    all.of("moderator").emit("reorder-channels", json!({"channels": again})).await;
-    all.of("moderator").event("channels-reordered").await;
-    all.heard_exactly("staff room moved", &[(&["owner", "admin"], vec![reordered(again)])]).await;
+    all.of("admin").emit("reorder-channels", json!({"channels": again})).await;
+    all.of("admin").event("channels-reordered").await;
+    all.heard_exactly("staff room moved", &[(&["owner", "moderator"], vec![reordered(again)])]).await;
 }
 
 #[tokio::test]

@@ -219,10 +219,9 @@ async fn belongs_to_human_space(state: &AppState, meta: &crate::blobs::BlobMeta)
 }
 
 /// Whether the labels name a private chat or a room this account may not know of.
-/// When that cannot be told, they are kept back.
 async fn labels_hidden_from(state: &AppState, user_id: i64, meta: &crate::blobs::BlobMeta) -> bool {
     match meta.channel_id.as_deref() {
-        Some(room) => !matches!(crate::channel_access::room_hidden_from(state, user_id, room).await, Ok(false)),
+        Some(room) => crate::channel_access::kept_room_hidden_from(state, user_id, room).await,
         None => false,
     }
 }
@@ -246,9 +245,13 @@ async fn readable_meta(state: &AppState, auth: &OptionalAuthUser, hash: &str) ->
     if !labels_hidden_from(state, reader.user_id, &meta).await {
         return Ok(meta);
     }
-    match state.blob_registry.own_copy(hash, &reader.user_id.to_string()).await {
-        Some(own) if !labels_hidden_from(state, reader.user_id, &own).await => Ok(own),
-        _ => Ok(crate::blobs::BlobMeta { original_name: String::new(), uploaded_by: None, channel_id: None, message_id: None, ..meta }),
+    // How they named it themselves is no secret to them, only the room is.
+    let me = reader.user_id.to_string();
+    let own = if meta.uploaded_by.as_ref() == Some(&me) { Some(meta.clone()) } else { state.blob_registry.own_copy(hash, &me).await };
+    match own {
+        Some(own) if labels_hidden_from(state, reader.user_id, &own).await => Ok(crate::blobs::BlobMeta { channel_id: None, message_id: None, ..own }),
+        Some(own) => Ok(own),
+        None => Ok(crate::blobs::BlobMeta { original_name: String::new(), uploaded_by: None, channel_id: None, message_id: None, ..meta }),
     }
 }
 

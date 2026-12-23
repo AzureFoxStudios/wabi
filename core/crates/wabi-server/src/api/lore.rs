@@ -1335,7 +1335,11 @@ async fn promote_from_message(
             ))
         })?;
 
-    let binding = state.wdb.lore_get_binding(channel_id).await?;
+    let mut binding = state.wdb.lore_get_binding(channel_id).await?;
+    if let Some(repo) = binding.as_ref().map(|binding| binding.repo_channel_id) {
+        // As `get_binding`: they are not told of this link.
+        if closed_repo(&state, &auth, repo).await { binding = None; }
+    }
     let repo_channel_id = payload
         .repo_channel_id
         .or_else(|| binding.as_ref().map(|b| b.repo_channel_id))
@@ -1591,7 +1595,7 @@ async fn promote_from_message(
 /// a human space or one its keeper cannot open.
 async fn closed_repo(state: &AppState, auth: &AuthUser, repo_channel_id: i64) -> bool {
     let room = format!("ch_{repo_channel_id:x}");
-    !matches!(crate::channel_access::room_hidden_from(state, auth.user_id, &room).await, Ok(false))
+    crate::channel_access::kept_room_hidden_from(state, auth.user_id, &room).await
         || auth.is_bot && (crate::ai_spaces::is_human_space_id(state, &room).await || crate::member_ai::room_id_is_closed(state, auth.user_id, &room).await)
 }
 

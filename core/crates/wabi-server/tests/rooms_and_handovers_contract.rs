@@ -876,6 +876,36 @@ async fn the_file_store_does_not_say_which_hidden_room_or_private_chat_a_file_is
         let (_, own) = w.call(Method::GET, &format!("/blobs/{hash}/meta"), &w.person(w.owner), Value::Null).await;
         assert_eq!((&own["channelId"], &own["originalName"]), (&json!(room), &json!("layoffs.txt")));
     }
+    // A room that is gone is not named either, and everybody keeps the name of their own file.
+    let put = send(w.person(w.owner), staff.clone(), "layoffs.txt", "later bytes".into()).await;
+    let about = format!("/blobs/{}/meta", put["hash"].as_str().unwrap());
+    w.state.wdb.delete_channel(&staff, w.owner).await.unwrap();
+    let (_, theirs) = w.call(Method::GET, &about, &w.person(w.milo), Value::Null).await;
+    assert!(!theirs.to_string().contains("layoffs") && theirs["channelId"].is_null() && theirs["uploadedBy"].is_null(), "{theirs}");
+    let (_, own) = w.call(Method::GET, &about, &w.person(w.owner), Value::Null).await;
+    assert_eq!((&own["originalName"], &own["uploadedBy"]), (&json!("layoffs.txt"), &json!(owner)), "{own}");
+}
+
+/// A room can stand inside one that a moderator may not see. A guess about which one is
+/// answered like a guess at a room that is not there.
+#[tokio::test]
+async fn moving_rooms_confirms_no_guess_about_a_hidden_parent() {
+    use wabidb::domain::ChannelKind::{Text, Voice};
+    let w = world().await;
+    let hidden = w.room("cellar", Voice, &[w.owner]).await;
+    role_to_open(&w, &hidden, "admin").await;
+    let open = w.room("porch", Text, &[w.owner, w.moderator]).await;
+    w.state.wdb.update_channel(&open, &json!({"parent_id": hidden}), w.owner).await.unwrap();
+    let app = with_sockets(&w);
+    let mut moderator = socket(&w, &app, w.moderator).await;
+    for guess in [hidden.as_str(), "ch_fe"] {
+        moderator.emit("reorder-channels", json!({"channels": [{"id": open, "position": 4, "parentId": guess}]})).await;
+        assert_eq!(moderator.one_of(&["channels-reordered", "reorder-channels-error"]).await.0, "reorder-channels-error", "{guess}");
+    }
+    moderator.emit("reorder-channels", json!({"channels": [{"id": open, "position": 4, "parentId": null}]})).await;
+    let (name, told) = moderator.one_of(&["channels-reordered", "reorder-channels-error"]).await;
+    assert_eq!((name.as_str(), &told["channels"][0]["parentId"]), ("channels-reordered", &Value::Null), "as their list shows it");
+    assert_eq!(w.state.wdb.get_channel(&open).await.unwrap().unwrap().parent_id, Some(hidden));
 }
 
 /// A server that listens on both kinds of addresses sees 203.0.113.9 as ::ffff:203.0.113.9.
