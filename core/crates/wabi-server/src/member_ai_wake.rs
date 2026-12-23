@@ -12,7 +12,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::AppState;
+use wabidb::engine::wabi_store::WabiStore;
+
+use crate::{
+    channel_access::{require_access, require_unrestricted},
+    error::{AppError, Result},
+    state::AppState,
+};
 
 pub const NOT_FOR_PEOPLE: &str = "Only this AI's keeper can call it here";
 pub const NOT_FOR_THAT_AI: &str = "This AI's keeper has not allowed that AI to call it";
@@ -21,6 +27,9 @@ pub const NOT_THE_OWNERS: &str = "The server owner has not allowed members' AIs 
 pub const NOT_THEIR_PAID_BOT: &str = "This AI is marked as paid for by one member, so only they and their AIs can call it";
 pub const UNKNOWN: &str = "It cannot be read whose AI this is, so nobody can call it now";
 pub const PAYER_UNKNOWN: &str = "It cannot be read who pays for the server's AIs, so nobody can call this one now";
+
+/// Says nothing about why: a ban or a timeout is that account's business.
+pub const CALLER_IS_OUT: &str = "Whoever this answer would be for cannot take part in this room right now";
 
 /// Who may call it, apart from its keeper. In `bot_requests.json` it is left out
 /// while it says the usual thing, because an older server cannot read it.
@@ -103,6 +112,43 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
             (!open).then_some(NOT_FOR_THAT_AI)
         }
     }
+}
+
+/// Whether the call of `author` no longer counts, because they cannot write in this room
+/// now: banned here or from the server, timed out, muted, taken out of it or switched off
+/// since they wrote. The same holds for the member whom the called bot is marked for, who
+/// may not be its caller: another bot marked for them can be. (`invited` as in `refusal`.)
+/// A member's AI asks about its keeper everywhere already, as an author too.
+///
+/// Call it under the membership gate, which every ban and removal takes. It reads memory
+/// and may be asked while a bot credential is held.
+pub async fn caller_is_out(state: &AppState, bot: u64, author: u64, author_is_bot: bool, invited: Option<u64>, room: &str) -> Result<bool> {
+    if cannot_write(state, author, room).await? || !author_is_bot && switched_off_or_banned(state, author).await? {
+        return Ok(true);
+    }
+    let payer = match (state.member_ais.of(bot), state.bot_sponsors.marked(bot), invited) {
+        (Ok(None), Ok(Some(payer)), None) if payer != author => payer,
+        _ => return Ok(false), // `refusal` stops what cannot be read.
+    };
+    Ok(cannot_write(state, payer, room).await? || switched_off_or_banned(state, payer).await?)
+}
+
+async fn cannot_write(state: &AppState, account: u64, room: &str) -> Result<bool> {
+    let account = account as i64;
+    let may = async {
+        require_access(state, account, room).await?;
+        require_unrestricted(state, account, room).await
+    };
+    match may.await {
+        Ok(()) => Ok(false),
+        Err(AppError::Forbidden(_) | AppError::NotFound(_) | AppError::Restricted { .. }) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+async fn switched_off_or_banned(state: &AppState, person: u64) -> Result<bool> {
+    let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
+    Ok(!state.wdb.get_user(person).await?.is_some_and(|row| row.is_active) || bans.is_user_banned(person as i64).await.is_some())
 }
 
 #[cfg(test)]
