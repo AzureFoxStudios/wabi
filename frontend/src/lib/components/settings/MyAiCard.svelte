@@ -8,6 +8,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { AI_APPS, aiAppName, reachableFromTheWeb, serverSetupLine, type AiApp } from '$lib/aiConnections';
+	import { botRoomLabel } from '$lib/botRoomList';
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { confirmAction, promptPassword } from '$lib/confirm';
 	import { myAiState, readConnection, readConnections, readMyAiLog, readMyAiRooms, WAKE_ROWS, type MyAi, type MyAiAnswer, type MyAiConnection, type MyAiRoom, type MyAiRooms, type Wake } from '$lib/myAi';
@@ -67,6 +68,9 @@
 	});
 	const day = (ms: number) => new Date(ms).toLocaleDateString($currentLocale || undefined, { dateStyle: 'medium' });
 	const say = (key: string, values: Record<string, string> = {}) => $_(`my_ai.${key}`, { values: { ai: ai.username, ...values } });
+	/** A text and a voice room may share a name; then the kind is said too. */
+	const named = $derived([...(rooms?.open ?? []), ...(rooms?.closed ?? [])].map((room) => ({ id: room.id, name: room.name, type: room.kind, unprompted: false })));
+	const roomLabel = (room: MyAiRoom) => botRoomLabel({ id: room.id, name: room.name, type: room.kind, unprompted: false }, named, (key) => $_(key));
 	/** Where the AI is and still can do nothing, or only read. */
 	function roomNote(room: MyAiRoom): string {
 		if (room.why) return say(room.why === 'no_writing' ? 'rooms_stuck_write' : 'rooms_stuck', { why: $_(`my_ai.why_${room.why}`) });
@@ -314,7 +318,8 @@
 						{#each APPS as entry (entry)}<button type="button" class="w-btn" aria-pressed={app === entry} onclick={() => { app = entry; note = null; }}>{shownApp(entry)}</button>{/each}
 					</div>
 					{#if connection}
-						<p class="strong" id="{uid}-steps">{say('app_steps', { app: shownApp(app) })}</p>
+						<details open={!connection.signedIn.length}>
+						<summary class="strong" id="{uid}-steps">{say('app_steps', { app: shownApp(app) })}</summary>
 						{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: shownApp(app) } })}</p>{/if}
 						<ol aria-labelledby="{uid}-steps">
 							<li>
@@ -328,6 +333,7 @@
 							<li>{$_('my_ai.step_back')}</li>
 						</ol>
 						<p>{$_('my_ai.app_safe')} {$_('my_ai.app_again')}</p>
+						</details>
 					{:else}
 						<div><button type="button" class="w-btn w-btn--primary" aria-disabled={busy !== null} onclick={() => void makeAddress()}>{$_('my_ai.app_get')}</button></div>
 					{/if}
@@ -353,7 +359,7 @@
 							{@const more = roomNote(room)}
 							<label>
 								<input type="checkbox" class="w-check" checked={room.here} disabled={!room.here && !rooms.mayPlace} aria-labelledby="{uid}-r-{room.id}" aria-describedby={more ? `${uid}-m-${room.id}` : undefined} onchange={(event) => place(room, event.currentTarget)} />
-								<span><b id="{uid}-r-{room.id}">#{room.name}</b>{#if more}<small id="{uid}-m-{room.id}">{more}</small>{/if}</span>
+								<span><b id="{uid}-r-{room.id}">{roomLabel(room)}</b>{#if more}<small id="{uid}-m-{room.id}">{more}</small>{/if}</span>
 							</label>
 						{:else}<p role="status">{$_('my_ai.rooms_no_match')}</p>{/each}
 					</div>
@@ -361,7 +367,7 @@
 				{#if rooms.closed.length}
 					<details>
 						<summary>{$_('my_ai.rooms_closed', { values: { count: rooms.closed.length } })}</summary>
-						<ul class="closed">{#each rooms.closed as room (room.id)}<li><b>#{room.name}</b><small>{$_(`my_ai.why_${room.why}`)}</small></li>{/each}</ul>
+						<ul class="closed">{#each rooms.closed as room (room.id)}<li><b>{roomLabel(room)}</b><small>{$_(`my_ai.why_${room.why}`)}</small></li>{/each}</ul>
 					</details>
 				{/if}
 			{/if}
@@ -415,6 +421,7 @@
 	.choices [aria-pressed='true'] { border-color: var(--w-accent); box-shadow: inset 0 0 0 1px var(--w-accent); }
 	ol { display: grid; gap: 8px; margin: 0; padding-inline-start: 1.4em; }
 	ol li { min-width: 0; padding-inline-start: 4px; }
+	details ol { margin: 6px 0 10px; }
 	.address { display: flex; gap: 8px; margin-top: 6px; }
 	.address input { flex: 1; min-width: 0; font-family: var(--w-mono); }
 	.apps, .closed { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -435,9 +442,10 @@
 	.closed { margin-top: 6px; }
 	@media (max-width: 640px) {
 		.ai { padding: 4px 12px 12px; }
-		.rooms label, summary { min-height: 44px; box-sizing: border-box; }
-		summary { display: flex; align-items: center; }
+		.rooms label { min-height: 44px; box-sizing: border-box; }
+		summary { padding: 12px 0; }
 		.address { flex-direction: column; }
+		.address input { flex: none; min-height: 44px; }
 		.choices > button, .address button { min-height: 44px; }
 	}
 </style>

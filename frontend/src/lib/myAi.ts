@@ -186,6 +186,7 @@ export type MyAiLog = { lines: MyAiLogLine[]; wakeSetByOwner: boolean };
 
 const LOG_WORDS: Record<string, string> = {
 	post: 'post', post_refused: 'post_refused', write_refused: 'write_refused',
+	ai_space_closed: 'space_closed', ai_space_opened: 'space_opened',
 	channel_granted: 'room_in', channel_revoked: 'room_out',
 	ai_connected: 'address', ai_allowed: 'signed_in', ai_disconnected: 'signed_out',
 	member_ai_approved: 'approved', member_ai_paused: 'paused', member_ai_resumed: 'resumed', member_ai_retired: 'retired', disabled: 'off',
@@ -207,7 +208,8 @@ export function readMyAiLog(data: Record<string, unknown>): MyAiLog | null {
 			other: event,
 			room: typeof entry.channelId === 'string' ? entry.channelId : null,
 			place: entry.privateChat === true ? 'private_chat' : entry.hiddenRoom === true ? 'hidden_room' : null,
-			reason: typeof entry.reason === 'string' ? entry.reason : '',
+			// The kind of refusal stands before its sentence.
+			reason: typeof entry.reason === 'string' ? entry.reason.replace(/^(Forbidden|Bad request|Not found|Conflict|Too many requests): /i, '') : '',
 			by: BY_A_PERSON.has(key) && typeof entry.actorUserId === 'number' ? entry.actorUserId : null
 		};
 	});

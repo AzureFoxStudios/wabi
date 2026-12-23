@@ -46,8 +46,8 @@ computer, resume, claim, recovery. Differences from the record:
   with nobody. So a member's AI opens to nobody but the owner until it is marked again; the owner sets the marks again. Taking the file away by hand is
   different: then no bot is marked.
 
-The mark covers Assistant requests only. A marked bot in a chat room still answers an @-mention there, and
-an AI invite works for the member who pressed Allow. The screen says so.
+When this was built the mark covered Assistant requests only. Since 23 December a marked bot also answers in chat only its member
+and their AIs ([how](2026-12-23-members-own-ai.md#the-owners-second-switch)). An AI invite works for the member who pressed Allow, apart from chat answers.
 
 ## 3. How much an AI writes outside chat
 

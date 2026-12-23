@@ -94,10 +94,9 @@
 </script>
 
 <div class="my-ai" aria-busy={reading || sending}>
-	<section class="settings-block" aria-labelledby="{uid}-intro">
-		<h3 class="settings-block__title" id="{uid}-intro">{$_('settings.tabs.my_ai')}</h3>
+	<section class="settings-block" aria-label={$_('settings.tabs.my_ai')}>
 		<p class="settings-block__hint">{$_('my_ai.intro')}</p>
-		<h4 class="know-title" id="{uid}-know">{$_('my_ai.know')}</h4>
+		<h3 class="know-title" id="{uid}-know">{$_('my_ai.know')}</h3>
 		<ul class="know" aria-labelledby="{uid}-know">
 			{#each ['know_cost', 'know_read', 'know_name', 'know_reach'] as key (key)}<li>{$_(`my_ai.${key}`)}</li>{/each}
 		</ul>
@@ -168,7 +167,8 @@
 <style>
 	.my-ai { display: grid; gap: 24px; min-width: 0; font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
 	.my-ai > * { min-width: 0; }
-	p { margin: 0; overflow-wrap: anywhere; }
+	p { overflow-wrap: anywhere; }
+	p:not(.settings-block__hint) { margin: 0; }
 	.my-ai > p, form p, .over p { color: var(--w-mute); }
 	.know-title { margin: 14px 0 4px; font: 600 calc(13.5px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
 	.know { display: grid; gap: 4px; max-width: 68ch; margin: 0; padding-inline-start: 1.2em; color: var(--w-mute); }
@@ -187,6 +187,6 @@
 	.over li { display: grid; gap: 4px; min-width: 0; padding: 12px 0; border-top: var(--w-bw, 1px) solid var(--w-line); }
 	@media (max-width: 640px) {
 		form button { justify-self: stretch; min-height: 44px; }
-		summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; }
+		summary { padding: 12px 0; }
 	}
 </style>

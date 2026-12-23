@@ -71,6 +71,7 @@ try {
 	};
 	const beans = await room('beans', [hana, milo, guest]), hearth = await room('hearth', [hana]);
 	await room('attic', [milo]);
+	await room('shed', [hana]);
 	await done(api(`/server-center/ai-spaces/${hearth}`, { token: owner.token, method: 'PUT', body: { mode: 'human' } }), 'a human space');
 	for (const person of [owner, hana, milo]) await done(api('/server-center/reception/complete', { token: person.token, body: {} }), 'welcomed');
 	const errors = [];
@@ -85,9 +86,9 @@ try {
 	const guestSettings = await openSettings(guestPage, 'Appearance');
 	assert.equal(await guestSettings.getByRole('tab', { name: 'My AI' }).count(), 0);
 	await guestPage.getByRole('combobox', { name: 'Search settings' }).fill('claude');
-	assert.equal(await guestPage.getByRole('option').count(), 0, 'nor does the search name it');
+	assert.equal(await guestPage.getByRole('option').filter({ hasText: 'My AI' }).count(), 0, 'nor does the search name it');
 	for (const [path, body] of [['mine'], ['rooms?botUserId=1'], ['request', { username: 'guest_ai' }]]) assert.equal((await api(`/bot/member-ai/${path}`, { token: guest.token, method: body ? 'POST' : 'GET', body })).status, 403);
-	await guestPage.close();
+	// Closed, the tab would end the guest's visit.
 	ok('a guest has no such page, and the server refuses a guest who asks it directly');
 
 	// ── Asking, with the keyboard alone ─────────────────────────────────────
@@ -200,7 +201,7 @@ try {
 
 	// ── Who may call it ─────────────────────────────────────────────────────
 	const says = async (person, content) => (await done(api('/messages', { token: person.token, body: { channel_id: beans, content } }), content)).id;
-	const answers = async (to, text) => client.tool('send_chat_message', { roomId: beans, replyTo: to, text });
+	const answers = async (to, text) => client.tool('reply_in_chat', { roomId: beans, messageId: to, text });
 	const own = await answers(await says(hana, '@wren_fixture which beans?'), 'The brown ones.');
 	assert.ok(!own.refused, own.refused);
 	const refused = await answers(await says(milo, '@wren_fixture and the peas?'), 'The green ones.');
@@ -229,7 +230,7 @@ try {
 	await card.getByText('The server owner has turned off that members let their AIs into rooms.').waitFor();
 	assert.equal(await people.getAttribute('aria-checked'), 'false');
 	assert.equal(await box.isDisabled(), false, 'taking it out still works');
-	assert.equal(await card.getByRole('checkbox', { name: '#general' }).isDisabled().catch(() => true), true);
+	assert.equal(await card.getByRole('checkbox', { name: '#shed' }).isDisabled(), true);
 	ok('what the owner closed is said, and only what the server accepts is offered');
 
 	// ── What it did ─────────────────────────────────────────────────────────

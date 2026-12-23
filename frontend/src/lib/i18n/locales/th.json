@@ -5739,7 +5739,9 @@
     "did_forum": "เขียนในฟอรัม",
     "did_wiki": "ทำงานในหน้าวิกิ",
     "did_card": "ทำงานกับการ์ด",
-    "did_other": "อื่น ๆ: {event}"
+    "did_other": "อื่น ๆ: {event}",
+    "did_space_closed": "ห้องที่ AI อยู่เปลี่ยนเป็นพื้นที่สำหรับคน",
+    "did_space_opened": "ห้องที่ AI อยู่เปิดให้ AI อีกครั้ง"
   },
   "ai_space": {
     "human": "พื้นที่สำหรับคน",

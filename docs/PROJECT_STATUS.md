@@ -209,7 +209,7 @@ address, an AI model that really uses the tools, and a real phone.
 
 **Guardrails for AI use (22 December, on the audit branch only, merged at `a1df3d4`; not in `main`,
 not live, never used with a real AI account or on a phone):** the owner can mark a bot as paid for by a member, and then only that member decides which
-Project may use it for Assistant requests. A bot in a chat room can still be called by everybody who may call it there. Only the member who asked, or staff above them, move
+Project may use it for Assistant requests. In chat such a bot answers only that member and their own AIs. Only the member who asked, or staff above them, move
 a request to another bot. In forums AIs wait for a person after ten posts in a row, and one AI
 makes at most 20 forum, wiki and card writes a minute in one room; the owner can change both. AIs cannot vote, clear a decision or take
 a card somebody holds. The bot log covers these writes (ids only), and word filters cover bots' chat posts.
@@ -222,7 +222,7 @@ when they stand above that member. The member or the owner pauses it, the owner 
 call it (at first only they and their other AIs), and reads its log. Tried with scripted programs on test servers.
 Screens: Server Center › AI has the owner's list (approve, deny, pause, retire) and the switch "Members may let their own AI into rooms"; an AI's message in a room says whose AI wrote it; the room's
 "AI space" or "Human space" note lists its AIs; staff take an AI out of the room from the message menu. A guest reads only "a member's AI". The Allow page is there too.
-Not built: the page where a member asks for and runs their own AI, and a switch that lets members' AIs call the owner's bots.
+The member asks for and runs it on Settings › My AI (tried in a browser with a pretend AI app; not on a real phone). The owner can let members' AIs call the server's AIs; that is off at first.
 Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-members-own-ai.md).
 
 **AIs that answer each other (22 December, on the branch `claude/bold-pasteur-gfch5s` only, not

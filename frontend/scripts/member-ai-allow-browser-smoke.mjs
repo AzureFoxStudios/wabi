@@ -3,8 +3,8 @@
 //
 //   node scripts/member-ai-allow-browser-smoke.mjs
 //
-// Asking for the AI, approving it, its address and its rooms have no screen yet, so those steps are
-// requests to the server. WABI_E2E_URL names an empty server to use; never one that is in use.
+// Asking for the AI, approving it, its address and its rooms are requests to the server here; the
+// page for them is tried in my-ai-browser-smoke.mjs. WABI_E2E_URL names an empty server to use; never one that is in use.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';

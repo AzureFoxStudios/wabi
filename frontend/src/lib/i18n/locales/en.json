@@ -5739,7 +5739,9 @@
     "did_forum": "Wrote in a forum",
     "did_wiki": "Worked on a wiki page",
     "did_card": "Worked on a card",
-    "did_other": "Other: {event}"
+    "did_other": "Other: {event}",
+    "did_space_closed": "A room it is in became a human space",
+    "did_space_opened": "A room it is in opened to AIs again"
   },
   "ai_space": {
     "human": "Human space",
