@@ -3,7 +3,7 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import { buildReverseImageSearchUrl, getReverseImageSearchProvider } from '$lib/imageUtilities';
+	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
 	import MediaViewer from './message/MediaViewer.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -110,8 +110,9 @@
 		run();
 	}
 
+	const local = $derived(!shown || staysOnDevice(shown));
 	async function copyLink(): Promise<void> {
-		if (!shown || !navigator.clipboard) return;
+		if (!shown || local || !navigator.clipboard) return;
 		await navigator.clipboard.writeText(shown).catch((error) => console.warn('Failed to copy image link:', error));
 	}
 	async function copyImage(): Promise<void> {
@@ -127,10 +128,10 @@
 		}
 	}
 	function reverseSearch(): void {
-		if (shown) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
+		if (shown && !local) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
 	}
 	async function share(): Promise<void> {
-		if (!shown) return;
+		if (!shown || local) return;
 		try {
 			if (navigator.share) return await navigator.share({ url: shown, title: name });
 		} catch {
@@ -153,16 +154,16 @@
 			<button type="button" class="w-btn w-btn--quiet zoom" aria-label={$_('messages.viewer.reset_zoom')} title={$_('messages.viewer.reset_zoom')} onclick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
 			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
 			<span class="part" aria-hidden="true"></span>
-			{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}
+			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
 			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
 			<Menu
 				label={$_('messages.viewer.more_actions')}
 				triggerLabel={$_('messages.viewer.more_actions')}
 				align="end"
 				items={[
-					{ id: 'link', label: $_('messages.viewer.copy_image_link'), icon: 'link', onSelect: () => void copyLink() },
+					...(local ? [] : [{ id: 'link', label: $_('messages.viewer.copy_image_link'), icon: 'link', onSelect: () => void copyLink() }] as const),
 					{ id: 'image', label: $_('messages.viewer.copy_image'), icon: 'copy', onSelect: () => void copyImage() },
-					{ id: 'search', label: $_('messages.viewer.reverse_search'), icon: 'search', onSelect: reverseSearch }
+					...(local ? [] : [{ id: 'search', label: $_('messages.viewer.reverse_search'), icon: 'search', onSelect: reverseSearch }] as const)
 				]}
 			>
 				<Icon name="more" />
