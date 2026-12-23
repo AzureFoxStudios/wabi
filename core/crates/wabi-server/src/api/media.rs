@@ -20,7 +20,6 @@ use std::{
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 use crate::api::auth::handle_turn_credentials;
-use crate::api::media_node_catalog;
 use crate::auth_extractor::{AuthUser, OptionalAuthUser};
 use crate::jobs::JobStatus;
 use crate::media::{MediaRoom, MediaRoomError, MediaRoomStatus};
@@ -175,7 +174,7 @@ async fn ensure_media_room(
     let mut assigned_now = false;
     if room.status == MediaRoomStatus::Pending {
         let nodes = state.node_registry.list_nodes().await;
-        let catalog = media_node_catalog::global(&state.config.data_dir);
+        let catalog = &state.media_nodes;
         let preferred_region = preferred_media_region();
         let advertisements = catalog.list().await;
         let selected = catalog
@@ -608,7 +607,7 @@ async fn create_livekit_token(
         .clone()
         .ok_or(MediaApiError::Unavailable)?;
 
-    let advertisement = media_node_catalog::global(&state.config.data_dir)
+    let advertisement = state.media_nodes
         .get(&node_id)
         .await
         .ok_or(MediaApiError::Unavailable)?;
@@ -913,7 +912,7 @@ async fn media_runtime_snapshot(
 
     let nodes = state.node_registry.list_nodes().await;
     let preferred_region = preferred_media_region();
-    let selected = media_node_catalog::global(&state.config.data_dir)
+    let selected = state.media_nodes
         .select(&nodes, 1, preferred_region.as_deref())
         .await
         .filter(|selection| selection.provider == "livekit");

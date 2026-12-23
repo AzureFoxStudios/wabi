@@ -9393,7 +9393,7 @@
   },
   "bot_workspace": {
     "label": "Permitir que los bots cambien cosas en este chat",
-    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki. Cada intento queda anotado en el registro de bots del propietario del servidor.",
+    "hint": "Desactivado: los bots de aquí pueden leer y responder, pero no cambiar notas, pizarras, álbumes, publicaciones del foro ni páginas de la wiki, subir archivos ni participar en llamadas. Cada intento queda anotado en el registro de bots del propietario del servidor.",
     "short": "Los bots pueden editar aquí",
     "short_on": "Los bots pueden editar",
     "short_off": "Los bots solo leen",

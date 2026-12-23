@@ -40,7 +40,7 @@ impl AddonSwitches {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        std::fs::write(&path, serde_json::to_vec_pretty(self)?)?;
+        crate::sidecar_store::write_whole(&path, &serde_json::to_vec_pretty(self)?)?;
         Ok(())
     }
 

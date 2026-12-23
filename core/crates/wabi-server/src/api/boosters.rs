@@ -237,13 +237,10 @@ async fn policy(
             }
         }
     }
-    let tmp = state.boosters.policy_path.with_extension("json.tmp");
-    tokio::fs::write(
-        &tmp,
-        serde_json::to_vec(&req).map_err(|e| AppError::Internal(e.to_string()))?,
-    )
-    .await?;
-    tokio::fs::rename(tmp, &state.boosters.policy_path).await?;
+    crate::sidecar_store::write_whole(
+        &state.boosters.policy_path,
+        &serde_json::to_vec(&req).map_err(|e| AppError::Internal(e.to_string()))?,
+    )?;
     data.enabled = req.enabled;
     if !req.enabled {
         data.sessions.clear();
