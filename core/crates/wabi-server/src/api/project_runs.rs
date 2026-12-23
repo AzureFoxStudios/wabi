@@ -314,8 +314,20 @@ async fn may_move_run(state: &AppState, actor: i64, creator: i64) -> bool {
 async fn may_spend(state: &AppState, bot: u64, run: &ProjectRun) -> Result<bool> {
     bot_sponsor::may_use(state, bot, run.created_by_user_id, &run.channel_id).await
 }
-/// Stop a run whose bot may not be used for it (any more). A member can resume it
-/// once the bot is shared, or on another bot.
+/// Why this bot may not go on with this run, as the run then says it.
+async fn why_stop(state: &AppState, bot: u64, run: &ProjectRun) -> Result<Option<&'static str>> {
+    if bot_sponsor::requester_is_out(state, run.created_by_user_id, &run.channel_id).await?.is_some() {
+        return Ok(Some(bot_sponsor::WAITING_FOR_PERSON));
+    }
+    match may_spend(state, bot, run).await {
+        Ok(true) => Ok(None),
+        Ok(false) => Ok(Some(bot_sponsor::WAITING)),
+        Err(AppError::ServiceUnavailable(_)) => Ok(Some(bot_sponsor::WAITING_UNREADABLE)),
+        Err(error) => Err(error),
+    }
+}
+/// Stop a run whose bot may not be used for it (any more), or whose person is
+/// gone. A member can resume it once that is over, or cancel it.
 async fn stop_unpaid(state: &AppState, run: &mut ProjectRun, actor: u64, why: &str) -> Result<()> {
     run.status = "paused".into();
     run.checkpoint = why.into();
@@ -328,12 +340,7 @@ async fn stop_unpaid(state: &AppState, run: &mut ProjectRun, actor: u64, why: &s
 async fn stop_unpaid_runs_of(state: &AppState, bot: u64, channel: &str) -> Result<()> {
     let going = |run: &ProjectRun| run.status == "running" && run.bot_user_id == bot && run.pending.is_none();
     for found in state.wdb.project_runs(channel)?.into_iter().filter(going) {
-        let why = match may_spend(state, bot, &found).await {
-            Ok(true) => continue,
-            Ok(false) => bot_sponsor::WAITING,
-            Err(AppError::ServiceUnavailable(_)) => bot_sponsor::WAITING_UNREADABLE,
-            Err(error) => return Err(error),
-        };
+        let Some(why) = why_stop(state, bot, &found).await? else { continue };
         let _write = state.wdb.project_run_write.lock().await;
         let mut run = get(state, channel, &found.run_id)?;
         if going(&run) {
@@ -562,8 +569,6 @@ async fn claim(
                 "Only the assigned bot may claim this run".into(),
             ));
         }
-        crate::channel_access::require_participation_of_other(&state, run.created_by_user_id as i64, &channel)
-            .await?;
         let recovery = run.status == "running" && run.lease_until_micros <= now();
         if run.revision != p.expected_revision
             || !(run.status == "queued" || recovery)
@@ -618,7 +623,20 @@ async fn claim(
         } else if recovery || run.target_worker_id.is_some() || run.bot_user_id != auth.user_id as u64 {
             return Err(conflict());
         }
-        // Refused before a recovery is counted: it was not used.
+        // Nobody works for somebody who is out. After a timeout the request can still
+        // go on; of somebody who is gone it stops, so that it holds up no other request.
+        if let Some(refusal) = bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await? {
+            if bot_sponsor::requester_is_gone(&state, run.created_by_user_id, &channel).await? {
+                stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING_FOR_PERSON).await?;
+            }
+            return Err(refusal);
+        }
+        // Refused before a recovery is counted: it was not used. Another chosen
+        // backup may still be allowed, so the run is left as it is for that one.
+        if used_recovery {
+            bot_sponsor::require_may_use(&state, auth.user_id as u64, run.created_by_user_id, &channel).await
+                .map_err(|error| if matches!(error, AppError::Forbidden(_)) { AppError::Conflict(bot_sponsor::NOT_SHARED.into()) } else { error })?;
+        }
         if !may_spend(&state, auth.user_id as u64, &run).await? {
             stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING).await?;
             return Err(AppError::Conflict(bot_sponsor::NOT_SHARED.into()));
@@ -727,9 +745,18 @@ async fn control(
             ));
         }
         if p.action == "resume" {
-            // The work is done for whoever asked, so their right counts, not that of who resumes.
+            if bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await?.is_some() {
+                return Err(AppError::Forbidden(
+                    "The person who asked for this cannot take part in this Project right now. You can cancel it, take it over, or ask again yourself".into(),
+                ));
+            }
+            // The work is done for whoever asked, so the bot must be open to them. And
+            // to whoever resumes: nobody else starts a member's paid AI again, or
+            // sends that member's own request on to it, unless it is shared here.
             let bot = target.as_ref().map_or(run.bot_user_id, |target| target.bot_user_id);
-            bot_sponsor::require_may_use(&state, bot, run.created_by_user_id, &channel).await?;
+            for person in [run.created_by_user_id, auth.user_id as u64] {
+                bot_sponsor::require_may_use(&state, bot, person, &channel).await?;
+            }
         }
         let active = matches!(run.status.as_str(), "queued" | "running" | "paused");
         match p.action.as_str() {
@@ -793,12 +820,12 @@ async fn step(
                     "Only the assigned bot may advance this run".into(),
                 ));
             }
-            crate::channel_access::require_participation_of_other(
-                &state,
-                run.created_by_user_id as i64,
-                &channel,
-            )
-            .await?;
+            if let Some(refusal) = bot_sponsor::requester_is_out(&state, run.created_by_user_id, &channel).await? {
+                if run.status == "running" && run.attempt == p.attempt && run.pending.is_none() {
+                    stop_unpaid(&state, &mut run, auth.user_id as u64, bot_sponsor::WAITING_FOR_PERSON).await?;
+                }
+                return Err(refusal);
+            }
             uuid::Uuid::parse_str(&p.operation_id)
                 .map_err(|_| AppError::BadRequest("operationId must be a UUID".into()))?;
             if let Some(old) = run.steps.iter().find(|s| s.operation_id == p.operation_id) {

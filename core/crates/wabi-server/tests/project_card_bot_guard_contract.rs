@@ -112,3 +112,27 @@ async fn an_assistant_step_is_held_to_the_same() {
     assert_eq!(task(&w, &id)["notes"], "Dug");
     assert!(w.log(bot.id).await.iter().filter(|line| line["event"] == "card_edited").count() == 1, "a rejected step is no write");
 }
+
+/// Finished, scrapped or in the archive, a card leaves the board. A card that a
+/// person holds, or that waits for a decision, is closed by people.
+#[tokio::test]
+async fn an_ai_account_does_not_close_a_card_that_is_not_its_own_or_waits_for_a_decision() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let hana = w.person(w.hana);
+    let held = new_card(&w, &hana, json!({"assigneeUserId": w.hana})).await;
+    let asking = new_card(&w, &hana, json!({"assigneeUserId": bot.id, "decision": question("Fish?")})).await;
+    for status in ["done", "scrapped", "archived"] {
+        for (card, holder) in [(&held, w.hana), (&asking, bot.id)] {
+            let (code, why) = put(&w, &bot.key, card, json!({"status": status, "assigneeUserId": holder})).await;
+            assert!(code == 403 && why.to_string().contains("cannot finish"), "{status} {code} {why}");
+        }
+    }
+    assert_eq!(put(&w, &bot.key, &held, json!({"status": "in_progress", "assigneeUserId": w.hana})).await.0, 200);
+    let own = new_card(&w, &hana, json!({"assigneeUserId": bot.id})).await;
+    assert_eq!(put(&w, &bot.key, &own, json!({"status": "done", "assigneeUserId": bot.id})).await.0, 200);
+    assert_eq!(put(&w, &hana, &asking, json!({"status": "done", "assigneeUserId": bot.id})).await.0, 200);
+    // A finished card stays open to a note of an AI.
+    assert_eq!(put(&w, &hana, &held, json!({"status": "done", "assigneeUserId": w.hana})).await.0, 200);
+    assert_eq!(put(&w, &bot.key, &held, json!({"status": "done", "assigneeUserId": w.hana, "notes": "Dug"})).await.0, 200);
+}

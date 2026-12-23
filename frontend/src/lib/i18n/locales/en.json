@@ -4448,6 +4448,7 @@
     "move_requester_only": "Only the person who asked, or staff above them, can move this to another bot.",
     "bot_sponsored": "marked as paid for by a member, who has not shared it with this Project",
     "waiting_not_shared": "Waiting: the member who is marked as paying for this bot has not shared it with this Project. Resume it when the bot is shared, or cancel it.",
+    "waiting_for_person": "Waiting: the person who asked for this cannot take part in this Project right now. It can be cancelled, or taken over.",
     "waiting_unreadable": "Waiting: the server cannot read who pays for which bot. The server owner can repair that on this page.",
     "bots_paused_banner": "Bots are paused on this server right now. You can still send a request: it is saved and waits. It can start after bots are resumed, once a worker program for this Project’s bot is running. You can cancel a waiting request at any time. The server’s owner decides when bots resume.",
     "bots_paused_banner_readonly": "Bots are paused on this server right now. Waiting requests can start after bots are resumed.",
@@ -6798,7 +6799,7 @@
     "sponsor_unreadable": "The server cannot read who pays for which bot. Until this is repaired, no Assistant request starts, with any bot.",
     "sponsor_unreadable_member": "The server cannot read who pays for which bot, so no Assistant request can start. Ask the server owner to repair it on this page.",
     "sponsor_repair": "Repair…",
-    "sponsor_reset_question": "The damaged file is kept aside. Every bot is then marked as yours and shared with nobody, so that no member’s AI is used by mistake. After that you set each mark again.",
+    "sponsor_reset_question": "The damaged file is kept aside. Every bot is then marked as yours and shared with nobody, so that nobody but you can use them. After that you set each mark again.",
     "sponsor_reset": "Start again"
   },
   "pw": {

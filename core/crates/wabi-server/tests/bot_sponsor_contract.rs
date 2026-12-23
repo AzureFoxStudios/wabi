@@ -142,7 +142,8 @@ async fn sponsored_bots_work_only_for_their_sponsor_or_shared_projects() {
     }
     assert_eq!(w.control(w.milo, &his_ask, "resume", Some(&c_his)).await.0, 200, "his own bot for his own request");
     assert_eq!(w.control(w.milo, &his_ask, "cancel", None).await.0, 200);
-    assert_eq!(w.control(w.milo, &her_ask, "resume", None).await.0, 200, "anybody may let her request go on");
+    assert_eq!(w.control(w.milo, &her_ask, "resume", None).await.0, 403, "nobody else starts her paid AI again");
+    assert_eq!(w.control(w.hana, &her_ask, "resume", None).await.0, 200);
     assert_eq!(w.claim(&hers, &her_ask, None).await.0, 200);
     assert_eq!(w.control(w.owner, &her_ask, "takeover", None).await.0, 200, "stopping work is always possible");
 
@@ -172,7 +173,7 @@ async fn a_refused_recovery_does_not_use_one_up() {
     w.share(w.milo, &paid, &w.project, false).await;
     assert_eq!(w.claim(&paid, &run, Some(&backup)).await.0, 409);
     let stopped = w.stored(&run);
-    assert_eq!((&stopped["status"], &stopped["recoveryCount"]), (&json!("paused"), &json!(0)));
+    assert_eq!((&stopped["status"], &stopped["recoveryCount"]), (&json!("running"), &json!(0)), "left as it is for another backup");
     w.share(w.milo, &paid, &w.project, true).await;
     assert_eq!(w.control(w.hana, &run, "resume", None).await.0, 200);
     let id = first.clone();
@@ -273,7 +274,7 @@ async fn a_banned_member_no_longer_spends_a_shared_bot() {
     w.share(w.hana, &bot, &w.project, true).await;
     let run = w.asked(w.milo, &bot, json!({})).await;
     ban(&w, w.milo).await;
-    assert_eq!(w.claim(&bot, &run, None).await.0, 409);
+    assert_eq!(w.claim(&bot, &run, None).await.0, 403);
     assert_eq!(w.stored(&run)["status"], "paused");
 }
 
@@ -401,4 +402,130 @@ async fn a_key_change_in_the_middle_never_hangs() {
         key = format!("Bot {}", tokio::time::timeout(std::time::Duration::from_secs(20), rotation).await.expect("the key change hung").unwrap());
         w.control(w.milo, &run, "cancel", None).await;
     }
+}
+
+async fn seen_by(w: &World, bot: &Bot, run: &Value) -> Value {
+    let (status, list) = w.call(Method::GET, &format!("/projects/{}/runs", w.project), &bot.key, json!({})).await;
+    assert_eq!(status, 200, "{list}");
+    list["runs"].as_array().unwrap().iter().find(|row| row["runId"] == run["runId"]).unwrap().clone()
+}
+
+/// The member asked the server's own bot. Staff may send that request to another
+/// bot, but not to the member's own paid one, which the member never chose.
+#[tokio::test]
+async fn staff_do_not_send_a_members_request_on_to_that_members_paid_bot() {
+    let w = world().await;
+    let (hers, open) = (w.bot("hers", &[&w.project]).await, w.bot("open", &[&w.project]).await);
+    let computer = w.computer(&hers, &w.project).await;
+    w.mark(&hers, Some(w.hana)).await;
+    let run = w.asked(w.hana, &open, json!({})).await;
+    assert_eq!(w.control(w.hana, &run, "pause", None).await.0, 200);
+    for staff in [w.moderator, w.admin, w.owner] {
+        assert_eq!(w.control(staff, &run, "resume", Some(&computer)).await.0, 403);
+    }
+    assert_eq!(w.stored(&run)["status"], "paused");
+    assert_eq!(w.control(w.hana, &run, "resume", Some(&computer)).await.0, 200);
+}
+
+/// She paused her own request on her own bot. Nobody else starts it again.
+#[tokio::test]
+async fn only_the_member_starts_their_own_paused_request_again() {
+    let w = world().await;
+    let hers = w.bot("hers", &[&w.project]).await;
+    w.mark(&hers, Some(w.hana)).await;
+    let run = w.asked(w.hana, &hers, json!({"mode": "chat"})).await;
+    assert_eq!(w.claim(&hers, &run, None).await.0, 200);
+    assert_eq!(w.control(w.hana, &run, "pause", None).await.0, 200);
+    for other in [w.milo, w.moderator, w.owner] {
+        let (status, answer) = w.control(other, &run, "resume", None).await;
+        assert_eq!(status, 403, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains(NOT_SHARED));
+    }
+    w.share(w.hana, &hers, &w.project, true).await;
+    assert_eq!(w.control(w.milo, &run, "resume", None).await.0, 200, "shared, so everybody here may");
+    assert_eq!(w.control(w.milo, &run, "pause", None).await.0, 200);
+    w.share(w.hana, &hers, &w.project, false).await;
+    assert_eq!(w.control(w.hana, &run, "resume", None).await.0, 200);
+}
+
+/// Whoever asked is gone: the run stops before the next AI call, on every bot,
+/// and does not hold up the other requests of the Project.
+#[tokio::test]
+async fn a_request_stops_when_the_person_who_asked_is_gone() {
+    for marked in [false, true] {
+        for how in ["leaves", "banned here", "banned", "switched off"] {
+            for begun in [false, true] {
+                let w = world().await;
+                let bot = w.bot("bot", &[&w.project]).await;
+                if marked {
+                    w.mark(&bot, Some(w.hana)).await;
+                    w.share(w.hana, &bot, &w.project, true).await;
+                }
+                let run = w.asked(w.milo, &bot, json!({})).await;
+                if begun {
+                    assert_eq!(w.claim(&bot, &run, None).await.0, 200);
+                }
+                let bans = w.state.get_blacklist().await.unwrap();
+                match how {
+                    "leaves" => w.leave(&w.project, w.milo).await,
+                    "banned here" => bans.restrict_channel(&w.project, w.milo as i64, "x", None).await.unwrap(),
+                    "banned" => bans.add_user(w.milo as i64, "x", None).await.unwrap(),
+                    _ => w.state.wdb.delete_user(w.milo).await.unwrap(),
+                }
+                let case = format!("marked={marked} {how} begun={begun}");
+                if begun {
+                    let late = json!({"title": "Late", "status": "todo", "priority": "low"});
+                    // Either way of asking stops it: the step, or the list before the next AI call.
+                    if how == "banned" {
+                        assert_eq!(w.step(&bot, &run, "create_card", late).await.0, 403, "{case}");
+                    }
+                    let seen = seen_by(&w, &bot, &run).await;
+                    assert_eq!(seen["status"], "paused", "{case}");
+                    assert!(seen["checkpoint"].as_str().unwrap().starts_with("Waiting: the person who asked"), "{case}: {seen}");
+                } else {
+                    assert_eq!(w.claim(&bot, &run, None).await.0, 403, "{case}");
+                }
+                // A ban from one room can run out: a request nobody began waits for that.
+                let waits = how == "banned here" && !begun;
+                assert_eq!(w.stored(&run)["status"], if waits { "queued" } else { "paused" }, "{case}");
+                assert!(w.state.wdb.list_project_tasks(&w.project).unwrap().is_empty(), "{case}");
+                assert_eq!(w.control(w.hana, &run, "resume", None).await.0, 403, "{case}");
+                // The next request is not held up.
+                let next = w.asked(w.hana, &bot, json!({})).await;
+                assert_eq!(w.claim(&bot, &next, None).await.0, 200, "{case}");
+            }
+        }
+    }
+}
+
+/// One chosen backup lost its share. The other one still recovers the run.
+#[tokio::test]
+async fn a_backup_without_a_share_leaves_the_run_to_the_other_backup() {
+    let w = world().await;
+    let (first, paid, other) = (w.bot("a", &[&w.project]).await, w.bot("paid", &[&w.project]).await, w.bot("b", &[&w.project]).await);
+    let (at_first, at_paid, at_other) = (w.computer(&first, &w.project).await, w.computer(&paid, &w.project).await, w.computer(&other, &w.project).await);
+    w.mark(&paid, Some(w.hana)).await;
+    w.share(w.hana, &paid, &w.project, true).await;
+    let run = w.asked(w.milo, &first, json!({"workerId": at_first, "recoveryPolicy": {"automatic": true, "backupWorkerIds": [at_paid, at_other], "maxRecoveries": 1}})).await;
+    assert_eq!(w.claim(&first, &run, Some(&at_first)).await.0, 200);
+    w.share(w.hana, &paid, &w.project, false).await;
+    w.lose_contact(&run).await;
+    assert_eq!(w.claim(&paid, &run, Some(&at_paid)).await.0, 409);
+    let (status, taken) = w.claim(&other, &run, Some(&at_other)).await;
+    assert_eq!((status, &taken["recoveryCount"]), (200, &json!(1)), "{taken}");
+}
+
+/// The bot log has a line for what changed, not for what was asked.
+#[tokio::test]
+async fn sharing_the_same_again_or_a_made_up_room_is_no_line_in_the_log() {
+    let w = world().await;
+    let bot = w.bot("paid", &[&w.project]).await;
+    w.mark(&bot, Some(w.hana)).await;
+    for _ in 0..3 {
+        assert_eq!(w.share(w.hana, &bot, "made-up", false).await.0, 200);
+        assert_eq!(w.share(w.hana, &bot, &w.project, true).await.0, 200);
+    }
+    assert_eq!(w.share(w.owner, &bot, &w.project, false).await.0, 200);
+    let events: Vec<_> = w.log(bot.id).await.iter().map(|line| line["event"].clone()).collect();
+    assert_eq!(events, ["sponsor_set", "sponsor_shared", "sponsor_unshared"]);
 }

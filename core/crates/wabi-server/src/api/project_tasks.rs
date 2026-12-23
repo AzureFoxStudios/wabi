@@ -217,6 +217,7 @@ pub(crate) async fn validate_assignee(
 // The helper programs repeat both to their AI, word for word (a test compares them).
 pub(super) const DECISION_OF_PEOPLE: &str = "An AI account can raise a decision on a card but cannot change or clear one. A person does that.";
 pub(super) const CARD_OF_ANOTHER: &str = "This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.";
+pub(super) const CLOSING_OF_PEOPLE: &str = "This card is held by someone else or waits for a decision. An AI account cannot finish, scrap or archive it. A person does that.";
 
 /// People decide, and a card belongs to whoever holds it. An AI account may ask
 /// for a decision on a card that has none, and let go of a card it holds itself.
@@ -232,10 +233,15 @@ pub(crate) fn bot_card_guard(
             ));
         }
     }
-    if existing.assignee_user_id.is_some_and(|holder| holder != bot && fields.assignee_user_id != Some(holder)) {
+    let of_another = existing.assignee_user_id.is_some_and(|holder| holder != bot);
+    if of_another && fields.assignee_user_id != existing.assignee_user_id {
         return Err(AppError::Forbidden(
             CARD_OF_ANOTHER.into(),
         ));
+    }
+    let closes = fields.status != existing.status && matches!(fields.status.as_str(), "done" | "scrapped" | "archived");
+    if closes && (of_another || existing.decision.is_some()) {
+        return Err(AppError::Forbidden(CLOSING_OF_PEOPLE.into()));
     }
     Ok(())
 }

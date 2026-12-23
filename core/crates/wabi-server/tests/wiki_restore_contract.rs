@@ -33,3 +33,24 @@ async fn an_earlier_text_comes_back_in_one_step_after_an_ai_wrote_over_it() {
     // And the AI cannot write over it again at once with what it knew.
     assert_ne!(w.call(Method::PUT, &at, &bot.key, over).await.0, 200);
 }
+
+/// A deleted page is gone for good, so an AI deletes only what nobody else wrote on.
+#[tokio::test]
+async fn an_ai_does_not_delete_a_page_a_person_wrote_on() {
+    let w = world().await;
+    let bot = w.bot("ai", &[&w.project]).await;
+    let milo = w.person(w.milo);
+    let pages = format!("/wiki/{}/pages", w.project);
+    let new = || w.call(Method::POST, &pages, &bot.key, json!({"title": "Pond", "body": "Stub of an AI"}));
+    let (shared, own) = (new().await.1, new().await.1);
+    let gone = |page: &Value| format!("{pages}/{}?expectedUpdatedAtMicros={}", page["pageId"].as_str().unwrap(), page["updatedAtMicros"]);
+    let at = format!("{pages}/{}", shared["pageId"].as_str().unwrap());
+    let (_, worked) = w.call(Method::PUT, &at, &milo, json!({"expectedUpdatedAtMicros": shared["updatedAtMicros"], "title": "Pond", "body": "Hours of work"})).await;
+    let (status, why) = w.call(Method::DELETE, &gone(&worked), &bot.key, json!({})).await;
+    assert_eq!(status, 403, "{why}");
+    // Also after the AI has written over it: the person's text is one of the versions.
+    let (_, over) = w.call(Method::PUT, &at, &bot.key, json!({"expectedUpdatedAtMicros": worked["updatedAtMicros"], "title": "Pond", "body": "AI again"})).await;
+    assert_eq!(w.call(Method::DELETE, &gone(&over), &bot.key, json!({})).await.0, 403);
+    assert_eq!(w.call(Method::GET, &at, &milo, json!({})).await.0, 200);
+    assert_eq!(w.call(Method::DELETE, &gone(&own), &bot.key, json!({})).await.0, 200, "its own page it may");
+}

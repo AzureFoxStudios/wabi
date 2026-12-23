@@ -31,6 +31,8 @@ pub const UNREADABLE: &str = "Who pays for which bot cannot be read right now, s
 pub const NOT_SHARED: &str = "This bot is marked as paid for by a member, who has not shared it with this Project";
 /// What a request says that was stopped for this reason.
 pub const WAITING: &str = "Waiting: the member who is marked as paying for this bot has not shared it with this Project";
+/// The same for a request whose person can no longer take part.
+pub const WAITING_FOR_PERSON: &str = "Waiting: the person who asked for this cannot take part in this Project right now";
 pub const WAITING_UNREADABLE: &str = "Waiting: who pays for which bot cannot be read on this server right now";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +110,8 @@ impl BotSponsors {
     }
 
     /// `sponsor` shares their bot with a Project they joined at `joined_at`.
-    pub fn share(&self, bot: u64, sponsor: u64, project: &str, joined_at: i64) -> std::result::Result<std::result::Result<(), ShareRefusal>, SidecarError> {
+    /// False when it was shared already.
+    pub fn share(&self, bot: u64, sponsor: u64, project: &str, joined_at: i64) -> std::result::Result<std::result::Result<bool, ShareRefusal>, SidecarError> {
         self.0.update(|marks| {
             let mark = marks.bots.get_mut(&bot).ok_or(ShareRefusal::NotMarked)?;
             if mark.sponsor_user_id != sponsor {
@@ -117,19 +120,25 @@ impl BotSponsors {
             if mark.shared_projects.len() >= MAX_SHARES && !mark.shared_projects.contains_key(project) {
                 return Err(ShareRefusal::TooMany);
             }
-            mark.shared_projects.insert(project.to_owned(), Share { joined_at });
+            let share = Share { joined_at };
+            if mark.shared_projects.get(project) == Some(&share) {
+                return Ok(false);
+            }
+            mark.shared_projects.insert(project.to_owned(), share);
             (mark.changed_by, mark.changed_at) = (sponsor as i64, now());
-            Ok(())
+            Ok(true)
         })
     }
 
-    pub fn withdraw(&self, bot: u64, project: &str, actor: i64) -> std::result::Result<(), SidecarError> {
+    /// False when there was no such share.
+    pub fn withdraw(&self, bot: u64, project: &str, actor: i64) -> std::result::Result<bool, SidecarError> {
         self.0.update(|marks| {
-            if let Some(mark) = marks.bots.get_mut(&bot) {
-                if mark.shared_projects.remove(project).is_some() {
-                    (mark.changed_by, mark.changed_at) = (actor, now());
-                }
+            let Some(mark) = marks.bots.get_mut(&bot) else { return false };
+            if mark.shared_projects.remove(project).is_none() {
+                return false;
             }
+            (mark.changed_by, mark.changed_at) = (actor, now());
+            true
         })
     }
 
@@ -219,6 +228,23 @@ pub async fn may_use(state: &AppState, bot: u64, asked_by: u64, project: &str) -
     Ok(joined_at(state, sponsor, project).await? == Some(share.joined_at)
         // Somebody banned meanwhile does not go on spending what a member pays.
         && is_member_in_good_standing(state, asked_by).await?)
+}
+
+/// Why nobody works for whoever asked any more, as a refusal: they are not in the
+/// Project, may not write there, or are banned or switched off. The words name nobody.
+pub async fn requester_is_out(state: &AppState, asked_by: u64, project: &str) -> Result<Option<AppError>> {
+    match crate::channel_access::require_participation_of_other(state, asked_by as i64, project).await {
+        Ok(_) if is_member_in_good_standing(state, asked_by).await? => Ok(None),
+        Ok(_) => Ok(Some(AppError::Forbidden(WAITING_FOR_PERSON.into()))),
+        Err(error @ (AppError::Forbidden(_) | AppError::NotFound(_))) => Ok(Some(error)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Left the Project, banned from the server or switched off: not over by itself,
+/// as a timeout is.
+pub async fn requester_is_gone(state: &AppState, asked_by: u64, project: &str) -> Result<bool> {
+    Ok(!crate::channel_access::is_member(state, asked_by as i64, project).await? || !is_member_in_good_standing(state, asked_by).await?)
 }
 
 /// `may_use`, as a refusal for the person who asks.

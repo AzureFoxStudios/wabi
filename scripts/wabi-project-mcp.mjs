@@ -86,7 +86,8 @@ export const limitRefusals = [
   'Waiting for a person to write here; AIs started enough threads in a row in this room, so a person has to start the next one',
   'This AI account has reached its write limit in this room. Try again in a minute.',
   'An AI account can raise a decision on a card but cannot change or clear one. A person does that.',
-  'This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.'
+  'This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.',
+  'This card is held by someone else or waits for a decision. An AI account cannot finish, scrap or archive it. A person does that.'
 ];
 const invalid = 'Invalid Wabi response.';
 const badAnswer = 'Invalid Wabi response. For a write, check its outcome before retrying.';

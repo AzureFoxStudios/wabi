@@ -79,7 +79,7 @@ async fn a_write_in_a_private_chat_has_one_line_and_names_no_chat() {
     assert_eq!(w.call(Method::POST, &pages, &bot.key, json!({"title": "P", "body": "B"})).await.0, 429);
     let lines = w.log(bot.id).await;
     let events: Vec<_> = lines.iter().map(|line| line["event"].as_str().unwrap()).collect();
-    assert_eq!(events, ["workspace_write", "workspace_write", "write_refused"]);
+    assert_eq!(events, ["workspace_write", "write_refused"], "what the limit stopped is not a write");
     assert!(lines.iter().all(|line| line["privateChat"] == true && !line.to_string().contains(group)), "{lines:?}");
 }
 

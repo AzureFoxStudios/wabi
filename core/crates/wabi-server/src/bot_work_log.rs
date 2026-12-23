@@ -60,9 +60,24 @@ pub(crate) async fn logged<T: Send + 'static>(
     .map_err(|error| AppError::Internal(format!("bot write task failed: {error}")))?
 }
 
+/// How the switch of a DM or group (`api::conversation_bots`) names this write.
+fn kind_of(event: &str) -> &'static str {
+    match event {
+        "forum_thread_created" => "forum_thread",
+        "forum_post_created" => "forum_post",
+        "forum_post_edited" => "forum_edit",
+        "forum_post_deleted" => "forum_delete",
+        "forum_solution_marked" => "forum_solution",
+        "wiki_page_created" => "wiki_create",
+        "wiki_page_edited" => "wiki_edit",
+        "wiki_page_deleted" => "wiki_delete",
+        _ => "other",
+    }
+}
+
 /// `ChannelMutationGuard::run` for a write to a forum, a wiki or a card. A
-/// person's write is only run. In a DM or group the line `workspace_write` that
-/// the chat's own switch leaves (`api::conversation_bots`) stays the only one.
+/// person's write is only run. In a DM or group the line is `workspace_write`,
+/// without the id of what was written.
 pub(crate) async fn run(
     state: &Arc<AppState>,
     auth: &AuthUser,
@@ -77,7 +92,7 @@ pub(crate) async fn run(
     }
     let (bot, channel) = (auth.user_id as u64, channel.to_owned());
     let refused = AuditEvent::new(bot, "write_refused").channel(&channel);
-    let private = crate::channel_access::is_private_chat_id(state, &channel).await.unwrap_or(false);
+    let private = crate::channel_access::is_private_chat_id(state, &channel).await.unwrap_or(true);
     let operation_state = state.clone();
     let work = async move { admission.run(&operation_state, operation).await };
     logged(state, refused, work, move |Json(answer)| {
@@ -85,7 +100,11 @@ pub(crate) async fn run(
             Target::Known(kind, id) => (kind, id),
             Target::Answered(kind, field) => (kind, answer[field].as_str().unwrap_or_default().to_owned()),
         };
-        (!private).then(|| AuditEvent::new(bot, event).channel(&channel).target(kind, &id))
+        Some(if private {
+            AuditEvent::new(bot, "workspace_write").channel(&channel).reason(kind_of(event))
+        } else {
+            AuditEvent::new(bot, event).channel(&channel).target(kind, &id)
+        })
     })
     .await
 }

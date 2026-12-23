@@ -40,6 +40,6 @@ test('the screen uses them and keeps its buttons', () => {
 	for (const word of ['waits', 'cancel', 'can start', 'worker program']) expect(texts[0].bots_paused_banner).toContain(word);
 	for (const word of ['deleted', 'refused']) expect(texts[0].bots_paused_banner).not.toContain(word);
 	expect(texts[0].waiting_behind_running).toContain('resumes, cancels or takes over');
-	for (const key of ['bots_paused_banner', 'bots_paused_banner_readonly', 'waiting_bots_paused', 'running_bots_paused', 'waiting_behind_running', 'waiting_not_shared', 'waiting_unreadable'])
+	for (const key of ['bots_paused_banner', 'bots_paused_banner_readonly', 'waiting_bots_paused', 'running_bots_paused', 'waiting_behind_running', 'waiting_not_shared', 'waiting_for_person', 'waiting_unreadable'])
 		expect(new Set(texts.map((text) => text[key] || '')).size).toBe(3);
 });

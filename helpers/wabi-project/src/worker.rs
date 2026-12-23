@@ -45,6 +45,8 @@ pub struct Worker {
 }
 /// `http_json` for a request Wabi did not take because there were too many. Nothing was stored.
 const TOO_MANY: &str = "Request failed (429)";
+/// A step that met the limit for longer than its attempt lasts. The run is left as it is.
+const STILL_TOO_MANY: &str = "Too many writes in this room for now; the run can be resumed";
 /// What to do when Wabi refuses the worker between runs.
 #[derive(Debug, PartialEq)]
 enum AfterError {
@@ -206,10 +208,11 @@ impl Worker {
         loop {
             let answer = self.request(&path, Some(b.clone()), cancel).await;
             let lasts = safe_int(&run["leaseUntilMicros"]).unwrap_or(0) - self.authority_now();
-            if answer.as_ref().err().is_none_or(|error| error != TOO_MANY)
-                || lasts <= self.limit_delay.as_micros() as i64
-            {
+            if answer.as_ref().err().is_none_or(|error| error != TOO_MANY) {
                 return answer;
+            }
+            if lasts <= self.limit_delay.as_micros() as i64 {
+                return Err(STILL_TOO_MANY.into());
             }
             progress(json!({"runId":run["runId"],"status":"waiting_for_write_limit"}));
             tokio::select! {_=cancel.cancelled()=>return answer,_=tokio::time::sleep(self.limit_delay)=>{}}
@@ -355,7 +358,13 @@ impl Worker {
     }
     if run["attempt"]==claimed_attempt&&active(&run,&run,self.authority_now()){run=self.action(&run,"fail",json!({"reply":"The bounded step budget was reached. Split the remaining work into smaller cards."}),cancel).await?}Ok(())
    }.await;
-            if let Err(e) = outcome {
+            if outcome.as_ref().is_err_and(|error| *error == STILL_TOO_MANY) {
+                // Nothing went wrong with the work: it is not reported as failed.
+                progress(json!({"runId":run["runId"],"status":"stopped_at_write_limit"}));
+                if once {
+                    return Err(STILL_TOO_MANY.into());
+                }
+            } else if let Err(e) = outcome {
                 // Unknown step outcome is reconciled from the Authority, never retried.
                 if let Ok(current) = self.current(&run["runId"], cancel).await {
                     if current["attempt"] == claimed_attempt
@@ -537,7 +546,7 @@ mod tests {
         // An attempt that is about to lose the run does not wait: somebody else may get it.
         seen.lock().unwrap().0.clear();
         let late = json!({"runId":"one","revision":1,"attempt":1,"leaseUntilMicros":now()*1000});
-        assert_eq!(worker.action(&late, "create_card", json!({}), &cancel).await.unwrap_err(), TOO_MANY);
+        assert_eq!(worker.action(&late, "create_card", json!({}), &cancel).await.unwrap_err(), STILL_TOO_MANY);
         assert_eq!(seen.lock().unwrap().0.len(), 1);
     }
     #[test]

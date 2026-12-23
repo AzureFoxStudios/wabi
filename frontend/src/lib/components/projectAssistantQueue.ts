@@ -21,5 +21,6 @@ export function bannerKey(botsPaused: boolean, readOnly: boolean): string | null
 export function checkpointKey(run: QueueRun): string | null {
 	if (run.status !== 'paused') return null;
 	if (run.checkpoint?.startsWith('Waiting: the member who is marked')) return 'project_assistant.waiting_not_shared';
+	if (run.checkpoint?.startsWith('Waiting: the person who asked')) return 'project_assistant.waiting_for_person';
 	return run.checkpoint?.startsWith('Waiting: who pays for which bot') ? 'project_assistant.waiting_unreadable' : null;
 }

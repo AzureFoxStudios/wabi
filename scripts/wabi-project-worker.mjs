@@ -15,7 +15,7 @@ Work mode allows at most 12 tool steps, followed by complete. Tools:
 list_cards {} -> card summaries (at most 100); read_card {taskId} -> full card.
 claim_card {taskId,expectedRevision} -> claim an unassigned unfinished card as this bot and mark it in progress. Never take another assignee’s work.
 create_card {title,description,status:"todo",priority:"medium",notes?,checklist?:[{id,title,done}],relatedTaskIds?:[]}.
-update_card {taskId,expectedRevision,title,description,status,priority,assigneeUserId?,dueDateMillis?,notes?,checklist?,relatedTaskIds?}. Read the current card before updating and preserve fields. Missing notes/checklist/links preserve existing data. Status values ideas,todo,in_progress,done,scrapped,archived; priority low,medium,high,urgent. A card with a decision keeps it: you may add a decision {question,fallback,deadlineMillis} to a card that has none, never change or clear one. A card somebody else holds stays theirs: send its current assigneeUserId with every update.
+update_card {taskId,expectedRevision,title,description,status,priority,assigneeUserId?,dueDateMillis?,notes?,checklist?,relatedTaskIds?}. Read the current card before updating and preserve fields. Missing notes/checklist/links preserve existing data. Status values ideas,todo,in_progress,done,scrapped,archived; priority low,medium,high,urgent. A card with a decision keeps it: you may add a decision {question,fallback,deadlineMillis} to a card that has none, never change or clear one. A card somebody else holds stays theirs: send its current assigneeUserId with every update. Never set done, scrapped or archived on a card that somebody else holds or that has a decision.
 list_pages {} -> page summaries (at most 100); read_page {pageId} -> page body,updatedAtMicros.
 create_page {title,body}; update_page {pageId,expectedUpdatedAtMicros,title,body}. Read before updating. Select only relevant wiki pages; no bulk dump.
 complete {reply} or fail {reply}. State what actually changed. A checklist is for small steps; independently assigned/reviewed work belongs on separate linked cards.
@@ -75,7 +75,8 @@ export async function runWorker(config, { once=false, signal, fetcher=fetch, onP
   for(;;) {
    try {return await request(`/runs/${encodeURIComponent(run.runId)}/step`,{expectedRevision:run.revision,attempt:run.attempt,operationId,tool,arguments:args,...(config.workerId?{workerId:config.workerId}:{})});}
    catch(error) {
-    if(error?.status!==429 || run.leaseUntilMicros-authorityNow()<=limitDelayMs*1000) throw error;
+    if(error?.status!==429) throw error;
+    if(run.leaseUntilMicros-authorityNow()<=limitDelayMs*1000) throw Object.assign(error,{fromStep:true});
     onProgress({runId:run.runId,status:'waiting_for_write_limit'});
     await delay(limitDelayMs,signal);
    }
@@ -146,6 +147,13 @@ export async function runWorker(config, { once=false, signal, fetcher=fetch, onP
    }
    if(run?.attempt===claimedAttempt && activeAttempt(run,run,authorityNow())) run=await action(run,'fail',{reply:'The bounded step budget was reached. Split the remaining work into smaller cards.'});
   } catch (error) {
+   // Too many writes for longer than this attempt lasts: nothing went wrong with the work, so it
+   // is not reported as failed. A member can resume it.
+   if(error?.status===429 && error.fromStep) {
+    onProgress({runId:run.runId,status:'stopped_at_write_limit'});
+    if(once) throw new Error('Worker stopped at the write limit; the run can be resumed');
+    continue;
+   }
    // A failed step request might already have committed: never retry it. Reload
    // the durable checkpoint and only report failure when no action is pending.
    try {

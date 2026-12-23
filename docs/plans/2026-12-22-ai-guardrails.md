@@ -43,7 +43,7 @@ computer, resume, claim, recovery. Differences from the record:
   answer after "withdraw" has returned.
 - **Repair.** With an unreadable file no Assistant work starts on any bot. The owner can start again
   from the screen: the damaged file is kept aside and every bot is then marked as the owner's own, shared
-  with nobody. No member's AI opens by that; the owner sets the marks again. Taking the file away by hand is
+  with nobody. So a member's AI opens to nobody but the owner until it is marked again; the owner sets the marks again. Taking the file away by hand is
   different: then no bot is marked.
 
 The mark covers Assistant requests only. A marked bot in a chat room still answers an @-mention there, and
@@ -75,8 +75,7 @@ An Assistant step over the budget leaves the run as it was; the worker programs 
 ## 5. The bot log
 
 One line, ids only, for each forum, wiki and card write of a bot and for each new bot. Written after the
-locks are gone, and also when the caller has hung up. In a DM or group the existing `workspace_write` line stays the only
-one. Refusals by a limit get five lines an hour for each bot, then a count, so they cannot push the rest out.
+locks are gone, and also when the caller has hung up. In a DM or group the line is `workspace_write` as before, now written after the write, and a refusal by a limit is a `write_refused`; neither names the chat to the owner. Refusals by a limit get five lines an hour for each bot, then a count, so they cannot push the rest out.
 
 Word filters: a bot with its own key now meets them like a member, timeout and ban included. An AI
 that works for a member (an AI invite) keeps the rule built on 22 December: its text is refused and nobody is
@@ -90,5 +89,29 @@ question about the bot list under a held bot key.
 
 ## Not in this work
 
-Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), the one page with every rule
-(`claude/rules-overview`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents.
+Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents.
+
+## Checks
+
+Server: `bot_sponsor_contract`, `bot_surface_limits_contract`, `bot_work_log_contract`, `bot_chat_guards_contract`,
+`project_card_bot_guard_contract`, `wiki_restore_contract` and the last tests of `ai_connections_contract` (the same through
+an AI invite). The two numbers have a row in Admin, Rules overview (`server_rules_contract`).
+
+In a real browser: `node frontend/scripts/ai-guardrails-browser-smoke.mjs` starts its own empty server. The owner marks a bot, the
+member shares it and takes it back, and the repository's worker program and connector run against it with a stand-in
+for the paid AI that counts its calls. Desktop and phone width.
+
+## What the independent review found
+
+One reviewer tried to break it on 23 December and proved these with tests; all are fixed and have a test.
+
+- Staff could send a member's own request on to that member's unshared paid bot, and anybody could start the
+  member's paused request again. Now whoever resumes must be allowed to use the bot too.
+- A request went on after its person was banned from the server (on a bot without a mark), and one more AI
+  call was possible after they had left. Now the run is paused before the next call, on every bot.
+- A backup that had lost its share stopped the recovery for the other backups.
+- An AI could delete a page it had begun and a person had rewritten, for good. It could close a card somebody else holds.
+- The marked member could fill the bot log with made-up rooms. In a DM or group the log called a refused write a write.
+- A worker that ran out of time at the write limit reported the run as failed.
+
+Kept, and written down: an AI that waits for a person can still edit its earlier posts, inside the write limit.

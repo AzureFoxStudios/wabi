@@ -4448,6 +4448,7 @@
     "move_requester_only": "Solo quien hizo la petición, o el equipo por encima de esa persona, puede pasarla a otro bot.",
     "bot_sponsored": "marcado como pagado por un miembro, que no lo ha compartido con este Proyecto",
     "waiting_not_shared": "En espera: el miembro marcado como quien paga este bot no lo ha compartido con este Proyecto. Reanuda la petición cuando el bot esté compartido, o cancélala.",
+    "waiting_for_person": "En espera: la persona que lo pidió no puede participar en este proyecto ahora mismo. Se puede cancelar o asumir.",
     "waiting_unreadable": "En espera: el servidor no puede leer quién paga cada bot. La persona propietaria del servidor puede repararlo en esta página.",
     "bots_paused_banner": "Los bots están en pausa en este servidor. Aun así puedes enviar una petición: se guarda y espera. Podrá empezar cuando los bots se reanuden y haya en marcha un programa de trabajo para el bot de este Proyecto. Puedes cancelar una petición en espera en cualquier momento. La persona propietaria del servidor decide cuándo se reanudan los bots.",
     "bots_paused_banner_readonly": "Los bots están en pausa en este servidor. Las peticiones en espera podrán empezar cuando se reanuden.",
@@ -6798,7 +6799,7 @@
     "sponsor_unreadable": "El servidor no puede leer quién paga cada bot. Hasta que se repare, no empieza ninguna petición del Asistente, con ningún bot.",
     "sponsor_unreadable_member": "El servidor no puede leer quién paga cada bot, así que no puede empezar ninguna petición del Asistente. Pide a la persona propietaria del servidor que lo repare en esta página.",
     "sponsor_repair": "Reparar…",
-    "sponsor_reset_question": "El archivo dañado se guarda aparte. Después, cada bot queda marcado como tuyo y sin compartir con nadie, para que no se use por error la IA de un miembro. Luego vuelves a poner cada marca.",
+    "sponsor_reset_question": "El archivo dañado se guarda aparte. Después, cada bot queda marcado como tuyo y sin compartir con nadie, para que nadie más que tú pueda usarlos. Luego vuelves a poner cada marca.",
     "sponsor_reset": "Empezar de nuevo"
   },
   "pw": {

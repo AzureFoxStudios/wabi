@@ -199,8 +199,8 @@ failure report; it is never retried. Authority remains the final write fence.
 
 A card or wiki step over the room's limit is answered with 429 and changes nothing.
 The worker waits ten seconds and sends the same step again. It does not ask your AI
-again for that. When its two minutes with the request are over it stops, and the
-request stays "running" until a project member resumes it. A server without this
+again for that. When its two minutes with the request are nearly over it lets go of it without
+reporting a failure, and the request stays "running" until a project member resumes it. A server without this
 limit never sends that answer.
 
 When your bot is marked as paid for by a member, Wabi gives the worker only the

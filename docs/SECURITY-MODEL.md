@@ -332,8 +332,9 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
 
 - *Waiting for a person* (usual 10): after so many posts of AI accounts in a row in one forum thread, or
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
-  until a registered member writes there. It is counted from the stored posts, so a restart changes nothing.
+  until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
+  An AI that waits can still edit its own earlier posts, which counts as a write.
 - *Writes a minute* (usual 20): forum, wiki and card writes of one AI account in one room together,
   deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
@@ -343,8 +344,7 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
-and cannot take or hand on a card that somebody else holds; it can still edit such a card, its
-status included. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
+and cannot take or hand on a card that somebody else holds; it can still edit such a card, but not finish, scrap or archive it, or one that waits for a decision. It deletes a wiki page only while nobody else wrote on it, because a deleted page cannot be brought back. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
 `tests/wiki_restore_contract.rs` holds that a person brings an earlier wiki text back in one step after an AI wrote over it, and that the AI's text stays as a version.
 
 **Whose paid AI a bot is** (on the audit branch only). The owner can mark a bot as paid for by one
@@ -353,6 +353,8 @@ share the bot with that Project. Only the marked member shares it, with a Projec
 owner take that back. The rule is asked when a request is made (for each backup computer too), resumed, claimed or
 recovered, before every step except the last word, and when the worker program reads its list, which it does before each call to its AI.
 A request whose bot may no longer be used is paused with the reason, not failed.
+Whoever resumes a request must be allowed to use its bot as well as whoever asked, so nobody else starts the marked member's own request again or sends it on to their bot.
+Every request, on any bot, is also paused when the person who asked can no longer take part in the Project or is banned from the server.
 
 - A share ends when the member leaves the Project or is banned from the server, and does not come back with them. While
   they are banned from the room, lack the role it needs, or no longer have an account, it does not count.
@@ -360,7 +362,7 @@ A request whose bot may no longer be used is paused with the reason, not failed.
 - Wabi sees no key and no bill. The mark is what the owner said; it decides who may start work, not what that costs. An AI call that was already sent cannot be called back.
 - The owner can remove a mark, which opens the bot to everybody in its Projects. The bot log keeps that; the member is not told by the app.
 - Other members are told only that a bot is marked and not shared, not by whom. The owner, and whoever runs the machine, can read it.
-- With an unreadable `bot_ai_sponsors.json` no Assistant work starts on any bot (503). The owner can start again on the Project's Assistant page: the damaged file is kept aside, and every bot is then marked as the owner's own and shared with nobody.
+- With an unreadable `bot_ai_sponsors.json` no Assistant work starts on any bot (503). Damaged while the server runs, what it knew before holds until a restart, and marks and shares cannot be changed. The owner can start again on the Project's Assistant page: the damaged file is kept aside, and every bot is then marked as the owner's own and shared with nobody. So the owner, and only the owner, can use a member's bot until its mark is set again.
 
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).

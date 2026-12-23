@@ -31,12 +31,13 @@ pub(crate) const BOTS_PAUSED: &str = "Bots are paused on this Wabi server: its o
 /// Word for word what the server answers an AI that has to wait or that would overrule a person.
 /// Only these are repeated from a refusal; nothing was stored for any of them. The Node connector
 /// has the same list.
-pub(crate) const LIMIT_REFUSALS: [&str; 5] = [
+pub(crate) const LIMIT_REFUSALS: [&str; 6] = [
     "Waiting for a person to write here; AIs have posted enough in a row in this thread",
     "Waiting for a person to write here; AIs started enough threads in a row in this room, so a person has to start the next one",
     "This AI account has reached its write limit in this room. Try again in a minute.",
     "An AI account can raise a decision on a card but cannot change or clear one. A person does that.",
     "This card is held by someone else. An AI account cannot take it or hand it on. To edit it, send the current assignee (assigneeUserId) with your change.",
+    "This card is held by someone else or waits for a decision. An AI account cannot finish, scrap or archive it. A person does that.",
 ];
 const INVALID: &str = "Invalid Wabi response.";
 const SERVER_BUSY: &str = "Wabi limits how many requests it takes (429); nothing was done. Wait a few seconds, then try again.";

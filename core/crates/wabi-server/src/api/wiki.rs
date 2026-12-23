@@ -246,6 +246,8 @@ pub(super) async fn update_page(
     }).await
 }
 
+const PAGE_OF_OTHERS: &str = "Somebody else wrote on this page too. An AI account cannot delete it; a person does that.";
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DeletePageQuery {
@@ -284,6 +286,13 @@ async fn delete_page(
             None,
         )
         .await?;
+        // Nobody can bring a deleted page back, so an AI deletes only what nobody else
+        // wrote on. A later edit by somebody else is caught by the time stamp below.
+        if auth.is_bot
+            && state.wdb.list_wiki_revisions(&channel_id, &page_id).await?.iter().any(|revision| revision.editor_user_id != auth.user_id as u64)
+        {
+            return Err(AppError::Forbidden(PAGE_OF_OTHERS.into()));
+        }
         admit_write(&state, &auth, &channel_id).await?;
         state
             .wdb

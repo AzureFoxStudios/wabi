@@ -553,7 +553,7 @@ mod tests {
         let node = std::fs::read_to_string(helper.join("../../scripts/wabi-project-mcp.mjs")).unwrap();
         for sentence in [
             crate::bot_surface_limits::WAIT_IN_THREAD, crate::bot_surface_limits::WAIT_FOR_THREAD, crate::bot_surface_limits::WRITE_LIMIT,
-            project_tasks::DECISION_OF_PEOPLE, project_tasks::CARD_OF_ANOTHER,
+            project_tasks::DECISION_OF_PEOPLE, project_tasks::CARD_OF_ANOTHER, project_tasks::CLOSING_OF_PEOPLE,
         ] {
             assert!(connector.contains(&format!("\"{sentence}\"")) && node.contains(&format!("'{sentence}'")), "{sentence}");
         }

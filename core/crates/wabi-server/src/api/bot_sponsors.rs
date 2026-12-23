@@ -99,7 +99,7 @@ async fn share(State(state): State<Arc<AppState>>, auth: AuthUser, Json(request)
     if sponsor.is_none() {
         return Err(not_marked());
     }
-    if shared {
+    let changed = if shared {
         if !theirs {
             return Err(AppError::Forbidden("Only the member who is marked as paying for this bot can share it; you can take a share back".into()));
         }
@@ -110,18 +110,28 @@ async fn share(State(state): State<Arc<AppState>>, auth: AuthUser, Json(request)
         if !bot_sponsor::is_member_in_good_standing(&state, actor as u64).await? {
             return Err(AppError::Forbidden("Your account cannot share a bot right now".into()));
         }
-        state.bot_sponsors.share(bot, actor as u64, &project, joined_at).map_err(unreadable)?.map_err(|refusal| match refusal {
+        let changed = state.bot_sponsors.share(bot, actor as u64, &project, joined_at).map_err(unreadable)?.map_err(|refusal| match refusal {
             ShareRefusal::NotMarked => not_marked(),
             ShareRefusal::NotTheirs => AppError::Forbidden(bot_sponsor::NOT_SHARED.into()),
             ShareRefusal::TooMany => AppError::BadRequest("This bot is shared with too many Projects; take one back first".into()),
         })?;
+        // A server ban saves the ban first and then ends the shares. One that came
+        // in between must not leave this share behind for when it is lifted.
+        if !bot_sponsor::is_member_in_good_standing(&state, actor as u64).await? {
+            state.bot_sponsors.end_shares_of(actor);
+            return Err(AppError::Forbidden("Your account cannot share a bot right now".into()));
+        }
+        changed
     } else {
-        state.bot_sponsors.withdraw(bot, &project, actor).map_err(unreadable)?;
-    }
+        state.bot_sponsors.withdraw(bot, &project, actor).map_err(unreadable)?
+    };
     drop(credential);
     drop(membership);
-    let event = if shared { "sponsor_shared" } else { "sponsor_unshared" };
-    state.bot_policy.record(AuditEvent::new(bot, event).channel(&project).actor(actor)).await;
+    // Only what changed: a made-up room, or the same again, is no line in the log.
+    if changed {
+        let event = if shared { "sponsor_shared" } else { "sponsor_unshared" };
+        state.bot_policy.record(AuditEvent::new(bot, event).channel(&project).actor(actor)).await;
+    }
     Ok(Json(json!({ "botUserId": bot, "channelId": project, "shared": shared })))
 }
 
