@@ -190,14 +190,18 @@ async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<
 
 /// Somebody who does not see the room another one stands in is told that it stands
 /// by itself, and so says of it. That must not take it out of there: such an entry
-/// gets the stored parent. Returns the batch and the rooms this was done for.
+/// gets the stored parent. Returns the batch and the rooms this was done for. A room
+/// the caller does not see either was never shown to them so: the entry stays as it is.
 async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value]) -> (Vec<Value>, HashSet<String>) {
     let mut channels = channels.to_vec();
     let mut hidden = HashSet::new();
+    let Some(blacklist) = state.app.get_blacklist().await else { return (channels, hidden) };
     for entry in channels.iter_mut().filter(|entry| entry.get("parentId").is_none_or(|parent| !parent.is_string())) {
         let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
         let Ok(Some(channel)) = state.app.wdb.get_channel(&id).await else { continue };
-        if crate::channel_access::parent_is_hidden(&state.app, user_id, &channel).await {
+        if matches!(crate::channel_access::shown_in_room_list(&state.app, &blacklist, user_id, &channel).await, Ok(true))
+            && crate::channel_access::parent_is_hidden(&state.app, user_id, &channel).await
+        {
             entry["parentId"] = json!(channel.parent_id);
             hidden.insert(id);
         }
