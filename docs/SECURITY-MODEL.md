@@ -98,17 +98,22 @@ in `private_chat_choices_contract.rs`.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
   read the data until it is erased, and the event log and backups keep the
   original records after that. An `/uploads/` address that somebody copied
-  works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file). The record of the last direct call
-  between the two stays for them.
+  works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file).
+- **The record of a direct call** (who started it, when it began and ended) is not shown
+  any more to a person who deleted the DM, nor to anybody once it is erased. The
+  record itself stays in the database, like the event log, and the next call of the
+  two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
-  posts, wiki pages, gallery works or incidents unless the chat's switch is on
+  posts, wiki pages, gallery works or incidents, upload a file or start, join or
+  signal in a call unless the chat's switch is on
   (`conversation_bots.rs`). It is off when nothing is saved or the file cannot
   be read. Any person in the chat who is not timed out sets it; guests, bots
   and staff from outside cannot. Switching off waits for bot writes already let
-  in. Attempts are in the bot activity log.
-  Uploading a file into the chat is not covered.
+  in, except an upload that is being finished at that moment: that file may still
+  arrive, where nobody sees it, because a bot can put no file into a message.
+  Attempts are in the bot activity log.
 
 #### Live news about rooms and roles
 
@@ -361,8 +366,10 @@ granted channel with `POST /api/bot/unprompted`. Such a post needs no
 not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
 `POST /api/messages` refuses bot tokens, so the rule cannot be bypassed there.
-Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
-bot accounts cannot log in). Writes to forums, wikis and cards need no call: they
+Bots cannot open Socket.IO sessions: handshakes accept only account JWTs, bot
+accounts cannot log in, and since 23 December (on the audit branch only) a JWT for
+a bot's account is refused as well, for example the old sign-in of an account that
+was made a bot later. Every kind of key is tried in `socket_key_kinds_contract.rs`. Writes to forums, wikis and cards need no call: they
 are bounded by the rooms a bot was let into and by the limits below.
 
 **Word filters and bots** (on the audit branch only: not in `main`, not live). A
@@ -550,6 +557,13 @@ by a message it reads can do it in every room of that overlap, and what it has r
 AI's own service has. Rules and the phishing case: `docs/features/AI_CONNECTIONS.md`.
 Contract: `tests/ai_connections_contract.rs`.
 
+On the audit branch only (23 December 2026): a refresh token of an AI app that was already
+used and comes back ends the sign-in it belongs to, for whoever holds the newer tokens too.
+The latest used one is only refused for 60 seconds, because an app whose answer got lost asks
+again. What stays: somebody who stole a token, used it first, and whose victim only tries again
+within that minute and then signs in anew, keeps the old sign-in until the member signs out
+everywhere, or the owner removes the invite.
+
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable
 actions, and human-space marks on rooms the bot is in; the owner reads it with `GET /api/bot/audit?botUserId=&limit=`.
@@ -712,7 +726,8 @@ any other way in, and an address on the private network proves nothing about who
 - An account that cannot be read is left off and checked again. While `tailcat/keys.json` cannot be
   read, everybody but the owner is left off. A row or file that breaks while the listener runs is
   noticed the next time the list is worked out (a ban, a key change, a restart, or an admin opening
-  the page), not at the moment it breaks.
+  the page), not at the moment it breaks. The private access page says it, and the log says it
+  in one error line, without a key, until the file reads well again.
 - The owner's devices stay on in all of these cases, except after a start with an unreadable
   `keys.json`: then no device is known. The public or local address still works.
 - A ban does not lift or place a block on a device, and does not hide anything from whoever runs
