@@ -29,6 +29,8 @@ describe('what a report offers', () => {
 		expect(reportRoomLabel('dm-user-1-user-2', rooms, t)).toBe('Private conversation');
 		expect(reportRoomLabel('dm-user-8-user-9', [], t)).toBe('Private conversation');
 		expect(reportRoomLabel('group-3f6c0b1e-trip', [], t)).toBe('Private conversation');
+		// What staff outside the chat get in place of its number, for a word filter's flag.
+		for (const hidden of ['dm-hidden', 'group-hidden']) expect(reportRoomLabel(hidden, rooms, t)).toBe('Private conversation');
 		expect(reportRoomLabel('ch_99', rooms, t)).toBe('A room that was deleted or that you cannot see');
 		expect(center).not.toContain('#{report.channelId}');
 	});
