@@ -473,9 +473,7 @@ async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
     let times = [3, 50, 300, 1000].map(std::time::Duration::from_millis);
     let w = std::sync::Arc::new(world().await);
     let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
-    // Else guests are signed out.
-    let policy = json!({"mode": "open", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false});
-    assert_eq!(w.proven(Method::POST, "/admin/policies/auth_policy", policy).await.0, 200);
+    w.open_to_guests().await;
     let mut people = vec![];
     for part in 0..4 {
         people.push(("member", part, w.person(w.milo)));

@@ -116,6 +116,14 @@ impl World {
         self.state.wdb.remove_channel_member(room, id).await.unwrap();
     }
 
+    /// While guest access is closed, as on a new server, every live connection of a guest is
+    /// ended, and the server looks for them as soon as it takes connections. Before that:
+    pub async fn open_to_guests(&self) {
+        let policy = json!({"mode": "open", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false});
+        let (status, answer) = self.proven(Method::POST, "/admin/policies/auth_policy", policy).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+
     pub async fn guest(&self, name: &str, room: &str) -> u64 {
         let id = self.state.wdb.create_user(name, None, "").await.unwrap();
         self.join(room, id).await;
