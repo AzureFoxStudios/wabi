@@ -26,9 +26,8 @@ class CaddyfileExampleTest(unittest.TestCase):
         policy = re.search(r'Content-Security-Policy "([^"]*)"', self.code).group(1)
         scripts = next(part.split() for part in policy.split(';') if part.split()[0] == 'script-src')
         self.assertIn("'wasm-unsafe-eval'", scripts)
-        # Allowed only by hand, for STEP and IGES drawings; the file says so.
-        self.assertNotIn("'unsafe-eval'", scripts)
-        self.assertIn("'unsafe-eval'", self.text)
+        # STEP and IGES drawings needed it once (frontend/src/lib/cad/embindWithoutEval.ts).
+        self.assertNotIn("'unsafe-eval'", self.text)
         self.assertIn('cloudflareinsights', (ROOT / 'Caddyfile.tunnel').read_text())
 
 

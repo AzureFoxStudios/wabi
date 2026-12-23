@@ -1,8 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
+import { onDemandAssets } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -50,6 +53,24 @@ if (env.STATIC_BUILD) {
 	await collect(immutable);
 	files.sort();
 	if (files.length === 0) throw new Error('[build] Static output has no immutable application assets');
+
+	// The files a visit needs go into the page itself (the script in src/app.html asks for them at once).
+	const pagePath = join(output, 'index.html');
+	const page = await readFile(pagePath, 'utf8');
+	const visitMarker = '/*__WABI_VISIT_FILES__*/null';
+	const visitPath = join(output, 'wabi-first-visit.json');
+	const visit = JSON.parse(await readFile(visitPath, 'utf8'));
+	visit.door = visit.door.filter((file) => !page.includes(file)); // the page names these itself
+	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
+	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
+	await rm(visitPath);
+
+	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
+	// Every browser with a service worker reads woff2, so the older font formats stay out of the copy.
+	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
+	// The 3D engine stays out as well: it is stored when somebody opens a model.
+	const onDemand = onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8')));
+	const offline = [...first, ...files.filter((file) => !first.includes(file) && !onDemand.has(file) && !/\.(?:woff|ttf)$/.test(file))];
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');
 	const shell = await readFile(join(output, 'index.html'));
@@ -59,7 +80,24 @@ if (env.STATIC_BUILD) {
 		throw new Error('[build] Service worker precache markers are missing');
 	}
 	const buildId = createHash('sha256').update(shell).update(JSON.stringify(files)).update(sw).digest('hex').slice(0, 16);
-	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(files)};`));
-	await writeFile(join(output, 'precache-manifest.json'), JSON.stringify({ buildId, assets: files }));
-	console.log(`[build] Prepared ${files.length} immutable assets for offline use (${buildId})`);
+	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(offline)};`));
+	await writeFile(join(output, 'precache-manifest.json'), JSON.stringify({ buildId, assets: offline, onDemand: files.filter((file) => onDemand.has(file)) }));
+	console.log(`[build] Prepared ${offline.length} immutable assets for offline use, ${onDemand.size} more on demand (${buildId})`);
+
+	// Compressed once here as small as possible, instead of quickly for every request: a sixth less to
+	// load. The server sends NAME.br to every browser that takes it and never lists it by that name.
+	const compress = promisify(brotliCompress);
+	const texts = files.filter((file) => /\.(?:js|mjs|css|wasm|json|svg)$/.test(file));
+	let before = 0, after = 0;
+	await Promise.all(Array.from({ length: 4 }, async () => {
+		for (let file; (file = texts.pop()); ) {
+			const plain = await readFile(join(output, file));
+			if (plain.length < 256) continue;
+			const small = await compress(plain, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: plain.length } });
+			if (small.length >= plain.length) continue;
+			await writeFile(join(output, `${file}.br`), small);
+			before += plain.length; after += small.length;
+		}
+	}));
+	console.log(`[build] Compressed ${(before / 1e6).toFixed(1)} MB to ${(after / 1e6).toFixed(1)} MB`);
 }

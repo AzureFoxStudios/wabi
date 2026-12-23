@@ -1,0 +1,33 @@
+// Files a browser asks for only when somebody opens a model: the 3D engine (three.js) and the
+// STEP/IGES reader (OpenCascade), together about 15 MB. The service worker would otherwise put
+// every file of the build into its offline store at the first visit. They are stored when they are
+// used (`immutableAssetHandler` in static/sw.js), so a model then opens offline, until Wabi was updated
+// twice without one being opened.
+// It stops the build when it finds no engine, or a file that holds something else as well: either way
+// the list would be wrong without anybody noticing.
+const PACKAGES = /\/node_modules\/(?:three|@sunbox\/occt-import-js)\//;
+
+/** `evidence` is build/wabi-workspace-bundle.json, which vite.config.ts writes. Returns served paths. */
+export function onDemandAssets(evidence) {
+	const heavy = new Set(evidence.chunks.filter(chunk => chunk.modules.some(id => PACKAGES.test(id.replaceAll('\\', '/')))).map(chunk => chunk.file));
+	const ownWorkers = /\/src\/lib\/(?:cad\/|components\/plugins\/model-loader\.worker\.ts)/;
+	for (const chunk of evidence.chunks) if (heavy.has(chunk.file)) {
+		const other = chunk.modules.find(id => !PACKAGES.test(id.replaceAll('\\', '/')) && !(chunk.kind === 'worker' && ownWorkers.test(id.replaceAll('\\', '/'))));
+		if (other) throw new Error(`[build] ${chunk.file} holds the 3D engine together with ${other}, which would then be missing offline`);
+	}
+	const bundles = new Map(evidence.chunks.map(chunk => [chunk.file, chunk]));
+	// A page that needed one of them to start would then not start offline.
+	const seen = new Set();
+	const queue = evidence.chunks.filter(chunk => chunk.kind === 'bundle' && chunk.entry).map(chunk => chunk.file);
+	while (queue.length) {
+		const file = queue.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		if (heavy.has(file)) throw new Error(`[build] ${file} holds the 3D engine and is loaded before a model is opened`);
+		queue.push(...(bundles.get(file)?.imports ?? []));
+	}
+	for (const asset of evidence.assets) if (/\/occt-import-js[.-][^/]*\.wasm$/.test(asset.file)) heavy.add(asset.file);
+	if (![...bundles.values()].some(chunk => chunk.modules.some(id => /[\\/]node_modules[\\/]three[\\/]build[\\/]/.test(id))) || ![...heavy].some(file => file.endsWith('.wasm')))
+		throw new Error('[build] The 3D engine or the STEP/IGES reader is not where on-demand-assets.mjs looks for it');
+	return new Set([...heavy].map(file => `/${file}`));
+}

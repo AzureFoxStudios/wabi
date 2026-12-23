@@ -21,6 +21,10 @@ export interface LanguagePack {
 	script: LanguageScript;
 	/** Resolves the message tree. Dynamic imports keep packs out of the main bundle. */
 	load: () => Promise<MessageTree>;
+	/** The few parts the sign-in page needs (door/sections.ts). Without it the whole tree is loaded there too. */
+	loadDoor?: () => Promise<MessageTree>;
+	/** Has every string English has (scripts/check-i18n.mjs), so showing the app need not wait for English. */
+	complete?: boolean;
 	/** Loads the faces the script needs (a no-op for Latin, which ships with the base). */
 	loadFonts?: () => Promise<unknown>;
 }
@@ -59,6 +63,8 @@ registerLanguagePack({
 	code: 'es',
 	label: 'Español',
 	script: 'latin',
+	complete: true,
+	loadDoor: async () => (await import('./door/es')).default,
 	load: async () => (await import('./locales/es.json')).default
 });
 
@@ -66,6 +72,8 @@ registerLanguagePack({
 	code: 'th',
 	label: 'ไทย',
 	script: 'thai',
+	complete: true,
+	loadDoor: async () => (await import('./door/th')).default,
 	load: async () => (await import('./locales/th.json')).default,
 	loadFonts: () =>
 		Promise.all([

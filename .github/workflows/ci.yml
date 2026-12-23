@@ -97,6 +97,11 @@ jobs:
           STATIC_BUILD=1 npm run build
           test -f build/index.html
 
+      # docs/plans/2026-12-23-first-visit.md: a page that loads much more again is noticed here.
+      - name: Size of the first visit
+        working-directory: frontend
+        run: node scripts/check-first-visit.mjs
+
       # --- Compile smoke after generating the assets required by wabi-server ---
       - name: Cargo check
         run: cargo check --workspace

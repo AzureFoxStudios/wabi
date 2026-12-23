@@ -195,6 +195,8 @@ The app was built and opened in Chromium with the file's own policy line, three 
 | The viewer for STEP and IGES drawings | refused | refused | works |
 
 The file has `'wasm-unsafe-eval'` now and says how to allow the drawings.
+(Later on 23 December: the drawings need no wider permission any more, see
+[code from Wabi only](2026-12-23-code-from-wabi-only.md).)
 `Caddyfile.proxy` and the tunnel files were not touched; they have `'unsafe-eval'`. The
 note that the app stays on "Starting Wabi" without it could not be shown on today's app.
 Not tried: a real Caddy, a whole call through it, a signed-in session, other browsers.

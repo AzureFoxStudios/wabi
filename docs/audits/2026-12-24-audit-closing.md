@@ -238,4 +238,12 @@ on a page of its own: [the small leftovers](2026-12-24-small-leftovers.md). It c
 
 ## Tests
 
-TEST_NUMBERS
+Run on this branch together with the audit branch, in a sandbox, on 23 December 2026:
+
+- **Server:** 3,863 tests passed, Lore's among them; 14 could not pass here. Eleven of them need the built web page, which a sandbox without the
+  `xlsx` package cannot make; one needs IPv6; two need a user that is not root. GitHub's checks have all of these.
+  One more failed at first: it opens some 50 connections of one account in a second, and the new limit let the last ones wait a moment. The test's
+  helper counted packets and gave up too early; it has a time limit of 10 seconds now. What the test asks is unchanged.
+- **App:** 4,632 tests passed. One test file cannot load without `xlsx`, and the type check has four complaints for the same reason.
+- **Scripts:** 735 run, none failed, 160 skipped here.
+- Not run: the browser checks, and nothing on a phone, on Windows or on macOS.

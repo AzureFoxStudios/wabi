@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
-  import { urlForWorker } from '$lib/tunnelDoor';
+  import { _ } from '$lib/i18n';
+  import { loadObjLoader, loadOrbitControls, loadStlLoader, loadThree, readGltf, readModel } from '$lib/threeEngine';
   import { onMount } from 'svelte';
   import { onThemeChange, sceneColours } from './model-viewer/sceneTheme';
   import ModelViewerShell from './ModelViewerShell.svelte';
@@ -33,8 +33,6 @@
     src: string; fileName?: string; height?: number; fullBleed?: boolean; lazyLoad?: boolean;
     hideUi?: boolean; onRetry?: () => void;
   } = $props();
-
-  const THREE_BASE = 'https://esm.sh/three@0.181.1';
 
   let host = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
@@ -208,6 +206,7 @@
       if (activeAction) { activeAction.paused = true; animationPlaying = false; }
     };
     let rejectWorker: ((reason: Error) => void) | null = null;
+    const reading = new AbortController();
 
     let renderer: any;
     let scene: any;
@@ -556,6 +555,7 @@
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      reading.abort();
       stopThemeWatch?.();
       rejectWorker?.(new Error('Preview stopped'));
       rejectWorker = null;
@@ -624,10 +624,8 @@
       try {
         const formatError = modelFormatMessage(fileName);
         if (formatError) throw new Error(formatError);
-        const loadModule = async (url: string): Promise<any> => import(/* @vite-ignore */ url);
-
-        THREE = await loadModule(THREE_BASE);
-        const { OrbitControls } = await loadModule(`${THREE_BASE}/examples/jsm/controls/OrbitControls`);
+        THREE = await loadThree();
+        const OrbitControls = await loadOrbitControls();
 
         if (disposed) return;
 
@@ -802,10 +800,12 @@
           if (threadMode === 'always') {
             threadingNotice = 'Worker parse not available for this format. Falling back to main-thread.';
           }
-          const { GLTFLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/GLTFLoader`);
+          const bytes = await readModel(src, reading.signal);
           if (disposed) return;
-          const loader = new GLTFLoader();
-          const gltf = await loader.loadAsync(await signedUploadUrl(src));
+          let partMissing = false;
+          const gltf = await readGltf(bytes, src, () => { partMissing = true; }, reading.signal)
+            .catch((reason) => { throw partMissing ? new Error($_('model_viewer.part_elsewhere')) : reason; });
+          if (partMissing) threadingNotice = $_('model_viewer.part_elsewhere');
           if (disposed) { releaseLateObject(gltf.scene); return; }
           addLoadedObject(gltf.scene);
           animationClips = Array.isArray(gltf.animations) ? gltf.animations : [];
@@ -824,17 +824,16 @@
           if (threadMode === 'always') {
             threadingNotice = 'Worker parse not available for this format. Falling back to main-thread.';
           }
-          const { OBJLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/OBJLoader`);
+          const [OBJLoader, bytes] = await Promise.all([loadObjLoader(), readModel(src, reading.signal)]);
           if (disposed) return;
-          const loader = new OBJLoader();
-          const obj = await loader.loadAsync(await signedUploadUrl(src));
+          const obj = new OBJLoader().parse(new TextDecoder().decode(bytes));
           if (disposed) { releaseLateObject(obj); return; }
           addLoadedObject(obj);
         } else if (ext === 'stl') {
           const useWorker = await shouldUseWorker(ext);
           if (disposed) return;
           if (useWorker) {
-            const workerSrc = await signedUploadUrl(src);
+            const bytes = await readModel(src, reading.signal);
             if (disposed) return;
             worker = new Worker(new URL('./model-loader.worker.ts', import.meta.url), { type: 'module' });
             const workerResult = await new Promise<any>((resolve, reject) => {
@@ -846,8 +845,8 @@
               };
               rejectWorker = (error) => finish(error);
               worker?.addEventListener('message', (ev: MessageEvent<any>) => finish(null, ev.data), { once: true });
-              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message)), { once: true });
-              worker?.postMessage({ type: 'parse-stl', src: urlForWorker(workerSrc) });
+              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message || $_('model_viewer.engine_missing'))), { once: true });
+              worker?.postMessage({ type: 'parse-stl', bytes }, [bytes]);
             });
 
             if (disposed) return;
@@ -873,11 +872,9 @@
             mesh.name = fileName;
             addLoadedObject(mesh);
           } else {
-            const { STLLoader } = await loadModule(`${THREE_BASE}/examples/jsm/loaders/STLLoader`);
+            const [STLLoader, bytes] = await Promise.all([loadStlLoader(), readModel(src, reading.signal)]);
             if (disposed) return;
-            const loader = new STLLoader();
-            const geometry = await loader.loadAsync(await signedUploadUrl(src));
-            if (disposed) { geometry.dispose(); return; }
+            const geometry = new STLLoader().parse(bytes);
             const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
             mesh.name = fileName;
             addLoadedObject(mesh);

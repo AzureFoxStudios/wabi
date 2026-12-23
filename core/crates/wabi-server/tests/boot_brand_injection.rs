@@ -271,3 +271,57 @@ async fn a_missing_build_file_is_not_found_not_the_shell() {
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get("content-type").unwrap().to_str().unwrap().contains("html"));
 }
+
+/// Build files come in the small form the build made, and every copy a browser
+/// keeps is good for all of its requests. With `Vary: Origin` the offline copy
+/// was never found: a start without a connection stayed empty.
+#[tokio::test]
+async fn build_files_are_small_and_the_same_for_every_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = fresh_server(dir.path()).await;
+    let (_, _, page) = get(&app, "/").await;
+    let start = page.find("/_app/immutable/entry/start.").expect("the page names its first script");
+    let path = &page[start..start + page[start..].find(".js").unwrap() + 3];
+    let style = page.find("/_app/immutable/assets/frame.").expect("the page names its styles");
+    let style = &page[style..style + page[style..].find(".css").unwrap() + 4];
+
+    let ask = |path: String, encoding: &'static str| {
+        let app = app.clone();
+        async move {
+            let request = Request::get(path)
+                .header("origin", "http://localhost:5173")
+                .header("accept-encoding", encoding)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let (parts, body) = response.into_parts();
+            (parts.status, parts.headers, axum::body::to_bytes(body, usize::MAX).await.unwrap())
+        }
+    };
+    let (status, plain, whole) = ask(style.into(), "identity").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(plain.get("content-encoding").is_none());
+    let (status, small, bytes) = ask(style.into(), "gzip, deflate, br").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(small.get("content-encoding").unwrap(), "br");
+    assert_eq!(small.get("content-type").unwrap(), "text/css");
+    assert!(bytes.len() * 4 < whole.len());
+    let (_, refused, _) = ask(style.into(), "br;q=0").await;
+    assert!(refused.get("content-encoding").is_none());
+
+    for (name, headers) in [("plain", &plain), ("small", &small)] {
+        assert_eq!(headers.get("vary").unwrap(), "accept-encoding", "{name}");
+        assert_eq!(headers.get("cache-control").unwrap(), "public, max-age=31536000, immutable", "{name}");
+        assert!(headers.get("access-control-allow-origin").is_none(), "{name}");
+        assert!(headers.get("access-control-allow-credentials").is_none(), "{name}");
+    }
+    let (status, _, _) = ask(format!("{style}.br"), "br").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the small form has no address of its own");
+
+    // Only build files: an answer of the API still depends on who asks.
+    let (_, api, _) = ask("/api/setup/status".into(), "identity").await;
+    assert_eq!(api.get("access-control-allow-origin").unwrap(), "http://localhost:5173");
+    assert!(api.get_all("vary").iter().any(|value| value.to_str().unwrap().contains("origin")));
+    let (status, script, _) = ask(path.into(), "br").await;
+    assert_eq!((status, script.get("vary").unwrap().to_str().unwrap()), (StatusCode::OK, "accept-encoding"));
+}

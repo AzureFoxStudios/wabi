@@ -250,14 +250,15 @@
  {
   "id": "media#1",
   "was": "backlog",
-  "end": "repaired",
-  "proof": "A call room can only be made for voice rooms and private chats, not by somebody in a timeout, and for at most 1000 people.",
+  "end": "repaired in part, rest left",
+  "proof": "Somebody in a timeout makes no call room, and none is made for more than 1000 people. It can still be made for a text room: an existing test holds that every kind of room follows the same rule, and no app asks for one.",
   "test": [
-   "small_leftovers_contract::media_rooms_are_for_call_rooms_and_nobody_in_a_timeout"
+   "small_leftovers_contract::nobody_in_a_timeout_makes_a_call_room_and_none_is_endless"
   ],
   "commit": [
    "ef6c596a",
-   "f53461da"
+   "f53461da",
+   "d38b33a6"
   ],
   "document": ""
  },
@@ -287,7 +288,8 @@
   ],
   "commit": [
    "ef6c596a",
-   "0dff7172"
+   "0dff7172",
+   "e7413dfd"
   ],
   "document": ""
  },
@@ -471,13 +473,14 @@
   "id": "sio-media-reactions-signaling-1#1",
   "was": "backlog",
   "end": "repaired",
-  "proof": "When a direct call ends, both people's devices leave its media room, so nothing sent there later reaches the other. Joining the room again without a call is still possible, and reaches nobody; refusing it could cut a running call after a restart.",
+  "proof": "When a direct call ends, is declined, taken back or cut off, both people's devices leave its media room, so nothing sent there later reaches the other. Joining the room again without a call is still possible, and reaches nobody; refusing it could cut a running call after a restart.",
   "test": [
    "small_leftovers_contract::an_ended_direct_call_leaves_no_device_in_its_media_room"
   ],
   "commit": [
    "ef6c596a",
-   "f53461da"
+   "f53461da",
+   "e7413dfd"
   ],
   "document": ""
  },
@@ -724,7 +727,8 @@
   ],
   "commit": [
    "ef6c596a",
-   "f53461da"
+   "f53461da",
+   "e7413dfd"
   ],
   "document": ""
  },
@@ -770,7 +774,8 @@
   ],
   "commit": [
    "ef6c596a",
-   "0dff7172"
+   "0dff7172",
+   "e7413dfd"
   ],
   "document": "docs/NETWORKING.md"
  },
@@ -814,13 +819,15 @@
   "id": "policy-bypass#6",
   "was": "backlog",
   "end": "repaired",
-  "proof": "Chat in a breakout room is kept exactly as long as in its voice room, and not at all when that one is Live. What becomes of messages of a deleted room belongs to branch `claude/removed-files`.",
+  "proof": "Chat in a breakout room is kept exactly as long as in its voice room, also when that is changed meanwhile, and not at all when it is Live. What becomes of messages of a deleted room belongs to branch `claude/removed-files`.",
   "test": [
-   "small_leftovers_contract::breakout_rooms_keep_chat_as_long_as_their_voice_room"
+   "small_leftovers_contract::breakout_rooms_keep_chat_as_long_as_their_voice_room",
+   "small_leftovers_contract::breakouts_of_an_old_voice_room_keep_what_it_keeps"
   ],
   "commit": [
    "ef6c596a",
-   "f53461da"
+   "f53461da",
+   "e7413dfd"
   ],
   "document": ""
  },

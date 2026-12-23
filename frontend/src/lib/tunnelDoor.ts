@@ -315,9 +315,6 @@ function rawHasKey(element: Element): boolean {
 	return door !== null && [...Object.keys(LOADING), 'style'].some((name) => nativeAttribute!.call(element, name)?.includes(door!.key));
 }
 
-/** For a worker, which loads by itself in a place this module does not reach. */
-export const urlForWorker = keyedUrl;
-
 function validDoor(value: unknown): TunnelDoor | null {
 	const given = value as Partial<TunnelDoor> | null;
 	return given && DOOR_ADDRESS.test(given.origin ?? '') && /^[0-9a-f]{64}$/.test(given.key ?? '')

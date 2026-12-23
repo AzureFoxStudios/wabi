@@ -90,7 +90,12 @@ impl Client {
 
     /// The first event with one of these names, kept or still to come.
     pub async fn one_of(&mut self, names: &[&str]) -> (String, Value) {
-        for _ in 0..40 {
+        // A time, not a number of packets: news of others comes in between, and an
+        // account that starts dozens of connections at once waits its turn.
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut polls = 0;
+        while polls < 40 || tokio::time::Instant::now() < until {
+            polls += 1;
             if let Some(at) = self.events.iter().position(|event| names.iter().any(|name| event[0] == *name)) {
                 let event = self.events.remove(at);
                 return (event[0].as_str().unwrap().into(), event[1].clone());

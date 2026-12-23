@@ -1,0 +1,194 @@
+// The first visit with the production build that the server itself serves (the other checks use the
+// development server, which loads everything by itself and hides mistakes in how a build is cut up):
+// what the sign-in page asks for, its words in every language, the start without a connection, a
+// second visit, a file that is dropped on the way, and a page that is still open after an update.
+// Needs `STATIC_BUILD=1 npm run build` before the server is built. Made-up accounts only.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { emptyServer } from './disposable-server.mjs';
+import { waitForState } from './office-state-wait.mjs';
+
+const words = JSON.parse(readFileSync(new URL('../src/lib/i18n/locales/en.json', import.meta.url), 'utf8'));
+const PASSWORD = 'Local-fixture-only-3200!';
+const server = await emptyServer();
+const { port } = new URL(server.origin);
+// On 127.0.0.1 the app keeps no offline copy, so it gets a made-up name that the browser treats as secure.
+const origin = `http://wabi.test:${port}`;
+// Nothing here may leave this machine, so a proxy for the outside world is not handed on.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
+const browser = await chromium.launch({ env, executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args: ['--no-proxy-server', '--host-resolver-rules=MAP wabi.test 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${origin}`] });
+const WIDE = { width: 1280, height: 900 }, PHONE = { width: 390, height: 844 };
+const SIGN_IN = '.login-auth-panel input[autocomplete="username"]', WRITE = '.composer__input';
+const built = (url) => new URL(url).pathname.startsWith('/_app/immutable/');
+/** A text key that reached the screen, like "settings.sections.display_name". */
+const rawKeys = (page) => page.evaluate(() => document.body.innerText.match(/\b[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\b/g)?.filter((word) => !/^(?:wabi\.test|e\.g|i\.e)$/.test(word)) ?? []);
+
+async function visitor(viewport, { language } = {}) {
+	const context = await browser.newContext({ viewport });
+	if (language) await context.addInitScript((code) => { if (!localStorage.getItem('wabi_locale')) localStorage.setItem('wabi_locale', code); }, language);
+	const page = await context.newPage(), asked = [], broken = [];
+	page.setDefaultTimeout(30_000);
+	page.on('request', (request) => { if (built(request.url())) asked.push(new URL(request.url()).pathname); });
+	page.on('pageerror', (error) => broken.push(error.message));
+	return { context, page, asked, broken };
+}
+const offlineCopyReady = (page) => waitForState(page, async () => {
+	const list = await fetch('/precache-manifest.json').then((response) => response.json());
+	const name = (await caches.keys()).find((key) => key.startsWith('app-assets-'));
+	return Boolean(navigator.serviceWorker.controller && name && (await (await caches.open(name)).keys()).length === list.assets.length);
+}, null, { timeout: 90_000, interval: 250 });
+
+try {
+	const register = async (username) => {
+		const response = await fetch(`${server.origin}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password: PASSWORD }) });
+		assert.equal(response.status, 200, `register ${username}`);
+		return (await response.json()).accessToken;
+	};
+	await register('made_up_owner');
+	const token = await register('made_up_member');
+	await fetch(`${server.origin}/api/server-center/reception/complete`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+	const list = JSON.parse(/const files = (\{.*\});/.exec(await (await fetch(server.origin)).text())?.[1] ?? 'null');
+	assert.ok(list?.door.length && list.app.length, 'the page names the files of a visit; the server needs a static build');
+
+	// How the server sends build files.
+	const [file] = list.app, plain = await fetch(server.origin + file, { headers: { 'Accept-Encoding': 'identity', Origin: 'http://elsewhere.example' } });
+	assert.equal(plain.headers.get('content-encoding'), null);
+	const small = await fetch(server.origin + file, { headers: { 'Accept-Encoding': 'br' } });
+	assert.equal(small.headers.get('content-encoding'), 'br');
+	assert.equal(await small.text(), await plain.text(), 'both forms are the same file');
+	assert.equal(small.headers.get('vary'), 'accept-encoding', 'a copy is good for every request of the app');
+	assert.equal((await fetch(`${server.origin}${file}.br`)).status, 404, 'the compressed form has no address of its own');
+
+	// The sign-in page: few files, none of the app, and real words in every language.
+	for (const viewport of [WIDE, PHONE]) for (const language of ['en', 'es', 'th']) {
+		const { context, page, asked, broken } = await visitor(viewport, { language });
+		await page.goto(origin);
+		await page.locator(SIGN_IN).waitFor();
+		await waitForState(page, (code) => document.documentElement.lang === code, language);
+		const until = new Set(asked);
+		assert.ok(until.size <= 45, `${until.size} build files before one can sign in (${language})`);
+		assert.deepEqual([...until].filter((path) => list.app.includes(path)), [], 'the app is not loaded before anybody signs in');
+		assert.deepEqual(await rawKeys(page), [], `sign-in page, ${language}`);
+		await page.locator('.login-auth-panel [role="tab"], .login-auth-panel button').filter({ hasText: /create|crear|สร้าง|regist|สมัคร/i }).first().click();
+		await page.locator('.login-auth-panel input[autocomplete="new-password"]').first().waitFor();
+		assert.deepEqual(await rawKeys(page), [], `registration, ${language}`);
+		assert.deepEqual(broken, []);
+		await context.close();
+	}
+
+	// Signing in: typing starts the download, the field keeps what is typed, no text key shows.
+	for (const [viewport, language] of [[WIDE, 'en'], [PHONE, 'th'], [WIDE, 'es']]) {
+		const { context, page, asked, broken } = await visitor(viewport, { language });
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.waitForFunction((app) => app.every((path) => document.head.querySelector(`link[href="${path}"]`)), list.app);
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).waitFor();
+		await page.locator(WRITE).fill('typed at once');
+		await page.waitForTimeout(1500);
+		assert.equal(await page.locator(WRITE).inputValue(), 'typed at once');
+		assert.deepEqual(await rawKeys(page), [], `after signing in, ${language}`);
+		assert.ok(list.app.every((path) => asked.filter((one) => one === path).length <= 2), 'no file of the app is loaded again');
+
+		if (language === 'en') {
+			// Later visits use the offline copy for every build file, also without a connection.
+			await offlineCopyReady(page);
+			const cdp = await context.newCDPSession(page), fromServer = [];
+			await cdp.send('Network.enable');
+			cdp.on('Network.responseReceived', ({ response }) => { if (built(response.url) && !response.fromServiceWorker && !response.fromDiskCache) fromServer.push(response.url); });
+			await page.reload();
+			await page.locator(WRITE).waitFor();
+			assert.deepEqual(fromServer, [], 'a later visit asks the server for no build file');
+			await context.setOffline(true);
+			await page.reload();
+			await page.locator('.layout-root').waitFor();
+			assert.deepEqual(await rawKeys(page), [], 'without a connection');
+			await context.setOffline(false);
+		}
+		assert.deepEqual(broken, [], language);
+		await context.close();
+	}
+
+	{ // Without a connection, never signed in: the sign-in page is there.
+		const { context, page } = await visitor(PHONE);
+		await page.goto(origin);
+		await offlineCopyReady(page);
+		await context.setOffline(true);
+		await page.reload();
+		await page.locator('.login-auth-panel').waitFor();
+		await context.close();
+	}
+
+	{ // A file of the app gets lost on the way: said, and the next try works.
+		const { context, page } = await visitor(WIDE);
+		await context.addInitScript(() => { Object.defineProperty(navigator, 'serviceWorker', { value: undefined }); delete Navigator.prototype.serviceWorker; });
+		let lose = true;
+		await page.route((url) => list.app.includes(url.pathname) && url.pathname.endsWith('.js'), (route) => lose ? route.abort('connectionreset') : route.continue());
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		// One lost file is asked for again by itself.
+		await page.waitForTimeout(500);
+		lose = false;
+		await page.locator(WRITE).waitFor();
+		// When it stays away, the page says so.
+		lose = true;
+		await page.reload();
+		await page.getByText(words.app_page.bundle_failed).first().waitFor();
+		lose = false;
+		await page.reload();
+		await page.locator(WRITE).waitFor();
+		await context.close();
+	}
+
+	{ // A stylesheet or the text gets lost once: the screen waits for it and never opens bare or in text keys.
+		const losing = async (lost, address) => {
+			const { context, page } = await visitor(WIDE);
+			await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+			const left = new Set(lost);
+			await page.route((url) => left.has(url.pathname), (route) => left.delete(new URL(route.request().url()).pathname) ? route.abort('connectionreset') : route.continue());
+			await page.goto(origin + address);
+			return { context, page, left };
+		};
+		const styles = list.app.filter((path) => path.endsWith('.css'));
+		const { context, page, left } = await losing(styles, '/');
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).waitFor();
+		assert.equal(left.size, 0, 'the styles were lost');
+		assert.deepEqual(await page.evaluate((styles) => styles.filter((path) => ![...document.styleSheets].some((sheet) => sheet.href?.endsWith(path))), styles), []);
+		await context.close();
+		const privacy = await losing(list.languages.en.app, '/privacy');
+		await privacy.page.locator('h1').first().waitFor();
+		assert.equal(privacy.left.size, 0, 'the text was lost');
+		assert.deepEqual(await rawKeys(privacy.page), [], '/privacy after a lost file');
+		await privacy.context.close();
+	}
+
+	{ // The server was updated while a page was open: the old names are gone there.
+		const { context, page } = await visitor(WIDE);
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).waitFor();
+		await offlineCopyReady(page);
+		await context.route((url) => built(url.href), (route) => route.fulfill({ status: 404, contentType: 'text/plain', headers: { 'cache-control': 'no-store' }, body: 'Not found' }));
+		await page.locator('button:has-text("Notes")').first().click();
+		await page.locator('.keep-notes-view, [class*="keep-notes"], [class*="notes-view"]').first().waitFor();
+		assert.ok(await page.locator('.layout-root').isVisible(), 'the open page goes on');
+		assert.equal(await page.getByText(words.main_layout.screen_load_failed).count(), 0);
+		await context.close();
+	}
+	console.log('PASS: the first visit of the production build');
+} catch (error) {
+	if (process.env.WABI_SMOKE_SCREENSHOTS) await Promise.all(browser.contexts().flatMap((context) => context.pages()).map((page, at) => page.screenshot({ path: `${process.env.WABI_SMOKE_SCREENSHOTS}/first-visit-${at}.png` }).catch(() => undefined)));
+	throw error;
+} finally {
+	await browser.close();
+	await server.stop();
+}

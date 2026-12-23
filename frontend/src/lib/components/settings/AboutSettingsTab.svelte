@@ -140,6 +140,8 @@
 		{:else}
 			<dd class="about__missing">{$_('about_settings.source_missing')}</dd>
 		{/if}
+		<dt>{$_('about_settings.licences')}</dt>
+		<dd class="about__plain"><a href="/licenses/3d-viewer.txt" target="_blank" rel="noopener">{$_('about_settings.licences_3d')}</a></dd>
 	</dl>
 	{#if aboutFooter}<p class="about__footer">{aboutFooter}</p>{/if}
 </section>
