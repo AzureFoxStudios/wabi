@@ -1217,7 +1217,7 @@ async fn require_trigger<'a>(
         // Somebody pays for this one. The server's own may still name such a message, as
         // a moderation bot does: nobody called for that post.
         if !matches!((state.member_ais.of(bot_user_id), state.bot_sponsors.marked(bot_user_id)), (Ok(None), Ok(None)))
-            && crate::member_ai_wake::caller_is_out(state, bot_user_id, trigger.author_user_id, by_bot, invited, channel_id).await?
+            && crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await?
         {
             return refuse(crate::member_ai_wake::CALLER_IS_OUT);
         }
@@ -1241,7 +1241,7 @@ async fn require_trigger<'a>(
     if let Some(why) = not_theirs {
         return refuse(why);
     }
-    if crate::member_ai_wake::caller_is_out(state, bot_user_id, trigger.author_user_id, by_bot, invited, channel_id).await? {
+    if crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await? {
         return refuse(crate::member_ai_wake::CALLER_IS_OUT);
     }
     let at = trigger.created_at_micros;

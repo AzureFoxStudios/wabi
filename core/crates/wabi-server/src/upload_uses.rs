@@ -432,12 +432,14 @@ fn settings_name(data_dir: &Path, names: &[String]) -> Found {
 }
 
 /// Every `/uploads/<name>` in a text, up to where the address ends.
+/// An address before a full stop, or marked with `_` or `-`, is there twice: with and without.
 fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("/uploads/").map(|(at, start)| {
+    text.match_indices("/uploads/").flat_map(|(at, start)| {
         let address = &text[at..];
         let end = address[start.len()..].find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)));
-        // A full stop after it belongs to the sentence.
-        address[..end.map_or(address.len(), |end| start.len() + end)].trim_end_matches('.')
+        let address = &address[..end.map_or(address.len(), |end| start.len() + end)];
+        let bare = address.trim_end_matches(['.', '_', '-']);
+        std::iter::once(bare).chain((bare != address).then_some(address))
     })
 }
 

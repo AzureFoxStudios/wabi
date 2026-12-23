@@ -143,3 +143,40 @@ async fn an_account_that_was_switched_off_calls_nobody() {
     w.state.wdb.delete_user(w.hana).await.unwrap();
     assert!(answer(&w, &room, &message, &plain).await.is_some());
 }
+
+/// Bots marked for a member who was never in the room, such as one that posts news there,
+/// go on among themselves. A ban or a timeout of that member still ends it.
+#[tokio::test]
+async fn the_member_who_pays_need_not_be_in_the_room() {
+    let w = world().await;
+    let room = chat_room(&w, "News", &[w.owner, w.milo]).await;
+    ai_spaces::update(&w.state.config.data_dir, |marks| marks.with_room_mark(&room, &[], Some(SpaceMode::Ai), w.owner as i64, 1)).unwrap();
+    let wide = json!({"chainDepth": 100, "floorPosts": 100, "roomPostsPerMinute": 600, "serverPostsPerMinute": 600});
+    assert_eq!(w.call(Method::POST, "/admin/policies/ai_conversation_limits", &w.person(w.owner), wide).await.0, 200);
+    // For its limits an AI has to see that a person is there at all.
+    writes(&w, &room, w.milo, "nobody").await;
+    let (paid, second) = (w.bot("paid", &[&room]).await, w.bot("second", &[&room]).await);
+    for bot in [&paid, &second] {
+        assert_eq!(w.mark(bot, Some(w.hana)).await.0, 200);
+        let open = json!({"botUserId": bot.id, "channelId": room, "allow": true});
+        assert_eq!(w.call(Method::POST, "/bot/unprompted", &w.person(w.owner), open).await.0, 200);
+    }
+    let posts = async |bot: &Bot, text: &str| -> String {
+        let (status, sent) = w.call(Method::POST, "/bot/send-message", &bot.key, json!({"channel_id": room, "content": text})).await;
+        assert_eq!(status, 200, "{sent}");
+        sent["messageId"].as_str().unwrap().to_owned()
+    };
+    let headline = posts(&paid, "@second headline").await;
+    assert_eq!(answer(&w, &room, &headline, &paid).await, None, "its own earlier post");
+    assert_eq!(answer(&w, &room, &headline, &second).await, None);
+    // Also without that permission for the one that answers.
+    let shut = json!({"botUserId": second.id, "channelId": room, "allow": false});
+    assert_eq!(w.call(Method::POST, "/bot/unprompted", &w.person(w.owner), shut).await.0, 200);
+    let headline = posts(&paid, "@second one more").await;
+    for out in [Out::Banned, Out::RoomBan, Out::Timeout, Out::Muted] {
+        put(&w, &room, w.hana, out, true).await;
+        assert_eq!(answer(&w, &room, &headline, &second).await.as_deref(), Some(CALLER_IS_OUT), "{out:?}");
+        put(&w, &room, w.hana, out, false).await;
+    }
+    assert_eq!(answer(&w, &room, &headline, &second).await, None);
+}

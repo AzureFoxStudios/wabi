@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use wabidb::engine::wabi_store::WabiStore;
 
 use crate::{
-    channel_access::{require_access, require_unrestricted},
+    channel_access::{active_timeout, mute_stops_writing, require_access, require_unrestricted},
     error::{AppError, Result},
     state::AppState,
 };
@@ -114,23 +114,50 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
     }
 }
 
-/// Whether the call of `author` no longer counts, because they cannot write in this room
-/// now: banned here or from the server, timed out, muted, taken out of it or switched off
-/// since they wrote. The same holds for the member whom the called bot is marked for, who
-/// may not be its caller: another bot marked for them can be. (`invited` as in `refusal`.)
-/// A member's AI asks about its keeper everywhere already, as an author too.
+/// Whether the call in `message` no longer counts, because its author cannot write in this
+/// room now: banned here or from the server, timed out, muted, taken out of it or switched
+/// off since they wrote. For an AI's message the same is asked about the person whose
+/// message began that conversation; a member's AI asks about its keeper everywhere already.
+///
+/// The member whom the called bot is marked for may never have been in the room, and that
+/// is no reason. A ban, a timeout or a mute of theirs is. (`invited` as in `refusal`.)
 ///
 /// Call it under the membership gate, which every ban and removal takes. It reads memory
 /// and may be asked while a bot credential is held.
-pub async fn caller_is_out(state: &AppState, bot: u64, author: u64, author_is_bot: bool, invited: Option<u64>, room: &str) -> Result<bool> {
-    if cannot_write(state, author, room).await? || !author_is_bot && switched_off_or_banned(state, author).await? {
+pub async fn caller_is_out(state: &AppState, bot: u64, message: &str, author: u64, author_is_bot: bool, invited: Option<u64>, room: &str) -> Result<bool> {
+    if author == bot {
+        return Ok(false); // It names its own post, which calls nobody.
+    }
+    if cannot_write(state, author, room).await? {
         return Ok(true);
     }
-    let payer = match (state.member_ais.of(bot), state.bot_sponsors.marked(bot), invited) {
-        (Ok(None), Ok(Some(payer)), None) if payer != author => payer,
-        _ => return Ok(false), // `refusal` stops what cannot be read.
+    let person = if author_is_bot {
+        match state.bot_conversations.began_with(message) {
+            Some(first) => state.wdb.get_message_typed(&first).await?.map(|first| first.author_user_id),
+            None => None,
+        }
+    } else {
+        Some(author)
     };
-    Ok(cannot_write(state, payer, room).await? || switched_off_or_banned(state, payer).await?)
+    if let Some(person) = person {
+        if author_is_bot && cannot_write(state, person, room).await? || switched_off_or_banned(state, person).await? {
+            return Ok(true);
+        }
+    }
+    match (state.member_ais.of(bot), state.bot_sponsors.marked(bot), invited) {
+        (Ok(None), Ok(Some(payer)), None) if Some(payer) != person => barred(state, payer, room).await,
+        _ => Ok(false), // `refusal` stops what cannot be read.
+    }
+}
+
+/// Kept from writing here by somebody, apart from not being in the room.
+async fn barred(state: &AppState, person: u64, room: &str) -> Result<bool> {
+    let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+    let id = person as i64;
+    Ok(bans.is_channel_banned(room, id).await.is_some()
+        || active_timeout(state, room, id).await?.is_some()
+        || mute_stops_writing(state, room, id).await?
+        || switched_off_or_banned(state, person).await?)
 }
 
 async fn cannot_write(state: &AppState, account: u64, room: &str) -> Result<bool> {

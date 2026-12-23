@@ -474,6 +474,13 @@ async fn a_removed_bot_post_closes_the_bots_own_files_it_names() {
     for name in [&there, &annas, &still_used] {
         assert_eq!(opens(&server, name).await, StatusCode::OK, "of another room, of a person, or still used");
     }
+    // As Markdown and sentences write it.
+    for (before, after) in [("_", "_"), ("**", "**"), ("", "-"), ("", "..."), ("[pic](", ")")] {
+        let name = server.upload(&room, server.bot, BYTES).await;
+        let post = server.say(&room, server.bot, &format!("See {before}/uploads/{name}{after}")).await;
+        deleted(&server, server.admin, &room, &post).await;
+        assert_eq!(opens(&server, &name).await, StatusCode::GONE, "{before}…{after}");
+    }
     // For a person an address in a text is only an address, as before.
     let hers = server.upload(&room, server.anna, BYTES).await;
     let message = server.say(&room, server.anna, &format!("/uploads/{hers}")).await;

@@ -368,7 +368,8 @@ gone, and each bot answers a message once (both on the branch
 not limited by this rule, and could still answer a guest by posting without
 `replyTo`. A message stops being a call at once when whoever wrote it, person or AI, can no longer
 write in the room: banned there or from the server, timed out, muted, taken out of it, or
-switched off (on the audit branch only). For a bot marked as paid for by one member the same is asked about that member.
+switched off (on the audit branch only). When an AI answers an AI, the same is asked about the person whose message began
+that conversation. A ban, a timeout or a mute of the member a bot is marked for stops its answers too; that member need not be in the room.
 Contract: `tests/call_ends_with_ban_contract.rs`.
  Which messages a bot answered is kept in memory: after a restart it can
 answer one that is still under 15 minutes old once more.
