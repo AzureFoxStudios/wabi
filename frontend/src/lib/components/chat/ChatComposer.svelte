@@ -751,6 +751,7 @@ import type { MediaAlbum } from '$lib/api';
 			applySettledDraft(latestDraft);
 		}
 		replyingTo = latestDraft?.reply || null;
+		draftOwner.hold(() => untrack(snapshotDraft));
 		isSending = draftOwner.isSending();
 		const unsubscribeSend = draftOwner.onSendState((pending, update) => {
 			if (!operationCurrent()) return;
@@ -802,6 +803,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		draftOwner.save(snapshotDraft());
+		draftOwner.release();
 		mounted = false;
 		if (typingTimeout) clearTimeout(typingTimeout);
 		clearFilePreviews();
