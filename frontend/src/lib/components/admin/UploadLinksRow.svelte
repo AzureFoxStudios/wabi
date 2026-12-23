@@ -151,7 +151,7 @@
 	}
 </script>
 
-<section class="upload-links" aria-labelledby="upload-links-title" aria-busy={loading || saving}>
+<section class="sc-panel upload-links" aria-labelledby="upload-links-title" aria-busy={loading || saving}>
 	<h3 id="upload-links-title">{$_('upload_links.title')}</h3>
 	<p>{$_('upload_links.truth')}</p>
 	{#if loading}
@@ -193,7 +193,7 @@
 		<form class="hours" onsubmit={saveHours}>
 			<label for="link-hours">{$_('upload_links.hours_label')}</label>
 			<div class="hours-field">
-				<input id="link-hours" type="number" inputmode="numeric" min={rules.bounds.min} max={rules.bounds.max} step="1" bind:value={() => hoursText, (value) => (hoursText = String(value ?? ''))}
+				<input class="w-field" id="link-hours" type="number" inputmode="numeric" min={rules.bounds.min} max={rules.bounds.max} step="1" bind:value={() => hoursText, (value) => (hoursText = String(value ?? ''))}
 					aria-describedby="link-hours-range link-hours-hint" aria-invalid={typedHours === null} disabled={!isOwner || saving || pending !== null} />
 				<span>{$_('upload_links.hours_unit')}</span>
 				{#if isOwner}<button type="submit" class="w-btn w-btn--sm" disabled={saving || pending !== null || (typedHours === rules.linkHours && !damaged)}>{$_('common.save')}</button>{/if}
@@ -209,11 +209,11 @@
 			<form class="confirm" onsubmit={applyPending}>
 				<p class="now">{$_(pending.plainLinksWork === false ? 'upload_links.confirm_off' : pending.plainLinksWork ? 'upload_links.confirm_on' : 'upload_links.confirm_longer')}</p>
 				{#if asksPassword}
-					<label>{$_('upload_links.password')}<input bind:this={passwordInput} type="password" name="upload-links-password" autocomplete="current-password" bind:value={password} disabled={saving} required /></label>
+					<label>{$_('upload_links.password')}<input class="w-field" bind:this={passwordInput} type="password" name="upload-links-password" autocomplete="current-password" bind:value={password} disabled={saving} required /></label>
 				{/if}
 				<div class="confirm-actions">
 					<button type="button" class="w-btn w-btn--sm" onclick={cancel} disabled={saving}>{$_('common.cancel')}</button>
-					<button bind:this={confirmButton} type="submit" class="w-btn w-btn--sm primary" disabled={saving || (asksPassword && !password)}>
+					<button bind:this={confirmButton} type="submit" class="w-btn w-btn--sm w-btn--primary" disabled={saving || (asksPassword && !password)}>
 						{$_(pending.plainLinksWork === false ? 'upload_links.do_off' : pending.plainLinksWork ? 'upload_links.do_on' : 'upload_links.do_longer')}
 					</button>
 				</div>
@@ -230,24 +230,65 @@
 </section>
 
 <style>
-	.upload-links { display: grid; gap: 12px; padding: 20px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); min-width: 0; }
-	h3 { margin: 0; font: 600 calc(18px * var(--w-fs, 1)) var(--w-serif); color: var(--w-text); text-transform: none; letter-spacing: 0.01em; }
-	p { margin: 0; max-width: 72ch; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.55 var(--w-sans); overflow-wrap: anywhere; }
-	.w-srow { padding: 0; min-height: 0; border: 0; }
-	.now, .warn { color: var(--w-text); }
-	.is-error { color: var(--w-danger); }
-	.damage { padding: 10px 14px; border: var(--w-bw, 1px) solid var(--w-danger); border-radius: calc(10px * var(--w-rs, 1)); color: var(--w-danger); font-weight: 600; }
-	.hours, .confirm { display: grid; gap: 6px; }
-	.hours { padding-top: 12px; border-top: var(--w-bw, 1px) solid var(--w-line); }
-	label { font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
-	.hours-field, .confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-	.hours-field span { color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1)) var(--w-sans); }
-	input { min-width: 0; min-height: 36px; padding: 7px 10px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-sink); color: var(--w-text); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
-	.hours-field input { width: 92px; }
-	input[aria-invalid='true'] { border-color: var(--w-danger); }
-	.confirm { padding: 12px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); gap: 10px; }
-	.confirm label { display: grid; gap: 5px; }
-	.primary { background: var(--w-accent); color: var(--w-on-accent); border-color: var(--w-accent); }
-	:is(input, button):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	@media (pointer: coarse) { input, .upload-links :global(.w-btn) { min-height: 44px; } }
+	p {
+		margin: 0;
+		max-width: 68ch;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
+	}
+	.w-srow {
+		min-height: 0;
+		padding: 0;
+		border: 0;
+	}
+	.now,
+	.warn {
+		color: var(--w-text);
+	}
+	.is-error {
+		color: var(--w-danger);
+	}
+	/* A remark beside the subject: a rule at its edge, never a box. */
+	.damage {
+		padding-left: 12px;
+		border-left: 2px solid var(--w-danger);
+		color: var(--w-danger);
+	}
+	.hours,
+	.confirm,
+	.confirm label {
+		display: grid;
+		gap: 6px;
+	}
+	.hours {
+		padding-top: 12px;
+	}
+	label {
+		color: var(--w-text);
+		font: var(--w-t-ui);
+	}
+	.hours-field,
+	.confirm-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.hours-field span {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.hours-field input {
+		width: 96px;
+	}
+	.confirm {
+		gap: 12px;
+		padding-left: 12px;
+		border-left: 2px solid var(--w-line-strong);
+	}
+	.confirm input {
+		max-width: 320px;
+	}
 </style>
