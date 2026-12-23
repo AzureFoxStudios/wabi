@@ -133,7 +133,9 @@
 	gap: 8px;
 	margin-top: 28px;
 }
-.public-actions > * {
+/* With .public-page: on narrow windows .w-btn--lg is as specific as .public-actions > *, and the
+   file that loaded last won. */
+.public-page .public-actions > * {
 	min-height: 44px;
 }
 
