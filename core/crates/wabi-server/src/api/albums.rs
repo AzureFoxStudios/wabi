@@ -45,11 +45,15 @@ fn item_json(item: &wabidb::domain::AlbumItem) -> Value {
     })
 }
 
-/// An item with who submitted it. The album item itself does not record a person, so this is
-/// the uploader of its file, taken from the upload record. Items whose file has no record
-/// (older data, or an address from elsewhere) carry no `uploaded_by`.
-async fn item_json_with_uploader(state: &AppState, item: &wabidb::domain::AlbumItem) -> Value {
+/// An item with its people, for those who may open the album. `added_by` put it in the album;
+/// items stored before that was recorded carry none. `uploaded_by` uploaded its file, from the
+/// upload record; items whose file has no record (older data, or an address from elsewhere)
+/// carry none. The short previews of an album name nobody.
+async fn item_json_with_people(state: &AppState, item: &wabidb::domain::AlbumItem) -> Value {
     let mut value = item_json(item);
+    if let Some(adder) = item.added_by_user_id {
+        value["added_by"] = json!(adder);
+    }
     let Some(name) = upload_name(&item.url) else { return value };
     if let Some(uploader) = state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id) {
         value["uploaded_by"] = json!(uploader);
@@ -282,7 +286,7 @@ async fn list_items(
     };
     let mut listed = Vec::with_capacity(sorted.len());
     for item in &sorted {
-        listed.push(item_json_with_uploader(&state, item).await);
+        listed.push(item_json_with_people(&state, item).await);
     }
     Ok(Json(json!({
         "album": album_json(&album, sorted.len(), preview_items(&sorted)),
@@ -326,7 +330,7 @@ async fn add_item(
                 .ok_or_else(|| {
                     AppError::Internal("Item missing after projection acknowledgment".into())
                 })?;
-            Ok(Json(json!({ "item": item_json_with_uploader(&state, &item).await })))
+            Ok(Json(json!({ "item": item_json_with_people(&state, &item).await })))
         })
         .await
 }
@@ -349,16 +353,20 @@ async fn delete_item(
                 .into_iter()
                 .find(|i| i.item_id == item_id)
                 .ok_or_else(|| AppError::NotFound("Album item not found".into()))?;
-            // The item records no submitter, so the uploader of its file stands in for one.
+            // Whoever put the item in, whoever uploaded its file and the album's owner may each
+            // take it out. An item from before the adder was recorded names none.
             let uploader = match upload_name(&item.url) {
                 Some(name) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id),
                 None => None,
             };
-            if uploader != Some(auth.user_id) && auth.user_id as u64 != album.owner_user_id {
-                // Staff act on whoever added the item. When that is unknown it may be anyone,
+            if item.added_by_user_id != Some(auth.user_id as u64)
+                && uploader != Some(auth.user_id)
+                && auth.user_id as u64 != album.owner_user_id
+            {
+                // Staff act on whoever uploaded the file. When that is unknown it may be anyone,
                 // the server owner included, so only the album's owner or the server owner may.
                 // Known limit (albums-incidents#1): add_item does not check who uploaded the file it
-                // points at, so the adder chooses this attribution until items record their adder.
+                // points at, so the adder chooses whose rank staff are measured against.
                 let target = uploader.map(|u| u as u64).unwrap_or(album.owner_user_id);
                 crate::api::gallery::require_author_or_moderator(
                     &state, &auth, &album.scope_id, target, None,
@@ -366,7 +374,7 @@ async fn delete_item(
                 .await?;
                 if uploader.is_none() && !state.is_owner(auth.user_id).await {
                     return Err(AppError::Forbidden(
-                        "Only the album's owner or the server owner can remove an item whose adder is unknown"
+                        "Only who added it, the album's owner or the server owner can remove an item whose uploader is unknown"
                             .into(),
                     ));
                 }
