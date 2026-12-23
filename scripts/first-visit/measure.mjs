@@ -2,7 +2,7 @@
 // Local servers with made-up accounts only. See docs/plans/2026-12-23-first-visit.md.
 //
 //   node scripts/first-visit/measure.mjs --program before=PATH --program after=PATH
-//        [--rounds 5] [--ways direct,proxy] [--lines slow,fast] [--screens 'message field'] [--report FILE] [--trace]
+//        [--rounds 5] [--ways direct,proxy] [--lines slow,fast] [--screens 'message field'] [--report FILE] [--picture FILE] [--trace]
 //
 // direct: HTTP/1.1 straight to 127.0.0.1, slowed by the browser (as scripts/update-rehearsal/first-visit.mjs does).
 //         The app keeps no service worker on 127.0.0.1.
@@ -75,7 +75,7 @@ async function visit(page, origin, { way, line }) {
 	await page.goto(origin, { waitUntil: 'commit' });
 	// `watchField` below notes the time in the page itself: Playwright looks for a field only twice a second.
 	const answer = await page.waitForFunction(() => window.madeUpVisit?.kept && window.madeUpVisit, null, { timeout: 60_000, polling: 100 })
-		.catch(async error => { if (argument('--picture')) await page.screenshot({ path: argument('--picture') }); throw error; });
+		.catch(async error => { if (argument('--picture')) await page.screenshot({ path: argument('--picture') }); error.visit = await page.evaluate(() => window.madeUpVisit).catch(() => undefined); throw error; });
 	const { at, lost, start } = await answer.jsonValue();
 	const until = [...asked.values()].filter(one => one.bytes > 0 && !one.cached && one.wall <= start + at);
 	const seen = { ms: at, files: until.length, kB: until.reduce((sum, one) => sum + one.bytes, 0) / 1000, 'times text was lost': lost };
@@ -118,7 +118,12 @@ for (let round = 0; round < rounds; round++) for (const way of ways) for (const 
 		const visits = [], page = await context.newPage();
 		for (const which of ['first', 'second']) {
 			if (trace) console.log(`\n${name}, ${way}, ${line}, ${screen}, ${which} visit`);
-			const seen = await visit(page, origin, { way, line });
+			const seen = await visit(page, origin, { way, line }).catch(error => {
+				if (error.name !== 'TimeoutError') throw error;
+				const { lost, at } = error.visit ?? {};
+				console.log(`NO FIELD within a minute: ${name}, ${way}, ${line}, ${screen}, ${which} visit, round ${round + 1} (text lost ${lost} times, last typed at ${at?.toFixed(0)} ms)`);
+			});
+			if (!seen) { visits.push('none'); break; }
 			for (const [unit, value] of Object.entries(seen)) note(`${way} | ${line} | ${screen} | ${which} | ${unit}`, name, value);
 			visits.push(seen.ms.toFixed(0));
 			// The second visit is one after the first has finished what it does behind, the worker's copy included.

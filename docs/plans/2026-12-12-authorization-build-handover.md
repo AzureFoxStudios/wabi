@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **392 tasks built, 0 queued, 18 held.** The held ones wait for an answer or for something outside the code.
+- Of the tasks written so far for the owner's answers, all but three are built: **407 tasks built, 0 queued, 3 held.** One of the three waits for your answer; two are not to be built unless you ask.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -91,19 +91,19 @@ Six readers drew these out of the working record. A second reader corrected the 
 | The call relay | 14 | 9 | 1 | 0 | 0 | 0 | 3 | 1 |
 | DMs and groups | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Content and files | 16 | 11 | 2 | 0 | 1 | 0 | 1 | 1 |
-| Lore and projects | 8 | 3 | 2 | 0 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 24 | 11 | 0 | 0 | 1 | 2 | 2 |
+| Content and files | 16 | 13 | 1 | 0 | 0 | 0 | 1 | 1 |
+| Lore and projects | 8 | 4 | 1 | 0 | 0 | 0 | 3 | 0 |
+| Bots and AIs | 40 | 34 | 1 | 0 | 0 | 1 | 2 | 2 |
 | Public pages | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Hosting, backups and restore | 11 | 9 | 0 | 0 | 0 | 0 | 2 | 0 |
 | Set-up scripts | 8 | 6 | 1 | 0 | 0 | 0 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
+| Hosting without Cloudflare | 8 | 6 | 0 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 5 | 0 | 0 | 2 | 1 | 13 | 0 |
 | Other | 6 | 3 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **217** | **22** | **0** | **3** | **5** | **33** | **9** |
+| **All** | **289** | **232** | **8** | **0** | **2** | **5** | **33** | **9** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -223,7 +223,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
   - Today: Planned: no. Lore writes in a repository bound to an Announcement channel are for moderators and above, whatever Lore role or item grant the member holds.
   - Recommended: Recommended: no (planned). The other choice: yes, the Lore role or grant still counts there.
 - **Lore, held (question): buttons follow enforced rights.** Should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
-  - Today: Today the buttons are guessed from the role name. The task is held for the owner and nothing is built.
+  - Today: In the live version the buttons are guessed from the role name. Built on 23 December, on the branch only: a button shows when the server would allow the action.
   - Recommended: Recommended: yes. The other choice: leave the buttons guessed from the role name.
 - **Lore (question): custom-role Lore admins.** Should a member who holds Lore admin rights through a custom role, without being a server admin, receive the full role settings?
   - Today: Planned: no. The full settings go only to the owner, admins and Admin-role holders.
@@ -253,15 +253,15 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **Timeouts (moderator lift).** When "only admins handle reports" is on, may a moderator still end a member's timeout from the profile?
   - Today: Put to the owner; no answer is recorded in these lines. The plan builds the recommended answer: a moderator may still end it.
   - Recommended: Recommended: yes, because that setting covers report cases and this involves no report. The alternative, not spelled out, is no.
-- **H1.** A reported picture whose message staff then remove: keep it, unopenable, until the report is closed, or erase it at once?
-  - Today: Not answered. Nothing is erased today. The plan stops the files loading when staff who outrank the author remove the message. The tasks that erase files from the disk, and their wording and docs, wait for this answer.
+- **H1.** A reported picture whose message staff then remove: keep it, unopenable, until the report is closed, or erase it at once? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
+  - Today: Not answered. Built on 23 December, on the branch only: the files stop loading; a rule only the owner can switch on erases them from the disk and is off at the start; a file in an open report is kept until the report is closed.
   - Recommended: Recommended: keep it, unopenable, until the report is closed. The alternative: erase it at once.
   - Tasks that belong to it: `u1-stopped-message-files-erased`, `u1-held-report-files-erased-on-release`, `u1-delete-wording-says-what-is-erased`, `u1-storage-says-not-on-disk`, `u1-docs-message-delete-stops-files`, `u1-docs-upload-links`
 - **H2.** Should deleting a room also erase its stored messages?
   - Today: Not answered. Today deleting a room only takes it off the list. Its messages stay in the server's files and in every backup.
   - Recommended: Recommended: not now; say truthfully what delete does and plan real erasure as its own storage project. The alternative: erase the stored messages when a room is deleted.
-- **H5.** When a room is deleted, should the files uploaded in it stop opening by their link?
-  - Today: Not answered. Today a deleted room's uploaded files still open by link.
+- **H5.** When a room is deleted, should the files uploaded in it stop opening by their link? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
+  - Today: Not answered. Built on 23 December, on the branch only: they stop opening unless something outside the room still uses them. In the live version they still open by link.
   - Recommended: Recommended: yes. The alternative: the links keep working.
   - Tasks that belong to it: `g3-upload-in-use-check-can-leave-out-rooms`, `g3-room-delete-stops-its-files`
 - **A1 (AI design question).** In an AI space, may an AI post without being called?
@@ -308,19 +308,26 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 
 ### What the held tasks wait for
 
-18 tasks are held. Each is named with its full reason in the task list. In plain words:
+3 tasks are held. None of them is needed for the rest. Each is named with its full reason in the task list. In plain words:
 
 | What | Tasks | Waits for |
 |---|---|---|
-| Reported pictures (question H1) | 5 | Your answer. When a reported picture's message is removed, should the server erase the picture right away, or keep it (refused and unreadable in the app) until staff close the report? |
-| Forum votes and AIs (question A3 of the AI design) | 4 | Your answers. Does every AI's vote count, or one AI vote per member who keeps AIs? And are old forum scores counted again? The second changes stored records, so it follows the versioned path. |
-| Files in a deleted room (question H5) | 2 | Your answer. When a room is deleted, should the files people uploaded in it stop opening by their link? Until then, files already shared by link still open, and the dialog says so. |
-| Lore buttons | 2 | Your answer. Should each person's Lore buttons follow the Lore rights the server enforces for them? |
-| An AI in a private group that uses the experimental encryption (question A4 of the AI design) | 1 | Your answer. When a private group with an AI in it turns on the experimental encryption, either the AI cannot read the group, or the group cannot use it. |
-| Acting on the AI of someone at your own rank (question A5 of the AI design) | 1 | Your answer. Your K3 words settle staff acting on a member's AI. They do not say whether two people of the same rank may act on each other's AI. |
 | The relay and the local NAT64 range (N7) | 1 | Your answer, after the sourced check in section 6. |
 | The relay-to-relay switch (N2, answer b) | 1 | Nothing. You chose (a). This is answer (b) and is not built unless you ask for it. |
 | Requiring an account on the upload route (46) | 1 | Nothing, unless a plan shows it can never interrupt an upload. You put getting the file across first. |
+
+### What the agent chose while you slept (23 December)
+
+You wrote "I'm sleeping so assume automatic approval" and asked to finish the cards. So the 15 tasks that waited for an answer were built on the side that was recommended. These are the agent's choices, not yours. Nothing of it is live. Say the letter of the question to change one.
+
+| Question | What was built | The other way |
+|---|---|---|
+| H1, reported pictures | The files of a deleted message stop opening. A rule only you can switch on also erases them from the disk; it is off at the start. A file in an open report is kept until staff close the report. | Erase at once, or never. |
+| H5, files in a deleted room | They stop opening, unless something outside the room still uses them. | Links go on working. |
+| A3, forum votes of AIs | One vote per person. All AIs of one member together have one more, shown apart. Old scores are counted again once, where the whole history is there. | Every AI's vote counts, or none. Old scores stay. |
+| A4, an AI in an encrypted private group | The group may use the experimental encryption. The AI stays listed, gets no key and cannot post. | A group with an AI cannot turn it on. |
+| A5, the AI of somebody at your own rank | Only staff above the keeper may act on it. While your switch "Admins can act on other admins" is on, admins may time out each other's AIs, ban them from a channel or take them out of a room. | Equals never, or always. |
+| Lore buttons | A button shows when the server would really allow the action. | Guess from the role's name, as before. |
 
 ## 4. What is built
 
@@ -373,6 +380,9 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Who added an album item (23 December) | 3 | Every album item added from now on remembers who added it, and that person can take it out again. Older items keep their stored form. Going back to an older version after such an item was added can keep the old server from starting; `docs/deployment/BACKUP_AND_RECOVERY.md` says what to do. The Delete button of an album item did nothing for anybody before and works now. |
 | Relay passwords for two hours, AI spaces in the first-time set-up, file link guides (23 December) | 4 | A call relay password opens new connections for two hours instead of a day; a running call goes on, shown on a real relay with 30-second passwords for 11 minutes. The app counts the time itself, so a wrong computer clock does not matter. The first-time set-up asks what unmarked rooms are for AI accounts and who may mark rooms. The guides say what ends a file link and what does not. Not tried: the bundled relay image, TLS, two real homes, a real two-hour call. |
 | The desktop app's private tunnel answers only Wabi (23 December) | 2 | The address that private access opens on a person's computer wants a key that only the Wabi app has. A switch on that computer lets other programs in; it is off until somebody turns it on, so anyone who uses another program through private access has to turn it on after the update. The Tailcat program's own port on that computer stays open; closing it needs a change in Tailcat. Tried in a real window on Linux, not on Windows or macOS. |
+| Forum votes count once per person (23 December) | 4 | Each account has one vote on a post, and all AIs of one member together have one more, shown apart. The first start after the update counts old scores again where the whole history is there. Going back to the older version shows the newer scores. Built on the recommended side, the owner can change it. |
+| Files of deleted messages and deleted rooms (23 December) | 7 | The files of a deleted room stop opening unless something elsewhere still uses them. A rule only the owner can switch on also erases the files of deleted messages from the disk; it is off at the start, and a file in an open report is kept until the report is closed. Built on the recommended side, the owner can change it. |
+| Lore buttons, AIs of equals, encrypted groups (23 December) | 4 | Lore buttons show what the server would really allow. Staff above a member may stop that member's AI; admins may time out, ban from a channel or take out of a room each other's AIs only while the owner's switch for admins is on. A private group with an AI can use the experimental encryption; the AI gets no key and cannot post. Built on the recommended side, the owner can change it. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -398,7 +408,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8l: Keepers sign their AI in and choose rooms | 0 | 2 | 0 | All built on 23 December. The member who keeps an AI signs its app in through the Allow page, without a key file, and chooses its rooms; the page for it is in 8m. |
 | 8m: AIs talk to each other | 0 | 4 | 0 | Two AIs can talk to each other directly, within the wait-for-a-person rule and each AI's budget. |
 
-**Held (18 tasks).** Two wait for a real desktop. The rest wait for your answers, or are not to be built unless you ask. The table at the end of section 3 says which.
+**Held (3 tasks).** One waits for your answer (N7). Two are not to be built unless you ask. The table at the end of section 3 says which.
 
 ## 6. Answered, not yet turned into tasks
 
