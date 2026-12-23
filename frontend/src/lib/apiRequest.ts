@@ -54,7 +54,7 @@ function aborted(signal: AbortSignal): unknown {
 
 /** Settle even when a fixture/transport ignores AbortSignal. A shared refresh
  * may continue for other callers, but this request cannot replay after abort. */
-async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	if (signal.aborted) { void work.catch(() => {}); throw aborted(signal); }
 	let remove = () => {};
 	const cancellation = new Promise<never>((_, reject) => {

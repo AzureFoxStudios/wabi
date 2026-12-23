@@ -19,7 +19,7 @@ test('only the server’s mark closes a case to the reader', () => {
 
 test('the closed view draws the reason, the status and the note, and nothing to press', () => {
 	const { body } = render(OwnReportCase as any, { props: { status: 'open', reason: 'spam' } });
-	const text = body.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+	const text = body.split(/<[^>]*>/).join(' ').replace(/\s+/g, ' ').trim();
 	expect(text).toBe(`${en.mod.status_open} spam ${en.mod.own_case_note}`);
 	expect(body).not.toMatch(/<(button|textarea|input|select|blockquote)/);
 });
