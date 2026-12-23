@@ -8124,7 +8124,9 @@
     "signout_not_confirmed_guest": "Has salido en este navegador o aplicación. El servidor no lo confirmó, así que tu visita de invitado puede seguir abierta allí un tiempo.",
     "staff_reset_title": "Un miembro del equipo restableció tu contraseña",
     "staff_reset_message": "Un miembro del equipo restableció tu contraseña en este servidor el {date}. Si no lo pediste, avisa al propietario del servidor y elige una contraseña nueva. Verás este aviso cada vez que inicies sesión hasta que elijas tu propia contraseña.",
-    "signed_out_in_another_tab": "Cerraste la sesión en otra pestaña."
+    "signed_out_in_another_tab": "Cerraste la sesión en otra pestaña.",
+    "shared_lost": "Lo que compartiste no llegó o se guardó demasiado tiempo. Compártelo de nuevo.",
+    "shared_sign_in_first": "Lo que compartiste espera en este dispositivo. Inicia sesión para seguir."
   },
   "switcher": {
     "remove_title": "¿Quitar {name} de los servidores guardados?",
@@ -10210,8 +10212,6 @@
     "text": "Texto compartido",
     "continue": "Continuar en la sala",
     "left_out": "No se pudo tomar, por ser demasiado grande o por haber demasiados: {names}",
-    "lost": "Lo que compartiste no llegó o se guardó demasiado tiempo. Compártelo de nuevo.",
-    "sign_in_first": "Lo que compartiste espera en este dispositivo. Inicia sesión para seguir.",
     "to_another_app": "Compartir con otra aplicación",
     "getting_ready": "Preparando el archivo…",
     "ready_title": "¿Compartir ahora?",

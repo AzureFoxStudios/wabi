@@ -19,7 +19,8 @@
 	let saidWaiting = false;
 	const current = $derived(loggedIn && $currentUser ? (items[0] ?? null) : null);
 
-	const sayLost = () => toast($_('phone_share.lost'), { tone: 'error', timeout: 10_000 });
+	// These two show on the sign-in page too, so they are among its words (`app_page`).
+	const sayLost = () => toast($_('app_page.shared_lost'), { tone: 'error', timeout: 10_000 });
 
 	async function look(expected = false): Promise<void> {
 		try {
@@ -39,7 +40,7 @@
 				if (lost) sayLost();
 				if (!taken) return;
 				await look(true);
-				if (!loggedIn && items.length) toast($_('phone_share.sign_in_first'), { timeout: 15_000 });
+				if (!loggedIn && items.length) toast($_('app_page.shared_sign_in_first'), { timeout: 15_000 });
 			})
 			.catch((error) => console.warn('[share] the phone did not answer:', error))
 			.finally(() => { asking = null; });
@@ -56,7 +57,7 @@
 			await look(first);
 			if (signedIn || loggedIn || saidWaiting || !items.length) return;
 			saidWaiting = true;
-			toast($_('phone_share.sign_in_first'), { timeout: 15_000 });
+			toast($_('app_page.shared_sign_in_first'), { timeout: 15_000 });
 		});
 	});
 

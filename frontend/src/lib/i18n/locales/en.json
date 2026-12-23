@@ -8124,7 +8124,9 @@
     "signout_not_confirmed_guest": "You left in this browser or app. The server did not confirm it, so your guest visit may stay open there for a while.",
     "staff_reset_title": "A staff member reset your password",
     "staff_reset_message": "Your password on this server was reset by a staff member on {date}. If you did not ask for this, tell the server owner and choose a new password. You see this at each sign-in until you choose a password of your own.",
-    "signed_out_in_another_tab": "You signed out in another tab."
+    "signed_out_in_another_tab": "You signed out in another tab.",
+    "shared_lost": "What you shared did not arrive or was kept too long. Please share it again.",
+    "shared_sign_in_first": "What you shared is waiting on this device. Sign in to go on."
   },
   "switcher": {
     "remove_title": "Remove {name} from saved servers?",
@@ -10210,8 +10212,6 @@
     "text": "Shared text",
     "continue": "Continue in room",
     "left_out": "Could not be taken over, too large or too many: {names}",
-    "lost": "What you shared did not arrive or was kept too long. Please share it again.",
-    "sign_in_first": "What you shared is waiting on this device. Sign in to go on.",
     "to_another_app": "Share to another app",
     "getting_ready": "Getting the file ready…",
     "ready_title": "Share now?",
