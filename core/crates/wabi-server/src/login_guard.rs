@@ -600,6 +600,12 @@ impl Source {
         }
         Self::from_ip(crate::rate_limit::trusted_client_address(headers, peer))
     }
+
+    /// The home a visitor comes from, for the hourly limits on new accounts:
+    /// one IPv4 address, one IPv6 /64, or private access as a whole.
+    pub fn home(state: &crate::state::AppState, headers: &axum::http::HeaderMap, peer: SocketAddr) -> String {
+        Self::of(state, headers, peer).near
+    }
 }
 
 #[cfg(test)]

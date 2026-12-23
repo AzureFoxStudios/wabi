@@ -165,7 +165,7 @@ these.
 2. Nobody can go around the proxy: `WABI_PORT_OUT=127.0.0.1:3001` in `.env` when it runs on this machine.
 3. Wabi knows the proxy: set `WABI_TRUSTED_PROXIES` to the address the proxy connects from, with `/32` behind it, and restart Wabi. For Wabi without Docker and a proxy on the same machine, that is `127.0.0.1/32`. For Wabi in Docker it is an address of Docker's own network. After a sign-in through the proxy, Wabi's log names it: `docker compose exec wabi-server sh -c 'grep -h "Sign-ins arrive" /app/logs/*'`.
 
-Without the third step Wabi ignores the header. All visitors then share one rate limit, and a ban of that one address bans everybody. `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run, never a whole network.
+Without the third step Wabi ignores the header. All visitors then share one rate limit, only ten people an hour can sign up and five guests can come in, and a ban of that one address bans everybody. `X-Real-IP` alone does not help: Wabi does not use it for this. List only proxies you run, never a whole network.
 
 The break-glass `/api/operator` routes are refused (403) on the main port whatever the proxy sends; they are served only on the operator port on `127.0.0.1` (`WABI_OPERATOR_PORT`, default 3091, opened only when `WABI_OPERATOR_SECRET` is set). Do not proxy or forward that port (see `docs/SECURITY-MODEL.md` §7).
 
