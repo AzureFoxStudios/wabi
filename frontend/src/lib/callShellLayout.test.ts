@@ -173,7 +173,8 @@ describe('developer instruments stay out of member builds (§9.4)', () => {
 
 describe('phones: the dock is the only action bar while a call is open (§8.12)', () => {
 	test('the legacy voice strip steps aside while the call is open, with no diagnostics grid or ASCII chevrons', () => {
-		expect(mainLayout).toContain("{#if $layoutStore.isMobile && $callMode === 'channel' && $activeVoiceChannel && !$channelCallPanelOpen}");
+		expect(mainLayout).toContain("$: voiceStripShown = $layoutStore.isMobile && $callMode === 'channel' && Boolean($activeVoiceChannel) && !$channelCallPanelOpen;");
+		expect(mainLayout).toContain('{#if voiceStripShown && $activeVoiceChannel}');
 		const strip = mainLayout.slice(mainLayout.indexOf('<div class="voice-channel-strip"'), mainLayout.indexOf('<div class="voice-channel-actions">'));
 		for (const word of ['Ping', 'Jitter', 'Inbound Loss', 'Transport', 'voice-debug-grid', 'status-chevron', "'v' : '>'", 'aria-expanded']) {
 			expect(strip, word).not.toContain(word);

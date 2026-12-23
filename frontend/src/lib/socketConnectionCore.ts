@@ -955,6 +955,7 @@ export class SocketManager {
 				_forgetHistory(revoked);
 				_forgetPins(revoked);
 				if (get(currentChannel) === revoked) {
+					if (old && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: old.name } }));
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
 					currentChannel.set(next); persistLastChannel(next);
 					if (next) joinChannel(next);
@@ -1471,6 +1472,14 @@ export class SocketManager {
 			serverMembers.update((current) => current.map((user) =>
 				user.id === payload.id ? { ...user, status: 'offline' } : user
 			));
+		});
+
+		// A guest's account ends with their visit; nobody stays behind in the lists.
+		on('user-deleted', (payload: { dbUserId?: number }) => {
+			if (!payload?.dbUserId) return;
+			const stays = (user: User) => user.dbUserId !== payload.dbUserId;
+			users.update((current) => current.filter(stays));
+			serverMembers.update((current) => current.filter(stays));
 		});
 
 		// Sent to guests only: who they started or stopped sharing a room with, and bare names.

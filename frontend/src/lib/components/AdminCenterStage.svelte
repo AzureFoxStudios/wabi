@@ -11,6 +11,8 @@
 	import { adminSection, openOwnerSetup, ownerSetup } from '$lib/adminNavigationState';
 	import { createAdminDashboardResource, emptyAdminSnapshot, AdminDashboardAccessError } from '$lib/adminDashboardResource';
 	import Icon from './ui/Icon.svelte';
+	import { isMobile } from '$lib/layoutStoreStates';
+	import { closeOnBack } from '$lib/actions/closeOnBack';
 	import type { IconName } from './ui/icons';
 	import OverviewSection from './admin/OverviewSection.svelte';
 	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
@@ -134,6 +136,7 @@
 	});
 </script>
 
+{#if $isMobile}<span hidden use:closeOnBack={() => (setupShown ? closeSetup() : void back())}></span>{/if}
 {#if setupShown}
 <div class="admin-center-stage">
 	<OwnerSetupWalkthrough {role} first={$ownerSetup === 'first'} onClose={() => closeSetup()} />

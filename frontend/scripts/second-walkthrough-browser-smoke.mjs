@@ -6,7 +6,8 @@ import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { WORKSPACES, openWorkspace, runInPage } from './smoke-shell.mjs';
 
-const app = await startApp(chromium);
+// Chromium's pretend microphone and camera, for the voice room.
+const app = await startApp({ launch: (options) => chromium.launch({ ...options, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }) });
 const { api } = app;
 const phoneSize = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64');
@@ -145,6 +146,49 @@ try {
 	await app.picture(phone, 'event-phone');
 	await dialog.getByRole('button', { name: 'Create Event' }).click();
 	await dialog.waitFor({ state: 'detached' });
+
+	// ---- In a voice room on the phone the box to write in, the call's keys and the bar each have their place ----
+	await phone.setViewportSize({ width: 390, height: 844 });
+	await enter(phone, 'talk');
+	const channels = phone.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+	await channels.click();
+	await phone.locator('.channel-btn', { hasText: 'aa-lounge' }).first().click();
+	const strip = phone.locator('.voice-channel-strip');
+	await strip.waitFor();
+	await phone.locator('.channel-btn', { hasText: 'talk' }).first().click();
+	await box(phone).waitFor();
+	await phone.waitForTimeout(500); // the list slides away
+	const edges = async (selector) => phone.locator(selector).first().evaluate((node) => { const { top, bottom } = node.getBoundingClientRect(); return { top, bottom }; });
+	const [write, call, bar] = [await edges('.composer__input'), await edges('.voice-channel-strip'), await edges('.mobile-bottom-nav')];
+	assert.ok(write.bottom <= call.top + 1 && call.bottom <= bar.top + 1, `one above the other: ${JSON.stringify([write, call, bar])}`);
+	await app.picture(phone, 'voice-strip-phone');
+	await strip.getByRole('button', { name: /^Mute/ }).click();
+	await strip.getByRole('button', { name: /^Unmute/ }).waitFor();
+	await strip.getByRole('button', { name: /^(Leave|Disconnect|Hang up)/ }).first().click();
+	await strip.waitFor({ state: 'detached' });
+
+	// ---- The phone's Back leaves Admin, not Wabi ------------------------------------------------------
+	const before = phone.url();
+	await runInPage(phone, async () => { (await import('/src/lib/layoutStore.ts')).layoutStore.setCenterPanelView('admin'); });
+	await phone.locator('.admin-workbench').waitFor();
+	await phone.goBack();
+	await phone.locator('.admin-workbench').waitFor({ state: 'detached' });
+	assert.equal(phone.url(), before);
+
+	// ---- Two panels pinned side by side are both there after a reload ----------------------------------
+	const pinned = async () => {
+		await runInPage(page, async () => { (await import('/src/lib/layoutStoreStates.ts')).dockStack.subscribe((value) => { window.__pinned = value; })(); });
+		return page.evaluate(() => window.__pinned);
+	};
+	await runInPage(page, async () => {
+		const { layoutStore } = await import('/src/lib/layoutStore.ts');
+		layoutStore.pinPanel('notes'); // People stands there from the start
+	});
+	assert.deepEqual(await pinned(), ['users', 'notes']);
+	await page.waitForTimeout(1500);
+	await page.reload();
+	await page.locator('[data-connection=online]').waitFor({ state: 'attached' });
+	assert.deepEqual(await pinned(), ['users', 'notes']);
 
 	console.log('second walkthrough: passed');
 } catch (error) {
