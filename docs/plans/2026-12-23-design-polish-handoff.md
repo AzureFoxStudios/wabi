@@ -1,16 +1,14 @@
 # Design polish branch: hand-over (2026-12-23)
 
-Two branches, both based on `claude/bold-pasteur-gfch5s` at `63680c67d` and meant to go into it:
+`design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
+that lift out and open in their own windows. It is based on `claude/bold-pasteur-gfch5s` at `68a3cc72f` and
+meant to go into it. The small branch `fix/desktop-questions-and-whiteboard` is already merged there.
 
-- `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client,
-  panels that lift out and open in their own windows, and everything in the second branch.
-- `fix/desktop-questions-and-whiteboard`: only the fixes that need not wait for the new look.
-
-Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
+This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 
 ## What changed
 
-- Nothing under `core/` changed except the terminal client, `core/crates/wabi-tui` (design branch).
+- Nothing under `core/` changed except the terminal client, `core/crates/wabi-tui`.
 - The other branch's new screens (rules overview, call helpers, private access, AI guardrails, first-time
   set-up) are drawn in this branch's style. Their markup hooks, words and behaviour are kept.
 - The server rail shows names, gives each server a colour and marks the current one. A folder's list
@@ -29,28 +27,36 @@ Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
 
 ## Browser checks
 
-One full run per branch, in a windowless browser, against a server built from that branch. After it, only
-the other branch's two test-only commits were taken in.
+All 56 were run once at the merge of `68a3cc72f`; 50 passed. Of the six that failed:
 
-- Design branch: 47 of 51 passed. Urgent fixes: 44 of 48 passed. The same four failed on both.
-- `dm-friends-end-to-end`: that browser has no service worker. It fails on the older base too.
-- `pointer-effects`: nothing is drawn in that browser. It fails the same way on the older base.
-- `build-identity`: needs a server with a version stamp, which a plain build does not have.
-- `private-access-and-call-helpers`: the Admin page was gone in the middle of the check. It passes when run
-  alone on both branches and it passed on the other branch's machine. The reason was not found.
+- Three were checks that did not fit this branch. They were changed and pass when run again by themselves; the
+  other 50 were not run again after that, nor after the last small style changes to three admin panels.
+  - `signed-file-links` and `staff-notices` looked for class names this design does not have. The first finds
+    the picture viewer by its role and its button now, and also asks that the picture is shown through its link.
+  - `sign-out` asked the server once, right after the sign-in page showed. The page does not wait for the
+    server, so in one of the two first reruns it failed and in the other it passed. The first step now gives the
+    server up to five seconds. The other steps still ask once. Please look at this change.
+- Three fail in the test machine's browser, as they did before this merge: `dm-friends-end-to-end` (no service worker),
+  `pointer-effects` (nothing is drawn) and `build-identity` (needs a version stamp).
 
-Also: 4,245 frontend unit tests on the design branch, 68 terminal client tests, type check without
-errors on both branches, all three languages complete. Two or three audio timing tests can fail while the
-machine is busy; they pass alone.
+Unit tests, the type check and the terminal client's 71 tests pass.
 
-`workspace` found a real fault that was there before: the tooltip of a tab behind an open menu took the
-Escape key, so the menu needed a second press. Fixed on both branches, with a test.
+## The pop-out windows, after their security review
 
-## Needs a second AI's review
+The review of `e5cbc1fbf` found the shape sound and asked for these. Please read them again:
 
-Sign-in lending, design branch only: `frontend/src/lib/detachedSession.ts`, `api/authRefresh.ts`
-(`borrowSessionFrom`), `windowing/windowLink.ts`, `detachedPanels.ts`,
-`src-tauri/capabilities/default.json` and `detached.json`.
+- A window keeps the account it started with (`detachedSession.ts`). It compares `sub` in every token it is
+  lent, from the token it was opened with, and stops as signed out when it differs or is missing. The other
+  token is never stored. Tests: `detachedAccount.test.ts`.
+- A window for another server says so, also without a line to the main window. The refresh token a pop-up
+  is born with is thrown away before it stops.
+- A channel's name comes from the channel list, never from the address (`detachedPanels.ts`).
+- A sign-out in another window ends a pop-out of the same sign-in, and no other. It shows why it stopped
+  in place of the chat. `sign-out-browser-smoke` proves it for a remembered and for a lent sign-in, and with a
+  main window that changed accounts.
+- `authRefresh.ts`, `windowLink.ts`, `lib.rs` and the capability files were not touched for this.
+- Pop-outs need no native command beyond the two that `own_page.rs` allows. Read from the code, not run: the 3D
+  viewer and the layout fall back by themselves, and Tasks uses the native planner only on `/personal`.
 
 Changed tests: about forty test and check files that existed before were edited, most of them because
 markup, class names or wording moved. Please look at them for weakened checks:
@@ -66,8 +72,8 @@ menus now, including the one that proves another person is not offered your bot.
 
 ## Not tested
 
-A call through a real LiveKit server, the desktop update check, and the whiteboard picture fix in the
-packaged desktop app.
+A call through a real LiveKit server, the desktop update check, and, in the packaged desktop app, the
+whiteboard picture fix and the pop-out windows.
 
 ## Next ideas
 
