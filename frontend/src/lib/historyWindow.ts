@@ -1,0 +1,42 @@
+/**
+ * The part of a room's history that is held in memory and on screen: a run of messages without a
+ * hole, never the whole room. Pure functions, so the rules can be tested without a server.
+ */
+import type { Message } from './socket-types';
+
+/** Messages asked for in one step of reading back or on. */
+export const HISTORY_PAGE = 50;
+/** Rows kept while somebody reads far back. What falls off is loaded again when it is needed. */
+export const WINDOW_ROWS = 300;
+/** New messages may take the window this far past WINDOW_ROWS before it is cut again. */
+export const WINDOW_SLACK = 100;
+
+/** Rows only this device has, being sent or refused: they stay whatever part of the history is shown. */
+export const isLocalRow = (message: Message): boolean => Boolean(message.deliveryState) && String(message.id).startsWith('optimistic:');
+
+/** A message the server holds, so that a page can be read on from it. */
+export function isStoredRow(message: Message): boolean {
+	return Boolean(message.id) && !String(message.id).startsWith('optimistic:') && !message.localCard;
+}
+
+/**
+ * Keep `max` stored rows from one end. `cut` says whether rows fell off the other end.
+ * Rows of one moment stay together: a cursor between two of them could lose or repeat one.
+ */
+export function cutWindow(rows: Message[], keep: 'oldest' | 'newest', max = WINDOW_ROWS): { rows: Message[]; cut: boolean } {
+	const stored = rows.filter((row) => !isLocalRow(row));
+	if (stored.length <= max) return { rows, cut: false };
+	let at = keep === 'oldest' ? max : stored.length - max;
+	const together = (index: number) => index > 0 && index < stored.length && stored[index - 1].timestamp === stored[index].timestamp;
+	while (together(at)) at += keep === 'oldest' ? 1 : -1;
+	const kept = keep === 'oldest' ? stored.slice(0, at) : stored.slice(at);
+	if (kept.length === stored.length) return { rows, cut: false };
+	return { rows: [...kept, ...rows.filter(isLocalRow)], cut: true };
+}
+
+/** A page that takes the place of what was shown, with the rows only this device has behind it. */
+export function replaceWindow(rows: Message[], page: Message[]): Message[] {
+	const ids = new Set(page.map((row) => row.id));
+	const clientIds = new Set(page.map((row) => row.clientMessageId).filter(Boolean));
+	return [...page, ...rows.filter((row) => isLocalRow(row) && !ids.has(row.id) && !(row.clientMessageId && clientIds.has(row.clientMessageId)))];
+}

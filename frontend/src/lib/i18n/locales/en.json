@@ -308,7 +308,7 @@
         "stopped": "Stopped.",
         "changed": "The search or channel changed.",
         "loaded": "Full history loaded for this channel.",
-        "limit": "Stopped at the page limit. Narrow the search to continue."
+        "limit": "Stopped after many pages. Search again to go further back."
       }
     },
     "compose": {
@@ -436,7 +436,19 @@
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
       "load_older": "Load older messages",
-      "beginning": "Beginning of conversation"
+      "beginning": "Beginning of conversation",
+      "load_newer": "Load newer messages",
+      "loaded": "Messages loaded",
+      "failed_older": "Older messages did not load.",
+      "failed_newer": "Newer messages did not load.",
+      "try_again": "Try again"
+    },
+    "jump": {
+      "gone": "That message is no longer here.",
+      "failed": "The message did not load.",
+      "no_room": "You cannot open the room this link points to.",
+      "show_in_room": "Show in conversation",
+      "quoted": "Quoted message. Press to show it."
     },
     "confirm": {
       "delete_title": "Delete this message?",

@@ -499,6 +499,10 @@
 	max-width: var(--stream-page);
 	padding: 40px 0 8px var(--stream-text-x);
 }
+/* Focused only to say where the reader is, once the button above it is gone. */
+.messages-pane .stream-start:focus {
+	outline: none;
+}
 .messages-pane .stream-start__kicker {
 	margin: 0;
 	font: var(--w-t-kicker);
@@ -533,6 +537,22 @@
 	display: flex;
 	justify-content: center;
 	padding-left: var(--stream-lead);
+}
+
+.messages-pane .stream-older__action:has(.stream-older__failed) {
+	align-items: center;
+	gap: 10px;
+}
+.messages-pane .stream-older__failed {
+	font: var(--w-t-ui);
+	color: var(--w-mute);
+}
+.messages-pane .stream-older--newer {
+	margin-top: 0;
+}
+.messages-pane .stream-older__action--result {
+	justify-content: flex-start;
+	padding-left: var(--stream-text-x);
 }
 
 /* Jump to latest: a pill at the page's bottom-right, above the composer. */

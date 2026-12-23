@@ -91,6 +91,13 @@ export {
 	loadHistory,
 	loadOlderHistory,
 	syncNewerMessages,
+	channelHasNewerHistory,
+	channelHistoryFailed,
+	channelMissedMessages,
+	loadNewerHistory,
+	loadLatestHistory,
+	retryHistory,
+	showMessage,
 	_getPendingHistoryRequest,
 	_deletePendingHistoryRequest
 } from './messagePagination';

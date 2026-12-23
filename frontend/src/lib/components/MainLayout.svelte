@@ -14,6 +14,7 @@
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
 	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
+	import { startMessageLinks } from '$lib/messageLinks';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
@@ -606,6 +607,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
+	onMount(startMessageLinks);
 	onMount(startOldBotKeysNotice);
 	// Floating panels come back where they were left, each account with its own.
 	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));

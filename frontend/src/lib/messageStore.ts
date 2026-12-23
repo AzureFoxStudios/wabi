@@ -111,8 +111,15 @@ function computeOptimisticDeletionTime(channelId: string, timestamp: number): nu
 	return age < OPTIMISTIC_DELETE_WINDOW_MS ? Date.now() + (OPTIMISTIC_DELETE_WINDOW_MS - age) : undefined;
 }
 
+const ownMessageListeners = new Set<(channelId: string) => void>();
+/** Hear that this device just put a message of its own under a room. */
+export function onOwnMessageShown(listener: (channelId: string) => void): void {
+	ownMessageListeners.add(listener);
+}
+
 function appendOptimisticMessage(channelId: string, message: Message): void {
 	channelMessages.update((msgs) => ({ ...msgs, [channelId]: [...(msgs[channelId] || []), message] }));
+	for (const listener of ownMessageListeners) listener(channelId);
 }
 function removeOptimisticMessage(channelId: string, messageId: string): void {
 	channelMessages.update((msgs) => ({ ...msgs, [channelId]: (msgs[channelId] || []).filter((m) => m.id !== messageId) }));

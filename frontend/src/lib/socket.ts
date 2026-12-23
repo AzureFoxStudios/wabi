@@ -194,6 +194,13 @@ export {
 	// Server-side history loading
 	loadHistory,
 	loadOlderHistory,
+	channelHasNewerHistory,
+	channelHistoryFailed,
+	channelMissedMessages,
+	loadNewerHistory,
+	loadLatestHistory,
+	retryHistory,
+	showMessage,
 	syncNewerMessages,
 
 	// User operations

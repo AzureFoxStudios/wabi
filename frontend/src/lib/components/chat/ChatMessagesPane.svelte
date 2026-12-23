@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
-	import { channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
+	import { channelHasMoreHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
@@ -17,6 +17,9 @@
 
 	export let currentChannel = '';
 	export let messageDomScope = '';
+	/** The host registers a history view (messagePagination.ts): the rows are a bounded part of the room. */
+	export let windowed = false;
+	export let onShowResult: ((message: Message) => void) | null = null;
 	export let searchInput = '';
 	export let channelDisplayName = '';
 	export let filteredMessages: Message[] = [];
@@ -64,7 +67,8 @@
 	$: roomTopic = roomIsConversation ? '' : (roomChannel?.description || '').trim();
 	// The first history fetch is not an empty room: skeleton rows until it answers (§7.16).
 	$: historyLoading = Boolean(currentChannel && $channelHistoryLoading[currentChannel]);
-	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput;
+	// Nor is one whose latest messages are gone while older ones are there.
+	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(windowed && $channelHasMoreHistory[currentChannel]);
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -168,6 +172,8 @@
 			messages={filteredMessages}
 			channelId={currentChannel}
 			{messageDomScope}
+			{windowed}
+			{onShowResult}
 			{onReply}
 			{onQuickMention}
 			{firstUnreadMessageId}
