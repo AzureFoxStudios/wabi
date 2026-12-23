@@ -1469,12 +1469,22 @@ async fn get_policy(
             Err(error) => return policy_unavailable(&error),
         }
     };
-    Json(json!({
+    let mut answer = json!({
         "key": key,
         "config": config,
         "defaults": defaults,
-    }))
-    .into_response()
+    });
+    say_if_without_effect(&key, &mut answer);
+    Json(answer).into_response()
+}
+
+/// A setting that is only saved says so wherever it is read or saved, also to a program
+/// that is not the app. The rules overview has the same list.
+fn say_if_without_effect(key: &str, answer: &mut Value) {
+    if crate::api::server_rules::is_only_saved(key) {
+        answer["takesEffect"] = json!(false);
+        answer["note"] = json!("This is saved, but nothing on the server acts on it yet");
+    }
 }
 
 /// `guestDeparture` and `graceMinutes` of a join setting save, if sent.
@@ -2097,6 +2107,7 @@ async fn save_policy(
         }
     };
     let mut answer = json!({ "config": merged });
+    say_if_without_effect(&key, &mut answer);
     if let Some(closing) = closing {
         // Closing guest access signs out the guests already inside, now or
         // after the notice chosen.
