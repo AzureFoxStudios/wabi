@@ -17,11 +17,12 @@ pub fn run() {
         .manage(lore_local::LocalWorkspaceState::default())
         .manage(lore_local::detection::LocalDetectionState::default())
         .manage(voice::VoiceState::default())
-        // A document starting to load means the previous page is gone and
-        // cannot stop its own microphone.
         .on_page_load(|webview, payload| {
             use tauri::Manager;
-            if payload.event() == tauri::webview::PageLoadEvent::Started {
+            // A document starting to load means the previous page is gone and
+            // cannot stop its own microphone. Calls live in the main window: a
+            // pop-out that opens must not end one.
+            if ends_native_voice(webview.label(), payload.event()) {
                 // Closing streams talks to the audio server; keep that off the main thread.
                 let voice = webview.state::<voice::VoiceState>().inner().clone();
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
@@ -69,7 +70,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(own_page::only_own_pages(tauri::generate_handler![
             native_language::set_native_language,
             secure_auth::secure_auth_get,
             secure_auth::secure_auth_set,
@@ -126,7 +127,7 @@ pub fn run() {
             voice::voice_livekit_leave,
             voice::voice_livekit_set_muted,
             voice::voice_shutdown
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -160,12 +161,17 @@ pub fn run() {
         });
 }
 
+fn ends_native_voice(label: &str, event: tauri::webview::PageLoadEvent) -> bool {
+    label == "main" && event == tauri::webview::PageLoadEvent::Started
+}
+
 mod commands;
 #[cfg(not(mobile))]
 mod desktop;
 #[cfg(target_os = "linux")]
 mod linux_media;
 mod native_language;
+mod own_page;
 #[cfg(not(mobile))]
 mod updater;
 #[cfg(not(mobile))]
@@ -186,3 +192,16 @@ mod personal_planner;
 
 mod voice;
 mod workspace_export;
+
+#[cfg(test)]
+mod tests {
+    use super::ends_native_voice;
+    use tauri::webview::PageLoadEvent::{Finished, Started};
+
+    #[test]
+    fn only_a_new_page_in_the_main_window_ends_a_native_call() {
+        assert!(ends_native_voice("main", Started));
+        assert!(!ends_native_voice("main", Finished));
+        assert!(!ends_native_voice("detached-channel-chat-1-2", Started));
+    }
+}

@@ -64,18 +64,7 @@ pub(crate) fn authorize(window: &tauri::WebviewWindow) -> Result<()> {
 }
 
 pub(crate) fn local_main_origin(label: &str, url: &url::Url, development: bool) -> bool {
-    if label != "main" || !url.username().is_empty() || url.password().is_some() {
-        return false;
-    }
-    let packaged = url.port().is_none()
-        && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-            || (matches!(url.scheme(), "http" | "https")
-                && url.host_str() == Some("tauri.localhost")));
-    let development = development
-        && url.scheme() == "http"
-        && url.host_str() == Some("localhost")
-        && url.port() == Some(5173);
-    packaged || development
+    label == "main" && crate::own_page::is_own_page(url, development)
 }
 
 pub(crate) fn host_cors_origins(development: bool) -> String {
