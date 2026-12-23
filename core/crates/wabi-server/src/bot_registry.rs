@@ -56,6 +56,27 @@ pub struct BotRegistry {
     operations: crate::instance_operations::InstanceOperations,
 }
 
+/// What `BotRegistry::rotate_if_enabled` did.
+#[derive(PartialEq, Eq)]
+pub enum RotateIfEnabled {
+    /// The new token, returned to the caller exactly once.
+    Rotated(String),
+    /// The owner switched this bot off; nothing changed.
+    SwitchedOff,
+    Unknown,
+}
+
+/// Never prints the token: a log line or a failed test must not hold a key.
+impl std::fmt::Debug for RotateIfEnabled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Rotated(_) => "Rotated(..)",
+            Self::SwitchedOff => "SwitchedOff",
+            Self::Unknown => "Unknown",
+        })
+    }
+}
+
 /// A successful content admission retains this reader until its durable write
 /// finishes; credential rotation/disable cannot overtake that publication.
 pub(crate) struct BotCredentialGuard {
@@ -184,6 +205,26 @@ impl BotRegistry {
             record.rotated_at_micros = Some(now_micros());
             record.enabled = true;
             Ok(Some(token))
+        })
+        .await
+    }
+
+    /// Replace a bot's token only while the bot is switched on, checked and
+    /// done under one lock. For keepers. Never switches a bot on; the owner's
+    /// `rotate` still does.
+    pub async fn rotate_if_enabled(&self, bot_user_id: u64) -> Result<RotateIfEnabled> {
+        let token = Self::new_token();
+        let hash = Self::hash_token(&token);
+        self.mutate(move |data| {
+            let Some(record) = data.bots.get_mut(&bot_user_id) else {
+                return Ok(RotateIfEnabled::Unknown);
+            };
+            if !record.enabled || record.token_hash.is_empty() {
+                return Ok(RotateIfEnabled::SwitchedOff);
+            }
+            record.token_hash = hash;
+            record.rotated_at_micros = Some(now_micros());
+            Ok(RotateIfEnabled::Rotated(token))
         })
         .await
     }
@@ -458,6 +499,45 @@ mod tests {
         assert_eq!(reg.authenticate(&rotated).await, None);
         assert!(reg.rotate(999).await.unwrap().is_none());
         assert!(!reg.disable(999).await.unwrap());
+    }
+
+    /// A keeper's key renewal must never undo the owner's "off", in whichever
+    /// order the two arrive.
+    #[tokio::test]
+    async fn rotate_if_enabled_never_switches_a_bot_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let reg = BotRegistry::new_persistent(directory.path()).unwrap();
+        let (old, _) = reg.create(7).await.unwrap();
+        reg.disable(7).await.unwrap();
+        assert_eq!(reg.rotate_if_enabled(7).await.unwrap(), RotateIfEnabled::SwitchedOff);
+        assert_eq!(reg.authenticate(&old).await, None);
+        assert!(!reg.is_enabled(7).await);
+
+        let (first, _) = reg.create(8).await.unwrap();
+        let RotateIfEnabled::Rotated(second) = reg.rotate_if_enabled(8).await.unwrap() else {
+            panic!("a bot that is on gets a new key");
+        };
+        assert_eq!(reg.authenticate(&second).await, Some(8));
+        assert_eq!(reg.authenticate(&first).await, None);
+        assert_eq!(reg.rotate_if_enabled(99).await.unwrap(), RotateIfEnabled::Unknown);
+        assert!(!reg.is_bot(99).await);
+
+        for id in 100..150 {
+            reg.create(id).await.unwrap();
+            let (disabled, renewed) = if id % 2 == 0 {
+                tokio::join!(reg.disable(id), reg.rotate_if_enabled(id))
+            } else {
+                let (renewed, disabled) = tokio::join!(reg.rotate_if_enabled(id), reg.disable(id));
+                (disabled, renewed)
+            };
+            assert!(disabled.unwrap());
+            if let RotateIfEnabled::Rotated(token) = renewed.unwrap() {
+                assert_eq!(reg.authenticate(&token).await, None, "round {id}");
+            }
+            assert!(!reg.is_enabled(id).await, "round {id}: switched back on");
+        }
+        let reopened = BotRegistry::new_persistent(directory.path()).unwrap();
+        assert!(!reopened.is_enabled(7).await && !reopened.is_enabled(149).await);
     }
 
     #[tokio::test]

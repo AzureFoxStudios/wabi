@@ -22,6 +22,8 @@ use wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER;
 
 /// The environment key, the same before and after every restore here.
 const ENV_KEY: &str = "restore-sign-out-fixture-environment-key-0123456789abcdef";
+/// The key file the backup carries. A restore must replace it.
+const OLD_FILE_KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OWNER: (&str, &str) = ("restore_owner", "Owner-Passphrase-2026");
 
 struct Server {
@@ -168,7 +170,7 @@ async fn original(root: &Path) -> (PathBuf, Tokens) {
     // An older file key from before the operator set WABI_JWT_KEY; the
     // snapshot tool needs the file, the server ignores it while the
     // environment key is set.
-    std::fs::write(data.join("jwt_secret"), "a".repeat(64)).unwrap();
+    std::fs::write(data.join("jwt_secret"), OLD_FILE_KEY).unwrap();
     let server = Server::start(&data).await;
     let (status, auth) = server
         .call(Method::POST, "/auth/register", None,
@@ -186,7 +188,13 @@ async fn original(root: &Path) -> (PathBuf, Tokens) {
 /// marker is gone once the server serves, the owner signs in again, and a
 /// later restart does not sign them out a second time.
 async fn assert_signed_out_once(data: &Path, before: &Tokens) {
-    assert_eq!(std::fs::read_to_string(data.join("jwt_secret")).unwrap().len(), 64);
+    let key = std::fs::read_to_string(data.join("jwt_secret")).unwrap();
+    // Not assert_eq: a failure must not print a key.
+    assert!(key != OLD_FILE_KEY, "the restored data still has the backup's sign-in key");
+    assert!(
+        key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        "the new sign-in key is not 64 lowercase hex characters"
+    );
     let server = Server::start(data).await;
     assert!(
         std::fs::symlink_metadata(data.join(RESTORE_SIGN_OUT_MARKER)).is_err(),
@@ -433,4 +441,36 @@ async fn a_restart_without_a_restore_keeps_every_sign_in() {
     let (status, me) = server.call(Method::GET, "/user/me", Some(&before.access), None).await;
     assert_eq!(status, StatusCode::OK, "{me}");
     server.stop();
+}
+
+/// A restored live checkpoint keeps the checkpoint's sign-in key. The server
+/// refuses to start on it, with an environment key too, says why, and leaves
+/// the key and the marker as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_live_checkpoint_never_serves_with_its_old_sign_in_key() {
+    let root = tempfile::tempdir().unwrap();
+    let (data, _) = original(root.path()).await;
+    let marker = data.join("wabidb/live-checkpoint-v1");
+    std::fs::write(&marker, "inactive live checkpoint; promotion requires a separate verified protocol\n").unwrap();
+    for environment_key in [Some(ENV_KEY), None] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wabi-server"));
+        command.env_clear();
+        if let Some(key) = environment_key {
+            command.env("WABI_JWT_KEY", key);
+        }
+        let output = command
+            .current_dir(data.parent().unwrap())
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["--host", "127.0.0.1", "--port", "0", "--print-bound-address"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(!output.status.success() && !said.contains("wabi-listener-bound"), "the server started: {said}");
+        assert!(said.contains("old sign-in key"), "{said}");
+        assert!(!said.contains(OLD_FILE_KEY) && !said.contains(ENV_KEY), "a key was printed");
+        assert!(std::fs::read_to_string(data.join("jwt_secret")).unwrap() == OLD_FILE_KEY);
+        assert!(marker.is_file() && !data.join(RESTORE_SIGN_OUT_MARKER).exists());
+    }
 }

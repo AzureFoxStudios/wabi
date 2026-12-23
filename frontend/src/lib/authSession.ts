@@ -20,7 +20,7 @@ export function persistRememberedAuthAfterRefresh(serverUrl: string): void {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 		return;
 	}
-	if (browser && !isTauriLikeRuntime() && safeLocalGet(persistentTokenKey(serverUrl))) {
+	if (browser && !isTauriLikeRuntime() && ownRememberedToken(serverUrl)) {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 	}
 }
@@ -38,6 +38,7 @@ const LEGACY_SCOPED_SESSION_AUTH_TOKEN_KEY = 'wabi_auth_token';
 const LEGACY_SCOPED_SESSION_GUEST_SESSION_ID_KEY = 'wabi_guest_session_id';
 const SESSION_AUTH_TOKEN_KEY_PREFIX = 'wabi_auth_token:';
 const SESSION_GUEST_SESSION_ID_KEY_PREFIX = 'wabi_guest_session_id:';
+const SESSION_SIGNED_OUT_KEY_PREFIX = 'wabi_signed_out_here:';
 const SESSION_TEMP_GUEST_KEY_PREFIX = 'wabi_temp_guest:';
 const SESSION_GUEST_STAYS_UNTIL_KEY_PREFIX = 'wabi_guest_stays_until:';
 const PERSISTED_AUTH_TOKEN_KEY_PREFIX = 'wabi_persisted_auth_token:';
@@ -46,7 +47,7 @@ const STORED_USERNAME_KEY_PREFIX = 'wabi_username:';
 const STORED_DB_USER_ID_KEY_PREFIX = 'wabi_db_user_id:';
 
 const hydratedServerScopes = new Set<string>();
-const sessionClearListeners = new Set<(server: string) => void>();
+const sessionClearListeners = new Set<(server: string, signIn: string | null | undefined) => void>();
 const sessionGenerations = new Map<string, number>();
 
 /** Distinguish logout/re-login to the same account from the previous session. */
@@ -54,8 +55,79 @@ export function authSessionGeneration(serverUrl?: string | null): number {
 	return sessionGenerations.get(resolveServerScope(serverUrl)) ?? 0;
 }
 
-/** Explicit session boundaries also retire memory owned by unmounted surfaces. */
-export function onAuthSessionCleared(listener: (server: string) => void): () => void {
+/** What this app may read of its own access token. It proves nothing; only the server checks it. */
+function tokenClaims(token: string | null): { jti?: unknown; sub?: unknown; username?: unknown; is_guest?: unknown } | null {
+	try {
+		const body = token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+		const bytes = Uint8Array.from(atob(body + '='.repeat((4 - (body.length % 4)) % 4)), (char) => char.charCodeAt(0));
+		return JSON.parse(new TextDecoder().decode(bytes));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Which sign-in this tab uses: the same after a renewal, another one for another person or a second
+ * sign-in. Null without a token, or with one from a server that does not name its sign-ins.
+ */
+export function currentSignInId(serverUrl?: string | null): string | null {
+	return signInIdOf(tokenClaims(getAuthToken(serverUrl)));
+}
+
+function signInIdOf(claims: { jti?: unknown } | null): string | null {
+	const jti = claims?.jti;
+	return typeof jti === 'string' && jti.includes('.') ? jti.slice(0, jti.indexOf('.')) : null;
+}
+
+/**
+ * Tabs share localStorage but each has a sign-in of its own, so what the browser remembers can
+ * belong to somebody else, or to a second sign-in. Tokens that do not say whose they are count as
+ * the same, as they always did.
+ */
+function sameSignIn(a: string, b: string): boolean {
+	if (a === b) return true;
+	const [first, second] = [tokenClaims(a), tokenClaims(b)];
+	const [firstId, secondId] = [signInIdOf(first), signInIdOf(second)];
+	if (firstId && secondId) return firstId === secondId;
+	return first?.sub === undefined || second?.sub === undefined || first.sub === second.sub;
+}
+
+/** The remembered access token, unless this tab uses, or has just ended, another sign-in. */
+function ownRememberedToken(serverUrl?: string | null): string | null {
+	const remembered = normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl)));
+	if (!remembered || safeSessionGet(signedOutHereKey(serverUrl))) return null;
+	const own = normalizeSecret(safeSessionGet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, resolveServerScope(serverUrl))));
+	return !own || sameSignIn(own, remembered) ? remembered : null;
+}
+
+/** The browser still remembers a sign-in for this server. After a sign-out here that is another tab's. */
+export function browserRemembersSignIn(serverUrl?: string | null): boolean {
+	return browser && Boolean(normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl))));
+}
+
+/** Set in a tab that signed out while the browser remembers somebody else: it must not become them. */
+function signedOutHereKey(serverUrl?: string | null): string {
+	return scopedKey(SESSION_SIGNED_OUT_KEY_PREFIX, resolveServerScope(serverUrl));
+}
+
+/**
+ * Makes the stored name and account number, which all tabs share, those of this tab's own token.
+ * Without that a tab would come back from a reload under the name of whoever signed in last.
+ */
+export function adoptIdentityFromToken(serverUrl?: string | null): void {
+	const claims = tokenClaims(getAuthToken(serverUrl));
+	const id = Number(claims?.sub);
+	if (!claims || claims.is_guest === true || !Number.isInteger(id) || id <= 0) return;
+	if (getStoredDbUserId(serverUrl) === id && getStoredUsername(serverUrl)) return;
+	setStoredDbUserId(id, serverUrl);
+	if (typeof claims.username === 'string') setStoredUsername(claims.username, serverUrl);
+}
+
+/**
+ * Explicit session boundaries also retire memory owned by unmounted surfaces. `signIn` is the
+ * sign-in that was cleared, as `currentSignInId` names it, or undefined when this tab had none.
+ */
+export function onAuthSessionCleared(listener: (server: string, signIn: string | null | undefined) => void): () => void {
 	sessionClearListeners.add(listener);
 	return () => { sessionClearListeners.delete(listener); };
 }
@@ -142,7 +214,7 @@ export function getPersistedRefreshToken(serverUrl?: string | null): string | nu
 	if (!browser || isTauriLikeRuntime()) return null;
 	// Only honour it alongside a remembered access token, so logout and
 	// "remember me" off can never leave an orphaned refresh token live.
-	if (!safeLocalGet(persistentTokenKey(serverUrl))) return null;
+	if (!ownRememberedToken(serverUrl)) return null;
 	return normalizeSecret(safeLocalGet(persistentRefreshKey(serverUrl)));
 }
 
@@ -224,7 +296,7 @@ export function getAuthToken(serverUrl?: string | null): string | null {
 	// hydrated from the OS credential store by hooks.client.ts before page
 	// hydration. The localStorage read here exists only for migration from older
 	// installed builds and normal web clients.
-	const persistedToken = normalizeSecret(safeLocalGet(scopedKey(PERSISTED_AUTH_TOKEN_KEY_PREFIX, scope)));
+	const persistedToken = ownRememberedToken(scope);
 	if (persistedToken) {
 		safeSessionSet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, scope), persistedToken);
 		return persistedToken;
@@ -236,6 +308,7 @@ export function setAuthToken(token: string | null | undefined, serverUrl?: strin
 	if (!browser) return;
 	const normalized = normalizeSecret(token);
 	safeSessionSet(scopedKey(SESSION_AUTH_TOKEN_KEY_PREFIX, resolveServerScope(serverUrl)), normalized);
+	if (normalized) safeSessionSet(signedOutHereKey(serverUrl), null);
 	safeLocalSet(LEGACY_AUTH_TOKEN_KEY, null);
 }
 
@@ -268,9 +341,14 @@ export function setPersistentAuthToken(token: string | null | undefined, serverU
 	safeLocalSet(scopedKey(PERSISTED_REFRESH_TOKEN_KEY_PREFIX, scope), normalized ? getRefreshToken(scope) : null);
 }
 
+/** Forgets this tab's sign-in. What the browser remembers of another sign-in stays. */
 export function clearAuthToken(serverUrl?: string | null): void {
+	if (!browser) return;
+	const own = getAuthToken(serverUrl);
+	const remembered = isTauriLikeRuntime() ? null : normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl)));
 	setAuthToken(null, serverUrl);
-	if (browser) setPersistentAuthToken(null, serverUrl);
+	if (remembered && !(own && sameSignIn(own, remembered))) safeSessionSet(signedOutHereKey(serverUrl), '1');
+	else setPersistentAuthToken(null, serverUrl);
 }
 
 export function getGuestSessionId(serverUrl?: string | null): string | null {
@@ -347,12 +425,17 @@ export function clearStoredDbUserId(serverUrl?: string | null): void {
 }
 
 export function clearStoredIdentity(serverUrl?: string | null): void {
+	// It names whoever the browser still remembers, for example in another tab.
+	const remembered = tokenClaims(browser ? normalizeSecret(safeLocalGet(persistentTokenKey(serverUrl))) : null);
+	if (remembered?.sub !== undefined && Number(remembered.sub) === getStoredDbUserId(serverUrl)) return;
 	clearStoredUsername(serverUrl);
 	clearStoredDbUserId(serverUrl);
 }
 
 export function clearAuthSession(serverUrl?: string | null): void {
 	const server = resolveServerScope(serverUrl);
+	// Undefined: this tab had no sign-in, so there is nothing to tell other tabs.
+	const signIn = getAuthToken(serverUrl) || getGuestSessionId(serverUrl) ? currentSignInId(serverUrl) : undefined;
 	sessionGenerations.set(server, authSessionGeneration(server) + 1);
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
@@ -368,7 +451,7 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	// or a 30-day refresh token survives in sessionStorage after "logout".
 	clearRefreshToken(serverUrl);
 	for (const listener of sessionClearListeners) {
-		try { listener(server); }
+		try { listener(server, signIn); }
 		catch { console.error('Session memory cleanup failed'); }
 	}
 }

@@ -61,6 +61,7 @@
 			<div class="password-reset-actions"><button type="button" class="reset-primary" onclick={close}>{$_('login.wizard.step_done')}</button></div>
 		{:else}
 			<p>{$_('apr.replaces')}</p>
+			<p data-note="recorded">{$_('apr.recorded')}</p>
 			<label>{$_('profile_settings.new_password')}<input type="password" name="admin-new-password" autocomplete="new-password" bind:value={password} disabled={resetState.pending} required minlength="8" /></label>
 			<label>{$_('login.auth.confirm_password_placeholder')}<input type="password" name="admin-confirm-password" autocomplete="new-password" bind:value={confirmation} disabled={resetState.pending} required minlength="8" /></label>
 			<p class="password-reset-hint">{$_('apr.hint')}</p>

@@ -1125,8 +1125,19 @@ fn render_command_bar(frame: &mut Frame, app: &App) {
     );
 }
 
+/// Every reset by staff is recorded (server: `staff_resets.rs`).
+const STAFF_RESET_NOTE: &str = "They will be told at sign-in; the owner can see it.";
+
 fn render_prompt(frame: &mut Frame, app: &App) {
-    let area = centered_rect(50, 28, frame.area());
+    let reset = matches!(
+        app.prompt_kind,
+        Some(PromptKind::ResetPassword | PromptKind::ResetPasswordOwn)
+    );
+    let area = if reset {
+        centered_rect(70, 36, frame.area())
+    } else {
+        centered_rect(50, 28, frame.area())
+    };
     frame.render_widget(Clear, area);
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -1145,6 +1156,12 @@ fn render_prompt(frame: &mut Frame, app: &App) {
             .style(Style::default().bg(c_panel())),
         area,
     );
+    if reset {
+        frame.render_widget(
+            Paragraph::new(STAFF_RESET_NOTE).style(Style::default().fg(c_muted())),
+            rows[0],
+        );
+    }
     frame.render_widget(
         Paragraph::new(match app.prompt_kind {
             // Passwords are never echoed.
