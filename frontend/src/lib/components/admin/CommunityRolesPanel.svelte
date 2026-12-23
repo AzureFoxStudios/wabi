@@ -120,13 +120,13 @@
 			{#if showStaffPeerRow}<StaffPeerActionsRow />{/if}
 			{#each roles as role (role.id)}
 				<div class="role-row">
-					<label>{$_('community_roles.role_name')}<input maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>
-					<label>{$_('community_roles.role_for')}<input maxlength="240" value={role.description} oninput={event => updateRole(role.id, 'description', event.currentTarget.value)} placeholder={$_('community_roles.role_for_ph')} /></label>
+					<label>{$_('community_roles.role_name')}<input class="w-field" maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>
+					<label>{$_('community_roles.role_for')}<input class="w-field" maxlength="240" value={role.description} oninput={event => updateRole(role.id, 'description', event.currentTarget.value)} placeholder={$_('community_roles.role_for_ph')} /></label>
 					<label class="self-pick"><input type="checkbox" checked={role.selfAssignable} onchange={event => setSelfAssignable(role.id, event.currentTarget.checked)} /><span>{$_('community_roles.self_pick')}</span></label>
-					<button type="button" onclick={() => removeRole(role.id)} aria-label={$_('community_roles.remove', { values: { name: role.name || $_('community_roles.new_role') } })}>{$_('community_roles.remove_btn')}</button>
+					<button type="button" class="w-btn w-btn--quiet" onclick={() => removeRole(role.id)} aria-label={$_('community_roles.remove', { values: { name: role.name || $_('community_roles.new_role') } })}>{$_('community_roles.remove_btn')}</button>
 				</div>
 			{/each}
-			<button type="button" onclick={addRole} disabled={roles.length >= 16}>{$_('community_roles.add_role')}</button>
+			<button type="button" class="w-btn add" onclick={addRole} disabled={roles.length >= 16}>{$_('community_roles.add_role')}</button>
 		</div>
 		{#if roles.length}
 			<h3>{$_('community_roles.rooms_heading')}</h3>
@@ -134,7 +134,7 @@
 			<div class="room-list">
 				{#each rooms as room (room.id)}
 					<label><span>#{room.name}{#if room.description}<small>{room.description}</small>{/if}</span>
-						<select aria-label={$_('community_roles.room_role_label', { values: { name: room.name } })} value={channelRoles[room.id] ?? ''} onchange={event => { channelRoles = { ...channelRoles, [room.id]: event.currentTarget.value }; saved = ''; dirty = true; }}>
+						<select class="w-field" aria-label={$_('community_roles.room_role_label', { values: { name: room.name } })} value={channelRoles[room.id] ?? ''} onchange={event => { channelRoles = { ...channelRoles, [room.id]: event.currentTarget.value }; saved = ''; dirty = true; }}>
 							<option value="">{$_('community_roles.no_role_required')}</option>
 							{#each roles as role (role.id)}<option value={role.id}>{role.name || $_('community_roles.unnamed')}</option>{/each}
 						</select>
@@ -142,36 +142,36 @@
 				{/each}
 			</div>
 		{/if}
-		<div class="actions"><button class="save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button></div>
+		<div class="actions"><button class="w-btn w-btn--primary save" type="button" onclick={save} disabled={saving || roles.some(role => !role.name.trim())}>{saving ? $_('community_roles.saving') : $_('community_roles.save_roles')}</button><button type="button" class="w-btn" onclick={() => refresh()} disabled={saving}>{$_('community_roles.reload')}</button></div>
 	{/if}
 </details>
 
 <style>
-	.community-roles { padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
-	summary { cursor: pointer; display: grid; gap: 4px; }
-	summary strong { font: 600 calc(16px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
-	summary span, p, small { color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
-	h3 { margin: 18px 0 4px; font: 600 calc(17px * var(--w-fs, 1)) var(--w-serif); color: var(--w-text); text-transform: none; letter-spacing: 0.01em; }
+	.community-roles { padding: 20px 0; border-top: var(--w-bw) solid var(--w-line); }
+	summary { display: grid; gap: 2px; cursor: pointer; }
+	summary strong { color: var(--w-text); font: var(--w-t-subhead); }
+	summary span, p, small { color: var(--w-mute); font: var(--w-t-small); }
+	h3 { margin: 24px 0 4px; color: var(--w-text); font: var(--w-t-subhead); }
 	.role-list, .room-list { display: grid; margin: 12px 0; }
-	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 10px; align-items: end; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
-	label { display: grid; gap: 5px; font: 600 calc(12px * var(--w-fs, 1)) var(--w-sans); color: var(--w-mute); }
-	input, select { min-width: 0; min-height: 36px; padding: 7px 10px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-sink); color: var(--w-text); font: 400 calc(14px * var(--w-fs, 1)) var(--w-sans); }
-	input:focus, select:focus { outline: none; border-color: var(--w-accent); box-shadow: var(--w-ring); }
-	.room-list label { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: var(--w-bw, 1px) solid var(--w-line); color: var(--w-text); font-weight: 500; }
-	.room-list small { display: block; margin-top: 3px; }
-	.room-list select { min-width: 190px; }
-	button { min-height: 34px; padding: 6px 13px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: transparent; color: var(--w-text); font: 600 calc(13px * var(--w-fs, 1)) var(--w-sans); cursor: pointer; }
-	button:hover:not(:disabled) { background: var(--w-raise); border-color: var(--w-accent); }
-	button:disabled { opacity: 0.45; cursor: not-allowed; }
-	.actions { display: flex; gap: 10px; margin-top: 10px; }
-	.save { background: var(--w-text); color: var(--w-bg); border-color: transparent; }
-	.save:hover:not(:disabled) { background: color-mix(in srgb, var(--w-text) 88%, var(--w-accent)); border-color: transparent; }
+	.role-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px 12px; align-items: end; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
+	label { display: grid; gap: 4px; color: var(--w-mute); font: var(--w-t-caption); }
+	.add { justify-self: start; margin-top: 4px; }
+	.room-list label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-text); font: var(--w-t-label); }
+	.room-list small { display: block; margin-top: 2px; }
+	.room-list select { flex: none; width: 200px; }
+	.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 	.error { color: var(--w-danger); }
 	.role-row--fixed { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
-	.role-row--fixed strong { color: var(--w-text); font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); }
-	.role-row--fixed span { color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
-	.self-pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--w-text); font-weight: 500; }
-	.self-pick input { min-height: 0; width: 16px; height: 16px; padding: 0; }
+	.role-row--fixed strong { color: var(--w-text); font: var(--w-t-label); }
+	.role-row--fixed span { color: var(--w-mute); font: var(--w-t-small); }
+	.self-pick { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; color: var(--w-text); font: var(--w-t-small); }
+	.self-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
 	.mods-note { margin: 0 0 10px; }
-	@media (max-width: 650px) { .role-row { grid-template-columns: 1fr; } .room-list label { align-items: stretch; flex-direction: column; } .room-list select { width: 100%; } }
+	@media (max-width: 650px) {
+		.role-row { grid-template-columns: minmax(0, 1fr); }
+		.role-row > .w-btn { justify-self: start; }
+		.self-pick { grid-column: auto; grid-row: auto; }
+		.room-list label { flex-direction: column; align-items: stretch; gap: 6px; }
+		.room-list select { width: 100%; }
+	}
 </style>
