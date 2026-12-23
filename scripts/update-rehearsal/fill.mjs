@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { deflateSync, crc32 } from 'node:zlib';
 import { signInApp } from './ai-app.mjs';
+import { fillDevices, fillLongChats, fillUses, fillVotes, press } from './fill-more.mjs';
 import { PASSWORD, Person, once, together } from './client.mjs';
 import { pause } from './server.mjs';
 
@@ -87,7 +88,7 @@ export async function report(why, job) {
  * @param settings change every setting once; otherwise leave all as they come
  */
 export async function fill(server, { messages = 2000, settings = true, say = () => {} } = {}) {
-	const world = { people: {}, rooms: {}, ids: {}, files: {}, settings };
+	const world = { people: {}, rooms: {}, ids: {}, files: {}, votes: {}, settings };
 	const add = (key, person) => (world.people[key] = person);
 	const R = world.rooms, I = world.ids;
 
@@ -111,16 +112,16 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 
 	say('rooms');
 	const types = { lobby: 'text', chatter: 'text', long: 'text', live: 'text', week: 'text', minute: 'text', members_only: 'text', mods_only: 'text', admins_only: 'text', role_room: 'text', human: 'text', ai: 'text', news: 'announcement',
-		voice: 'voice', voice_muted: 'voice', voice_listen: 'voice', forum: 'forum', wiki: 'wiki', gallery: 'gallery', incidents: 'incident', board: 'whiteboard', plans: 'planning', project: 'planning' };
+		voice: 'voice', voice_muted: 'voice', voice_listen: 'voice', forum: 'forum', forum_human: 'forum', forum_gone: 'forum', closing: 'text', wiki: 'wiki', gallery: 'gallery', incidents: 'incident', board: 'whiteboard', plans: 'planning', project: 'planning' };
 	R.folder = await room(owner, 'folder', 'category');
 	for (const [name, type] of Object.entries(types)) R[name] = await room(owner, name.replace('_', '-'), type, { description: `the ${name} room` });
 	R.inside = await room(owner, 'inside', 'text', { parent_id: R.folder });
 	R.deleted = await room(owner, 'deleted-soon');
 	const everybody = people(world);
-	for (const name of ['lobby', 'chatter', 'long', 'live', 'week', 'minute', 'forum', 'wiki', 'gallery', 'project', 'board', 'incidents', 'news', 'ai', 'human']) {
+	for (const name of ['lobby', 'chatter', 'long', 'live', 'week', 'minute', 'forum', 'forum_human', 'forum_gone', 'wiki', 'gallery', 'project', 'board', 'incidents', 'news', 'ai', 'human']) {
 		await together(everybody.filter(person => person !== owner), 6, person => person.post(`/api/channels/${R[name]}/join`));
 	}
-	const keep = { lobby: 'forever', chatter: 'forever', long: 'forever', live: 'live', week: '7d', minute: '1m', members_only: 'forever', mods_only: 'forever', admins_only: 'forever', role_room: 'forever', human: 'forever', ai: 'forever', news: 'forever', inside: '30d' };
+	const keep = { lobby: 'forever', chatter: 'forever', long: 'forever', live: 'live', week: '7d', minute: '1m', members_only: 'forever', mods_only: 'forever', admins_only: 'forever', role_room: 'forever', human: 'forever', ai: 'forever', news: 'forever', closing: 'forever', inside: '30d' };
 	for (const [name, retention] of Object.entries(keep)) await owner.put(`/api/channels/${R[name]}/retention`, { retention });
 	for (const [name, minRole] of [['members_only', 'member'], ['mods_only', 'moderator'], ['admins_only', 'admin']]) await owner.put(`/api/server-center/channel-gates/${R[name]}`, { minRole });
 	const roles = await owner.ok('/api/server-center/community-roles');
@@ -272,6 +273,8 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	await owner.put(`/api/server-center/reaction-roles/${M.question.id}`, { channelId: R.lobby, rules: [{ emojiId: '🌻', roleId: 'community-gardeners' }] });
 	const deleting = await room(owner, 'deleted-with-content'); R.deleted_with_content = deleting;
 	await owner.enter(deleting); await owner.say(deleting, 'goes with the room');
+	await big('of_deleted_room', owner, deleting, 'of-deleted-room.png', 'image/png', picture(6));
+	await owner.say(deleting, { type: 'file', text: 'Shared: of-deleted-room.png', fileUrl: world.files.of_deleted_room.url, fileName: 'of-deleted-room.png', fileSize: world.files.of_deleted_room.size });
 	await owner.remove(`/api/channels/${deleting}`); await owner.remove(`/api/channels/${R.deleted}`);
 
 	say('forum, wiki, projects, gallery, albums, boards, documents');
@@ -280,11 +283,12 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	const post = async (who, body) => { const answer = await who.post(`/api/forum/${R.forum}/threads/${I.thread}/posts`, { body, tags: [] }); return idOf(answer, 'post'); };
 	const [first, second, third] = [await post(P.member_02, 'Two fingers deep.'), await post(P.member_03, 'Three.'), await post(P.member_04, 'to be removed')];
 	I.posts = [first, second, third];
-	for (const name of ['member_01', 'member_03', 'member_05']) await P[name].post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${first}/vote`, { direction: 'up' });
-	await P.member_06.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${second}/vote`, { direction: 'down' });
+	for (const id of [I.thread, first, second]) world.votes[id] = { room: 'forum', thread: I.thread, presses: [] };
+	for (const name of ['member_01', 'member_03', 'member_05']) await press(world, first, name, 'up');
+	await press(world, second, 'member_06', 'down');
 	// The old version counts every press: here one person pressed four times, and one changed their mind.
-	for (let press = 0; press < 4; press++) await P.member_07.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${I.thread}/vote`, { direction: 'up' });
-	for (const direction of ['up', 'down']) await P.member_03.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${I.thread}/vote`, { direction });
+	for (let time = 0; time < 4; time++) await press(world, I.thread, 'member_07', 'up');
+	for (const direction of ['up', 'down']) await press(world, I.thread, 'member_03', direction);
 	await P.member_01.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${first}/solution`);
 	await P.member_03.put(`/api/forum/${R.forum}/threads/${I.thread}/posts/${second}`, { body: 'Three, no: four.' });
 	await P.member_04.remove(`/api/forum/${R.forum}/threads/${I.thread}/posts/${third}`);
@@ -317,6 +321,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	await owner.remove(`/api/albums/${I.albums[2]}`);
 	I.privateAlbum = await album(P.member_03, 'channel', R.group_readable, 'Dinner');
 	await item(P.member_03, I.privateAlbum, 'art_3');
+	await fillUses(world, { item, speak, upload: (key, who, where, number) => big(key, who, where, `${key}.png`, 'image/png', picture(number)) });
 	const boardId = R.board;
 	await owner.put(`/api/whiteboard/boards/${boardId}/document`, { version: 0, elements: [{ id: 'e1', type: 'rectangle', x: 1, y: 2, width: 30, height: 40, text: 'a made-up box' }], appState: {}, settings: {} });
 	{
@@ -340,7 +345,9 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	const bot = async name => { const made = await owner.provenPost('/api/bot/create', { username: `made_up_${name}` }); const person = new Person(`made_up_${name}`, server); person.token = made.botToken; person.id = Number(made.botUserId); person.bot = true; return add(name, person); };
 	await bot('bot_helper'); await bot('bot_news'); await bot('bot_off');
 	const access = (who, where, allow = true) => owner.provenPost('/api/bot/channel-access', { botUserId: who.id, channelId: R[where], allow });
-	for (const where of ['lobby', 'ai', 'forum', 'wiki']) await access(P.bot_helper, where);
+	for (const where of ['lobby', 'ai', 'forum', 'wiki', 'forum_human']) await access(P.bot_helper, where);
+	await access(P.bot_news, 'forum'); await access(P.bot_off, 'forum');
+	await fillVotes(world);
 	await access(P.bot_news, 'lobby'); await access(P.bot_news, 'chatter'); await access(P.bot_news, 'chatter', false);
 	await owner.provenPost('/api/bot/project-access', { botUserId: P.bot_helper.id, channelId: R.project, allow: true });
 	await owner.provenPost('/api/bot/unprompted', { botUserId: P.bot_news.id, channelId: R.lobby, allow: true });
@@ -349,7 +356,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	const rotated = await owner.provenPost('/api/bot/rotate', { botUserId: P.bot_news.id });
 	I.oldBotKey = P.bot_news.token; P.bot_news.token = rotated.botToken ?? rotated.bot_token ?? rotated.token;
 	await owner.provenPost('/api/bot/disable', { botUserId: P.bot_off.id });
-	await owner.put(`/api/server-center/ai-spaces/${R.human}`, { mode: 'human' });
+	for (const where of ['human', 'forum_human']) await owner.put(`/api/server-center/ai-spaces/${R[where]}`, { mode: 'human' });
 	await owner.put(`/api/server-center/ai-spaces/${R.ai}`, { mode: 'ai' });
 	const worker = await P.bot_helper.post(`/api/projects/${R.project}/workers`, { workerId: randomUUID(), name: 'made-up worker', harness: 'custom', provider: 'made-up', model: 'made-up-model' });
 	I.worker = idOf(worker, 'worker');
@@ -406,6 +413,8 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 
 	// Before the long writing: the server also removes a guest who stays away for some minutes.
 	if (!P.guest_two.socket) await P.guest_two.connect();
+	say('long private chats, and the beginning of the long room');
+	await fillLongChats(world); await fillDevices(world);
 	say(`about ${messages} messages`);
 	const writers = ['member_01', 'member_02', 'member_03', 'member_04', 'member_06', 'member_07', 'admin_one', 'admin_two'];
 	for (const name of writers) await P[name].enter(R.long);
@@ -419,6 +428,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 		}
 	}));
 	I.longMessages = written;
+	I.longStored = written + world.far.long.length - 1; // one of them was deleted
 	// The room that forgets after a minute has forgotten before anybody compares.
 	const since = Date.now();
 	while ((await owner.enter(R.minute)).length && Date.now() - since < 180_000) await pause(2000);
