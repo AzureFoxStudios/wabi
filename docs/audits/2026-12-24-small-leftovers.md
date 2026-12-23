@@ -33,7 +33,7 @@ A test counts only if it fails without the protection.
 
 ## The independent review
 
-A second agent read the change to find ways to break it. It found no freeze and no serious hole, and these smaller things, all repaired in `e7413dfd`: breakout rooms of an old voice room could keep chat longer than before; a later change of the rule did not reach open breakouts; closed breakouts left entries behind; a call room could still land on a helper that was just thrown out; declining, taking back or losing a direct call left devices in its media room; the old name still showed in calls; the separate media node script still paired without encryption. Six of the seven have a test that failed on the source from before; for the script the address rule has a test, not the refusal itself.
+A second agent read the change to find ways to break it. It found no freeze and no serious hole, and these smaller things, all repaired in `e7413dfd`: breakout rooms of an old voice room could keep chat longer than before; a later change of the rule did not reach open breakouts; closed breakouts left entries behind; a call room could still land on a helper that was just thrown out; declining, taking back or losing a direct call left devices in its media room; the old name still showed in calls; the separate media node script still paired without encryption. Six of the seven have a test that failed on the source from before; for the script the address rule has a test, not the refusal itself, and of the ways a call ends, declining and losing it have no test of their own.
 
 One repair was taken back in part: call rooms only for voice rooms. An older test holds that every kind of room follows the same rule.
 
