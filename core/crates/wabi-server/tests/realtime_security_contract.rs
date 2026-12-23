@@ -3206,6 +3206,57 @@ async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
     }
 }
 
+/// Answering or declining on one device ends the ringing on the person's other devices, for direct
+/// and group calls. Only those devices hear it, and it never ends the call that was just answered.
+#[tokio::test]
+async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let third = state.wdb.create_user("third", None, "registered-test-hash").await.unwrap();
+    let group = state.wdb.create_channel("team", ChannelKind::GroupDm, owner, false).await.unwrap();
+    for uid in [owner, member, third] {
+        state.wdb.add_channel_member(&group, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut caller = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let member_token = jwt(&state, &claims(member, false));
+    let mut phone = SocketClient::connect(&app, &member_token).await;
+    let mut laptop = SocketClient::connect(&app, &member_token).await;
+    let mut other = SocketClient::connect(&app, &jwt(&state, &claims(third, false))).await;
+    let (me, them) = (format!("user-{owner}"), format!("user-{member}"));
+
+    for (kind, answer) in [("direct", true), ("direct", false), ("group", true), ("group", false)] {
+        let what = format!("{kind}, {}", if answer { "answered" } else { "declined" });
+        let (start, mut reply) = if kind == "direct" {
+            (json!({"targetUserId": them, "requestId": what}), json!({"callerId": me}))
+        } else {
+            (json!({"channelId": group, "requestId": what}), json!({"callerId": me, "channelId": group, "requestId": what}))
+        };
+        caller.emit("call-initiate", start).await;
+        phone.event("call-incoming").await;
+        laptop.event("call-incoming").await;
+        if !answer { reply["reason"] = json!("declined"); }
+        phone.emit(if answer { "call-answer" } else { "call-reject" }, reply).await;
+        let stopped = laptop.event("call-cancelled").await;
+        assert_eq!(stopped["userId"], me, "{what}");
+        assert_eq!(stopped["channelId"], if kind == "group" { json!(group) } else { Value::Null }, "{what}");
+        for client in [&mut phone, &mut caller, &mut other] {
+            client.barrier().await;
+            assert!(!client.events.iter().any(|event| event[0] == "call-cancelled"), "{what}: told somebody else");
+        }
+        if kind == "direct" {
+            caller.emit("call-end", json!({"participants": [them]})).await;
+        } else {
+            for client in [&mut phone, &mut caller] { client.emit("group-call-leave", json!({"channelId": group})).await; }
+        }
+        for client in [&mut caller, &mut phone, &mut laptop, &mut other] {
+            client.barrier().await;
+            client.events.clear();
+        }
+    }
+}
+
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
     let dir = tempfile::tempdir().unwrap();

@@ -38,7 +38,7 @@ export {
 	screenShareTargetsCurrent,
 	rejectScreenShare
 } from './callingScreenShare';
-import { initScreenShareDeps, cancelChannelScreenShare } from './callingScreenShare';
+import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare } from './callingScreenShare';
 import {
 	acceptAnswer, acceptOffer, changesConnection, describe, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, word,
 	PeerQueue, type CallDescription
@@ -53,7 +53,8 @@ import {
 	type DirectRoutePlan
 } from './callRouteHandshake';
 import { voiceChannelMembers, _updateVoiceChannelMember, _removeVoiceChannelMember } from './presenceStore';
-import { getStoredUsername } from './authSession';
+import { getStoredUsername, onAuthSessionCleared } from './authSession';
+import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { callAccountId } from './callIdentity';
 import { clearActiveAudioCaptureSession,
 	prepareActiveAudioCaptureSession,
@@ -2727,9 +2728,9 @@ export function handleIncomingCallCancelled(callerId: string, channelId?: string
 	}
 
 	const current = get(incomingCall);
-	if (!current || current.userId !== callerId) return;
-	if (channelId && current.channelId && current.channelId !== channelId) return;
-	incomingCall.set(null);
+	// A group call is named by its group: the server may name another person of the call, or a device.
+	const mine = current && (channelId || current.channelId ? current.channelId === channelId : current.userId === callerId);
+	if (mine) incomingCall.set(null);
 }
 
 export function markDirectCallRinging(targetUserId: string, requestId?: string): void {
@@ -2815,6 +2816,9 @@ export function handleVoiceParticipantLeft(userId: string, channelId?: string): 
 }
 
 export function handleRemoteDirectCallEnded(userId: string): void {
+	// The caller went away while it rang here.
+	const ringing = get(incomingCall);
+	if (ringing && !ringing.channelId && ringing.userId === userId) incomingCall.set(null);
 	const pending = get(outgoingCall);
 	if (pending?.scope === 'direct' && pending.targetUserId === userId) {
 		handleDirectCallFailure(userId, 'unavailable');
@@ -3525,6 +3529,24 @@ export function cleanupAllConnections() {
 	}));
 	void disconnectLivekitSfu();
 }
+
+/**
+ * Signed out, banned, or the sign-in ended: nobody is left who could hang up, so every call ends here,
+ * and the microphone, the camera and each connection to another person with it.
+ */
+function endCallsWithSession(server: string): void {
+	if (normalizeServerUrl(server) !== normalizeServerUrl(getServerUrl())) return;
+	const socket = getSocket();
+	for (const channelId of new Set([...pendingVoiceJoins.keys(), ...voiceRecoveries.keys()])) cancelVoiceJoin(null, channelId);
+	if (socket) {
+		stopScreenShare(socket);
+		if (get(outgoingCall)) cancelOutgoingCall(socket);
+		else if (get(activeCallSessionId) || get(isInCall)) endCall(socket);
+	}
+	finalizeLocalCallEndState();
+	cleanupAllConnections();
+}
+onAuthSessionCleared(endCallsWithSession);
 
 export function openChannelCallPanel(): void {
 	channelCallPanelOpen.set(true);

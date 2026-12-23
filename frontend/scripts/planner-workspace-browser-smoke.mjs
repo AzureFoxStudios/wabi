@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openWorkspace, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-planner-ui-');
@@ -72,7 +73,7 @@ try {
 	await page.getByRole('button', { name: 'New event', exact: true }).click(); // in the stage header
 	await page.getByPlaceholder('Event title', { exact: true }).fill('Account A appointment');
 	await page.getByRole('button', { name: 'Create Event', exact: true }).click();
-	await page.waitForFunction(async () => !(await import('/src/lib/business/deviceStorage.ts')).capturePlannerSession().session.dirty);
+	await waitForState(page, async () => !(await import('/src/lib/business/deviceStorage.ts')).capturePlannerSession().session.dirty);
 	const original = await page.evaluate(async () => (await import('/src/lib/business/snapshot.ts')).getBusinessDataSnapshot());
 	assert.equal(original.calendarEvents.length, 1);
 	assert.equal(original.calendarEvents[0].title, 'Account A appointment');

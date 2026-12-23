@@ -53,7 +53,7 @@ async function makeSession(username, password) {
   await page.getByRole('button', { name: /^login$/i }).click();
   await page.waitForFunction(
     () => !!document.querySelector('textarea') || document.querySelectorAll('.message').length > 0 || !!document.querySelector('[class*="composer"]'),
-    { timeout: 20000 }
+    null, { timeout: 20000 }
   ).catch(() => {});
   return { ctx, page };
 }
@@ -69,7 +69,7 @@ async function makeGuest(username) {
   await page.getByRole('button', { name: /guest/i }).click();
   await page.waitForFunction(
     () => !!document.querySelector('textarea') || document.querySelectorAll('.message').length > 0,
-    { timeout: 20000 }
+    null, { timeout: 20000 }
   ).catch(() => {});
   return { ctx, page };
 }
@@ -78,7 +78,7 @@ async function gotoChannel(page) {
   await page.waitForTimeout(1200);
   await page.waitForFunction(
     () => !!document.querySelector('textarea') || document.querySelectorAll('.message').length > 0,
-    { timeout: 20000 }
+    null, { timeout: 20000 }
   ).catch(() => {});
 }
 async function sendMessage(page, text) {

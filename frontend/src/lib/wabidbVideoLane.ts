@@ -52,6 +52,8 @@ export interface WabidbMediaEnvelope {
   codec?: string;
   width?: number;
   height?: number;
+  /** The sender switched this camera or screen off. Carries no picture; older apps pass it over. */
+  ended?: boolean;
 }
 
 export type WabidbVideoSource = 'camera' | 'screen';
@@ -92,7 +94,8 @@ export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
     keyFrame: raw.keyFrame === true,
     codec: typeof raw.codec === 'string' ? raw.codec : undefined,
     width: typeof raw.width === 'number' ? raw.width : undefined,
-    height: typeof raw.height === 'number' ? raw.height : undefined
+    height: typeof raw.height === 'number' ? raw.height : undefined,
+    ...(raw.ended === true && { ended: true })
   };
 }
 
@@ -901,7 +904,7 @@ export class WabidbVideoLane {
     }
     // Replacement retires the old sender before any await, including a sender
     // still selecting a codec. An old finally may not remove its replacement.
-    this.stopLocalVideoSource(source);
+    this.stopLocalVideoSource(source, false);
     const sender = new LaneSender(source, this);
     this.senders.set(source, sender);
     const pending = sender.start(stream);
@@ -921,9 +924,12 @@ export class WabidbVideoLane {
   }
 
   /** Stop exactly one outbound feed; the other keeps running. */
-  stopLocalVideoSource(source: WabidbVideoSource): void {
+  stopLocalVideoSource(source: WabidbVideoSource, tell = true): void {
     const sender = this.senders.get(source);
     if (!sender) return;
+    if (tell && this.canSend()) this.socket.emit('wabidb-media', {
+      sessionId: this.sessionId, userId: this.userId, kind: 'video', source, seq: 0, payload: '', ended: true
+    });
     this.senders.delete(source);
     this.pendingSenders.delete(source);
     sender.stop();
@@ -953,6 +959,11 @@ export class WabidbVideoLane {
       : env.userId === this.userId;
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
+    if (env.ended) {
+      // Without this the last picture would stay on screen.
+      if (env.source) this.stopRemoteUser(env.userId, env.source);
+      return;
+    }
     const reassembled = this.reassembler.push(env);
     if (reassembled) {
       this.enqueueFrame(videoStreamKey(env.userId, reassembled.source), reassembled);

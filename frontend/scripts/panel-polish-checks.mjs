@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 async function readPanelPersistenceState(page) {
 	return page.evaluate(async () => {
@@ -32,7 +33,7 @@ async function readPanelPersistenceState(page) {
 
 /** Call in the full-app isolated browser fixture, never against a live account. */
 export async function probePanelPersistence(page) {
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	return page.evaluate(async () => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
 		const state = await import('/src/lib/layoutStoreStates.ts');
@@ -129,7 +130,7 @@ export async function runPanelPolishChecks(page, scratch) {
 	assert.equal(beforeReload.server?.panel, 'notes', 'server returns the acknowledged Notes pin');
 	assert.equal(beforeReload.server?.collapsed, false, 'acknowledged server panel remains expanded');
 	await page.reload({ waitUntil: 'networkidle' });
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	const afterReload = await readPanelPersistenceState(page);
 	console.log('PIN RESTORE AFTER', JSON.stringify(afterReload));
 	assert.equal(afterReload.pin, 'notes', 'committed pin restores into the runtime after server acknowledgment');
@@ -147,7 +148,7 @@ export async function runPanelPolishChecks(page, scratch) {
 	await savedClosed;
 	assert.equal((await readPanelPersistenceState(page)).server?.collapsed, true, 'closed panel is acknowledged too');
 	await page.reload({ waitUntil: 'networkidle' });
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	const restoredClosed = await readPanelPersistenceState(page);
 	console.log('PIN RESTORE CLOSED', JSON.stringify(restoredClosed));
 	assert.equal(restoredClosed.pin, null, 'startup home preference does not re-pin an explicitly closed dock');

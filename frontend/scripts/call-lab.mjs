@@ -15,6 +15,9 @@ import { waitForAppShell } from './smoke-shell.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 
+/** Sound energy in 1.3 s: a muted microphone leaves up to 3e-7 of rounding noise, the test tone 1e-2 or more. */
+const AUDIBLE = 1e-4;
+
 /** Asks again until `check` is true. For a check in a page that needs `await`: see until-true.test. */
 export async function until(what, check, timeout = 30_000) {
 	let last;
@@ -59,9 +62,15 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 	let oldApp, registering = Promise.resolve();
 	const browser = await chromium.launch({
 		headless: false,
-		args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'],
+		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'],
 		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined
 	});
+
+	async function visitor(name) {
+		const { status, body } = await api('/auth/guest', { body: { username: name } });
+		assert.equal(status, 200, `guest ${name}`);
+		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
+	}
 
 	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false } = {}) {
 		if (old) {
@@ -69,7 +78,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 			oldApp ??= await serveOld(oldRoot);
 		}
 		// One after another: a new server refuses two first accounts at the same moment.
-		account ??= await (registering = registering.catch(() => undefined).then(() => api.register(name)));
+		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['microphone', 'camera'] });
 		await context.addInitScript(({ account, route, guest, relayOnly }) => {
 			const scope = encodeURIComponent(account.origin);
@@ -109,6 +118,64 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
 				await (await import('/src/lib/calling.ts'))[action](socket, ...args);
 			}, { action, args }),
+			/** A call function that takes no connection, as a button in the call bar uses it. */
+			press: (action) => page.evaluate(async (action) => { (await import('/src/lib/calling.ts'))[action](); }, action),
+			emit: (event, data) => page.evaluate(async ({ event, data }) => { (await import('/src/lib/socketConnection.ts')).getSocket().emit(event, data); }, { event, data }),
+			/** Sends a request and waits for the answer that carries its number. */
+			request: (event, data, answer) => page.evaluate(async ({ event, data, answer }) => {
+				const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), requestId = crypto.randomUUID();
+				return new Promise((resolve, reject) => {
+					const timer = setTimeout(() => reject(new Error(`no ${answer} for ${event}`)), 10_000);
+					const heard = (row) => {
+						if (row.requestId !== requestId) return;
+						clearTimeout(timer); socket.off(answer, heard);
+						if (row.ok) resolve(row); else reject(new Error(row.message || row.error || `${event} was refused`));
+					};
+					socket.on(answer, heard);
+					socket.emit(event, { ...data, requestId });
+				});
+			}, { event, data, answer }),
+			/** Chooses another microphone or camera, as the sound settings do. */
+			device: (kind) => page.evaluate(async (kind) => {
+				const media = await import('/src/lib/mediaRuntime.ts'), calling = await import('/src/lib/calling.ts');
+				const found = (await navigator.mediaDevices.enumerateDevices()).filter((one) => one.kind === kind);
+				const other = found.at(-1);
+				if (found.length < 2 || !other.deviceId) throw new Error(`no second ${kind}`);
+				if (kind === 'audioinput') { media.setPreferredMicDeviceId(other.deviceId); await calling.applyCurrentAudioProcessingToLocalTrack(); }
+				else media.setPreferredCameraDeviceId(other.deviceId);
+			}, kind),
+			/** In a group the voices come over a direct connection or through the server: what counts is that the app hears somebody. */
+			hearsInGroup: (other, wanted, why) => until(`${name} ${wanted ? 'hears' : 'does not hear'} ${other.name}, ${why}`, () => page.evaluate(async ({ id, wanted }) => {
+				const { speakingUsers } = await import('/src/lib/calling.ts');
+				let heard = false;
+				const stop = speakingUsers.subscribe((users) => { heard ||= [...users].some((user) => String(user).replace(/^user-/, '') === id); });
+				for (const end = Date.now() + 2500; Date.now() < end && !(wanted && heard);) await new Promise((resolve) => setTimeout(resolve, 50));
+				stop();
+				return heard === wanted;
+			}, { id: String(other.account.id), wanted }), 25_000),
+			seesInGroup: (other, what, wanted, why) => until(`${name} ${wanted ? 'sees' : 'does not see'} the ${what} of ${other.name}, ${why}`, async () => (await page.evaluate(async ({ id, what }) => {
+				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
+				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
+				const call = read(c.activeCalls).find((entry) => entry.userId === id);
+				const streams = [read(selectedRemoteVideo).get(`${id}:${what}`), what === 'screen' ? read(c.screenShares).find((entry) => entry.userId === id)?.stream : call?.isVideoEnabled ? call.stream : null];
+				const moving = await Promise.all(streams.map(async (stream) => {
+					if (!stream?.getVideoTracks().length) return false;
+					const video = Object.assign(document.createElement('video'), { muted: true, srcObject: stream });
+					void video.play().catch(() => undefined);
+					await new Promise((resolve) => setTimeout(resolve, 900));
+					const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+					video.srcObject = null;
+					return frames > (what === 'camera' ? 3 : 0); // a screen sends little while nothing on it changes
+				}));
+				return { shown: streams.some((stream) => stream?.getVideoTracks().length), moving: moving.some(Boolean) };
+			}, { id: other.stable, what }).then((seen) => (wanted ? seen.moving : !seen.shown) || seen)), 25_000),
+			/** Everybody this person's app shows in the group call. */
+			inGroup: (channelId) => page.evaluate(async (channelId) => {
+				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
+				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
+				return [...new Set([...(c.callSessionManager.get(channelId)?.participants ?? []), ...read(c.activeCalls), ...read(c.screenShares)].map((one) => one.userId)
+					.concat([...read(selectedRemoteVideo).keys()].map((key) => key.split(':')[0])))];
+			}, channelId),
 			ring: (other, video = false) => me.call('startCall', other.stable, video, { scope: 'dm', displayName: other.name }),
 			incoming: page.locator('.incoming-call-modal'),
 			answer: () => me.incoming.getByRole('button', { name: 'Answer' }).click(),
@@ -127,9 +194,14 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. */
 			gets: (other) => page.evaluate(async ({ id }) => {
 				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
-				const c = await import('/src/lib/calling.ts');
+				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
 				const call = read(c.activeCalls).find((entry) => entry.userId === id);
 				const share = read(c.screenShares).find((entry) => entry.userId === id);
+				// Through the server the pictures come another way than over a direct connection.
+				const relayed = (what) => read(selectedRemoteVideo).get(`${id}:${what}`);
+				const direct = call?.isVideoEnabled && call.stream.getVideoTracks().length ? call.stream : null;
+				let heard = false;
+				const stopListening = c.speakingUsers.subscribe((users) => { heard ||= [...users].some((user) => `user-${String(user).replace(/^user-/, '')}` === id); });
 				const look = async (stream) => {
 					if (!stream?.getVideoTracks().length) return 0;
 					const video = Object.assign(document.createElement('video'), { muted: true, srcObject: stream });
@@ -145,9 +217,11 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 					return bytes;
 				};
 				const before = await sound();
-				const [camera, screen] = await Promise.all([look(call?.isVideoEnabled ? call.stream : null), look(share?.stream), new Promise((resolve) => setTimeout(resolve, 1300))]);
+				const [camera, screen] = await Promise.all([look(direct ?? relayed('camera')), look(share?.stream ?? relayed('screen')), new Promise((resolve) => setTimeout(resolve, 1300))]);
+				const after = await sound();
+				stopListening();
 				// 'still': the app shows a camera picture that does not move.
-				return { camera: camera > 3 ? 'moving' : call?.isVideoEnabled && call.stream.getVideoTracks().length ? 'still' : 'none', screen: screen > 1, sound: (await sound()) > before };
+				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, sound: after - before > AUDIBLE || (window.__peers.every((pc) => pc.connectionState !== 'connected') && heard) };
 			}, { id: other.stable }),
 			sees: (other, wanted, why = '', timeout = 20_000) => until(`${name} gets ${JSON.stringify(wanted)} from ${other.name}${why && `, ${why}`}`, async () => {
 				const got = await me.gets(other);
@@ -175,4 +249,42 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 
 	return { server, api, browser, person, connect, ended,
 		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); } };
+}
+
+/**
+ * The steps of a walk through calls. Every step runs, also after a failed one; `end` says which failed.
+ * A failed step starts everybody over, unless the next steps need the call that is going on (`fresh: false`).
+ */
+export function callWalk(lab, mode) {
+	const passed = [], failed = [], everybody = [];
+	/** A state somebody is in; says what the app shows when it does not come. */
+	const state = (one, wanted, why) => until(`${one.name} is ${JSON.stringify(wanted)}, ${why}`, async () => {
+		const now = await one.state();
+		return Object.entries(wanted).every(([key, value]) => (value instanceof RegExp ? value.test(now[key] ?? '') : JSON.stringify(now[key]) === JSON.stringify(value))) || now;
+	}, 20_000);
+	return {
+		everybody, state,
+		person: async (name, options) => { const one = await lab.person(name, options); everybody.push(one); return one; },
+		quiet: (one, why) => state(one, { inCall: false, session: null, incoming: null, outgoing: null, microphone: 0, others: [] }, why),
+		ringing: (one, from) => until(`${one.name} hears it ring`, async () => (await one.state()).incoming === from.stable),
+		decline: (one) => one.incoming.getByRole('button', { name: 'Decline' }).click(),
+		/** Out of the app: the sign-in page is there, and nothing of the call goes on behind it. */
+		silenced: async (one) => {
+			await one.page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+			await lab.ended(one);
+			assert.ok(await one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')), `${one.name} still has a connection`);
+		},
+		async step(what, act, { fresh = true } = {}) {
+			try { await act(); passed.push(what); console.log(`  ok    ${what}`); }
+			catch (error) {
+				failed.push(what);
+				console.log(`  FAIL  ${what}\n        ${error.message}`);
+				if (fresh) for (const one of everybody) if (!one.page.isClosed()) { await one.page.reload().catch(() => {}); await one.ready().catch(() => {}); }
+			}
+		},
+		end() {
+			if (failed.length) { console.error(`FAILED: ${failed.join('; ')}`); process.exitCode = 1; }
+			else console.log(`PASS: ${passed.length} steps (${mode})`);
+		}
+	};
 }

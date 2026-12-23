@@ -3,6 +3,7 @@
 //   node scripts/dm-call-camera-browser-smoke.mjs
 // WABI_CALL_TEST_OLD_APP=<frontend folder of an older copy> puts that app on one side, then on the other.
 // WABI_CALL_TEST_THROUGH_RELAY=1 lets both connect only through a coturn started here.
+// WABI_CALL_TEST_TRANSPORT=wabidb sends the calls through the server instead (default p2p-only).
 // WABI_CALL_TEST_CUT_PATH=1 (needs root and iptables) also takes the network path away during a call.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +14,9 @@ import { coturnVersion, SKIPPED, SKIP_TEXT, startCoturn } from '../../scripts/li
 const relayOnly = process.env.WABI_CALL_TEST_THROUGH_RELAY === '1';
 if (relayOnly && !coturnVersion()) { console.error(SKIP_TEXT); process.exit(SKIPPED); }
 const relay = relayOnly ? await startCoturn() : null;
-const lab = await startCallLab(chromium, relay ? { env: { WABI_TURN_ENABLED: 'true', WABI_TURN_URI: `turn:${relay.host}:${relay.port}`, TURN_HMAC_KEY: relay.secret } } : {});
+const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'p2p-only';
+const direct = mode === 'p2p-only' || mode === 'auto';
+const lab = await startCallLab(chromium, relay ? { env: { WABI_TURN_ENABLED: 'true', WABI_TURN_URI: `turn:${relay.host}:${relay.port}`, TURN_HMAC_KEY: relay.secret } } : { mode });
 const done = [];
 const flowing = { camera: 'moving', sound: true };
 /** Both pictures and both voices at once, as each person gets them. */
@@ -21,6 +24,7 @@ const sees = (a, b, fromB, fromA, why) => Promise.all([a.sees(b, fromB, why), b.
 
 /** Makes what both apps say next cross on its way, however fast the computer is. `speaking`: who says something. */
 async function crossing(people, act, speaking = people) {
+	if (!direct) return act(); // nothing is agreed between the two apps there
 	for (const { page } of people) await page.evaluate(async () => {
 		const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), emit = socket.emit, held = [];
 		socket.emit = function (event, ...rest) { if (event !== 'call-offer') return emit.call(this, event, ...rest); held.push(rest); return this; };
@@ -48,7 +52,7 @@ async function cameras(caller, callee) {
 	await sees(caller, callee, flowing, { camera: 'none', sound: true }, 'after the caller switched it off');
 	await caller.camera();
 	await sees(caller, callee, flowing, flowing, 'after the caller switched it on again');
-	for (const one of [caller, callee]) assert.equal(await connections(one), 1, `${one.name} has one connection`);
+	for (const one of [caller, callee]) assert.equal(await connections(one), direct ? 1 : 0, `${one.name}: number of direct connections`);
 	assert.equal(await caller.page.evaluate(() => window.__peers.length), made, 'the same connection was used the whole call');
 	await callee.hangUp();
 	await lab.ended(caller, callee);
@@ -155,5 +159,5 @@ try {
 		await screens(ann, bob);
 		if (process.env.WABI_CALL_TEST_CUT_PATH === '1') await newNetwork(ann, bob);
 	}
-	console.log(`PASS: direct call pictures\n  - ${done.join('\n  - ')}`);
+	console.log(`PASS: direct call pictures (${relayOnly ? 'through coturn' : mode})\n  - ${done.join('\n  - ')}`);
 } finally { await lab.stop(); await relay?.stop(); }

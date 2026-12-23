@@ -1,0 +1,145 @@
+// A walk through direct calls: ring, answer, decline, no answer, busy, mute, deafen, other devices, hanging
+// up, closing the tab, reloading, signing out, a guest, and somebody banned during the call.
+// Real browser pages, made-up cameras and microphones and an empty server of its own.
+//   node scripts/direct-call-walk-browser-smoke.mjs
+// WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { callWalk, startCallLab, until } from './call-lab.mjs';
+
+const mode = process.env.WABI_CALL_TEST_TRANSPORT || 'auto';
+const lab = await startCallLab(chromium, { mode });
+const { step, person, state, quiet, ringing, decline, silenced, end } = callWalk(lab, mode);
+/** Another tab of the same person, signed in the same way. */
+const secondTab = (one) => person(one.name, { account: one.account });
+
+try {
+	const ann = await person('walk_ann'), bob = await person('walk_bob'), eve = await person('walk_eve');
+
+	await step('decline: the caller is told, both are free again', async () => {
+		await ann.ring(bob);
+		await ringing(bob, ann);
+		await state(ann, { outgoing: 'ringing' }, 'while it rings');
+		await decline(bob);
+		await state(ann, { notice: /declined/ }, 'after bob declined');
+		await lab.ended(ann); await quiet(bob, 'after declining');
+	});
+	await step('the caller gives up: the ringing stops', async () => {
+		await ann.ring(bob);
+		await ringing(bob, ann);
+		await ann.incoming.getByRole('button', { name: 'Cancel' }).click();
+		await quiet(bob, 'after ann gave up'); await lab.ended(ann);
+	});
+	await step('no answer: the caller is told, the ringing stops', async () => {
+		await ann.ring(bob);
+		await ringing(bob, ann);
+		await until('ann is told that nobody answered', async () => /No answer/.test((await ann.state()).notice ?? ''), 40_000);
+		await quiet(bob, 'after nobody answered'); await lab.ended(ann);
+	});
+	await step('busy: a third person is told, the call goes on', async () => {
+		await lab.connect(ann, bob);
+		await eve.ring(bob);
+		await state(eve, { notice: /already in another call/, outgoing: null }, 'calling somebody who is in a call');
+		await ann.sees(bob, { sound: true }, 'after the busy call'); await bob.sees(ann, { sound: true }, 'after the busy call');
+		await lab.ended(eve);
+	});
+	await step('mute: no sound arrives, and it comes back', async () => {
+		await ann.press('toggleMute');
+		await bob.sees(ann, { sound: false }, 'while ann is muted'); await ann.sees(bob, { sound: true }, 'while ann is muted');
+		await ann.press('toggleMute');
+		await bob.sees(ann, { sound: true }, 'after ann unmuted');
+	});
+	await step('deafen: nothing is played, the own microphone is off, and it comes back', async () => {
+		await bob.press('toggleDeafen');
+		await state(bob, { deafened: true, muted: true }, 'after deafening');
+		// Over a direct connection an audio element plays; through the server the app's own sound output does.
+		await until('bob hears nothing', () => bob.page.evaluate(async () => {
+			const played = [...document.querySelectorAll('.remote-audio-sink audio')];
+			const output = (await import('/src/lib/callAudioGraph.ts')).ensureCallAudioGraph();
+			return played.every((audio) => audio.muted) && (played.length > 0 || output.master.gain.value < 0.001);
+		}));
+		await ann.sees(bob, { sound: false }, 'while bob is deafened');
+		await bob.press('toggleDeafen'); await bob.press('toggleMute');
+		await state(bob, { deafened: false, muted: false }, 'after hearing again');
+		await ann.sees(bob, { sound: true }, 'after bob hears and speaks again');
+	});
+	await step('another microphone, then another camera, during the call', async () => {
+		await ann.device('audioinput');
+		await bob.sees(ann, { sound: true }, 'with another microphone');
+		await ann.camera(); await bob.sees(ann, { camera: 'moving' }, 'with the first camera');
+		await ann.device('videoinput');
+		await ann.camera(); await ann.camera();
+		await bob.sees(ann, { camera: 'moving', sound: true }, 'with another camera');
+	});
+	await step('hanging up, each side', async () => {
+		await bob.hangUp(); await lab.ended(ann, bob);
+		await lab.connect(bob, ann); await bob.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('both ring each other at the same moment: nobody is stuck', async () => {
+		await Promise.all([ann.ring(bob), bob.ring(ann)]);
+		await until('both are free again or talk', async () => {
+			const [a, b] = [await ann.state(), await bob.state()];
+			return (a.inCall && b.inCall) || (!a.outgoing && !b.outgoing && !a.incoming && !b.incoming) || [a, b];
+		});
+		for (const one of [ann, bob]) await one.hangUp();
+		await lab.ended(ann, bob);
+		await lab.connect(ann, bob); await ann.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('reloading during a call ends it for both', async () => {
+		await lab.connect(ann, bob);
+		await bob.page.reload(); await bob.ready();
+		await lab.ended(ann); await quiet(bob, 'after reloading');
+		await lab.connect(ann, bob); await ann.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('the caller closes the tab while it rings', async () => {
+		const gone = await person('walk_gone');
+		await gone.ring(bob); await ringing(bob, gone);
+		await gone.context.close();
+		await quiet(bob, 'after the caller went away');
+	});
+	await step('closing the tab during a call ends it for the other', async () => {
+		const gone = await person('walk_gone2');
+		await lab.connect(ann, gone);
+		await gone.context.close();
+		await lab.ended(ann);
+	});
+	await step('two devices of one person: one answers, the other stops ringing and stays out', async () => {
+		const other = await secondTab(bob);
+		await ann.ring(bob);
+		await ringing(bob, ann); await ringing(other, ann);
+		await bob.answer();
+		await ann.sees(bob, { sound: true }, 'answered on one of two devices'); await bob.sees(ann, { sound: true }, 'answered on one of two devices');
+		await quiet(other, 'after the other device answered');
+		assert.equal(await other.page.evaluate(() => window.__peers.length), 0, 'the other device made a connection to the call');
+		await ann.camera(); await bob.sees(ann, { camera: 'moving', sound: true }, 'with another device open');
+		await bob.hangUp(); await lab.ended(ann, bob);
+		await ann.ring(bob); await ringing(other, ann); await decline(other);
+		await lab.ended(ann); await quiet(bob, 'after the other device declined'); await quiet(other, 'after declining');
+		await other.context.close();
+	});
+	await step('a guest answers a member, and cannot call', async () => {
+		const open = await lab.api('/admin/policies/auth_policy', { token: ann.account.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } });
+		assert.equal(open.status, 200, 'the owner lets guests in');
+		const guest = await person('walk_guest', { guest: true });
+		await lab.connect(ann, guest);
+		await guest.camera(); await ann.sees(guest, { camera: 'moving', sound: true }, 'from a guest');
+		await guest.hangUp(); await lab.ended(ann, guest);
+		await guest.ring(ann).catch(() => undefined);
+		await state(guest, { outgoing: null, inCall: false, notice: /Guests cannot call/ }, 'after a guest tried to call');
+		await quiet(ann, 'after a guest tried to call');
+	});
+	await step('signing out during a call ends it for both, with the microphone off', async () => {
+		const leaver = await person('walk_leaver');
+		await lab.connect(bob, leaver);
+		await leaver.page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await leaver.page.locator('.settings-signout').click();
+		await leaver.page.getByRole('alertdialog').getByRole('button', { name: 'Sign out' }).click();
+		await silenced(leaver); await lab.ended(bob);
+	});
+	await step('banned during a direct call: it ends for both, with the microphone off', async () => {
+		await lab.connect(bob, eve);
+		await ann.emit('admin-ban-user', { targetUserId: eve.account.id, reason: 'walk' });
+		await lab.ended(bob); await silenced(eve);
+	});
+} finally { await lab.stop(); }
+end();
