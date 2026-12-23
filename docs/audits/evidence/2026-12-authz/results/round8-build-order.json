@@ -59,8 +59,6 @@
  ],
  "held": {
   "q46-require-uploader-account": "would interrupt long uploads; the owner put reliability first",
-  "q45-app-reaches-tunnel-through-a-per-connection-key": "the desktop app cannot be built or checked in the sandbox",
-  "q45-tunnel-closed-by-default-with-a-local-switch": "the desktop app cannot be built or checked in the sandbox",
   "f9-own-lore-access-route": "waits for the owner: should each person's Lore buttons follow the Lore rights the server enforces for them (a new own-access route)",
   "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox",
   "ai-4b-ai-devices-left-out-of-room-keys": "Its own title builds one of two different things, depending on the open owner question 1 of the ai:guards-chat plan: when a private group with an AI account turns on encryption, either the AI cannot read it (a) or the group cannot be encrypted (b). Read docs/ENCRYPTION_STATUS.md before wording the question.",
@@ -469,7 +467,9 @@
   "q22-turn-credentials-last-two-hours": "built (f513010), merged at 149bbf3 on 23 December; not in `main`, not live. The reason it was held is gone: the proof below ran on a real coturn",
   "q22-turn-relay-outlives-credential-proof": "built (0efc700), merged at 149bbf3 on 23 December; not in `main`, not live. Ran with coturn 4.6.1 from Ubuntu and the repository's settings template; the bundled image could not be built in the sandbox and was not tried",
   "ai-23-walkthrough-ai-space-recipes": "built (8175791), merged at 149bbf3 on 23 December; not in `main`, not live. Planned again against the walkthrough as it is now; both questions stand in the Bots and AI part",
-  "u1-docs-upload-links": "built (f27e239), merged at 149bbf3 on 23 December; not in `main`, not live. It says what deleting a message does today, so it no longer waits for the question about reported pictures"
+  "u1-docs-upload-links": "built (f27e239), merged at 149bbf3 on 23 December; not in `main`, not live. It says what deleting a message does today, so it no longer waits for the question about reported pictures",
+  "q45-app-reaches-tunnel-through-a-per-connection-key": "built (98d6861, 33a9c55, fb4c46c), merged at 9bf3b07 on 23 December; not in `main`, not in any released app. The key is added in one place where requests leave the page, not in the server address the app holds. Tried in a real window on Linux with a real Tailcat, not on Windows or macOS",
+  "q45-tunnel-closed-by-default-with-a-local-switch": "built (98d6861, 33a9c55, fb4c46c), merged at 9bf3b07 on 23 December; not in `main`, not in any released app. The switch works at once, without connecting again. Tried in a real window on Linux with a real Tailcat, not on Windows or macOS"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

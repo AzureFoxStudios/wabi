@@ -1042,7 +1042,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 45.** Which programs may use the desktop app's tunnel?
   - Decided (your decision): The tunnel answers only the Wabi app by default. A switch on the person's own computer opens it to other programs for people who want that; the published default stays closed (third reply, 10 December). Other programs then reach the Wabi server only. Built so far: the desktop app's forwarder refuses a request not addressed to exactly its own local address and port, or carrying another Origin.
-  - Stands: Partly built: 3 tasks; 1 built (8b2), 2 held. Round 8b2 (6caae2d). Its tests ran only in the builder's session, with empty stand-ins for the bundled helper programs. Not tried on a real desktop.
+  - Stands: Built: 3 tasks. The check of the address and Origin in round 8b2 (6caae2d); the key and the switch on 23 December (`98d6861`, `33a9c55`, `fb4c46c`, merged at `9bf3b07`), on the audit branch only, not in any released app. Tried in a real window on Linux with a real Tailcat; not on Windows or macOS. The Tailcat program's own port stays open to programs on the same computer.
 - **Sixth reply, question 13.** Is the private-access (Tailcat) address a "helper machine" under answer 8, so that guests and bots should not get it?
   - You said: "13a"
   - Decided (your decision): When it was asked: any signed-in guest or bot could register its own device key, which was allowed at once, and then got the private-access address. The owner answered on 11 December (sixth reply). Other lines here say answer 13 keeps private access for registered members and covers key registration and the connect route only.
@@ -1322,7 +1322,7 @@ None has been done. They need real devices or a real set-up, never the live serv
 - Approve the switch's changed warning text, and have a native speaker check its Spanish and Thai text.
 - Row 12: on a real phone, confirm that notifications stop for a person after a ban, a staff password reset or a sign-out everywhere.
 - Row 44, on the real server: restart it, check the log line, run the status command on the operator door (port 3091 by default), and check that the public address answers 403 for the operator paths.
-- Row 45: test the desktop app's tunnel on real desktops.
+- Row 45: test the desktop app's tunnel on Windows and macOS (five steps in `docs/deployment/BUILD-NATIVE.md`, "Private access, on each system"). Linux was tried on 23 December.
 - Row 22: done on 23 December on a real relay server in the sandbox; the bundled relay image was not tried.
 - Row 38: run an updated server and an updated helper machine together on real machines.
 - Admins switch: try it in a real browser and on a second device.
