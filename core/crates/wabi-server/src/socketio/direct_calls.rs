@@ -344,7 +344,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             .and_then(|id| id.parse::<u64>().ok())
             .filter(|id| *id > 0);
         let target_exists = if let Some(user_id) = target_user_id {
-            state.app.wdb.get_user(user_id).await.ok().flatten().is_some()
+            state.app.wdb.get_user(user_id).await.ok().flatten().is_some_and(|user| user.is_active)
         } else { false };
         if !target_exists {
             let _ = socket.emit("call-error", &json!({

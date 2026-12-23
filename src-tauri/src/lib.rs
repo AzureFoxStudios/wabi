@@ -28,6 +28,7 @@ pub fn run() {
                 std::thread::spawn(move || voice.shutdown("the page is loading a new document"));
             }
         })
+        .plugin(own_page::never_show_files())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
 
@@ -103,6 +104,8 @@ pub fn run() {
             tailcat::tailcat_connect,
             tailcat::tailcat_disconnect,
             tailcat::tailcat_status,
+            tailcat::tailcat_access_get,
+            tailcat::tailcat_access_set,
             lore_local::lore_local_choose,
             lore_local::lore_local_restore,
             lore_local::lore_local_forget,
@@ -151,7 +154,7 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             hosting::shutdown(app.clone()).await;
                             use tauri::Manager;
-                            if let Err(error) = tailcat::tailcat_disconnect(app.state()).await {
+                            if let Err(error) = tailcat::stop(&app.state::<tailcat::TailcatState>()) {
                                 log::warn!("Tailcat shutdown failed: {error}");
                             }
                             EXIT.store(2, Ordering::SeqCst);
@@ -186,6 +189,7 @@ mod secure_auth;
 mod recording;
 mod shell_commands;
 mod tailcat;
+mod tailcat_access;
 pub mod tailcat_proxy;
 #[cfg(not(mobile))]
 mod viewer;

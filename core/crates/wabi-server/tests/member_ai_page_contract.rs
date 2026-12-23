@@ -141,3 +141,22 @@ async fn a_member_reads_what_stops_their_ai() {
     let answer = mine().await;
     assert_eq!((&answer["allAisPaused"], &answer["aisMayTalk"], &answer["requests"][0]["switchedOff"]), (&json!(true), &json!(false), &json!(true)), "{answer}");
 }
+
+/// Whether the member accepted the rules is asked once for the whole list, and is said in
+/// every room as before; what comes before it still comes before it.
+#[tokio::test]
+async fn unaccepted_rules_are_said_in_every_room() {
+    let w = world().await;
+    let hers = ai_of(&w, w.hana, "robin", &[]).await;
+    chat_room(&w, "Without her", &[w.milo]).await;
+    let rules = json!({"text": "Be kind.", "requireAckBeforePosting": true, "materialChange": true});
+    let (status, answer) = w.call(Method::PUT, "/server-center/rules", &w.person(w.owner), rules).await;
+    assert_eq!(status, 200, "{answer}");
+    let why = async |name: &str| row(&rooms(&w, &w.person(w.hana), hers.id).await.1, name).unwrap().1;
+    assert_eq!((why("Garden").await, why("Kitchen").await, why("Without her").await), (json!("no_writing"), json!("no_writing"), json!("not_joined")));
+    assert_eq!(place(&w, w.hana, &hers, &json!(w.project), true).await, 403);
+    let (status, answer) = w.call(Method::POST, "/server-center/rules/ack", &w.person(w.hana), json!({"revision": answer["rules"]["revision"]})).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!((why("Garden").await, why("Without her").await), (Value::Null, json!("not_joined")));
+    assert_eq!(place(&w, w.hana, &hers, &json!(w.project), true).await, 200);
+}

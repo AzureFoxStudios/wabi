@@ -81,6 +81,8 @@ pub async fn open_panel_window(
             .min_inner_size(300.0, 320.0)
             .center()
             .focused(true)
+            // Dropped files go to the page, as in the main window (`dragDropEnabled`).
+            .disable_drag_drop_handler()
             .build()
             .map_err(|e| e.to_string())?;
         Ok(label)

@@ -6,6 +6,7 @@
 	import LoadLine from '../ui/LoadLine.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { closedToOthers } from '$lib/tunnelDoor';
 	import { getAuthToken } from '$lib/authSession';
 	import {
 		parseLoreChannelId,
@@ -24,6 +25,8 @@
 	} = $props();
 
 	let serverUrl = $state(getServerUrl());
+	/** wabi-sync is a program of its own, which the private tunnel turns away unless it is allowed in. */
+	let turnedAway = $derived(closedToOthers(serverUrl));
 	let channelId = $derived(parseLoreChannelId(channelKey));
 	let repoIdText = $derived(channelId != null ? `ch_${channelId.toString(16)}` : '');
 	let token = $state('');
@@ -219,6 +222,7 @@
 			<div class="facts">
 				<label for="lore-connect-server">{$_('lpanel.server_url')}</label>
 				<div class="value"><input id="lore-connect-server" type="url" placeholder="https://example.com" bind:value={serverUrl} />{@render copy(serverUrl, 'server', $_('lpanel.server_url'))}</div>
+				{#if turnedAway}<p class="wide">{$_('lpanel.tunnel_closed')}</p>{/if}
 				<label for="lore-connect-repo">{$_('server_policy.channel_id')}</label>
 				<div class="value"><input id="lore-connect-repo" type="text" placeholder={repoName ? $_('lpanel.repo_prefix', { values: { name: repoName } }) : $_('lpanel.repo_id_ph')} value={repoIdText} readonly />{@render copy(repoIdText, 'repo', $_('server_policy.channel_id'))}</div>
 			</div>
@@ -251,4 +255,5 @@
 	li { display: grid; gap: 6px; font: var(--w-t-label); }
 	.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: center; }
 	.facts label { color: var(--w-mute); font: var(--w-t-small); }
+	.facts .wide { grid-column: 2; }
 </style>

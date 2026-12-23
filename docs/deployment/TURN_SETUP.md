@@ -59,8 +59,8 @@ Never put the HMAC secret in `VITE_*` values. Explicit legacy
 are public in compiled assets and are not the recommended deployment path. See
 [Values compiled into the app are public](#values-compiled-into-the-app-are-public).
 
-The relay password's lifetime is set by the server (24 hours today), not by a
-`.env` line.
+The relay password's lifetime is set by the server, not by a `.env` line. It is two
+hours; see [How long a relay password lasts](#how-long-a-relay-password-lasts).
 
 ## Values compiled into the app are public
 
@@ -512,8 +512,50 @@ Application HTTPS and TURN TLS are independent listeners.
 Review coturn resource limits and peer address policy before broad public
 exposure. Issued credentials are bearer credentials: Wabi account revocation
 prevents new issuance but does not invalidate an already-issued coturn
-credential. The existing 24-hour lifetime remains because active peers do not
-yet rotate their ICE credentials in place.
+credential.
+
+## How long a relay password lasts
+
+On the audit branch only (23 December 2026), not in `main` yet; before, it was 24
+hours. A password opens new relay connections for **two hours** after the server gave it
+out. Nobody can take it back earlier, so a person you ban can still use the relay for
+up to two hours, and longer over a connection that is open by then.
+
+**A call that is under way goes on.** coturn looks at the time only when a connection is
+opened. An open connection can be renewed, and can reach new addresses, after its
+password ran out. This was tried with coturn 4.6.1 (the Ubuntu package) and Chromium,
+over UDP and TCP, for 11 minutes with passwords that ran out after 30 seconds: long
+enough for the browser to renew its connection. **It was not tried** with the version in
+the bundled image, with TLS, with other browsers, or with a relay that is not coturn. If
+you use one of those, run the proof below or hold one long call first.
+
+**A new connection gets a new password.** The app asks for one before each call, screen
+share and direct file transfer when the one it has is about to run out. It never
+restarts a connection on another network with an old password. When a direct call loses
+its network, with any password, it goes on through the app's own relay on the Automatic
+route, or ends when only direct connections are allowed. Voice rooms do not use coturn.
+
+**Whose clock counts:**
+
+| Clock | What it does |
+|---|---|
+| The Wabi server's | writes the end time into the password |
+| The relay's | compares that end time with its own. On the same machine they are one clock |
+| The person's computer | nothing: the app counts two hours from the answer |
+
+If the relay is on another machine, keep both clocks right (NTP). A relay whose clock is
+ahead shortens the two hours by that much, and one that is more than two hours ahead
+refuses every password. One that is behind accepts them longer. A time zone does not matter.
+
+A **desktop app from before this change** still compares the end time with its own
+computer's clock. If that clock is more than two hours ahead, the app no longer uses the
+relay; before, that took 24 hours. If it is behind, the app may offer a password that
+ran out. On the Automatic route such a call goes through the app's own relay instead.
+Updating the app or setting the clock ends it. The web app always comes with the server.
+
+A password handed out before the update stays good until its own 24 hours are over. To
+end all of them at once, change `TURN_HMAC_KEY` and recreate Wabi and coturn; calls that
+use the relay may drop then.
 
 Bot accounts receive no relay credentials: all three credential routes
 (`POST /api/auth/turn-credentials`, `GET /api/media/turn-credentials`,
@@ -537,6 +579,25 @@ members and guests still receive them.
    relay, so it does not prove TURN.
 4. Repeat with two real devices/networks where available. Test TLS separately.
    Never paste the HMAC secret into diagnostic pages or publish credentials.
+
+### Prove that a long call outlives its password
+
+Both scripts start a relay of their own on this computer, with the repository's
+`turnserver.conf.template`, a made-up secret and a few lines that keep everything on
+this computer. They do not touch an installed relay. They need the program `turnserver`
+(Ubuntu and Debian: `apt-get install coturn`; `TURNSERVER` can name another one).
+
+```bash
+node scripts/turn-credential-lifetime-proof.mjs                    # about a minute
+node frontend/scripts/turn-relay-lifetime-browser-proof.mjs        # 11 minutes, Chromium
+node frontend/scripts/turn-relay-lifetime-browser-proof.mjs --transport tcp
+```
+
+The first speaks to the relay directly: it renews the connection, the permission and the
+channel, and asks for new ones, after the password ran out; then it shows that the same
+password opens nothing new. The second does it with two real browser pages that may only
+use the relay. They print the coturn version and end with `PROVED` (exit code 0) or
+`FAILED` (1). Without coturn they say `SKIPPED, NOT PASSED` and end with 77.
 
 The [Trickle ICE sample](https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/)
 helps inspect candidate gathering, not bidirectional media.

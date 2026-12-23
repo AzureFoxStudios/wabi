@@ -110,7 +110,7 @@ const watch = () => soon(() => execute(`
   return true`), 30_000);
 const refusedSince = async (from, pattern) => (await execute('return __watched.refused')).slice(from).filter((line) => pattern.test(line));
 const refusals = () => execute('return __watched.refused.length');
-const windows = (name) => { try { return execFileSync('xdotool', ['search', '--name', name], { encoding: 'utf8' }).trim().split('\n').filter(Boolean); } catch { return []; } };
+const windows = (name) => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--name', name], { encoding: 'utf8' }).trim().split('\n').filter(Boolean); } catch { return []; } };
 
 let token, origin, room;
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
@@ -152,7 +152,8 @@ const saved = async () => (await readdir(join(scratch, 'home'), { recursive: tru
 async function acceptSave() {
   const dialog = await soon(() => windows('Save a file from Wabi').at(-1), 6000);
   if (!dialog) return false;
-  execFileSync('xdotool', ['windowfocus', dialog]);
+  // A window that is not drawn yet takes no focus.
+  await waitFor(() => { execFileSync('xdotool', ['windowfocus', dialog], { stdio: 'ignore' }); return true; }, 'the save window drawn', 5000);
   await sleep(500);
   execFileSync('xdotool', ['key', 'Return']);
   return soon(() => !windows('Save a file from Wabi').length);
@@ -237,6 +238,17 @@ const sections = {
     await noToast();
     const logs = await everyLog();
     check('no signed link is in a log', !/[?&]ls=[0-9a-f]/i.test(logs), logs.match(/.{40}[?&]ls=.{10}/)?.[0]);
+  },
+  async saveButtons() {
+    // As most save buttons do it: a link that is never in the page, dropped at once.
+    const count = (await saved()).length;
+    await execute('const url = URL.createObjectURL(new Blob(["words to keep"])); const link = document.createElement("a"); link.href = url; link.download = "kept words.txt"; link.click(); URL.revokeObjectURL(url)');
+    await acceptSave();
+    check('a save button opens the save window and the file is there', await soon(async () => (await saved()).length > count && (await saved()).some((name) => /kept.words\.txt/.test(name)), 6000), JSON.stringify(await saved()));
+    check('and the person is told', await soon(() => execute('return document.body.innerText.includes("The file is saved.")')));
+    await noToast();
+    const stray = await execute('const data = new DataTransfer(); data.items.add(new File(["x"], "x.txt")); const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }); document.querySelector(".composer__input").ownerDocument.documentElement.dispatchEvent(drop); return drop.defaultPrevented');
+    check('a file dropped beside everything does not replace the app', stray === true);
   },
   async players() {
     await execute(`const before = window.fetch; window.fetch = (address, ...rest) => /url-preview.*youtube/.test(String(address))

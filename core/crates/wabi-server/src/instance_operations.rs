@@ -4,7 +4,7 @@ use std::{
     future::Future,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 use tokio::{
@@ -20,7 +20,13 @@ pub struct InstanceOperations {
 }
 struct Lease {
     gate: Arc<RwLock<()>>,
-    _reader: OwnedRwLockReadGuard<()>,
+    /// Empty only while the whole operation waits for bytes of its request (`BodyWait`).
+    reader: Mutex<Option<OwnedRwLockReadGuard<()>>>,
+}
+impl Lease {
+    fn hold(&self, reader: Option<OwnedRwLockReadGuard<()>>) -> Option<OwnedRwLockReadGuard<()>> {
+        std::mem::replace(&mut *self.reader.lock().unwrap_or_else(|e| e.into_inner()), reader)
+    }
 }
 struct Waiting<'a>(&'a AtomicUsize);
 impl Drop for Waiting<'_> {
@@ -73,7 +79,7 @@ impl InstanceOperations {
         let _waiting = Waiting(&self.waiting);
         Arc::new(Lease {
             gate: Arc::clone(&self.gate),
-            _reader: Arc::clone(&self.gate).read_owned().await,
+            reader: Mutex::new(Some(Arc::clone(&self.gate).read_owned().await)),
         })
     }
     /// Local entry backlog, not a completeness or promotion certificate.
@@ -117,6 +123,12 @@ impl InstanceOperations {
             operations.complete(lease, future).await
         })
     }
+    /// For the body of the request this is called in, before its handler runs.
+    pub(crate) fn body_wait(&self) -> BodyWait {
+        let lease = self.inherited();
+        let holders = lease.as_ref().map_or(0, Arc::strong_count);
+        BodyWait { operations: self.clone(), lease, holders }
+    }
     /// Drain participating operations and hold new ones until the guard drops.
     /// Cancellation removes a queued pause; dropping the guard resumes admission.
     /// This alone says nothing about unregistered writers or copied state.
@@ -132,6 +144,73 @@ impl InstanceOperations {
         }
         Ok(paused)
     }
+}
+
+/// A request that waits for its next bytes changes nothing, so a checkpoint does
+/// not wait for it. Otherwise a slow upload, or anybody who begins a request and
+/// never finishes it, would make every live backup give up.
+///
+/// The handler must do nothing else while it reads its body.
+pub(crate) struct BodyWait {
+    operations: InstanceOperations,
+    lease: Option<Arc<Lease>>,
+    /// Who held the lease before the handler ran. More than that: something the
+    /// handler started is still at work, and the checkpoint has to wait for it.
+    holders: usize,
+}
+/// Back to work in every case: also when the wait is given up half way.
+struct Aside<'a>(Option<&'a Lease>);
+impl Drop for Aside<'_> {
+    fn drop(&mut self) {
+        let Some(lease) = self.0 else { return };
+        match Arc::clone(&lease.gate).try_read_owned() {
+            Ok(reader) => drop(lease.hold(Some(reader))),
+            Err(_) => tracing::warn!("a request was given up while a checkpoint ran"),
+        }
+    }
+}
+
+impl BodyWait {
+    /// The result of `bytes`. `paused` is called if a checkpoint has to be waited for.
+    pub(crate) async fn until<F: Future>(&self, bytes: F, paused: impl FnOnce()) -> F::Output {
+        let mut bytes = std::pin::pin!(bytes);
+        if let std::task::Poll::Ready(there) = futures::poll!(bytes.as_mut()) {
+            return there;
+        }
+        let Some(lease) = self.lease.as_ref().filter(|lease| Arc::strong_count(lease) <= self.holders) else {
+            return bytes.await;
+        };
+        let mut aside = Aside(Some(lease));
+        drop(lease.hold(None));
+        let there = bytes.await;
+        match Arc::clone(&lease.gate).try_read_owned() {
+            Ok(reader) => drop(lease.hold(Some(reader))),
+            Err(_) => {
+                paused();
+                self.operations.waiting.fetch_add(1, Ordering::AcqRel);
+                let _waiting = Waiting(&self.operations.waiting);
+                let reader = Arc::clone(&lease.gate).read_owned().await;
+                lease.hold(Some(reader));
+            }
+        }
+        aside.0 = None;
+        there
+    }
+}
+
+/// The same for routes whose body has no rules of its own (`signed_in_body_middleware`).
+pub async fn body_steps_aside(
+    axum::extract::State(state): axum::extract::State<Arc<crate::state::AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let wait = state.instance_operations.body_wait();
+    let (parts, body) = request.into_parts();
+    let bytes = futures::stream::unfold((body.into_data_stream(), wait), |(mut body, wait)| async move {
+        let part = wait.until(futures::StreamExt::next(&mut body), || {}).await?;
+        Some((part, (body, wait)))
+    });
+    next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from_stream(bytes))).await
 }
 
 /// Own an admitted callback to completion even if its dispatcher disappears.
@@ -210,6 +289,81 @@ mod tests {
         drop(paused);
         next_rx.await.unwrap();
         next.await.unwrap();
+    }
+
+    /// What a request does here: an operation in an operation, and a handler that
+    /// reads its body.
+    fn request<F: Future<Output = ()> + Send + 'static>(
+        operations: &InstanceOperations,
+        handler: impl FnOnce(BodyWait) -> F + Send + 'static,
+    ) -> JoinHandle<()> {
+        let inner = operations.clone();
+        operations.spawn(async move {
+            let nested = inner.clone();
+            inner.spawn(async move { handler(nested.body_wait()).await }).await.unwrap();
+        })
+    }
+
+    #[tokio::test]
+    async fn a_checkpoint_does_not_wait_for_bytes_that_have_not_come() {
+        let operations = InstanceOperations::default();
+        let (bytes_tx, mut bytes_rx) = mpsc::unbounded_channel::<()>();
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
+        let slow = request(&operations, move |body| async move {
+            loop {
+                let mut paused = false;
+                if body.until(bytes_rx.recv(), || paused = true).await.is_none() { return; }
+                seen_tx.send(paused).unwrap();
+            }
+        });
+        bytes_tx.send(()).unwrap();
+        assert!(!seen_rx.recv().await.unwrap());
+        let paused = tokio::time::timeout(Duration::from_secs(2), operations.quiesce()).await.unwrap().unwrap();
+        // Its bytes come during the checkpoint: it works with them only afterwards.
+        bytes_tx.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(seen_rx.try_recv().is_err());
+        drop(paused);
+        assert!(seen_rx.recv().await.unwrap());
+        drop(bytes_tx);
+        slow.await.unwrap();
+        assert!(operations.healthy_for_checkpoint() && operations.waiting_operations() == 0);
+    }
+
+    #[tokio::test]
+    async fn a_checkpoint_waits_for_what_a_waiting_request_has_started() {
+        let operations = InstanceOperations::default();
+        let (done_tx, done_rx) = oneshot::channel::<()>();
+        let (waits_tx, waits_rx) = oneshot::channel();
+        let inner = operations.clone();
+        let slow = request(&operations, move |body| async move {
+            inner.spawn(async move { done_rx.await.unwrap() });
+            waits_tx.send(()).unwrap();
+            body.until(std::future::pending::<()>(), || {}).await;
+        });
+        waits_rx.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(tokio::time::timeout(Duration::from_millis(100), operations.quiesce()).await.is_err());
+        drop(done_tx);
+        slow.abort();
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_is_given_up_is_work_again() {
+        let operations = InstanceOperations::default();
+        let (up_tx, up_rx) = oneshot::channel();
+        let (end_tx, end_rx) = oneshot::channel::<()>();
+        let slow = request(&operations, move |body| async move {
+            let given_up = tokio::time::timeout(Duration::from_millis(20), body.until(std::future::pending::<()>(), || {})).await;
+            assert!(given_up.is_err());
+            up_tx.send(()).unwrap();
+            end_rx.await.unwrap();
+        });
+        up_rx.await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(100), operations.quiesce()).await.is_err());
+        end_tx.send(()).unwrap();
+        slow.await.unwrap();
+        operations.quiesce().await.unwrap();
     }
 
     #[tokio::test]

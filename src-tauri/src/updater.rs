@@ -90,7 +90,7 @@ pub async fn install(app: &tauri::AppHandle) -> Result<(), String> {
         .await
         .map_err(|error| format!("Could not download the update: {error}"))?;
     crate::hosting::shutdown(app.clone()).await;
-    if let Err(error) = crate::tailcat::tailcat_disconnect(app.state()).await {
+    if let Err(error) = crate::tailcat::stop(&app.state::<crate::tailcat::TailcatState>()) {
         log::warn!("Tailcat shutdown before update failed: {error}");
     }
     update

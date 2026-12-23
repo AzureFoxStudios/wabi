@@ -17,6 +17,9 @@
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
 	import { fetchPromotesForMessage } from '$lib/lorePromoteCache';
+	import { mayPromoteToLore } from '$lib/lore/guestLoreAccess';
+	import { fetchLoreGuestAccess } from '$lib/api/lore';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import {
 		addMessageAttachmentsToAlbum,
 		countMessageAttachments,
@@ -725,6 +728,8 @@
 		contextMenuMessage = message;
 		contextMenuX = x;
 		contextMenuY = y;
+		// An admin may have switched it since this list was opened.
+		if (loreAvailable && viewerIsGuest) askGuestLoreFiles();
 		// Keep promote badges fresh for the message being inspected.
 		if (shouldFetchPromotes(loreAvailable, message, roomKeep)) void fetchPromotesForMessage(message.id);
 		// Defer open so the same right-click event cannot instantly close the menu
@@ -743,11 +748,15 @@
 		loreAvailable = ok;
 	});
 
-	$: canPromoteToLore =
-		loreAvailable &&
-		['owner', 'admin', 'developer', 'artist'].includes(
-			($currentUser?.highestRole ?? '').toLowerCase()
-		);
+	/** Whether guests may change Lore files: asked for a guest only, null until the server answered. */
+	let guestLoreFiles: boolean | null = null;
+	$: viewerIsGuest = isGuestAccount($currentUser);
+	$: if (loreAvailable && viewerIsGuest) askGuestLoreFiles();
+	function askGuestLoreFiles(): void {
+		const token = getSessionAuthToken();
+		if (token) void fetchLoreGuestAccess(token).then((allowed) => { guestLoreFiles = allowed; });
+	}
+	$: canPromoteToLore = loreAvailable && mayPromoteToLore($currentUser, guestLoreFiles);
 
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);

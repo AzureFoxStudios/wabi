@@ -914,18 +914,20 @@ async fn authorized_album_lifecycle_is_truthful_and_cannot_change_a_different_pa
         StatusCode::NOT_FOUND
     );
     assert_eq!(state.wdb.list_items(&other).await.unwrap().len(), 1);
-    for (path, payload) in [
+    for (path, payload, expected) in [
         (
             format!("/albums/{album}/items/reorder"),
-            json!({"itemIds":[]}),
+            json!({"itemIds":[other_item]}),
+            StatusCode::CONFLICT,
         ),
         (
             format!("/albums/{album}/featured"),
             json!({"featured":true}),
+            StatusCode::NOT_IMPLEMENTED,
         ),
     ] {
         let (status, body) = request(&app, Method::PUT, &path, &token, payload).await;
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}: {body}");
+        assert_eq!(status, expected, "{path}: {body}");
     }
     assert_eq!(
         request(

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { guestMayChangeLoreFiles, loreOffers } from './guestLoreAccess';
+import { guestMayChangeLoreFiles, loreOffers, mayPromoteToLore } from './guestLoreAccess';
 
 const source = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
 
@@ -32,6 +32,18 @@ describe('guests and Lore files', () => {
 		expect(page).toContain('mayPublish={mayChange}');
 		expect(page).toContain("{#if !isGuestAccount($currentUser)}<button type=\"button\" class=\"lw-side-item\" onclick={() => showTokens = true}>");
 		expect(source('components/lore/LoreCodePanel.svelte')).toContain('canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)}');
+	});
+
+	test('a message is offered for Lore only to who may put it there', () => {
+		for (const role of ['owner', 'Admin', 'developer', 'artist']) {
+			expect(mayPromoteToLore({ highestRole: role, isRegistered: true }, null)).toBe(true);
+			for (const allowed of [null, false]) expect(mayPromoteToLore({ highestRole: role, isRegistered: false }, allowed)).toBe(false);
+			expect(mayPromoteToLore({ highestRole: role, isRegistered: false }, true)).toBe(true);
+		}
+		for (const viewer of [null, { highestRole: 'member' }, { highestRole: 'guest', isRegistered: false }]) expect(mayPromoteToLore(viewer, true)).toBe(false);
+		const list = source('components/MessageList.svelte');
+		expect(list).toContain('$: canPromoteToLore = loreAvailable && mayPromoteToLore($currentUser, guestLoreFiles);');
+		expect(list).toContain('handlePromoteToLore={canPromoteToLore && roomLimits.canPromote ? handlePromoteToLore : undefined}');
 	});
 
 	test('the admin pane saves the switch, and the file and recording code ask first', () => {

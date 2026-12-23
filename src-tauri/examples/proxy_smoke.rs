@@ -67,7 +67,8 @@ async fn run(addr: String, pipe_port: u16) {
         listener,
         target,
         socks_port,
-        rx,
+        // Open: this checks the way to the server, not who may use it.
+        app_lib::tailcat_proxy::Door::new(proxy_port, "smoke".into(), tokio::sync::watch::channel(true).1, rx),
     ));
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 

@@ -89,7 +89,7 @@ question about the bot list under a held bot key.
 
 ## Not in this work
 
-Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents. (All but incidents came later: [small gaps, second round](2026-12-23-small-gaps-2.md).)
+Members' own AIs (`ai-8` to `ai-15`, `ai-18`, `ai-20`), and limits for a bot's notes, whiteboards, albums, gallery works and incidents. (They came later: [small gaps, second round](2026-12-23-small-gaps-2.md), incidents in [the third](2026-12-23-small-gaps-3.md).)
 
 ## Checks
 

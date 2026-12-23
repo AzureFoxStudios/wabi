@@ -16,6 +16,7 @@
  */
 
 import { fetchWithTimeout } from './api/utils';
+import { uploadTimeoutMs } from './apiRequest';
 import { get } from 'svelte/store';
 import { loreUrl, checkLoreHealth, fetchLoreGuestAccess } from './api/lore';
 import { getAuthToken } from './authSession';
@@ -85,7 +86,8 @@ export async function uploadRecordingToLoreServer(
 				Authorization: `Bearer ${token}`,
 				'Content-Type': 'application/octet-stream'
 			},
-			body: await file.arrayBuffer()
+			body: await file.arrayBuffer(),
+			timeoutMs: uploadTimeoutMs(file.size)
 		});
 
 		// The operator has not created the Recordings channel yet.

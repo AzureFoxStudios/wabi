@@ -34,6 +34,7 @@ use wabidb::projections::query::QueryableProjection;
 use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
+pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
 mod message_writes;
@@ -60,6 +61,10 @@ pub struct WdbAdapter {
     /// whole; without this one of two at the same moment would undo the other.
     message_rewrite: tokio::sync::Mutex<()>,
     payment_write: tokio::sync::Mutex<()>,
+    /// Adding, removing and arranging album items, each of which stores whole
+    /// records. Held only around one write; nothing else is asked for under it
+    /// but `upload_writes`.
+    album_item_write: tokio::sync::Mutex<()>,
     /// Per room, the earliest date something new may get (`now_in`).
     clock_floor: std::sync::OnceLock<ClockFloor>,
     pub(crate) upload_writes: crate::upload_uses::UploadWrites,
@@ -197,6 +202,7 @@ impl WdbAdapter {
             wiki_write: tokio::sync::Mutex::new(()),
             message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
+            album_item_write: Default::default(),
             clock_floor: std::sync::OnceLock::new(),
             upload_writes: Default::default(),
         })
@@ -2410,8 +2416,10 @@ impl WabiStore for WdbAdapter {
         let name = &crate::upload_uses::plain_upload_text(name);
         let caption = caption.map(crate::upload_uses::plain_upload_text);
         let caption = caption.as_deref();
-        use wabidb::projections::album_items::{encode_record, AlbumItemRecord};
+        use wabidb::projections::album_items::{self, encode_record, AlbumItemRecord};
+        let _writing = self.album_item_write.lock().await;
         let room_id = self.album_parent_room_id(album_id, "add_item")?;
+        let others = album_items::AlbumItemsProjection::list_items(self.engine.projection_state(), album_id, false)?;
         let now = now_micros();
         let record = AlbumItemRecord {
             item_id: String::new(),
@@ -2421,7 +2429,7 @@ impl WabiStore for WdbAdapter {
             size,
             mime: mime.map(String::from),
             caption: caption.map(String::from),
-            sort_order: 0,
+            sort_order: album_order::place_for_new(&others),
             created_at_micros: now,
             is_deleted: false,
             added_by_user_id: Some(user_id),
@@ -2445,6 +2453,7 @@ impl WabiStore for WdbAdapter {
 
     async fn delete_item(&self, album_id: &str, item_id: &str, user_id: u64) -> Result<()> {
         use wabidb::projections::album_items::{self, encode_record};
+        let _writing = self.album_item_write.lock().await;
         let room_id = self.album_parent_room_id(album_id, "delete_item")?;
         let state = self.engine.projection_state();
         if let Some(mut record) =

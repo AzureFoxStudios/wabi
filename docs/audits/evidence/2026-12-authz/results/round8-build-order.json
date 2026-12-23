@@ -58,21 +58,15 @@
   }
  ],
  "held": {
-  "q22-turn-credentials-last-two-hours": "needs a real relay server to prove a long call survives",
-  "q22-turn-relay-outlives-credential-proof": "needs a real relay server",
   "q46-require-uploader-account": "would interrupt long uploads; the owner put reliability first",
-  "q45-app-reaches-tunnel-through-a-per-connection-key": "the desktop app cannot be built or checked in the sandbox",
-  "q45-tunnel-closed-by-default-with-a-local-switch": "the desktop app cannot be built or checked in the sandbox",
   "f9-own-lore-access-route": "waits for the owner: should each person's Lore buttons follow the Lore rights the server enforces for them (a new own-access route)",
   "f9-lore-buttons-follow-own-access": "waits for the owner (same choice as f9-own-lore-access-route); its screen also cannot be checked in the sandbox",
-  "u1-docs-upload-links": "Depends on held u1-docs-message-delete-stops-files. The shared files are FILE_SECURITY_AUDIT_DECISION_2026-07-31.md and PROJECT_STATUS.md. If W2 choice 1 is answered before round 8i, release it after u1-plain-upload-links-setting-ui and u1-dash-upload-links-rows. Until then the W1 setting has no docs. Its default (plain links on) changes nothing for anyone.",
   "ai-4b-ai-devices-left-out-of-room-keys": "Its own title builds one of two different things, depending on the open owner question 1 of the ai:guards-chat plan: when a private group with an AI account turns on encryption, either the AI cannot read it (a) or the group cannot be encrypted (b). Read docs/ENCRYPTION_STATUS.md before wording the question.",
   "ai-18a-core-projection-versions-inspection-and-rebuild": "stored_data_change is true, and its title builds a rebuild only 'when the owner says yes to recounting' (ai:surfaces choice 2). The owner's 'all wabi servers are down. there is no migration to do' answered G2 about guest settings. Read narrowly, it does not answer whether old forum scores are recounted, and it does not lift rule 5. Once answered, it goes in round 8g, alone.",
   "ai-18b-forum-counts-one-vote-per-account": "stored_data_change is true, and its title says what happens to saved scores 'follows the owner's answer to choice 2'. It depends on held ai-18a. Once answered, it goes in round 8g, alone, after ai-18a.",
   "ai-18c-forum-votes-one-per-account-and-ai-counts-by-place": "Depends on held ai-18b. ai:surfaces choice 1 is also open: every AI's vote counts, or only one AI vote per keeper. That changes this task. The 'stale name' ai-22-human-space-closes-room-to-every-ai in its dependencies means ai-22-human-space-refuses-ai-accounts. Until it is built, ai-5 keeps refusing AI votes, which matches K4 'b+c' ('none until fixed').",
   "ai-18d-forum-screen-shows-own-vote-and-ai-count": "Depends on held ai-18c.",
   "ai-20-peer-equal-rank-on-ais": "Its title says 'HELD for owner question 1' of the ai:reach plan: who may act on the AI of someone at their own rank. The owner's K3 words ('if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose') lean toward letting staff act, but do not say whether peers may, so it stays open.",
-  "ai-23-walkthrough-ai-space-recipes": "Its title says it is held until the W3 re-plan. That re-plan is in this round (ob-server-walkthrough-recipes-contract changed, now with a second strict fixture), but this task was not re-checked against the new fixture shape. Its 'optional route field' may already be wrong. Re-plan it against the changed ob- records first.",
   "u1-stopped-message-files-erased": "W2 plan choice 1 is open and changes this task: when a reported picture's message is removed, should the server erase it right away, or keep it (refused, unreadable in the app) until staff close the report? The owner's 'on paper you want to throw out the image asap right?' points at erasing. But the owner's own question 'why do you want the image? for security auditing?' is what this choice asks back, and it is unanswered. Erasing cannot be undone. The changed u1-message-delete-stops-its-files (8e), which only stops serving the files, does not wait for this.",
   "u1-held-report-files-erased-on-release": "Exists only if the owner keeps reported files until the report ends (W2 choice 1). It depends on held u1-stopped-message-files-erased.",
   "u1-delete-wording-says-what-is-erased": "Its text says the files are erased and that an open report keeps them. It depends on the two held erase tasks.",
@@ -469,7 +463,13 @@
   "ai-22-docs-human-spaces-and-ai-talk": "built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live",
   "q31-album-item-records-adder": "built (e099aca), merged at 1a7d000 on 23 December; not in `main`, not live",
   "q31-album-item-adder-may-remove": "built (6cee006), merged at 1a7d000 on 23 December; not in `main`, not live",
-  "q31-album-remove-action-shows-for-adder": "built (fe441bb), merged at 1a7d000 on 23 December; not in `main`, not live"
+  "q31-album-remove-action-shows-for-adder": "built (fe441bb), merged at 1a7d000 on 23 December; not in `main`, not live",
+  "q22-turn-credentials-last-two-hours": "built (f513010), merged at 149bbf3 on 23 December; not in `main`, not live. The reason it was held is gone: the proof below ran on a real coturn",
+  "q22-turn-relay-outlives-credential-proof": "built (0efc700), merged at 149bbf3 on 23 December; not in `main`, not live. Ran with coturn 4.6.1 from Ubuntu and the repository's settings template; the bundled image could not be built in the sandbox and was not tried",
+  "ai-23-walkthrough-ai-space-recipes": "built (8175791), merged at 149bbf3 on 23 December; not in `main`, not live. Planned again against the walkthrough as it is now; both questions stand in the Bots and AI part",
+  "u1-docs-upload-links": "built (f27e239), merged at 149bbf3 on 23 December; not in `main`, not live. It says what deleting a message does today, so it no longer waits for the question about reported pictures",
+  "q45-app-reaches-tunnel-through-a-per-connection-key": "built (98d6861, 33a9c55, fb4c46c), merged at 9bf3b07 on 23 December; not in `main`, not in any released app. The key is added in one place where requests leave the page, not in the server address the app holds. Tried in a real window on Linux with a real Tailcat, not on Windows or macOS",
+  "q45-tunnel-closed-by-default-with-a-local-switch": "built (98d6861, 33a9c55, fb4c46c), merged at 9bf3b07 on 23 December; not in `main`, not in any released app. The switch works at once, without connecting again. Tried in a real window on Linux with a real Tailcat, not on Windows or macOS"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

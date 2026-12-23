@@ -25,6 +25,25 @@ export async function waitForAppShell(page, { timeout = 60000 } = {}) {
 	await page.locator('.main-content .chat-surface').waitFor({ state: 'visible', timeout });
 }
 
+/**
+ * Runs `step` in the page and waits for its end by asking the page how it stands. `page.evaluate` waits
+ * for a promise over the debugging link instead, and on GitHub that link twice lost one that the page
+ * still held ("Resulting promise was garbage collected"). It also says so when the page was loaded again.
+ */
+export async function runInPage(page, step, argument, { timeout = 15_000 } = {}) {
+	await page.evaluate(({ source, argument }) => {
+		const run = (window.__step = { state: 'running' });
+		const failed = (error) => { run.state = `failed: ${error?.stack ?? error}`; };
+		try { Promise.resolve((0, eval)(`(${source})`)(argument)).then(() => { run.state = 'done'; }, failed); } catch (error) { failed(error); }
+	}, { source: String(step), argument });
+	for (const end = Date.now() + timeout; ; await new Promise((resolve) => setTimeout(resolve, 25))) {
+		const state = await page.evaluate(() => window.__step?.state ?? 'lost, because the page was loaded again');
+		if (state === 'done') return;
+		if (state !== 'running') throw new Error(`A step in the page ${state}`);
+		if (Date.now() > end) throw new Error(`A step in the page did not end within ${timeout} ms`);
+	}
+}
+
 /** Pages where the set-up was waited for once. It opens at most once by itself, soon after loading. */
 const waitedForSetup = new WeakMap();
 

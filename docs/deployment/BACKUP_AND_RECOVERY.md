@@ -450,6 +450,7 @@ Messages moved to a SQLite read model (Task 3.5.1, PR 334), then channels (Task 
   - **Time:** the port stays closed until the rebuild is done (38 seconds for 100,000 messages in a debug build). `logs/wabi-server.log` says "rebuilding the projection read model" when it starts and "the projection read model is rebuilt" when it ends.
   - **Going back** to the older build works only until the first message of the new layout is written. After that the older build refuses to start ("unknown record version 2; written by a newer build?"). It leaves the log alone but replaces the derived `read-model.sqlite3`, so the newer build, which still opens the directory, rebuilds once more. The older build's `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. Do not follow the older build's advice to quarantine the commit: it would drop the message. Going back then means restoring the backup, which loses everything written since (rehearsal with two binaries: `scripts/authority-message-restart-smoke.mjs --first-binary OLD --binary NEW`).
 - **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, on the audit branch only.) An older build, the live `f66c6aa` included, either starts and does not show the items added since the upgrade, or, after a crash or when `projections/snapshot.json` is missing, **does not start at all** ("unknown record version 2; written by a newer build?"); go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`. An older experimental replication receiver refuses such an item and stops there: update it first.)
+- **Going back after somebody put an album in order by hand:** nothing has to be changed. An older build, the live `f66c6aa` included, shows the same order, also after a crash. An item added there may land further up instead of at the end; going forward again keeps everything. (Same rehearsal script.)
 - **Directories written before Task 3.5.3 (channel members in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 2, generation 2) is replaced and rebuilt from the log with the memberships, and the `channel_members` and `channel_membership_versions` indexes in its `snapshot.json` are ignored. The legacy repair for snapshots saved before `channel_member_removed` was handled is gone, because memberships no longer come from a snapshot. Not run against a long-lived real data directory; no upgrade path or check is offered.
 - **Directories written before Task 3.5.2 (channels in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 1, generation 1) is replaced and rebuilt from the log with the channels. But its `snapshot.json` still holds the old `channels` index, which nothing reads any more and every later snapshot carries along, so offline inspection and checkpoint verification of that directory are expected to refuse ("replay differs from persisted projection"; read from the code, not tested). No upgrade path or check is offered for it.
 - **Directories written before PR 334 are not supported.** Wabi has no released data to carry forward. A directory written by an earlier build has no read model; the engine ignores the message indexes in its `snapshot.json` and rebuilds the messages from the log, with no check that the log still holds everything that snapshot did. Wipe such a directory and start fresh, or delete `projections/snapshot.json` and accept a full replay at your own risk. The rebuild is not run against any long-lived real data directory (test: `tests::pre_versioning_fixture::opening_rebuilds_messages_from_the_log_not_the_snapshot`; a failed replay leaves the read model unwritten: `tests::read_model_messages::a_failed_startup_replay_leaves_none_of_its_messages_in_the_file`).
@@ -466,6 +467,38 @@ Stored records carry a version header since 2026-11-11 (PR 320, and PR 325 for f
 - **A tree that spans the upgrade still passes offline inspection** (tests: `tests::pre_versioning_fixture::pre_versioning_directory_passes_offline_inspection`, `tests::pre_versioning_fixture::upgraded_directory_passes_offline_inspection`). Inspection compares content, so a row saved before the upgrade and the same row rebuilt after it count as equal.
 
 Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream directories in commit order instead of loading every event and sorting. If any one stream directory holds its indexed records out of commit order, the Authority now refuses to start with a `Corrupt` error that names the directory ("indexed records out of commit order") or the commit ("not all indexed events could be recovered"). Earlier builds started on such a tree. No normal write path produces one, so treat the error as real damage: keep the data tree as it is and restore the last good stopped backup. For the first upgrade across this change, start the new build against a **stopped copy** of the data directory before touching the live one.
+
+### What changes by itself with the update of December 2026
+
+On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
+
+| Who | Before | After the update | Change it back |
+|---|---|---|---|
+| Somebody timed out in one room at that moment | Stopped in that room | Stopped in every community room, out of voice rooms, until it ends | End the timeout in their profile |
+| Somebody muted by staff in a room at that moment | Did not chat there | Also no files, wiki, boards, albums or votes there | Lift the mute |
+| Admins | Deleted rooms | Only the owner | Admin, Channels |
+| Admins | Turned guest access on | Only the owner. Switching it off is still theirs | Settings, Admin |
+| Admins | Were stopped by word filters | Filters skip what admins write | Admin, Safety |
+| Members in an Announcement room | Could still upload, make albums and more | Read, react, and remove their own things | No setting |
+| Bots | Were not filtered | Word filters count for them, with timeout and ban | Admin, Safety |
+| Bots | Answered one message as often as they liked, guests too | Answer a message once, and no guest | No setting |
+| Bots | No limit outside chat | 20 writes a minute in a room, 10 forum posts in a row | Server Center, AI |
+| Bots | Voted in forums | Do not | No setting |
+| Bots in a private chat * | Could write notes, boards and files | Not until its people allow it | In that chat |
+| AIs in a room already marked "AI space" | Answered only people | Answer each other there, within limits. **This can cost money.** | Server Center, AI, or the room's mark |
+| Everybody with a private chat | "Delete" took it away from both | Only from the person who deletes it | No setting |
+| Whoever deletes a message with a file | The file stayed open for anybody with its address | It answers "removed" | No setting |
+| Whoever signs out in the web app * | The sign-in lived on at the server | It ends there too, with its other tabs | No setting |
+| A new member * | | Names that look like another account's are refused as before, now also with flags drawn alike | Admin, People, for all but the owner's and the service bot's name |
+| Guests * | Heard whom staff banned, muted or gave a role | Only what concerns themselves | No setting |
+| Everybody in a call through the relay * | A relay password lasted a day | Two hours; a running call goes on | No setting |
+| A member with a phone on private access * | Stayed connected after a server ban | Leaves at once | Lift the ban |
+| Whoever reports a deleted message | Got its text back | "No longer available" | No setting |
+| The owner | A server ban from before counted | None counts | No setting |
+
+What does **not** change: who may read which room, who is an admin, whether guests are let in, plain file links, saved roles, bots' keys and their rooms.
+
+After the update look at Admin, Rules overview, and, if a room is marked for AIs, at Server Center, AI.
 
 ### Going back from the December 2026 permission release
 

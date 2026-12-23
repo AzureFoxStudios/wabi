@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { accountTokenSubject, apiRequestScope, createApiRequester, type ApiRequestSession } from './apiRequest';
+import { readFileSync } from 'node:fs';
+import { accountTokenSubject, apiRequestScope, createApiRequester, uploadTimeoutMs, type ApiRequestSession } from './apiRequest';
 
 const A = 'https://alpha.test/prefix';
 const B = 'https://beta.test';
@@ -209,4 +210,14 @@ describe('bounded transport and cancellation', () => {
 		await stream.request(A + '/api/upload', { headers: stream.headers(), method: 'POST', body: new ReadableStream(), retries: 2 });
 		expect(stream.calls.length).toBe(1); expect(stream.refreshes.length).toBe(0);
 	});
+});
+
+test('a file gets the time that the slowest line the server accepts needs for it', () => {
+	const slowest = (256 * 1024) / 30; // bytes in a second, see TimeLimit::PACE in app_router.rs
+	for (const bytes of [0, 1, 18e6, 2e9]) expect(uploadTimeoutMs(bytes)).toBeGreaterThan((bytes / slowest) * 1000 + 300_000);
+	expect(uploadTimeoutMs(1e15)).toBe(2 ** 31 - 1); // more than a timer can hold would end at once
+	const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+	for (const [path, from] of [['./api/lore.ts', 'export async function uploadLoreFile('], ['./loreRecording.ts', 'export async function uploadRecordingToLoreServer(']]) {
+		expect(source(path).split(from)[1].split('\n}\n')[0]).toContain('timeoutMs: uploadTimeoutMs(');
+	}
 });

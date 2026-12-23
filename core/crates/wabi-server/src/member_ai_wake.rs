@@ -12,7 +12,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::AppState;
+use wabidb::engine::wabi_store::WabiStore;
+
+use crate::{
+    channel_access::{active_timeout, mute_stops_writing, require_access, require_unrestricted},
+    error::{AppError, Result},
+    state::AppState,
+};
 
 pub const NOT_FOR_PEOPLE: &str = "Only this AI's keeper can call it here";
 pub const NOT_FOR_THAT_AI: &str = "This AI's keeper has not allowed that AI to call it";
@@ -21,6 +27,9 @@ pub const NOT_THE_OWNERS: &str = "The server owner has not allowed members' AIs 
 pub const NOT_THEIR_PAID_BOT: &str = "This AI is marked as paid for by one member, so only they and their AIs can call it";
 pub const UNKNOWN: &str = "It cannot be read whose AI this is, so nobody can call it now";
 pub const PAYER_UNKNOWN: &str = "It cannot be read who pays for the server's AIs, so nobody can call this one now";
+
+/// Says nothing about why: a ban or a timeout is that account's business.
+pub const CALLER_IS_OUT: &str = "Whoever this answer would be for cannot take part in this room right now";
 
 /// Who may call it, apart from its keeper. In `bot_requests.json` it is left out
 /// while it says the usual thing, because an older server cannot read it.
@@ -60,10 +69,12 @@ impl Wake {
 /// paying for. No switch opens it to more, and a share with a Project does not either:
 /// that is about the Assistant.
 ///
+/// `author_is_invite`: the author is the account of an AI invite (`AiConnections::speaks_as`).
+///
 /// `invited`: the person whose sign-in this answer comes through, for an AI invite. Then
 /// their own AI app writes the answer and they pay for it, whoever the mark names. So a
 /// marked bot answers them there, and not the marked member.
-pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
+pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, author_is_invite: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
     if author == bot {
         return None; // Another rule stops an AI that answers itself.
     }
@@ -89,6 +100,8 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
                     let theirs = match (author_is_bot, keeper) {
                         (false, _) => author == member,
                         (true, Some(keeper)) => keeper == member,
+                        // It writes for whoever pressed Allow, not for the member it is marked for.
+                        (true, None) if author_is_invite => false,
                         (true, None) => state.bot_sponsors.marked(author) == Ok(Some(member)),
                     };
                     (!theirs).then_some(NOT_THEIR_PAID_BOT)
@@ -103,6 +116,70 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
             (!open).then_some(NOT_FOR_THAT_AI)
         }
     }
+}
+
+/// Whether the call in `message` no longer counts, because its author cannot write in this
+/// room now: banned here or from the server, timed out, muted, taken out of it or switched
+/// off since they wrote. For an AI's message the same is asked about the person whose
+/// message began that conversation; a member's AI asks about its keeper everywhere already.
+///
+/// The member whom the called bot is marked for may never have been in the room, and that
+/// is no reason. A ban, a timeout or a mute of theirs is. (`invited` as in `refusal`.)
+///
+/// Call it under the membership gate, which every ban and removal takes. It reads memory
+/// and may be asked while a bot credential is held.
+pub async fn caller_is_out(state: &AppState, bot: u64, message: &str, author: u64, author_is_bot: bool, invited: Option<u64>, room: &str) -> Result<bool> {
+    if author == bot {
+        return Ok(false); // It names its own post, which calls nobody.
+    }
+    if cannot_write(state, author, room).await? {
+        return Ok(true);
+    }
+    let person = if author_is_bot {
+        match state.bot_conversations.began_with(message) {
+            Some(first) => state.wdb.get_message_typed(&first).await?.map(|first| first.author_user_id),
+            None => None,
+        }
+    } else {
+        Some(author)
+    };
+    if let Some(person) = person {
+        if author_is_bot && cannot_write(state, person, room).await? || switched_off_or_banned(state, person).await? {
+            return Ok(true);
+        }
+    }
+    match (state.member_ais.of(bot), state.bot_sponsors.marked(bot), invited) {
+        (Ok(None), Ok(Some(payer)), None) if Some(payer) != person => barred(state, payer, room).await,
+        _ => Ok(false), // `refusal` stops what cannot be read.
+    }
+}
+
+/// Kept from writing here by somebody, apart from not being in the room.
+async fn barred(state: &AppState, person: u64, room: &str) -> Result<bool> {
+    let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Channel restriction enforcement unavailable".into()))?;
+    let id = person as i64;
+    Ok(bans.is_channel_banned(room, id).await.is_some()
+        || active_timeout(state, room, id).await?.is_some()
+        || mute_stops_writing(state, room, id).await?
+        || switched_off_or_banned(state, person).await?)
+}
+
+async fn cannot_write(state: &AppState, account: u64, room: &str) -> Result<bool> {
+    let account = account as i64;
+    let may = async {
+        require_access(state, account, room).await?;
+        require_unrestricted(state, account, room).await
+    };
+    match may.await {
+        Ok(()) => Ok(false),
+        Err(AppError::Forbidden(_) | AppError::NotFound(_) | AppError::Restricted { .. }) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+async fn switched_off_or_banned(state: &AppState, person: u64) -> Result<bool> {
+    let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
+    Ok(!state.wdb.get_user(person).await?.is_some_and(|row| row.is_active) || bans.is_user_banned(person as i64).await.is_some())
 }
 
 #[cfg(test)]

@@ -18,9 +18,11 @@ async fn drain(client: &mut Client) -> Vec<Value> {
 fn naming<'a>(events: &'a [Value], room: &str) -> Vec<&'a Value> {
     events.iter().filter(|event| event.to_string().contains(room)).collect()
 }
+/// Returns once the message is stored. `settle` alone may be answered before that on a slow machine.
 async fn say(client: &mut Client, room: &str, text: &str) {
     client.emit("message", json!({"channelId": room, "text": text, "clientMessageId": text})).await;
-    client.settle().await;
+    let (name, answer) = client.one_of(&["message-accepted", "message-error"]).await;
+    assert_eq!(name, "message-accepted", "{answer}");
 }
 async fn report_action(s: &Server, room: &str, message: &str, kind: &str) -> (StatusCode, Value) {
     let report = s.call(s.owner, "POST", "/server-center/reports", json!({"channelId": room, "messageId": message, "reason": "spam"})).await;
@@ -127,7 +129,7 @@ async fn a_former_admin_stops_receiving_a_breakout() {
     admin.settle().await;
     let mut member = s.connect(s.member).await;
     say(&mut member, &breakout, "before").await;
-    assert!(!naming(&drain(&mut admin).await, "before").is_empty(), "an admin reads there");
+    assert_eq!(admin.event("message").await["message"]["text"], "before", "an admin reads there");
     owner.emit("remove-role", json!({"targetUserId": s.admin, "roleName": "admin"})).await;
     owner.event("remove-role-success").await;
     assert!(!s.list_of(s.admin).await.contains(&breakout), "lost it");

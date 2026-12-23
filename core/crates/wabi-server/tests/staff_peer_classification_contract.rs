@@ -60,6 +60,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/ai_tools.rs", "member_may_write", "require_bypass_rank(", Strict),
     ("api/albums.rs", "delete_album", "require_author_or_moderator(", Peer("CommunityContent")),
     ("api/albums.rs", "delete_item", "require_author_or_moderator(", Strict),
+    ("api/albums.rs", "reorder_items", "require_author_or_moderator(", Strict),
     ("api/boosters.rs", "policy", ".outranks(", Strict),
     ("api/boosters.rs", "stop", ".outranks(", Strict),
     ("api/forum.rs", "can_moderate", ".outranks(", Wrapper),
@@ -173,6 +174,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
     ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
     ("socketio/wiring_handlers.rs", "handle_admin_unban_user", ".outranks(", Strict),
+    // Only the switch allows it, and the target is banned: that stays with the owner.
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks_or_peer(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_delete_emoji", ".outranks(", Strict),

@@ -516,6 +516,19 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
                 "error": "Only the server owner can change another administrator's role" }));
             return;
         }
+        // Lifting a server ban on an admin stays with the owner. Without this a
+        // demotion through the switch made them a member whom any admin unbans.
+        if !state.app.outranks(caller_id, target_user_id).await {
+            let banned = match state.app.get_blacklist().await {
+                Some(blacklist) => blacklist.is_user_banned(target_user_id).await.is_some(),
+                None => true,
+            };
+            if banned {
+                let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
+                    "error": "Only the server owner can change the role of an administrator who is banned" }));
+                return;
+            }
+        }
         let role_rank = match role {
             MemberRole::Owner => 3,
             MemberRole::Admin => 2,

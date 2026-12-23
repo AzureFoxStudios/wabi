@@ -203,5 +203,43 @@ async fn a_bot_the_owner_made_is_not_affected() {
     w.leave(&room, w.hana).await;
     assert_eq!(can(&w, &plain, &plain, &room).await[0][..2], [true, true]);
     assert_eq!(answers(&w, &plain, "helper", w.admin, &room).await.0, 200);
-    assert_eq!(w.proven(Method::POST, "/bot/disable", json!({"botUserId": plain.id})).await.0, 401, "the banned owner; as before");
+    assert_eq!(w.proven(Method::POST, "/bot/disable", json!({"botUserId": plain.id})).await.0, 200, "no ban keeps the owner out");
+}
+
+/// A request for a paused AI is taken and waits. Whoever asks reads that before and after
+/// sending it, and nobody reads who paused it.
+#[tokio::test]
+async fn a_request_for_a_paused_ai_says_that_it_waits() {
+    let w = world().await;
+    let hers = ai_of(&w, w.hana, "robin", &[&w.project]).await;
+    let plain = w.bot("helper", &[&w.project]).await;
+    assert_eq!(w.share(w.hana, &hers, &w.project, true).await.0, 200);
+    let says = async |who: u64, list: &str, of: &str| -> Value {
+        let (status, answer) = w.call(Method::GET, &format!("/projects/{}/{list}", w.project), &w.person(who), Value::Null).await;
+        assert_eq!(status, 200, "{answer}");
+        let row = answer[list].as_array().unwrap().iter().find(|row| row[of] == json!(hers.id)).unwrap_or(&Value::Null).clone();
+        row["aiPaused"].clone()
+    };
+    let before = w.asked(w.milo, &hers, json!({})).await;
+    assert!(before.get("aiPaused").is_none() && before.get("note").is_none(), "{before}");
+    assert_eq!((says(w.milo, "members", "id").await, says(w.milo, "runs", "botUserId").await), (json!(false), json!(false)));
+    for who in [w.hana, w.owner] {
+        assert_eq!(pause(&w, who, &hers, true).await.0, 200);
+        for asker in [w.milo, w.hana] {
+            assert_eq!(says(asker, "members", "id").await, json!(true));
+            let operation = uuid::Uuid::new_v4().to_string();
+            // Sent twice, as after a lost answer: the same words.
+            for _ in 0..2 {
+                let run = w.asked(asker, &hers, json!({"operationId": operation})).await;
+                assert_eq!((&run["status"], &run["aiPaused"]), (&json!("queued"), &json!(true)), "{run}");
+                assert!(run["note"].as_str().unwrap().contains("paused") && !run["note"].as_str().unwrap().contains("owner"), "{run}");
+            }
+            assert_eq!(says(asker, "runs", "botUserId").await, json!(true));
+        }
+        assert!(w.asked(w.milo, &plain, json!({})).await.get("aiPaused").is_none(), "another bot works on");
+        assert_eq!(pause(&w, who, &hers, false).await.0, 200);
+        assert_eq!(says(w.milo, "members", "id").await, json!(false));
+    }
+    // What is stored is as before: the words are only in the answer.
+    assert!(w.stored(&before).get("aiPaused").is_none());
 }

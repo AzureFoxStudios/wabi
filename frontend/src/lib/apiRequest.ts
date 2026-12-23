@@ -19,6 +19,13 @@ export class ApiRequestSessionChangedError extends Error {
 export const API_TIMEOUT_MS = 15_000;
 export const RETRY_DELAYS_MS = [600, 2000];
 
+/** For a request that carries a file. The server lets it take as long as it needs while at least 256 KB
+ * arrive every 30 seconds, and answers within five minutes after the last byte. This is what such a file
+ * can take at the longest, so that only a connection that died without a word ends here. */
+export function uploadTimeoutMs(bytes: number): number {
+	return Math.min(2 ** 31 - 1, 360_000 + Math.ceil(bytes / 8));
+}
+
 /** Account identity is only a client-side retry fence, never authentication.
  * Token signatures and permissions remain entirely the server's responsibility. */
 export function accountTokenSubject(token: string | null): string | null {

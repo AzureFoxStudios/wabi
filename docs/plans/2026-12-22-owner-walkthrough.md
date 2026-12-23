@@ -67,7 +67,7 @@ to skip.
 | Admins | act on other admins; delete channels; word filters on what admins write; call helper machines | each rule's own route |
 | Moderators | who handles reports | its own route |
 | Guests | who may turn guest access on; own picture and banner; look-alike names | each rule's own route |
-| Bots | download a file by fingerprint | its own route |
+| Bots and AI (since 23 December) | what a room is for AI accounts until it is marked; who may mark rooms; download a file by fingerprint | each rule's own route |
 | Rules | the existing editor for the rules members read | its own Publish button |
 | Roles | the existing editor for community roles | its own Save button |
 
@@ -86,12 +86,23 @@ saved and the owner sees the new value first.
 
 `server_rules_owner_strict.json` holds what the server does for each rule when its file cannot be read. It is
 taken from the real route. A default that differs gets the sentence "This default is not the strictest
-choice", with the stricter one named. Today there are five: who may add call helper machines, who handles
-reports, word filters on what admins write, guests' own pictures, and bot downloads.
+choice", with the stricter one named. Today there are seven: who may add call helper machines, who handles
+reports, word filters on what admins write, guests' own pictures, what unmarked rooms are for AI accounts,
+who may mark rooms, and bot downloads.
 
 For word filters the server falls back to "a match is refused". The third choice, "the same as for members",
 is not simply stricter: it can time out an admin but lets a filter that only marks a message do just that.
 So the screen names "a match is refused" as the stricter choice.
+
+### Human spaces and AI spaces (23 December, branch `claude/relay-two-hours`)
+
+The owner's words: set-up is "admins making a human space and ai space that you can change". Two
+questions were added to the Bots part, now "Bots and AI": what a room is until somebody marks it, and who
+may mark one. The defaults stay as they were (AI space; the owner and admins). They stand together in one
+part, not in Admins, because the second makes no sense without the first. The first is saved at
+`PUT /api/server-center/ai-spaces-default`, so a step in the table has either a `policyKey` or a `route`.
+Admin › AI asks before it changes unmarked rooms and counts them; the set-up shows the same consequence
+beside the choice, without the count, and saves only when the owner presses the button.
 
 ## D. Deleting a voice room
 

@@ -944,6 +944,7 @@ impl ApiClient {
         let resp = self
             .auth(self.client.put(&url))
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(upload_timeout(bytes.len()))
             .body(bytes)
             .send()
             .await?;
@@ -992,6 +993,12 @@ impl ApiClient {
     }
 }
 
+/// What a file can take at the longest: the server lets it arrive as slowly as
+/// 256 KB in 30 seconds and answers within five minutes after the last byte.
+fn upload_timeout(bytes: usize) -> std::time::Duration {
+    std::time::Duration::from_secs(360 + bytes as u64 / 8_000)
+}
+
 /// Percent-encode a repo path for a URL segment: keep `/` and unreserved
 /// chars, escape everything else (spaces, `#`, `?`, non-ASCII, …).
 fn encode_repo_path(path: &str) -> String {
@@ -1010,6 +1017,14 @@ fn encode_repo_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_gets_the_time_that_the_slowest_accepted_line_needs() {
+        for bytes in [0usize, 18_000_000, 2_000_000_000] {
+            let slowest = bytes as f64 / (256.0 * 1024.0) * 30.0 + 300.0;
+            assert!(upload_timeout(bytes).as_secs_f64() > slowest);
+        }
+    }
 
     #[test]
     fn logout_request_posts_bearer_to_the_logout_route() {

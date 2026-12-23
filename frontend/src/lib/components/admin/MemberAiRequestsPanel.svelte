@@ -23,6 +23,8 @@
 	let saving = $state(false);
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
+	/** What the owner is typing for each request, in case they deny it. */
+	let reasons = $state<Record<string, string>>({});
 	let epoch = 0;
 
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
@@ -63,7 +65,7 @@
 		if (found.view === 'ready') known = groupRequests(found.requests.map((request) => ownerAiRow(request, me))).kept;
 		else if (found.view !== 'unreadable') known = [];
 	}
-	function clear(): void { epoch += 1; list = null; known = []; reading = false; saving = false; note = null; }
+	function clear(): void { epoch += 1; list = null; known = []; reading = false; saving = false; note = null; reasons = {}; }
 	/** The button keeps the focus, and the answer is also said when nothing changed. */
 	async function checkAgain(): Promise<void> {
 		if (reading || saving) return;
@@ -182,9 +184,10 @@
 							<p>{asked(row)}</p>
 							{#if row.shownNote}<p class="note"><bdi>{$_('member_ai.note', { values: { note: row.shownNote } })}</bdi></p>{/if}
 							<p>{row.memberInGoodStanding ? count(row) : $_('member_ai.not_standing')}</p>
+							<label class="reason"><span class="w-label">{$_('member_ai.reason')}</span><input class="w-field" bind:value={reasons[row.requestId]} maxlength="280" autocomplete="off" disabled={saving} /></label>
 							<div class="choices">
 								{#if row.memberInGoodStanding}<button type="button" class="w-btn w-btn--primary" aria-label={say('approve_name', row)} disabled={saving} onclick={() => void decide({ kind: 'approve', requestId: row.requestId }, row)}>{$_('member_ai.approve')}</button>{/if}
-								<button type="button" class="w-btn" aria-label={say('deny_name', row)} disabled={saving} onclick={() => void decide({ kind: 'deny', requestId: row.requestId }, row)}>{$_('member_ai.deny')}</button>
+								<button type="button" class="w-btn" aria-label={say('deny_name', row)} disabled={saving} onclick={() => void decide({ kind: 'deny', requestId: row.requestId, reason: reasons[row.requestId] }, row)}>{$_('member_ai.deny')}</button>
 							</div>
 						</li>
 					{/each}
@@ -236,6 +239,7 @@
 	li { display: grid; gap: 6px; min-width: 0; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
 	strong { overflow-wrap: anywhere; font: var(--w-t-label); }
 	.note { white-space: pre-line; }
+	.reason { display: grid; gap: 4px; max-width: 30rem; margin-top: 6px; }
 	.marks { padding: 8px 12px; border-inline-start: 2px solid var(--w-warn); }
 	.marks p { color: var(--w-text); }
 	.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

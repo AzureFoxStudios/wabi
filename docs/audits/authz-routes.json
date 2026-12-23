@@ -984,6 +984,13 @@
   },
   {
    "method": "POST",
+   "path": "/bot/member-ai/withdraw",
+   "handler": "withdraw",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/bot/project-access",
    "handler": "handle_project_access",
    "source": "core/crates/wabi-server/src/api/bots.rs",

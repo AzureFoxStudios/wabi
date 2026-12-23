@@ -77,9 +77,11 @@ where
     let Path(path) = Path::<RepoPath>::from_request_parts(parts, state)
         .await
         .map_err(IntoResponse::into_response)?;
-    authenticate(&app, &token, path.channel_id, write)
+    let user = authenticate(&app, &token, path.channel_id, write)
         .await
-        .map_err(IntoResponse::into_response)
+        .map_err(IntoResponse::into_response)?;
+    crate::auth_extractor::remember_sign_in(parts, &user);
+    Ok(user)
 }
 
 async fn authenticate(

@@ -47,6 +47,8 @@ describe('an answer of the owner', () => {
 		expect(yes.answer).toEqual({ outcome: 'done', note: null, botUserId: 7 });
 		expect(yes.sent).toEqual([{ url: '/api/bot/member-ai/approve', headers: { Authorization: 'Bearer key', 'Content-Type': 'application/json', 'X-Stepup-Token': 'proof' }, body: { requestId: 'a' } }]);
 		expect((await decide({ kind: 'resume', botUserId: 7 }, 'secret', 200, {})).sent[0]).toMatchObject({ url: '/api/bot/member-ai/pause', headers: { 'X-Stepup-Token': 'proof' }, body: { botUserId: 7, paused: false } });
+		// A reason goes along only when there is one: an older server refuses what it does not know.
+		for (const [reason, body] of [[undefined, { requestId: 'a' }], ['  ', { requestId: 'a' }], [' Not now. ', { requestId: 'a', reason: 'Not now.' }]] as const) expect((await decide({ kind: 'deny', requestId: 'a', reason }, null, 200, {})).sent[0].body).toEqual(body);
 		for (const kind of ['pause', 'retire'] as const) expect((await decide({ kind, botUserId: 7 }, null, 200, { retired: true })).sent[0].headers['X-Stepup-Token']).toBeUndefined();
 	});
 	test('nothing is sent without the right password, and it is asked for again', async () => {

@@ -11,6 +11,7 @@
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { authSessionGeneration, getAuthToken } from '$lib/authSession';
 	import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
+	import { saveServerAiSpaceDefault, type SpaceMode } from '$lib/aiSpaceChoice';
 	import { saveAdminPolicy } from '$lib/api/admin';
 	import { finishOwnerSetup } from '$lib/api/ownerSetup';
 	import { fetchServerRules } from '$lib/api/serverRules';
@@ -64,7 +65,7 @@
 	const allRules = $derived(parts.flatMap((part) => part.rules));
 	const changes = $derived(current ? changesOf(current, picks) : []);
 	const forPassword = $derived(changes.filter((change) => change.needsPassword).map((change) => change.rule));
-	const unreadable = $derived(allRules.some((rule) => rule.state === 'unreadable'));
+	const unreadable = $derived(allRules.some((rule) => rule.state === 'unreadable' && STEPS[rule.id].policyKey));
 	const changedElsewhere = $derived(result?.outcome.kind === 'changed_elsewhere' ? result.outcome.rules : []);
 	const unsaved = $derived(parts.filter((part) => isUnsaved(part)));
 	const notStrictest = $derived(allRules.filter((rule) => rule.stricter && rule.current === rule.default));
@@ -175,9 +176,10 @@
 				stillHere();
 				return requestStepupToken(getApiBaseFor(server), token, typed);
 			},
-			save: (key, body, stepup) => {
+			save: (step, body, stepup) => {
 				stillHere();
-				return saveAdminPolicy(token, key, body, stepup);
+				// The one rule with a route of its own is what rooms without a mark are.
+				return step.policyKey ? saveAdminPolicy(token, step.policyKey, body, stepup) : saveServerAiSpaceDefault({ server, token }, body.mode as SpaceMode);
 			}
 		});
 		saving = false;
@@ -270,6 +272,7 @@
 											<legend>{ruleName(rule.id)}</legend>
 											<p id="{uid}-about-{rule.id}">{$_(`owner_setup.about_${rule.id}`, place(rule.id))}</p>
 											{#if rule.state === 'malformed'}<p class="problem">{$_('rules_overview.state_malformed')}</p>{/if}
+											{#if rule.state === 'unreadable' && !step.policyKey}<p class="problem">{$_('owner_setup.unreadable_ai', { values: { place: $_('rules_overview.home_admin_ai') } })}</p>{/if}
 											<div class="choices">
 												{#each rule.choices as choice (choice)}
 													<label class:is-on={picked === choice}>

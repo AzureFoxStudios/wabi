@@ -445,7 +445,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Decided (you left it to the agent): Left to the agent's judgement: bots get no relay password, and its life drops to about two hours. Planning must show that long calls keep working. Built so far: a bot is refused a relay password on all three routes that hand one out. The lifetime is still 24 hours for members and guests.
   - Then (the agent's choice, open to your correction): The agent's choice for 22: shortening the lifetime waits for a test on a real relay server.
   - Then (the agent's choice, open to your correction): Bots stop receiving a relay password now. Shortening the password's life to about two hours waits, because proving that a long call survives needs a real relay server, which the sandbox does not have.
-  - Stands: Partly built: 3 tasks; 1 built (8b1), 2 held. Bots-only part built in round 8b1, 10 December. Not merged, not deployed.
+  - Stands: Built (`8c51bb5` in `main` and live; `f513010` and `0efc700`, 23 December, on the audit branch only). A password opens new connections for two hours. A real relay (coturn 4.6.1) kept calls going after their password ran out. Not tried: the bundled relay image, TLS, a real two-hour call between two homes.
 - **F3.** Should the setup scripts switch the server's call relay on properly?
   - You said: "F3what? call relay is broken? That's not small. why is this even a thing fix it!"
   - Decided (your decision): Fix it, first. Read on 11 December: the two setup scripts save the relay's secret under a name the server does not read, and neither switches the relay on. So the server hands out no relay passwords: a call that can connect directly works; a call between two networks that cannot reach each other directly fails. Docker compose installs keep the relay off until the operator turns it on.
@@ -1042,7 +1042,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 
 - **Question 45.** Which programs may use the desktop app's tunnel?
   - Decided (your decision): The tunnel answers only the Wabi app by default. A switch on the person's own computer opens it to other programs for people who want that; the published default stays closed (third reply, 10 December). Other programs then reach the Wabi server only. Built so far: the desktop app's forwarder refuses a request not addressed to exactly its own local address and port, or carrying another Origin.
-  - Stands: Partly built: 3 tasks; 1 built (8b2), 2 held. Round 8b2 (6caae2d). Its tests ran only in the builder's session, with empty stand-ins for the bundled helper programs. Not tried on a real desktop.
+  - Stands: Built: 3 tasks. The check of the address and Origin in round 8b2 (6caae2d); the key and the switch on 23 December (`98d6861`, `33a9c55`, `fb4c46c`, merged at `9bf3b07`), on the audit branch only, not in any released app. Tried in a real window on Linux with a real Tailcat; not on Windows or macOS. The Tailcat program's own port stays open to programs on the same computer.
 - **Sixth reply, question 13.** Is the private-access (Tailcat) address a "helper machine" under answer 8, so that guests and bots should not get it?
   - You said: "13a"
   - Decided (your decision): When it was asked: any signed-in guest or bot could register its own device key, which was allowed at once, and then got the private-access address. The owner answered on 11 December (sixth reply). Other lines here say answer 13 keeps private access for registered members and covers key registration and the connect route only.
@@ -1127,7 +1127,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built with W3 (`fea8973`, 23 December; on the audit branch, not in `main`, not live). The screen marks five defaults, not four: guests' own pictures and banners are the extra one.
 - **ai-23-walkthrough-ai-space-recipes.** Why is the walkthrough task about AI spaces held?
   - Decided (the agent's choice, open to your correction): It is held because it must first be planned again against the changed walkthrough tasks. It does not wait for an owner's answer.
-  - Stands: Held: 1 task; 1 held. Held until it is re-planned. Counted among the 15 held tasks.
+  - Stands: Built (`8175791`, 23 December; on the audit branch, not in `main`, not live), after a new plan. The Bots and AI part of the set-up asks both questions; the defaults are unchanged.
 
 ### Hosting without Cloudflare
 
@@ -1322,8 +1322,8 @@ None has been done. They need real devices or a real set-up, never the live serv
 - Approve the switch's changed warning text, and have a native speaker check its Spanish and Thai text.
 - Row 12: on a real phone, confirm that notifications stop for a person after a ban, a staff password reset or a sign-out everywhere.
 - Row 44, on the real server: restart it, check the log line, run the status command on the operator door (port 3091 by default), and check that the public address answers 403 for the operator paths.
-- Row 45: test the desktop app's tunnel on real desktops.
-- Row 22: test on a real relay server that long calls keep working before the relay password's life is cut from 24 hours to about two hours.
+- Row 45: test the desktop app's tunnel on Windows and macOS (five steps in `docs/deployment/BUILD-NATIVE.md`, "Private access, on each system"). Linux was tried on 23 December.
+- Row 22: done on 23 December on a real relay server in the sandbox; the bundled relay image was not tried.
 - Row 38: run an updated server and an updated helper machine together on real machines.
 - Admins switch: try it in a real browser and on a second device.
 - Rows 28, 27 and 29 (private calls, the owner's file removal, the bot channel list): try them in a real browser and on a second device.
@@ -1335,7 +1335,7 @@ None has been done. They need real devices or a real set-up, never the live serv
 - Build round 8c4 (private access, call relay, set-up scripts): try against a real coturn relay, with Docker, on Windows, with the real Tailcat binary, on a real desktop, in a browser and on a second device.
 - Build round 8c5 (restore guide, operator door, sixth reply's rows 14 and 16): try on a real server, in Docker, with rootless Podman, with a real relay, in a browser, on a phone and on a second device.
 - Build round 8c6 (call relay repairs, N2): try with Docker, with coturn in a container, with a real call, in a browser, on a phone and on a second device.
-- A long call through a real call relay server, to prove calls survive if the relay password's life is cut to about two hours.
+- A call of more than two hours through your own relay, now that its password lasts two hours. A real relay in the sandbox kept calls going with short passwords.
 - A real call where both people can only connect through the relay, on a Docker install with one public address, with the real relay program running in its container.
 - Run the set-up scripts and the repairs on real set-ups: Docker, a real Windows machine (PowerShell 5.1 too), a browser and a second device.
 - Look at how long the operator secret is on the owner's own server. Under 24 characters, or an example value from the docs, makes the server warn at start.

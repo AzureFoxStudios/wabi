@@ -4,13 +4,10 @@
 	import type { MediaAlbum } from '$lib/api';
 
 	export let album: MediaAlbum | null = null;
-	export let canFeature: boolean = false;
 	export let canDelete: boolean = false;
 	export let isDeleting: boolean = false;
-	export let isSavingFeatured: boolean = false;
 	export let loadedItemCount: number | null = null;
 
-	export let onFeature: (album: MediaAlbum) => void = () => {};
 	export let onDelete: () => void = () => {};
 	export let onAddMedia: () => void = () => {};
 </script>
@@ -35,17 +32,6 @@
 		>
 			<Icon name="plus" size={16} />{$_('album_header.add_file')}
 		</button>
-		{#if canFeature}
-			<button
-				type="button"
-				class="w-btn w-btn--quiet"
-				on:click={() => album && onFeature(album)}
-				disabled={isSavingFeatured}
-				title={album?.isFeatured ? $_('album_header.unpin_featured') : $_('album_header.pin_featured')}
-			>
-				{album?.isFeatured ? $_('album_header.unfeature') : $_('album_header.feature')}
-			</button>
-		{/if}
 		<button
 			type="button"
 			class="w-btn w-btn--danger"

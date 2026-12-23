@@ -4,13 +4,19 @@ import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
-import { isDesktopTauri } from '$lib/tauri-platform';
+import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
+import { installTunnelDoor } from '$lib/tunnelDoor';
 import { installShowcaseBoundary } from '$lib/showcase/boundary';
 
 // SvelteKit awaits native remember-me credentials before session bootstrap.
 export const init: ClientInit = async () => {
 	installShowcaseBoundary();
-	if (isDesktopTauri()) installOutsideLinks();
+	if (isDesktopTauri()) {
+		installOutsideLinks();
+		// First of all requests: over private access none gets through without the key.
+		const { invoke } = await import('@tauri-apps/api/core');
+		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow());
+	}
 	if (isDetachedWindow()) {
 		// A window opened from the main one borrows its session (detachedSession.ts); never read or renew it here.
 		const address = new URL(location.href).searchParams;

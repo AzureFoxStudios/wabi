@@ -5,6 +5,7 @@
 	import { shouldOpenHosting } from '$lib/desktopHostFlow';
 	import { getConfiguredServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
+	import { doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
@@ -183,7 +184,10 @@
 			if (isTauriRuntime()) {
 				const recovered = await recoverStoppedTailcatConnection(async () => {
 					const { invoke } = await import('@tauri-apps/api/core');
-					return invoke<{ connected: boolean; proxyPort: number | null }>('tailcat_status');
+					const status = await invoke<TunnelStatus>('tailcat_status');
+					// Also when the app's native part was slow to answer at the start.
+					useDoor(doorOf(status));
+					return status;
 				});
 				if (recovered) { window.location.reload(); return; }
 			}

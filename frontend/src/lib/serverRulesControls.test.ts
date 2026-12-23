@@ -139,7 +139,9 @@ describe('one control for each rule', () => {
 			for (const { text, method = 'PUT', in: sender, helper } of sends ?? []) {
 				const saves = new RegExp(text.endsWith('(') ? '' : `['"]${method}['"]`);
 				const found = texts.filter(([path, source]) => path !== helper && source.includes(text) && saves.test(source)).map(([path]) => path);
-				expect(found, `${id}: ${text}`).toEqual([sender ?? `components/${control}`]);
+				// The set-up's table names the route; who sends to it is held by aiSpaceChoiceSource.test.ts.
+				const named = STEPS[id]?.route ? ['ownerSetupWalkthrough.ts'] : [];
+				expect(found.sort(), `${id}: ${text}`).toEqual([sender ?? `components/${control}`, ...named].sort());
 				if (helper) expect(read(helper), `${id}: ${text}`).toMatch(new RegExp(`(function|const) ${text.slice(0, -1)}\\b`));
 			}
 		}

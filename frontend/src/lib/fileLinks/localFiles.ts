@@ -18,3 +18,34 @@ export function revokeLocalFileUrl(url: string): void {
 }
 
 export const localFile = (url: string): Blob | undefined => files.get(url);
+
+/**
+ * Keep the bytes of every `blob:` address of this window for as long as it lasts,
+ * whoever makes it: a save button makes one, clicks it and drops it at once.
+ */
+export function rememberBlobUrls(view: { URL: typeof URL } = window): void {
+	const make = view.URL.createObjectURL, drop = view.URL.revokeObjectURL;
+	view.URL.createObjectURL = (object) => {
+		const url = make.call(view.URL, object);
+		if (object instanceof Blob) files.set(url, object);
+		return url;
+	};
+	view.URL.revokeObjectURL = (url) => {
+		files.delete(url);
+		drop.call(view.URL, url);
+	};
+}
+
+/** The bytes behind a `blob:` or `data:` address, at once, or null. */
+export function bytesAt(address: string): Blob | null {
+	const local = files.get(address);
+	if (local) return local;
+	const data = /^data:([^,]*?)(;base64)?,(.*)$/is.exec(address);
+	if (!data) return null;
+	try {
+		const text = decodeURIComponent(data[3]);
+		return new Blob([data[2] ? Uint8Array.from(atob(text), (char) => char.charCodeAt(0)) : text], { type: data[1] });
+	} catch {
+		return null;
+	}
+}

@@ -845,6 +845,9 @@ mod tests {
             assert!(data.join("jwt_secret").is_file());
             assert!(original.join("jwt_secret").is_file());
             assert!(!failed.exists());
+            // Dropping it is not enough: a program another test is just starting
+            // can hold a copy of this handle, and with it the lock, for a moment.
+            writer.unlock().unwrap();
         }
         rollback_restore(&data, &original, &failed, true).unwrap();
         assert!(data.join("wabidb/.lock").is_file());
