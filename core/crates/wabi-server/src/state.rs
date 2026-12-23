@@ -742,8 +742,7 @@ impl AppState {
             }));
         }
         // User-defined Lore roles: seed `<data_dir>/lore_roles.json` when
-        // missing and publish the process-global handle read by the sync
-        // `server_role_catalog()`.
+        // missing.
         let lore_roles = LoreRoleStore::open(&config.data_dir);
         crate::api::server_center::spawn_evidence_expiry_loop(&server_center, instance_operations.clone());
         let checkpoint_jobs = crate::checkpoint_jobs::CheckpointJobs::from_environment(&config)?;
