@@ -1,6 +1,6 @@
 # Design polish branch: hand-over (2026-12-23)
 
-Two branches, both based on `claude/bold-pasteur-gfch5s` at `aac2c5800` and meant to go into it:
+Two branches, both based on `claude/bold-pasteur-gfch5s` at `63680c67d` and meant to go into it:
 
 - `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client,
   panels that lift out and open in their own windows, and everything in the second branch.
@@ -29,7 +29,22 @@ Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
 
 ## Browser checks
 
-FINALRUN
+One full run per branch, in a windowless browser, against a server built from that branch. After it, only
+the other branch's two test-only commits were taken in.
+
+- Design branch: 47 of 51 passed. Urgent fixes: 44 of 48 passed. The same four failed on both.
+- `dm-friends-end-to-end`: that browser has no service worker. It fails on the older base too.
+- `pointer-effects`: nothing is drawn in that browser. It fails the same way on the older base.
+- `build-identity`: needs a server with a version stamp, which a plain build does not have.
+- `private-access-and-call-helpers`: the Admin page was gone in the middle of the check. It passes when run
+  alone on both branches and it passed on the other branch's machine. The reason was not found.
+
+Also: 4,245 frontend unit tests on the design branch, 68 terminal client tests, type check without
+errors on both branches, all three languages complete. Two or three audio timing tests can fail while the
+machine is busy; they pass alone.
+
+`workspace` found a real fault that was there before: the tooltip of a tab behind an open menu took the
+Escape key, so the menu needed a second press. Fixed on both branches, with a test.
 
 ## Needs a second AI's review
 
