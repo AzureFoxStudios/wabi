@@ -20,6 +20,10 @@ import { chromium } from 'playwright';
 const here = fileURLToPath(new URL('./', import.meta.url));
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const TIMEOUT_MS = 6 * 60_000;
+// Very rarely Chromium loses a question a script asked the page, and Playwright then says this instead
+// of an answer. It tells nothing about the app, so that script runs once more, and the output says so.
+// Every other failure counts at once.
+const BROWSER_LOST_THE_QUESTION = /^(?:Error: )?\S+: Resulting promise was garbage collected/m;
 
 // `workflow`: that workflow runs the script itself (checked below, so the entry cannot go stale).
 // Otherwise `reason` says why it is no pass/fail check of the current code.
@@ -141,7 +145,11 @@ const queue = [...selected], failed = [];
 const started = Date.now();
 await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async (_, lane) => {
 	for (let name; (name = queue.shift());) {
-		const result = await run(name, lane);
+		let result = await run(name, lane);
+		if (!result.passed && BROWSER_LOST_THE_QUESTION.test(result.output)) {
+			console.log(`AGAIN ${name}: the browser lost a question after ${result.seconds}s\n${result.output.trimEnd()}\n---- end of the first run`);
+			result = await run(name, lane);
+		}
 		console.log(`${result.passed ? 'PASS' : 'FAIL'}  ${name}  ${result.seconds}s`);
 		if (result.passed) continue;
 		failed.push(name);
