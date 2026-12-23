@@ -26,7 +26,7 @@
 	export let closeModal: () => void;
 </script>
 
-<BaseModal isOpen onClose={closeModal} size="md" title={editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}>
+<BaseModal isOpen onClose={closeModal} size="md" closeLabel={$_('cal.close')} title={editingEvent?.recurring ? $_('cal.edit_series') : editingEvent ? $_('cal.edit_event') : $_('cal.add_event')}>
 	<!-- The frame is the app's own, over the phone's bar; `.planner` brings the words and fields their looks. -->
 	<div class="planner-dialog planner"><div class="modal modal--framed">
 		<form on:submit|preventDefault={handleSubmit}>

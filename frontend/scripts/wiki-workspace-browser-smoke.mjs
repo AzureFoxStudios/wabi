@@ -204,14 +204,14 @@ try {
         await route.continue();
     });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('Save failed — your draft is still here', { exact: true }).waitFor();
+    await page.getByText('Save failed. Your draft is still here.', { exact: true }).waitFor();
     assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
     await page.unroute('**/api/wiki/*/pages/*');
     // The panel saved this page in the meantime: the server refuses to overwrite it, and the draft stays.
     const refused = page.waitForResponse(response => response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     assert.equal((await refused).status(), 409);
-    await page.getByText('Save failed — your draft is still here', { exact: true }).waitFor();
+    await page.getByText(/^Somebody changed this page while you were writing/).first().waitFor();
     assert.equal(await textOf(page), 'Unsaved draft must survive refresh');
     // Read against the current pages, the same draft can be saved.
     await reopenWiki();
