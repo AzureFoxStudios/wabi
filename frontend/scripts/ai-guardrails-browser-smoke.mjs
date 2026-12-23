@@ -15,7 +15,7 @@ import { chromium } from 'playwright';
 import { createConnector } from '../../scripts/wabi-project-mcp.mjs';
 import { runWorker } from '../../scripts/wabi-project-worker.mjs';
 import { emptyServer } from './disposable-server.mjs';
-import { openAdmin } from './smoke-shell.mjs';
+import { openAdmin, waitForAppShell } from './smoke-shell.mjs';
 
 const shots = await mkdtemp(`${process.env.WABI_E2E_SHOTS ?? tmpdir()}/wabi-ai-guardrails-shots-`);
 const passed = [], errors = [];
@@ -77,6 +77,7 @@ async function open(base, who, viewport = { width: 1200, height: 950 }) {
 	await page.locator('input[autocomplete="username"]').first().fill(who);
 	await page.locator('input[type="password"]').first().fill(password);
 	await page.keyboard.press('Enter');
+	await waitForAppShell(page); // also skips the first-time set-up an owner is taken to
 	return page;
 }
 async function openTab(page, name) {
