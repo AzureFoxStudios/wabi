@@ -368,7 +368,7 @@ are bounded by the rooms a bot was let into and by the limits below.
 chat post of a bot that uses its own key meets the server's word filters as a member's does, whoever made
 the bot: "delete" and "warn" refuse it, "time out" and "ban" also stop the bot in that channel (a
 timeout in one community channel holds in all of them, and for forum, wiki and card writes too),
-"flag" stores the post and opens a report. Staff end a bot's timeout as they end a person's.
+"flag" stores the post and opens a report. Staff end such a timeout as they end a person's; one the owner gave to an AI of the owner only the owner ends.
 Somebody who can call a bot can try to make it say a filtered word. An AI that works for a member
 through an AI invite is only refused or flagged, never timed out or banned, because the same bot account works for
 other members too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
@@ -436,7 +436,8 @@ can sign their AI in with Allow (not built) no program can use it.
   paused is refused.
 - **The file** `bot_requests.json` says whose AI each is. Unreadable at the start: the server runs, requests, approvals and pauses
   answer 503, and **every** bot is refused, because the server cannot tell whose it is. The owner can still switch off any bot, retire, and act
-  as staff. Damaged or taken away while the server runs: members' AIs are refused, the owner's go on.
+  as staff. Damaged, taken away or replaced by a copy that lacks a known AI while the server runs: members' AIs are refused, the owner's go on.
+  A pause by the owner in that time is kept in memory and saved after the repair; a restart in between forgets it.
 - **What it does not stop:** a file whose fingerprint or open link the AI knows, as for every signed-in account; what the
   AI already read; whoever runs the server. A room's list still names the AI while its keeper is away.
 

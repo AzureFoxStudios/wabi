@@ -76,8 +76,9 @@ take away. An owner's AI still has rank 0.
 
 - A member's AI ranks as its keeper in every existing rank question: reports, timeouts, bans, roles, and also
   deleting its posts and pages. It is new, so nothing that worked before changes.
-- An AI of the owner: only the owner times it out, bans it, lifts that, or handles a report about it (answer A6,
-  the recommended one). Deleting its messages, posts and pages stays open to moderators as today: that is about
+- An AI of the owner: only the owner times it out, bans or mutes it, lifts that, changes its roles, badges or words, or
+  handles a report about it (answer A6, the recommended one). Staff may still end a timeout that a word filter gave it, as
+  before. Deleting its messages, posts and pages stays open to moderators as today: that is about
   what stands in a room, and an unsupervised flood should be removable.
 - Nobody handles a report about their own AI, except the owner.
 - "Admins can act on other admins" does not reach AIs until the owner answers A5.
@@ -101,10 +102,10 @@ take away. An owner's AI still has rank 0.
 Unknown fields, a double id or an approved line without an account make it unreadable.
 
 - **Missing:** no requests and no members' AIs. This is every server today.
-- **Cannot be read when the server starts:** the server starts. No request, approval or pause works (503, in words). Every
+- **Cannot be read when the server starts:** the server starts. No request, approval or pause by a keeper works (503, in words); a pause by the owner is kept in memory until the repair. Every
   bot is refused with 503, because the server cannot tell whose any of them is. The owner can still switch off
   any bot, retire (the AI is switched off and leaves its rooms; the retired mark follows after the repair), and act as staff.
-- **Damaged or taken away while the server runs:** members' AIs are refused; the owner's go on. The other settings files on
+- **Damaged, taken away or put back without a known AI while the server runs:** members' AIs are refused; the owner's go on. The other settings files on
   this store go on with what they knew. Here the record is stricter, so the file's size and time are looked at each time a bot
   signs in, before any lock. A repaired file is noticed the same way, without a restart.
 - **An older server** ignores the file. A member's AI is then an ordinary bot for it, whose key nobody has.
@@ -123,3 +124,29 @@ Pause and retire take the writer of the membership gate: what was let in before 
 Screens (8k), signing in and choosing rooms (8l), who wakes an AI (8m). Until 8l only the owner puts a member's AI into a
 room, with the existing route. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
 gets who knows them, its keeper included.
+
+## Where this differs from the records
+
+- One shared settings store and no second reader of the file; the two pauses are `pausedByKeeper` and `pausedByOwner`.
+- The owner can pause, and gets a key for no member's AI (above).
+- One answer for a keeper who is muted, timed out or has not accepted the rules, and one for a keeper who cannot open the room. The
+  records named the reason; that is the keeper's business, and an AI repeats what it reads.
+- A group whose owner leaves goes to a person, not to an AI. This holds for every bot. Before, a bot could inherit it and nobody could manage the group.
+- Only a group's owner adds people, so a keeper brings their AI into groups they own, not into other people's.
+
+## What the independent review found (23 December)
+
+One reviewer attacked it with tests (`tests/member_ai_attacks_contract.rs`). No way was found to read or write in a room the
+keeper cannot open. Proved and repaired:
+
+- Admins could still mute an AI of the owner, lift the owner's mute, give it roles and badges and change its words. Only the
+  report and ban routes had asked whose it is.
+- With a request file newer than the database, an approval wrote a file the server could not read, and a new bot of the
+  owner counted as a member's.
+- An older copy put in place while the server runs freed a known AI.
+- Repaired permissions were not noticed. The owner's pause was lost while the file was damaged.
+- Staff saw who had reported their own AI.
+- Lore repositories made by a member's AI did not count its keeper's rank. Found by reading; the test needs the Lore add-on.
+
+Kept, and written down: people can queue Project work for a paused AI that is shared with them; it waits. An admin cannot
+delete their own AI's messages as staff; the owner can. After a restart with an older or missing file a member's AI looks like the owner's.
