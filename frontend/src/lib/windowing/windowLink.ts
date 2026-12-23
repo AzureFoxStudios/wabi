@@ -6,7 +6,8 @@
 import { isDesktopTauri } from '$lib/tauri-platform';
 
 export type ToMain =
-	| { type: 'hello'; id: string; panelId: string; server: string }
+	/** `account`: whose window it is, once it has a token. */
+	| { type: 'hello'; id: string; panelId: string; server: string; account?: string | null }
 	| { type: 'token'; id: string; request: number; server: string; refused: string }
 	| { type: 'dock'; id: string }
 	/** Something in the window opens in center stage (a conversation, a channel, a note), which is here. */
@@ -15,6 +16,8 @@ export type ToMain =
 export type ToWindow =
 	| { type: 'token'; request: number; token: string | null; ended: boolean; guest: boolean }
 	| { type: 'ended'; server: string }
+	/** The main window shows another server. */
+	| { type: 'elsewhere' }
 	| { type: 'close' };
 export type Reply = (message: ToWindow) => void;
 

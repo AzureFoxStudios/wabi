@@ -1,7 +1,7 @@
 import type { ClientInit } from '@sveltejs/kit';
 import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
-import { isDetachedWindow, startDetachedSession } from '$lib/detachedSession';
+import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
 import { isDesktopTauri } from '$lib/tauri-platform';
@@ -18,7 +18,7 @@ export const init: ClientInit = async () => {
 			startDetachedSession(address.get('server') || '', address.get('panel') || '').catch(() => undefined),
 			new Promise((resolve) => setTimeout(resolve, 4000))
 		]);
-		installAuthKeepAlive();
+		keepDetachedSessionAlive(address.get('server') || '');
 		return;
 	}
 	await hydrateNativePersistentAuthToken();

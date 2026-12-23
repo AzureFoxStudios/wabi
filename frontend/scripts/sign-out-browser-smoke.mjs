@@ -233,6 +233,13 @@ try {
 		await stopped(popup);
 		assert.equal(await popup.evaluate((origin) => sessionStorage.getItem(`wabi_auth_token:${encodeURIComponent(origin)}`), second.origin), null);
 		assert.equal(await api.signedIn(second), true, 'the main window’s sign-in is untouched');
+		// The stopped window is still there. It stands in for nothing: the chat opens in a new one,
+		// also after the main window asked again who is out there.
+		await page.reload();
+		await page.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
+		const again = await channelWindow(page, second);
+		assert.notEqual(again.popup, popup);
+		await stopped(popup);
 		await context.close();
 	});
 

@@ -47,8 +47,18 @@ type SessionLender = (server: string, refused: string | null) => Promise<string 
 let lender: SessionLender | null = null;
 export function borrowSessionFrom(source: SessionLender): void {
 	lender = source;
+	dropCopiedRefreshTokens();
+}
+
+/**
+ * A pop-up is born with a copy of its opener's sessionStorage. A refresh token works once, so a copy
+ * that is used ends that sign-in for the window it came from. `keep` is a server whose sign-in the
+ * browser remembers: its windows share one and take turns.
+ */
+export function dropCopiedRefreshTokens(keep?: string): void {
+	const kept = keep ? scopeKey(keep) : null;
 	try {
-		for (const key of Object.keys(sessionStorage)) if (key.startsWith(REFRESH_TOKEN_KEY_PREFIX)) sessionStorage.removeItem(key);
+		for (const key of Object.keys(sessionStorage)) if (key.startsWith(REFRESH_TOKEN_KEY_PREFIX) && key !== kept) sessionStorage.removeItem(key);
 	} catch {
 		/* ignore */
 	}

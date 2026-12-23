@@ -133,15 +133,83 @@ describe('a sign-out in another window', () => {
 	});
 });
 
-describe('why a window stopped', () => {
-	test('one opened for another server says so, also without a line to the main window, and asks for nothing', async () => {
-		win.opener = null;
-		refresh.setRefreshToken('refresh-copied', SERVER);
+describe('how a window starts, and what is over when it stops', () => {
+	const OTHER = 'https://b.example';
+	const copied = (server: string) => sessionStorage.getItem(`wabi_refresh_token:${encodeURIComponent(server)}`);
+	/** Written as the opener left it: a window that borrows (the tests above) no longer takes one. */
+	const born = (server: string, token: string) => sessionStorage.setItem(`wabi_refresh_token:${encodeURIComponent(server)}`, token);
+	const said = (type: string) => asked.filter((message) => message.type === type);
+	/** The main window came back from a reload and asks who is there. */
+	class Channel {
+		static all: Channel[] = [];
+		onmessage: (() => void) | null = null;
+		constructor() { Channel.all.push(this); }
+		postMessage() {}
+		close() {}
+	}
+	const rollCall = () => Channel.all.forEach((channel) => channel.onmessage?.());
+	beforeEach(() => { Channel.all = []; globals.BroadcastChannel = Channel; });
+	afterEach(() => { globals.BroadcastChannel = undefined; });
+	const remember = () => {
+		localStorage.setItem(`wabi_persisted_auth_token:${encodeURIComponent(SERVER)}`, jwt('7'));
+		localStorage.setItem(`wabi_persisted_refresh_token:${encodeURIComponent(SERVER)}`, 'refresh-kept');
+	};
+
+	test('opened for another server, it says so, says no hello, asks for nothing and drops every copied refresh token', async () => {
+		born(SERVER, 'refresh-copied');
+		born(OTHER, 'refresh-copied-too');
 		lent = { token: jwt('7') };
-		const session = await open('https://b.example');
+		const session = await open(OTHER);
 		expect(get(session.detachedEnded)).toBe('other_server');
 		expect(asks()).toBe(0);
-		// The refresh token a pop-up is born with is still thrown away.
+		expect(said('hello')).toHaveLength(0);
+		expect([copied(SERVER), copied(OTHER)]).toEqual([null, null]);
+	});
+
+	// Regression: /detached typed into the app's own tab threw away that tab's refresh tokens.
+	test.each([[SERVER, 'unreachable'], [OTHER, 'other_server']] as const)('with no main window it stops (%s) and touches nothing that is stored', async (server, why) => {
+		win.opener = null;
+		born(SERVER, 'refresh-of-this-tab');
+		born(OTHER, 'refresh-of-this-tab-too');
+		const session = await open(server);
+		expect(get(session.detachedEnded)).toBe(why);
+		expect([copied(SERVER), copied(OTHER)]).toEqual(['refresh-of-this-tab', 'refresh-of-this-tab-too']);
+	});
+
+	// Regression: it kept the copy of another server's token and renewed with it, which ends that sign-in.
+	test('a remembered sign-in keeps its own token and drops the copy of any other server', async () => {
+		remember();
+		born(SERVER, 'refresh-kept');
+		born(OTHER, 'refresh-of-another');
+		const session = await open();
+		expect(get(session.detachedEnded)).toBeNull();
+		expect(asks()).toBe(0);
+		expect([copied(SERVER), copied(OTHER)]).toEqual(['refresh-kept', null]);
+		expect(said('hello')).toHaveLength(1);
+	});
+
+	// Regression: a stopped window answered the roll call, so its panel could not be opened in the main window any more.
+	test('a stopped window says goodbye once and never answers the roll call again', async () => {
+		lent = { token: jwt('7') };
+		const session = await open();
+		rollCall();
+		expect(said('hello')).toHaveLength(2);
+		expect(said('hello').at(-1)).toMatchObject({ account: '7', panelId: 'users', server: SERVER });
+		win.fire('message', { data: { 'wabi-window': { type: 'ended', server: SERVER } }, origin: 'https://app.example', source: win.opener });
+		expect(get(session.detachedEnded)).toBe('signed_out');
+		rollCall();
+		expect(said('hello')).toHaveLength(2);
+		expect(said('bye')).toHaveLength(1);
+	});
+
+	test('a remembered window that stopped renews nothing any more, for any server', async () => {
+		remember();
+		const session = await open();
+		win.fire('message', { data: { 'wabi-window': { type: 'elsewhere' } }, origin: 'https://app.example', source: win.opener });
+		expect(get(session.detachedEnded)).toBe('other_server');
+		expect(said('bye')).toHaveLength(1);
 		expect(refresh.getRefreshToken(SERVER)).toBeNull();
+		expect(await refresh.tryRefresh(SERVER)).toBe(false);
+		expect(localStorage.getItem(`wabi_persisted_refresh_token:${encodeURIComponent(SERVER)}`)).toBe('refresh-kept');
 	});
 });

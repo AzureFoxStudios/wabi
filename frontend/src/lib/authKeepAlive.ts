@@ -22,7 +22,7 @@ const MIN_GAP_MS = 5_000;
 export function installAuthKeepAlive(target: { document?: Document; window?: Window } = {
 	document: typeof document === 'undefined' ? undefined : document,
 	window: typeof window === 'undefined' ? undefined : window
-}): () => void {
+}, server?: string): () => void {
 	const { document: doc, window: win } = target;
 	if (!doc || !win) return () => {};
 
@@ -33,7 +33,7 @@ export function installAuthKeepAlive(target: { document?: Document; window?: Win
 		if (running || now - last < MIN_GAP_MS) return;
 		last = now;
 		running = true;
-		void ensureFreshAccessToken(undefined, { skewMs: RENEW_WHEN_REMAINING_MS, timeoutMs: 10_000 })
+		void ensureFreshAccessToken(server, { skewMs: RENEW_WHEN_REMAINING_MS, timeoutMs: 10_000 })
 			.catch(() => false)
 			.finally(() => { running = false; });
 	};

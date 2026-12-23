@@ -54,6 +54,8 @@ describe('the main window lends', () => {
 		await settle();
 	};
 	beforeEach(async () => {
+		localStorage.setItem('wabi.serverUrl', SERVER);
+		localStorage.setItem('wabi.serverUrlRemember', 'true');
 		calls = [];
 		replies.length = 0;
 		docked.length = 0;
@@ -103,6 +105,7 @@ describe('the main window lends', () => {
 
 	// Regression: "Open full note" in the Scratchpad's own window did nothing, there is no notes page there.
 	test('a note asked for in a window opens here, and nothing it did not name', async () => {
+		await say({ type: 'hello', id: 'detached-1', panelId: 'scratchpad', server: SERVER });
 		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'notes', scopeId: 'a', noteId: 'n1' } });
 		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'notes', noteId: 7 } });
 		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'admin' } });
@@ -115,6 +118,37 @@ describe('the main window lends', () => {
 		expect(replies).toEqual([]);
 		auth.clearAuthSession(SERVER);
 		expect(replies).toEqual([{ type: 'ended', server: SERVER }]);
+	});
+
+	// Regression: a window of server X stayed listed, and steered this window, while it showed server Y.
+	test('a window of another server is told so, is not listed and opens nothing here', async () => {
+		const seen: unknown[] = [];
+		win.addEventListener('wabi:navigate', (event) => seen.push(event));
+		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: 'https://b.example' });
+		expect(isWindowed('users')).toBe(false);
+		expect(replies).toEqual([{ type: 'elsewhere' }]);
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'chat', channelId: 'c1' } });
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'notes' } });
+		expect([seen, notes]).toEqual([[], []]);
+		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: SERVER });
+		await say({ type: 'navigate', id: 'detached-1', detail: { view: 'chat', channelId: 'c1' } });
+		expect(seen).toHaveLength(1);
+	});
+
+	test('a window left over from another account is ended instead of listed; one that has no token yet is listed', async () => {
+		auth.setAuthToken(`h.${btoa(JSON.stringify({ sub: '7', exp: Math.floor(Date.now() / 1000) + 900 }))}.seven_______`, SERVER);
+		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: SERVER, account: '8' });
+		expect(isWindowed('users')).toBe(false);
+		expect(replies).toEqual([{ type: 'ended', server: SERVER }]);
+		await say({ type: 'hello', id: 'detached-2', panelId: 'notes', server: SERVER });
+		await say({ type: 'hello', id: 'detached-3', panelId: 'users', server: SERVER, account: '7' });
+		expect([isWindowed('notes'), isWindowed('users')]).toEqual([true, true]);
+	});
+
+	test('signing out forgets the windows, so their panels open here again', async () => {
+		await say({ type: 'hello', id: 'detached-1', panelId: 'users', server: SERVER });
+		auth.clearAuthSession(SERVER);
+		expect(isWindowed('users')).toBe(false);
 	});
 
 	test('it knows which panels are out, takes one back, and notices a window that vanished', async () => {

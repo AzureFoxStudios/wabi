@@ -5,7 +5,8 @@
  */
 import { derived, get, writable, type Readable } from 'svelte/store';
 import { isDesktopTauri } from '$lib/tauri-platform';
-import { normalizeServerUrl } from '$lib/serverUrl';
+import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
+import { accountTokenSubject } from '$lib/apiRequest';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import { getAuthToken, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
 import { listenAsMain, tokenMark, type Reply } from './windowLink';
@@ -83,10 +84,16 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 			return;
 		}
 		if (message.type === 'hello') {
+			// Listed are only windows of what this one shows: a listed window stands in for its panel here.
+			const base = normalizeServerUrl(message.server);
+			if (base !== normalizeServerUrl(getServerUrl())) return reply({ type: 'elsewhere' });
+			const held = base ? getAuthToken(base) : null;
+			if (message.account !== undefined && held && accountTokenSubject(held) !== message.account) return reply({ type: 'ended', server: message.server });
 			windows.update((all) => [...all.filter((entry) => entry.id !== message.id), { id: message.id, panelId: message.panelId, server: message.server, reply, source }]);
 			return;
 		}
 		if (message.type === 'navigate') {
+			if (!get(windows).some((entry) => entry.id === message.id)) return;
 			const { view, channelId, scopeId, noteId } = message.detail ?? {};
 			if (view === 'notes' && openNotes) {
 				openNotes(typeof scopeId === 'string' && typeof noteId === 'string' ? { scopeId, noteId } : undefined);
@@ -107,7 +114,11 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 	}).then((off) => { if (stopped) off(); else stop = off; })
 		.catch((error) => console.warn('[panelWindows] Windows of their own are unavailable:', error));
 	const stopEnding = onAuthSessionCleared((server) => {
-		for (const entry of get(windows)) if (normalizeServerUrl(entry.server) === normalizeServerUrl(server)) entry.reply({ type: 'ended', server });
+		for (const entry of get(windows)) {
+			if (normalizeServerUrl(entry.server) !== normalizeServerUrl(server)) continue;
+			entry.reply({ type: 'ended', server });
+			forget(entry.id);
+		}
 	});
 	return () => {
 		stopped = true;
