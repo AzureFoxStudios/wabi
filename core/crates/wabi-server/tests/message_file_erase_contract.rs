@@ -421,3 +421,24 @@ async fn a_delete_during_the_upload_leaves_no_bytes_behind() {
     let again = server.after_a_crash().await;
     assert!(!on_disk(&again, &name), "it was still noted");
 }
+
+/// A live backup holds everything still while it copies: a delete waits for it,
+/// so the copy has the file and the record that says it is there, or neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_during_a_live_backup_waits_until_the_copy_is_made() {
+    let server = Server::start().await;
+    erase_rule(&server, true);
+    let room = community_room(&server, "backup").await;
+    let (name, message) = post(&server, server.anna, &room).await;
+    let mut socket = server.socket(server.anna).await;
+    let copying = server.state.instance_operations.quiesce().await.unwrap();
+    socket.emit("delete-message", json!({"channelId": room, "messageId": message})).await;
+    assert!(stays(&server, &name).await);
+    let copy = server.after_a_crash().await;
+    drop(copying);
+    socket.first(&["message-deleted"]).await;
+    assert!(!on_disk(&server, &name));
+    // The copy starts, with the message and its file as they were.
+    assert_eq!(opens(&copy, &name).await, StatusCode::OK);
+    assert_eq!(server.after_a_crash().await.state.upload_registry.is_revoked(&name).await, true);
+}

@@ -454,7 +454,7 @@
     "confirm": {
       "delete_title": "¿Eliminar este mensaje?",
       "delete_message": "No se puede deshacer.",
-      "delete_message_with_uploads": "Sus archivos ({count}) dejan de abrirse, salvo los que otra cosa siga usando o los que vengan de otra sala. Si el propietario del servidor lo activó, también se borran del disco del servidor; un archivo de un reporte abierto, solo cuando el reporte se cierre. Quedan las copias guardadas y las copias de seguridad. No se puede deshacer.",
+      "delete_message_with_uploads": "Sus archivos ({count}) dejan de abrirse, salvo los que otra cosa siga usando o los que su autor no subió en esta sala. Si el propietario del servidor lo activó, también pueden borrarse del disco del servidor; un archivo de un reporte abierto, solo cuando el reporte se cierre. Quedan las copias guardadas y las copias de seguridad. No se puede deshacer.",
       "delete_confirm": "Eliminar mensaje"
     },
     "role_gate": {

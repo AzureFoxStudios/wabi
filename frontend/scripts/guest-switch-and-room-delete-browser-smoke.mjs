@@ -120,7 +120,7 @@ try {
 	assert.equal((await api('/admin/policies/bot_blob_downloads', { token: owner.token })).body.config.botsMayDownload, true);
 
 	// ---- Deleting a voice room: from the sidebar and from Admin › Channels ------------------------------
-	const stays = 'Files already shared by link still open by that link, and a copy stays in the server’s storage and backups.';
+	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.';
 	await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.setCenterPanelView('chat'));
 	await page.getByRole('button', { name: /studio(?!-)/ }).first().click({ button: 'right' });
 	await page.getByRole('menuitem', { name: /delete/i }).click();

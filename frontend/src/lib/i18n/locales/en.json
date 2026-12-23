@@ -454,7 +454,7 @@
     "confirm": {
       "delete_title": "Delete this message?",
       "delete_message": "This can’t be undone.",
-      "delete_message_with_uploads": "Its files ({count}) stop opening, except any that something else still uses or that came from another room. If the server’s owner turned that on, they are also erased from the server’s disk; a file in an open report only once the report is closed. Saved copies and backups stay. This can’t be undone.",
+      "delete_message_with_uploads": "Its files ({count}) stop opening, except any that something else still uses or that its author did not upload in this room. If the server’s owner turned that on, they can also be erased from the server’s disk; a file in an open report only once the report is closed. Saved copies and backups stay. This can’t be undone.",
       "delete_confirm": "Delete message"
     },
     "role_gate": {

@@ -1515,7 +1515,7 @@ names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.
 
 - **The file is refused. It is erased from the disk only while the owner's rule says so**
-  (see below). Otherwise whoever runs the machine can still read it. Backups keep it in both cases. In a room with
+  (see below). Otherwise it stays there. Whoever runs the machine can still read it then, and backups keep it in both cases. In a room with
   the experimental encryption, which nobody independent has checked, what lies on the disk is scrambled.
 - Messages that run out by retention, a cleared channel and a deleted account
   close no file. Whether running out should is an open question for the owner
@@ -1549,16 +1549,20 @@ While it is on, a file that a deleted message closes is erased from the uploads 
 
 - **Only what was closed by that delete.** The rules above decide it, so a file that something still uses stays open and
   on the disk. What those rules cannot see they cannot protect: a text inside an encrypted chat or note, a document
-  not saved yet, and an address with an encoded letter. Such a file is then gone, not only closed.
+  not saved yet, and an address with an encoded letter. A stored office document is read as it is shown, and one that
+  cannot be read counts as a use, so a single broken document keeps every file open. Such a file is then gone, not only closed.
 - **Who can cause it:** the author, and staff for a member below them. When an admin removes the message of another admin
   (the owner's switch for that), the file is closed and stays on the disk. In private chats only the author can.
 - **An open report keeps it.** While a member's report about the message, or about another message with the same file, is
   open or being reviewed and its evidence was neither removed nor ran out, the file stays on the disk. Nobody can open it
   in Wabi, staff included, and the report does not name it. It is erased when the last such report is closed, when
   the owner removes the evidence, or within about a minute after the evidence ran out. A flag raised by a word filter
-  holds nothing. Reopening a report brings nothing back.
+  holds nothing. Reopening a report brings nothing back. When something names the file by then, it stays on the disk and is
+  looked at again once a day, at each start and when another report ends.
+- **A missing `server_center.json` or other small file** that the server waits for may hold the reports: nothing is closed or
+  erased until the start after it is back, or after the owner chose to go on without it.
 - **Every erase is written down first** in `<data_dir>/erased_message_files.jsonl`: when, who deleted the message, who
-  wrote it, the message, the file, the room if it is a community room, and who closed the report if one was waited for.
+  wrote it, the message, the file, the room if it is a community room, and who closed the report or removed its evidence, if one held this file.
   For a private chat no room is written. Without that line nothing is erased. Whoever runs the machine can read
   and change the file. A line says that the erase was begun; after a stop there can be a second line for one file.
 - **A stop at any moment** leaves a file that does not open. What was still to be erased is noted beforehand in

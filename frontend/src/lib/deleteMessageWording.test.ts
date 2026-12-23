@@ -6,7 +6,7 @@ import th from './i18n/locales/th.json';
 /** What the server does with the files is in `upload_uses.rs`; its tests hold that side. */
 test('the delete confirm promises no more than the server does', () => {
 	const confirm = en.messages.confirm.delete_message_with_uploads;
-	for (const words of ['stop opening', 'something else still uses', 'another room', 'owner turned that on', 'open report', 'backups stay']) expect(confirm).toContain(words);
+	for (const words of ['stop opening', 'something else still uses', 'did not upload in this room', 'owner turned that on, they can', 'open report', 'backups stay']) expect(confirm).toContain(words);
 	expect(confirm).not.toMatch(/deletes the files|permanent/i);
 	expect(en.context_menu.delete_message_uploads_hint).not.toMatch(/delete|erase/i);
 	for (const words of [es, th]) {
