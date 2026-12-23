@@ -93,6 +93,11 @@ export function createTurnCredentialSource(deps: {
 		return cached && cached.credential.expiresAt - now() > REFRESH_SKEW_SECONDS && cached.uptimeEnd - uptime() > REFRESH_SKEW_SECONDS
 			? { ...cached.credential } : null;
 	}
+	/** Where the relay is, also after the password ran out: finding one's own address there needs none. */
+	function endpoint(): TurnEndpoint | null {
+		reconcile();
+		return cached ? { server: cached.credential.server, port: cached.credential.port, useTurns: cached.credential.useTurns } : null;
+	}
 	function prefetch(): Promise<void> {
 		const current = reconcile();
 		if (!current || !selectedKey || get()) return Promise.resolve();
@@ -134,5 +139,5 @@ export function createTurnCredentialSource(deps: {
 		flight = { revision: capturedRevision, controller, promise };
 		return promise;
 	}
-	return { get, prefetch, reconcile, invalidate: reset };
+	return { get, endpoint, prefetch, reconcile, invalidate: reset };
 }

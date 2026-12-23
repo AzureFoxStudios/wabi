@@ -125,6 +125,13 @@ test('a two-hour password is reused until shortly before it runs out, then fetch
 	f.time(1000 + 7171); expect(f.source.get()).toBeNull(); await f.source.prefetch(); expect(f.requests).toHaveLength(2);
 });
 
+test('the relay stays known for finding one\'s own address after the password ran out, but not for another account', async () => {
+	const f = fixture(); await f.source.prefetch(); f.time(9000);
+	expect(f.source.get()).toBeNull();
+	expect(f.source.endpoint()).toEqual({ server: 'turn.alpha.test', port: '3478', useTurns: false });
+	f.select({ ...alpha, account: '2' }); expect(f.source.endpoint()).toBeNull();
+});
+
 test('a computer with a wrong clock keeps a good password and drops an old one', async () => {
 	// The server's clock says 1000. This computer is five hours ahead, or behind.
 	for (const wrong of [1000 + 5 * 3600, 1000 - 5 * 3600]) {
