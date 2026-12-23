@@ -1,5 +1,7 @@
 # Rehearsal of the next update
 
+**There is a newer rehearsal: [24 December](2026-12-24-update-rehearsal.md).** It has the steps for the owner. Read this page for the details it leaves out.
+
 23 December 2026. From the version that runs on the live server (`f66c6aa`) to
 the newest one on the audit branch, and back. Rehearsed was `97b0fa6c`: the
 audit branch at `8f1f43eb` and the one repair named below. The speed was measured the
