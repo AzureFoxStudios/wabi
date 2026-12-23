@@ -70,7 +70,10 @@ const back = [
 	rule('anybody can read the Reference Desk without signing in', 'docs/deployment/BACKUP_AND_RECOVERY.md, who handles reports', /^\/api\/public\/frontend-app-metadata$/, /^body\.desk/, { who: /^(member_08|bot_off|nobody)$/, was: nothing })
 ];
 
-export const announced = { bySelf, update, back, usedMeanwhile: [], restore: [...bySelf, rule('the restore signed the guests out, so nobody is online yet', 'docs/deployment/BACKUP_AND_RECOVERY.md, restore', /^\/api\/admin\/stats$/, /^body\.(overview\.onlineUsers|statusDistribution\.)/)] };
+/** Back before anybody used the new version: the old one shows what it did, but for the scores that were counted once more. */
+const backAtOnce = [...bySelf, rule('the old version shows the newer forum scores', 'docs/deployment/BACKUP_AND_RECOVERY.md, forum scores across the update', /^\/api\/forum\/<room>\/threads/, /\.votes_(up|down)$/, { was: many => many === 5, now: many => many === 1 })];
+
+export const announced = { bySelf, update, back, backAtOnce, usedMeanwhile: [], restore: [...bySelf, rule('the restore signed the guests out, so nobody is online yet', 'docs/deployment/BACKUP_AND_RECOVERY.md, restore', /^\/api\/admin\/stats$/, /^body\.(overview\.onlineUsers|statusDistribution\.)/)] };
 
 /** Rows of the database that may differ, as `table gone|changed|added`. */
 const VOTES = 'one vote per account: a row for each voter, and the score that held repeats';
