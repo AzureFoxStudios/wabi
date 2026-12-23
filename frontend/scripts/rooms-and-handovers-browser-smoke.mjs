@@ -140,7 +140,8 @@ try {
 	await question.getByRole('button', { name: 'Renew key' }).click();
 	await nextPage.getByRole('button', { name: 'I have copied it' }).click();
 	await panel.getByText('wren_fixture has a new key.', { exact: false }).waitFor();
-	assert.equal(await panel.locator('li', { hasText: 'wren_fixture' }).count(), 0);
+	// The page says it first and then asks the server for the list again.
+	await panel.locator('li', { hasText: 'wren_fixture' }).waitFor({ state: 'detached' });
 	assert.equal((await ask(`Bot ${wren.key}`, 'GET', '/bot/rooms')).status, 401, 'the old key still works');
 	await nextPage.setViewportSize({ width: 390, height: 780 });
 	for (const code of ['es', 'th', 'en']) {
@@ -151,7 +152,7 @@ try {
 	}
 	await panel.getByRole('button', { name: 'I know, do not show this again' }).click();
 	await panel.getByText('Noted.', { exact: false }).waitFor();
-	assert.equal(await panel.locator('li').count(), 0);
+	await panel.locator('li').first().waitFor({ state: 'detached' });
 	assert.equal((await ask(`Bot ${finch.key}`, 'GET', '/bot/rooms')).status, 200, '"I know" switched a bot off');
 	await nextPage.reload({ waitUntil: 'networkidle' });
 	await waitForAppShell(nextPage);
