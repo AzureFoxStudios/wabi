@@ -12,7 +12,7 @@ use std::{sync::Arc, time::{Duration, Instant}};
 use axum::{body::{to_bytes, Body}, http::{Method, Request}};
 use member_ai_world::*;
 use serde_json::{json, Value};
-use wabidb::domain::ChannelKind;
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
 struct Repo {
     w: Arc<World>,
@@ -132,6 +132,57 @@ async fn a_change_that_waited_for_another_one_is_asked_again() {
     assert_eq!(first.await.unwrap(), 200);
     assert_ne!(second.await.unwrap(), 200);
     assert!(!r.tree.join("second.txt").exists(), "a banned person's file was stored");
+}
+
+/// Somebody who sends many changes at once waits behind themselves, not in front of others.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_changes_of_one_person_do_not_push_back_somebody_elses() {
+    let r = repo().await;
+    std::fs::write(r.w.file("slow"), "0.2").unwrap();
+    let put = |who: String, name: String| {
+        let request = Request::builder().method("PUT").uri(format!("{}/files/{name}", r.base)).header("authorization", who).body(Body::from("words")).unwrap();
+        let app = r.w.app.clone();
+        tokio::spawn(async move { (tower::ServiceExt::oneshot(app, request).await.unwrap().status().as_u16(), Instant::now()) })
+    };
+    let many: Vec<_> = (0..12).map(|file| put(r.w.person(r.w.owner), format!("many-{file}.txt"))).collect();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (status, done) = put(r.w.person(r.w.admin), "one.txt".into()).await.unwrap();
+    assert_eq!(status, 200);
+    let mut later = 0;
+    for asked in many {
+        let (status, at) = asked.await.unwrap();
+        assert_eq!(status, 200, "none is refused");
+        if at > done { later += 1; }
+    }
+    assert!(later >= 9, "the admin waited for {} of 12 changes", 12 - later);
+}
+
+/// A chat can be linked to a Lore room that not everybody in the chat may see.
+#[tokio::test]
+async fn a_chat_does_not_name_the_hidden_lore_room_it_is_linked_to() {
+    let r = repo().await;
+    let w = &r.w;
+    let number = |room: &str| i64::from_str_radix(room.strip_prefix("ch_").unwrap(), 16).unwrap();
+    let chat = w.room("chat", ChannelKind::Text, &[w.owner, w.milo]).await;
+    let hidden: i64 = r.base.rsplit('/').next().unwrap().parse().unwrap();
+    let (status, answer) = w.call(Method::PUT, &format!("/server-center/channel-gates/ch_{hidden:x}"), &w.person(w.owner), json!({"minRole": "admin"})).await;
+    assert_eq!(status, 200, "{answer}");
+    let path = format!("/addons/lore/binding/{}", number(&chat));
+    let (status, answer) = w.call(Method::PUT, &path, &w.person(w.owner), json!({"repo_channel_id": hidden, "path": "/secret-folder", "mode": "none"})).await;
+    assert_eq!(status, 200, "{answer}");
+    let message = w.state.wdb.send_message(&chat, w.owner, "see this", false, &[]).await.unwrap();
+    w.state.wdb.lore_record_promote(&wabidb::projections::lore::LorePromoteRecord {
+        message_id: message.clone(), channel_id: number(&chat), repo_channel_id: hidden, file_url: "/uploads/a.png".into(), file_name: "a.png".into(),
+        path: "/secret-folder/a.png".into(), branch: "main".into(), mode: "direct".into(), revision_hash: "abc".into(), pending_review: false,
+        review_branch: None, promoted_by: w.owner as i64, timestamp_micros: 1,
+    }).await.unwrap();
+    let kept = format!("/addons/lore/promotes/{message}");
+    let (_, own) = w.call(Method::GET, &path, &w.person(w.owner), Value::Null).await;
+    assert_eq!(own["binding"]["repo_channel_id"], json!(hidden), "{own}");
+    assert_eq!(w.call(Method::GET, &kept, &w.person(w.owner), Value::Null).await.1["promotes"][0]["repo_channel_id"], json!(hidden));
+    assert_eq!(w.call(Method::GET, &kept, &w.person(w.milo), Value::Null).await, (200, json!({"promotes": []})));
+    let (status, theirs) = w.call(Method::GET, &path, &w.person(w.milo), Value::Null).await;
+    assert_eq!((status, &theirs), (200, &json!({"binding": null})));
 }
 
 /// The link in an address opens the file without a sign-in, so it must end with the one it came from.
