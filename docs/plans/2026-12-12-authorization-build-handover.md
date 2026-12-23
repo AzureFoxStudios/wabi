@@ -387,7 +387,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-0 queued tasks are left: every round below is built, on the branch only. New work comes from the held tasks, from the paused planning and from the board.
+0 queued tasks in the rounds below: every one of them is built, on the branch only. New work comes from the held tasks, from the paused planning and from the board.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
