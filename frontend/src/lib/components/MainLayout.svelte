@@ -7,6 +7,7 @@
 	import { fly } from 'svelte/transition';
 	import GamesHost from '$lib/games/GamesHost.svelte';
 	import { layoutStore } from '$lib/layoutStore';
+	import { openOwnerSetup } from '$lib/adminNavigationState';
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
@@ -900,18 +901,53 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const noticeInput = () => { busy = true; };
 		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
 		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
+		let awaitingOwner = false;
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
 			if (!response.ok) return;
 			const guide = await response.json();
-			if (guide.welcomePending && !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView) {
+			const undisturbed = !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
+			// Only the owner of a new server is told this: first the set-up, then Welcome.
+			if (guide.ownerSetupPending === true && undisturbed) {
+				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
+				// The rank can take a while on a slow connection: keep noticing until it is here.
+				awaitingOwner = true;
+				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
+					stopNoticing();
+					if (busy || activeView !== entryView) return;
+					welcomeAfterSetup = welcomeNext;
+					openOwnerSetup('first');
+				});
+			} else if (guide.welcomePending && undisturbed) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
-		return stopNoticing;
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
+		return () => { stopNoticing(); stopAwaitingOwner(); };
 	});
+
+	let welcomeAfterSetup = false;
+	let stopAwaitingOwner = () => {};
+	/** The account's rank arrives with the live connection, a moment after the page. */
+	function whenOwnerIsKnown(server: string, then: () => void): () => void {
+		let done = false;
+		const stop = currentUser.subscribe((user) => {
+			if (done || user?.highestRole !== 'owner' || getServerUrl() !== server) return;
+			done = true;
+			then();
+		});
+		return () => { done = true; stop(); };
+	}
+
+	/** The owner finished or skipped the set-up that opened by itself: on to the server. */
+	function leaveFirstSetup(): void {
+		layoutStore.setCenterPanelView('chat');
+		if (!welcomeAfterSetup) return;
+		welcomeAfterSetup = false;
+		serverHubWelcome = true;
+		activeView = 'server';
+	}
 
 	onMount(() => {
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
@@ -1438,7 +1474,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 {#if $centerPanelView === 'admin'}
 	{#if AdminCenterStageCmp}
-		<svelte:component this={AdminCenterStageCmp} />
+		<svelte:component this={AdminCenterStageCmp} onFirstSetupClosed={leaveFirstSetup} />
 	{:else}
 		<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 	{/if}

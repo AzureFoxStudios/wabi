@@ -315,6 +315,19 @@ does meanwhile. The answer holds code words, numbers and times: no name, account
 address, key or filter word. It changes no setting. Two damaged files are not reported,
 only logged: `addons.json` (counts as nothing saved) and `lore_roles.json` (the strict side).
 
+**The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
+new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).
+`GET /api/server-center/reception` carries that field for the owner only; for everybody else it is
+left out. `POST /api/server-center/owner-setup/done` clears it: 401 without a sign-in, 403 for
+anybody but the owner. It changes no rule. The screen saves each rule through that rule's own
+route, which checks the owner and, where it always did, the password. There is no route that
+saves several rules at once.
+
+**The password proof from the desktop app (same branch).** The desktop app's page is another
+origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
+every change that asks for the password again failed there. It is listed now. Which pages may
+call the server at all did not change.
+
 **The Reference Desk before sign-in (same branch).** `GET /api/public/frontend-app-metadata`
 is the only route that serves the desk. The owner or an admin can switch it off for people who
 are not signed in (`reference_desk_visibility`); every field starting with `desk` is then
@@ -1238,8 +1251,18 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   raid mode and a desktop-hosted server refuse as before. No saved policy, a
   missing `allowGuest` or any other value answers 403 and creates no account,
   and `GET /api/public/auth-policy` reports `allowGuest: false`. An unreadable
-  or malformed policy file answers 500 and admits nobody. Any admin, not only
-  the owner, can change the setting.
+  or malformed policy file answers 500 and admits nobody. Every admin
+  can switch guests off, choose Invite only or Closed, and start raid mode.
+  Turning guests on is different on the audit branch (23 December 2026, not in
+  `main` yet): it is the owner's alone unless
+  `guest_access_opening.adminsMayOpen` in `admin_policies.json` is `true`. An
+  admin's save that would turn guests on is refused with 403 and nothing is
+  written; that includes a move from Invite only or Closed to Open sent with
+  `allowGuest` true. A switch that is missing, malformed or cannot be read means
+  the owner alone. Any admin can also end raid mode early, which lets guests in
+  again if the saved setting was on. The Rules overview says "the owner and
+  admins" for guest access itself, because admins can always close it; the row
+  "Who may turn guest access on" says who may open it.
 
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`

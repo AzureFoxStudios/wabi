@@ -185,6 +185,9 @@ struct ServerCenterData {
     #[serde(default)] channel_community_roles: HashMap<String, String>,
     #[serde(default)] member_community_roles: HashMap<i64, Vec<String>>,
     #[serde(default)] welcome_pending: std::collections::HashSet<i64>,
+    /// The owner of this new server has not finished or skipped the first-time
+    /// set-up. A file without it is a server that was set up already.
+    #[serde(default)] owner_setup_pending: bool,
     /// Message id → the role reactions on it.
     #[serde(default)] reaction_roles: HashMap<String, ReactionRoleMessage>,
     /// Timeouts ended from a profile, the newest last. An older version ignores
@@ -420,6 +423,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/community-roles", get(list_community_roles).put(put_community_roles))
         .route("/reception", get(get_reception))
         .route("/reception/complete", post(complete_reception))
+        .route("/owner-setup/done", post(finish_owner_setup))
         .route("/reception/roles", put(put_my_community_roles))
         .route("/role-holders", get(list_role_holders))
         .route("/members/{user_id}/roles", put(put_member_roles))
@@ -1144,6 +1148,7 @@ async fn get_reception(
     let roles = guard.data.community_roles.clone();
     let owned = guard.data.member_community_roles.get(&auth.user_id).cloned().unwrap_or_default();
     let welcome_pending = guard.data.welcome_pending.contains(&auth.user_id);
+    let owner_setup_pending = guard.data.owner_setup_pending;
     let room_roles = guard.data.channel_community_roles.clone();
     let staff_gates = guard.data.channel_min_roles.clone();
     drop(guard);
@@ -1183,8 +1188,41 @@ async fn get_reception(
             "roleId": role_id, "position": channel.position }));
     }
     rooms.sort_by_key(|room| room.get("position").and_then(|value| value.as_i64()).unwrap_or(0));
-    Json(json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
-        "canChooseRoles": can_pick })).into_response()
+    let mut answer = json!({ "roles": roles, "myRoleIds": owned, "rooms": rooms, "welcomePending": welcome_pending,
+        "canChooseRoles": can_pick });
+    // For anybody else the field is not there at all: they are not told of it.
+    if can_pick && state.is_owner(auth.user_id).await {
+        answer["ownerSetupPending"] = json!(owner_setup_pending);
+    }
+    Json(answer).into_response()
+}
+
+/// Set once, when the first account claims a new server.
+pub async fn mark_owner_setup_pending(state: &AppState) -> anyhow::Result<()> {
+    let mut guard = state.server_center.write().await;
+    guard.data.owner_setup_pending = true;
+    if let Err(error) = guard.persist() { guard.data.owner_setup_pending = false; return Err(error); }
+    Ok(())
+}
+
+/// The owner finished or skipped the first-time set-up. It changes no rule.
+async fn finish_owner_setup(
+    State(state): State<Arc<AppState>>, auth: AuthUser,
+    Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>,
+) -> Response {
+    if auth.is_guest || auth.is_bot || !state.is_owner(auth.user_id).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can do this");
+    }
+    let mut guard = store.write().await;
+    if guard.data.owner_setup_pending {
+        guard.data.owner_setup_pending = false;
+        if let Err(error) = guard.persist() {
+            guard.data.owner_setup_pending = true;
+            tracing::error!(%error, "the end of the first-time set-up could not be saved");
+            return json_error(StatusCode::SERVICE_UNAVAILABLE, "Set-up progress could not be saved");
+        }
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 pub async fn mark_welcome_pending(state: &AppState, user_id: i64) -> anyhow::Result<()> {

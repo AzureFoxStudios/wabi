@@ -160,6 +160,20 @@
       "youMayChange": true
     },
     {
+      "default": "owner_only",
+      "group": "joining",
+      "home": "settings:admin",
+      "id": "guest_access_opening",
+      "state": "ok",
+      "value": "owner_only",
+      "values": [
+        "owner_admins",
+        "owner_only"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
       "default": "off",
       "group": "joining",
       "home": "admin:moderation",
@@ -570,7 +584,7 @@
     {
       "default": "on",
       "group": "ai",
-      "home": "none",
+      "home": "admin:storage",
       "id": "bot_blob_downloads",
       "state": "ok",
       "value": "on",

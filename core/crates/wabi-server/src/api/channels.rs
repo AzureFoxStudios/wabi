@@ -550,6 +550,17 @@ async fn delete_channel(
                     "A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.".into(),
                 ));
             }
+            // Owner's answer G3: whatever is inside a voice room is deleted with it.
+            if query.preserve_children
+                && all_channels.iter().any(|c| {
+                    c.channel_id == id && c.channel_kind == wabidb::domain::ChannelKind::Voice
+                })
+                && deleted_ids.len() > 1
+            {
+                return Err(AppError::BadRequest(
+                    "A voice room's rooms are deleted with it and cannot be kept. Delete it without keeping them.".into(),
+                ));
+            }
             // Before the rooms inside move out: that changes nothing about who
             // sees them, and the note then holds without being made again.
             let seen = match (seen, &io) {
@@ -558,7 +569,7 @@ async fn delete_channel(
                 _ => None,
             };
             if query.preserve_children {
-                // A room kept from inside a human voice room stays a human space.
+                // A room kept stays a human space if it was in one.
                 let moves: Vec<(&str, Option<&str>)> = all_channels.iter()
                     .filter(|c| c.is_active && c.parent_id.as_deref() == Some(id.as_str()))
                     .map(|c| (c.channel_id.as_str(), None))

@@ -122,6 +122,7 @@ in `blockedByCodes`:
 |---|---|---|---|---|---|
 | `join_mode` | `open` | `admin_policies.json#auth_policy` | `sign_up_rule` | the owner and admins | `settings:admin` |
 | `guest_access` | `off` | `admin_policies.json#auth_policy` | `guest_admission_refusal` | the owner and admins | `settings:admin` |
+| `guest_access_opening` | `owner_only` | `admin_policies.json#guest_access_opening` | `admins_may_open_guest_access` | the owner | `settings:admin` |
 | `raid_mode` | `off` | `server_center.json#raidMode.until` | `raid_mode_active` | the owner and admins | `admin:moderation` |
 | `rules_acknowledgement` | `off` | `server_center.json#communityRules.requireAckBeforePosting` | `rules_overview` | the owner and admins | `admin:moderation` |
 | `desk_before_sign_in` | `before_sign_in` | `admin_policies.json#reference_desk_visibility` | `desk_shown_before_sign_in` | the owner and admins | `admin:branding` |
@@ -149,7 +150,7 @@ in `blockedByCodes`:
 | `ai_server_posts` | `30` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_forum_wait` | `10` | `admin_policies.json#bot_surface_limits` | `current` | the owner | `admin:ai` |
 | `ai_room_writes` | `20` | `admin_policies.json#bot_surface_limits` | `current` | the owner | `admin:ai` |
-| `bot_blob_downloads` | `on` | `admin_policies.json#bot_blob_downloads` | `bot_blob_downloads_allowed` | the owner | none yet |
+| `bot_blob_downloads` | `on` | `admin_policies.json#bot_blob_downloads` | `bot_blob_downloads_allowed` | the owner | `admin:storage` |
 | `bot_activity_log` | `masked` | `admin_policies.json#bot_activity_log` | `bot_log_keeps_private_chat_ids` | the owner | `admin:privacy` |
 | `payments` | `on` | `admin_policies.json#payments_access` | `load_access_policy` | the owner and admins | `admin:payments` |
 | `office_tools` | `off` | `workspace settings` | `office_tools` | the owner and admins | `settings:admin` |
@@ -183,6 +184,58 @@ keeps the tables here equal to the list. How to add one:
 built would add a server-wide rule: `q45-tunnel-closed-by-default-with-a-local-switch`.
 `q32-g2-bot-sponsor-store-and-routes` was built (merged at `a1df3d4`) as a setting for each bot
 (`bot_sponsors` above), not as a server-wide rule.
+
+Every rule has one control in the app. `frontend/src/lib/serverRulesControls.ts` names it, and
+its test checks the source: one reachable place for each control, none on this page, and no
+other file that saves the same setting, by its key, by its shared switch or, for a rule that is not
+saved as a policy, by the route or function named there. The exceptions are listed there with a reason: the first
+sign-in screen (who can join) and the set-up walkthrough, which also shows two editors a second
+time (the rules for members, and the role list without the switch between admins).
+
+### Set-up walkthrough
+
+On the audit branch only (23 December 2026), not in `main` yet. The owner of a new server is taken
+to it after the first sign-in: numbered parts with a count, in place of the Admin pages.
+
+| Part | What it offers |
+|---|---|
+| Admins | act on other admins; who may delete channels; word filters on what admins write; who may add call helper machines |
+| Moderators | who handles reports |
+| Guests and names | who may turn guest access on; look-alike names; guests' own picture and banner |
+| Bots | whether bots download a file by its fingerprint |
+| Rules for members | the editor of Admin › Moderation |
+| Roles | the community roles of Admin › Roles |
+
+- The count is the number of parts this server offers. The word beside a part (saved, kept, not
+  saved yet) is only for this opening and is stored nowhere.
+- Every rule is saved through its own owner-only route, one request each. A password is asked once
+  for a part and names the rules it is for; it is checked before anything is sent. When something
+  fails, the screen says what was saved and what was not.
+- The two editors save through the routes they always used. Every admin can use those elsewhere, so
+  the walkthrough adds no power. Everyone who signs in can read the rules for members, and so can
+  whoever runs the server machine. In the app only the owner makes an admin; the server's settings
+  file can name admins too.
+- `ownerSetupPending` in `server_center.json` says that it is still to be offered; missing reads as
+  no. Only the owner is told, and only the owner clears it, with
+  `POST /api/server-center/owner-setup/done`. It opens until Finish or Skip, and after that only
+  from "Review set-up choices" on the Rules overview.
+- It does not cover every rule. `owner_setup_recipes.json` in the server's test fixtures says for each
+  rule how it is saved, or why it has no step.
+
+**Defaults that are not the strictest choice.** The screen says so and names the stricter one, which
+is what the server does when that rule's file cannot be read (`server_rules_owner_strict.json`):
+
+| Rule | Default | Stricter |
+|---|---|---|
+| Call helper machines | the owner and admins | the owner alone |
+| Reports | moderators, admins and the owner | admins and the owner |
+| Word filters on what admins write | not checked | a match is refused |
+| Guests' own picture and banner | on | off |
+| Bot downloads by fingerprint | on | off |
+
+**A new rule** that only the owner sets gets an entry in `owner_setup_recipes.json` and a place in
+`frontend/src/lib/ownerSetupWalkthrough.ts`, or a written reason in `noStep`. Tests on both sides fail
+until then.
 
 ## Human spaces and AI spaces
 

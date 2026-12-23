@@ -71,7 +71,7 @@ cannot open today's LAN invitation from anywhere just because Tailcat is
 installed. Browser-only remote invitations need a reachable HTTPS endpoint.
 
 Since December 2026 (in `main` since 22 December 2026), guest
-accounts (joining without a password) are off until the owner or an admin turns
+accounts (joining without a password) are off until the owner turns
 them on in Settings › Admin › Who can join, and a server that never saved this
 setting stops admitting new guests after the update; a guest then gets 403
 "Guest access is disabled on this server". A server whose saved setting already
@@ -79,6 +79,19 @@ says guests are allowed keeps admitting them (older setup screens ticked that
 box by default), so check the switch after updating. Since the same change, closing
 guest access also signs out guests already inside, so a server that never saved
 the setting signs out every guest at its first start after the update.
+
+On the audit branch only (23 December 2026), not in `main` yet:
+
+- Admins can switch guests off but not on, unless the owner turns on "Admins can
+  turn guest access on" in the same place. It is off by default. In the version in
+  `main` an admin can do both. After that update an admin who switches guests off
+  cannot switch them back on without the owner.
+- The owner of a new server is taken to **First-time set-up** right after the first
+  sign-in: six short parts about admins, moderators, guests, bots, the rules for
+  members and roles. Everything can be skipped, and what is not saved stays as it
+  is. It opens by itself until it is finished or skipped. Later it is under
+  Settings › Admin › Rules overview, "Review set-up choices". A server that was
+  set up before the update is not interrupted by it.
 
 Phone browsers require a secure context for geolocation, camera/microphone and
 service workers; a plain LAN HTTP address does not provide one. Text connectivity
