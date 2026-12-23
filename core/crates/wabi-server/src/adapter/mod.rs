@@ -2424,6 +2424,7 @@ impl WabiStore for WdbAdapter {
             sort_order: 0,
             created_at_micros: now,
             is_deleted: false,
+            added_by_user_id: Some(user_id),
         };
         let payload = encode_record(&record);
         let seq = self
