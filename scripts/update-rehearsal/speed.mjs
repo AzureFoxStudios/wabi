@@ -118,11 +118,13 @@ async function round(version, server, world, out) {
 		out('loading 50 messages', await repeat(150, () => { const requestId = `h${asked++}`; return people[0].ask('load-history', { channelId: R.long, limit: 50, requestId }, 'history-loaded', value => value.requestId === requestId); }));
 		out('opening a room', await repeat(60, () => people[0].enter(R.long)));
 	});
-	if (does('far')) await connected([people[0]], async () => {
+	// Each account has a budget of live events (core/crates/wabi-server/src/event_budget.rs), far more than a person uses and
+	// less than a program that never pauses. So these parts are done by different people, and none does more than it allows.
+	if (does('far')) await connected([people[1]], async () => {
 		// The way an app reads back: ten pages, each before the oldest message of the last one.
-		const back = async (id, pages) => { let before; for (let page = 0; page < pages; page++) { const requestId = `far${page}`; const { messages: list } = await people[0].ask('load-history', { channelId: id, limit: 100, requestId, ...(before ? { beforeMessageId: before } : {}) }, 'history-loaded', value => value.requestId === requestId); before = list[0]?.id ?? before; } };
-		await people[0].enter(R.dm);
-		out('reading a private chat ten pages back', await repeat(20, () => back(R.dm, 10)));
+		const back = async (id, pages) => { let before; for (let page = 0; page < pages; page++) { const requestId = `far${page}`; const { messages: list } = await people[1].ask('load-history', { channelId: id, limit: 100, requestId, ...(before ? { beforeMessageId: before } : {}) }, 'history-loaded', value => value.requestId === requestId); before = list[0]?.id ?? before; } };
+		await people[1].enter(R.dm);
+		out('reading a private chat ten pages back', await repeat(15, () => back(R.dm, 10)));
 	});
 	if (does('forum')) {
 		const reader = people[3], { id, posts } = I.threads[0], forum = `/api/forum/${R.forum}/threads`;
@@ -130,8 +132,8 @@ async function round(version, server, world, out) {
 		out('a forum thread of 5 posts, 20 votes each', await repeat(60, () => reader.ok(`${forum}/${id}/posts`)));
 		out('voting on a forum post', await repeat(60, at => people[20 + at % 20].post(`${forum}/${id}/posts/${posts[at % 5]}/vote`, { direction: at % 40 < 20 ? 'up' : 'down' })));
 	}
-	if (does('delete')) await connected([people[0], people[1], ...people.slice(20, 25)], async () => {
-		const [who, reader] = people;
+	if (does('delete')) await connected([people[12], people[1], ...people.slice(20, 25)], async () => {
+		const who = people[12], reader = people[1];
 		await who.enter(R.long); await enterAll([people[1], ...people.slice(20, 25)], R.crowd); await who.enter(R.crowd);
 		const drop = (at, id) => who.ask('delete-message', { channelId: R.long, messageId: id }, 'message-deleted', value => value.messageId === id, 'delete-error');
 		const plain = [], files = [];
@@ -147,8 +149,8 @@ async function round(version, server, world, out) {
 	});
 	if (does('write20')) await connected(people.slice(0, 20), async () => {
 		await enterAll(people.slice(0, 20), R.twenty);
-		await arrival(R.twenty, [people[0]], people[19], 0, 40);
-		out('20 members, one writer: message appears', (await arrival(R.twenty, [people[0]], people[19], 0, 400)).list);
+		await arrival(R.twenty, [people[9]], people[19], 0, 40);
+		out('20 members, one writer: message appears', (await arrival(R.twenty, [people[9]], people[19], 0, 200)).list);
 		const eight = await arrival(R.twenty, people.slice(0, 8), people[19], 4);
 		out('20 members, eight writers: message appears', eight.list); out('20 members, eight writers: messages a second', [eight.rate], true);
 	});
