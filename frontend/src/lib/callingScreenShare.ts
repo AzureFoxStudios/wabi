@@ -225,7 +225,7 @@ export async function createScreenShareOffer(socket: Socket, targetId: string, r
 	if (!owner.scope.channelId && !directAllowed(targetId)) return;
 	await prefetchTurnCredentials();
 	if (!ownerCurrent(owner)) return;
-	const key = getConnectionKey(targetId, 'screen');
+	const key = getConnectionKey(targetId, 'screen-out');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== owner.scope.channelId) return;
 	const pc = createPeerConnection(targetId, '', 'screen-share-outbound', socket, { channelId: owner.scope.channelId, mediaRequestId: owner.id });
@@ -259,7 +259,7 @@ export async function handleScreenShareOffer(
 	const current = () => scope.current() && socket.connected && socket.id === socketId;
 	await prefetchTurnCredentials();
 	if (!current()) return;
-	const key = getConnectionKey(senderId, 'screen');
+	const key = getConnectionKey(senderId, 'screen-in');
 	const previous = peerConnections.get(key);
 	if (previous && previous.channelId !== channelId) return;
 	const pc = createPeerConnection(senderId, username, 'screen-share-inbound', socket, { channelId, mediaRequestId: requestId });
@@ -283,7 +283,7 @@ export async function handleScreenShareOffer(
 export async function handleScreenShareAnswer(senderId: string, answer: RTCSessionDescriptionInit, channelId?: string, requestId?: string) {
 	const { peerConnections, receiveScope } = requireDeps();
 
-	const key = getConnectionKey(senderId, 'screen');
+	const key = getConnectionKey(senderId, 'screen-out');
 	const state = peerConnections.get(key);
 	const scope = receiveScope(channelId, senderId);
 	if (!state || state.channelId !== channelId || state.mediaRequestId !== requestId || !scope?.current()) return;
@@ -301,7 +301,9 @@ export async function handleScreenShareAnswer(senderId: string, answer: RTCSessi
 export async function handleScreenShareIceCandidate(senderId: string, candidate: RTCIceCandidateInit, channelId?: string, requestId?: string) {
 	const { peerConnections, receiveScope } = requireDeps();
 
-	const key = getConnectionKey(senderId, 'screen');
+	// The share they answer is mine, or it is theirs that I receive.
+	const mine = getConnectionKey(senderId, 'screen-out');
+	const key = requestId && peerConnections.get(mine)?.mediaRequestId === requestId ? mine : getConnectionKey(senderId, 'screen-in');
 	const scope = receiveScope(channelId, senderId);
 	if (!scope?.current()) return;
 	queuePendingIceCandidate(peerConnections, key, candidate,

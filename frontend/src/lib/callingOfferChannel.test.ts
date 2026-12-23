@@ -12,11 +12,12 @@ test('the answering side keeps the caller\'s network addresses in a direct call'
 	const made = answer.indexOf('channelId ||= undefined;');
 	expect(made).toBeGreaterThan(0);
 	expect(made).toBeLessThan(answer.indexOf('captureGroupAccess('));
-	expect(made).toBeLessThan(answer.indexOf('createPeerConnection('));
-	// Only the side that answered gives its connection up for another offer. What the two apps do
-	// when both switch a camera on is tried by the same script.
-	expect(answer).toContain('if (!channelId && existing && !existing.answersOffer &&');
-	expect(answer).toContain('offerState.answersOffer = true;');
+	expect(made).toBeLessThan(answer.indexOf('answerWithNewConnection('));
+	// An offer can come after the call has ended, or in another tab of the same person: no connection then.
+	expect(answer).toContain('!directCallCurrent(senderId) || !answersDirectCallOffer(senderId)');
+	// Which side gives way, and which keeps its connection: callNegotiation.test.ts, and with real
+	// connections scripts/dm-call-camera-browser-smoke.mjs.
+	expect(answer).toContain('state.answersOffer = true;');
 
 	const kept: unknown[] = [];
 	const state = { channelId: undefined, hasRemoteDescription: true, pc: { addIceCandidate: async (candidate: unknown) => { kept.push(candidate); } } } as unknown as PeerConnectionState;
