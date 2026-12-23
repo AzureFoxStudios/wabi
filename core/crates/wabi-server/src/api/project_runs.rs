@@ -349,6 +349,23 @@ async fn stop_unpaid_runs_of(state: &AppState, bot: u64, channel: &str) -> Resul
     }
     Ok(())
 }
+/// A program begins the first request it may take and tries again when it is
+/// refused. One whose person cannot take part right now would hold up all others,
+/// so a program gets those last. They stay queued: a timeout ends by itself.
+async fn with_waiting_ones_last(state: &AppState, channel: &str, runs: Vec<Value>) -> Result<Vec<Value>> {
+    let mut out = std::collections::HashMap::new();
+    let (mut first, mut last) = (vec![], vec![]);
+    for run in runs {
+        let to_begin = run["status"] == "queued" || run["status"] == "running" && run["leaseUntilMicros"].as_i64() <= Some(now());
+        let person = run["createdByUserId"].as_u64().unwrap_or_default();
+        if to_begin && !out.contains_key(&person) {
+            out.insert(person, bot_sponsor::requester_is_out(state, person, channel).await?.is_some());
+        }
+        if to_begin && out[&person] { last.push(run) } else { first.push(run) }
+    }
+    first.append(&mut last);
+    Ok(first)
+}
 /// `botsPaused` is computed on every call from `admin_policies.json` and is
 /// never stored. An unreadable file counts as paused. A bot never gets here
 /// while it is true: its key is refused first. A person also gets, for each
@@ -392,6 +409,9 @@ async fn list(
                 let mut row = json!(run);
                 row["viewerMayMove"] = json!(may_move[&creator]);
                 runs.push(row);
+            }
+            if auth.is_bot {
+                runs = with_waiting_ones_last(&state, &channel, runs).await?;
             }
             let workers_enabled = state
                 .addon_enabled(

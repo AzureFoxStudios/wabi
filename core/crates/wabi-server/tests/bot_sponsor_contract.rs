@@ -498,6 +498,40 @@ async fn a_request_stops_when_the_person_who_asked_is_gone() {
     }
 }
 
+/// A timeout is over by itself, so the request waits; the ones behind it do not. A
+/// program takes the first request of the list that it may begin.
+#[tokio::test]
+async fn a_request_of_somebody_timed_out_does_not_hold_up_the_others() {
+    let w = world().await;
+    let (bot, backup) = (w.bot("bot", &[&w.project]).await, w.bot("backup", &[&w.project]).await);
+    let first = |list: Value, status: &str| list["runs"].as_array().unwrap().iter().find(|run| run["status"] == status).unwrap()["runId"].clone();
+    let list = |key: String| { let w = &w; async move { w.call(Method::GET, &format!("/projects/{}/runs", w.project), &key, Value::Null).await.1 } };
+    let earlier = w.asked(w.milo, &bot, json!({})).await;
+    let later = w.asked(w.hana, &bot, json!({})).await;
+    assert_eq!(first(list(bot.key.clone()).await, "queued"), earlier["runId"]);
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    let bans = w.state.get_blacklist().await.unwrap();
+    bans.restrict_channel(&w.project, w.milo as i64, "timeout", Some(until)).await.unwrap();
+    assert_eq!(first(list(bot.key.clone()).await, "queued"), later["runId"]);
+    assert_eq!(first(list(w.person(w.owner)).await, "queued"), earlier["runId"], "people see them in order");
+    assert_eq!(w.claim(&bot, &later, None).await.0, 200);
+    assert_eq!(w.step(&bot, &later, "complete", json!({"reply": "Done"})).await.0, 200);
+    assert_eq!(w.stored(&earlier)["status"], "queued", "it waits");
+    bans.remove_channel_restriction(&w.project, w.milo as i64, true).await.unwrap();
+    assert_eq!(w.claim(&bot, &earlier, None).await.0, 200);
+    assert_eq!(w.step(&bot, &earlier, "complete", json!({"reply": "Done"})).await.0, 200);
+
+    // The same for a run whose computer is lost and that a backup would take over.
+    let (at, spare) = (w.computer(&bot, &w.project).await, w.computer(&backup, &w.project).await);
+    let policy = json!({"workerId": at, "recoveryPolicy": {"automatic": true, "backupWorkerIds": [spare], "maxRecoveries": 1}});
+    let lost = w.asked(w.milo, &bot, policy).await;
+    assert_eq!(w.claim(&bot, &lost, Some(&at)).await.0, 200);
+    w.lose_contact(&lost).await;
+    let next = w.asked(w.hana, &backup, json!({})).await;
+    bans.restrict_channel(&w.project, w.milo as i64, "timeout", Some(until)).await.unwrap();
+    assert_eq!(list(backup.key.clone()).await["runs"][0]["runId"], next["runId"]);
+}
+
 /// One chosen backup lost its share. The other one still recovers the run.
 #[tokio::test]
 async fn a_backup_without_a_share_leaves_the_run_to_the_other_backup() {
