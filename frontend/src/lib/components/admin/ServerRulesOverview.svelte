@@ -109,7 +109,7 @@
 			{#if page.dropped}<p class="quiet">{$_('rules_overview.some_dropped', { values: { count: page.dropped } })}</p>{/if}
 		{/if}
 		{#each page.rules.unreadableFiles as file (file)}
-			<DamagedFileNotice {file} advice={say(fileFixKeys(file))} {server} mayStartAgain={role === 'owner' && page.rules.startAgainFiles.includes(file)} onDone={() => void loader.refresh()} />
+			<DamagedFileNotice {file} advice={say(fileFixKeys(file))} {server} isGone={page.rules.startAgainFiles.includes(file)} mayStartAgain={role === 'owner' && page.rules.startAgainFiles.includes(file)} onDone={() => void loader.refresh()} />
 		{/each}
 		{#if problems && !page.rules.unreadableFiles.length}
 			<Notice tone="warn" title={$_('rules_overview.some_not_read')} />

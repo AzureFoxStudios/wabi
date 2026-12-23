@@ -326,9 +326,11 @@ async fn a_ban_list_cut_off_in_its_last_line_lets_nobody_in() {
         }
     }
     // Somebody's own edit without a line break at the end is fine.
-    let dir = copy_of(s.dir.path());
-    std::fs::write(dir.path().join("blacklist"), format!("user|{ben}|spam|0")).unwrap();
-    assert!(start(dir.path()).await.is_ok());
+    for ends in ["0", "1700000000"] {
+        let dir = copy_of(s.dir.path());
+        std::fs::write(dir.path().join("blacklist"), format!("user|{ben}|spam|{ends}")).unwrap();
+        assert!(start(dir.path()).await.is_ok(), "{ends}");
+    }
 }
 
 /// Repaired on the disk while the server runs: it still lets in the owner only,
@@ -527,4 +529,61 @@ async fn a_backup_does_not_wait_for_an_unfinished_live_request() {
     assert!(!slow.is_finished(), "it went on during the backup");
     drop(backup);
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), slow).await.unwrap().unwrap(), "ok");
+}
+
+/// A file that closed something and is gone does not open it again. A server that
+/// never had it, and one without the list of what it had, start as ever.
+#[tokio::test]
+async fn a_missing_file_opens_nothing_that_was_closed() {
+    let first = Server::start().await;
+    first.state.get_blacklist().await.unwrap().add_user(first.ben as i64, "spam", None).await.unwrap();
+    for (name, text) in [("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#), ("channel_retention.json", r#"{"channels":{"ch_staff":"1h"}}"#),
+        ("ai_spaces.json", "{}"), ("voice_policies.json", "{}")] {
+        std::fs::write(first.file(name), text).unwrap();
+    }
+    // The next start sees them all; a list from then on says so.
+    let had = first.after_a_crash().await;
+    for name in ["server_center.json", "channel_retention.json"] {
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+        let s = had.on(dir).await;
+        assert!(s.get("/channels", s.owner).await.0.is_success(), "{name}: the owner is let in");
+        assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}: nobody else is");
+        let rules = s.get("/admin/server-rules", s.owner).await.1;
+        assert_eq!((&rules["unreadableFiles"], &rules["startAgainFiles"]), (&json!([name]), &json!([name])));
+        // It waits over a restart, also when the server wrote a new one meanwhile.
+        std::fs::write(s.file(name), r#"{"channels":{}}"#).unwrap();
+        s.state.seen_files.note();
+        let s = s.after_a_crash().await;
+        assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}");
+        let word = json!({"file": name});
+        assert_eq!(s.call("POST", AGAIN, s.admin, word.clone()).await.0.is_success(), false);
+        assert_eq!(s.call("POST", AGAIN, s.owner, word.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(confirmed(&s, AGAIN, word).await.0, StatusCode::OK);
+        assert!(s.get("/channels", s.anna).await.0.is_success());
+        assert!(!s.get("/channels", s.ben).await.0.is_success(), "the ban list holds");
+        let s = s.after_a_crash().await;
+        assert!(s.get("/channels", s.anna).await.0.is_success(), "{name}: said once");
+        // Put back while the server was stopped: nothing to ask.
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+        let s = had.on(dir).await;
+        let dir = copy_of(s.dir.path());
+        std::fs::copy(had.file(name), dir.path().join(name)).unwrap();
+        assert!(had.on(dir).await.get("/channels", s.anna).await.0.is_success(), "{name}: put back");
+    }
+    // These take the strict side of a damaged file.
+    for name in ["admin_policies.json", "ai_spaces.json", "voice_policies.json", "blacklist.txt"] {
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(if name == "blacklist.txt" { "blacklist" } else { name })).unwrap();
+        let state = start(dir.path()).await.unwrap();
+        assert_eq!(wabi_server::small_files::damaged(&state).await, [name]);
+        assert!(state.get_blacklist().await.unwrap().is_user_banned(had.ben as i64).await.is_some());
+    }
+    // Without the list: as before.
+    let dir = copy_of(had.dir.path());
+    for name in ["seen_files.json", "server_center.json"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    assert!(had.on(dir).await.get("/channels", had.anna).await.0.is_success());
 }

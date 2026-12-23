@@ -880,7 +880,7 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         .collect()
 }
 
-const CAN_START_AGAIN: [&str; 2] = ["admin_policies.json", "blacklist.txt"];
+const CAN_START_AGAIN: [&str; 4] = ["admin_policies.json", "blacklist.txt", "server_center.json", "channel_retention.json"];
 
 /// Of the files that cannot be read, those `start_file_again` can replace.
 pub(super) fn can_start_again(state: &AppState, unreadable: &[&'static str]) -> Vec<&'static str> {
@@ -890,7 +890,7 @@ pub(super) fn can_start_again(state: &AppState, unreadable: &[&'static str]) -> 
         .filter(|name| match *name {
             "admin_policies.json" => true,
             "blacklist.txt" => bans_unknown(state),
-            _ => false,
+            other => state.seen_files.waits_for(other),
         })
         .collect()
 }
@@ -937,6 +937,19 @@ async fn start_file_again(
         return refusal;
     }
     let nothing_to_do = || json_error(StatusCode::CONFLICT, "This file can be read; there is nothing to start again");
+    if crate::seen_files::WAITED_FOR.contains(&input.file.as_str()) {
+        if !state.seen_files.waits_for(&input.file) {
+            return nothing_to_do();
+        }
+        if !state.seen_files.go_on_without(&input.file) {
+            return policy_unavailable(&anyhow::anyhow!("seen_files.json could not be saved"));
+        }
+        if let Some(bans) = state.get_blacklist().await {
+            bans.hold(state.seen_files.is_waiting());
+        }
+        tracing::warn!(actor, file = %input.file, "the owner said that the server goes on without this missing file");
+        return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
+    }
     if input.file == "blacklist.txt" {
         let Some(bans) = state.get_blacklist().await else { return nothing_to_do() };
         match bans.nobody_is_banned().await {

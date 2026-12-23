@@ -68,6 +68,11 @@ pub struct SidecarInventory {
 /// The one name with a folder in it.
 const TAILCAT_KEYS: &str = "tailcat/keys.json";
 
+/// Names a receiver from before December 2026 refuses.
+pub fn is_new(name: &str) -> bool {
+    ["ai_spaces.json.damaged", TAILCAT_KEYS, "upload_closings.json"].contains(&name)
+}
+
 /// `name` as one part of an address.
 pub fn in_address(name: &str) -> String {
     name.replace('/', "%2F")
