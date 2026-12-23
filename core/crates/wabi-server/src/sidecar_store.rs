@@ -118,6 +118,12 @@ fn persist<T: Serialize>(path: &Path, content: &T) -> Result<(), String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err("the file would be too large".into());
     }
+    write_whole(path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Put a new private file in the place of `path`. A stop at any moment leaves
+/// the old file or the new one, never half of one.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -126,9 +132,9 @@ fn persist<T: Serialize>(path: &Path, content: &T) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&temporary).map_err(|error| error.to_string())?;
+    let mut file = options.open(&temporary)?;
     let result = (|| -> std::io::Result<()> {
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temporary, path)?;
@@ -139,7 +145,7 @@ fn persist<T: Serialize>(path: &Path, content: &T) -> Result<(), String> {
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
-    result.map_err(|error| error.to_string())
+    result
 }
 
 #[cfg(test)]

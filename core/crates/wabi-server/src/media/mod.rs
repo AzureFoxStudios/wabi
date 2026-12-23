@@ -361,7 +361,9 @@ impl MediaRoomRegistry {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
         if let Ok(content) = serde_json::to_string_pretty(data) {
-            let _ = tokio::fs::write(&self.data_path, content).await;
+            if let Err(error) = crate::sidecar_store::write_whole(&self.data_path, content.as_bytes()) {
+                tracing::error!(%error, file = %self.data_path.display(), "a settings file could not be saved");
+            }
         }
     }
 }

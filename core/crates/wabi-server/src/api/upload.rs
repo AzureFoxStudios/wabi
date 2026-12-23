@@ -256,8 +256,7 @@ async fn init_upload(
     let extension = extension_for_mime(&req.mime_type, &fallback_ext);
 
     // Create temp directory and temp file
-    let tmp_dir = uploads_dir.join(".tmp");
-    tokio::fs::create_dir_all(&tmp_dir).await?;
+    let tmp_dir = state.upload_registry.prepare_staging(&uploads_dir).await?;
     let temp_path = tmp_dir.join(&upload_id);
     let mut file = File::create(&temp_path).await?;
     file.write_all(&[]).await?;
