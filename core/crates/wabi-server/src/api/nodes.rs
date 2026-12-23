@@ -14,7 +14,7 @@ use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
 use crate::{
-    api::media_node_catalog::{self, MediaNodeAdvertisement},
+    api::media_node_catalog::MediaNodeAdvertisement,
     auth_extractor::authenticate_access_token,
     error::{AppError, Result},
     nodes::{
@@ -85,8 +85,7 @@ async fn list_media_advertisements(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>> {
     require_admin(&state, &headers).await?;
-    let catalog = media_node_catalog::global(&state.config.data_dir);
-    Ok(Json(json!({ "mediaNodes": catalog.list().await })))
+    Ok(Json(json!({ "mediaNodes": state.media_nodes.list().await })))
 }
 
 async fn list_pairing_tokens(
@@ -220,11 +219,7 @@ async fn record_media_advertisement(
         ));
     }
 
-    let catalog = media_node_catalog::global(&state.config.data_dir);
-    let record = catalog
-        .upsert(&node_id, req)
-        .await
-        .map_err(AppError::BadRequest)?;
+    let record = state.media_nodes.upsert(&node_id, req).await?;
     Ok(Json(json!({ "ok": true, "mediaNode": record })))
 }
 
@@ -239,8 +234,7 @@ async fn revoke_node(
         .revoke_node(&node_id)
         .await
         .map_err(registry_error_to_app_error)?;
-    let catalog = media_node_catalog::global(&state.config.data_dir);
-    if let Err(error) = catalog.remove(&node_id).await {
+    if let Err(error) = state.media_nodes.remove(&node_id).await {
         tracing::warn!(node_id, %error, "failed to remove revoked media-node advertisement");
     }
     Ok(Json(json!({ "ok": true, "node": node })))

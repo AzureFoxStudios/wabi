@@ -29,12 +29,17 @@ const backend = server.origin;
 let browser, vite;
 const done = (name) => console.log(`ok   ${name}`);
 
-async function api(path, { token, method = 'GET', body, headers = {}, base = backend } = {}) {
+async function api(path, { token, method = 'GET', body, headers = {}, base = backend, tries = 20 } = {}) {
 	const form = body instanceof FormData || body instanceof Uint8Array;
 	const response = await fetch(`${base}/api${path}`, {
 		method, headers: { ...(form || body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
 		body: body === undefined ? undefined : form ? body : JSON.stringify(body)
 	});
+	// 60 pictures in a row are more than the server takes from one address at once.
+	if (response.status === 429 && tries > 1) {
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		return api(path, { token, method, body, headers, base, tries: tries - 1 });
+	}
 	return { status: response.status, body: await response.json().catch(() => null) };
 }
 async function ok(...args) {
@@ -166,8 +171,8 @@ try {
 
 	// ── Many pictures, and an address of somebody else's site ──────────────────
 	const many = (await ok('/channels', { method: 'POST', token: owner.token, body: { name: 'many-pictures', channel_type: 'text' } })).id;
-	const gallery = [];
-	for (let at = 0; at < 60; at += 1) gallery.push(await upload(owner, many, `p${at}.png`, 'image/png', picture('teal')));
+	const gallery = [], teal = picture('teal');
+	for (let at = 0; at < 60; at += 1) gallery.push(await upload(owner, many, `p${at}.png`, 'image/png', teal));
 	const sayIn = (page, room, type, text, fields) => page.evaluate(async ({ room, type, text, fields }) => (await import('/src/lib/messageStore.ts')).sendMessage(room, text, type, fields), { room, type, text, fields });
 	await goToRoom(page, 'many-pictures');
 	for (let at = 0; at < gallery.length; at += 4) await sayIn(page, many, 'file', 'Shared 4 files', { files: gallery.slice(at, at + 4) });

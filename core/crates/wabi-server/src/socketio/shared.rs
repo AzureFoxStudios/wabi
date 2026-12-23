@@ -640,7 +640,9 @@ async fn authorize_socket_identity(
     if socket_token_revoked_by(&token, &state.app.config.jwt_secret, &revocations) {
         return Err("session revoked; please sign in again");
     }
-    crate::auth_extractor::ensure_active_principal(&state.app, identity.user_id)
+    // A live connection is a person's. The account of a bot is refused also with a
+    // token that is good in itself, as over HTTP.
+    crate::auth_extractor::ensure_human_principal(&state.app, identity.user_id)
         .await.map_err(|_| "account access unavailable; please sign in again")?;
     let blacklist = state.app.get_blacklist().await.ok_or("ban enforcement unavailable")?;
     if blacklist.is_user_banned(identity.user_id).await.is_some() {
@@ -1580,7 +1582,7 @@ async fn resolve_identity_under(
         return None;
     }
 
-    if crate::auth_extractor::ensure_active_principal(&state.app, user_id).await.is_err() {
+    if crate::auth_extractor::ensure_human_principal(&state.app, user_id).await.is_err() {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
         let _ = socket.clone().disconnect();
         return None;

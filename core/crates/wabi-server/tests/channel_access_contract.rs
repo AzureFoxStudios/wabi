@@ -1195,9 +1195,11 @@ async fn cached_roster_refreshes_after_registration_and_profile_update() {
         .await
         .unwrap();
     state.bot_registry.create(bot).await.unwrap();
-    let mut bot_client = SocketClient::handshake(&app, &jwt(&state, bot)).await;
-    bot_client.emit("join", json!("roster_bot")).await;
-    let bot_init = bot_client.event("init").await;
+    // A bot is in the list of members, marked as one, but has no live connection
+    // of its own (`socket_key_kinds_contract.rs`), so it never counts as online.
+    let mut fourth = SocketClient::handshake(&app, &jwt(&state, member)).await;
+    fourth.emit("join", json!("fourth")).await;
+    let bot_init = fourth.event("init").await;
     let bot_member = bot_init["serverMembers"]
         .as_array()
         .unwrap()
@@ -1205,13 +1207,7 @@ async fn cached_roster_refreshes_after_registration_and_profile_update() {
         .find(|user| user["dbUserId"] == bot)
         .expect("bot appears in server roster");
     assert_eq!(bot_member["isBot"], true);
-    let bot_online = bot_init["users"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|user| user["dbUserId"] == bot)
-        .expect("bot appears online");
-    assert_eq!(bot_online["isBot"], true);
+    assert!(bot_init["users"].as_array().unwrap().iter().all(|user| user["dbUserId"] != bot));
     let human_member = bot_init["serverMembers"]
         .as_array()
         .unwrap()

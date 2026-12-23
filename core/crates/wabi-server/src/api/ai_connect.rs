@@ -662,13 +662,20 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
         }
         "refresh_token" => {
             let old = field("refresh_token");
-            let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return Ok(refused()) };
+            // A used one may end the sign-in it came from; the answer is the same.
+            let used = || async {
+                if let Some(member) = state.ai_connections.refuse_used(&id, old).await.map_err(internal)? {
+                    tracing::warn!(member, bot = connection.bot_user_id, "an AI app's sign-in was ended: a refresh token that was already used came again");
+                }
+                Ok(refused())
+            };
+            let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return used().await };
             if !member_still_allowed(&state, &connection, &session).await {
                 return Ok(refused());
             }
             Ok(match state.ai_connections.renew(&id, old).await.map_err(internal)? {
                 Some(tokens) => token_reply(&connection, tokens),
-                None => refused(),
+                None => return used().await,
             })
         }
         _ => Ok(oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "Use authorization_code or refresh_token")),

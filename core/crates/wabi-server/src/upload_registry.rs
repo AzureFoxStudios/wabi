@@ -158,6 +158,23 @@ impl UploadRegistry {
         })
     }
 
+    /// Make the private folder for bytes that are still arriving. The registry is
+    /// saved before the first of them: a server stopped in its first upload would
+    /// otherwise find files without a registry and refuse to start.
+    pub async fn prepare_staging(&self, uploads_dir: &Path) -> io::Result<PathBuf> {
+        {
+            let guard = self.inner.write().await;
+            match tokio::fs::symlink_metadata(&self.data_path).await {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => self.persist_locked(&guard).await?,
+                Err(error) => return Err(error),
+            }
+        }
+        let staging_dir = uploads_dir.join(".tmp");
+        tokio::fs::create_dir_all(&staging_dir).await?;
+        Ok(staging_dir)
+    }
+
     /// Record ownership of an uploaded file.
     ///
     /// The caller must not report a successful upload when this write fails.
@@ -224,8 +241,7 @@ impl UploadRegistry {
                 "upload filename must be one path component",
             ));
         }
-        let staging_dir = uploads_dir.join(".tmp");
-        tokio::fs::create_dir_all(&staging_dir).await?;
+        let staging_dir = self.prepare_staging(uploads_dir).await?;
         let staging_path = registry_staging_path(&staging_dir, filename);
         let result = async {
             match tokio::fs::OpenOptions::new()

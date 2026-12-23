@@ -220,7 +220,8 @@ impl Socket {
         format!("/socket.io/?EIO=4&transport=polling&sid={}", self.sid)
     }
 
-    async fn connect(app: &Router, token: &str) -> Self {
+    /// Ask for a live connection with this key; the client and what it was told.
+    pub async fn knock(app: &Router, token: &str) -> (Self, String) {
         let open = Self::transport(app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
         let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
         let mut client = Self { app: app.clone(), sid: handshake["sid"].as_str().unwrap().into(), events: vec![] };
@@ -238,6 +239,11 @@ impl Socket {
             }
             panic!("no namespace connect packet");
         }).await;
+        (client, answer.to_string())
+    }
+
+    async fn connect(app: &Router, token: &str) -> Self {
+        let (mut client, answer) = Self::knock(app, token).await;
         socket_connect::accepted_socket_id(&answer).unwrap_or_else(|| panic!("namespace connect refused: {answer}"));
         client.emit("join", json!("name")).await;
         client.first(&["init"]).await;
