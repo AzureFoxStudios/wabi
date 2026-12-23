@@ -382,7 +382,8 @@
       "click_enlarge_with_options": "Clic para ampliar, clic derecho para opciones",
       "audio_not_supported": "Tu navegador no admite el elemento de audio.",
       "embedded_image_alt": "Imagen incrustada",
-      "model_fallback_name": "modelo 3D"
+      "model_fallback_name": "modelo 3D",
+      "show_more_files": "{count, plural, one {Mostrar # archivo más} other {Mostrar # archivos más}}"
     },
     "zip_preview": {
       "show": "Previsualizar contenido ZIP",
@@ -1138,7 +1139,19 @@
     "revision_replaced_by": "La sustituyó {name}",
     "revision_until": "Hasta {time}",
     "revision_viewing": "Estás viendo la versión sustituida el {time}",
-    "revision_user": "Usuario n.º {id}"
+    "revision_user": "Usuario n.º {id}",
+    "changed_while_writing": "Alguien cambió esta página mientras escribías. Tu texto sigue aquí. Guarda de nuevo para ponerlo en lugar del suyo (el suyo queda en el historial de la página) o cancela para leerlo antes.",
+    "not_saved_because": "No se guardó: {reason} Tu borrador sigue aquí.",
+    "not_created": "No se pudo crear la página. Tu borrador sigue aquí.",
+    "needs_title": "Ponle un título a la página para guardarla.",
+    "status_saving": "Guardando…",
+    "status_failed": "No se pudo guardar. Tu borrador sigue aquí.",
+    "status_unsaved": "Cambios sin guardar",
+    "status_saved": "Guardado",
+    "status_unchanged": "Sin cambios todavía",
+    "status_creating": "Creando…",
+    "status_unsaved_draft": "Borrador sin guardar",
+    "status_new_draft": "Borrador nuevo"
   },
   "planner": {
     "new_task": "Nueva tarea",
@@ -6510,7 +6523,8 @@
     "gif_caption_preview": "Vista previa del pie del GIF: {text}",
     "gif_caption_placeholder": "Pie del GIF (se usa al enviar desde el selector de GIF)",
     "gif_caption_label": "Pie del GIF",
-    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}."
+    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}.",
+    "reference_too_long": "La referencia no cabe después del texto del cuadro de mensaje. Envíalo o acórtalo antes."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -7359,7 +7373,7 @@
     "load_failed": "No se pudo cargar el tablero compartido.",
     "sign_in_view": "Inicia sesión para ver este proyecto.",
     "history_failed": "No se pudo cargar el historial de estimaciones.",
-    "card_changed": "Esta tarjeta cambió a {status} por el miembro #{id}. Tu borrador sigue aquí; revísalo antes de volver a guardar.",
+    "card_changed": "{name} cambió esta tarjeta mientras la tenías abierta, así que aún no se ha guardado. Tu texto sigue aquí. Revísalo y guarda de nuevo.",
     "card_removed": "Esta tarjeta cambió o se eliminó. Tu borrador sigue aquí; actualiza antes de volver a guardar.",
     "no_edit_access": "Ya no tienes acceso para editar este proyecto.",
     "save_failed_status": "No se pudo guardar la tarjeta ({status}).",
@@ -7425,7 +7439,10 @@
     "sum_working": "en curso",
     "sum_done": "hechas",
     "discard_title": "¿Descartar tus cambios en esta tarjeta?",
-    "discard_body": "No se han guardado."
+    "discard_body": "No se han guardado.",
+    "both_changed": "Los dos cambiasteis lo siguiente. Al guardar se conserva lo tuyo y se reemplaza lo suyo:",
+    "archive_title": "¿Archivar «{title}»?",
+    "archive_body": "Desaparece del tablero para todos. La aplicación no puede recuperarla; queda en el historial."
   },
   "ast": {
     "policy_saved": "Guardado. Se aplica a la próxima persona que intente unirse.",
@@ -9827,7 +9844,10 @@
     "sending": "Enviando…",
     "unconfirmed": "Entrega sin confirmar. Revisa esta conversación antes de volver a enviar.",
     "save_unconfirmed": "No se ha confirmado si se guardó antes.",
-    "check_history": "Revisa el historial de esta conversación antes de volver a enviar."
+    "check_history": "Revisa el historial de esta conversación antes de volver a enviar.",
+    "take_back": "Volver al cuadro de mensaje",
+    "remove": "Quitar",
+    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"

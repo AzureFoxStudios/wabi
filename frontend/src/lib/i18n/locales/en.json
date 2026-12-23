@@ -382,7 +382,8 @@
       "click_enlarge_with_options": "Click to enlarge, right-click for options",
       "audio_not_supported": "Your browser does not support the audio element.",
       "embedded_image_alt": "Embedded image",
-      "model_fallback_name": "3D model"
+      "model_fallback_name": "3D model",
+      "show_more_files": "{count, plural, one {Show # more file} other {Show # more files}}"
     },
     "zip_preview": {
       "show": "Preview ZIP contents",
@@ -1138,7 +1139,19 @@
     "revision_replaced_by": "Replaced by {name}",
     "revision_until": "Until {time}",
     "revision_viewing": "Viewing the version that was replaced on {time}",
-    "revision_user": "User #{id}"
+    "revision_user": "User #{id}",
+    "changed_while_writing": "Somebody changed this page while you were writing. Your text is still here. Save again to put it in place of theirs (theirs stays in the page history), or cancel to read theirs first.",
+    "not_saved_because": "Not saved: {reason} Your draft is still here.",
+    "not_created": "The page could not be created. Your draft is still here.",
+    "needs_title": "Give the page a title to save it.",
+    "status_saving": "Saving…",
+    "status_failed": "Save failed. Your draft is still here.",
+    "status_unsaved": "Unsaved changes",
+    "status_saved": "Saved",
+    "status_unchanged": "No changes yet",
+    "status_creating": "Creating…",
+    "status_unsaved_draft": "Unsaved draft",
+    "status_new_draft": "New draft"
   },
   "planner": {
     "new_task": "New task",
@@ -6510,7 +6523,8 @@
     "gif_caption_preview": "GIF caption preview: {text}",
     "gif_caption_placeholder": "GIF caption (used when sending from the GIF picker)",
     "gif_caption_label": "GIF caption",
-    "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out."
+    "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out.",
+    "reference_too_long": "The reference does not fit after the text in the message box. Send or shorten that first."
   },
   "dm_hub": {
     "and_more": " and {count} more",
@@ -7359,7 +7373,7 @@
     "load_failed": "Could not load the shared board.",
     "sign_in_view": "Sign in to view this project.",
     "history_failed": "Could not load estimate history.",
-    "card_changed": "This card changed to {status} by member #{id}. Your draft is still here; review before saving again.",
+    "card_changed": "{name} changed this card while you had it open, so it was not saved yet. Your text is still here. Look it over, then save again.",
     "card_removed": "This card changed or was removed. Your draft is still here; refresh before saving again.",
     "no_edit_access": "You no longer have access to edit this project.",
     "save_failed_status": "Could not save the card ({status}).",
@@ -7425,7 +7439,10 @@
     "sum_working": "in progress",
     "sum_done": "done",
     "discard_title": "Discard your changes to this card?",
-    "discard_body": "They have not been saved."
+    "discard_body": "They have not been saved.",
+    "both_changed": "You both changed the following. Saving keeps yours and replaces theirs:",
+    "archive_title": "Archive “{title}”?",
+    "archive_body": "It leaves the board for everyone. The app has no way to bring it back; it stays in the history."
   },
   "ast": {
     "policy_saved": "Saved. It applies to the next person who tries to join.",
@@ -9827,7 +9844,10 @@
     "sending": "Sending…",
     "unconfirmed": "Delivery not confirmed. Check this conversation before sending again.",
     "save_unconfirmed": "Earlier save status is unconfirmed.",
-    "check_history": "Check this conversation’s history before sending again."
+    "check_history": "Check this conversation’s history before sending again.",
+    "take_back": "Back to the message box",
+    "remove": "Remove",
+    "box_closed": "The message box cannot take it right now. The text stays here."
   },
   "lore_ref": {
     "open": "Open {path} in Project files"
