@@ -8,14 +8,18 @@
 	import { page } from '$app/state';
 	import { _ } from '$lib/i18n';
 	import { tryRefresh } from '$lib/api/authRefresh';
-	import { getAuthToken, getStoredDbUserId, getStoredUsername } from '$lib/authSession';
+	import { adoptIdentityFromToken, getAuthToken, getStoredDbUserId, getStoredUsername } from '$lib/authSession';
 	import { brandName } from '$lib/branding';
+	import { channelIdOfPanel } from '$lib/channelDockPanelIds';
+	import { channels } from '$lib/channelStore';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import WorkspacePanelHost from '$lib/components/WorkspacePanelHost.svelte';
 	import WorkspacePanelIcon from '$lib/components/WorkspacePanelIcon.svelte';
 	import { readDetachedPanel } from '$lib/detachedPanels';
 	import { detachedEnded, returnToMain } from '$lib/detachedSession';
+	// Hears a sign-out in another window, also while no panel here needs notes.
+	import '$lib/notes/scope';
 	import { panelCount } from '$lib/panelStage';
 	import { ensurePrismGrammars } from '$lib/prism';
 	import { currentUser, disconnect, initSocket } from '$lib/socket';
@@ -28,12 +32,19 @@
 	const asked = readDetachedPanel(page.url);
 	const panel = asked?.panel ?? null;
 	let ready = $state(false);
+	const channelId = channelIdOfPanel(panel?.id);
+	const channelName = $derived(channelId ? $channels.find((channel) => channel.id === channelId)?.name : null);
+	const title = $derived(channelName ? `#${channelName}` : (panel?.label ?? ''));
 	const count = $derived(panel ? $panelCount(panel) : null);
 	const problem = $derived(
 		!panel ? $_('detached.invalid_request')
 			: $detachedEnded ? $_(`detached.${$detachedEnded}`)
 				: ready && !canAccessWorkspacePanel(panel, $currentUser) ? $_('detached.no_permission') : null
 	);
+
+	$effect(() => {
+		if (title) document.title = `${title} · ${brandName}`;
+	});
 
 	// Stopped is stopped: nothing here stays connected to a session that is over.
 	$effect(() => {
@@ -42,13 +53,14 @@
 
 	onMount(() => {
 		if (!panel) return;
-		document.title = `${panel.label} · ${brandName}`;
 		const stops: Array<() => void> = [];
 		let gone = false;
 		void (async () => {
-			const username = getStoredUsername();
 			// The main window may have been slow to answer at boot. Never connect as nobody.
-			if (username && !getAuthToken() && !$detachedEnded) await tryRefresh();
+			if (getStoredUsername() && !getAuthToken() && !$detachedEnded) await tryRefresh();
+			// Every tab shares the stored name; this window's is the one its token belongs to.
+			adoptIdentityFromToken();
+			const username = getStoredUsername();
 			const token = getAuthToken();
 			if (gone || $detachedEnded) return;
 			if (!username || !token) {
@@ -66,7 +78,7 @@
 			ready = true;
 		})().catch((error) => {
 			console.error('[detached] Could not start:', error);
-			detachedEnded.set('unreachable');
+			if (!$detachedEnded) detachedEnded.set('unreachable');
 		});
 		return () => {
 			gone = true;
@@ -92,7 +104,7 @@
 		<header class="detached__head" class:has-toolbar={panel.ownsToolbar && panel.component !== 'channel-chat'}>
 			<h1 class="detached__title">
 				<WorkspacePanelIcon icon={panel.icon} />
-				<span class="w-panel__name">{panel.label}</span>
+				<span class="w-panel__name">{title}</span>
 				{#if count}<span class="w-panel__count">{count}</span>{/if}
 			</h1>
 			{#if panel.locality}<span class="w-tag w-panel__tag">{panel.locality}</span>{/if}

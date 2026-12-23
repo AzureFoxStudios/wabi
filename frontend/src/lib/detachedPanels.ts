@@ -31,7 +31,6 @@ async function open(panel: WorkspacePanelManifest): Promise<boolean> {
 	const url = new URL('/detached', window.location.origin);
 	url.searchParams.set('panel', panel.id);
 	url.searchParams.set('server', getServerUrl());
-	if (panel.component === 'channel-chat') url.searchParams.set('name', panel.label.replace(/^#/, ''));
 	const wide = panel.component === 'map' || panel.component === 'channel-chat';
 	const opened = await openWindow(url.toString(), `${panel.label} · ${brandName}`, wide ? { width: 960, height: 760 } : { width: 460, height: 720 });
 	if (!opened) {
@@ -53,10 +52,15 @@ export async function openChannelWindow(channel: Pick<Channel, 'id' | 'name'>): 
 	return panel ? open(panel) : false;
 }
 
-/** The panel and server a /detached address asks for, or null when it names nothing this build has. */
+/**
+ * The panel and server a /detached address asks for, or null when it names nothing this build has.
+ * Anyone can write such an address, so a channel is only called by its name once the page has it
+ * from the server.
+ */
 export function readDetachedPanel(url: URL): { panel: WorkspacePanelManifest; server: string } | null {
 	const panelId = url.searchParams.get('panel') || '';
 	const channelId = channelIdOfPanel(panelId);
-	const panel = channelId ? channelPanelManifest({ id: channelId, name: url.searchParams.get('name') || channelId }) : getWorkspacePanelManifest(panelId);
+	const channel = channelId ? channelPanelManifest({ id: channelId, name: '' }) : null;
+	const panel = channel ? { ...channel, label: get(_)('chat_header.channel_word') } : getWorkspacePanelManifest(panelId);
 	return panel && standsAlone(panel) ? { panel, server: url.searchParams.get('server') || '' } : null;
 }
