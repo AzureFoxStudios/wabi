@@ -4040,6 +4040,7 @@
     "access_address": "Other programs use this address while you are connected: {address}",
     "err_access_open": "This choice couldn't be saved, so other programs stay out. Check that Wabi may write to its settings folder, then try again.",
     "err_access_close": "Other programs are shut out now, but this choice couldn't be saved. They get in again the next time you connect. Check that Wabi may write to its settings folder, then try again.",
+    "err_no_address": "The server's private tunnel isn't up yet. Wait a moment, then try again.",
     "err_key": "This computer couldn't make a key for the private tunnel, so nothing was changed. You're still on your usual address. Restart the app and try again."
   },
   "lmp": {

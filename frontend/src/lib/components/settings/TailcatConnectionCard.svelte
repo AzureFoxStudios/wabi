@@ -96,10 +96,16 @@
 	}
 
 	async function connect(): Promise<void> {
-		if (!info?.address) return;
 		busy = true;
-		error = '';
 		notice = '';
+		// Right after registering, the server may not have had its address yet.
+		if (!info?.address) await refresh();
+		if (!info?.address) {
+			error ||= $_('tail.err_no_address');
+			busy = false;
+			return;
+		}
+		error = '';
 		let tunnelStarted = false;
 		try {
 			const previousUrl = getServerUrl();

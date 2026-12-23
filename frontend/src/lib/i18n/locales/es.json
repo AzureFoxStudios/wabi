@@ -4040,6 +4040,7 @@
     "access_address": "Mientras estés conectado, otros programas usan esta dirección: {address}",
     "err_access_open": "No se pudo guardar esta opción, así que los demás programas siguen fuera. Comprueba que Wabi puede escribir en su carpeta de ajustes e inténtalo de nuevo.",
     "err_access_close": "Los demás programas ya no pueden entrar, pero no se pudo guardar esta opción. Volverán a entrar la próxima vez que te conectes. Comprueba que Wabi puede escribir en su carpeta de ajustes e inténtalo de nuevo.",
+    "err_no_address": "El túnel privado del servidor aún no está listo. Espera un momento e inténtalo de nuevo.",
     "err_key": "Este ordenador no pudo crear una clave para el túnel privado, así que no se cambió nada. Sigues usando tu dirección habitual. Reinicia la app e inténtalo de nuevo."
   },
   "lmp": {
