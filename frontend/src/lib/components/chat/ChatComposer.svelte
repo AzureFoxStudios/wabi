@@ -911,8 +911,7 @@ import type { MediaAlbum } from '$lib/api';
 		{/if}
 		{#if showColophon}
 			<div class="composer__colophon">
-				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />
-				{#if aiSpaceWords}<span class="composer__ai">{aiSpaceWords}</span>{/if}
+				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />
 				<span class="composer__hint" class:composer__hint--shown={newlineHintShown} id={hintId}>{$_('chat.compose.newline_hint')}</span>
 			</div>
 		{/if}

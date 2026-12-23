@@ -569,7 +569,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		const composer = read('./components/chat/ChatComposer.svelte');
 		expect(composer).toContain('return holdComposerColophon(id);');
 		expect(composer).toContain('composerRetention(retention, $stagePrivacySummary, effectiveChannel, ');
-		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />');
+		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />');
 	});
 
 	test('phone DM bar: the name keeps its 96px; the seal, Voice call and Video call move into ⋯', () => {
