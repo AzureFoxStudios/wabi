@@ -104,8 +104,9 @@ try {
 	const message = annaPage.locator('.dm-conversation [data-message-id]').filter({ hasText: 'An old answer' }).first();
 	await message.click({ button: 'right' });
 	await annaPage.getByRole('menuitem', { name: 'Pin message', exact: true }).click();
-	await annaPage.waitForTimeout(600);
-	assert.equal((await api(`/api/messages/${dm}`, ben.accessToken)).messages.filter((m) => m.is_pinned).length, 1);
+	const pinned = async () => (await api(`/api/messages/${dm}`, ben.accessToken)).messages.filter((m) => m.is_pinned).length;
+	for (const end = Date.now() + 10_000; Date.now() < end && await pinned() === 0;) await annaPage.waitForTimeout(100);
+	assert.equal(await pinned(), 1);
 	assert.equal(await annaPage.getByText('Only the server owner or an admin can pin messages').count(), 0);
 	await annaPage.screenshot({ path: `${shots}/1-pinned-desktop.png` });
 	ok('an ordinary person pins in a DM');
