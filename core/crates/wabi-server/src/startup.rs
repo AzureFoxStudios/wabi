@@ -358,7 +358,7 @@ pub async fn run_with_modules(
         info!("📡 Starting stateless regional anchor on {}", bound_addr);
         info!("↪ Authority: {}", authority_url);
         axum::serve(
-            listener,
+            answers_at_once(listener),
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(wait_for_shutdown(args.shutdown_on_stdin_close))
@@ -877,7 +877,7 @@ pub async fn run_with_modules(
 
     let shutdown_state = state.clone();
     let server_result = axum::serve(
-        listener,
+        answers_at_once(listener),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
@@ -1010,6 +1010,40 @@ fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
         filter = filter.add_directive("wabidb=warn".parse().expect("a fixed log directive"));
     }
     filter
+}
+
+/// The listener with `TCP_NODELAY` on every connection it accepts: each part of
+/// an answer leaves at once, also a small one.
+fn answers_at_once(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, fn(&mut tokio::net::TcpStream)> {
+    fn at_once(connection: &mut tokio::net::TcpStream) {
+        if let Err(error) = connection.set_nodelay(true) {
+            tracing::debug!(%error, "TCP_NODELAY could not be set");
+        }
+    }
+    axum::serve::ListenerExt::tap_io(listener, at_once as fn(&mut tokio::net::TcpStream))
+}
+
+#[cfg(test)]
+mod answers_at_once_tests {
+    use super::*;
+    use axum::serve::Listener;
+
+    /// Without it the system holds back the second part of a small answer until
+    /// the first is confirmed, and a client may take 40 ms to confirm: a small
+    /// picture took 46 ms instead of 2, and eight people writing at once got
+    /// half as many messages through (docs/plans/2026-12-23-update-rehearsal.md).
+    #[tokio::test]
+    async fn an_accepted_connection_does_not_hold_small_answers_back() {
+        let listener = TcpListener::from_std(listener::bind_configured("127.0.0.1", 0).unwrap()).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = answers_at_once(listener);
+        let client = tokio::spawn(tokio::net::TcpStream::connect(address));
+        let (accepted, _) = Listener::accept(&mut listener).await;
+        assert!(accepted.nodelay().unwrap());
+        client.await.unwrap().unwrap();
+    }
 }
 
 #[cfg(test)]

@@ -152,7 +152,7 @@ async function stillWorks(title, people, server) {
 		'a bot writes': async () => bot_news.post('/api/bot/send-message', { channel_id: R.lobby, content: 'made-up news after the change' }),
 		'members and guests write, live': async () => { for (const person of [member_01, guest]) { await person.connect(); await person.enter(R.lobby); await person.say(R.lobby, 'still here'); } },
 		'an encrypted chat goes on': async () => { await member_01.whisper(R.dm_secret, 'still secret'); await member_02.connect(); const last = (await member_02.enter(R.dm_secret)).at(-1); assert.equal(await member_02.unwhisper(R.dm_secret, last.text), 'still secret'); },
-		'an AI app that was signed in goes on': async () => { for (const key of ['server_ai', 'project_ai']) assert.ok((await people.apps[key].on(server).rpc('tools/list')).result?.tools?.length, key); },
+		'an AI app that was signed in goes on': async () => { for (const key of ['server_ai', 'project_ai']) { const answer = await people.apps[key].on(server).rpc('tools/list'); assert.ok(answer.result?.tools?.length, `${key}: ${JSON.stringify(answer).slice(0, 200)}`); } },
 		'the invite works where people may register, and not where the owner closed that': async () => { const guest_ = new Person('made_up_invited', server); const answer = await guest_.call('/api/auth/register', { method: 'POST', body: { username: guest_.name, password: 'Made-Up-Password-2026!', inviteToken: I.inviteToken } }); assert.equal(answer.status, people.settings ? 403 : 200, JSON.stringify(answer.body)); },
 		'wiki, forum and cards take changes': async () => { await member_02.post(`/api/forum/${R.forum}/threads/${I.thread}/posts`, { body: 'after the change' }); await member_01.post(`/api/wiki/${R.wiki}/pages`, { title: 'After the change', body: 'x' }); await member_01.post(`/api/projects/${R.project}/tasks`, { operationId: crypto.randomUUID(), title: 'After', status: 'todo', priority: 'low' }); },
 		'a bot whose answers wait for a call has its rooms': async () => bot_helper.ok('/api/bot/rooms')
@@ -246,7 +246,7 @@ if (wanted.includes('back')) {
 	await goBack('after using everything new except new pictures in albums', withoutAlbums, others, pictureOfOthers);
 	const chat = await copyHome(base('full'), join(root, 'only-chat'));
 	const since = await killWhileWriting(newer, chat, world);
-	await goBack('after a week of nothing but chat, killed hard', chat, world, undefined, since);
+	await goBack('after nothing but chat, killed hard', chat, world, undefined, since);
 
 	async function goBack(title, home, who, seen, accepted_) {
 		seen ??= (await picture_(newer, home, 'before-going-back', who)).seen;

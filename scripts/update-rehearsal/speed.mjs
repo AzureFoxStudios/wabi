@@ -68,7 +68,7 @@ const crowd = world => Object.entries(world.people).filter(([name]) => /^m\d+$/.
 /** From the moment somebody presses Enter until the last-connected other member has the message. */
 async function arrival(room, writers, reader, seconds, count) {
 	const list = [], sent = new Map();
-	const hear = message => { const from = sent.get(message.text); if (from) { list.push(now() - from); sent.delete(message.text); } };
+	const hear = ({ message }) => { const from = sent.get(message.text); if (from) { list.push(now() - from); sent.delete(message.text); } };
 	reader.socket.on('message', hear);
 	let on = true;
 	const from = now();
@@ -182,7 +182,7 @@ async function twoBots(world, out) {
 			let last = await person.say(R.ai, `@${bot_a.name} begin ${talk}`), speaker = bot_a, other = bot_b, answers = 0;
 			for (; answers < 40; answers++) {
 				const text = `@${other.name} answer ${talk}-${answers}`;
-				const heard = once(person.socket, 'message', message => message.text === text, 5);
+				const heard = once(person.socket, 'message', ({ message }) => message.text === text, 5);
 				heard.catch(() => {});
 				const from = now();
 				const answer = await speaker.call('/api/bot/send-message', { method: 'POST', body: { channel_id: R.ai, content: text, replyTo: last } });

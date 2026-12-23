@@ -105,7 +105,7 @@ export async function open(program, home, { env, seconds = 300, dataDir = `${hom
 			return { refusal: words || plain.slice(-800), home, program };
 		}
 		try {
-			if ((await fetch(`${origin}/readyz`)).ok) return { child, origin, home, dataDir, program, exited, port, readyMs: performance.now() - began, output: () => output };
+			if ((await fetch(`${origin}/readyz`)).ok) return { child, origin, home, dataDir, program, exited, port, readyMs: performance.now() - began, since: performance.now(), output: () => output };
 		} catch { /* Starting. */ }
 		await pause(5);
 	}
@@ -121,13 +121,15 @@ export async function start(program, home, options) {
 
 /** The good way: SIGTERM, as Ctrl+C and `docker compose stop` do. Returns how long it took. */
 export async function stop(server) {
+	// In its first instants a server does not listen for the signal yet and ends as in a crash.
+	if (performance.now() - server.since < 500) await pause(500);
 	const began = performance.now();
 	server.child.kill('SIGTERM');
 	const hung = setTimeout(() => server.child.kill('SIGKILL'), 60_000);
 	await server.exited;
 	clearTimeout(hung);
 	server.leaving?.(); // Their guests were connected until the end, as people are on the day of an update.
-	assert.equal(server.child.exitCode, 0, 'the server stopped by itself with exit code 0');
+	assert.equal(server.child.exitCode, 0, `the server stops by itself with exit code 0 (signal: ${server.child.signalCode})`);
 	return performance.now() - began;
 }
 

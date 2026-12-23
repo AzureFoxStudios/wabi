@@ -36,6 +36,10 @@ const back = [
 	rule('somebody who deleted a DM sees it again', 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', /./, /./, { who: /^member_05$/, room: rooms => [rooms.dm_staff] }),
 	rule('somebody who deleted a DM sees it again', 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', /^live$/, /^rooms\.dm_staff\./, { who: /^member_05$/ }),
 	rule('somebody who deleted a DM sees it again', 'docs/deployment/BACKUP_AND_RECOVERY.md, choices about private chats', /^(live|\/api\/channels)$/, /channels\.\(how many\)$/, { who: /^member_05$/, now: many => many === 27 }),
+	{ text: 'the old version does not show the picture added to an album since', doc: 'docs/deployment/BACKUP_AND_RECOVERY.md, version compatibility', applies: (entry, world) => {
+		const item = world.fresh?.item?.id;
+		return Boolean(item) && /^\/api\/albums/.test(entry.door) && ((entry.was === 4 && entry.now === 3) || entry.path.some(step => step.includes(item)) || (/\(in this order\)$/.test(entry.where) && String(entry.was).split(' ').filter(id => id !== item).join(' ') === entry.now));
+	} },
 	rule('every uploaded file opens for anyone who has its address', 'docs/deployment/BACKUP_AND_RECOVERY.md, how uploaded files open', /^file /, /^(status|body)$/, { who: /^(member_08|bot_off|nobody)$/, was: value => value === 401 || value === 'Sign in to open this file' }),
 	rule('anybody can read the Reference Desk without signing in', 'docs/deployment/BACKUP_AND_RECOVERY.md, who handles reports', /^\/api\/public\/frontend-app-metadata$/, /^body\.desk/, { who: /^(member_08|bot_off|nobody)$/, was: nothing })
 ];

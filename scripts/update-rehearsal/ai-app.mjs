@@ -12,6 +12,17 @@ export class AiApp extends AiAppClient {
 		this.id = (await (await fetch(this.server.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'Made-up app', redirect_uris: [this.back] }) })).json()).client_id;
 		return `${this.server.authorization_endpoint}?${new URLSearchParams({ client_id: this.id, redirect_uri: this.back, response_type: 'code', state: 'x', resource: about.resource, code_challenge: createHash('sha256').update(this.verifier).digest('base64url'), code_challenge_method: 'S256' })}`;
 	}
+	/** A sign-in lasts an hour; then an app renews it, as this one does. */
+	async rpc(method, params, tries) {
+		const first = await super.rpc(method, params, tries).catch(error => ({ status: 401, error }));
+		if (first.status !== 401 || !this.tokens?.refresh_token) return first;
+		const { pathname } = new URL(this.url);
+		const response = await fetch(`${new URL(this.url).origin}${pathname}/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', client_id: this.id, refresh_token: this.tokens.refresh_token }) });
+		const renewed = await response.json();
+		if (!renewed.access_token) throw new Error(`the AI app could not renew its sign-in: ${response.status} ${JSON.stringify(renewed)}`);
+		this.tokens = { ...this.tokens, ...renewed };
+		return super.rpc(method, params, tries);
+	}
 	/** The same signed-in app at the address the server has now. */
 	on(server) {
 		return Object.assign(new AiApp(`${server.origin}${new URL(this.url).pathname}`), { id: this.id, server: this.server, verifier: this.verifier, tokens: this.tokens });

@@ -24,7 +24,7 @@ const file = world => world.files.pdf.url.split('/').pop();
 
 export const SPOILERS = {
 	'old-message': async (home, world) => { await database(home, 'delete from messages where key = (select key from messages where channel_id = ? order by key limit 1)', world.rooms.long); return 'the oldest message of the long room, which no screen shows'; },
-	'message': async (home, world) => { await database(home, 'delete from messages where message_id = ?', world.messages.place.id); return 'one message with a place'; },
+	'message': async (home, world) => { for (const table of ['messages', 'message_versions']) await database(home, `delete from ${table} where message_id = ?`, world.messages.place.id); return 'one message with a place'; },
 	'membership': async (home, world) => { await database(home, 'delete from channel_members where user_id = ? and key = (select key from channel_members where user_id = ? limit 1)', world.people.member_25.id, world.people.member_25.id); return 'one membership'; },
 	'album-item': async home => { await snapshot(home, 'album_items', entries => entries.pop()); return 'one album item'; },
 	'reaction': async home => { await snapshot(home, 'reactions', entries => entries.pop()); return 'one reaction'; },
@@ -35,7 +35,7 @@ export const SPOILERS = {
 	'report': async home => { await json(home, 'server_center.json', value => { value.reports[0].staffComments = []; }); return 'the comments of one report'; },
 	'gate': async (home, world) => { await json(home, 'server_center.json', value => { delete value.channelMinRoles[world.rooms.mods_only]; }); return 'the gate of a staff room'; },
 	'setting': async home => { await json(home, 'admin_policies.json', value => { delete value.guest_default_media; }); return 'one owner setting'; },
-	'retention': async (home, world) => { await json(home, 'channel_retention.json', value => { value.channels[world.rooms.week] = 'forever'; }); return 'how long one room keeps its messages'; },
+	'retention': async (home, world) => { await json(home, 'channel_retention.json', value => { value.channels[world.rooms.week] = '30d'; value.epochs[world.rooms.week].at(-1).label = '30d'; }); return 'how long one room keeps its messages'; },
 	'push': async home => { await json(home, 'web_push.json', value => { for (const key of Object.keys(value)) if (Array.isArray(value[key])) value[key] = []; else if (value[key] && typeof value[key] === 'object') value[key] = {}; }); return 'the phones that get notifications'; },
 	'note': async home => { await json(home, 'conversation_notes.json', value => { value.notes.pop(); }); return 'one shared note'; },
 	'bot-log': async home => { const path = `${home}/data/bot_audit.jsonl`; const lines = (await readFile(path, 'utf8')).trim().split('\n'); await writeFile(path, `${lines.slice(0, -2).join('\n')}\n`); return 'the last two lines of the bot log'; },

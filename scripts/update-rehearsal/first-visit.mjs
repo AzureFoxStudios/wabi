@@ -19,7 +19,7 @@ const programs = { old: older, new: newer }, rounds = Number(argument('--rounds'
 // A middling phone line: 4 megabits down, 1 up, 80 ms there and back.
 const LINE = { offline: false, downloadThroughput: 4e6 / 8, uploadThroughput: 1e6 / 8, latency: 80 };
 const root = await workFolder('wabi-first-visit-');
-const results = {}, note = (name, version, value) => { const entry = results[name] ??= { old: [], new: [] }; entry[version].push({ middle: value }); };
+const asked = {}, results = {}, note = (name, version, value) => { const entry = results[name] ??= { old: [], new: [] }; entry[version].push({ middle: value }); };
 
 /** Opens a page in a browser that was never here, and waits until this field takes typed text. */
 async function visit(browser, origin, field, prepare) {
@@ -27,7 +27,8 @@ async function visit(browser, origin, field, prepare) {
 	const page = await context.newPage();
 	const line = await context.newCDPSession(page);
 	await line.send('Network.enable'); await line.send('Network.emulateNetworkConditions', LINE);
-	const count = { files: 0, bytes: 0 };
+	const count = { files: 0, bytes: 0 }, kinds = {};
+	line.on('Network.responseReceived', ({ response }) => { const path = new URL(response.url).pathname; const kind = path.startsWith('/_app/') ? `built files, .${path.split('.').pop()}` : path.replace(/(ch|msg)_\w+|\d{2,}|[0-9a-f-]{32,}/g, '*'); kinds[kind] = (kinds[kind] ?? 0) + 1; });
 	line.on('Network.loadingFinished', event => { count.files++; count.bytes += event.encodedDataLength; });
 	if (prepare) await page.addInitScript(prepare.script, prepare.with);
 	const from = performance.now();
@@ -39,7 +40,7 @@ async function visit(browser, origin, field, prepare) {
 	// What still loads behind: counted when nothing has arrived for a second and a half.
 	for (let last = -1, still = 0; still < 6; await page.waitForTimeout(250)) { still = count.files === last ? still + 1 : 0; last = count.files; }
 	await context.close();
-	return { ms, until, whole: count };
+	return { ms, until, whole: count, kinds };
 }
 
 const browser = await chromium.launch();
@@ -72,6 +73,7 @@ for (let at = 0; at < rounds; at++) for (const version of at % 2 ? ['new', 'old'
 		note(`${title}: files until then`, version, seen.until.files); note(`${title}: kB until then`, version, seen.until.bytes / 1000);
 		note(`${title}: files in all`, version, seen.whole.files); note(`${title}: kB in all`, version, seen.whole.bytes / 1000);
 	}
+	asked[version] = inside.kinds;
 	console.log(`round ${at + 1}, ${version}: sign-in page ${door.ms.toFixed(0)} ms, message field ${inside.ms.toFixed(0)} ms`);
 }
 await browser.close();
@@ -81,6 +83,8 @@ for (const [name, entry] of Object.entries(results)) {
 	const side = list => { const all = list.map(one => one.middle); return `${median(all).toFixed(0)} (${Math.min(...all).toFixed(0)}–${Math.max(...all).toFixed(0)})`; };
 	console.log(`| ${name} | ${side(entry.old)} | ${side(entry.new)} | ${judge(entry)} |`);
 }
+console.log('\nWhat a signed-in first visit asks for more or less often (old -> new):');
+for (const kind of new Set([...Object.keys(asked.old), ...Object.keys(asked.new)])) if (asked.old[kind] !== asked.new[kind]) console.log(`    ${asked.old[kind] ?? 0} -> ${asked.new[kind] ?? 0}  ${kind}`);
 if (argument('--report')) await writeFile(argument('--report'), JSON.stringify(results, null, '\t'));
 await throwAway(root);
 
