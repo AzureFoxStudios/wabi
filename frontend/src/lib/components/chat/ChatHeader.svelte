@@ -129,6 +129,7 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
+	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -212,7 +213,8 @@
 	}
 
 	function requestPrivacySummary(force = false): void {
-		if (!channelId) {
+		// Before the list of rooms arrives there is only the stand-in, which the server does not know.
+		if (!channelId || (channelId === NO_ROOM_YET && !channel)) {
 			privacyRequestKey = '';
 			privacySummary = null;
 			return;

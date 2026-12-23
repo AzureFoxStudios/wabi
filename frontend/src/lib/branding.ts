@@ -51,6 +51,11 @@ export function smallBrandLogo(url: string | null | undefined): string {
 	return /^\/(?:wabi-logo\.(?:png|webp)|icon\.png)(?:\?.*)?$/.test(logo) ? brandConfig.logoSmallUrl : logo;
 }
 
+/** Wabi's own drawing, in any size it was ever named: not a picture somebody chose for their server. */
+export function isWabiLogo(url: string | null | undefined): boolean {
+	return /^\/(?:wabi-logo(?:-small|-boot)?\.(?:png|webp)|icon\.png)(?:\?.*)?$/.test(url ?? '');
+}
+
 /**
  * Neutral (unbranded) fallback glyph used when a community opts into the
  * strip-Wabi mode. Gray chat-bubble mark — no product identity baked in.

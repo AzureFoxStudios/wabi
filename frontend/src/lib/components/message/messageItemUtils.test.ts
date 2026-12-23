@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isEncryptedAttachment, isEncryptedImageAttachment } from './messageItemUtils';
+import { extractUrls, isEncryptedAttachment, isEncryptedImageAttachment } from './messageItemUtils';
 
 describe('isEncryptedAttachment', () => {
 	test('recognises a dm-e2ee-v1 attachment with an IV', () => {
@@ -75,4 +75,13 @@ describe('isEncryptedImageAttachment', () => {
 			})
 		).toBe(true);
 	});
+});
+
+test('an address in a message ends where the address ends', () => {
+	expect(extractUrls('[a link](https://a.example/x) and more')).toEqual(['https://a.example/x']);
+	expect(extractUrls('[https://a.example/x](https://a.example/x)')).toEqual(['https://a.example/x']);
+	expect(extractUrls('(see https://a.example/x). Or https://b.example/y, or https://c.example!')).toEqual(['https://a.example/x', 'https://b.example/y', 'https://c.example']);
+	expect(extractUrls('**https://a.example/x**')).toEqual(['https://a.example/x']);
+	expect(extractUrls('https://a.example/Tea_(drink) https://a.example/?q=1&b=2')).toEqual(['https://a.example/Tea_(drink)', 'https://a.example/?q=1&b=2']);
+	expect(extractUrls('nothing')).toEqual([]);
 });
