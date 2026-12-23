@@ -91,7 +91,7 @@ async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_i
             for device in io.sockets() {
                 if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
                     let _ = device.emit("auth-revoked", &json!({ "reason": "Channel policy enforcement unavailable" }));
-                    let _ = device.disconnect();
+                    cut_off(device);
                 }
             }
             return;
@@ -574,9 +574,26 @@ pub fn evict_server_user(io: &SocketIo, user_id: i64) {
     for device in io.sockets() {
         if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) {
             let _ = device.emit("auth-revoked", &json!({ "reason": "You have been banned from this server" }));
-            let _ = device.disconnect();
+            cut_off(device);
         }
     }
+}
+
+/// End a connection. The library gives up without closing anything while the
+/// socket's outgoing queue is full, and a client that does not read keeps it
+/// full. Such a socket leaves every room at once, so it hears nothing new, and is
+/// closed as soon as the queue has a free place. One that never reads again is
+/// closed by the engine when it leaves a ping unanswered.
+pub(crate) fn cut_off(socket: SocketRef) {
+    if socket.clone().disconnect().is_ok() {
+        return;
+    }
+    socket.leave_all();
+    tokio::spawn(async move {
+        while socket.connected() && socket.clone().disconnect().is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
 }
 
 /// Revoke receive access too: an idle client must not retain private rooms
@@ -597,7 +614,7 @@ pub async fn disconnect_revoked_sockets(
     };
     for socket in denied {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "session revoked; please sign in again" }));
-        let _ = socket.disconnect();
+        cut_off(socket);
     }
 }
 
@@ -1437,7 +1454,7 @@ async fn drop_unsettled_socket(socket: SocketRef) {
     )
     .await;
     if settled.is_err() && !socket.connected() {
-        let _ = socket.disconnect();
+        cut_off(socket);
     }
 }
 
@@ -1578,25 +1595,25 @@ async fn resolve_identity_under(
             "auth-revoked",
             &json!({ "reason": "session revoked; please sign in again" }),
         );
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     }
 
     if crate::auth_extractor::ensure_human_principal(&state.app, user_id).await.is_err() {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     }
 
     // Banned users are rejected at the socket-event level too (not just REST).
     let Some(blacklist) = state.app.get_blacklist().await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "Ban enforcement unavailable" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     };
     if blacklist.is_user_banned(user_id).await.is_some() {
         let _ = socket.emit("ban", &json!({ "reason": "You are banned from this server" }));
-        let _ = socket.clone().disconnect();
+        cut_off(socket.clone());
         return None;
     }
 
@@ -2349,6 +2366,62 @@ mod socket_event_admission_tests {
             !io.sockets().iter().any(|admitted| admitted.id == socket.id),
             "the re-check left a revoked socket in the namespace"
         );
+    }
+
+    /// Somebody who stops reading keeps the outgoing queue full, and the
+    /// library then refuses to disconnect. Ending the sign-in must still end
+    /// the connection, whatever ends it.
+    #[tokio::test]
+    async fn a_client_that_does_not_read_is_still_cut_off_when_its_sign_in_ends() {
+        for road in ["sweep", "ban", "event"] {
+            let (_directory, app_state, app, token, _, claims) = fixture_app().await;
+            let open = transport(&app, Method::GET, "/socket.io/?EIO=4&transport=polling", String::new()).await;
+            let handshake: Value = serde_json::from_str(open.strip_prefix('0').unwrap()).unwrap();
+            let path = format!("/socket.io/?EIO=4&transport=polling&sid={}", handshake["sid"].as_str().unwrap());
+            transport(&app, Method::POST, &path, format!("40{}", json!({"token": token}))).await;
+            let io = app_state.socket_io().unwrap();
+            let socket = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Some(socket) = io.sockets().into_iter().find(|socket| socket.connected()) {
+                        return socket;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(connect_gate_open(&socket).await);
+            let state = live_state(&app_state).unwrap();
+            socket.join("a-private-room");
+            let mut waiting = 0;
+            while socket.emit("news", &json!({ "n": waiting })).is_ok() {
+                waiting += 1;
+                assert!(waiting < 10_000, "the queue never filled");
+            }
+            crate::auth_credentials::publish_operation(
+                &mut *app_state.revocations.write().await,
+                wabidb::projections::auth_revocations::Operation::Token {
+                    jti: claims.jti.clone(),
+                    expires_at: claims.exp as u64,
+                },
+            );
+            match road {
+                "sweep" => disconnect_revoked_sockets(&io, &app_state.config.jwt_secret, &app_state.revocations).await,
+                "ban" => evict_server_user(&io, claims.sub.parse().unwrap()),
+                _ => assert!(resolve_identity(&socket, &state).await.is_none()),
+            }
+            let heard = io.to("a-private-room").sockets().len();
+            // The person reads again, so that there is room in the queue.
+            transport(&app, Method::GET, &path, String::new()).await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while io.sockets().iter().any(|admitted| admitted.id == socket.id) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{road}: the connection of an ended sign-in stayed open"));
+            assert_eq!(heard, 0, "{road}: the connection still heard its rooms");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

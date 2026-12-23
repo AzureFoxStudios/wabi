@@ -169,8 +169,7 @@ pub struct AppState {
     /// The Socket.IO layer's live group-call sessions, installed with the
     /// layer. A channel ban runs from HTTP and automatic paths that hold only
     /// AppState, and must still take the banned account out of a call in
-    /// progress. Type-erased because the socket module is compiled twice
-    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    /// progress. Type-erased: the socket module's own types stay inside it.
     pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The Socket.IO layer's live voice rosters, installed with the layer the
     /// same way: a channel ban or a raised role gate must take the account's

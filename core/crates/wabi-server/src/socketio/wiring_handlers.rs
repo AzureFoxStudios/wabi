@@ -689,7 +689,7 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     for device in io.sockets() {
         if device.extensions.get::<SioIdentity>().is_some_and(|id| id.user_id == target_user_id) {
             let _ = device.emit("auth-revoked", &json!({ "reason": "You have been banned from this server" }));
-            let _ = device.disconnect();
+            cut_off(device);
         }
     }
 
