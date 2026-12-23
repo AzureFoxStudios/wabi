@@ -37,6 +37,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
+	import { whenPageIsQuiet } from '$lib/pwa/quietPage';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
@@ -250,7 +251,6 @@ function isLocalPreviewHost(): boolean {
 				console.warn('Failed to clear local preview service workers:', error);
 			}
 		} else if (import.meta.env.PROD && 'serviceWorker' in navigator && !isRunningInTauri()) {
-			startupMark('layout:sw:register:start');
 			let hadController = Boolean(navigator.serviceWorker.controller);
 			let registrationForChecks: ServiceWorkerRegistration | null = null;
 			const onControllerChange = () => {
@@ -270,7 +270,10 @@ function isLocalPreviewHost(): boolean {
 				window.removeEventListener('focus', checkForUpdate);
 				document.removeEventListener('visibilitychange', checkForUpdate);
 			};
-			navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`).then((registration) => {
+			void whenPageIsQuiet().then(() => {
+				startupMark('layout:sw:register:start');
+				return navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
+			}).then((registration) => {
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
 				checkForUpdate();

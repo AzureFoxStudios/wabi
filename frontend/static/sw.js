@@ -9,6 +9,13 @@
 // immutable asset list. A missing build step must not claim offline readiness.
 const BUILD_ID = 'unversioned';
 const APP_PRECACHE_URLS = [];
+/**
+ * The server answers with `Vary: Origin`, and a browser sends that header for scripts but not for
+ * the copies made here. Without this no script was ever found in the cache: a start without a
+ * connection stayed empty, and each later visit asked the server for every file. Only for build
+ * files, which are the same for everybody.
+ */
+const ANY_COPY = { ignoreVary: true };
 const SHELL_CACHE = `shell-cache-${BUILD_ID}`;
 const APP_ASSET_CACHE = `app-assets-${BUILD_ID}`;
 
@@ -33,16 +40,22 @@ self.addEventListener('install', (event) => {
       const shell = await caches.open(SHELL_CACHE);
       const app = await caches.open(APP_ASSET_CACHE);
       const putRequired = async (cache, path) => {
-        if (await cache.match(path)) return;
-        const response = await fetch(new Request(path, { cache: 'reload', credentials: 'same-origin' }));
+        if (await cache.match(path, ANY_COPY)) return;
+        const ask = (mode) => fetch(new Request(path, { cache: mode, credentials: 'same-origin' }));
+        // A build file never changes under its name, so what the page has just loaded is not loaded
+        // again. A page stored there by an older server (see below) is.
+        let response = await ask(cache === app ? 'default' : 'reload');
+        if (cache === app && isPageInsteadOfAsset(response)) response = await ask('reload');
+        if (cache === app && isPageInsteadOfAsset(response)) throw new Error(`Cannot precache ${path}: a page came instead`);
         if (!response.ok || response.type !== 'basic') throw new Error(`Cannot precache ${path}: ${response.status}`);
         await cache.put(path, response);
       };
       // A failed chunk leaves the previous worker and its complete caches
-      // active. Keep concurrency bounded for phones and smaller servers.
+      // active. A few at a time: a browser has six connections to an
+      // HTTP/1.1 server, and somebody may be signing in meanwhile.
       for (const paths of [SHELL_PRECACHE_URLS, APP_PRECACHE_URLS]) {
-        for (let index = 0; index < paths.length; index += 12) {
-          await Promise.all(paths.slice(index, index + 12).map(path =>
+        for (let index = 0; index < paths.length; index += 4) {
+          await Promise.all(paths.slice(index, index + 4).map(path =>
             putRequired(paths === SHELL_PRECACHE_URLS ? shell : app, path)
           ));
         }
@@ -114,11 +127,11 @@ async function immutableAssetHandler(request) {
   const cache = await caches.open(APP_ASSET_CACHE);
   // A tab opened before an update may still request an old hashed chunk.
   // Activation retains one prior asset cache for exactly this transition.
-  const cached = (await cache.match(request)) || (await caches.match(request));
+  const cached = (await cache.match(request, ANY_COPY)) || (await caches.match(request, ANY_COPY));
   if (cached && !isPageInsteadOfAsset(cached)) return cached;
   // An older server answered a missing file with the page shell and 200, and
   // that page was stored here as the script. Drop it and ask again.
-  if (cached) await Promise.all((await caches.keys()).map(async (key) => (await caches.open(key)).delete(request)));
+  if (cached) await Promise.all((await caches.keys()).map(async (key) => (await caches.open(key)).delete(request, ANY_COPY)));
   const response = await fetch(request);
   if (response.ok && response.type === 'basic' && !isPageInsteadOfAsset(response)) {
     await cache.put(request, response.clone());

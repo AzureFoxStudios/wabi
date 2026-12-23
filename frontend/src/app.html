@@ -38,6 +38,46 @@
 				} catch (_) {}
 			})();
 		</script>
+		<script>
+			// Asks at once for the files this visit needs. The scripts would name them only one after
+			// another, and each step costs a round trip. scripts/build.mjs fills in the names.
+			(() => {
+				const files = /*__WABI_VISIT_FILES__*/null;
+				if (!files || location.pathname !== '/') return;
+				const asked = new Set();
+				const ask = (list, priority) => {
+					for (const href of list || []) {
+						if (asked.has(href)) continue;
+						asked.add(href);
+						const link = document.createElement('link');
+						const style = href.endsWith('.css');
+						link.rel = style ? 'preload' : 'modulepreload';
+						if (style) link.as = 'style';
+						link.crossOrigin = ''; // as the scripts ask for it: otherwise it is loaded twice
+						if (priority) link.fetchPriority = priority;
+						link.href = href;
+						document.head.append(link);
+					}
+				};
+				let words = files.languages.en;
+				let signedIn = false;
+				try {
+					words = files.languages[localStorage.getItem('wabi_locale')] || words;
+					signedIn = [sessionStorage, localStorage].some((storage) =>
+						Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key) && storage.getItem(key))
+					);
+				} catch (_) {}
+				ask(files.door);
+				ask(words.door);
+				// The sign-in page calls this when somebody starts to type there.
+				window.__wabiFetchApp = () => {
+					// The door first: it opens the live connection while these are still arriving.
+					ask(files.app, 'low');
+					ask(words.app, 'low');
+				};
+				if (signedIn) window.__wabiFetchApp();
+			})();
+		</script>
 		<style>
 			/* Boot shell: Wabi Ink until the app's roles load (docs/design/DESIGN_CONTRACT.md).
 			   The app's role tokens do not exist yet, so the --boot-* names below mirror the

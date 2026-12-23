@@ -32,6 +32,7 @@
 		type User,
 		type Channel
 	} from '$lib/socket';
+	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
 	import { todos, projects, calendarEvents, diaryEntries } from '$lib/business/store';
 	import { layoutStore } from '$lib/layoutStore';
@@ -479,7 +480,8 @@
 			</button>
 		{/if}
 
-		{#if channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall)}
+		<!-- No field before the rooms have arrived: what was typed there went nowhere and was gone a moment later. -->
+		{#if (currentChannelData || viewChannelId !== NO_ROOM_YET) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall)}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}

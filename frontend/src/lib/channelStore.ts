@@ -21,7 +21,9 @@ import { captureGroupAccess, groupMembership } from './groupAccess';
 
 export const channels = writable<Channel[]>([]);
 export const pinnedChannels = writable<Channel[]>([]);
-export const currentChannel = writable<string>('general');
+/** Stands in for the open room until the server's list arrives; a real room has it as its id only on old servers. */
+export const NO_ROOM_YET = 'general';
+export const currentChannel = writable<string>(NO_ROOM_YET);
 
 function lastChannelStorageKey(): string {
 	return accountPreferenceKey('last-channel', getServerUrl(), getStoredDbUserId() || getStoredUsername() || 'guest');

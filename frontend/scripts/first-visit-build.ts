@@ -1,0 +1,94 @@
+// What a production build does so that the first visit is short. Used by vite.config.ts.
+// Why, and what each part brought: docs/plans/2026-12-23-first-visit.md.
+import { readFileSync } from 'node:fs';
+import type { Plugin } from 'vite';
+import { doorPart } from '../src/lib/i18n/door/sections';
+
+/** Leaves only the sign-in page's parts of a language file in src/lib/i18n/door/*.ts. */
+export function doorMessages(): Plugin {
+	return {
+		name: 'wabi-door-messages',
+		apply: 'build',
+		enforce: 'pre',
+		load(id) {
+			const code = /\/src\/lib\/i18n\/door\/([a-z]{2,3})\.ts$/.exec(id.replaceAll('\\', '/'))?.[1];
+			if (!code) return null;
+			const file = new URL(`../src/lib/i18n/locales/${code}.json`, import.meta.url);
+			this.addWatchFile(file.pathname);
+			return `export default JSON.parse(${JSON.stringify(JSON.stringify(doorPart(JSON.parse(readFileSync(file, 'utf8')))))});`;
+		}
+	};
+}
+
+/**
+ * The bundler gives nearly every shared file a chunk of its own: 145 files before one could type on
+ * the sign-in page. Over HTTP/1.1 a browser fetches six at a time, so each six cost a round trip.
+ * These groups put what is always loaded together into one file each:
+ *
+ * - `frame`: what every page needs (the start of the app and the root layout);
+ * - `door`:  what the page at `/` needs on top, with the sign-in form;
+ * - `app`:   what opens after signing in, with the panels that are open then.
+ *
+ * Everything that is loaded later on demand keeps its own files.
+ */
+const GROUPS: [name: string, roots: RegExp[]][] = [
+	['frame', [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/src\/routes\/\+layout\.(svelte|ts)$/, /\/src\/routes\/\+error\.svelte$/]],
+	['door', [/\/src\/routes\/\+page\.svelte$/]],
+	['app', [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/]]
+];
+
+/** Files the first page can ask for before the scripts that would ask for them have arrived. */
+export interface VisitFiles { door: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
+
+export function firstVisitChunks(): Plugin {
+	const groupOf = new Map<string, string>();
+	return {
+		name: 'wabi-first-visit-chunks',
+		apply: 'build',
+		buildEnd() {
+			groupOf.clear();
+			const ids = [...this.getModuleIds()];
+			for (const [name, roots] of GROUPS) {
+				const waiting = ids.filter((id) => roots.some((root) => root.test(id.replaceAll('\\', '/'))));
+				for (let id; (id = waiting.pop()); ) {
+					if (groupOf.has(id)) continue;
+					groupOf.set(id, name);
+					waiting.push(...(this.getModuleInfo(id)?.importedIds ?? []));
+				}
+			}
+		},
+		// scripts/build.mjs writes this list into index.html and does not publish the file itself.
+		generateBundle: {
+			order: 'post',
+			handler(_options, bundle) {
+				if (this.environment.name !== 'client') return;
+				const chunks = Object.values(bundle).filter((output) => output.type === 'chunk');
+				const filesOf = (...wanted: RegExp[]) => {
+					const files = new Set<string>();
+					const waiting = wanted.map((module) => {
+						const found = chunks.find((chunk) => Object.keys(chunk.modules).some((id) => module.test(id.replaceAll('\\', '/'))) || module.test((chunk.facadeModuleId ?? '').replaceAll('\\', '/')));
+						if (!found) this.error(`First visit: no file holds ${module}`);
+						return found;
+					});
+					for (let chunk; (chunk = waiting.pop()); ) {
+						if (files.has(chunk.fileName)) continue;
+						files.add(chunk.fileName);
+						for (const css of chunk.viteMetadata?.importedCss ?? []) files.add(css);
+						waiting.push(...chunk.imports.map((file) => bundle[file]).filter((output) => output?.type === 'chunk'));
+					}
+					return [...files].map((file) => `/${file}`);
+				};
+				const door = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/client-optimized\/nodes\/2\.js$/);
+				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/).filter((file) => !door.includes(file));
+				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
+				const languages: VisitFiles['languages'] = { en: { door: [], app: words('en') } };
+				for (const code of ['es', 'th']) languages[code] = { door: filesOf(new RegExp(`/src/lib/i18n/door/${code}\\.ts$`)).filter((file) => !door.includes(file)), app: words(code) };
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, app, languages } satisfies VisitFiles, null, 2) });
+			}
+		},
+		outputOptions(options) {
+			if (this.environment.name !== 'client') return null;
+			return { ...options, codeSplitting: { groups: GROUPS.map(([name], at) => ({ name, priority: GROUPS.length - at, test: (id: string) => groupOf.get(id) === name })) } };
+		}
+	};
+}

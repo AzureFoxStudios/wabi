@@ -115,6 +115,8 @@ declare global {
 	interface Window {
 		__applyWabiBootBrand?: (snapshot?: BootBrandSnapshot | null) => void;
 		__hideWabiBootShell?: () => void;
+		/** Asks for the app's files before its code does (the script in src/app.html; only in a static build). */
+		__wabiFetchApp?: () => void;
 		__enterReconnectMode?: () => void;
 		__WABI_BOOT_BRAND__?: BootBrandSnapshot;
 		/** Server-stamped brand injected into index.html by wabi-server. */

@@ -39,7 +39,7 @@
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
-	import { _, currentLocale } from '$lib/i18n';
+	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { startFollowNotificationPoller } from '$lib/followNotifier';
@@ -108,10 +108,14 @@
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
-			layoutRouterPromise = import('$lib/prism')
-				.then((prismModule) => prismModule.ensurePrismGrammars())
-				.then(() => import('$lib/components/LayoutRouter.svelte'))
-				.then((m) => {
+			window.__wabiFetchApp?.(); // names every file of the app at once, its styles too (src/app.html)
+			// All at once: each of these waiting for the one before cost seconds on a slow line.
+			layoutRouterPromise = Promise.all([
+				import('$lib/components/LayoutRouter.svelte'),
+				import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars()),
+				loadAllMessages()
+			])
+				.then(([m]) => {
 					LayoutRouterCmp = m.default;
 					return m;
 				})

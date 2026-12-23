@@ -16,35 +16,17 @@ if (!globalScope.Prism) {
 
 let grammarsPromise: Promise<void> | null = null;
 
-// Loads every grammar component the app uses, sequentially in
-// dependency-safe order (javascript before typescript, c before cpp, markup
-// before markdown/JSX). Sequential matters: parallel dynamic imports evaluate
-// in arrival order, and e.g. prism-cpp would extend an undefined 'c' grammar.
-// PHP intentionally excluded (tokenizePlaceholders error).
+// Every grammar the app uses, as one download (prismGrammars.ts lists them in the order they
+// build on each other). One import per grammar, each waiting for the one before, cost 21 round
+// trips in a row before the app could open. The import stays dynamic: it must not run before the pin.
 export function ensurePrismGrammars(): Promise<void> {
-	grammarsPromise ??= (async () => {
-		await import('prismjs/components/prism-javascript');
-		await import('prismjs/components/prism-typescript');
-		await import('prismjs/components/prism-python');
-		await import('prismjs/components/prism-java');
-		await import('prismjs/components/prism-c');
-		await import('prismjs/components/prism-cpp');
-		await import('prismjs/components/prism-csharp');
-		await import('prismjs/components/prism-go');
-		await import('prismjs/components/prism-rust');
-		await import('prismjs/components/prism-ruby');
-		await import('prismjs/components/prism-bash');
-		await import('prismjs/components/prism-json');
-		await import('prismjs/components/prism-css');
-		await import('prismjs/components/prism-clike');
-		await import('prismjs/components/prism-markup');
-		await import('prismjs/components/prism-markdown');
-		await import('prismjs/components/prism-jsx');
-		await import('prismjs/components/prism-tsx');
-		await import('prismjs/components/prism-yaml');
-		await import('prismjs/components/prism-toml');
-		await import('prismjs/components/prism-sql');
-	})();
+	grammarsPromise ??= import('./prismGrammars').then(
+		() => undefined,
+		(error) => {
+			grammarsPromise = null; // a dropped download may be asked for again
+			throw error;
+		}
+	);
 	return grammarsPromise;
 }
 

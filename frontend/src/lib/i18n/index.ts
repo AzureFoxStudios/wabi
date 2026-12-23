@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { init, locale, addMessages, _ } from 'svelte-i18n';
 import { derived, writable } from 'svelte/store';
-import en from './locales/en.json';
+import enDoor from './door/en';
 import { BASE_LOCALE, getLanguagePack, listLanguagePacks } from './packs';
 
 export { registerLanguagePack } from './packs';
@@ -21,6 +21,10 @@ export const availableLocales = getAvailableLocales();
 
 let initialized = false;
 let switchGeneration = 0;
+/** Set once the app behind the sign-in page, or a page of its own, is wanted. */
+let wantsAll = false;
+let chosen: string | null = null;
+const whole = new Map<string, Promise<void>>();
 
 const appLocaleStore = writable<string>(BASE_LOCALE);
 
@@ -36,7 +40,7 @@ function getInitialLocale(): string {
 export function initI18n(): void {
 	if (initialized) return;
 	initialized = true;
-	addMessages(BASE_LOCALE, en);
+	addMessages(BASE_LOCALE, enDoor);
 	// English renders immediately; a stored language replaces it as soon as its pack arrives.
 	init({ fallbackLocale: BASE_LOCALE, initialLocale: BASE_LOCALE });
 	appLocaleStore.set(BASE_LOCALE);
@@ -68,6 +72,40 @@ function rememberNativeLanguage(code: string): void {
 		.catch(() => { /* an older desktop build without the command: nothing to remember */ });
 }
 
+/** The whole text of one language, once. A failed download is forgotten, so asking again tries again. */
+function loadWhole(code: string, load: () => Promise<Parameters<typeof addMessages>[1]>): Promise<void> {
+	let loading = whole.get(code);
+	if (!loading) {
+		loading = load().then((messages) => addMessages(code, messages));
+		loading.catch(() => whole.delete(code));
+		whole.set(code, loading);
+	}
+	return loading;
+}
+
+const loadWholeEnglish = () => loadWhole(BASE_LOCALE, async () => (await import('./locales/en.json')).default);
+
+/**
+ * Everything the app says, in the language in use. The sign-in page starts with its own few parts
+ * (door/sections.ts), so whatever shows more than that page waits for this first.
+ */
+export async function loadAllMessages(): Promise<void> {
+	wantsAll = true;
+	const pack = getLanguagePack(chosen ?? getInitialLocale());
+	if (!pack) return loadWholeEnglish();
+	const english = loadWholeEnglish();
+	try {
+		await loadWhole(pack.code, pack.load);
+	} catch (error) {
+		// As before: a language that cannot be fetched leaves English.
+		console.warn(`[i18n] could not load language pack "${pack.code}"`, error);
+		return english;
+	}
+	// Complete packs never fall back to English, so nobody waits for it; it is there for later.
+	if (pack.complete) void english.catch(() => {});
+	else await english;
+}
+
 function applyDocumentLanguage(code: string, script: string): void {
 	if (!browser) return;
 	document.documentElement.lang = code;
@@ -80,6 +118,7 @@ function applyDocumentLanguage(code: string, script: string): void {
  */
 export async function setAppLocale(nextLocale: string): Promise<void> {
 	const generation = ++switchGeneration;
+	chosen = normalizeLocale(nextLocale);
 	const pack = getLanguagePack(nextLocale);
 	if (!pack) {
 		locale.set(BASE_LOCALE);
@@ -88,15 +127,18 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 		return;
 	}
 	try {
-		const [messages] = await Promise.all([pack.load(), pack.loadFonts?.()]);
+		const messages = wantsAll || !pack.loadDoor
+			? loadWhole(pack.code, pack.load)
+			: pack.loadDoor().then((door) => addMessages(pack.code, door));
+		await Promise.all([messages, pack.loadFonts?.()]);
 		if (generation !== switchGeneration) return; // a newer choice won
-		addMessages(pack.code, messages);
 		locale.set(pack.code);
 		appLocaleStore.set(pack.code);
 		applyDocumentLanguage(pack.code, pack.script);
 	} catch (error) {
 		console.warn(`[i18n] could not load language pack "${nextLocale}"`, error);
 		if (generation !== switchGeneration) return;
+		chosen = BASE_LOCALE;
 		locale.set(BASE_LOCALE);
 		appLocaleStore.set(BASE_LOCALE);
 		applyDocumentLanguage(BASE_LOCALE, 'latin');
