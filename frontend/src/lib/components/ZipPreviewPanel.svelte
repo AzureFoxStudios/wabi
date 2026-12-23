@@ -163,7 +163,7 @@
 					{:else}
 						<div class="zip-controls">
 							<input class="w-field" type="search" bind:value={filterQuery} placeholder={$_('messages.zip_preview.filter_placeholder')} aria-label={$_('messages.zip_preview.filter_placeholder')} />
-							<Select options={sortOptions} value={$zipPreviewSettingsStore.sortMode} ariaLabel={$_('model_inspect.sort')} onchange={(value) => setZipPreviewSortMode(value as ZipPreviewSortMode)} />
+							<Select options={sortOptions} value={$zipPreviewSettingsStore.sortMode} ariaLabel={$_('panels.sort')} onchange={(value) => setZipPreviewSortMode(value as ZipPreviewSortMode)} />
 						</div>
 						{#if normalizedFilter.length > 0 && sortedEntries.length > 0}<p class="zip-note">{$_('messages.zip_preview.filter_results', { values: { shown: sortedEntries.length, total: metadata.entries.length } })}</p>{/if}
 						{#if sortedEntries.length === 0}
