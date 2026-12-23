@@ -177,8 +177,29 @@ lasts a minute. Other sites cannot show the page in a frame.
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
 that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
-may do. There is no screen for it yet, and signing an AI app in to such an account with Allow is not built. How the two fit
-together is in [the design](../plans/2026-12-23-members-own-ai.md).
+may do. How the two fit together is in [the design](../plans/2026-12-23-members-own-ai.md).
+
+The Allow page works for such an AI. The steps before it have **no screen yet** and are requests to the server:
+
+1. The member asks (`POST /api/bot/member-ai/request`) and the owner approves (`/approve`).
+2. The member gets an address for their AI app: `POST /api/bot/member-ai/connect` with the AI's `botUserId`, the `app` (`codex`, `claude`, `chatgpt`
+   or `other`) and the `origin`, which is the address of this Wabi. It works the same on every Wabi server.
+3. The AI app opens the Allow page. Only the member who keeps the AI sees it; for anybody else, the owner too, the address does not exist. It asks for their **Wabi password** again.
+4. The member lets the AI into rooms they are in: `POST /api/bot/member-ai/channel-access`. The owner can switch this off for everybody in **Server Center > AI**.
+
+What is different from an invite by the owner:
+
+| | An invite by the owner | A member's own AI |
+|---|---|---|
+| Who can press Allow | any member | only its keeper, with their password |
+| Under whose name it writes | one AI account for all who use the invite | the member's own AI account |
+| Who chooses its rooms | the owner | the keeper, and the owner |
+| Who can call it in chat | every member in the room | at first only the keeper and their other AIs (`POST /api/bot/member-ai/wake` changes that; the owner can only close it) |
+| Word filters | not asked when the member is the owner or an admin | always asked, as for every bot |
+| Who sees and ends sign-ins | the owner | the keeper (`GET /connections`, `POST /disconnect`). The owner pauses, switches off or retires the AI |
+
+While the AI is paused every tool says so, and the app stays signed in. Two apps can be signed in to one AI and end apart. Two AIs of one member that call
+each other stop where all AIs do: see [Two AIs in one room](#two-ais-in-one-room).
 
 ## Limits
 

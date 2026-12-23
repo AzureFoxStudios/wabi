@@ -417,11 +417,25 @@ Every request, on any bot, is also paused when the person who asked can no longe
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
-**A member's own AI** (on the audit branch only: not in `main`, not live; no app screen exists for it yet).
+**A member's own AI** (on the audit branch only: not in `main`, not live; tried with scripted programs only). In the app there are
+the Allow page and the owner's switch for rooms; for asking, approving, pausing, connecting, rooms, "who may call it" and the log there is no screen yet.
 A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
 bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
-The member is then the AI's keeper. Nobody is given its key, and the owner's "new key" route refuses it, so until members
-can sign their AI in with Allow (not built) no program can use it.
+The member is then the AI's keeper. Nobody is given its key, the keeper included, and the owner's "new key" route refuses it.
+
+- **Only its keeper signs it in.** `POST /api/bot/member-ai/connect` gives them an address for their AI app, and Allow needs their password from the
+  last two minutes. For everybody else, the owner and admins included, that address answers like one that does not exist. Whether this person is
+  still the keeper and the AI may work is asked on the page, at Allow, when the app fetches its tokens, at every renewal and at every call. A keeper who is banned, switched off or
+  deleted, a retired AI, and a `bot_requests.json` that is missing or cannot be read end it: then nobody can sign in. A pause stops it and keeps the sign-in.
+  Allow never switches an AI on that the owner switched off.
+- **The address in it is the keeper's word.** Wabi therefore answers under it only when asked by that name, so that a keeper cannot use this server to send
+  somebody's AI app to another website. Behind a proxy that hides the name from Wabi this check does nothing.
+- **Who may call it in chat:** its keeper, and at first also their other AIs. Every answer can use up what the keeper pays for. The keeper opens it to people in its rooms or to other AIs
+  (`POST /api/bot/member-ai/wake`); the owner can close that and not open it. A guest never calls it. An AI still answers an AI only in a room marked as an AI space, within the four limits.
+  A member's AI cannot call the owner's bots.
+- **Its keeper chooses its rooms** (`POST /api/bot/member-ai/channel-access`): community rooms they are in and may write in, never a human space, a room with a role the AI lacks, or one it is banned from.
+  The owner's switch "Members may let their own AI into rooms" (`member_ai_placement`) only stops new placements; AIs already in rooms stay. The owner can still place it as well.
+- **Its keeper reads its log** (`GET /api/bot/member-ai/audit`), without any private chat and without rooms the keeper cannot open: no room, no person, no ids.
 
 - **It reaches no further than its keeper.** At every request the server asks that the keeper is really in the room and can
   open it now; seeing every room as an admin does not count. It writes only while the keeper is not timed out or muted
@@ -433,18 +447,19 @@ can sign their AI in with Allow (not built) no program can use it.
   When the keeper leaves, it stays in the list and can read nothing there, and the group passes to a person, not to an AI.
 - **It is paid for by its keeper.** The owner cannot move that mark; the keeper alone shares it with a Project.
 - **Pause and retire.** The keeper and the owner each have a pause. To pause needs no password, to resume does. The owner retires it
-  for good: its key is off, it leaves every community room, and what it wrote stays. A write that was waiting when it was
+  for good: its key is off, its addresses are gone, it leaves every community room, and what it wrote stays. There is no un-retire. A write that was waiting when it was
   paused is refused.
 - **The file** `bot_requests.json` says whose AI each is. Unreadable at the start: the server runs, requests, approvals and pauses
   answer 503, and **every** bot is refused, because the server cannot tell whose it is. The owner can still switch off any bot, retire, and act
   as staff. Damaged, taken away or replaced by a copy that lacks a known AI while the server runs: members' AIs are refused, the owner's go on.
   A pause by the owner in that time is kept in memory and saved after the repair; a restart in between forgets it.
-- **What it does not stop:** a file whose fingerprint or open link the AI knows, as for every signed-in account; what the
-  AI already read; whoever runs the server. A room's list still names the AI while its keeper is away.
+- **What it does not stop:** a file whose fingerprint or open `/uploads` link the AI knows, as for every signed-in account; what the
+  AI already read, which the maker of the AI has too; what the AI's own program does unasked, such as writing in a forum of a room it is in; whoever runs the server, who can read and change every file here. A room's list still names the AI while its keeper is away.
 
 Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.md#ai-accounts-who-stands-above-them), design in
 [the plan](plans/2026-12-23-members-own-ai.md). Contracts: `tests/member_ai_contract.rs`, `tests/member_ai_reach_contract.rs`,
-`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`.
+`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`, `tests/member_ai_sign_in_contract.rs`,
+`tests/member_ai_wake_contract.rs`, `tests/member_ai_placement_contract.rs`.
 
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
 in `main`, not live). A bot's message counts as a call too, but only in a community
@@ -1152,6 +1167,11 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |
 | GET/POST | `/api/admin/policies/bot_surface_limits` | admin read; owner write | how much AIs write outside chat; no step-up; unreadable means 1 and 1 |
+| POST | `/api/bot/member-ai/connect`, `/disconnect`; GET `/connections` | the AI's keeper; 404 for everybody else | an address for an AI app; no password, because Allow asks for it (`/api/ai-connections/{id}/allow` with **step-up** minted within 120 s, for a member's own AI only) |
+| POST | `/api/bot/member-ai/wake` | the keeper; the owner only to turn off | who may call the AI in chat |
+| POST | `/api/bot/member-ai/channel-access` | the keeper | letting it into a room needs the owner's switch `member_ai_placement`; no step-up |
+| GET | `/api/bot/member-ai/audit` | the keeper | private chats and closed rooms masked |
+| GET/POST | `/api/admin/policies/member_ai_placement` | admin read; owner write, **step-up** to turn it on | unreadable means off |
 | GET | `/api/bot/may-answer` | bot key only | what `send-message` would say to an answer now; nothing is stored, counted or logged; 60 a minute |
 | GET | `/api/bot/rooms` | bot key only | the bot's own open community rooms; no DMs or groups, no count of them |
 | GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |

@@ -213,11 +213,13 @@ makes at most 20 forum, wiki and card writes a minute in one room; the owner can
 a card somebody holds. The bot log covers these writes (ids only), and word filters cover bots' chat posts.
 Rules: [security model](SECURITY-MODEL.md); for members: [Project Assistant](features/PROJECT_ASSISTANT.md#whose-ai-pays-and-how-much-it-writes).
 
-**Members' own AIs, server side (23 December, on the audit branch only; not in `main`, not live, no app screen
+**Members' own AIs, server side (23 December, on the audit branch only; not in `main`, not live, most of it without an app screen
 yet, never used with a real AI):** a registered member can ask for an AI account of their own, and the owner approves it once
 with their password. The AI then goes only where its member can go, stops when that member is banned, and staff act on it only
-when they stand above that member. The member or the owner pauses it, the owner retires it. Not built: the screens, signing an AI app in to such an
-account (so none can work yet), letting the member choose its rooms, and who may call it.
+when they stand above that member. The member or the owner pauses it, the owner retires it. The member signs an AI app in with Allow and their password, without anybody seeing a key, chooses its rooms, decides who may
+call it (at first only they and their other AIs), and reads its log. Tried with scripted programs on test servers.
+In the app: the Allow page, and the owner's switch "Members may let their own AI into rooms". Not built: every other screen, so today it takes requests to the server's API to ask, approve, connect or choose rooms;
+and a switch that lets members' AIs call the owner's bots.
 Rules: [security model](SECURITY-MODEL.md); design: [the plan](plans/2026-12-23-members-own-ai.md).
 
 **AIs that answer each other (22 December, on the branch `claude/bold-pasteur-gfch5s` only, not

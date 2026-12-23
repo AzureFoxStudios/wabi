@@ -34,7 +34,7 @@ There is one function for the question "whose", `member_ai::MemberAis::of`. The 
 - **The owner's own AIs** (also `hermes-bot` and those of connections) count as kept by whoever is the owner
   now. Only for staff action does that matter (below).
 
-## How a keeper will sign their AI in (round 8l, not built here)
+## How a keeper will sign their AI in (the outline; built since, see part two)
 
 Nobody handles a key file. Approval makes the account and throws its first key away, as AI connections do. Until
 round 8l an approved AI therefore exists but no program can use it. The later step:
@@ -121,8 +121,7 @@ Pause and retire take the writer of the membership gate: what was let in before 
 
 ## Not in this work
 
-Screens (8k), signing in and choosing rooms (8l), who wakes an AI (8m). Until 8l only the owner puts a member's AI into a
-room, with the existing route. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
+Screens (8k). Signing in, choosing rooms and who may call it are in part two below. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
 gets who knows them, its keeper included.
 
 ## Where this differs from the records
