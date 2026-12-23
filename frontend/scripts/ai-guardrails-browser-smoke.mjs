@@ -77,7 +77,8 @@ async function open(base, who, viewport = { width: 1200, height: 950 }) {
 	await page.locator('input[autocomplete="username"]').first().fill(who);
 	await page.locator('input[type="password"]').first().fill(password);
 	await page.keyboard.press('Enter');
-	await waitForAppShell(page); // also skips the first-time set-up an owner is taken to
+	// The owner of a new server is taken to the first-time set-up; this skips it, as a person would.
+	await waitForAppShell(page);
 	return page;
 }
 async function openTab(page, name) {

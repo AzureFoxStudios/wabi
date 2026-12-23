@@ -79,6 +79,7 @@ struct Cluster {
     configs: BTreeMap<u64, Arc<Config>>,
     servers: BTreeMap<u64, Server>,
     proxies: Vec<Proxy>,
+    _ports: Vec<Port>,
     peers: BTreeMap<u64, RecoveryPeer>,
     cuts: Cuts,
     reports: Vec<ServerReport>,
@@ -123,6 +124,29 @@ fn listen(address: SocketAddr) -> TcpListener {
     socket.bind(address).unwrap();
     socket.listen(128).unwrap()
 }
+/// A port for a node that is started, stopped and started again.
+///
+/// While a node is down nobody listens on its port, and the system may give a
+/// free port to any other socket: a sibling test's listener or an outgoing
+/// connection. The node then cannot come back ("address already in use"). A
+/// bound socket that never listens keeps the port out of that lottery, and
+/// `listen` may still take it because both allow the address to be reused.
+struct Port {
+    address: SocketAddr,
+    _held: Option<TcpSocket>,
+}
+impl Port {
+    fn reserve() -> Self {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        Self {
+            address: socket.local_addr().unwrap(),
+            // Other systems refuse a second socket on the same address.
+            _held: cfg!(target_os = "linux").then_some(socket),
+        }
+    }
+}
 impl Cluster {
     async fn new() -> Self {
         let root = tempfile::Builder::new()
@@ -132,11 +156,13 @@ impl Cluster {
         let cuts = Arc::new(RwLock::new(BTreeSet::new()));
         let mut advertised = BTreeMap::new();
         let mut listeners = BTreeMap::new();
+        let mut ports = Vec::new();
         let mut identities = BTreeMap::new();
         let mut peers = BTreeMap::new();
         for id in 1..=3 {
             let proxy = listen("127.0.0.1:0".parse().unwrap());
-            let backend = listen("127.0.0.1:0".parse().unwrap());
+            let port = Port::reserve();
+            let backend = listen(port.address);
             let identity = Arc::new(Identity::generate().unwrap());
             peers.insert(
                 id,
@@ -150,6 +176,7 @@ impl Cluster {
             );
             advertised.insert(id, proxy);
             listeners.insert(id, backend);
+            ports.push(port);
             identities.insert(id, identity);
             let path = root.path().join(format!("node-{id}"));
             std::fs::create_dir(&path).unwrap();
@@ -166,6 +193,7 @@ impl Cluster {
             configs: BTreeMap::new(),
             servers: BTreeMap::new(),
             proxies: Vec::new(),
+            _ports: ports,
             peers,
             cuts,
             reports: Vec::new(),
@@ -1536,12 +1564,14 @@ mod processes {
         let cuts = Arc::new(RwLock::new(BTreeSet::new()));
         let mut peers = BTreeMap::new();
         let mut binds = BTreeMap::new();
+        let mut ports = Vec::new();
         let mut ingress = BTreeMap::new();
         for id in 1..=3 {
             let ingress_listener = listen("127.0.0.1:0".parse().unwrap());
-            let bind_listener = listen("127.0.0.1:0".parse().unwrap());
-            binds.insert(id, bind_listener.local_addr().unwrap());
-            drop(bind_listener);
+            // Held until the end: the workers are killed and started again.
+            let port = Port::reserve();
+            binds.insert(id, port.address);
+            ports.push(port);
             let node_root = root.path().join(format!("node-{id}"));
             std::fs::create_dir(&node_root).unwrap();
             std::fs::set_permissions(&node_root, std::fs::Permissions::from_mode(0o700)).unwrap();
