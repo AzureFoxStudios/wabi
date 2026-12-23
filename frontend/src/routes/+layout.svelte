@@ -38,7 +38,7 @@
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
-	import { startUploadKeeper } from '$lib/uploads/uploadKeeper';
+	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
 		applyWabiNavTarget,
 		consumeWabiNavFromLocation,

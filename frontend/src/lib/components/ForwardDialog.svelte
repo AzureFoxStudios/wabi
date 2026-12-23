@@ -1,6 +1,6 @@
 ﻿<script lang="ts">
 	import { get } from 'svelte/store';
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import type { Message } from '$lib/socket';
 	import { channels, currentChannel, socket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';

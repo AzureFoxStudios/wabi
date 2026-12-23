@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';

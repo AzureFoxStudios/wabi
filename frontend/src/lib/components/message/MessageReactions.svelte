@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Message, Emoji, User } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { reactionPresentation } from './reactionPresentation';

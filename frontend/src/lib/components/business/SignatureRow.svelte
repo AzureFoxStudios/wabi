@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import type { ItemSignature } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';

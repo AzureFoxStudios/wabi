@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
   export let src = '';
   export let alt = $_('image_viewer.default_alt');

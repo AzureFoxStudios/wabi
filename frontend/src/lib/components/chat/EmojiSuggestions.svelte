@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import type { Emoji } from '$lib/socket-types';
 
 	export let suggestions: Emoji[] = [];

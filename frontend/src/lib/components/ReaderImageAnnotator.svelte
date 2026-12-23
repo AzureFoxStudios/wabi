@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';

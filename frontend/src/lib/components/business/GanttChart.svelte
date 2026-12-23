@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { projects, sprints, todos } from '$lib/business/store';
 	import type { Project, Sprint, Todo } from '$lib/business/types';
 	import PlannerAvatar from './PlannerAvatar.svelte';

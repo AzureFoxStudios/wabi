@@ -14,7 +14,7 @@
 	  page (with Export recovery when a document is open), never text after the editor.
 -->
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onMount, onDestroy, tick as settle } from 'svelte';
 	import DOMPurify from 'dompurify';
 	import { marked } from 'marked';

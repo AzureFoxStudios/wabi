@@ -1,5 +1,5 @@
 <script context="module" lang="ts">
-	import { fetchUpload } from '$lib/uploads/fetchSigned';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import type { ZipPreviewMetadata as ZipPreviewCacheValue } from '$lib/zip/zipPreview';
 	const CACHE_TTL_MS = 10 * 60 * 1000;
 	const CACHE_MAX_ITEMS = 120;

@@ -1,4 +1,4 @@
-import { signUploadUrl } from './uploads/uploadLinkStore';
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 import { get } from 'svelte/store';
 import { getAuthToken } from './authSession';
 import { getServerUrl } from './serverUrl';

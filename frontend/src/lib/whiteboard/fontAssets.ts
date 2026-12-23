@@ -1,4 +1,4 @@
-import { fetchUpload } from '../uploads/fetchSigned';
+import { fetchUpload } from '../fileLinks/fetchSigned';
 import { writable } from 'svelte/store';
 import { getAuthToken, getGuestSessionId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';

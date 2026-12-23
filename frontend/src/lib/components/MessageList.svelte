@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';

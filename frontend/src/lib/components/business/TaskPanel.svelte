@@ -13,7 +13,7 @@
 	 *
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy, onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { todos, projects, updateTodo, type Todo } from '$lib/business';

@@ -1,4 +1,4 @@
-import { replacementUrl, shownUrl } from '../uploads/uploadLinkStore';
+import { replacementUrl, shownUrl } from '../fileLinks/uploadLinkStore';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
 import type { BBox, Handle } from './coords';

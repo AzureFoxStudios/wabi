@@ -13,7 +13,7 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { showToast } from '$lib/toast';
 	import { signOutSequence } from '$lib/endServerSignIn';
-	import { followFileRules } from '$lib/uploads/uploadKeeper';
+	import { followFileRules } from '$lib/fileLinks/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
 		import {
 		clearAuthSession,

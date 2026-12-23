@@ -1,4 +1,4 @@
-import { fetchUpload } from '$lib/uploads/fetchSigned';
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { downscaleImageFile } from '$lib/imageResize';

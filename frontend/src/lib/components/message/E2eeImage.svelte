@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { fetchUpload } from '$lib/uploads/fetchSigned';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { onDestroy } from 'svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';

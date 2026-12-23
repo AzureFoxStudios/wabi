@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { fetchUpload } from '$lib/uploads/fetchSigned';
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy } from 'svelte';
 	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
 	import {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { signUploadUrl } from '$lib/uploads/uploadLinkStore';
+	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';

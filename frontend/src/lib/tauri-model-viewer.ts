@@ -1,4 +1,4 @@
-import { fetchUpload } from '$lib/uploads/fetchSigned';
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopTauri } from './tauri-platform';
 

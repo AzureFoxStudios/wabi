@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { get } from 'svelte/store';
 	import { _ as t } from '$lib/i18n';
 	import { emojis, getSocket, connected } from '$lib/socket';

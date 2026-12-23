@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
-	import { fetchUpload } from '$lib/uploads/fetchSigned';
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { buildReverseImageSearchUrl, getReverseImageSearchProvider } from '$lib/imageUtilities';
 

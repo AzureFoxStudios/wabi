@@ -1,4 +1,4 @@
-import { signUploadUrl } from './uploads/uploadLinkStore';
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plainUploadUrl } from '$lib/uploads/uploadLinks';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { albumsHint, type KeepReason } from '$lib/privacy/contentEgress';
 	import type { Message, FileAttachment } from '$lib/socket';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';

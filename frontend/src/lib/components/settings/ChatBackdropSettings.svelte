@@ -9,7 +9,7 @@
 	  `customTheme.backgroundImage` is still read as a fallback and never deleted here.
 -->
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';

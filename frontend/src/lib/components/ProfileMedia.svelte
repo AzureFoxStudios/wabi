@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { replacementUrl } from '$lib/uploads/uploadLinkStore';
+	import { replacementUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { profileMotionAllowed } from '$lib/profileAppearance';
 	let { src, alt = '', class: className = '', style = '', decorative = false }: {
 		src: string; alt?: string; class?: string; style?: string; decorative?: boolean;

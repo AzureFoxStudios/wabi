@@ -76,7 +76,7 @@ try {
 		resolve: { dedupe: ['svelte'], alias: [
 			{ find: '$app/environment', replacement: path.join(fixture, 'environment.js') },
 			{ find: '$lib/serverUrl', replacement: path.join(fixture, 'serverUrl.js') },
-			{ find: '$lib/uploads/uploadLinkStore', replacement: path.join(fixture, 'uploadLinkStore.js') },
+			{ find: '$lib/fileLinks/uploadLinkStore', replacement: path.join(fixture, 'uploadLinkStore.js') },
 			{ find: '$lib/authSession', replacement: path.join(fixture, 'authSession.js') },
 			{ find: '$lib/mobileTabQueue', replacement: path.join(fixture, 'tabQueue.js') },
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },

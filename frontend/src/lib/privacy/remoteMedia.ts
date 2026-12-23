@@ -17,7 +17,7 @@
  *    inline player for decrypted media must first refuse bodies that start with #EXTM3U.
  */
 import { getServerUrl } from '$lib/serverUrl';
-import { signUploadUrl } from '$lib/uploads/uploadLinkStore';
+import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 
 /** The origins that count as "this Wabi server": the page, and the server it talks to. */
 export function wabiOrigins(): string[] {

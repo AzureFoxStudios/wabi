@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { fetchUpload } from '$lib/uploads/fetchSigned';
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { onDestroy, untrack } from 'svelte';
 	import ModelViewer3D from './ModelViewer3D.svelte';
 

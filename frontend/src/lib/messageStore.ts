@@ -3,7 +3,7 @@
  * Core message state and operations
  */
 
-import { plainUploadText, plainUploadUrl } from './uploads/uploadLinks';
+import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';

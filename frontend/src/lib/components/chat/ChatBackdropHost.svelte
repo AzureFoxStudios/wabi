@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { themeStore, backgroundImageSetting, resolveEffectiveBackgroundImage } from '$lib/theme/themeStore';
 	import { onMount } from 'svelte';
 	import ChatBackdrop from './ChatBackdrop.svelte';

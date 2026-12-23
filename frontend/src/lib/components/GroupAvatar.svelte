@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { currentUser } from '$lib/socket';
 	import type { Channel, User } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';

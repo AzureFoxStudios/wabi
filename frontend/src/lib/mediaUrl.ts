@@ -1,5 +1,5 @@
 import { getServerUrl } from './serverUrl';
-import { signUploadUrl } from './uploads/uploadLinkStore';
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 
 /**
  * Resolve server-relative media URLs (e.g. `/uploads/<uuid>.png`) against the
@@ -16,7 +16,7 @@ import { signUploadUrl } from './uploads/uploadLinkStore';
  * Other sites, data:, blob:, and tauri: URLs pass through unchanged.
  *
  * A file of the server comes back with a signed link when the server wants one
- * (`uploads/uploadLinks.ts`). The result is for showing only: never store it,
+ * (`fileLinks/uploadLinks.ts`). The result is for showing only: never store it,
  * send it, or use it as a key.
  */
 export function mediaUrl(url: string | null | undefined): string {

@@ -5,7 +5,7 @@
  * for smooth migration. Once all components use semantic tokens, legacy layer
  * can be removed.
  */
-import { shownUrl } from '../uploads/uploadLinkStore';
+import { shownUrl } from '../fileLinks/uploadLinkStore';
 
 import type { Theme } from './themes';
 import { applyRoles } from './roles';

@@ -1,4 +1,4 @@
-import { fetchUpload } from '$lib/uploads/fetchSigned';
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 
 export type ThreadMode = 'auto' | 'always' | 'off';
 export type ViewMode = 'textured' | 'normal' | 'wireframe-lines';

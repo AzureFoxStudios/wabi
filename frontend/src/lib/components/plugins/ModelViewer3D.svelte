@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { signedUploadUrl } from '$lib/uploads/uploadLinkStore';
+  import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
   import { onMount } from 'svelte';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';

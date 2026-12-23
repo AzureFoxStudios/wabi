@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import ScreenSharePreview from './ScreenSharePreview.svelte';
 	import VoiceStaffMenu from './VoiceStaffMenu.svelte';
 	import VoiceRestrictionLine from '$lib/components/VoiceRestrictionLine.svelte';

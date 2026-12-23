@@ -1,4 +1,4 @@
-import { shownUrl } from './uploads/uploadLinkStore';
+import { shownUrl } from './fileLinks/uploadLinkStore';
 import { marked } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).

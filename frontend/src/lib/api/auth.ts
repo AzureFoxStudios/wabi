@@ -1,4 +1,4 @@
-import { clearUploadLinks } from '../uploads/uploadLinkStore';
+import { clearUploadLinks } from '../fileLinks/uploadLinkStore';
 import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';

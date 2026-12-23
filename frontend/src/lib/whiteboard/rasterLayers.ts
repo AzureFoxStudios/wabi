@@ -1,4 +1,4 @@
-import { fetchUpload } from '../uploads/fetchSigned';
+import { fetchUpload } from '../fileLinks/fetchSigned';
 import { get } from 'svelte/store';
 import { boardStore } from './boardStore';
 import { uploadWhiteboardImage } from './imageImports';

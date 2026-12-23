@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { shownUrl } from '$lib/uploads/uploadLinkStore';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import type { RenderTile } from '$lib/callRenderModel';

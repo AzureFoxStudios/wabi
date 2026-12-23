@@ -1,4 +1,4 @@
-import { signUploadUrl } from '$lib/uploads/uploadLinkStore';
+import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 import { getServerUrl } from '$lib/serverUrl';
 import { MediaAlbumApiError, type MediaAlbum, type MediaAlbumItem } from '$lib/api/albums';
 

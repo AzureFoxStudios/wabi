@@ -1,5 +1,5 @@
-import { plainUploadUrl } from '$lib/uploads/uploadLinks';
-import { fetchUpload } from '$lib/uploads/fetchSigned';
+import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { get, writable } from 'svelte/store';
 import { activeServerUrl, getServerUrl } from './serverUrl';
 import { authSessionGeneration, getAuthToken, getStoredDbUserId, onAuthSessionCleared } from './authSession';

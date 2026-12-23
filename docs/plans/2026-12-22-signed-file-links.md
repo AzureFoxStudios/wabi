@@ -79,5 +79,5 @@ the server's icon and banner, and the front-page pictures that `GET
 
 Server: `message_delete_upload_contract`, `upload_link_contract`,
 `upload_range_contract` (unchanged), `regional_upload_cache_contract`. App:
-`src/lib/uploads/*.test.ts`, `scripts/signed-file-links-browser-smoke.mjs` and
+`src/lib/fileLinks/*.test.ts`, `scripts/signed-file-links-browser-smoke.mjs` and
 `scripts/upload-links-setting-browser-smoke.mjs`.

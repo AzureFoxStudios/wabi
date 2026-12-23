@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { signedUploadUrl } from '$lib/uploads/uploadLinkStore';
+	import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onDestroy } from 'svelte';
 	import ModelViewer3D from './ModelViewer3D.svelte';
