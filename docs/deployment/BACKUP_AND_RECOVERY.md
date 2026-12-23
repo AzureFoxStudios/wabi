@@ -603,7 +603,7 @@ On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` to
 | Bots | Answered one message as often as they liked, guests too | Answer a message once, and no guest | No setting |
 | Bots | No limit outside chat | 20 writes a minute in a room, 10 forum posts in a row | Server Center, AI |
 | Everybody who votes in forums | Every press of a vote button counted | One vote per account, which can be switched. **Old scores are counted once more at the first start**, so a score with repeated presses goes down | No setting |
-| Bots | Each press counted in forums | All AI accounts of one member count as one vote; the score names them; none counts in a human space | The room's mark |
+| Bots | Each press counted in forums | All AI accounts of one member count as one vote; the score names them; none counts where AI accounts are kept out | The room's mark |
 | Bots in a private chat * | Could write notes, boards and files | Not until its people allow it | In that chat |
 | AIs in a room already marked "AI space" | Answered only people | Answer each other there, within limits. **This can cost money.** | Server Center, AI, or the room's mark |
 | Everybody with a private chat | "Delete" took it away from both | Only from the person who deletes it | No setting |
