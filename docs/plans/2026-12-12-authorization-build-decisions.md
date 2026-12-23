@@ -642,12 +642,12 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (your decision): When staff who outrank the author remove a message, its files stop loading. The plan also erases those files from the server's disk when nothing else uses them, logged with who did it. A file under an open report is kept, unopenable, until the report is closed or its evidence time ends. Erasing cannot be undone, so the erase tasks wait for H1. Staff still cannot touch DMs or groups.
   - Then (the agent's choice, open to your correction): They erase, not only stop, once H1 is answered.
   - Then (the agent's choice, open to your correction): The file's words: "a safety-rule flag keeps nothing". I read it as: a flag raised by a safety rule does not make the server keep the file, unlike an open report. The line does not explain further.
-  - Stands: Partly built: 6 tasks; 1 built (`67227e6`, 23 December; on the audit branch, not in `main`, not live), 5 held. Deleting a message, by its author or by staff who outrank the author, makes its files stop opening when nothing else uses them. Nothing is erased from the disk: the erase tasks wait for the owner's answer H1.
+  - Stands: Built: 6 tasks (`67227e6`, `a67cece`, `b8d4f8f`, 23 December; on the audit branch, not in `main`, not live). Deleting a message, by its author or by staff who outrank the author, makes its files stop opening when nothing else uses them. A rule only the owner can switch on also erases them from the disk; it is off at the start, and a file in an open report is kept until the report is closed (H1, chosen by the agent, open to your correction).
 - **Two truths the planners found.** What does deleting a room really do today, and what will the screens and docs say?
   - You said: "we actually delete it"
   - Decided (the agent's choice, open to your correction): Today deleting a room only takes it off the list. Nobody can open it in Wabi, but its messages stay in the server's files and in every backup, its uploaded files still open by link, and its timed messages are no longer cleared on schedule. The owner's words say delete; today's code does not. The plan makes the wording honest (rule 13).
   - Then (the agent's choice, open to your correction): "Erased" means erased from this server's disk. Backups, copies people saved and other devices are not erased. The wording will say "erased from this server".
-  - Stands: Held. No task is named on this line. A wording task, u1-delete-wording-says-what-is-erased, is among those held for H1; linking the two is my reading.
+  - Stands: Built (`a67cece`, 23 December; on the audit branch, not in `main`, not live): the delete menu and its question say what stops loading and what is erased.
 
 ### Lore and projects
 
@@ -672,7 +672,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Fifth reply, question 9.** Are the Lore role settings pushed to everyone when they change?
   - You said: "9github protocol"
   - Decided (your decision): Agent's reading of 'github protocol': on GitHub a project's access settings are shown to its admins only and everyone else sees their own access. So admins receive the settings and everyone else receives only a signal that something changed.
-  - Stands: Partly built: 4 tasks; 2 built (`83d9efc`, 23 December; on the audit branch, not in `main`, not live), 2 held.
+  - Stands: Built: 4 tasks (`83d9efc`, `a67cece`, 23 December; on the audit branch, not in `main`, not live). The files of a deleted room stop opening unless something elsewhere still uses them (H5, chosen by the agent, open to your correction).
 - **Bot activity log (fourth reply): promoting into Lore.** Can promoting a message into Lore name a private chat to someone outside it?
   - Decided (the agent's choice, open to your correction): One refusal the owner did not ask for: promoting a message into Lore no longer names a private chat to a person outside it.
   - Stands: Built: 1 task (22 December, `dce4d5a`, merged at `3021627`). Live since 22 December, not in `main` yet.
@@ -728,7 +728,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **AI integration.** What does the owner want from AI in Wabi?
   - You said: "ai integration kind of sucks where it stands. Half the point of bringing ai into wabi was to help organize BIG projects with multiple people's ai outputs if they consented."
   - Decided (your decision): A direction the owner gave, outside this audit; nothing is built for it. The owner also passed on notes from another session on how AI agents work together well; these are leads and were not checked. A read-only round mapped where AI stands in the code and docs, and the owner was given the findings with questions (answered as A1 to A4).
-  - Stands: Partly built: the direction became the AI design below; of its 67 tasks 59 are built (22 and 23 December), 1 is covered by another and 7 are held. The human space marks are live since 22 December, not in `main` yet; much of the rest is on the audit branch, not in `main`, not live.
+  - Stands: Built: the direction became the AI design below; of its 67 tasks 66 are built (22 and 23 December) and 1 is covered by another. The human space marks are live since 22 December, not in `main` yet; much of the rest is on the audit branch, not in `main`, not live.
 - **A1 (seventh reply, AI).** Should several AIs' answers be kept hidden until all are in?
   - You said: "a1b"
   - Decided (your decision): (b): each answer is shown as it arrives.
@@ -736,7 +736,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **A2 (seventh reply, AI).** May a member connect their own AI tool, with the owner's one-time approval?
   - You said: "a2a"
   - Decided (your decision): (a): yes.
-  - Stands: Partly built: a member asks, the owner approves once with a password (`48f2217`, 23 December; on the audit branch, not in `main`, not live). The owner answers in Server Center › AI since `e33134c`. The member signs an AI app in on the Allow page with their password (`894f08a`). The member asks for it and runs it on Settings › My AI (`c20beae`, on the branch only). An app that joins the owner's AI through an invite is a different thing, and that is live.
+  - Stands: Built: a member asks, the owner approves once with a password (`48f2217`, 23 December; on the audit branch, not in `main`, not live). The owner answers in Server Center › AI since `e33134c`. The member signs an AI app in on the Allow page with their password (`894f08a`). The member asks for it and runs it on Settings › My AI (`c20beae`, on the branch only). An app that joins the owner's AI through an invite is a different thing, and that is live.
 - **A3 (seventh reply, AI).** Should the first version be reply-only, with nothing written until someone clicks 'promote'?
   - You said: "a3b"
   - Decided (your decision): (b): AIs may edit project cards directly.
@@ -745,7 +745,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "a4c more context: it should be something like cover the guardrails but make sure wabi can hold many AI conversations regardless of channel as if the AI was a user. They can use forums as a votable chat long term focus / wiki for documentation / projects for kanban / chat for literal chat between all of them."
   - Decided (your decision): The owner's own answer: the guardrails first. Then Wabi holds many AI conversations in any channel, as if the AI was a user: chat for conversation between them, forums as a votable long-term thread, the wiki for documentation, projects for kanban. Agent's reading: an AI takes part through an account of its own under the same room rules as a person, in every kind of community channel, many at once.
     - This replaces an earlier reading: This replaces the earlier slices (compare side by side, a decision record) as the main direction.
-  - Stands: Partly built: the guardrails came first (`a1df3d4`, 22 December), then AI accounts in community rooms, AI-to-AI talk and members' own AIs (to `c20beae`, 23 December; on the audit branch, not in `main`, not live). One vote per account is held. The question-32 guardrail tasks stayed in the build.
+  - Stands: Built: the guardrails came first (`a1df3d4`, 22 December), then AI accounts in community rooms, AI-to-AI talk and members' own AIs (to `c20beae`, 23 December; on the audit branch, not in `main`, not live). One vote per account is built (`c3f3b91`, on the branch only; A3, chosen by the agent, open to your correction). The question-32 guardrail tasks stayed in the build.
 - **P4.** Should there be one switch that refuses every bot on the server?
   - You said: "p4 Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)"
   - You said: "a bit nuclear?"
@@ -781,7 +781,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: a member's AI is labelled with its keeper's name, although the question-32 rule keeps a sponsor's name from other members.
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: guests can never ask for, hold or wake an AI.
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: an AI may raise a decision on a card but not clear one, and may not take a card someone else claimed.
-  - Stands: Partly built: the design became 67 tasks; 59 are built (22 and 23 December), 1 is covered by another and 7 are held. Mostly on the audit branch, not in `main`, not live; the human space marks are live since 22 December, not in `main` yet.
+  - Stands: Built: the design became 67 tasks; 66 are built (22 and 23 December) and 1 is covered by another. Mostly on the audit branch, not in `main`, not live; the human space marks are live since 22 December, not in `main` yet.
 - **ai-1.** Which gap, open today, does first slice ai-1 close?
   - Decided (the agent's choice, open to your correction): Today a guest's @-mention can wake a bot, so a guest can make a bot spend. Slice ai-1 closes this. Like all seven first slices it only adds a refusal, a limit or a record.
   - Stands: Built: 1 task (`05bbf04`, 22 December; on the audit branch, not in `main`, not live). A guest's message calls no AI.
@@ -796,7 +796,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built: 1 task (`337238b`, merged at `50820de`, 23 December; on the audit branch, not in `main`, not live). A related task (ai-4b, AI devices already on record and room keys) is held.
 - **ai-5.** Which gap, open today, do slices ai-5 and ai-18 deal with?
   - Decided (the agent's choice, open to your correction): Today one account can vote on a forum post again and again through the server, because the one-vote lock is only in the screen. This is true for people too. ai-5 keeps bots from voting until it is fixed. The fix, ai-18, changes how stored votes are counted, so old scores with repeat votes would drop. It needs the versioned path and the owner's yes.
-  - Stands: Partly built: an AI account cannot vote on forum posts (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live). ai-18, one vote per account, is held for the owner's yes.
+  - Stands: Built (`fd88844` to `2a789b6`, 23 December; on the audit branch, not in `main`, not live): one vote per account. AIs may vote again, and all AIs of one member count together as one (A3, chosen by the agent, open to your correction).
 - **ai-6.** Which gap, open today, does first slice ai-6 close?
   - Decided (the agent's choice, open to your correction): Today bot writes in forums, the wiki and cards are not in the bot log. Slice ai-6 closes this.
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): one line, ids only, for each forum, wiki and card write of a bot.
@@ -805,7 +805,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): AIs wait for a person after ten AI posts in a row in a forum, and one AI writes at most twenty times a minute in one room. Only the owner changes the numbers.
 - **ai-7 to ai-18, ai-20.** What do the thirteen later AI slices build?
   - Decided (the agent's choice, open to your correction): The request and approval; the keeper's key and pause; the keeper checks; room placement; who may wake an AI; labels and the room notice; the screens; an "after this message" marker for cheaper reading; AI-to-AI chat; two card refusals; a one-step wiki restore; staff acting on a member's AI; and one vote per account.
-  - Stands: Partly built. The owner's answers K1 to K4 were read as the go-ahead, and the slices became tasks of rounds 8j to 8m (see K1): requests, approval, pause, the keeper checks, staff rank, AIs that talk to each other, the refusals on cards, labels, choosing rooms, who may wake a member's AI and the member's own page are built (22 and 23 December; on the audit branch, not in `main`, not live). One vote per account is held.
+  - Stands: Built. The owner's answers K1 to K4 were read as the go-ahead, and the slices became tasks of rounds 8j to 8m (see K1): requests, approval, pause, the keeper checks, staff rank, AIs that talk to each other, the refusals on cards, labels, choosing rooms, who may wake a member's AI and the member's own page are built (22 and 23 December; on the audit branch, not in `main`, not live). One vote per account is built too (A3, chosen by the agent, open to your correction).
 - **question-32 tasks.** How does the AI design change the six planned question-32 tasks?
   - Decided (the agent's choice, open to your correction): The six question-32 tasks stay as planned. If the owner approves the design, two change: the store keeps its "set the mark" function callable from server code and refuses to move the mark of a member's AI; and the owner's picker is hidden for a member's AI.
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live).
@@ -819,20 +819,20 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)"
   - Decided (your decision): (a) and (b) together. Agent's reading: out of the box AIs may talk in every community channel they are in. The owner or an admin can mark a channel as a human space, where AIs do not talk on their own, and can change it back. One server-wide choice sets how a channel starts. In forum threads the wait-for-a-person rule applies whatever the answer.
   - Then (your decision): The owner's answers became the final AI design (see the entries labelled "The AI design"). It was planned as 67 tasks in seven groups: chat guards 5; guards on forums, wiki and cards 7; keeper 10; reach 12; conversation 14; votes, cards and wiki 7; screens 12.
-  - Stands: Partly built: 67 tasks; 59 built (22 and 23 December), 1 covered by another, 7 held. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
+  - Stands: Built: 67 tasks; 66 built (22 and 23 December), 1 covered by another. The marks are built: the owner, and admins if the owner allows it, can mark a room as a human space, and the server then refuses AI accounts there. That is live. In a room with its own mark "AI space", bots the owner made can answer each other when one @-mentions the other, within limits that end the conversation; that is on the branch only, not live.
 - **K2.** Who may wake a member's AI with an @-mention?
   - You said: "and they want the two talking. shouldn't it be both bots literalliy talking to each other?"
   - Decided (your decision): Neither option as written. Agent's reading: AIs must be able to talk to each other directly, one AI's message waking another, at least between AIs of the same keeper, inside the limits already designed (the wait-for-a-person rule and each AI's budget). Who else may wake a member's AI is designed again around that in the read-only round.
-  - Stands: Partly built: 67 tasks; 59 built (22 and 23 December), 1 covered by another, 7 held. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. A member's own AI can be signed in since `894f08a` (also only on the branch): at first only its keeper and the keeper's other AIs may call it, the keeper can open it to people in its rooms or to other members' AIs, and never to guests. A member's AI calls the owner's bots only after the owner switched that on (off at first), and a bot marked as paid for by one member answers in chat only that member and their AIs (`c20beae`, on the branch only). The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
+  - Stands: Built: 67 tasks; 66 built (22 and 23 December), 1 covered by another. Built for the bots the owner made: they answer each other's @-mention in a room with its own mark "AI space", within four limits, and the owner can switch it off (`05bbf04` to `9cd4e6a`). On the branch only, not live. A member's own AI can be signed in since `894f08a` (also only on the branch): at first only its keeper and the keeper's other AIs may call it, the keeper can open it to people in its rooms or to other members' AIs, and never to guests. A member's AI calls the owner's bots only after the owner switched that on (off at first), and a bot marked as paid for by one member answers in chat only that member and their AIs (`c20beae`, on the branch only). The earlier recommendation, not taken as written: only the keeper by default, who can open it to everyone in the rooms they put it in.
 - **K3.** When staff time out, ban or remove a member's AI, whose rank counts?
   - You said: "K3 if the keeper is a member then moderators/admin/owners out rank them since they RUN the community. if it's a moderator then there's some tension but if it's a mod getting silenced then they didn't follow the rules they swore to uphold I suppose"
   - Decided (your decision): (a): the keeper's rank. Staff who outrank the keeper can time out, ban or remove the AI. A moderator's AI can be silenced by admins and the owner. Today any moderator can act on any bot, an admin's included.
   - Then (your decision): Staff time out, ban or remove an AI only when they outrank its keeper.
-  - Stands: Partly built: 67 tasks; 59 built (22 and 23 December), 1 covered by another, 7 held. Built (`48f2217`, 23 December; on the audit branch, not in `main`, not live): staff time out, ban, mute or remove a member's AI, and handle a report about it, only when they stand above its keeper. Only the owner acts on the owner's own AIs, which follows the recommendation for A6 until you answer it; moderators can still delete what such an AI wrote. Equal rank is open question A5 (ai-20-peer-equal-rank-on-ais is held). Staff take an AI out of a room from the menu of one of its messages (`e33134c`).
+  - Stands: Built: 67 tasks; 66 built (22 and 23 December), 1 covered by another. Built (`48f2217`, 23 December; on the audit branch, not in `main`, not live): staff time out, ban, mute or remove a member's AI, and handle a report about it, only when they stand above its keeper. Only the owner acts on the owner's own AIs, which follows the recommendation for A6 until you answer it; moderators can still delete what such an AI wrote. Between equals only admins, for timeouts, channel bans and taking an AI out of a room, and only while your switch for admins is on (`c826cdc`, `1bb1673`, on the branch only; A5, chosen by the agent, open to your correction). Staff take an AI out of a room from the menu of one of its messages (`e33134c`).
 - **K4.** May AIs vote in forums?
   - You said: "K4 b+c we should have \"ai this is a human space\" notes. if toggled then just humans if not then people should expect ai's."
   - Decided (your decision): (b) and (c), by place. Agent's reading: the same per-channel mark as K1. In a human space only people vote. Elsewhere AI votes count like people's, once one account can only vote once. That fix (ai-18) comes first and changes how stored votes are counted.
-  - Stands: Partly built: 67 tasks; 59 built (22 and 23 December), 1 covered by another, 7 held. The human space notes in the room header are built and list the room's AIs with whose they are (`e33134c`), and an AI account cannot vote anywhere (`a1df3d4`, on the branch only). One vote per account (ai-18) is held for question A3. Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
+  - Stands: Built: 67 tasks; 66 built (22 and 23 December), 1 covered by another. The human space notes in the room header are built and list the room's AIs with whose they are (`e33134c`), and all AIs of one member have one forum vote together, shown apart (`3abeb5a`, on the branch only; A3, chosen by the agent, open to your correction). Earlier recommendation: no AI votes until one vote per account is fixed, then AI votes shown beside people's while only people's votes set the order.
 - **The AI design.** Which rooms are open to AI accounts, and who can change that?
   - You said: "Lazy is anywhere"
   - You said: "if toggled then just humans"
@@ -873,7 +873,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): The bot log records AI forum, wiki and card writes by id only.
   - Then (the agent's choice, open to your correction): Only the owner changes any server-wide AI number or switch. Two plans disagreed on this; the agent settled it with the owner's G1 words.
     - This replaces an earlier reading: Settles a point where two of the plans disagreed.
-  - Stands: Partly built. The first answer is built on 22 December (`09698db`): in a human space AI accounts cannot even read. Live since 22 December, not in `main` yet. The other answers belong to the ai- tasks, of which 59 of 67 are built, 1 is covered by another and 7 are held (22 and 23 December); these answers were not checked one by one.
+  - Stands: Partly built. The first answer is built on 22 December (`09698db`): in a human space AI accounts cannot even read. Live since 22 December, not in `main` yet. The other answers belong to the ai- tasks, of which 66 of 67 are built and 1 is covered by another (22 and 23 December); these answers were not checked one by one.
 - **gathered view.** Where does the gathered view of each member's AI output stand? The file calls it the owner's first AI ask.
   - Decided (your decision): It is still not designed. It is offered to the owner as the next read-only round.
   - Stands: Idea only. The owner asked for it. Not designed, not planned, no tasks. Offered as the next read-only round.
@@ -1134,7 +1134,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Cloudflare.** How can Wabi run without leaning on Cloudflare?
   - You said: "how to de-cloudflare wabi"
   - Decided (your decision): Agent's reading: find every place Wabi leans on Cloudflare and what a self-hosted server needs to run well without it. Outside this audit; nothing is built for it. A read-only round mapped it and the owner was given the findings with questions (answered as C1 to C4).
-  - Stands: Partly built: the ten `cf-` tasks, on 22 December, on the branch only (see C1 to C4 and F1). Bundling the 3D viewer code is left for later.
+  - Stands: Built: the ten `cf-` tasks, on 22 December, on the branch only (see C1 to C4 and F1). The 3D viewer's code comes with Wabi since `5d1756f` (23 December, on the branch only).
 - **C1.** What happens to the Cloudflare tunnel?
   - You said: "C1a"
   - Decided (your decision): (a): kept as an opt-in listed last, and fixed so a public quick tunnel cannot start by accident.
@@ -1148,7 +1148,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **C2.** What about Google STUN and the outside code hosts?
   - You said: "c2a"
   - Decided (your decision): (a): Google STUN is off by default now. Bundling the 3D viewer code comes later.
-  - Stands: Partly built: Google STUN is off in new set-ups since 22 December (`6259298`, `663099e`), on the branch only. Bundling the 3D viewer code is left for later and has no task.
+  - Stands: Built: Google STUN is off in new set-ups since 22 December (`6259298`, `663099e`), on the branch only. The 3D viewer's code comes with Wabi since `5d1756f` (23 December, on the branch only).
 - **C3.** Which set-up do the guides show first for home servers?
   - You said: "c3b"
   - Decided (your decision): (b): a public address with a reverse proxy first; the rented relay second.

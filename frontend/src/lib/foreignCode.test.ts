@@ -7,6 +7,7 @@
  */
 import { expect, test } from 'bun:test';
 import { Glob } from 'bun';
+import { withoutComments } from './withoutComments';
 
 const FRONTEND = new URL('../../', import.meta.url).pathname;
 const text = (path: string) => Bun.file(path).text();
@@ -32,7 +33,7 @@ const EXPLAINED: Record<string, string> = {
 };
 
 export function foreignCode(source: string): string[] {
-	const code = source.replace(/^\s*(?:\/\/|\*|\/\*|<!--).*$/gm, '');
+	const code = withoutComments(source);
 	return WAYS.filter(({ find }) => find.test(code)).map(({ way }) => way);
 }
 
@@ -58,6 +59,10 @@ test('it knows code from another host when it sees it', () => {
 		["document.createElement<HTMLScriptElement>('script')", WAYS[8].way],
 		["document.createElement('link')", WAYS[8].way],
 		['<script defer src="/x.js"></script>', WAYS[8].way],
+		['<!-- old --><script src="https://files.example/x.js"></script>', WAYS[8].way],
+		['/* old */ const m = await import(url);', WAYS[4].way],
+		['	 */ const m = await import(url);', WAYS[4].way],
+		['	*parts() { yield import(url); }', WAYS[4].way],
 		["@import url('https://files.example/a');", WAYS[9].way],
 		['<link href="https://files.example/a" rel="stylesheet">', WAYS[9].way],
 		["@font-face { src: url(https://files.example/a) }", WAYS[10].way]
