@@ -1423,3 +1423,15 @@ export async function fetchLoreGuestAccess(token: string): Promise<boolean> {
 		return false;
 	}
 }
+
+/**
+ * This person's own Lore rights, as the server enforces them. null: an older server, which cannot
+ * say. Anything else that goes wrong throws.
+ */
+export async function fetchMyLoreAccess(token: string): Promise<string[] | null> {
+	const res = await fetchWithTimeout(loreUrl('/my-access'), { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+	if (res.status === 404) return null;
+	const rights = res.ok ? ((await res.json()) as { capabilities?: unknown }).capabilities : undefined;
+	if (!Array.isArray(rights)) throw new Error(`Lore rights could not be read (${res.status})`);
+	return rights.filter((right): right is string => typeof right === 'string');
+}

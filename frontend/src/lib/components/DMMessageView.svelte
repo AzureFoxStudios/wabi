@@ -15,7 +15,10 @@
 	import { get } from 'svelte/store';
 	import { getAuthToken } from '$lib/authSession';
 	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
+	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
+	import { confirmAction } from '$lib/confirm';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import { getLineDmResolvedProfile, lineDmAddonStore } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
@@ -96,7 +99,7 @@
 		keepCase: true,
 		onSelect: () => void setRetention(option.value)
 	}) as MenuEntry);
-	$: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
+	$: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
 	// per conversation state, and a failure leaves the gate and its button in place.
 	const autoGateTried = new Set<string>();
@@ -117,14 +120,14 @@
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
 	$: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
-	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && e2eeStatus.missingUserIds.length === 0 && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
-	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0);
+	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
 		{ id: 'map', label: 'Open map', icon: 'map', onSelect: () => void openPreferredMapSurface() },
 		{ id: 'pay', label: 'Request a payment', icon: 'send', disabled: !paymentButtonEnabled, hint: paymentButtonEnabled ? undefined : 'Registered accounts only', onSelect: () => openPaymentSheet() },
 		...(canEncrypt
-			? [{ id: 'encrypt', label: e2eeBusy ? 'Turning on…' : 'Turn on experimental encryption', icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry]
+			? [{ id: 'encrypt', label: e2eeBusy ? 'Turning on…' : 'Turn on experimental encryption', icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry]
 			: [])
 	];
 
@@ -137,12 +140,24 @@
 	function runGateAction(id: DmSendGateActionId): void {
 		if (id === 'rekey') void updateEncryptionKeys();
 		else if (id === 'server-readable') void useServerReadable();
+		else if (id === 'enable') void enableE2ee(aiToLeaveOut);
 		else void loadE2eeStatus(channelId, { reportFailure: true });
 	}
 
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
 	$: lineDmProfile = getLineDmResolvedProfile(channelId, $lineDmAddonStore);
-	$: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
+	$: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
+	// AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);
+	// once it is on, a line under the header says it (`aiWithoutKey`).
+	$: aiToLeaveOut = aiAccountsToLeaveOut(e2eeStatus);
+	$: aiWithoutKey = aiAccountsWithoutKey(e2eeStatus);
+	$: aiNames = missingDeviceParticipantLabel(aiToLeaveOut.length ? aiToLeaveOut : aiWithoutKey, [...$serverMembers, ...$users]);
+	$: aiWords = aiToLeaveOut.length ? {
+		before: $_('dmconv.ai_before', { values: { names: aiNames } }),
+		choose: $_('dmconv.ai_choose'),
+		turnOn: $_('dmconv.turn_on_encryption'),
+		turningOn: $_('dmconv.turning_on')
+	} : null;
 	$: wallpaperUrl = $lineDmAddonStore.enabled && lineDmProfile.wallpaperUrl ? `url("${lineDmProfile.wallpaperUrl}")` : 'none';
 	$: if (channelId && channelId !== joinedChannelId) {
 		joinedChannelId = channelId;
@@ -230,13 +245,20 @@
 		paymentSheetOpen = true;
 	}
 
-	async function enableE2ee(): Promise<void> {
+	/** The button in the header: with an AI account here the person first reads what it loses. */
+	async function chooseEncryption(): Promise<void> {
+		const [told, words, targetChannelId] = [aiToLeaveOut, aiWords, channelId];
+		if (words && !(await confirmAction({ title: $_('dmconv.ai_confirm_title'), body: `${words.before} ${words.choose}`, confirm: words.turnOn, cancel: $_('common.cancel') }))) return;
+		if (channelId === targetChannelId) await enableE2ee(told);
+	}
+
+	async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
 		if (e2eeBusy || !channelId) return;
 		const targetChannelId = channelId;
 		e2eeBusy = true;
 		e2eeError = null;
 		try {
-			const status = await turnOnE2ee(targetChannelId);
+			const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
 			if (!mounted || targetChannelId !== channelId) return;
 			if (status) e2eeStatus = status;
 			else e2eeError = failed('enable', null);
@@ -392,6 +414,9 @@
 		</div>
 		{#if waitingForDevices}
 			<p class="dm-tool-wait" role="status">Encryption starts when {missingDeviceLabel || 'every participant'} {missingDeviceLabel.includes(',') ? 'have' : 'has'} an updated device. Until then new messages stay server-readable.</p>
+		{/if}
+		{#if aiWithoutKey.length}
+			<p class="dm-tool-wait dm-ai-without-key" role="status">{$_('dmconv.ai_after', { values: { names: aiNames } })}</p>
 		{/if}
 	</div>
 

@@ -76,7 +76,9 @@
 		<p>{$_('albums_agreement.explain')}</p>
 		<p>{$_('albums_agreement.rule')}</p>
 		<p class="albums-agreement__count" role="status">
-			{#if view.agreedByMe}
+			{#if view.closedByAi}
+				{$_('albums_agreement.closed_by_ai')}
+			{:else if view.agreedByMe}
 				{$_('albums_agreement.waiting', { values: { n: view.waitingFor } })}
 			{:else if view.askedByOthers}
 				{$_('albums_agreement.others_agreed', { values: { n: view.agreedCount } })}
@@ -86,7 +88,7 @@
 		</p>
 		{#if view.agreedByMe}
 			<button type="button" class="w-btn w-btn--quiet" disabled={busy} on:click={() => void choose(false)}>{$_('albums_agreement.withdraw')}</button>
-		{:else}
+		{:else if !view.closedByAi}
 			<button type="button" class="w-btn" disabled={busy} on:click={() => void choose(true)}>{$_('albums_agreement.agree')}</button>
 		{/if}
 	</div>

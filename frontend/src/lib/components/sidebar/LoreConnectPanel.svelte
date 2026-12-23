@@ -17,7 +17,9 @@
 	} from '$lib/api/lore';
 
 	/** W6b: External-tool Connect — server-minted tokens + wabi-sync quick start. */
-	let { channelKey, repoName, onclose }: {
+	let { channelKey, repoName, mayMakeKey = true, onclose }: {
+		/** Keys made before can always be taken back. */
+		mayMakeKey?: boolean;
 		channelKey: string;
 		repoId: number | null;
 		repoName: string | null;
@@ -179,6 +181,7 @@
 	<div class="lore-connect-body">
 		<section>
 			<h3>{$_('lpanel.token_label')}</h3>
+			{#if mayMakeKey}
 			<div class="line">
 				<Segmented label={$_('lpanel.scope_aria')} options={[{ value: 'write', label: $_('lpanel.scope_rw') }, { value: 'read', label: $_('lpanel.scope_ro') }]} value={tokenScopes} disabled={minting} onchange={(value) => tokenScopes = value as 'read' | 'write'} />
 				<button type="button" class="w-btn w-btn--primary" onclick={mintToken} disabled={minting || !!revoking || channelId == null}>{minting ? $_('lpanel.minting') : $_('lpanel.mint')}</button>
@@ -189,6 +192,7 @@
 				{@render copy(token, 'token', $_('lpanel.token_label'))}
 			</div>
 			<p>{$_('lpanel.hint_tokens')}{#if tokenJustMinted}{' '}<strong>{$_('lpanel.hint_copy_now')}</strong>{/if}{' '}{$_('lpanel.hint_scopes')}</p>
+			{:else}<p>{$_('lpanel.no_right')}</p>{/if}
 			{#if mintError}<p role="alert" class="bad">{mintError}</p>{/if}
 		</section>
 

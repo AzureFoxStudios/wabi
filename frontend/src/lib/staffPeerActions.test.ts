@@ -234,6 +234,8 @@ describe('the switch is wired where the plan puts it', () => {
 		// Both hints say a restriction with no recorded placer is not a peer's to lift,
 		// and that the apps do not offer every listed power yet.
 		for (const hint of [en.peer_hint, en.peer_hint_admin]) {
+			expect(hint).toContain('do the same to an AI account that admin keeps, or take it out of a community room');
+			expect(hint).toContain('server bans (of their AI accounts too)');
 			expect(hint).toContain('no recorded placer');
 			expect(hint).toContain('The apps do not yet offer');
 			// Answers 13 and 15: a mute stops posting too, and timeouts and channel bans

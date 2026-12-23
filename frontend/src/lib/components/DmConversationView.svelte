@@ -58,6 +58,8 @@
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
   import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
+  import { confirmAction } from '$lib/confirm';
   import type { E2eeRoomStatus } from '$lib/e2ee';
 
   export let context: 'center' | 'right' = 'right';
@@ -79,7 +81,18 @@
   $: recipientPresence = isGroup ? 'unavailable' : livePresenceForUser(otherUser, $users, $connected);
   $: recipientPresenceLabel = recipientPresence === 'active' ? $_('user.status.online') : recipientPresence === 'away' ? $_('user.status.away') : recipientPresence === 'busy' ? $_('profile_settings.presence_busy') : recipientPresence === 'offline' ? $_('user.status.offline') : '';
   $: groupParticipants = groupRecipientSummary(channel, $currentUser, [...$serverMembers, ...$users]);
-  $: missingDeviceLabel = missingDeviceParticipantLabel(e2eeStatus?.missingUserIds || [], [...$serverMembers, ...$users]);
+  $: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
+  // AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);
+  // once it is on, a line under the header says it (`aiWithoutKey`).
+  $: aiToLeaveOut = aiAccountsToLeaveOut(e2eeStatus);
+  $: aiWithoutKey = aiAccountsWithoutKey(e2eeStatus);
+  $: aiNames = missingDeviceParticipantLabel(aiToLeaveOut.length ? aiToLeaveOut : aiWithoutKey, [...$serverMembers, ...$users]);
+  $: aiWords = aiToLeaveOut.length ? {
+    before: $_('dmconv.ai_before', { values: { names: aiNames } }),
+    choose: $_('dmconv.ai_choose'),
+    turnOn: $_('dmconv.turn_on_encryption'),
+    turningOn: $_('dmconv.turning_on')
+  } : null;
   $: if (channelId && channelId !== lastJoinedChannelId) {
     lastJoinedChannelId = channelId;
     showGroupSettings = false;
@@ -219,7 +232,7 @@
     : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
-  $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel);
+  $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -240,8 +253,8 @@
 
   // An older server-readable room (or one this member chose server-readable) whose devices are
   // all ready can start experimental encryption for new messages.
-  $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && e2eeStatus.missingUserIds.length === 0 && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
-  $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0);
+  $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+  $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 
   /** Plain words on screen; the raw cause goes to the log only. */
   function failed(action: DmEncryptionAction, error: unknown): DmActionError {
@@ -252,6 +265,7 @@
   function runGateAction(id: DmSendGateActionId): void {
     if (id === 'rekey') void updateEncryptionKeys();
     else if (id === 'server-readable') void useServerReadable();
+    else if (id === 'enable') void enableE2ee(aiToLeaveOut);
     else void loadE2eeStatus(channelId, { reportFailure: true });
   }
 
@@ -318,13 +332,20 @@
     }
   }
 
-  async function enableE2ee(): Promise<void> {
+  /** The button in the header: with an AI account here the person first reads what it loses. */
+  async function chooseEncryption(): Promise<void> {
+    const [told, words, targetChannelId] = [aiToLeaveOut, aiWords, channelId];
+    if (words && !(await confirmAction({ title: $_('dmconv.ai_confirm_title'), body: `${words.before} ${words.choose}`, confirm: words.turnOn, cancel: $_('common.cancel') }))) return;
+    if (channelId === targetChannelId) await enableE2ee(told);
+  }
+
+  async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
     if (!channelId || e2eeBusy) return;
     const targetChannelId = channelId;
     e2eeBusy = true;
     e2eeError = null;
     try {
-      const status = await turnOnE2ee(targetChannelId);
+      const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
       if (channelId !== targetChannelId) return;
       if (!status) {
         e2eeError = failed('enable', null);
@@ -556,7 +577,7 @@
     ...(isGroup ? [{ id: 'group', label: showGroupSettings ? $_('dmconv.back_to_group_messages') : $_('dm.group_settings'), icon: 'users', onSelect: toggleGroupSettings } as MenuEntry] : []),
     ...(withBot ? [{ id: 'bots', label: $_('bot_workspace.short'), role: 'menuitemcheckbox', checked: botsMayEdit, disabled: $botSwitch.state !== 'ready', keepCase: true, onSelect: () => void toggleBots() } as MenuEntry] : []),
     ...(canTalkDirectly ? [{ id: 'direct', label: $_('direct_dm.notice_action'), icon: 'link', keepCase: true, onSelect: () => { directOpen = true; } } as MenuEntry] : []),
-    ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void enableE2ee() } as MenuEntry] : []),
+    ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry] : []),
     ...(channelId && channel
       ? [{ id: 'kept', label: retentionWords, icon: 'clock', keepCase: true, hint: $_('login.auth.change_server_link'), onSelect: openKeptSheet } as MenuEntry]
       : [])
@@ -654,7 +675,7 @@
           {/if}
           {#if canEncrypt}
             <Tooltip text={$_('dmconv.apply_new_messages')} placement="bottom">
-              <button type="button" class="w-btn w-btn--sm dm-header-encrypt" aria-busy={e2eeBusy} disabled={e2eeBusy} on:click={() => void enableE2ee()}>
+              <button type="button" class="w-btn w-btn--sm dm-header-encrypt" aria-busy={e2eeBusy} disabled={e2eeBusy} on:click={() => void chooseEncryption()}>
                 <Icon name="lock" size={14} />{e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption')}
               </button>
             </Tooltip>
@@ -710,6 +731,10 @@
 
   {#if waitingForDevices}
     <p class="dm-header-wait" role="status">{$_('dmconv.encryption_wait', { values: { who: missingDeviceLabel || $_('dmconv.every_participant'), verb: missingDeviceLabel.includes(',') ? $_('dmconv.verb_have') : $_('dmconv.verb_has') } })}</p>
+  {/if}
+
+  {#if aiWithoutKey.length}
+    <p class="dm-header-wait dm-ai-without-key" role="status">{$_('dmconv.ai_after', { values: { names: aiNames } })}</p>
   {/if}
 
   <div class="dm-stream" class:hidden={showGroupSettings || showNotes}>
