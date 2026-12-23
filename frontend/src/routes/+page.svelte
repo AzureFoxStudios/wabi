@@ -41,7 +41,7 @@
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
-	import { _, currentLocale } from '$lib/i18n';
+	import { _, currentLocale, loadAllMessages } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { startFollowNotificationPoller } from '$lib/followNotifier';
@@ -107,13 +107,26 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
+	/** A slow line drops a file now and then: asked for again twice before anybody is told. */
+	async function withRetries<Result>(load: () => Promise<Result>, pauses = [1000, 3000]): Promise<Result> {
+		for (const pause of pauses) {
+			try { return await load(); }
+			catch (error) { console.warn('[App] A part of the app did not arrive, trying again:', error); }
+			await new Promise((resolve) => setTimeout(resolve, pause));
+		}
+		return load();
+	}
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
-			layoutRouterPromise = import('$lib/prism')
-				.then((prismModule) => prismModule.ensurePrismGrammars())
-				.then(() => import('$lib/components/LayoutRouter.svelte'))
-				.then((m) => {
+			window.__wabiFetchApp?.(); // names every file of the app at once, its styles too (src/app.html)
+			// All at once: each of these waiting for the one before cost seconds on a slow line.
+			layoutRouterPromise = Promise.all([
+				withRetries(() => import('$lib/components/LayoutRouter.svelte')),
+				withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
+				withRetries(loadAllMessages)
+			])
+				.then(([m]) => {
 					LayoutRouterCmp = m.default;
 					return m;
 				})

@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Fails when the sign-in page starts to load much more again. Looks at a finished static build:
+//
+//   STATIC_BUILD=1 npm run build && node scripts/check-first-visit.mjs
+//
+// The limits have room for ordinary growth (about a quarter over what was measured on 23 December
+// 2026). When one is passed, look first at what was added: `node scripts/check-first-visit.mjs --list`.
+// docs/plans/2026-12-23-first-visit.md says what the numbers mean for somebody on a slow line.
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { brotliCompressSync } from 'node:zlib';
+import { DOOR_SECTIONS } from '../src/lib/i18n/door/sections.ts';
+
+const LIMITS = {
+	'sign-in page': { files: 20, kB: 430 },
+	'app after sign-in, on top': { files: 14, kB: 720 },
+	'a page of its own, on top (the largest)': { files: 12, kB: 90 }
+};
+/** Pages somebody may open first, with nothing loaded yet. The others open out of the app. */
+const OWN_PAGES = /\/src\/routes\/(?:join|host|privacy|terms|connect-ai)\//;
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const text = (path) => readFileSync(root + path, 'utf8');
+if (!existsSync(root + 'build/wabi-workspace-bundle.json')) throw new Error('No static build here. Run: STATIC_BUILD=1 npm run build');
+// A chunk that held only styles is in the list but was not written.
+const chunks = new Map(JSON.parse(text('build/wabi-workspace-bundle.json')).chunks.filter((chunk) => chunk.kind === 'bundle' && existsSync(`${root}build/${chunk.file}`)).map((chunk) => [chunk.file, chunk]));
+const page = text('build/index.html');
+const visit = JSON.parse(/const files = (\{.*\});/.exec(page)?.[1] ?? 'null');
+const problems = [];
+if (!visit) throw new Error('index.html does not name the files of the first visit (scripts/build.mjs)');
+
+const plain = (path) => path.replace(/^\//, '');
+const size = (path) => existsSync(`${root}build/${path}.br`) ? readFileSync(`${root}build/${path}.br`).length : Math.min(readFileSync(`${root}build/${path}`).length, brotliCompressSync(readFileSync(`${root}build/${path}`)).length);
+/** These files and every file they cannot start without. */
+function withImports(files) {
+	const all = new Set(), waiting = [...files];
+	for (let file; (file = waiting.pop()); ) if (!all.has(file) && existsSync(`${root}build/${file}`)) { all.add(file); waiting.push(...(chunks.get(file)?.imports ?? [])); }
+	return all;
+}
+const named = [...page.matchAll(/<link href="\/(_app\/[^"]+)" rel="(?:modulepreload|stylesheet)"/g)].map((match) => match[1]);
+const holding = (module) => [...chunks.values()].filter((chunk) => chunk.modules.some((id) => module.test(id))).map((chunk) => chunk.file);
+
+const door = withImports([...named, ...visit.door.map(plain)]);
+const app = new Set([...withImports([...visit.app, ...visit.languages.en.app].map(plain))].filter((file) => !door.has(file)));
+const groups = { 'sign-in page': door, 'app after sign-in, on top': app };
+const frame = withImports(named);
+for (const chunk of chunks.values()) if (/\/nodes\//.test(chunk.file)) {
+	const files = withImports([chunk.file]);
+	if (![...files].some((file) => chunks.get(file)?.modules.some((id) => OWN_PAGES.test(id)))) continue;
+	const extra = new Set([...files].filter((file) => !frame.has(file)));
+	const before = groups['a page of its own, on top (the largest)'];
+	const kB = (set) => [...set].reduce((sum, file) => sum + size(file), 0);
+	if (!before || kB(extra) > kB(before)) groups['a page of its own, on top (the largest)'] = extra;
+}
+
+for (const [name, limit] of Object.entries(LIMITS)) {
+	const files = [...groups[name]].map((file) => [file, size(file) / 1000]).sort((a, b) => b[1] - a[1]);
+	const kB = files.reduce((sum, [, one]) => sum + one, 0);
+	console.log(`${name}: ${files.length} files (limit ${limit.files}), ${kB.toFixed(0)} kB (limit ${limit.kB})`);
+	if (process.argv.includes('--list')) for (const [file, one] of files) {
+		const modules = (chunks.get(file)?.modules ?? []).filter((id) => !id.includes('?')).map((id) => id.replace(/.*\/(?:src|node_modules)\//, ''));
+		console.log(`  ${one.toFixed(1).padStart(7)} kB  ${file.split('/').at(-1)}  ${modules.length} modules${modules.length ? `: ${modules.slice(0, 4).join(', ')} …` : ''}`);
+	}
+	if (files.length > limit.files || kB > limit.kB) problems.push(`${name}: ${files.length} files and ${kB.toFixed(0)} kB are over the limit of ${limit.files} files and ${limit.kB} kB.`);
+}
+if (!door.size || !app.size || !groups['a page of its own, on top (the largest)']?.size) problems.push('A group is empty: this check no longer finds what it should measure.');
+if (holding(/\/src\/lib\/components\/LayoutRouter\.svelte$/).some((file) => door.has(file))) problems.push('The sign-in page loads the app behind it.');
+
+// Every text the sign-in page can name has to be in the part of the language file it comes with.
+const catalog = JSON.parse(text('src/lib/i18n/locales/en.json'));
+for (const file of door) for (const id of chunks.get(file)?.modules ?? []) {
+	if (!/\/frontend\/src\/.*\.(?:svelte|ts)$/.test(id)) continue;
+	for (const [, section, rest] of readFileSync(id, 'utf8').matchAll(/['"`]([a-z][a-z0-9_]*)\.([a-z0-9_.]*)/g)) {
+		if (!(section in catalog) || DOOR_SECTIONS.includes(section)) continue;
+		// `messages.${kind}` counts, and so does a whole key; an event name or a file name does not.
+		const value = rest.split('.').filter(Boolean).reduce((node, key) => node?.[key], catalog[section]);
+		if (value !== undefined) problems.push(`src/lib/i18n/door/sections.ts lacks "${section}": ${id.replace(/.*\/frontend\//, '')} uses ${section}.${rest}`);
+	}
+}
+
+if (problems.length) {
+	console.error(`\n${[...new Set(problems)].join('\n')}`);
+	process.exit(1);
+}

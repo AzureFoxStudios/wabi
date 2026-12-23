@@ -296,8 +296,25 @@ pub(crate) fn embedded_immutable_sample_path() -> Option<String> {
 
 #[cfg(test)]
 mod embedded_immutable_tests {
-    use super::embedded_immutable_asset;
-    use axum::http::{Method, Uri};
+    use super::{embedded_immutable_asset, takes_brotli};
+    use axum::http::{header, HeaderMap, Method, Uri};
+
+    #[test]
+    fn brotli_goes_only_to_a_browser_that_takes_it() {
+        for (sent, takes) in [
+            ("gzip, deflate, br, zstd", true),
+            ("BR;q=0.5", true),
+            ("br;q=0", false),
+            ("br; q=0.000, gzip", false),
+            ("gzip, brotli-like", false),
+            ("identity", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, sent.parse().unwrap());
+            assert_eq!(takes_brotli(&headers), takes, "{sent}");
+        }
+        assert!(!takes_brotli(&HeaderMap::new()));
+    }
 
     #[test]
     fn only_exact_public_immutable_paths_are_local() {
@@ -852,10 +869,69 @@ async fn composed_index_html(state: &Arc<AppState>) -> Vec<u8> {
     body
 }
 
+/// Where the build puts files whose name changes with their content.
+const BUILD_FILES: &str = "_app/immutable/";
+
+fn embedded_bytes(file: rust_embed::EmbeddedFile) -> Bytes {
+    match file.data {
+        std::borrow::Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+        std::borrow::Cow::Owned(bytes) => Bytes::from(bytes),
+    }
+}
+
+/// Whether the browser takes Brotli: named, and not refused with `q=0`.
+fn takes_brotli(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|entry| {
+            let mut parts = entry.split(';').map(str::trim);
+            parts.next().is_some_and(|name| name.eq_ignore_ascii_case("br"))
+                && !parts.any(|part| {
+                    part.to_ascii_lowercase()
+                        .strip_prefix("q=")
+                        .is_some_and(|quality| quality.trim().parse::<f32>().is_ok_and(|quality| quality <= 0.0))
+                })
+        })
+}
+
+/// The build compresses its own files once, as small as Brotli can (`frontend/scripts/build.mjs`).
+/// The compression layer does it anew for each request, quickly and so a sixth larger; it still
+/// serves browsers without Brotli and builds without these files.
+fn compressed_build_file(path: &str, headers: &HeaderMap) -> Option<Bytes> {
+    if !path.starts_with(BUILD_FILES) || !takes_brotli(headers) {
+        return None;
+    }
+    StaticAssets::get(&format!("{path}.br")).map(embedded_bytes)
+}
+
+/// Build files are the same for everybody and only the app itself asks for them, so their answers
+/// do not depend on the asking site. With `Vary: Origin` a browser could not use its own copy again:
+/// it sends `Origin` for scripts and not for the offline copy.
+async fn build_files_are_the_same_for_all(request: Request, next: axum::middleware::Next) -> Response {
+    let build_file = request.uri().path().trim_start_matches('/').starts_with(BUILD_FILES);
+    let mut response = next.run(request).await;
+    if build_file && response.status() == StatusCode::OK {
+        let headers = response.headers_mut();
+        for name in [
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        ] {
+            headers.remove(name);
+        }
+        headers.insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
+    }
+    response
+}
+
 /// Serve static assets with SPA fallback
 async fn serve_static(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
     uri: axum::extract::OriginalUri,
+    request_headers: HeaderMap,
 ) -> axum::response::Response {
     let path = uri.0.path().trim_start_matches('/');
     let path = if path.is_empty() || path == "/" {
@@ -881,13 +957,27 @@ async fn serve_static(
         "public, max-age=31536000, immutable"
     };
 
-    match StaticAssets::get(path) {
+    // `NAME.br` is another form of NAME, not a file of its own (see `compressed_build_file`).
+    let asked_for = StaticAssets::get(path).filter(|_| !(path.starts_with(BUILD_FILES) && path.ends_with(".br")));
+    match asked_for {
         Some(content) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let body: Vec<u8> = if path == "index.html" {
-                composed_index_html(&state).await
+            if let Some(small) = compressed_build_file(path, &request_headers) {
+                return (
+                    [
+                        (CONTENT_TYPE, mime.as_ref()),
+                        (CACHE_CONTROL, cache),
+                        (header::CONTENT_ENCODING, "br"),
+                        (header::VARY, "accept-encoding"),
+                    ],
+                    small,
+                )
+                    .into_response();
+            }
+            let body = if path == "index.html" {
+                Bytes::from(composed_index_html(&state).await)
             } else {
-                content.data.to_vec()
+                embedded_bytes(content)
             };
             let mut response = (
                 [(CONTENT_TYPE, mime.as_ref()), (CACHE_CONTROL, cache)],
@@ -1218,6 +1308,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // allowed browser origins can read declared-overflow responses.
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(build_cors_layer())
+        .layer(axum::middleware::from_fn(build_files_are_the_same_for_all))
         // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
         // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
         .layer(CompressionLayer::new())

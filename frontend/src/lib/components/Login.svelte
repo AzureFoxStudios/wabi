@@ -359,7 +359,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				{/if}
 			</div>
 
-			<div class="login-auth-panel">
+			<!-- Somebody types here: the app behind this page starts to load, so signing in waits for less. -->
+			<div class="login-auth-panel" on:input|once={() => window.__wabiFetchApp?.()}>
 				<HostLink />
 				{#if privateTunnelActive}
 					<button type="button" class="login-change-server" on:click={leavePrivateTunnel} disabled={loading}>{$_('login.leave_tunnel')}</button>
