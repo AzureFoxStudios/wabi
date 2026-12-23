@@ -1098,6 +1098,8 @@ details[open] > summary.w-disclosure > svg:first-child {
 /* ---------- narrow: a long label wraps instead of running off the page (§10) ---------- */
 @media (max-width: 640px) {
 	.w-btn {
+		flex: 0 1 auto;
+		min-width: min-content;
 		height: auto;
 		min-height: 32px;
 		max-width: 100%;

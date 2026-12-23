@@ -126,7 +126,7 @@
 	onMount(() => () => { requestEpoch++; });
 </script>
 
-<section class="tailcat" aria-labelledby="tailcat-panel-title" aria-busy={busy}>
+<section class="tailcat-panel" aria-labelledby="tailcat-panel-title" aria-busy={busy}>
 	<h3 id="tailcat-panel-title">{$_('tailcat.title')}</h3>
 	<p class="note">{$_('tailcat.intro')}</p>
 	{#if loading && !status}<LoadLine active label={$_('common.loading')} />{/if}
@@ -162,11 +162,11 @@
 			{#if canManageAdmin}
 				<div class="w-srow">
 					<label class="w-srow__text" for="tailcat-pipe-port">
-						<span class="w-srow__label">{$_('tailcat.port_label')}</span>
-						<span class="w-srow__hint">{$_('tailcat.port_desc')}</span>
+						<span class="w-srow__label" id="tailcat-port-label">{$_('tailcat.port_label')}</span>
+						<span class="w-srow__hint" id="tailcat-port-hint">{$_('tailcat.port_desc')}</span>
 					</label>
 					<span class="acts">
-						<input id="tailcat-pipe-port" class="w-field w-mono port" type="number" min="1024" max="65535" bind:value={port} disabled={busy} />
+						<input id="tailcat-pipe-port" aria-labelledby="tailcat-port-label" aria-describedby="tailcat-port-hint" class="w-field w-mono port" type="number" min="1024" max="65535" bind:value={port} disabled={busy} />
 						<button type="button" class="w-btn" disabled={busy || port === status.pipePort || port < 1024 || port > 65535 || port === status.serverPort} onclick={savePort}>{$_('tailcat.save_port')}</button>
 					</span>
 				</div>
@@ -237,7 +237,7 @@
 </BaseModal>
 
 <style>
-	.tailcat {
+	.tailcat-panel {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
@@ -267,6 +267,16 @@
 	}
 	.port {
 		width: 104px;
+	}
+	/* On a phone the controls go under their words: the field and a long button do not fit beside them. */
+	@media (max-width: 640px) {
+		.w-srow:has(.acts) {
+			grid-template-columns: minmax(0, 1fr);
+			row-gap: 10px;
+		}
+		.acts {
+			flex-wrap: wrap;
+		}
 	}
 	.code {
 		display: grid;

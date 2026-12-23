@@ -129,14 +129,14 @@
 				<ul class="found">
 					{#each addableUsers.slice(0, 10) as user (user.id)}
 						<li>
-							<button type="button" class="row row--pick" disabled={busy} onclick={() => handleAdd(user)}>
+							<button type="button" class="row add-user-item" disabled={busy} onclick={() => handleAdd(user)}>
 								{@render stamp(user, 24)}
 								<span class="name">{user.username}</span>
 								<Icon name="plus" size={14} />
 							</button>
 						</li>
 					{:else}
-						<li class="none">{$_('group_settings.no_users')}</li>
+						<li class="no-users">{$_('group_settings.no_users')}</li>
 					{/each}
 				</ul>
 			</div>
@@ -240,7 +240,7 @@
 		min-height: 48px;
 		border-bottom: var(--w-bw) solid var(--w-line);
 	}
-	.row--pick {
+	.add-user-item {
 		min-height: 38px;
 		padding: 0 8px;
 		border: 0;
@@ -251,13 +251,13 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	.row--pick :global(svg) {
+	.add-user-item :global(svg) {
 		color: var(--w-mute);
 	}
-	.row--pick:hover:not(:disabled) {
+	.add-user-item:hover:not(:disabled) {
 		background: var(--w-raise);
 	}
-	.row--pick:focus-visible {
+	.add-user-item:focus-visible {
 		outline: 2px solid var(--w-accent);
 		outline-offset: -2px;
 	}
@@ -270,11 +270,11 @@
 		white-space: nowrap;
 	}
 	.word,
-	.none {
+	.no-users {
 		color: var(--w-mute);
 		font: var(--w-t-caption);
 	}
-	.none {
+	.no-users {
 		padding: 10px 8px;
 	}
 	.stamp {
@@ -310,7 +310,7 @@
 			width: 44px;
 			height: 44px;
 		}
-		.row--pick {
+		.add-user-item {
 			min-height: 44px;
 		}
 	}

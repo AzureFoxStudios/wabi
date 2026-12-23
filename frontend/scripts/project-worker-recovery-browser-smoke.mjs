@@ -50,11 +50,12 @@ try{
  assert.equal(await page.getByText('Contact lost',{exact:true}).count(),1);assert.equal(await page.getByText('example.invalid / chosen-model',{exact:true}).count(),3);
  await page.screenshot({path:out+'connections-desktop.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:out+'connections-mobile.png',fullPage:true});
+ const choose=async(control,name)=>{await page.getByRole('button',{name:new RegExp(`^${control}: `)}).click();await page.getByRole('menuitemradio',{name:new RegExp(`^${name}`)}).click();};
  await page.setViewportSize({width:1100,height:960});await page.goto(base+'?view=assistant');
  await page.getByRole('button',{name:'Resume saved work',exact:true}).waitFor();
- await page.getByLabel('Resume computer for Continue the saved task').selectOption(ids[1]);await page.getByRole('button',{name:'Resume saved work',exact:true}).click();
+ await choose('Resume computer for Continue the saved task','Desktop');await page.getByRole('button',{name:'Resume saved work',exact:true}).click();
  assert(requests.some(r=>r.path.endsWith('/control')&&r.body.action==='resume'&&r.body.workerId===ids[1]&&r.body.expectedRevision===3));
- await page.getByLabel('Worker computer',{exact:true}).selectOption(ids[1]);
+ await choose('Worker computer','Desktop');
  const automatic=page.getByRole('checkbox',{name:/Allow one automatic recovery/});assert.equal(await automatic.isChecked(),false);await automatic.check();
  await page.getByRole('checkbox',{name:/Studio/}).check();await page.getByLabel('Your request').fill('Disposable recovery request');
  await page.getByRole('checkbox',{name:/Send this request/}).check();await page.getByRole('button',{name:'Send request',exact:true}).click();

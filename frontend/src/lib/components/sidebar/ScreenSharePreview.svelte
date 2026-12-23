@@ -25,7 +25,7 @@
 </script>
 
 {#if live}
-	<button bind:this={button} type="button" class="live" aria-label={$_('share_preview.sharing', { values: { name: username } })} aria-expanded={open} on:mouseenter={show} on:mouseleave={() => (open = false)} on:focus={show} on:blur={() => (open = false)} on:click={() => (open ? (open = false) : show())} on:keydown={(event) => { if (event.key === 'Escape') open = false; }}>{$_('share_preview.live')}</button>
+	<button bind:this={button} type="button" class="live-tag" aria-label={$_('share_preview.sharing', { values: { name: username } })} aria-expanded={open} on:mouseenter={show} on:mouseleave={() => (open = false)} on:focus={show} on:blur={() => (open = false)} on:click={() => (open ? (open = false) : show())} on:keydown={(event) => { if (event.key === 'Escape') open = false; }}>{$_('share_preview.live')}</button>
 	{#if open}
 		<div use:portal class="preview" style:left={`${left}px`} style:top={`${top}px`} role="tooltip">
 			<strong>{$_('share_preview.title', { values: { name: username } })}</strong>
@@ -36,7 +36,7 @@
 {/if}
 
 <style>
-	.live {
+	.live-tag {
 		height: 18px;
 		padding: 0 6px;
 		border: var(--w-bw) solid color-mix(in srgb, var(--w-danger) 55%, transparent);
@@ -46,7 +46,7 @@
 		font: var(--w-t-label-sm);
 		cursor: pointer;
 	}
-	.live:hover {
+	.live-tag:hover {
 		background: color-mix(in srgb, var(--w-danger) 12%, transparent);
 	}
 	.preview {

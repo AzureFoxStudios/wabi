@@ -154,6 +154,14 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// behind a reveal gesture. The keyboard (CSS, data-keyboard-open) and a call are the only
 	// takeovers. Under 600px it is the bottom nav; from 600 to 768px a 72px left rail.
 	$: mobileNavShown = shouldRenderMobileNavigation({ isMobile: $layoutStore.isMobile });
+	// The Channels drawer slides only once the phone shell has settled. Without this, narrowing a
+	// window turns the sidebar into a closed drawer that sweeps across the page on its way out.
+	let drawerReady = false;
+	$: settleDrawer($layoutStore.isMobile);
+	function settleDrawer(mobile: boolean): void {
+		drawerReady = false;
+		if (mobile && typeof window !== 'undefined') requestAnimationFrame(() => requestAnimationFrame(() => (drawerReady = $layoutStore.isMobile)));
+	}
 	$: bottomNavShown = mobileNavShown && !$isNavRail;
 	$: navRailShown = mobileNavShown && $isNavRail;
 	// The You page (§8.12): a page in the phone stage; the nav stays.
@@ -1520,6 +1528,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class="channel-sidebar-container"
 		bind:this={sidebarContainer}
 		style:width={$layoutStore.isMobile ? null : `${sidebarColumnWidth}px`}
+		class:drawer-ready={drawerReady}
 		class:mobile-visible={$layoutStore.showMobileChannels}
 		class:compact-drawer={compactDrawerOpen}
 		class:preview-visible={$layoutStore.isMobile && swipePreviewActive && swipePreviewTarget === 'channels'}

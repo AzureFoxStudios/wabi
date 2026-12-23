@@ -42,7 +42,7 @@
 		value?: string;
 		/** Visible prefix inside the trigger ("Project"); also names the control. */
 		label?: string;
-		/** Accessible name when there is no visible prefix ("Language"). */
+		/** Accessible name when there is no visible prefix ("Language"), or when it does not say enough. */
 		ariaLabel?: string;
 		/** Shown when no option matches `value`. */
 		placeholder?: string;
@@ -79,7 +79,7 @@
 
 	const current = $derived(options.find((option) => option.value === value));
 	const valueText = $derived(current?.label ?? placeholder);
-	const accessibleName = $derived(label ? undefined : ariaLabel ? `${ariaLabel}: ${valueText}` : undefined);
+	const accessibleName = $derived(ariaLabel ? `${ariaLabel}: ${valueText}` : undefined);
 
 	const items = $derived.by(() => {
 		const entries: MenuEntry[] = [];
