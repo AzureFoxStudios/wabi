@@ -95,19 +95,6 @@
       ]
     },
     {
-      "package": "maplibre-gl",
-      "severity": "critical",
-      "range": "<=6.4.0",
-      "fixAvailable": {
-        "name": "maplibre-gl",
-        "version": "6.16.0",
-        "isSemVerMajor": true
-      },
-      "via_ids": [
-        "maplibre-gl"
-      ]
-    },
-    {
       "package": "pptxgenjs",
       "severity": "high",
       "range": ">=4.0.1-beta.0",
