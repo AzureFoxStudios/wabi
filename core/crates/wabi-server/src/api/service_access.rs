@@ -52,6 +52,14 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
 }
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &std::path::Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => bytes.len() > 65536 || serde_json::from_slice::<Vec<RegisteredService>>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
     let path = std::path::Path::new(&state.config.data_dir).join("service_endpoints.json");
     let bytes = match tokio::fs::read(path).await {
@@ -444,6 +452,34 @@ async fn connect(
             bridge(socket, state, id, token, service.address).await;
         }))
 }
+/// Whether this sign-in may still use this service. The membership gate is held
+/// for the question only: a ban, a sign-out or a change of roles waits for the gate,
+/// so nothing may be sent or waited for under it.
+async fn still_granted(state: &AppState, token: &str, id: &str, address: SocketAddr) -> bool {
+    let _gate = state.membership_gate.read().await;
+    let Ok(auth) = authenticate_access_token(state, token).await else {
+        return false;
+    };
+    allowed(state, &auth, id).await.is_ok_and(|service| service.address == address)
+}
+
+/// Finish `pass`, which gives something to one side. It may take five seconds when
+/// that side does not read, and ends sooner when `granted` says no meanwhile.
+async fn pass_on<G: std::future::Future<Output = bool>>(
+    pass: impl std::future::Future<Output = bool>,
+    granted: impl Fn() -> G,
+) -> bool {
+    tokio::pin!(pass);
+    for _ in 0..5 {
+        match tokio::time::timeout(Duration::from_secs(1), &mut pass).await {
+            Ok(done) => return done,
+            Err(_) if granted().await => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 async fn bridge(
     mut socket: WebSocket,
     state: Arc<AppState>,
@@ -451,14 +487,8 @@ async fn bridge(
     token: String,
     address: SocketAddr,
 ) {
-    let _gate = state.membership_gate.read().await;
-    let Ok(auth) = authenticate_access_token(&state, &token).await else {
-        return;
-    };
-    if !allowed(&state, &auth, &id)
-        .await
-        .is_ok_and(|s| s.address == address)
-    {
+    let granted = || still_granted(&state, &token, &id, address);
+    if !granted().await {
         return;
     }
     let Ok(Ok(mut tcp)) = tokio::time::timeout(
@@ -469,7 +499,6 @@ async fn bridge(
     else {
         return;
     };
-    drop(_gate);
     let mut buffer = vec![0; 32768];
     let mut check = tokio::time::interval(Duration::from_secs(1));
     let mut last_payload = std::time::Instant::now();
@@ -487,39 +516,27 @@ async fn bridge(
         if last_payload.elapsed() > Duration::from_secs(300) {
             break;
         }
-        // Same gate as mutations: a committed deletion cannot pass more bytes.
-        let _gate = state.membership_gate.read().await;
-        let Ok(auth) = authenticate_access_token(&state, &token).await else {
-            break;
-        };
-        if !allowed(&state, &auth, &id)
-            .await
-            .is_ok_and(|s| s.address == address)
-        {
+        // Asked for every part, after it arrived and before it is given on.
+        if !granted().await {
             break;
         }
-        let result = tokio::time::timeout(Duration::from_secs(5), async {
-            match event {
-                Event::Tcp(Ok(n)) if n > 0 => {
-                    last_payload = std::time::Instant::now();
-                    socket
-                        .send(Message::Binary(buffer[..n].to_vec().into()))
-                        .await
-                        .is_ok()
-                }
-                Event::Socket(Some(Ok(Message::Binary(data)))) => {
-                    last_payload = std::time::Instant::now();
-                    tcp.write_all(&data).await.is_ok()
-                }
-                Event::Socket(Some(Ok(Message::Ping(data)))) => {
-                    socket.send(Message::Pong(data)).await.is_ok()
-                }
-                Event::Socket(Some(Ok(Message::Pong(_)))) | Event::Tick => true,
-                _ => false,
+        let passed = match event {
+            Event::Tcp(Ok(n)) if n > 0 => {
+                last_payload = std::time::Instant::now();
+                let part = Message::Binary(buffer[..n].to_vec().into());
+                pass_on(async { socket.send(part).await.is_ok() }, granted).await
             }
-        })
-        .await;
-        if result != Ok(true) {
+            Event::Socket(Some(Ok(Message::Binary(data)))) => {
+                last_payload = std::time::Instant::now();
+                pass_on(async { tcp.write_all(&data).await.is_ok() }, granted).await
+            }
+            Event::Socket(Some(Ok(Message::Ping(data)))) => {
+                pass_on(async { socket.send(Message::Pong(data)).await.is_ok() }, granted).await
+            }
+            Event::Socket(Some(Ok(Message::Pong(_)))) | Event::Tick => true,
+            _ => false,
+        };
+        if !passed {
             break;
         }
     }

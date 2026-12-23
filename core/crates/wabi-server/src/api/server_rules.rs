@@ -244,6 +244,8 @@ pub async fn get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
     Json(json!({
         "observedAt": chrono::Utc::now().to_rfc3339(),
         "unreadableFiles": unreadable,
+        // The ones the owner can start again from this page.
+        "startAgainFiles": super::admin::can_start_again(&state, &unreadable),
         "blockedByCodes": BLOCKED_BY,
         "rules": rules.iter().map(|rule| rule.as_json(caller_is_owner)).collect::<Vec<_>>(),
         "elsewhere": ELSEWHERE.iter().map(|(id, reason, home, _)| json!({ "id": id, "reason": reason, "home": home })).collect::<Vec<_>>(),
@@ -258,18 +260,7 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     let policies = Policies::read(data_dir).await;
     let center = server_center::rules_overview(data_dir);
     let ai_spaces = crate::ai_spaces::load(data_dir);
-    let mut unreadable = Vec::new();
-    if policies.0.is_none() { unreadable.push(POLICIES); }
-    if center.is_err() { unreadable.push(CENTER); }
-    if ai_spaces.is_err() { unreadable.push(AI_SPACES); }
-    for (damaged, file) in [
-        (state.addon_switches.read().await.is_damaged(), "addons.json"),
-        (state.media_registry.is_damaged(), "media_rooms.json"),
-        (state.media_nodes.is_damaged(), "media_nodes.json"),
-        (state.blob_registry.is_damaged(), "blob_registry.json"),
-    ] {
-        if damaged { unreadable.push(file); }
-    }
+    let unreadable = crate::small_files::damaged(state).await;
     let mut rows = Vec::new();
 
     // ── Joining ─────────────────────────────────────────────────────────────
@@ -374,7 +365,6 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     // One setting with two values: saved under its policy name, in a file of its
     // own. Each row names one of the two.
     let file_links = state.upload_links.policy();
-    if file_links.worst_state() == upload_links::FieldState::Unreadable { unreadable.push(upload_links::FILE); }
     let link_reading = |state| match state {
         upload_links::FieldState::Ok => Reading::Ok,
         upload_links::FieldState::Malformed => Reading::Malformed,
@@ -464,8 +454,8 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
     rows.push(Rule::new("features", "volunteer_boosting", "volunteer_boosters.json", "admin:infrastructure")
         .on_off(false, boosters::is_on(state).await));
     // What the server is doing now. A damaged addons.json counts as "all off";
-    // it is named above. A damaged lore_roles.json counts as the strict side,
-    // from the start of the server on; only the server's log says so.
+    // it is named above, and so is a damaged lore_roles.json, which counts as
+    // the strict side from the start of the server on.
     let running = addons::runtime_flags(state).await;
     let lore_built = cfg!(feature = "wabi-lore");
     let lore_saved = state.addon_enabled("lore", Some("WABI_LORE_ENABLED"), false).await;
@@ -624,8 +614,9 @@ mod tests {
     /// Files a copy of the server carries that hold what people did or made,
     /// or what machines are paired: no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json", "media_rooms.json", "node_registry.json",
-        "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json", "upload_registry.json",
+        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "conversation_hidden.json", "job_queue.json",
+        "media_rooms.json", "node_registry.json", "owner_handover.json", "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json",
+        "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
     /// The same for fields of the files that hold settings too.
     const DATA_FIELDS: &[&str] = &[

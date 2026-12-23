@@ -38,7 +38,7 @@ pub struct BotRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BotRegistryData {
+pub(crate) struct BotRegistryData {
     bots: HashMap<u64, BotRecord>,
 }
 
@@ -115,36 +115,7 @@ impl BotRegistry {
         let directory = data_dir.into();
         std::fs::create_dir_all(&directory).context("create bot registry directory")?;
         let data_path = directory.join("bots.json");
-        let data = match std::fs::symlink_metadata(&data_path) {
-            Ok(metadata) => {
-                if !metadata.is_file()
-                    || metadata.file_type().is_symlink()
-                    || metadata.len() > 64 * 1024 * 1024
-                {
-                    bail!("bot registry must be a bounded regular file");
-                }
-                let data: BotRegistryData = serde_json::from_slice(&std::fs::read(&data_path)?)
-                    .context("invalid bot registry; refusing to reset credentials")?;
-                for (id, record) in &data.bots {
-                    let valid_hash = record.token_hash.len() == 64
-                        && record
-                            .token_hash
-                            .bytes()
-                            .all(|byte| byte.is_ascii_hexdigit());
-                    if *id == 0
-                        || *id != record.bot_user_id
-                        || (!valid_hash && (record.enabled || !record.token_hash.is_empty()))
-                    {
-                        bail!("invalid bot credential record");
-                    }
-                }
-                data
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                BotRegistryData::default()
-            }
-            Err(error) => return Err(error).context("inspect bot registry"),
-        };
+        let data = read_file(&data_path)?;
         let bot_ids: HashSet<u64> = data.bots.keys().copied().collect();
         Ok(Self {
             data_path,
@@ -249,6 +220,20 @@ impl BotRegistry {
     /// credential.
     pub async fn switched_off(&self) -> HashSet<u64> {
         self.inner.read().await.bots.values().filter(|bot| !bot.enabled).map(|bot| bot.bot_user_id).collect()
+    }
+
+    /// Whether this bot has still the key it was made with. Waits for the registry, as
+    /// `switched_off`.
+    pub(crate) async fn first_key(&self, bot_user_id: u64) -> Option<String> {
+        self.inner.read().await.bots.get(&bot_user_id).filter(|bot| bot.rotated_at_micros.is_none()).map(|bot| bot.token_hash.clone())
+    }
+
+    /// Every bot that is switched on with a key made before this time, and the
+    /// fingerprint of that key. Waits for the registry, as `switched_off`.
+    pub(crate) async fn keys_older_than(&self, micros: i64) -> Vec<(u64, String)> {
+        self.inner.read().await.bots.values()
+            .filter(|bot| bot.enabled && !bot.token_hash.is_empty() && bot.rotated_at_micros.unwrap_or(bot.created_at_micros) < micros)
+            .map(|bot| (bot.bot_user_id, bot.token_hash.clone())).collect()
     }
 
     /// True if `bot_user_id` has a bot account (enabled or disabled). Never
@@ -392,6 +377,40 @@ impl BotRegistry {
             }
         }
         result
+    }
+}
+
+/// What `bots.json` holds; nothing when there is none.
+pub(crate) fn read_file(path: &std::path::Path) -> Result<BotRegistryData> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_file()
+                || metadata.file_type().is_symlink()
+                || metadata.len() > 64 * 1024 * 1024
+            {
+                bail!("bot registry must be a bounded regular file");
+            }
+            let data: BotRegistryData = serde_json::from_slice(&std::fs::read(path)?)
+                .context("invalid bot registry; refusing to reset credentials")?;
+            for (id, record) in &data.bots {
+                let valid_hash = record.token_hash.len() == 64
+                    && record
+                        .token_hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit());
+                if *id == 0
+                    || *id != record.bot_user_id
+                    || (!valid_hash && (record.enabled || !record.token_hash.is_empty()))
+                {
+                    bail!("invalid bot credential record");
+                }
+            }
+            Ok(data)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(BotRegistryData::default())
+        }
+        Err(error) => return Err(error).context("inspect bot registry"),
     }
 }
 

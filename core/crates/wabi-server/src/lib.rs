@@ -2,6 +2,7 @@
 //! The whole server lives here; `main.rs` only calls [`startup::run`].
 
 pub mod adapter;
+pub mod address_block;
 pub mod addon_switches;
 pub mod ai_spaces;
 pub mod anchor;
@@ -58,7 +59,9 @@ pub mod member_ai_use;
 pub mod member_ai_wake;
 pub(crate) mod message_content;
 pub mod metrics;
+pub mod named_accounts;
 pub mod nodes;
+pub mod owner_handover;
 pub(crate) mod personal_planner;
 pub mod private_file_removal;
 pub mod push_store;
@@ -67,6 +70,7 @@ pub(crate) mod room_news;
 pub mod replication_transport;
 pub mod secrets;
 pub mod sidecar_store;
+pub mod small_files;
 pub mod socketio;
 pub mod standby;
 pub mod startup;

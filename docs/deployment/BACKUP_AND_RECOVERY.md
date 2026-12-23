@@ -1,7 +1,7 @@
 # Backup and Recovery
 
 **Status:** canonical conservative runbook for the current single-Authority deployment.  
-**Updated:** 2026-09-27
+**Updated:** 2026-12-23
 
 This document intentionally describes the boring recovery path that can be reasoned about today. It does **not** treat experimental WabiDB replication or warm-standby endpoints as backups.
 
@@ -23,6 +23,53 @@ For a normal Docker/Podman deployment, the important host paths are:
 The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file, the server starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)).
 
 JWT material is also sensitive. Losing/rotating it is primarily a session/login problem; losing the WabiDB root key is a data-recovery problem. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
+
+### The wrong root key
+
+*On the audit branch only, 23 December 2026.*
+
+Everything in the database is locked with one key: the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins. At every start, before anything is written, Wabi tries the key on the newest, a middle and the first stored entry. When the key opens none of them and none of up to 64 more, Wabi does not start and says that this is not the key of this data, where the key came from, and what to do. It never prints a key and changes nothing in the database. One damaged entry does not switch the check off; only when too few entries can be read to tell does Wabi start as before.
+
+- **The key came from `.env`:** if the line was added or changed, put the old value back, or take the line out if the server used its own file before. The message says so when the file does fit.
+- **The key came from the file:** put the `root_key` that belongs to this data back; it is in every full backup.
+- **The data went through a change of key long ago:** the server starts and writes a warning to the log. Keep every key that was ever used, and keep full backups: such data cannot be rebuilt from the log.
+- **The right key is lost for good:** copy the whole data folder, then start with `WABIDB_ACCEPT_LOST_ROOT_KEY=yes`. What the saved state still holds can be read; the old log can never be read again. After the first change has been written the line is no longer needed; take it out.
+
+An empty server, damaged entries, entries set aside by quarantine and entries from before encryption never count against a key. An older version of Wabi has no such check: never add or change `WABIDB_ROOT_KEY` on a server that already has data.
+
+### After a full disk
+
+*On the audit branch only, 23 December 2026.*
+
+When the disk is full, Wabi may stop taking messages and changes. It then says so in the log, on the screen of the server (`docker logs`), every ten minutes, and in Admin › Overview under the server's health. Reading still works. **Make room, then restart the server.** It does not start writing again by itself: after a write that broke off half way only a new start can find out what reached the disk. Everything that was confirmed as saved is there after the restart.
+
+Two mistakes around this moment were repaired. In older versions an entry written after a full disk, without a restart in between, could be confirmed and yet be missing when the database was rebuilt; and a clean stop after a full disk could leave an index the next start refused.
+
+### A damaged small file
+
+*On the audit branch only, 23 December 2026.*
+
+Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy, never switches something on, and never lets somebody in who was kept out. Admin › Rules overview names every damaged file to the owner and admins.
+
+**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
+
+1. Copy the damaged file to a safe place.
+2. Put the one from the newest backup in its place, best together with the rest of that backup.
+3. Start again.
+
+If there is no backup: removing `ai_connections.json` ends every AI connection and costs nothing else. Do not remove the others to get the server going. Without `server_center.json` closed rooms are open, without `channel_retention.json` messages are kept longer or shorter than was promised, without `bots.json` no bot is known as one, and without `upload_registry.json` nobody knows whose a file is.
+
+**These only allow something, so damaged means "not allowed"**, and the server starts: `volunteer_boosters.json` (boosting is off) and `bot_post_policy.json` (no bot writes without being asked). Setting the switch again starts a new file; the old one is kept as `<name>.damaged-<time>`.
+
+**These begin anew**, and the damaged one is kept as `<name>.damaged-<time>`: `job_queue.json` and `web_push.json` (every device has to switch notifications on again).
+
+**`admin_policies.json`:** nobody new can join, bots are paused and no setting can be saved. Put a backup back, or, as the owner, choose "Start again" in Admin › Rules overview. It asks for the password, keeps the damaged file, and sets every rule to its strictest value: joining closed, bots paused, nothing handed to admins. The server's name and pictures are empty. Then open again what you want.
+
+**An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
+
+**A missing file is not a damaged one:** Wabi begins a new one, as on a new server. If `blacklist.txt` is missing on a server that has accounts, everybody who was banned can come in again; the log warns about it. After a restore, check that the small files are there.
+
+**Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
 ## Exact retention policy
 
@@ -109,6 +156,7 @@ On the audit branch only, not in `main`.
   - **Repair:** put back the copy from the matching backup while the server is stopped. Or, as the owner, open the Assistant page of a Project and choose "Repair": the damaged file is kept as `bot_ai_sponsors.json.bad-<time>`, every bot is marked as the owner's own and shared with nobody, so that in chat they answer only the owner. Then the owner sets or removes the marks again.
   - **An older copy** can bring back an old mark or a share that was taken back. Look at the marks after a restore. A share for somebody who left the Project since does not come back.
   - **Going back to an older version:** it ignores the file and leaves it in place, and **every member of a Project can then use every bot in it**, and call it in chat. If a member pays for one, take it out of the Project or stop its worker program first. After you upgrade again the marks hold as before (rehearsed with `f66c6aa`, 23 December 2026).
+- `owner_handover.json` in the data directory holds when the server last got another owner, who that is, and whether they said that they know about old bot keys. No keys and no names. **Missing:** nothing is shown. **Cannot be read:** the server starts, and Server Center › AI says that the list of bots with an old key cannot be given; give every bot a new key, or remove the file. The next handover writes it anew and keeps a copy of the damaged one. An older version ignores the file.
 - `bot_requests.json` in the data directory holds the members' own AIs: who asked, the name and note of the request, the owner's answer, the AI account it became, and whether it is paused or retired. No keys. When a keeper changed who may call their AI, that is in the field `wake` of its entry.
   - **Missing:** nobody has an AI of their own. This is how every server starts. Never remove it to "repair" it: every member's AI would then look like the owner's, without the limits of its keeper.
   - **Cannot be read at the start:** the server starts and people notice nothing, but every bot is refused, the owner's too, and requests, approvals and pauses answer that they are unavailable (a pause by the owner is remembered until the repair or a restart). Wabi never writes over the file. The owner can still switch off or retire an AI.

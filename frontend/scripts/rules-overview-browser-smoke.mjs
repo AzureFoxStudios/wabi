@@ -3,7 +3,7 @@
 // phone width, in every language Wabi ships. It starts an empty server of its own with made-up
 // accounts. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -260,7 +260,7 @@ try {
 		await writeFile(file, 'not json');
 		await refresh(page);
 		await page.locator('.rules [role=alert]').getByText('admin_policies.json').waitFor();
-		await page.locator('.rules [role=alert]').getByText('none of them can be changed').waitFor();
+		await page.locator('.rules [role=alert]').getByText('no setting can be saved').waitFor();
 		await says(page, 'join_mode', 'Nobody can make one');
 		await says(page, 'desk_before_sign_in', 'Only people signed in, guests included');
 		await says(page, 'bots_paused', 'All paused');
@@ -270,6 +270,28 @@ try {
 		await handling.getByRole('alert').waitFor();
 		assert.equal(await handling.getByRole('switch').isDisabled(), true);
 		await adminPage(page, 'rules');
+		// Only the owner can start the settings again, and only with the password.
+		await adminPage(asAdmin, 'moderation');
+		await adminPage(asAdmin, 'rules');
+		await asAdmin.locator('.rules [role=alert]').getByText('admin_policies.json').first().waitFor();
+		assert.equal(await asAdmin.locator('.rules').getByRole('button', { name: 'Start again' }).count(), 0, 'an admin has no Start again');
+		const startAgain = async (password) => {
+			await page.locator('.rules [role=alert]').getByRole('button', { name: 'Start again' }).click();
+			const question = page.getByRole('alertdialog', { name: 'Start the server settings again?' });
+			await question.locator('input[type=password]').fill(password);
+			await picture(question, 'rules-start-again');
+			await question.getByRole('button', { name: 'Start again', exact: true }).click();
+			await question.waitFor({ state: 'hidden' });
+		};
+		await startAgain('not the password');
+		await page.locator('.rules [role=alert]').getByText('That password is not right').waitFor();
+		assert.equal(await readFile(file, 'utf8'), 'not json');
+		await startAgain(PASSWORD);
+		await page.locator('.rules [role=alert]').first().waitFor({ state: 'detached' });
+		await says(page, 'join_mode', 'Closed');
+		await says(page, 'bots_paused', 'All paused');
+		await picture(page.locator('.rules'), 'rules-started-again');
+		assert.ok((await readdir(server.data)).some((name) => name.startsWith('admin_policies.json.damaged-')), 'a copy is kept');
 		await writeFile(file, kept);
 		await refresh(page);
 		await says(page, 'join_mode', 'Anybody can make one');

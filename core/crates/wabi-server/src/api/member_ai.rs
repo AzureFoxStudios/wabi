@@ -214,7 +214,7 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
         let bot = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
         state.member_ais.forget_reused(bot);
         // The key is dropped here, unseen.
-        state.bot_registry.create(bot).await?;
+        super::bots::first_key(&state, bot).await?;
         match state.member_ais.decide(&request.request_id, Some(bot), None, actor) {
             Ok(Ok(())) => Ok((request.request_id, bot, name)),
             failed => {
@@ -225,7 +225,9 @@ async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: He
                 if let Err(error) = failed {
                     tracing::error!(%error, bot, "an approval could not be saved");
                 }
-                Err(AppError::Internal("The approval was not saved; the new AI account was switched off".into()))
+                // Otherwise the name would be taken when the owner approves again.
+                super::bots::take_back(&state, bot).await;
+                Err(AppError::Internal("The approval was not saved, so no AI account was made. Try again".into()))
             }
         }
     }).await;

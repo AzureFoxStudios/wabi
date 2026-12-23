@@ -338,7 +338,11 @@ async fn sidecar_inventory(
     let _gate = state.sidecar_gate.lock().await;
     let mut files = Vec::new();
     for name in instance_sidecars::NAMES {
-        let path = dir.join(name);
+        let (folder, file_name) = instance_sidecars::place(dir, name);
+        if folder.as_path() != dir {
+            refuse_unsafe_folder(&folder).await?;
+        }
+        let path = folder.join(file_name);
         match tokio::fs::symlink_metadata(&path).await {
             Ok(metadata)
                 if metadata.is_file()
@@ -383,6 +387,15 @@ async fn sidecar_inventory(
     Ok(Json(SidecarInventory { files }))
 }
 
+/// The folder of a carried file is a real one, or not there.
+async fn refuse_unsafe_folder(folder: &std::path::Path) -> AssetResult<()> {
+    match tokio::fs::symlink_metadata(folder).await {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        _ => Err((StatusCode::CONFLICT, "passive sidecar directory is unsafe")),
+    }
+}
+
 async fn put_sidecar(
     State(state): State<ReplicaState>,
     headers: HeaderMap,
@@ -407,7 +420,16 @@ async fn put_sidecar(
         return Err((StatusCode::BAD_REQUEST, "sidecar digest mismatch"));
     }
     let _gate = state.sidecar_gate.lock().await;
-    let final_path = dir.join(&name);
+    let (folder, file_name) = instance_sidecars::place(dir, &name);
+    if folder.as_path() != dir {
+        if let Err(error) = tokio::fs::create_dir(&folder).await {
+            if error.kind() != ErrorKind::AlreadyExists {
+                return Err((StatusCode::INTERNAL_SERVER_ERROR, "cannot create passive sidecar directory"));
+            }
+        }
+        refuse_unsafe_folder(&folder).await?;
+    }
+    let final_path = folder.join(&file_name);
     match tokio::fs::symlink_metadata(&final_path).await {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
         Ok(_) => return Err((StatusCode::CONFLICT, "passive sidecar path is unsafe")),
@@ -419,7 +441,7 @@ async fn put_sidecar(
             ))
         }
     }
-    let stage_path = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let stage_path = folder.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -432,6 +454,7 @@ async fn put_sidecar(
         file.sync_all().await?;
         drop(file);
         tokio::fs::rename(&stage_path, &final_path).await?;
+        sync_upload_directory(&folder).await?;
         sync_upload_directory(dir).await
     }
     .await;
@@ -458,7 +481,11 @@ async fn delete_sidecar(
         return Err((StatusCode::BAD_REQUEST, "invalid sidecar deletion"));
     }
     let _gate = state.sidecar_gate.lock().await;
-    let path = dir.join(&name);
+    let (folder, file_name) = instance_sidecars::place(dir, &name);
+    if folder.as_path() != dir {
+        refuse_unsafe_folder(&folder).await?;
+    }
+    let path = folder.join(file_name);
     match tokio::fs::symlink_metadata(&path).await {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
             tokio::fs::remove_file(&path).await.map_err(|_| {
@@ -467,7 +494,7 @@ async fn delete_sidecar(
                     "cannot remove passive sidecar",
                 )
             })?;
-            sync_upload_directory(dir).await.map_err(|_| {
+            sync_upload_directory(&folder).await.map_err(|_| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "cannot sync passive sidecar directory",

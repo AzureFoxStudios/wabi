@@ -959,3 +959,74 @@ async fn a_non_owner_admin_cannot_widen_its_own_or_a_peers_service_role() {
     assert_eq!(status, StatusCode::OK, "{data}");
     assert!(!reaches(a_token.clone(), "minecraft").await);
 }
+
+/// The longest wait of a few people who change something about who is in a room, a ban for
+/// example, over this time.
+async fn longest_wait_for_the_gate(state: &AppState, seconds: u64) -> Duration {
+    let started = std::time::Instant::now();
+    let mut longest = Duration::ZERO;
+    while started.elapsed() < Duration::from_secs(seconds) {
+        let asked = std::time::Instant::now();
+        drop(state.membership_gate.write().await);
+        longest = longest.max(asked.elapsed());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    longest
+}
+
+/// A member who opens a service and does not read what it sends holds nobody else up, and is
+/// cut off when they lose the service, although they still do not read. Nor does a service
+/// that does not read, or one that never answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_who_does_not_read_a_service_holds_nobody_up() {
+    use futures::SinkExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (owner, member, _) = seed(&state).await;
+    let app = router(&state);
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    register(dir.path(), upstream.local_addr().unwrap(), true);
+    let (admin, ordinary) = (token(&state, owner), token(&state, member));
+    let mut data = catalog(&app, &admin).await;
+    custom(&mut data, member);
+    let (status, mut data) = save(&app, &admin, &data).await;
+    assert_eq!(status, StatusCode::OK);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let http = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+
+    // The member does not read.
+    let _silent = ws_connect(address, "printer", &ordinary).await.unwrap();
+    let (tcp, _) = upstream.accept().await.unwrap();
+    let (mut from, mut to) = tcp.into_split();
+    let flood = tokio::spawn(async move { while to.write_all(&[7; 65536]).await.is_ok() {} });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let waited = longest_wait_for_the_gate(&state, 3).await;
+    assert!(waited < Duration::from_millis(1000), "everybody waited {waited:?} for a member who does not read");
+
+    // The service does not read.
+    let mut talks = ws_connect(address, "printer", &ordinary).await.unwrap();
+    let (_deaf, _) = upstream.accept().await.unwrap();
+    let talking = tokio::spawn(async move {
+        while talks.send(tokio_tungstenite::tungstenite::Message::Binary(vec![7; 60000].into())).await.is_ok() {}
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let waited = longest_wait_for_the_gate(&state, 3).await;
+    assert!(waited < Duration::from_millis(1000), "everybody waited {waited:?} for a service that does not read");
+
+    // Without the service the silent one is cut off, before the five seconds are over.
+    let _again = ws_connect(address, "printer", &ordinary).await.unwrap();
+    let (tcp, _) = upstream.accept().await.unwrap();
+    let (mut again_from, mut again_to) = tcp.into_split();
+    let again = tokio::spawn(async move { while again_to.write_all(&[7; 65536]).await.is_ok() {} });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    data["access"]["roles"][6]["services"] = json!([]);
+    assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
+    let mut rest = vec![];
+    // A connection that ends while bytes are still on their way ends with an error.
+    let _ = tokio::time::timeout(Duration::from_millis(2500), again_from.read_to_end(&mut rest)).await.expect("the service was still connected 2.5 seconds after it was taken away");
+    let _ = tokio::time::timeout(Duration::from_secs(8), from.read_to_end(&mut rest)).await.expect("the first one stays open for ever");
+    for task in [flood, talking, again] { task.abort(); }
+    http.abort();
+}

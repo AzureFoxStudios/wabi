@@ -459,6 +459,11 @@ fn read_unlocked(data_dir: &str) -> Result<FieldStore> {
     Ok(store)
 }
 
+/// For Admin › Rules overview.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    disk_lock().lock().is_ok_and(|_guard| read_unlocked(data_dir).is_ok())
+}
+
 fn write_unlocked(data_dir: &str, store: &FieldStore) -> Result<()> {
     validate_store(store)?;
     let path = store_path(data_dir);

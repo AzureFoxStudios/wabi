@@ -486,6 +486,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/admin/server-rules/start-again",
+   "handler": "start_file_again",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/admin/service-access",
    "handler": "admin_get",
@@ -874,6 +881,20 @@
    "method": "POST",
    "path": "/bot/disable",
    "handler": "handle_disable",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/keys-after-handover",
+   "handler": "handle_keys_after_handover",
+   "source": "core/crates/wabi-server/src/api/bots.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/keys-after-handover/known",
+   "handler": "handle_keys_known",
    "source": "core/crates/wabi-server/src/api/bots.rs",
    "gate": null
   },

@@ -42,7 +42,7 @@ cargo build --locked --release -p wabi-server
 
 The server keeps running in that terminal and **prints nothing there**. Its log goes to `./logs/wabi-server.log.<date>` (set `WABI_LOG_DIR` to move it). Stop it with Ctrl+C. Run the checks below from a second terminal. Keeping it running after you log out (a systemd unit or similar) is not covered here yet.
 
-Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**: the root key is not recoverable, and losing it loses the data.
+Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**: the root key is not recoverable, and losing it loses the data. Never add or change `WABIDB_ROOT_KEY` on a server that already has data: see [the wrong root key](BACKUP_AND_RECOVERY.md#the-wrong-root-key).
 
 **Check:**
 ```bash

@@ -215,7 +215,7 @@ pub(crate) struct ServerCenterStore { path: PathBuf, data: ServerCenterData }
 impl ServerCenterStore {
     pub(crate) fn load(path: PathBuf) -> Self {
         let data = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<ServerCenterData>(&bytes)
+            Ok(bytes) => parse_data(&bytes)
                 .expect("Server Center data is damaged; preserve server_center.json and restore a matching backup"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => ServerCenterData::default(),
             Err(error) => panic!("Server Center data is unreadable; preserve server_center.json and restore a matching backup: {error}"),
@@ -268,12 +268,22 @@ impl ServerCenterStore {
 pub fn validate_sidecar(data_dir: &str) -> anyhow::Result<()> {
     let path = PathBuf::from(data_dir).join("server_center.json");
     match std::fs::read(path) {
-        Ok(bytes) => { let data = serde_json::from_slice::<ServerCenterData>(&bytes)
-            .map_err(|error| anyhow::anyhow!("Server Center data is damaged; preserve server_center.json and restore a matching backup: {error}"))?;
-            validate_server_center_data(&data)?; Ok(()) }
+        Ok(bytes) => validate_server_center_data(&parse_data(&bytes)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => anyhow::bail!("Server Center data is unreadable; preserve server_center.json and restore a matching backup: {error}"),
+        Err(error) => Err(error.into()),
     }
+}
+
+/// The parts this server always writes as an object. A list in their place reads
+/// as "nothing chosen", which would open closed rooms and switch word filters off.
+const OBJECTS: &[&str] = &["communityRules", "safety", "privacy", "raidMode", "channelMinRoles", "channelCommunityRoles"];
+
+fn parse_data(bytes: &[u8]) -> serde_json::Result<ServerCenterData> {
+    let value: Value = crate::sidecar_store::from_object(bytes)?;
+    if OBJECTS.iter().any(|part| value.get(part).is_some_and(|value| !value.is_object())) {
+        return Err(serde::de::Error::custom("a part of the file has the wrong shape"));
+    }
+    serde_json::from_value(value)
 }
 
 fn validate_server_center_data(data: &ServerCenterData) -> anyhow::Result<()> {
@@ -368,6 +378,13 @@ pub async fn channel_community_role_allows(state: &AppState, user_id: i64, chann
     let guard = state.server_center.read().await;
     let Some(required) = guard.data.channel_community_roles.get(channel_id) else { return true; };
     guard.data.member_community_roles.get(&user_id).is_some_and(|roles| roles.contains(required))
+}
+
+/// Whether the community role a room asks for is one that members pick for themselves.
+pub(crate) async fn channel_role_can_be_picked(state: &AppState, channel_id: &str) -> bool {
+    let guard = state.server_center.read().await;
+    guard.data.channel_community_roles.get(channel_id)
+        .is_some_and(|required| guard.data.community_roles.iter().any(|role| role.self_assignable && role.id == *required))
 }
 
 pub async fn community_role_exists(state: &AppState, role_id: &str) -> bool {
@@ -673,6 +690,54 @@ async fn list_channel_gates(
 #[serde(rename_all = "camelCase")]
 struct ChannelGateInput { min_role: Option<String> }
 
+/// The lowest roles a room can ask for.
+pub(super) const GATE_ROLES: [&str; 3] = ["member", "moderator", "admin"];
+
+pub(super) fn can_be_gated(kind: wabidb::domain::ChannelKind) -> bool {
+    !crate::channel_access::is_conversation(kind)
+        && !matches!(kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception)
+}
+
+/// Store a new room with `make`, together with its lowest role and AI mark. A
+/// room gets its number when it is stored, so these cannot be saved before it.
+/// Every list and every way into a room asks this store for the role; it is held
+/// here from before the room is there until both are saved, so nobody sees the
+/// room without them. When one cannot be saved, there is no room. The caller
+/// has checked the choices and holds the membership gate for reading.
+pub(super) async fn make_room<F, Fut>(
+    state: &AppState, actor: i64, min_role: Option<&str>, ai_space: Option<crate::ai_spaces::SpaceMode>, make: F,
+) -> Result<String, crate::error::AppError>
+where F: FnOnce(Arc<crate::adapter::WdbAdapter>) -> Fut, Fut: std::future::Future<Output = wabidb::error::Result<String>> {
+    if min_role.is_none() && ai_space.is_none() { return Ok(make(state.wdb.clone()).await?); }
+    let mut store = state.server_center.write().await;
+    let room = make(state.wdb.clone()).await?;
+    let not_saved = async {
+        if let Some(role) = min_role {
+            store.data.channel_min_roles.insert(room.clone(), role.into());
+            store.persist().map_err(|error| error.to_string())?;
+        }
+        if let Some(mode) = ai_space {
+            let channel = state.wdb.get_channel(&room).await.map_err(|error| error.to_string())?.ok_or("the room is not there")?;
+            let (parents, now) = (crate::ai_spaces::voice_parents(state, &channel).await, crate::ai_spaces::now_micros());
+            crate::ai_spaces::update(&state.config.data_dir, |spaces| match &parents {
+                Ok(parents) => spaces.with_room_mark(&room, parents, Some(mode), actor, now),
+                Err(_) => spaces.with_mark_on_closed_room(&room, Some(mode), actor, now),
+            }).map_err(|error| format!("{error:?}"))?;
+        }
+        Ok::<(), String>(())
+    }.await;
+    let Err(error) = not_saved else { return Ok(room) };
+    tracing::error!(%error, "a new room was taken back: who may open it could not be saved");
+    // Not shown to anybody meanwhile. The role stays in the way if this fails too.
+    if let Err(cleanup) = state.wdb.delete_channel(&room, actor as u64).await {
+        tracing::error!(%room, %cleanup, "a room whose role could not be saved could not be removed");
+        store.data.channel_min_roles.insert(room, "admin".into());
+    } else if store.data.channel_min_roles.remove(&room).is_some() {
+        if let Err(error) = store.persist() { tracing::warn!(%error, "the role of a room that was not made stays in the settings file"); }
+    }
+    Err(crate::error::AppError::ServiceUnavailable("Who may open the room could not be saved, so it was not made".into()))
+}
+
 async fn set_channel_gate(
     State(state): State<Arc<AppState>>, headers: HeaderMap,
     Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>, Path(channel_id): Path<String>,
@@ -680,12 +745,11 @@ async fn set_channel_gate(
 ) -> Response {
     if let Err(resp) = crate::api::admin::admin_auth(&headers, &state).await { return resp; }
     let role = input.min_role.as_deref().filter(|value| !value.is_empty());
-    if role.is_some_and(|value| !matches!(value, "member" | "moderator" | "admin")) {
+    if role.is_some_and(|value| !GATE_ROLES.contains(&value)) {
         return json_error(StatusCode::BAD_REQUEST, "Choose no gate, member, moderator, or admin");
     }
     let channel = match state.wdb.get_channel(&channel_id).await {
-        Ok(Some(channel)) if !crate::channel_access::is_conversation(channel.channel_kind)
-            && !matches!(channel.channel_kind, wabidb::domain::ChannelKind::Category | wabidb::domain::ChannelKind::Reception) => channel,
+        Ok(Some(channel)) if can_be_gated(channel.channel_kind) => channel,
         Ok(Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Choose an ordinary room; conversations, Welcome, and category folders use separate access rules"),
         // A missing DM id answers like an existing conversation, so staff
         // cannot learn who has a DM with whom.
@@ -1761,7 +1825,7 @@ pub async fn record_safety_flag(
     let mut guard = state.server_center.write().await;
     let before = guard.data.clone();
     let report = ModerationReport {
-        id: uuid::Uuid::new_v4().to_string(), source: "safety_flag".into(),
+        id: uuid::Uuid::new_v4().to_string(), source: SAFETY_FLAG.into(),
         channel_id: channel_id.into(), message_id: message_id.into(),
         message_snapshot: String::new(), evidence_deleted_at: None, evidence_expires_at: None,
         message_was_deleted: false,
@@ -1795,6 +1859,7 @@ async fn list_reports(
     }
     let mut reports = guard.data.reports.clone();
     drop(guard);
+    for report in &mut reports { hide_private_chat(&state, user_id, report).await; }
     let may_handle = may_handle_reports(&state, user_id).await;
     // A staff member sees nothing of a report (or safety flag) about their
     // own message: not that it exists, nor its room, reason or reporter. The
@@ -1812,6 +1877,18 @@ async fn list_reports(
     Json(json!({ "reports": reports, "youMayHandleReports": may_handle })).into_response()
 }
 
+/// A flag that a word filter raised in a private chat: the number of a DM names
+/// both people, so staff who are not in the chat do not get it. What is left says
+/// that the chat is private, which decides what staff can do about it. A report
+/// that one of the people made names the chat, as they chose to.
+async fn hide_private_chat(state: &AppState, reader: i64, report: &mut ModerationReport) {
+    if report.source != SAFETY_FLAG { return; }
+    // Kept from the reader as well when it cannot be told.
+    if matches!(crate::channel_access::private_chat_hidden_from(state, reader, &report.channel_id).await, Ok(false)) { return; }
+    report.channel_id = if report.channel_id.starts_with("dm-") { "dm-hidden" } else { "group-hidden" }.into();
+}
+
+const SAFETY_FLAG: &str = "safety_flag";
 const ADMINS_HANDLE_REPORTS: &str = "On this server, reports are handled by admins";
 
 /// May this member of staff take, resolve, dismiss and act on reports? Admins
@@ -1947,12 +2024,14 @@ async fn update_report_status(
     if input.assign_to_me.unwrap_or(false) {
         report.assigned_to_user_id = Some(user_id); report.assigned_to_username = Some(username);
     }
-    let updated = report.clone();
+    let mut updated = report.clone();
     if let Err(error) = guard.persist() {
         guard.data = before;
         tracing::error!(%error, "failed to persist moderation status");
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Report status could not be saved");
     }
+    drop(guard);
+    hide_private_chat(&state, user_id, &mut updated).await;
     Json(json!({ "report": updated })).into_response()
 }
 
@@ -2589,7 +2668,7 @@ fn read_server_center_data(data_dir: &str) -> anyhow::Result<ServerCenterData> {
     let path = PathBuf::from(data_dir).join("server_center.json");
     match std::fs::read(path) {
         Ok(bytes) => {
-            let data = serde_json::from_slice::<ServerCenterData>(&bytes)?;
+            let data = parse_data(&bytes)?;
             validate_server_center_data(&data)?;
             Ok(data)
         },
@@ -2600,7 +2679,7 @@ fn read_server_center_data(data_dir: &str) -> anyhow::Result<ServerCenterData> {
 
 pub fn privacy_default_retention(data_dir: &str) -> anyhow::Result<String> {
     let label = match std::fs::read(PathBuf::from(data_dir).join("server_center.json")) {
-        Ok(bytes) => serde_json::from_slice::<ServerCenterData>(&bytes)
+        Ok(bytes) => parse_data(&bytes)
             .map_err(|_| anyhow::anyhow!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"))?.privacy.default_retention,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => PrivacyPolicy::default().default_retention,
         Err(_) => anyhow::bail!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"),

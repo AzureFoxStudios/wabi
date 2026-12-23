@@ -213,6 +213,22 @@ pub async fn body_steps_aside(
     next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from_stream(bytes))).await
 }
 
+/// The same for the live connection (`/socket.io/`), whose layer answers before
+/// the router. While that layer waits for bytes it does nothing else: it hands
+/// over each packet that is complete before it reads on, and what a packet
+/// starts runs in tasks that ask for admission themselves.
+pub async fn live_body_steps_aside(
+    state: axum::extract::State<Arc<crate::state::AppState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if request.method() == axum::http::Method::POST && request.uri().path().starts_with("/socket.io") {
+        body_steps_aside(state, request, next).await
+    } else {
+        next.run(request).await
+    }
+}
+
 /// Own an admitted callback to completion even if its dispatcher disappears.
 /// Otherwise a cancelled handler could drop admission while its submitted
 /// sequencer command continues committing without a checkpoint participant.

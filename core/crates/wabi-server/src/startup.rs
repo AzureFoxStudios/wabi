@@ -218,7 +218,7 @@ pub async fn run_with_modules(
     let args = Args::parse();
     // Dedicated opt-in before logging, maintenance, JWT, AppState/WabiDB and
     // upload setup. Recovery peers never become another community Authority.
-    if let Some(path) = args.recovery_node_config {
+    if let Some(path) = args.recovery_node_config.clone() {
         anyhow::ensure!(std::env::var_os("WABI_PURGE_ORPHANS").is_none(),
             "Recovery node mode cannot run Authority maintenance");
         anyhow::ensure!(std::env::var_os("WABI_SERVER_ROLE").is_none(),
@@ -282,6 +282,17 @@ pub async fn run_with_modules(
         }
     });
 
+    // The caller prints the reason of a failed start on the screen. The log
+    // file must hold it too: it is where an operator looks afterwards.
+    let ended = serve(args, modules).await;
+    if let Err(error) = &ended {
+        tracing::error!("Wabi stopped: {error:#}");
+    }
+    ended
+}
+
+/// The server itself, once logging is set up.
+async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) -> anyhow::Result<()> {
     // One-shot maintenance mode: purge messages whose author no longer
     // exists as a user (orphaned/ghost messages). Triggered via the
     // WABI_PURGE_ORPHANS env var so it doesn't disturb clap arg parsing.
@@ -766,6 +777,22 @@ pub async fn run_with_modules(
             state.instance_operations.clone(),
         );
     }
+    let _storage_watch = spawn_storage_watch(&state);
+    // Lists the disk refused (it was full, for example) are saved once it takes them again.
+    let lists = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if lists.blob_registry.is_unsaved() || (lists.media_registry.is_unsaved() && !lists.media_registry.is_damaged()) {
+                lists.instance_operations.run(async {
+                    lists.blob_registry.save_again().await;
+                    lists.media_registry.save_again().await;
+                }).await;
+            }
+        }
+    });
     let _timeout_repeat_handle = crate::api::livekit_removal::spawn_timeout_repeat_loop(&state);
 
     // WDB had a one-time "register the ingest key with the database"
@@ -1044,6 +1071,42 @@ mod answers_at_once_tests {
         assert!(accepted.nodelay().unwrap());
         client.await.unwrap().unwrap();
     }
+}
+
+/// Say that the database takes no more writes, on the screen and in the log, and
+/// say it again: the disk may have been too full for the first line.
+///
+/// Writing does not start again by itself. After a write that failed half way
+/// the running engine cannot know what reached the disk; a new start reads the
+/// files and finds out.
+fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    let state = Arc::downgrade(state);
+    tokio::spawn(async move {
+        let mut said: Option<std::time::Instant> = None;
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let Some(state) = state.upgrade() else { return };
+            let Some(reason) = state.wdb.engine().halt_reason() else { continue };
+            if said.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(600)) {
+                continue;
+            }
+            said = Some(std::time::Instant::now());
+            let told = storage_stopped_text(&reason);
+            tracing::error!("{told}");
+            eprintln!("{told}");
+        }
+    })
+}
+
+fn storage_stopped_text(reason: &str) -> String {
+    let reason = reason.replace("INTERNAL INVARIANT VIOLATED: ", "");
+    format!(
+        "Wabi takes no more messages or changes until it is restarted; reading still works. The database reported: {reason}. \
+         If the disk is full, make room first. Then restart the server. Everything it had confirmed as saved is kept. \
+         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"After a full disk\"."
+    )
 }
 
 #[cfg(test)]

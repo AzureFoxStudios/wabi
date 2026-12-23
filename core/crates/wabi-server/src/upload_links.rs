@@ -142,6 +142,11 @@ impl UploadLinkSettings {
         settings
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.store.is_damaged()
+    }
+
     /// What holds now. Reads memory only and waits for nothing.
     pub fn policy(&self) -> UploadLinkPolicy {
         let policy = match self.store.get() {

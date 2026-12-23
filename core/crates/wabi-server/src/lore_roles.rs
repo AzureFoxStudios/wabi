@@ -157,6 +157,15 @@ impl LoreRoleStore {
     }
 
     /// Atomic-ish persist: write temp + rename (mirrors `PolicyStore`).
+    /// The file could not be read when the server started, or cannot be now.
+    pub fn is_damaged(&self) -> bool {
+        self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some()
+            || match std::fs::read(&self.path) {
+                Ok(bytes) => serde_json::from_slice::<LoreRolesFile>(&bytes).is_err(),
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
         self.write_file(self.guest_file_changes_allowed())
     }

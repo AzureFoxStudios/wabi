@@ -605,11 +605,20 @@ async fn readiness_check(
             Json(serde_json::json!({ "status": "ok", "engine": "ready" })),
         )
             .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "status": "degraded", "engine": "not_ready", "reason": format!("{e}") })),
-        )
-            .into_response(),
+        // Anybody may ask this: the text of the error names files and stays in
+        // the log and at the operator door (`/api/operator/status`).
+        Err(error) => {
+            static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+            let now = chrono::Utc::now().timestamp();
+            if now - SAID.swap(now, std::sync::atomic::Ordering::Relaxed) >= 60 {
+                tracing::error!(%error, "the server is not ready: its database cannot be read");
+            }
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "status": "degraded", "engine": "not_ready" })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -948,23 +957,6 @@ async fn serve_static(
     }
 }
 
-async fn ip_deny_middleware(
-    State(state): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    request: Request,
-    next: axum::middleware::Next,
-) -> Response {
-    let client_ip = crate::rate_limit::trusted_client_ip(&headers, peer);
-    let Some(blacklist) = state.get_blacklist().await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "Admission policy unavailable").into_response();
-    };
-    if blacklist.is_ip_banned(&client_ip).await.is_some() {
-        return (StatusCode::FORBIDDEN, "This address is blocked by this server's operator").into_response();
-    }
-    next.run(request).await
-}
-
 /// The main listener answers 403 to every `/api/operator` path, whatever the
 /// peer and headers, before any route runs (owner's answer 44). The routes are
 /// served by `build_operator_router` on the loopback-only operator door.
@@ -1216,6 +1208,8 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        // A live-connection request whose bytes do not come holds up no backup.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::live_body_steps_aside))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
         // Checkpoint control must remain outside operation admission: it drains
         // that gate, and status must remain reachable while it owns the pause.
@@ -1223,7 +1217,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Owner's answer 44: break-glass and checkpoint commands are served
         // only on the local operator door, never on this listener.
         .layer(axum::middleware::from_fn(refuse_operator_paths))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), ip_deny_middleware))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::address_block::middleware))
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         // Also bound direct Body readers (including Socket.IO polling), not
         // only Axum's buffering extractors. Unknown-length bodies stay streamed

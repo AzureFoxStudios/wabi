@@ -92,6 +92,12 @@ impl AddonSwitches {
     }
 }
 
+/// For Admin › Rules overview: as read at the start, or on the disk now.
+pub fn file_is_damaged(state: &crate::state::AppState) -> bool {
+    state.addon_switches.try_read().is_ok_and(|switches| switches.is_damaged())
+        || crate::sidecar_store::read::<AddonSwitches>(&AddonSwitches::path(&state.config.data_dir)).is_err()
+}
+
 /// What the server machine's environment says, if it says anything. It wins
 /// over the switch in the app.
 pub fn env_override(env_var: Option<&str>) -> Option<bool> {

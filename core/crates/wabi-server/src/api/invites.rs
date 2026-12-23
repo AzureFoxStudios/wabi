@@ -65,6 +65,11 @@ fn load(data: &str) -> Result<Registry> {
         }
     }
 }
+/// For Admin › Rules overview.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    load(data_dir).is_ok()
+}
+
 fn save(data: &str, registry: &Registry) -> Result<()> {
     let temporary = Path::new(data).join(format!(".join-invites-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> std::io::Result<()> {
@@ -117,6 +122,21 @@ pub(crate) fn maker(data: &str, token: &str) -> Result<Option<i64>> {
     let now = chrono::Utc::now().timestamp();
     Ok(load(data)?.grants.iter().find(|grant| usable(grant, &hash, now)).map(|grant| grant.created_by))
 }
+/// End every unused invitation of this person: they no longer own the server.
+/// Caller holds GRANTS. A damaged list lets nobody in, so there is nothing to
+/// end in it.
+pub(crate) fn end_all_of(data: &str, maker: i64) -> Result<()> {
+    let Ok(mut registry) = load(data) else {
+        tracing::error!("the list of invitations cannot be read; nobody gets in with one until it is repaired");
+        return Ok(());
+    };
+    let mut ended = false;
+    for grant in registry.grants.iter_mut().filter(|grant| grant.created_by == maker && !grant.consumed && !grant.revoked) {
+        grant.revoked = true;
+        ended = true;
+    }
+    if ended { save(data, &registry) } else { Ok(()) }
+}
 /// Caller holds GRANTS through policy evaluation and this commit.
 pub(crate) fn consume(data: &str, token: &str) -> Result<()> {
     let hash = digest(token)?;
@@ -164,6 +184,10 @@ async fn create(
         ));
     }
     let _guard = GRANTS.lock().await;
+    // Asked again: the server may have been handed over while this waited.
+    if !state.is_owner(actor).await {
+        return Err(AppError::Forbidden("Owner access required to manage invitations".into()));
+    }
     let now = chrono::Utc::now().timestamp();
     let mut registry = load(&state.config.data_dir)?;
     registry.grants.retain(|g| g.expires_at > now);

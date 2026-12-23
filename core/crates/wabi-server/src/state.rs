@@ -211,6 +211,10 @@ pub struct AppState {
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
     pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Blocked addresses the owner uses (`crate::address_block`). Memory only.
+    pub owner_addresses: crate::address_block::OwnerAddresses,
+    /// What ends and what is told when the server gets another owner.
+    pub owner_handover: Arc<crate::owner_handover::OwnerHandover>,
     /// Whose AI each AI account is (`bot_requests.json`).
     pub member_ais: crate::member_ai::MemberAis,
     /// Forum, wiki and card writes of AI accounts in the last minute.
@@ -591,21 +595,30 @@ impl AppState {
                 "Desktop bootstrap capability must have at least 32 characters"
             );
         }
+        // A damaged file that stops the start is named, with what it is for and
+        // what the operator can do.
+        let cannot_read = |name: &'static str| {
+            let path = Path::new(&config.data_dir).join(name);
+            move |error: anyhow::Error| crate::small_files::stops_the_start(name, &path, error)
+        };
         let blacklist = BlacklistManager::new(config.blacklist_file.clone());
-        blacklist.load_from_file().await?;
+        let ban_list_was_there = Path::new(&config.blacklist_file).exists();
+        blacklist.load_from_file().await
+            .map_err(|error| crate::small_files::stops_the_start("blacklist.txt", Path::new(&config.blacklist_file), error))?;
         // One manager, shared with the private-access check below.
         let blacklist = Arc::new(blacklist);
-        crate::api::server_center::validate_sidecar(&config.data_dir)?;
+        crate::api::server_center::validate_sidecar(&config.data_dir).map_err(cannot_read("server_center.json"))?;
         let server_center = Arc::new(RwLock::new(crate::api::server_center::ServerCenterStore::load(
             PathBuf::from(&config.data_dir).join("server_center.json"),
         )));
         let started_at = std::time::Instant::now();
         let instance_operations = crate::instance_operations::InstanceOperations::default();
-        let boosters = crate::api::boosters::Boosters::open(&config.data_dir)?;
+        let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
         // Resolve exact storage policy before accepting requests or opening WabiDB.
         // A background hydration task can let the first Live message persist.
-        let retention_labels = crate::api::retention_policy::all(&config.data_dir)?;
+        let retention_labels = crate::api::retention_policy::all(&config.data_dir)
+            .map_err(cannot_read("channel_retention.json"))?;
         let retention_timers = retention_labels
             .iter()
             .filter_map(|(channel, label)| {
@@ -623,35 +636,39 @@ impl AppState {
         let node_registry = NodeRegistry::new_persistent(
             config.node_id.clone(),
             PathBuf::from(&config.data_dir).join("node_registry.json"),
-        )?;
+        ).map_err(|error| cannot_read("node_registry.json")(error.into()))?;
         let media_nodes = crate::api::media_node_catalog::MediaNodeCatalog::open(&config.data_dir);
         let job_queue =
             JobQueue::new_persistent(PathBuf::from(&config.data_dir).join("job_queue.json"));
         let blob_registry = BlobRegistry::new_persistent(PathBuf::from(&config.data_dir));
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
-        )?;
+        ).map_err(cannot_read("bots.json"))?;
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
         let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
+        let owner_handover = Arc::new(crate::owner_handover::OwnerHandover::open(&config.data_dir, node_registry.clone()));
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
-        let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
+        let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir));
         let ai_connections = crate::ai_connections::AiConnections::load(
             std::path::Path::new(&config.data_dir), instance_operations.clone(),
-        )?;
+        ).map_err(cannot_read("ai_connections.json"))?;
         let upload_links = crate::upload_links::UploadLinkSettings::open(&config.data_dir);
         let pending_closings = Arc::new(crate::upload_uses::PendingClosings::open(&config.data_dir));
         let upload_registry = UploadRegistry::new_for_authority(
             PathBuf::from(&config.data_dir),
             PathBuf::from(&config.uploads_dir),
-        )?;
+        ).map_err(|error| cannot_read("upload_registry.json")(error.into()))?;
         let media_registry =
             crate::media::MediaRoomRegistry::new_persistent(PathBuf::from(&config.data_dir));
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
         std::fs::create_dir_all(&wdb_data_dir)?;
+
+        // Accounts that only these files still know keep their numbers.
+        let named_accounts = crate::named_accounts::all(Path::new(&config.data_dir), Path::new(&config.blacklist_file));
 
         // Read before the engine opens and writes to this data itself.
         let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
@@ -673,6 +690,7 @@ impl AppState {
                 .unwrap_or(false);
             ReqwestTransport::validate_peer_endpoint(&endpoint, allow_private_http)?;
             let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             let root_key = match &wdb_config.bootstrap_source {
                 wabidb::crypto::bootstrap::BootstrapSource::Provided(key) => key,
                 _ => unreachable!("resolved WabiDB config always provides the root key"),
@@ -709,9 +727,11 @@ impl AppState {
                     .await?,
             )
         } else {
+            let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
+            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
             Arc::new(
                 WdbAdapter::open_with_modules(
-                    WdbAdapter::resolved_config(&wdb_data_dir)?,
+                    wdb_config,
                     config.node_id.clone(),
                     engine_modules,
                 )
@@ -746,6 +766,16 @@ impl AppState {
         // legacy JSON file if needed). Must happen after the engine opens.
         let owner_val = Self::load_owner(wdb.as_ref(), &config.data_dir).await?;
         *owner_user_id.write().await = owner_val;
+
+        // Nobody can have been banned from a server without accounts, so an
+        // empty file made beforehand (for a container, say) means nothing there.
+        let has_accounts = wdb.list_users().await.map_or(true, |users| !users.is_empty());
+        if blacklist.is_unknown() && !has_accounts {
+            blacklist.nobody_is_banned().await?;
+        }
+        if !ban_list_was_there && has_accounts {
+            tracing::warn!(file = %config.blacklist_file, "there was no list of banned people, although this server has accounts; a new, empty one was made. If somebody was banned, put the file back from a backup and restart the server");
+        }
 
         // Load persisted token-revocation state.
         let revocation_file = Self::revocation_file_path(&config.data_dir);
@@ -912,6 +942,8 @@ impl AppState {
             conversation_hidden,
             conversation_bots,
             bot_sponsors,
+            owner_handover,
+            owner_addresses: Default::default(),
             member_ais,
             bot_write_budget: Default::default(),
             file_offers,
@@ -1026,7 +1058,10 @@ impl AppState {
         let revocations = Arc::clone(&self.revocations);
         let wdb = Arc::clone(&self.wdb);
         let tailcat = Arc::clone(&self.tailcat);
+        let handover = Arc::clone(&self.owner_handover);
         self.instance_operations.spawn(async move {
+            // Names and invitations come first in the lock order.
+            let grants = crate::api::invites::GRANTS.lock().await;
             let _revocations = revocations.write_owned().await;
             let mut guard = owner.write_owned().await;
             if expected_owner.is_some_and(|expected| *guard != Some(expected)) { return Ok(false); }
@@ -1034,6 +1069,9 @@ impl AppState {
                 return Err(wabidb::error::WabiError::Validation {
                     command: "set_owner".into(), reason: "target account does not exist".into(),
                 });
+            }
+            if let Some(former) = guard.filter(|former| *former != user_id) {
+                handover.begin_anyway(&grants, former, user_id).await;
             }
             wdb.claim_owner(user_id as u64).await?;
             *guard = Some(user_id);
@@ -1769,7 +1807,7 @@ impl AppState {
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat)).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat), Arc::clone(&self.owner_handover)).await
     }
 }
 

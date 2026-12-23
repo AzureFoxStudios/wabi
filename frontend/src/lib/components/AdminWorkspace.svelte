@@ -51,6 +51,7 @@
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
 	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
+	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
 	import ServerAiPanel from './admin/ServerAiPanel.svelte';
@@ -937,6 +938,7 @@
 	{/if}
 {:else if section === 'ai'}
 	{#if canManageRoles}
+		<BotKeysAfterHandover />
 		<ServerAiPanel />
 		<BotsPausedRow />
 		<MemberAiRequestsPanel />

@@ -215,11 +215,13 @@ async fn convert(
     auth: AuthUser,
     Json(input): Json<Input>,
 ) -> Result<Json<Value>> {
-    let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
-    let operation_state = state.app.clone();
-    authorization.run(&operation_state, async move {
-    admit(&state, &auth).await?;
-    require_cap(&state, "present")?;
+    // Two short admissions, and nothing held between them: a ban or a sign-out
+    // must not wait for the converter.
+    {
+        let _authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
+        admit(&state, &auth).await?;
+        require_cap(&state, "present")?;
+    }
     if !input.consent { return Err(bad("Explicit consent is required before uploading an original presentation")); }
     if !["pptx", "odp"].contains(&input.extension.as_str()) || input.data.len() > TRANSPORT_ORIGINAL_LIMIT.div_ceil(3) * 4 { return Err(bad("Choose a PPTX or ODP file under 1.5 MiB for server conversion")); }
     let endpoint = configured_endpoint().ok_or_else(|| AppError::Forbidden("The server operator has not installed Office conversion. The private original is unchanged; import a PDF instead.".into()))?;
@@ -228,12 +230,29 @@ async fn convert(
     let extension = input.extension;
     let raw = STANDARD.decode(input.data).map_err(|_| bad("Invalid Office file encoding"))?;
     let checked_extension = extension.clone();
-    // The permit stays with validation if a disconnected request drops its join
-    // handle. Blocking decompression cannot multiply into unbounded workers.
-    let (raw, _permit) = tokio::task::spawn_blocking(move || {
-        validate_archive(&raw, &checked_extension)?;
-        Ok::<_, AppError>((raw, permit))
-    }).await.map_err(|_| bad("Office archive validation failed"))??;
+    // In a task of its own, which keeps the permit to the end: somebody who hangs
+    // up and asks again does not start a second conversion beside the first.
+    let pdf = tokio::spawn(async move {
+        let raw = tokio::task::spawn_blocking(move || {
+            validate_archive(&raw, &checked_extension)?;
+            Ok::<_, AppError>(raw)
+        }).await.map_err(|_| bad("Office archive validation failed"))??;
+        let pdf = run_converter(endpoint, raw, extension).await;
+        drop(permit);
+        pdf
+    }).await.map_err(|_| AppError::Internal("Office conversion is unavailable".into()))??;
+    // Whoever lost the right meanwhile gets nothing of the result.
+    let _authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
+    admit(&state, &auth).await?;
+    require_cap(&state, "present")?;
+    Ok(Json(json!({"pdf":STANDARD.encode(pdf),"warnings":[
+        "PPTX/ODP was converted into static PDF pages. Native source objects, animations, audio, video, and interactive links are not imported.",
+        "Hidden slides and speaker-note pages are excluded by the converter. Review every visible slide before creating or presenting the private copy.",
+        "Fonts and layout may differ. The original remains on your device and is not replaced by this conversion."
+    ]})))
+}
+
+async fn run_converter(endpoint: reqwest::Url, raw: Vec<u8>, extension: String) -> Result<Vec<u8>> {
     let boundary = format!("wabi-{}", uuid::Uuid::new_v4());
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(30)).build()
@@ -255,17 +274,7 @@ async fn convert(
         pdf.extend_from_slice(&chunk);
     }
     if !pdf.starts_with(b"%PDF-") { return Err(bad("Office converter did not return a PDF")); }
-    // Current credentials and membership remain retained through the bounded
-    // external operation; verify the optional capability again before returning.
-    admit(&state, &auth).await?;
-    require_cap(&state, "present")?;
-    Ok(Json(json!({"pdf":STANDARD.encode(pdf),"warnings":[
-        "PPTX/ODP was converted into static PDF pages. Native source objects, animations, audio, video, and interactive links are not imported.",
-        "Hidden slides and speaker-note pages are excluded by the converter. Review every visible slide before creating or presenting the private copy.",
-        "Fonts and layout may differ. The original remains on your device and is not replaced by this conversion."
-    ]})))
-
-    }).await
+    Ok(pdf)
 }
 
 #[cfg(test)]

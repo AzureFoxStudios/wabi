@@ -443,6 +443,17 @@ struct Create {
 /// What a request says that nothing begins for now. It is taken all the same.
 const AI_PAUSED: &str = "This AI is paused, so the request waits. It can start once the AI is working again; you can cancel it at any time";
 
+const NO_PROGRAM: &str = "This AI cannot do Assistant work: that needs a program that runs with the AI's own key, and nobody has a key for this one. Ask it in a chat room it is in, or choose a bot that the server owner has set up with a program. Nothing was sent";
+
+/// Only a program that shows a bot's key can begin a request. The key of a member's
+/// own AI and of a connected AI app was never shown to anybody, and an app that is
+/// signed in has no tool for requests: such a request would wait until somebody
+/// cancels it.
+async fn has_no_program(state: &AppState, bot: u64) -> bool {
+    let Some(first) = state.bot_registry.first_key(bot).await else { return false };
+    matches!(state.member_ais.of(bot), Ok(Some(_))) || state.ai_connections.holds_key(bot, &first).await
+}
+
 /// The answer to a new request: the run, and whether it has to wait for its AI.
 fn created(state: &AppState, run: &ProjectRun) -> Json<Value> {
     let mut answer = json!(run);
@@ -492,6 +503,9 @@ async fn create(
         }
         crate::channel_access::require_participation_of_other(&state, p.bot_user_id as i64, &channel).await?;
         bot_sponsor::require_may_use(&state, p.bot_user_id, auth.user_id as u64, &channel).await?;
+        if has_no_program(&state, p.bot_user_id).await {
+            return Err(AppError::Conflict(NO_PROGRAM.into()));
+        }
         if let Some(id) = &p.worker_id {
             worker_addon(&state).await?;
             let worker = chosen_worker(&state, &channel, id).await?;

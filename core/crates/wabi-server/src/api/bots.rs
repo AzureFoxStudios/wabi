@@ -64,6 +64,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/channel-access",
             axum::routing::get(handle_list_channel_access).post(handle_channel_access),
         )
+        .route("/keys-after-handover", axum::routing::get(handle_keys_after_handover))
+        .route("/keys-after-handover/known", axum::routing::post(handle_keys_known))
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
         .route("/rooms", axum::routing::get(handle_list_own_rooms))
@@ -160,7 +162,7 @@ async fn handle_create(
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
                 .await?;
             state.member_ais.forget_reused(user_id);
-            let (bot_token, _record) = state.bot_registry.create(user_id).await?;
+            let (bot_token, _record) = first_key(&state, user_id).await?;
             Ok(Json(BotCreateResponse {
                 bot_user_id: user_id,
                 bot_token,
@@ -173,6 +175,27 @@ async fn handle_create(
         state.bot_policy.record(AuditEvent::new(bot.bot_user_id, "created").actor(actor)).await;
     }
     made
+}
+
+/// The first key of an account that was made a moment ago to be a bot. An account
+/// whose key could not be saved is taken back: otherwise it would keep the name,
+/// and count as a person nobody can sign in as.
+pub(super) async fn first_key(state: &AppState, bot: u64) -> Result<(String, crate::bot_registry::BotRecord)> {
+    match state.bot_registry.create(bot).await {
+        Ok(made) => Ok(made),
+        Err(error) => {
+            tracing::error!(%error, bot, "the key of a new bot could not be saved");
+            take_back(state, bot).await;
+            Err(AppError::ServiceUnavailable("The bot was not made, because its key could not be saved. The server log says why (often the disk is full). Then try again".into()))
+        }
+    }
+}
+
+/// Remove a bot account that was made a moment ago and has written nothing.
+pub(super) async fn take_back(state: &AppState, bot: u64) {
+    if let Err(error) = state.wdb.delete_user(bot).await {
+        tracing::error!(%error, bot, "a bot account that was not finished could not be taken back; it keeps its name and nobody has a key for it");
+    }
 }
 
 /// POST /api/bot/rotate — invalidate a bot's current token and mint a new one.
@@ -216,6 +239,26 @@ async fn handle_rotate(
         state.bot_policy.record(AuditEvent::new(bot_user_id, "token_rotated").actor(actor)).await;
     }
     result
+}
+
+/// GET /api/bot/keys-after-handover: for a new owner, the bots whose key the
+/// former owner may still have (`crate::owner_handover`). Empty otherwise.
+async fn handle_keys_after_handover(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    Ok(Json(json!({ "bots": crate::owner_handover::old_keys(&state, auth.user_id).await? })))
+}
+
+/// POST /api/bot/keys-after-handover/known: the owner knows, and is not told again.
+async fn handle_keys_known(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    let actor = auth.user_id;
+    state.owner_bot_operation(auth, move |state| async move {
+        state.owner_handover.known(actor).map_err(|error| match error {
+            crate::sidecar_store::SidecarError::Unreadable(_) => AppError::ServiceUnavailable(crate::owner_handover::UNREADABLE.into()),
+            crate::sidecar_store::SidecarError::NotSaved(_) => AppError::Internal("This could not be saved".into()),
+        })?;
+        Ok(Json(json!({ "known": true })))
+    }).await
 }
 
 /// POST /api/bot/disable — revoke a bot's token and disable the account.
@@ -888,7 +931,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
     drop(grants_guard);
     state.member_ais.forget_reused(user_id);
-    let (_token, _) = state.bot_registry.create(user_id).await?;
+    let (_token, _) = first_key(state, user_id).await?;
     state.bot_policy.record(AuditEvent::new(user_id, "created")).await;
     tracing::info!(
         "[bot:hermes] registered hermes-bot account (id={})",

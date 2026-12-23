@@ -292,7 +292,16 @@ fn read_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T,
     if raw.len() > 2 * 1024 * 1024 {
         return Err("voice policy file too large".into());
     }
-    serde_json::from_slice(&raw).map_err(|error| format!("decode voice policies: {error}"))
+    crate::sidecar_store::from_object(&raw).map_err(|error| format!("decode voice policies: {error}"))
+}
+
+/// For Admin › Rules overview, each file by itself.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    read_file::<VoicePolicyFile>(&store_path(data_dir)).is_ok_and(|file| file.channels.values().all(|policy| validate(policy).is_ok()))
+}
+
+pub(crate) fn speakers_file_reads(data_dir: &str) -> bool {
+    read_file::<SpeakersFile>(&store_path(data_dir).with_file_name(SPEAKERS_FILE)).is_ok()
 }
 
 /// Both files, or an error if either cannot be read: no room then admits anybody.

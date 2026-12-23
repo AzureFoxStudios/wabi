@@ -195,7 +195,7 @@ struct Stored {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(from = "Stored", into = "Stored")]
-struct Data {
+pub(crate) struct Data {
     version: u32,
     connections: Vec<Connection>,
     sessions: Vec<Session>,
@@ -298,25 +298,26 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// What the file holds; nothing when there is none.
+pub(crate) fn read_file(data_dir: &Path) -> Result<Data> {
+    let data: Data = match std::fs::read(data_dir.join(FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Data::default()),
+        Err(error) => return Err(error.into()),
+    };
+    if data.version != 1 {
+        bail!("unsupported {FILE} version {}", data.version);
+    }
+    Ok(data)
+}
+
 impl AiConnections {
     /// Missing means no connections. A damaged file stops startup, like the
     /// other registries: it is never silently replaced.
     pub fn load(data_dir: &Path, operations: crate::instance_operations::InstanceOperations) -> Result<Self> {
-        let path = data_dir.join(FILE);
-        let data = match std::fs::read(&path) {
-            Ok(bytes) => {
-                let data: Data = serde_json::from_slice(&bytes)
-                    .with_context(|| format!("{} is damaged; restore it, or remove it to end every AI connection", path.display()))?;
-                if data.version != 1 {
-                    bail!("unsupported {FILE} version {}", data.version);
-                }
-                data
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
-        };
+        let data = read_file(data_dir)?;
         Ok(Self {
-            path,
+            path: data_dir.join(FILE),
             data: Arc::new(RwLock::new(data)),
             healthy: Arc::new(AtomicBool::new(true)),
             codes: Default::default(),
@@ -348,6 +349,12 @@ impl AiConnections {
     /// True for the bot account of a connection. Its key never leaves the server.
     pub async fn speaks_as(&self, user_id: i64) -> bool {
         self.data.read().await.connections.iter().any(|c| c.bot_user_id as i64 == user_id)
+    }
+
+    /// Whether this bot still has the key it got with a connection. That one was
+    /// never shown to anybody.
+    pub(crate) async fn holds_key(&self, bot: u64, fingerprint: &str) -> bool {
+        self.data.read().await.connections.iter().any(|c| c.bot_user_id == bot && c.bot_key == fingerprint)
     }
 
     pub async fn reaching(&self, reach: &Reach) -> Vec<(Connection, Vec<Session>)> {
