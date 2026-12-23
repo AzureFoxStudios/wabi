@@ -19,6 +19,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         group_call_sessions,
         breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
         roster_cache: Arc::new(tokio::sync::Mutex::new(None)),
+        event_budgets: Default::default(),
     };
 
     *app_for_broadcast.socket_state.write().expect("socket state handle lock poisoned") =
@@ -30,7 +31,11 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
     // sweep retains its upgraded state through accepted-operation completion.
     let _sweep_handle = spawn_sweep_loop(state.clone());
 
-    let (layer, io) = SocketIo::builder().with_state(state).build_layer();
+    let (layer, io) = SocketIo::builder()
+        .with_state(state)
+        // Who opens a connection and does not sign in is cut off after this.
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .build_layer();
     // Keep a direct handle for HTTP routes that must broadcast immediately.
     app_for_broadcast.set_socket_io(io.clone());
 
@@ -54,6 +59,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .with(|socket: SocketRef, State(state): State<SioState>, io: SocketIo| {
             install_connect_gate(&socket);
             socket.extensions.insert(VoiceAdmissionEpochs::default());
+            if let Some(account) = resolve_sio_identity(&socket) {
+                socket.extensions.insert(state.event_budgets.of(account.user_id));
+            }
 
             // socketioxide does not create Socket.IO's conventional per-ID
             // room. Peer signaling and targeted call-control address it.
@@ -73,7 +81,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(username): Data<String>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join(socket, username, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::WHOLE_SERVER, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_join(socket, username, s, io).await })
                 }
             });
 
@@ -81,7 +89,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_update_profile(socket, cmd, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_update_profile(socket, cmd, s, io).await })
                 }
             });
 
@@ -90,7 +98,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_update_profile(socket, cmd, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_update_profile(socket, cmd, s, io).await })
                 }
             });
 
@@ -101,7 +109,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_set_presence(socket, data, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_set_presence(socket, data, s, io).await })
                 }
             });
 
@@ -123,7 +131,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_message(socket, cmd, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_message(socket, cmd, s, io).await })
                 }
             });
 
@@ -131,7 +139,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(req): Data<Value>| {
                     let s = s.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_history(socket, req, s).await })
+                    scoped_socket_event_at(crate::event_budget::READS_HISTORY, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_history(socket, req, s).await })
                 }
             });
 
@@ -139,7 +147,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(req): Data<Value>| {
                     let s = s.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_pins(socket, req, s).await })
+                    scoped_socket_event_at(crate::event_budget::READS_HISTORY, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_pins(socket, req, s).await })
                 }
             });
 
@@ -231,7 +239,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_call_initiate(socket, data, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_call_initiate(socket, data, s, io).await })
                 }
             });
 
@@ -400,7 +408,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_edit_message(socket, data, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_edit_message(socket, data, s, io).await })
                 }
             });
 
@@ -679,7 +687,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_wabidb_media(socket, data, s, io).await })
+                    scoped_socket_event_at(0.0, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_wabidb_media(socket, data, s, io).await })
                 }
             });
 
@@ -817,7 +825,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_sync_newer(socket, data, s).await })
+                    scoped_socket_event_at(crate::event_budget::READS_HISTORY, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_sync_newer(socket, data, s).await })
                 }
             });
 
@@ -873,7 +881,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_snapshot(socket, data, s, io).await })
+                    scoped_socket_event_at(crate::event_budget::TOLD_TO_OTHERS, s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_whiteboard_snapshot(socket, data, s, io).await })
                 }
             });
 

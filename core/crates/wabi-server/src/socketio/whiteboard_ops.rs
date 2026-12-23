@@ -227,6 +227,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         }
     };
     let document = normalize_document(document, &board_id);
+    let document = crate::api::whiteboard_policy::without_private_rule(&state.app, &board_id, document).await;
 
     // Policy enforcement.
     let access = document

@@ -125,8 +125,25 @@ async fn push_session(state: &AppState, id: &str) -> Result<()> {
     ));
     Ok(())
 }
+/// Who is in a stored call, for others to read. Whoever was put out of the room or
+/// the group since they joined counts as gone, also while the record still has them.
+async fn participants_now(state: &AppState, id: &str) -> Result<Vec<wabidb::domain::CallParticipant>> {
+    let mut participants = state.wdb.get_call_participants(id).await?;
+    let Some(session) = state.wdb.get_call_session(id).await? else { return Ok(participants) };
+    // A direct call belongs to two people and needs no DM.
+    let Some(channel) = state.wdb.get_channel(&session.channel_id).await?
+        .filter(|channel| channel.channel_kind != wabidb::domain::ChannelKind::Dm) else { return Ok(participants) };
+    for person in participants.iter_mut().filter(|person| person.left_at_micros.is_none()) {
+        match crate::channel_access::require_access(state, person.user_id as i64, &channel.channel_id).await {
+            Ok(_) => {}
+            Err(AppError::Forbidden(_) | AppError::NotFound(_)) => person.left_at_micros = Some(chrono::Utc::now().timestamp_micros() as _),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(participants)
+}
 async fn push_participants(state: &AppState, id: &str) -> Result<()> {
-    let participants = state.wdb.get_call_participants(id).await?;
+    let participants = participants_now(state, id).await?;
     let _ = state.call_session_push.send((
         id.into(),
         Arc::new(WsMessage::CallParticipantChanged {
@@ -280,7 +297,8 @@ async fn join_session(
         return Ok(unchanged());
     }
     if session.max_participants > 0
-        && participants
+        && participants_now(&state, &id)
+            .await?
             .iter()
             .filter(|p| p.left_at_micros.is_none())
             .count()
@@ -366,7 +384,7 @@ async fn list_participants(
 ) -> Result<Json<serde_json::Value>> {
     require_readable_session(&state, auth.user_id, &id).await?;
     Ok(Json(
-        serde_json::json!({"participants": state.wdb.get_call_participants(&id).await?}),
+        serde_json::json!({"participants": participants_now(&state, &id).await?}),
     ))
 }
 async fn emit_signal(

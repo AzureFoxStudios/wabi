@@ -759,7 +759,7 @@ fn new_room_plaintext_refusal(data: &E2eeData, channel_id: &str, user_id: i64) -
 /// enabled or pending, and after a server-readable choice only accepted from
 /// a sender who made that choice. Call under `retention_policy_lock`, like a
 /// send; `feature` names what is unavailable, e.g. "Wiki pages".
-fn require_server_readable_text(state: &AppState, channel_id: &str, user_id: i64, feature: &str) -> Result<()> {
+pub(crate) fn require_server_readable_text(state: &AppState, channel_id: &str, user_id: i64, feature: &str) -> Result<()> {
     let data = read_data(&state.config.data_dir)
         .map_err(|_| AppError::Forbidden(REGISTRY_UNAVAILABLE.into()))?;
     if data.rooms.get(channel_id).is_some_and(|room| room.enabled) {

@@ -935,6 +935,7 @@ pub struct SioState {
     pub group_call_sessions: GroupCallSessions,
     pub breakout_rooms: BreakoutRooms,
     pub roster_cache: Arc<TokioMutex<Option<RosterSnapshot>>>,
+    pub event_budgets: crate::event_budget::EventBudgets,
 }
 
 pub struct RosterSnapshot {
@@ -1100,13 +1101,14 @@ struct SweepState {
     group_call_sessions: GroupCallSessions,
     breakout_rooms: BreakoutRooms,
     roster_cache: Arc<TokioMutex<Option<RosterSnapshot>>>,
+    event_budgets: crate::event_budget::EventBudgets,
 }
 impl SweepState {
     fn new(state: SioState) -> Self {
         let SioState { app, connected_users, voice_channels,
-            group_call_sessions, breakout_rooms, roster_cache } = state;
+            group_call_sessions, breakout_rooms, roster_cache, event_budgets } = state;
         Self { app: Arc::downgrade(&app), connected_users, voice_channels,
-            group_call_sessions, breakout_rooms, roster_cache }
+            group_call_sessions, breakout_rooms, roster_cache, event_budgets }
     }
     fn upgrade(&self) -> Option<SioState> {
         Some(SioState { app: self.app.upgrade()?,
@@ -1114,7 +1116,8 @@ impl SweepState {
             voice_channels: self.voice_channels.clone(),
             group_call_sessions: self.group_call_sessions.clone(),
             breakout_rooms: self.breakout_rooms.clone(),
-            roster_cache: self.roster_cache.clone() })
+            roster_cache: self.roster_cache.clone(),
+            event_budgets: self.event_budgets.clone() })
     }
 }
 
@@ -1257,6 +1260,7 @@ mod sweep_lifetime_tests {
             group_call_sessions: Arc::new(RwLock::new(HashMap::new())),
             breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
             roster_cache: Arc::new(TokioMutex::new(None)),
+            event_budgets: Default::default(),
         })
     }
 
@@ -1481,8 +1485,34 @@ async fn scoped_socket_event<F>(
 ) where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    scoped_socket_event_at(crate::event_budget::ORDINARY, operations, socket, future).await
+}
+
+/// `scoped_socket_event` for an event that costs more, or nothing: `cost` is taken
+/// from the account's budget (`event_budget`) before anything is locked.
+async fn scoped_socket_event_at<F>(
+    cost: f64,
+    operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
+    future: F,
+) where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     if !connect_gate_open(&socket).await {
         return;
+    }
+    if cost > 0.0 {
+        let budget = socket.extensions.get::<Arc<crate::event_budget::EventBudget>>().map(|budget| Arc::clone(&budget));
+        if let Some(budget) = budget {
+            if !budget.turn(cost).await {
+                let _ = socket.emit("rate-limited", &json!({ "error": "Too many events at once. This one was not done." }));
+                return;
+            }
+            // It may have waited, and the person be gone.
+            if !socket.connected() {
+                return;
+            }
+        }
     }
     let context = SOCKET_EVENT_CREDENTIAL
         .try_with(Arc::clone)
@@ -1606,8 +1636,8 @@ async fn resolve_identity_under(
 ) -> Option<SocketIdentity> {
     let sio = socket.extensions.get::<SioIdentity>().map(|x| x.clone());
 
-    let (user_id, username, is_guest) = if let Some(ref id) = sio {
-        (id.user_id, id.username.clone(), id.is_guest)
+    let (user_id, is_guest) = if let Some(ref id) = sio {
+        (id.user_id, id.is_guest)
     } else {
         // Fallback: no handshake identity (e.g. legacy connection).
         // Apply the same credential policy as a fresh handshake.
@@ -1620,7 +1650,7 @@ async fn resolve_identity_under(
             return None;
         }
         let identity = validate_token_sync(&token, &state.app.config.jwt_secret).ok()?;
-        (identity.user_id, identity.username, identity.is_guest)
+        (identity.user_id, identity.is_guest)
     };
 
     // Revoked tokens get a disconnect, not just a rejected handler.
@@ -1638,11 +1668,11 @@ async fn resolve_identity_under(
         return None;
     }
 
-    if crate::auth_extractor::ensure_human_principal(&state.app, user_id).await.is_err() {
+    let Ok(account) = crate::auth_extractor::human_account(&state.app, user_id).await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "account access unavailable; please sign in again" }));
         cut_off(socket.clone());
         return None;
-    }
+    };
 
     // Banned users are rejected at the socket-event level too (not just REST).
     let Some(blacklist) = state.app.get_blacklist().await else {
@@ -1658,7 +1688,8 @@ async fn resolve_identity_under(
 
     Some(SocketIdentity {
         user_id,
-        username,
+        // The name of now. The sign-in may be older than the last rename.
+        username: account.username,
         is_guest,
         jti: String::new(),
         iat: 0,
@@ -2171,6 +2202,7 @@ mod socket_event_admission_tests {
             group_call_sessions: Arc::new(RwLock::new(HashMap::new())),
             breakout_rooms: Arc::new(RwLock::new(HashMap::new())),
             roster_cache: Arc::new(TokioMutex::new(None)),
+            event_budgets: Default::default(),
         };
         (directory, state, socket, io, channel, claims)
     }

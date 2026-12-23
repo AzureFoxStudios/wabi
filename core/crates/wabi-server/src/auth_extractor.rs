@@ -483,7 +483,7 @@ pub async fn authenticate_access_token(
             "Invalid or revoked account token".into(),
         ));
     }
-    ensure_human_principal(state, uid).await?;
+    let account = human_account(state, uid).await?;
     let blacklist = state
         .get_blacklist()
         .await
@@ -493,7 +493,8 @@ pub async fn authenticate_access_token(
             "Account banned from this server".into(),
         ));
     }
-    AuthUser::from_claims(claims)
+    // The name of now. The sign-in may be older than the last rename.
+    Ok(AuthUser { username: account.username, ..AuthUser::from_claims(claims)? })
 }
 
 /// A valid signature cannot authenticate a deleted or inactive account.
@@ -502,11 +503,15 @@ pub(crate) async fn ensure_active_principal(
     state: &AppState,
     user_id: i64,
 ) -> Result<(), AppError> {
+    active_account(state, user_id).await.map(|_| ())
+}
+
+async fn active_account(state: &AppState, user_id: i64) -> Result<wabidb::domain::User, AppError> {
     if user_id <= 0 {
         return Err(AppError::Unauthorized("Invalid account".into()));
     }
     match state.wdb.get_user(user_id as u64).await? {
-        Some(user) if user.is_active => Ok(()),
+        Some(user) if user.is_active => Ok(user),
         _ => Err(AppError::Unauthorized("Account is unavailable".into())),
     }
 }
@@ -514,13 +519,18 @@ pub(crate) async fn ensure_active_principal(
 /// Bot registration is sticky across rotation/disable. It must not be
 /// bypassed by supplying a signed human JWT for the same database user ID.
 pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Result<(), AppError> {
-    ensure_active_principal(state, user_id).await?;
+    human_account(state, user_id).await.map(|_| ())
+}
+
+/// `ensure_human_principal`, with the account as it is now.
+pub(crate) async fn human_account(state: &AppState, user_id: i64) -> Result<wabidb::domain::User, AppError> {
+    let account = active_account(state, user_id).await?;
     if state.bot_registry.is_bot(user_id as u64).await {
         return Err(AppError::Unauthorized(
             "Human account authentication required".into(),
         ));
     }
-    Ok(())
+    Ok(account)
 }
 
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and

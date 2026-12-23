@@ -891,6 +891,16 @@ any other way in, and an address on the private network proves nothing about who
 - A ban does not lift or place a block on a device, and does not hide anything from whoever runs
   the machine.
 
+### Whiteboards: who may draw
+
+In a community room the owner sets who may draw. In a DM or group everybody in the chat draws, whatever rule
+a board carries: server rank gives no power there (audit branch, 24 December 2026, not in `main`). A save that
+would set a rule there is refused.
+
+"Desktop only" and "drawing on desktop only" are hints for the app, not locks. The app itself says
+whether it is the desktop app, and the server cannot check it. Whoever pretends gets nothing beyond what they
+may do in that room anyway.
+
 ### The desktop app's door to private access
 
 On the audit branch only (23 December 2026); not in a released app. The desktop app reaches the
@@ -1598,6 +1608,14 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   admins" for guest access itself, because admins can always close it; the row
   "Who may turn guest access on" says who may open it.
 
+- The live connection has limits of its own (audit branch, 24 December 2026, not in `main`), because it
+  answers before the limiter above is asked. An address may open 200 connections at once and 20 more each
+  second; one that does not sign in is closed after 20 seconds. An account has one budget for all its
+  connections: 600 points saved up, 100 back each second. Most events cost 1 point, reading history 3, a
+  message or an edit 4, the snapshot at the start 30. Whoever is too fast waits, before anything is locked;
+  only when 200 events of one account are waiting is the next one dropped, with `rate-limited` to the sender.
+  Sound and picture of calls keep their own, larger budget. Code: `event_budget.rs`, `rate_limit.rs`.
+
 ### WS-6 — Capability-URL Phase 0 + whiteboard leftovers
 - `Cache-Control: private, max-age=3600` + `Referrer-Policy: no-referrer`
   on `/uploads/` and SPA index.html responses.
@@ -1688,6 +1706,9 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 - Whiteboard `serve_whiteboard_file` requires real auth.
 
 ### WS-7 — Tauri hardening
+- Inside its own window the desktop app is one program: that page can read the sign-ins of every saved
+  server. What keeps script of others out is the content policy in `src-tauri/tauri.conf.json`, held by
+  `scripts/tests/test_desktop_content_policy.py`.
 - Replaced `csp: null` with pragmatic CSP.
 - `open_external_url` allowlists http, https, mailto and tel only; a mail link is rebuilt without fields that could attach a local file.
 

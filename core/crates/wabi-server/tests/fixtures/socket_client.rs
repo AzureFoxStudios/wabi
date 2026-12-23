@@ -110,6 +110,13 @@ impl Client {
         self.event("role-definitions-updated").await;
     }
 
+    /// How many of these came until this long from now.
+    pub async fn count_for(&mut self, name: &str, wait: Duration) -> usize {
+        let until = tokio::time::Instant::now() + wait;
+        while tokio::time::timeout_at(until, self.poll()).await.is_ok() {}
+        self.events.iter().filter(|event| event[0] == name).count()
+    }
+
     pub async fn saw(&mut self, name: &str) -> bool {
         self.settle().await;
         self.events.iter().any(|event| event[0] == name)

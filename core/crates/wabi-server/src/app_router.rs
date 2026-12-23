@@ -1068,6 +1068,12 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
     crate::rate_limit::RateLimitState::new(rate_limit_rps, rate_limit_burst).with_trusted_proxies()
 }
 
+/// New live connections of one address. Far more than people need who all come
+/// back at once behind one address after a restart: their apps try again.
+fn live_connection_limit() -> crate::rate_limit::RateLimitState {
+    crate::rate_limit::RateLimitState::new(20, 200).with_trusted_proxies()
+}
+
 /// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
 pub(crate) fn api_time_limit() -> Duration {
     Duration::from_secs(
@@ -1208,6 +1214,10 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         ))
         // Socket.IO layer (must be added before the router is finalised)
         .layer(crate::socketio::create_socket_layer(state.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            live_connection_limit(),
+            crate::rate_limit::live_connection_middleware,
+        ))
         // A live-connection request whose bytes do not come holds up no backup.
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::live_body_steps_aside))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))

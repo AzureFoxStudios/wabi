@@ -125,7 +125,8 @@
 	// Board policy can only be changed by the instance owner. The whiteboard has
 	// no per-board owner id; `highestRole === 'owner'` is the app's owner signal
 	// (server still enforces channel membership on every join/snapshot).
-	$: canManageBoard = $currentUser?.highestRole === 'owner';
+	// In a private chat nobody does: everybody in it may draw (the server says the same).
+	$: canManageBoard = $currentUser?.highestRole === 'owner' && activeChannel?.type !== 'dm' && activeChannel?.type !== 'group';
 
 	$: selfParticipant = ($currentUser
 		? { userId: $currentUser.id, username: localUsername, color: localUserColor }
