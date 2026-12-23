@@ -251,5 +251,8 @@ real browser against an empty server that it starts itself, with Codex itself wh
 `frontend/scripts/server-ai-connection-browser-smoke.mjs` does the same for the whole
 server, with a small MCP client that works in three rooms.
 `frontend/scripts/ai-talk-browser-smoke.mjs` lets two such clients talk until Wabi stops
-them, and changes the limits on the screen. The design is in
+them, and changes the limits on the screen.
+`frontend/scripts/member-ai-allow-browser-smoke.mjs` signs a member's own AI in and changes the
+owner's switch for its rooms; the server tests for that are `tests/member_ai_sign_in_contract.rs`,
+`tests/member_ai_wake_contract.rs` and `tests/member_ai_placement_contract.rs`. The design is in
 [the plan of 22 December 2026](../plans/2026-12-22-ai-invite-whole-server.md).
