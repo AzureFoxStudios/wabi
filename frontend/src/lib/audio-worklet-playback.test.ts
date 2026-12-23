@@ -1,18 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+
+const RATE = 48000;
 
 function processor() {
 	let Processor: any;
 	const messages: any[] = [];
-	runInNewContext(readFileSync(new URL('./audio-worklet-playback.js', import.meta.url), 'utf8'), {
-		AudioWorkletProcessor: class {
+	// Run as a plain function with the worklet's three globals. In a `vm` context every look at
+	// `Math` or `Infinity` is slow, and ten minutes of audio came close to the time limit.
+	const source = readFileSync(new URL('./audio-worklet-playback.js', import.meta.url), 'utf8');
+	new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', source)(
+		class {
 			port = { onmessage: null, postMessage: (value: any) => messages.push(value) };
 		},
-		registerProcessor: (_name: string, implementation: any) => { Processor = implementation; },
-		Float32Array,
-		sampleRate: 48000
-	});
+		(_name: string, implementation: any) => { Processor = implementation; },
+		RATE
+	);
 	const instance = new Processor();
 	return {
 		messages,
@@ -21,11 +24,12 @@ function processor() {
 			const output = new Float32Array(frames).fill(99);
 			instance.process([], [[output]]);
 			return Array.from(output);
-		}
+		},
+		/** `render` for a long call where nobody looks at the samples: it copies nothing. */
+		play: (output: Float32Array) => { instance.process([], [[output]]); }
 	};
 }
 
-const RATE = 48000;
 const PAGE = 1920; // 40 ms, what a sender ships
 const QUANTUM = 128;
 const ms = (value: number) => Math.round((RATE * value) / 1000);
@@ -36,11 +40,12 @@ const ms = (value: number) => Math.round((RATE * value) / 1000);
  */
 function simulate(seconds: number, arrivals: (tick: number) => number) {
 	const p = processor();
+	const output = new Float32Array(QUANTUM);
 	for (let tick = 0; tick < (seconds * RATE) / QUANTUM; tick++) {
 		const landed = arrivals(tick);
 		// Loud for about two seconds, quiet for about one, as talk is.
 		if (landed > 0) p.push(new Float32Array(landed).fill(Math.floor((tick * QUANTUM) / RATE / 0.7) % 5 < 3 ? 0.5 : 0));
-		p.render(QUANTUM);
+		p.play(output);
 	}
 	return { ...p, last: p.messages.at(-1) };
 }
