@@ -6,6 +6,7 @@
 	import PolicySwitchRow from './PolicySwitchRow.svelte';
 </script>
 
+<div class="row">
 <PolicySwitchRow
 	id="member-ai-placement"
 	store={memberAiPlacement}
@@ -14,3 +15,8 @@
 	askPassword
 	canChange={$currentUser?.highestRole?.toLowerCase() === 'owner'}
 />
+</div>
+
+<style>
+	.row { margin-bottom: 18px; }
+</style>
