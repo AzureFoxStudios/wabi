@@ -89,6 +89,8 @@ export interface ThemePreferences {
 /** User's saved background-effect tweaks (from EffectsTab). */
 export interface ThemeAmbientOverride {
 	effect: string;
+	/** The theme it was made on; it shows there only, unless `globalOverride`. */
+	themeId?: string;
 	color?: string;
 	color2?: string;
 	color3?: string;

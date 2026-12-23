@@ -44,6 +44,10 @@
 :is(.right-panel, .dm-conversation-messages, .glance-page) .messages-pane {
 	--stream-surface: var(--w-bg2);
 }
+/* A channel beside the page or in its own window keeps the ground it has on the stage. */
+.right-panel .chat-container .messages-pane {
+	--stream-surface: var(--w-bg);
+}
 
 /* ---------- the row ---------- */
 .messages-pane .message {

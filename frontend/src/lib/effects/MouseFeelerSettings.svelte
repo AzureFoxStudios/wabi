@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onMount } from 'svelte';
+	import SettingsRange from '$lib/components/settings/SettingsRange.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
+	import Switch from '$lib/components/ui/Switch.svelte';
 	import {
 		applyFeelerSettings,
 		BASIC_FEELER_PATTERNS,
@@ -66,12 +70,13 @@
 	let finePointer = $state(true);
 	let imageInput: HTMLInputElement;
 	let shaderInput: HTMLInputElement;
-	let sampleArea: HTMLDivElement;
+	let sampleArea = $state<HTMLDivElement>();
 	let mounted = false;
 	let libraryRequest = 0;
 
 	const selection = $derived(settings.pattern === 'local' && settings.customEffectId ? `local:${settings.customEffectId}` : settings.pattern);
 	const selectedPattern = $derived(patternGroups.flatMap((group) => [...group.patterns]).find((pattern) => pattern.id === settings.pattern));
+	const patternName = $derived(selectedPattern?.name ?? localEffects.find((effect) => effect.id === settings.customEffectId)?.name ?? $_('feeler.local_fallback'));
 	const family = $derived(isLittleWorldPattern(settings.pattern) ? $_('feeler.group_little') : isConnectedWorldPattern(settings.pattern) ? $_('feeler.group_connected') : settings.pattern === 'local' ? $_('feeler.family_local') : $_('feeler.group_basics'));
 	const isMaterial = $derived(settings.pattern === 'water' || settings.pattern === 'sand');
 	const isLocalShader = $derived(settings.pattern === 'local' && localEffects.some((effect) => effect.id === settings.customEffectId && effect.kind === 'shader'));
@@ -140,8 +145,7 @@
 		};
 	});
 
-	function handlePatternChange(event: Event): void {
-		const value = (event.currentTarget as HTMLSelectElement).value;
+	function choosePattern(value: string): void {
 		runtimeError = '';
 		if (value.startsWith('local:')) {
 			apply({ pattern: 'local', customEffectId: value.slice('local:'.length) || null });
@@ -159,6 +163,19 @@
 		const { left, top, width, height } = sampleArea.getBoundingClientRect();
 		window.dispatchEvent(new CustomEvent<FeelerDemoRequest>(FEELER_DEMO_EVENT, { detail: { bounds: { left, top, width, height } } }));
 	}
+
+	const patternOptions = $derived([
+		...patternGroups.flatMap((group) => group.patterns.map((pattern) => ({ value: pattern.id as string, label: pattern.name, group: group.label }))),
+		...(settings.pattern === 'local' && !localEffects.some((effect) => effect.id === settings.customEffectId)
+			? [{ value: selection, label: $_('feeler.unavailable_effect'), group: $_('feeler.family_local'), disabled: true }]
+			: []),
+		...localEffects.map((effect) => ({ value: `local:${effect.id}`, label: effect.name, group: $_('feeler.family_local'), hint: effect.kind === 'image' ? $_('feeler.image_texture') : $_('feeler.pointer_shader') }))
+	]);
+	/** Some sliders mean nothing for some patterns: they stay in place, dimmed. */
+	const idle = (key: NumericSetting) =>
+		(settings.pattern === 'none' && ['textureOpacity', 'patternScale'].includes(key)) ||
+		(isLocalShader && ['patternScale', 'trailStrength'].includes(key)) ||
+		(key === 'trailStrength' && settings.trailMs === 0);
 
 	function reshuffle(): void {
 		const random = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -207,143 +224,137 @@
 	}
 </script>
 
-{#snippet sliderControl(slider: Slider)}
-	<div class="setting-item setting-item-stack">
-		<div class="setting-info">
-			<label class="setting-label" for={`feeler-${slider.key}`}>{slider.label}</label>
-			<span class="setting-description slider-value">{formatValue(settings[slider.key], slider.unit)}</span>
-			{#if slider.description}<span class="setting-description">{slider.description}</span>{/if}
-		</div>
-		<input id={`feeler-${slider.key}`} type="range" min={slider.min} max={slider.max} step={slider.step}
-			value={settings[slider.key]} oninput={(event) => apply({ [slider.key]: Number(event.currentTarget.value) })}
-			class="volume-slider" disabled={!settings.enabled || (settings.pattern === 'none' && ['textureOpacity', 'patternScale'].includes(slider.key)) || (isLocalShader && ['patternScale', 'trailStrength'].includes(slider.key)) || (slider.key === 'trailStrength' && settings.trailMs === 0)} />
-	</div>
+{#snippet slider(row: Slider)}
+	<SettingsRange
+		sub
+		id={`feeler-${row.key}`}
+		label={row.label}
+		text={formatValue(settings[row.key], row.unit)}
+		hint={row.description}
+		value={settings[row.key]}
+		min={row.min}
+		max={row.max}
+		step={row.step}
+		disabled={idle(row.key)}
+		oninput={(value) => apply({ [row.key]: value })}
+	/>
 {/snippet}
 
-<div class="feeler-settings">
-	<div class="setting-item">
-		<div class="setting-info">
-			<span class="setting-label">{$_('feeler.label')}</span>
-			<span class="setting-description">{$_('feeler.desc')}</span>
+<div class="w-srows feeler">
+	<div class="w-srow">
+		<div class="w-srow__text">
+			<p class="w-srow__label">{$_('feeler.label')}</p>
+			<p class="w-srow__hint">{$_('feeler.desc')}</p>
 		</div>
-		<button type="button" class="toggle-btn" class:active={settings.enabled} onclick={() => apply({ enabled: !settings.enabled })}
-			role="switch" aria-checked={settings.enabled} aria-label={$_('feeler.enable_label')}>{settings.enabled ? $_('payment_access_panel.on') : $_('payment_access_panel.off')}</button>
+		<div class="w-srow__control"><Switch label={$_('feeler.enable_label')} checked={settings.enabled} onchange={(enabled) => apply({ enabled })} /></div>
 	</div>
 
-	<div class="setting-item pattern-row">
-		<div class="setting-info">
-			<label class="setting-label" for="feeler-pattern">{$_('wb.pattern')}</label>
-			<span class="setting-description">{$_('feeler.pattern_desc')}</span>
-		</div>
-		<select id="feeler-pattern" class="theme-select" value={selection} onchange={handlePatternChange} disabled={!settings.enabled}>
-			{#each patternGroups as group (group.label)}
-				<optgroup label={group.label}>
-					{#each group.patterns as pattern (pattern.id)}<option value={pattern.id}>{pattern.name}</option>{/each}
-				</optgroup>
-			{/each}
-			{#if settings.pattern === 'local' && !localEffects.some((effect) => effect.id === settings.customEffectId)}
-				<option value={selection} disabled>{$_('feeler.unavailable_effect')}</option>
-			{/if}
-			{#if localEffects.length}
-				<optgroup label="Your local effects">
-					{#each localEffects as effect (effect.id)}<option value={`local:${effect.id}`}>{effect.name} ({effect.kind})</option>{/each}
-				</optgroup>
-			{/if}
-		</select>
-	</div>
-
-	<div class="sample-card">
-		<div class="sample-heading">
-			<div class="setting-info"><span class="family-label">{family}</span><span class="setting-label">{selectedPattern?.name ?? localEffects.find((effect) => effect.id === settings.customEffectId)?.name ?? $_('feeler.local_fallback')}</span></div>
-			<button type="button" class="action-btn" data-pointer-demo-control onclick={sampleSweep} disabled={!settings.enabled || reducedMotion || !finePointer} aria-pressed={demoRunning}>{demoRunning ? $_('feeler.stop_sample') : $_('feeler.draw_sample')}</button>
-		</div>
-		<p class="setting-description">{selectedPattern?.description ?? $_('feeler.imported_default')}</p>
-		<div bind:this={sampleArea} class="sample-area" aria-label={$_('feeler.sample_area')}>
-			<span>{!settings.enabled ? $_('feeler.sample_enable') : reducedMotion ? $_('feeler.sample_reduced') : !finePointer ? $_('feeler.sample_pointer') : demoRunning ? $_('feeler.sample_drawing') : $_('feeler.sample_move')}</span>
-		</div>
-		{#if runtimeError}<p class="effect-error" role="alert">{runtimeError}</p>{/if}
-	</div>
-
-	{#if isLocalShader}<p class="setting-description shader-controls-note">{$_('feeler.shader_note')}</p>{/if}
-	<div class="controls-grid">{#each standardSliders as slider (slider.key)}{@render sliderControl(slider)}{/each}</div>
-
-	{#if isLittleWorldPattern(settings.pattern) || isConnectedWorldPattern(settings.pattern)}
-		<div class="setting-item seed-row">
-			<div class="setting-info"><label class="setting-label" for="feeler-seed">{$_('feeler.seed_label')}</label><span class="setting-description">{$_('feeler.seed_desc')}</span></div>
-			<div class="seed-actions">
-				<input id="feeler-seed" class="seed-input theme-select" type="number" min="0" max="4294967295" step="1" value={settings.seed} onchange={(event) => apply({ seed: Number(event.currentTarget.value) })} disabled={!settings.enabled} />
-				<button type="button" class="action-btn" onclick={reshuffle} disabled={!settings.enabled}>{$_('feeler.reshuffle')}</button>
+	{#if settings.enabled}
+		<div class="w-srow settings-srow--sub">
+			<div class="w-srow__text">
+				<p class="w-srow__label">{$_('wb.pattern')}<span class="family">{family}</span></p>
+				<p class="w-srow__hint">{selectedPattern?.description ?? $_('feeler.imported_default')}</p>
 			</div>
+			<div class="w-srow__control"><Select id="feeler-pattern" ariaLabel={$_('wb.pattern')} align="end" placeholder={patternName} options={patternOptions} value={selection} onchange={choosePattern} /></div>
 		</div>
-	{/if}
 
-	{#if isConnectedWorldPattern(settings.pattern)}
-		<fieldset class="world-controls"><legend>{$_('feeler.world_behavior')}</legend><div class="controls-grid">{#each availableConnectedSliders as slider (slider.key)}{@render sliderControl(slider)}{/each}</div></fieldset>
-	{/if}
-
-	<div class="local-effects-card">
-		<div class="setting-info"><span class="setting-label">{$_('feeler.your_effects')}</span><span class="setting-description">{$_('feeler.your_effects_desc')}</span></div>
-		<div class="local-effects-actions">
-			<button type="button" class="action-btn" disabled={importBusy} onclick={() => imageInput?.click()}>{$_('feeler.import_image')}</button>
-			<button type="button" class="action-btn" disabled={importBusy} onclick={() => shaderInput?.click()}>{$_('feeler.import_shader')}</button>
-			<button type="button" class="action-btn" onclick={downloadPointerShaderTemplate}>{$_('feeler.shader_template')}</button>
+		<div class="sample" bind:this={sampleArea} role="group" aria-label={$_('feeler.sample_area')}>
+			<p>{reducedMotion ? $_('feeler.sample_reduced') : !finePointer ? $_('feeler.sample_pointer') : demoRunning ? $_('feeler.sample_drawing') : $_('feeler.sample_move')}</p>
+			<button type="button" class="w-btn w-btn--sm" data-pointer-demo-control onclick={sampleSweep} disabled={reducedMotion || !finePointer} aria-pressed={demoRunning}>{demoRunning ? $_('feeler.stop_sample') : $_('feeler.draw_sample')}</button>
 		</div>
-		<input bind:this={imageInput} class="file-input" type="file" aria-label={$_('feeler.import_image_label')} accept=".png,.webp,.jpg,.jpeg,.gif,.svg,image/png,image/webp,image/jpeg,image/gif,image/svg+xml" onchange={(event) => void importEffect('image', event.currentTarget.files?.[0])} />
-		<input bind:this={shaderInput} class="file-input" type="file" aria-label={$_('feeler.import_shader_label')} accept=".frag,.glsl,text/plain" onchange={(event) => void importEffect('shader', event.currentTarget.files?.[0])} />
-		{#if importMessage}<div class="import-message" role="status">{importMessage}</div>{/if}
-		{#if localEffects.length}
-			<div class="local-effect-list">
-				{#each localEffects as effect (effect.id)}
-					<div class="local-effect-row">
-						<div><strong>{effect.name}</strong><span>{effect.kind === 'image' ? $_('feeler.image_texture') : $_('feeler.pointer_shader')}</span></div>
-						<div class="local-effect-row-actions">
-							<button type="button" class="action-btn" disabled={importBusy} aria-label={$_('feeler.use_named', { values: { name: effect.name } })} aria-pressed={settings.pattern === 'local' && settings.customEffectId === effect.id} onclick={() => { runtimeError = ''; apply({ pattern: 'local', customEffectId: effect.id }); }}>{$_('feeler.use')}</button>
-							<button type="button" class="action-btn danger" disabled={importBusy} aria-label={$_('feeler.remove_named', { values: { name: effect.name } })} onclick={() => void removeEffect(effect)}>{$_('profile_settings.remove')}</button>
-						</div>
-					</div>
-				{/each}
+		{#if runtimeError}<p class="w-field-error note" role="alert"><Icon name="alert" size={14} />{runtimeError}</p>{/if}
+		{#if isLocalShader}<p class="note">{$_('feeler.shader_note')}</p>{/if}
+
+		{#each standardSliders as row (row.key)}{@render slider(row)}{/each}
+		{#if isConnectedWorldPattern(settings.pattern)}
+			{#each availableConnectedSliders as row (row.key)}{@render slider(row)}{/each}
+		{/if}
+		{#if isLittleWorldPattern(settings.pattern) || isConnectedWorldPattern(settings.pattern)}
+			<div class="w-srow settings-srow--sub">
+				<div class="w-srow__text">
+					<label class="w-srow__label" for="feeler-seed">{$_('feeler.seed_label')}</label>
+					<p class="w-srow__hint">{$_('feeler.seed_desc')}</p>
+				</div>
+				<div class="w-srow__control">
+					<input id="feeler-seed" class="w-field w-field--chrome seed" type="number" min="0" max="4294967295" step="1" value={settings.seed} onchange={(event) => apply({ seed: Number(event.currentTarget.value) })} />
+					<button type="button" class="w-btn w-btn--sm" onclick={reshuffle}>{$_('feeler.reshuffle')}</button>
+				</div>
 			</div>
 		{/if}
+	{/if}
+
+	<div class="w-srow">
+		<div class="w-srow__text">
+			<p class="w-srow__label">{$_('feeler.your_effects')}</p>
+			<p class="w-srow__hint">{$_('feeler.your_effects_desc')}</p>
+			{#if importMessage}<p class="w-srow__hint" role="status">{importMessage}</p>{/if}
+		</div>
+		<div class="w-srow__control wrap">
+			<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => imageInput?.click()}>{$_('feeler.import_image')}</button>
+			<button type="button" class="w-btn w-btn--sm" disabled={importBusy} onclick={() => shaderInput?.click()}>{$_('feeler.import_shader')}</button>
+			<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={downloadPointerShaderTemplate}>{$_('feeler.shader_template')}</button>
+		</div>
+		<input bind:this={imageInput} hidden type="file" aria-label={$_('feeler.import_image_label')} accept=".png,.webp,.jpg,.jpeg,.gif,.svg,image/png,image/webp,image/jpeg,image/gif,image/svg+xml" onchange={(event) => void importEffect('image', event.currentTarget.files?.[0])} />
+		<input bind:this={shaderInput} hidden type="file" aria-label={$_('feeler.import_shader_label')} accept=".frag,.glsl,text/plain" onchange={(event) => void importEffect('shader', event.currentTarget.files?.[0])} />
 	</div>
+	{#each localEffects as effect (effect.id)}
+		<div class="w-srow settings-srow--sub local">
+			<div class="w-srow__text">
+				<p class="w-srow__label">{effect.name}</p>
+				<p class="w-srow__hint">{effect.kind === 'image' ? $_('feeler.image_texture') : $_('feeler.pointer_shader')}</p>
+			</div>
+			<div class="w-srow__control">
+				<button type="button" class="w-btn w-btn--sm" disabled={importBusy} aria-label={$_('feeler.use_named', { values: { name: effect.name } })} aria-pressed={settings.pattern === 'local' && settings.customEffectId === effect.id} onclick={() => { runtimeError = ''; apply({ pattern: 'local', customEffectId: effect.id }); }}>{$_('feeler.use')}</button>
+				<button type="button" class="w-ibtn w-ibtn--sm" disabled={importBusy} aria-label={$_('feeler.remove_named', { values: { name: effect.name } })} title={$_('feeler.remove_named', { values: { name: effect.name } })} onclick={() => void removeEffect(effect)}><Icon name="trash" size={16} /></button>
+			</div>
+		</div>
+	{/each}
 </div>
 
 <style>
-	.feeler-settings { min-width: 0; }
-	.feeler-settings :is(button, select, input[type='number']) { min-height: 40px; }
-	.feeler-settings :is(button, select, input):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 3px; }
-	.setting-info { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
-	.pattern-row { align-items: flex-start; }
-	.pattern-row select { max-width: 100%; }
-	.controls-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.25rem; }
-	.slider-value, .seed-input { font-variant-numeric: tabular-nums; }
-	.shader-controls-note { margin: 1rem 0 0.25rem; text-wrap: pretty; }
-	.sample-card, .local-effects-card { margin-top: 0.75rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--surface-raised) 60%, transparent); }
-	.sample-heading, .seed-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
-	.family-label { color: var(--text-muted); font-size: var(--font-size-xs, 0.75rem); }
-	.sample-card p { margin: 0.5rem 0 0.75rem; text-wrap: pretty; }
-	.sample-area { display: grid; place-items: center; min-height: 180px; padding: 1rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-md); background: color-mix(in srgb, var(--surface-sunken) 45%, transparent); }
-	.sample-area span { max-width: 28ch; color: var(--text-muted); font-size: var(--font-size-sm); text-align: center; pointer-events: none; }
-	.seed-row { flex-wrap: wrap; }
-	.seed-input { width: 10rem; max-width: 100%; }
-	.world-controls { min-width: 0; margin: 0.75rem 0 0; padding: 0.5rem 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
-	.world-controls legend { padding: 0 0.4rem; color: var(--text-secondary); font-size: var(--font-size-sm); }
-	.local-effects-actions, .local-effect-row-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
-	.file-input { display: none; }
-	.import-message, .effect-error { margin-top: 0.6rem; font-size: var(--font-size-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
-	.effect-error { color: var(--status-error, var(--text-heading)); }
-	.local-effect-list { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.8rem; }
-	.local-effect-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-top: 0.55rem; border-top: 1px solid var(--border-subtle); }
-	.local-effect-row > div:first-child { display: flex; flex-direction: column; min-width: 0; }
-	.local-effect-row strong { font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.local-effect-row span { font-size: var(--font-size-xs, 0.75rem); color: var(--text-secondary); }
-	.local-effect-row-actions { margin-top: 0; flex-shrink: 0; }
-	.action-btn.danger { color: var(--status-error, var(--text-heading)); }
-	@media (max-width: 600px) {
-		.controls-grid { grid-template-columns: minmax(0, 1fr); }
-		.pattern-row { flex-direction: column; gap: 0.5rem; }
-		.pattern-row select { width: 100%; }
-		.sample-heading { align-items: flex-start; }
-		.local-effect-row { flex-wrap: wrap; }
-		.feeler-settings :is(button, select, input[type='number']) { min-height: 44px; }
+	.family {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.sample {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 12px;
+		box-sizing: border-box;
+		min-height: 168px;
+		padding: 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		background: var(--w-sink);
+	}
+	.sample p {
+		max-width: 36ch;
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		text-align: center;
+		pointer-events: none;
+	}
+	.note {
+		margin: 0;
+		padding: 10px 0 10px 16px;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		overflow-wrap: anywhere;
+	}
+	.note.w-field-error {
+		color: var(--w-danger);
+	}
+	.seed {
+		width: 13ch;
+		font: var(--w-t-mono);
+	}
+	.wrap {
+		flex-wrap: wrap;
+	}
+	.local {
+		min-height: 52px;
 	}
 </style>

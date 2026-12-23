@@ -10,24 +10,24 @@
 <script lang="ts">
 	import { _ as t } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
-	import { searchSettings, type SettingsSearchResult } from './settingsFrame';
+	import { searchSettings, type ExtraPages, type SettingsSearchResult } from './settingsFrame';
 
 	interface Props {
 		canManageAdmin: boolean;
-		canKeepAi?: boolean;
+		extra?: ExtraPages;
 		/** The phone list puts the field under the nav title and drops the "/" keycap. */
 		variant?: 'desk' | 'phone';
 		onpick: (result: SettingsSearchResult) => void;
 	}
 
-	let { canManageAdmin, canKeepAi = false, variant = 'desk', onpick }: Props = $props();
+	let { canManageAdmin, extra, variant = 'desk', onpick }: Props = $props();
 
 	let query = $state('');
 	let open = $state(false);
 	let active = $state(0);
 	let input: HTMLInputElement | null = $state(null);
 
-	const results = $derived(searchSettings(query, canManageAdmin, undefined, canKeepAi));
+	const results = $derived(searchSettings(query, canManageAdmin, undefined, extra));
 	const showResults = $derived(open && query.trim().length > 0);
 	const activeIndex = $derived(active < results.length ? active : 0);
 	const placeholder = $derived(translated('settings.search', 'Search settings'));

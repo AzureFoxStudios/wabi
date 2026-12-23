@@ -14,6 +14,8 @@
 		labelledby?: string;
 		describedby?: string;
 		disabled?: boolean;
+		/** The answer to `onchange` decides (a question, a request that can fail): until `checked` changes, it shows what is. */
+		controlled?: boolean;
 		id?: string;
 		name?: string;
 		class?: string;
@@ -26,6 +28,7 @@
 		labelledby,
 		describedby,
 		disabled = false,
+		controlled = false,
 		id,
 		name,
 		class: className = '',
@@ -34,8 +37,9 @@
 
 	function toggle() {
 		if (disabled) return;
-		checked = !checked;
-		onchange?.(checked);
+		const next = !checked;
+		if (!controlled) checked = next;
+		onchange?.(next);
 	}
 </script>
 

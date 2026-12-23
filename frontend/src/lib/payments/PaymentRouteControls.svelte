@@ -54,23 +54,23 @@
 </script>
 
 {#if routePresets.length > 1}
-	<div class="route-picker">
-		<div class="route-picker-header">
+	<div class="block">
+		<div class="head">
 			<h3>{$_('payment_route.pay_with')}</h3>
-			<button class="action subtle" type="button" onclick={() => (showAdvancedRouting = !showAdvancedRouting)}>
+			<button class="w-btn w-btn--quiet w-btn--sm" type="button" onclick={() => (showAdvancedRouting = !showAdvancedRouting)}>
 				{showAdvancedRouting ? $_('payment_route.hide_manual') : $_('payment_route.adjust_manual')}
 			</button>
 		</div>
-		<div class="route-preset-list">
+		<div class="routes">
 			{#each routePresets as preset (preset.key)}
 				<button
 					type="button"
-					class="route-preset"
-					class:active={selectedRoutePreset?.key === preset.key}
+					class="route"
+					aria-pressed={selectedRoutePreset?.key === preset.key}
 					onclick={() => onApplyRoutePreset?.(preset)}
 				>
-					<span class="route-flag">{preset.flag}</span>
-					<span class="route-label">{preset.label}</span>
+					<span aria-hidden="true">{preset.flag}</span>
+					<span>{preset.label}</span>
 				</button>
 			{/each}
 		</div>
@@ -81,7 +81,7 @@
 	{#if shouldShowProviderPicker}
 		<label>
 			<span>{$_('utilities.provider')}</span>
-			<select bind:value={selectedProviderId} disabled={providers.length === 0}>
+			<select class="w-field" bind:value={selectedProviderId} disabled={providers.length === 0}>
 				{#each providers as provider (provider.pluginId)}
 					<option value={provider.pluginId}>{provider.providerName}</option>
 				{/each}
@@ -92,7 +92,7 @@
 	{#if shouldShowMethodPicker}
 		<label>
 			<span>{$_('payment_route.method')}</span>
-			<select bind:value={selectedMethodId} disabled={eligibleProviderMethods.length === 0}>
+			<select class="w-field" bind:value={selectedMethodId} disabled={eligibleProviderMethods.length === 0}>
 				{#each eligibleProviderMethods as method (method.id)}
 					<option value={method.id}>{method.label}</option>
 				{/each}
@@ -102,20 +102,20 @@
 
 	<label>
 		<span>{$_('offline_donations.amount')}</span>
-		<input class="amount-input" type="text" bind:value={amountInput} placeholder="100.00" inputmode="decimal" />
+		<input class="w-field amount" type="text" bind:value={amountInput} placeholder="100.00" inputmode="decimal" />
 	</label>
 
 	{#if shouldShowCurrencyPicker}
 		<label>
 			<span>{$_('donation_config.currency')}</span>
 			{#if providerCurrencyOptions.length > 0}
-				<select bind:value={currency} disabled={providerCurrencyOptions.length <= 1}>
+				<select class="w-field" bind:value={currency} disabled={providerCurrencyOptions.length <= 1}>
 					{#each providerCurrencyOptions as providerCurrency (providerCurrency)}
 						<option value={providerCurrency}>{providerCurrency}</option>
 					{/each}
 				</select>
 			{:else}
-				<input type="text" bind:value={currency} maxlength="3" placeholder={$_('appset.auto')} />
+				<input class="w-field" type="text" bind:value={currency} maxlength="3" placeholder={$_('appset.auto')} />
 			{/if}
 		</label>
 	{/if}
@@ -124,20 +124,20 @@
 		<label>
 			<span>{$_('donation_config.country')}</span>
 			{#if providerCountryOptions.length > 0}
-				<select bind:value={countryCode} disabled={providerCountryOptions.length <= 1}>
+				<select class="w-field" bind:value={countryCode} disabled={providerCountryOptions.length <= 1}>
 					{#each providerCountryOptions as providerCountry (providerCountry)}
 						<option value={providerCountry}>{providerCountry}</option>
 					{/each}
 				</select>
 			{:else}
-				<input type="text" bind:value={countryCode} maxlength="2" placeholder={$_('appset.auto')} />
+				<input class="w-field" type="text" bind:value={countryCode} maxlength="2" placeholder={$_('appset.auto')} />
 			{/if}
 		</label>
 	{/if}
 </div>
 
 {#if !shouldShowCurrencyPicker || !shouldShowCountryPicker || !shouldShowMethodPicker}
-	<div class="compact-summary">
+	<div class="facts">
 		{#if selectedProvider}
 			<span>{selectedProvider.providerName}</span>
 		{/if}

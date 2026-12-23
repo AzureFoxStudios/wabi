@@ -610,10 +610,6 @@
 		toggleColumnVisibility(columnId);
 	}
 
-	function getPriorityColor(priority: Todo['priority']): string {
-		return priority === 'urgent' ? 'var(--w-danger)' : priority === 'high' ? 'var(--w-warn)' : 'var(--w-faint)';
-	}
-
 	function getProjectName(projectId: string | undefined): string {
 		if (!projectId) return '';
 		return $projects.find((p) => p.id === projectId)?.name || '';
@@ -763,7 +759,6 @@
 			draggingId={draggingTodo?.id ?? null}
 			{isReadOnly}
 			{showProjects}
-			{getPriorityColor}
 			{formatEstimateHours}
 			{getAssigneeName}
 			{getAssigneeColor}

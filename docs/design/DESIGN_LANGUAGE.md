@@ -65,4 +65,4 @@ Member UI never says "Secure", "End-to-end encrypted", "E2EE", "verified", "oper
 
 ## Layout
 
-Channels anchor the shell. Center stage owns the task. The stub rail is additive. The companion panel is optional: it pins only while the stage keeps at least 600px, and otherwise it opens as a peek. The sidebar, stage and companion share one masthead rule at y = 96 and one 80px footer band. Layout follows the width: phone below 600, tablet 600 to 1249, desktop from 1250. Stage-dependent rules use container queries on the stage.
+Channels anchor the shell. Center stage owns the task. The stub rail is additive. The companion panel is optional: it pins only while the stage keeps at least 600px, and otherwise it opens as a peek. Any panel lifts out into a floating window, or an OS window of its own, and there is only ever one copy of it. The sidebar, stage and companion share one masthead rule at y = 96 and one 80px footer band. Layout follows the width: phone below 600, tablet 600 to 1249, desktop from 1250. Stage-dependent rules use container queries on the stage.

@@ -137,13 +137,13 @@
 </div>
 
 <style>
-	.policy-switch { display: grid; gap: 8px; padding: 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
-	.policy-switch > .w-srow { padding: 0; min-height: 0; border: 0; }
-	.policy-switch > p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
-	.policy-switch form { display: grid; gap: 6px; justify-items: start; }
-	.policy-switch label { color: var(--w-text); font: 600 calc(13px * var(--w-fs, 1)) var(--w-sans); }
+	.policy-switch { display: grid; gap: 4px; padding: 12px 0; border-bottom: var(--w-bw) solid var(--w-line); }
+	.policy-switch > .w-srow { min-height: 0; padding: 0; border: 0; }
+	.policy-switch > p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+	.policy-switch form { display: grid; gap: 6px; justify-items: start; padding: 4px 0; }
+	.policy-switch label { color: var(--w-text); font: var(--w-t-label); }
 	.policy-switch input { width: min(100%, 320px); }
-	.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+	.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 	.policy-switch > .now { color: var(--w-text); }
 	.policy-switch > .is-error { color: var(--w-danger); }
 </style>

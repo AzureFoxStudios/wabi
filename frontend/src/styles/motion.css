@@ -6,13 +6,7 @@
    ========================================================================== */
 
 /* --- Live dot: a static mark (the "LIVE" word next to it carries the meaning). --- */
-.live-dot {
-	width: 5px;
-	height: 5px;
-	border-radius: var(--w-avr, 50%);
-	background: var(--w-online);
-	animation: none;
-}
+
 
 /* --- Admin slide-in (horizontal entrance) --- */
 @keyframes wabi-admin-slide-in {

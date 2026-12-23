@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import { openLoreSurface } from '$lib/loreWorkspace';
 
 	interface Props {
@@ -22,15 +24,41 @@
 	}
 </script>
 
-<button type="button" class="chat-citation" title={`Open ${path}`} onclick={openCitation}>
-	<span aria-hidden="true">⌘</span>
-	<span class="path">{path}</span>
-	{#if lineLabel}<span class="lines">{lineLabel}</span>{/if}
+<button type="button" class="chat-citation" title={$_('lore_ref.open', { values: { path: `${path}${lineLabel}` } })} onclick={openCitation}>
+	<Icon name="code" size={12} />
+	<span class="path">{path}</span>{#if lineLabel}<span class="lines">{lineLabel}</span>{/if}
 </button>
 
 <style>
-	.chat-citation { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding: 2px var(--space-2); border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, transparent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent-primary) 10%, var(--surface-raised)); color: var(--text-secondary); cursor: pointer; font: inherit; font-family: var(--font-mono); font-size: var(--font-size-xs); vertical-align: middle; }
-	.chat-citation:hover { border-color: var(--accent-primary); color: var(--text-heading); }
-	.path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.lines { color: var(--text-muted); }
+	.chat-citation {
+		display: inline-flex;
+		align-items: center;
+		max-width: 100%;
+		height: 24px;
+		padding: 0 8px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-sm);
+		background: var(--w-lift);
+		color: var(--w-text);
+		font: var(--w-t-mono);
+		vertical-align: middle;
+		cursor: pointer;
+		transition: border-color var(--w-dur-1) var(--w-ease);
+	}
+	.chat-citation :global(svg) {
+		margin-right: 6px;
+		color: var(--w-mute);
+	}
+	.chat-citation:hover {
+		border-color: var(--w-line-strong);
+	}
+	.path {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.lines {
+		flex: none;
+		color: var(--w-mute);
+	}
 </style>

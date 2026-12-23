@@ -151,6 +151,17 @@ export function recordingResultWords(state: {
 	return '';
 }
 
+/** Where the finished recording is going in this server's code space, if it has one. */
+export function recordingUploadWords(state: {
+	loreUploadStatus?: 'none' | 'uploading' | 'done' | 'error' | 'no-channel';
+}): string {
+	if (state.loreUploadStatus === 'uploading') return 'Saving to Lore…';
+	if (state.loreUploadStatus === 'done') return 'Saved to Lore Recordings';
+	if (state.loreUploadStatus === 'no-channel') return 'No Lore Recordings channel to save to';
+	if (state.loreUploadStatus === 'error') return "Couldn't save to Lore";
+	return '';
+}
+
 /** A failed "Capture frame to whiteboard": the cause and what is unchanged (§7.16). */
 export const CAPTURE_FAILED_WORDS = "Couldn't capture the frame. Nothing was added to the whiteboard.";
 

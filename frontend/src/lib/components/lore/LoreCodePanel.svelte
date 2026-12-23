@@ -7,7 +7,12 @@
 	import { currentUser } from '$lib/socket';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { guestMayChangeLoreFiles } from '$lib/lore/guestLoreAccess';
+	import { confirmAction } from '$lib/confirm';
+	import { askBeforeLeaving } from '$lib/windowing/panelLeave';
 	import { fetchLoreGuestAccess, getSignedLoreUrl, parseLoreChannelId, type LoreFileInfo } from '$lib/api/lore';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
 	import LoreFileTree from './LoreFileTree.svelte';
 	import LoreFileViewer from './LoreFileViewer.svelte';
 
@@ -16,6 +21,11 @@
 	let fileInfo = $state<LoreFileInfo | null>(null);
 	let loading = $state(false);
 	let loadingFile = $state(false);
+	/** The project the open file is from: the channel beside this panel may change meanwhile. */
+	let fileChannel = $state<number | undefined>();
+	let dirty = $state(false);
+	const mayDiscard = () => confirmAction({ title: $_('lore_viewer.discard_confirm'), confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
+	askBeforeLeaving({ dirty: () => dirty, ask: mayDiscard });
 
 	let channelId = $derived(parseLoreChannelId($currentChannel));
 	/** Asked for guests only: null until the server answered. */
@@ -38,7 +48,9 @@
 	}
 
 	async function handleSelect(path: string) {
+		if (dirty && (path === selectedPath || !(await mayDiscard()))) return;
 		selectedPath = path;
+		fileChannel = channelId ?? undefined;
 		fileInfo = $loreFiles.find((f) => f.path === path) || null;
 		fileContent = null;
 		loadingFile = true;
@@ -74,118 +86,28 @@
 
 {#if channelId}
 	<div class="lore-code-panel">
-		<div class="panel-head">
-			<span class="panel-title">{$_('places.project')}</span>
-			{#if $loreRepo}
-				<span class="repo-name" title={$loreRepo.repoName}>{$loreRepo.repoName}</span>
-			{/if}
-			<button type="button" class="refresh-btn" on:click={refresh} title={$_('lcode.refresh_title')}>↻</button>
-		</div>
-		{#if loading}
-			<div class="panel-empty">{$_('lcode.loading')}</div>
-		{:else if !$loreRepo}
-			<div class="panel-empty">{$_('lcode.empty')}</div>
-		{:else}
-			<div class="panel-tree">
-				<LoreFileTree
-					files={$loreFiles}
-					selectedPath={selectedPath}
-					loading={loading}
-					onSelect={handleSelect}
-					onOpen={handleOpen}
-					onContextMenu={handleContextMenu}
-				/>
-			</div>
+		<LoadLine active={loading} label={$_('lcode.loading')} class="code-load" />
+		{#if $loreRepo}
+			<header>
+				<span title={$loreRepo.repoName}>{$loreRepo.repoName}</span>
+				<button type="button" class="w-ibtn w-ibtn--sm" disabled={loading} onclick={() => void refresh()} aria-label={$_('lcode.refresh_title')} title={$_('lcode.refresh_title')}><Icon name="refresh" size={16} /></button>
+			</header>
+			<div class="panel-tree"><LoreFileTree files={$loreFiles} {selectedPath} {loading} onSelect={handleSelect} onOpen={handleOpen} onContextMenu={handleContextMenu} /></div>
 			{#if selectedPath}
 				<div class="panel-viewer">
-					<LoreFileViewer
-						filePath={selectedPath}
-						fileContent={loadingFile ? null : fileContent}
-						fileInfo={fileInfo}
-						loading={loadingFile}
-						onClose={() => { selectedPath = null; fileContent = null; }}
-						canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)}
-						token={getAuthToken() ?? undefined}
-						{channelId}
-						onSaved={() => { void refresh(); }}
-					/>
+					{#key selectedPath}<LoreFileViewer filePath={selectedPath} fileContent={loadingFile ? null : fileContent} {fileInfo} loading={loadingFile} onClose={() => { selectedPath = null; fileContent = null; }} canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)} onDirtyChange={(value) => { dirty = value; }} token={getAuthToken() ?? undefined} channelId={fileChannel} onSaved={() => { void refresh(); }} />{/key}
 				</div>
 			{/if}
-		{/if}
+		{:else if !loading}<div class="none"><EmptyState icon="box" as="h3" title={$_('lcode.empty')} /></div>{/if}
 	</div>
 {/if}
 
 <style>
-	.lore-code-panel {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		min-height: 0;
-		gap: 0.5rem;
-		padding: 0.5rem;
-		box-sizing: border-box;
-	}
-	.panel-head {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		flex-shrink: 0;
-	}
-	.panel-title {
-		font-weight: 600;
-		font-size: 0.9rem;
-		color: var(--text-heading, #e0e0ff);
-	}
-	.repo-name {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: 0.75rem;
-		color: var(--text-muted, #9999ff);
-	}
-	.refresh-btn {
-		flex-shrink: 0;
-		width: 26px;
-		height: 26px;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		background: var(--surface-base, #24243e);
-		border: 1px solid var(--border-color, #2a2a4a);
-		border-radius: 6px;
-		color: var(--text-secondary, #b3b3ff);
-		cursor: pointer;
-		font-size: 0.9rem;
-		line-height: 1;
-		padding: 0;
-	}
-	.refresh-btn:hover {
-		background: var(--surface-raised, #302b63);
-		color: var(--text-heading, #e0e0ff);
-	}
-	.panel-tree {
-		flex: 1 1 45%;
-		min-height: 0;
-		overflow-y: auto;
-		background: var(--surface-base, #24243e);
-		border: 1px solid var(--border-color, #2a2a4a);
-		border-radius: 8px;
-		padding: 0.25rem;
-	}
-	.panel-viewer {
-		flex: 1 1 55%;
-		min-height: 0;
-		overflow: auto;
-		background: var(--surface-sunken, #0f0c29);
-		border: 1px solid var(--border-color, #2a2a4a);
-		border-radius: 8px;
-	}
-	.panel-empty {
-		padding: 1rem 0.5rem;
-		text-align: center;
-		color: var(--text-muted, #9999ff);
-		font-size: 0.8rem;
-	}
+	.lore-code-panel { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
+	.lore-code-panel > :global(.code-load) { position: absolute; z-index: 1; inset: 0 0 auto; }
+	header { display: flex; flex: none; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 20px; border-bottom: var(--w-bw) solid var(--w-line); }
+	header span { flex: 1; min-width: 0; overflow: hidden; color: var(--w-mute); font: var(--w-t-mono); text-overflow: ellipsis; white-space: nowrap; }
+	.panel-tree { flex: 1 1 45%; min-height: 0; overflow: hidden; }
+	.panel-viewer { flex: 1 1 55%; min-height: 0; overflow: hidden; border-top: var(--w-bw) solid var(--w-line); }
+	.none { padding: 24px 20px; }
 </style>

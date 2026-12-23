@@ -83,7 +83,8 @@
 		{/if}
 		<div>{formatTimestamp(item.uploadedAt)}</div>
 		<button
-			class="item-delete-btn"
+			type="button"
+			class="w-btn w-btn--quiet w-btn--sm"
 			on:click={() => onDelete(item.id)}
 			disabled={deletingItemId !== null || !canDeleteItem(item, album)}
 			title="Delete item from album"

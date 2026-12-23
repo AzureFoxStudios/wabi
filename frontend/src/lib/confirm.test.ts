@@ -220,6 +220,7 @@ describe('menu grammar (context-menu/ContextMenu.svelte)', () => {
 		const menu = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
+			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ sentenceCaseLabel, arrangeMenu } = await import(menu));

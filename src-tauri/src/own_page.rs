@@ -16,7 +16,7 @@ use tauri::{
 };
 
 /// Pop-out windows are labelled `detached-…`.
-const POP_OUT: &str = "detached-";
+pub(crate) const POP_OUT: &str = "detached-";
 /// All a pop-out may ask for. Calls, credentials and files belong to `main`.
 const POP_OUT_COMMANDS: [&str; 2] = ["open_external_url", "get_platform"];
 const REFUSED: &str = "This command is available only to Wabi's own page in its own window";
@@ -155,7 +155,7 @@ mod tests {
         let url = "tauri://localhost/detached?kind=server-map";
         assert!(may("detached-server-map-1-2", url, "open_external_url", false));
         assert!(may("detached-server-map-1-2", url, "get_platform", false));
-        for command in ["voice_capture_start", "secure_auth_get", "workspace_export_file", "host_quit", "voice_shutdown"] {
+        for command in ["voice_capture_start", "secure_auth_get", "workspace_export_file", "host_quit", "voice_shutdown", "open_panel_window"] {
             assert!(!may("detached-server-map-1-2", url, command, true), "{command}");
         }
     }

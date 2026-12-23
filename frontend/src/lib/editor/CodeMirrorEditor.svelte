@@ -14,7 +14,7 @@
 	} from '@codemirror/view';
 	import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-	import { oneDark } from '@codemirror/theme-one-dark';
+	import { codeTheme } from './codeTheme';
 	import { javascript } from '@codemirror/lang-javascript';
 	import { css } from '@codemirror/lang-css';
 	import { html } from '@codemirror/lang-html';
@@ -86,21 +86,21 @@
 	const editable = new Compartment();
 	const additions = new Compartment();
 	const proseTheme = EditorView.theme({
-		'&': { color: 'var(--text-primary, var(--text-heading))', backgroundColor: 'var(--surface-base)', fontSize: 'var(--text-base, 1rem)' },
-		'.cm-content': { fontFamily: 'var(--font-sans, system-ui, sans-serif)', lineHeight: '1.65', padding: '0.75rem 0' },
+		'&': { color: 'var(--w-text)', backgroundColor: 'var(--w-bg)', fontSize: 'calc(15px * var(--w-fs, 1))' },
+		'.cm-content': { fontFamily: 'var(--w-sans)', lineHeight: '1.65', padding: '0.75rem 0' },
 		'.cm-line': { padding: '0 0.875rem' },
-		'.cm-cursor': { borderLeftColor: 'var(--text-heading)' },
-		'&.cm-focused': { outline: '2px solid var(--accent-primary-color, #6366f1)', outlineOffset: '-2px' },
-		'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent-primary-color, #6366f1) 25%, transparent)' },
-		'.cm-gutters': { color: 'var(--text-secondary)', backgroundColor: 'var(--surface-sunken)', borderRightColor: 'var(--border-subtle)' },
-		'.cm-tooltip': { color: 'var(--text-heading)', backgroundColor: 'var(--surface-raised)', border: '1px solid var(--border-subtle)' },
-		'.cm-tooltip-autocomplete ul li[aria-selected]': { color: 'var(--text-heading)', backgroundColor: 'color-mix(in srgb, var(--accent-primary-color, #6366f1) 25%, var(--surface-raised))' }
+		'.cm-cursor': { borderLeftColor: 'var(--w-text)' },
+		'&.cm-focused': { outline: '2px solid var(--w-accent)', outlineOffset: '-2px' },
+		'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--w-accent) 25%, transparent)' },
+		'.cm-gutters': { color: 'var(--w-faint)', backgroundColor: 'var(--w-bg)', borderRightColor: 'var(--w-line)' },
+		'.cm-tooltip': { color: 'var(--w-text)', backgroundColor: 'var(--w-lift)', border: 'var(--w-bw) solid var(--w-line-strong)' },
+		'.cm-tooltip-autocomplete ul li[aria-selected]': { color: 'var(--w-text)', backgroundColor: 'color-mix(in srgb, var(--w-accent) 25%, var(--w-lift))' }
 	});
 	function editorConfiguration(): Extension {
 		return [
 			(gutters ?? !prose) ? [lineNumbers(), highlightActiveLineGutter()] : [],
 			(wrap ?? prose) ? EditorView.lineWrapping : [],
-			prose ? proseTheme : [oneDark, highlightActiveLine()],
+			prose ? proseTheme : [codeTheme, highlightActiveLine()],
 			languageExtension(language),
 			keymap.of([...defaultKeymap, ...historyKeymap, ...(prose ? [] : [indentWithTab])]),
 			EditorView.contentAttributes.of({ 'aria-label': ariaLabel, 'aria-multiline': 'true' })
@@ -179,24 +179,12 @@
 		width: 100%;
 		min-height: 0;
 		overflow: hidden;
-		border: 1px solid var(--surface-raised, #302b63);
-		border-radius: var(--radius-md, 8px);
-		background: var(--surface-sunken, #0f0c29);
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-md);
+		background: var(--w-sink);
 	}
-	.cm-editor-host {
-		flex: 1;
-		min-height: 0;
-		overflow: hidden;
-		font-family: var(--font-mono, ui-monospace, monospace);
-		font-size: var(--text-sm, 0.875rem);
-	}
-	.cm-editor-host :global(.cm-editor) {
-		height: 100%;
-	}
-	.cm-editor-host :global(.cm-scroller) {
-		font-family: var(--font-mono, ui-monospace, monospace);
-		font-size: var(--text-sm, 0.875rem);
-	}
-	.cm-editor.prose { flex: 1; background: var(--surface-base); border-color: var(--border-subtle); }
-	.prose .cm-editor-host :global(.cm-scroller) { font-family: var(--font-sans, system-ui, sans-serif); font-size: var(--text-base, 1rem); }
+	.cm-editor-host { flex: 1; min-height: 0; overflow: hidden; }
+	.cm-editor-host :global(.cm-editor) { height: 100%; }
+	.cm-editor.prose { flex: 1; background: var(--w-bg); }
+	.prose .cm-editor-host :global(.cm-scroller) { font-family: var(--w-sans); font-size: calc(15px * var(--w-fs, 1)); }
 </style>

@@ -6,8 +6,7 @@
    toolbar and header, login) and are drawn on the same roles as the kit, so they read as one
    family in every theme:
    - primary is ink on paper (--w-text fill, --w-bg label), never an accent fill (§2.4, §7.1);
-   - secondary is the kit's default button, ghost its quiet one, danger stays outlined until
-     hover (§7.1);
+   - secondary is the kit's default button, ghost its quiet one (§7.1);
    - focus is a 2px --w-accent outline (§4.6); fields take an accent edge plus --w-ring;
    - a checked box is an ink fill with a paper check (§7.7).
    Geometry is unchanged (36px controls, 48px on touch) so the screens using them do not move.
@@ -91,19 +90,6 @@
 	color: var(--w-text);
 }
 
-/* Danger — destructive actions only: outlined until hover. */
-.ui-btn-danger {
-	border-color: color-mix(in srgb, var(--w-danger) 55%, transparent);
-	background: transparent;
-	color: var(--w-danger);
-}
-
-.ui-btn-danger:hover:not(:disabled) {
-	border-color: var(--w-danger);
-	background: var(--w-danger);
-	color: var(--w-on-danger, var(--w-bg));
-}
-
 /* Subtle danger — destructive-adjacent without the edge. */
 .ui-btn-danger-ghost {
 	background: transparent;
@@ -120,32 +106,10 @@
 	box-shadow: inset 0 0 0 1px var(--w-line-strong);
 }
 
-.ui-btn-sm {
-	min-height: var(--control-height-sm);
-	padding: 0 0.625rem;
-	font-size: var(--text-xs, 0.6875rem);
-}
-
-.ui-btn-lg {
-	min-height: var(--control-height-lg);
-	padding: 0 1.25rem;
-	font-size: var(--text-base, 0.875rem);
-}
-
-.ui-btn-icon {
-	min-width: var(--control-height);
-	padding: 0;
-}
-
-.ui-btn-block {
-	width: 100%;
-}
-
 /* ----------------------------------------------------------------- inputs */
 
 .ui-input,
-.ui-select,
-.ui-textarea {
+.ui-select {
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 2.5rem;
@@ -161,36 +125,27 @@
 		box-shadow var(--w-dur-1) var(--w-ease);
 }
 
-.ui-textarea {
-	min-height: 4.5rem;
-	resize: vertical;
-}
-
-.ui-input::placeholder,
-.ui-textarea::placeholder {
+.ui-input::placeholder {
 	color: var(--w-faint);
 	opacity: 1;
 }
 
 .ui-input:focus,
-.ui-select:focus,
-.ui-textarea:focus {
+.ui-select:focus {
 	outline: none;
 	border-color: var(--w-accent);
 	box-shadow: var(--w-ring, 0 0 0 3px var(--w-accent-soft));
 }
 
 .ui-input:disabled,
-.ui-select:disabled,
-.ui-textarea:disabled {
+.ui-select:disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
 
 @media (forced-colors: active) {
 	.ui-input:focus,
-	.ui-select:focus,
-	.ui-textarea:focus {
+	.ui-select:focus {
 		outline: 2px solid CanvasText;
 		outline-offset: 1px;
 	}
@@ -198,8 +153,7 @@
 
 /* ----------------------------------------------------- checkbox and radio */
 
-.ui-check,
-.ui-radio {
+.ui-check {
 	appearance: none;
 	-webkit-appearance: none;
 	flex: 0 0 auto;
@@ -221,12 +175,7 @@
 	border-radius: var(--radius-sm);
 }
 
-.ui-radio {
-	border-radius: var(--w-avr);
-}
-
-.ui-check:hover:not(:disabled),
-.ui-radio:hover:not(:disabled) {
+.ui-check:hover:not(:disabled) {
 	border-color: var(--w-text);
 }
 
@@ -244,26 +193,12 @@
 	clip-path: polygon(14% 44%, 0 60%, 40% 100%, 100% 16%, 84% 2%, 39% 68%);
 }
 
-.ui-radio:checked {
-	border-color: var(--w-text);
-}
-
-.ui-radio:checked::before {
-	content: '';
-	width: 0.5rem;
-	height: 0.5rem;
-	border-radius: var(--w-avr);
-	background: var(--w-text);
-}
-
-.ui-check:focus-visible,
-.ui-radio:focus-visible {
+.ui-check:focus-visible {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 2px;
 }
 
-.ui-check:disabled,
-.ui-radio:disabled {
+.ui-check:disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
 }
@@ -276,26 +211,6 @@
 	.ui-check:checked::before {
 		background: HighlightText;
 	}
-	.ui-radio:checked {
-		border-color: Highlight;
-	}
-	.ui-radio:checked::before {
-		background: Highlight;
-	}
-}
-
-/* Checkbox/radio + label row */
-.ui-check-row {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.625rem;
-	cursor: pointer;
-	color: var(--w-mute);
-	font-size: var(--text-sm, 0.8125rem);
-}
-
-.ui-check-row:hover {
-	color: var(--w-text);
 }
 
 /* ------------------------------------------------------------ touch sizes */
@@ -310,8 +225,7 @@
 		min-height: var(--control-height-touch);
 	}
 
-	.ui-check,
-	.ui-radio {
+	.ui-check {
 		width: 1.375rem;
 		height: 1.375rem;
 	}

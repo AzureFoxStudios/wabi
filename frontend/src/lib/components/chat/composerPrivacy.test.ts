@@ -206,7 +206,7 @@ describe('the field names its room (chat#9)', () => {
 
 describe('ChatComposer markup (§7.20)', () => {
 	test('the colophon is the PrivacyBadge, with the newline hint after it; no privacy copy of its own', () => {
-		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />');
+		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />');
 		expect(composer).toContain("{$_('chat.compose.newline_hint')}");
 		expect(composer).toContain('const newlineHintShown = $derived(isTextareaFocused && messageInput.length === 0);');
 		for (const retired of ['End-to-end encrypted', 'Encrypted · experimental', "'Server-readable'", 'composer-e2ee', '◇', '◆', '🔒', '⚠']) {

@@ -1,203 +1,188 @@
+/**
+ * Companion panels lifted out of the dock: where each one is, how big, and which is in front.
+ * What a panel shows comes from the workspace panel registry; which of dock, float and rail a panel
+ * is in is decided by layoutStoreRightPanel (floatPanel, dockPanel). Positions belong to this
+ * screen, so they are kept on this device and never travel with the account's layout.
+ */
+import { pageTop } from '$lib/pageTop';
 import { browser } from '$app/environment';
-import { derived, get, writable } from 'svelte/store';
-import { clampRectToViewport, createDefaultRect, getCascadeOffset, getSnapRect } from './snapMath';
-import type { FloatingPanelOptions, FloatingPanelState, Rect, SnapZone } from './types';
+import { derived, get, writable, type Readable } from 'svelte/store';
+import { clampRectToViewport, createDefaultRect, fitRect, getSnapRect } from './snapMath';
+import type { DropTarget, FloatingPanel, Rect, SnapZone } from './types';
 
-const MIN_WIDTH = 320;
-const MIN_HEIGHT = 240;
-const BASE_Z_INDEX = 1200;
+const STORAGE_KEY = 'wabi.floatingPanels.v1';
+/** layoutStoreStates' isMobile: these widths show panels as sheets. */
+const PHONE_WIDTH = 768;
+/** More than this many windows over one page is a stuck state, not a layout. */
+const MAX_SAVED = 12;
 
-interface FloatingPanelStoreState {
-	panels: FloatingPanelState[];
-	focusedPanelId: string | null;
-	ghostRect: Rect | null;
-	ghostVisible: boolean;
-}
+const panels = writable<FloatingPanel[]>([]);
+export const floatingPanels: Readable<FloatingPanel[]> = { subscribe: panels.subscribe };
+export const floatingIds = derived(panels, ($panels) => $panels.map((panel) => panel.id).join('\n'));
+export const frontPanelId = derived(panels, ($panels) =>
+	$panels.reduce<FloatingPanel | null>((front, panel) => (!front || panel.z > front.z ? panel : front), null)?.id ?? null
+);
+/** The outline shown while a dragged panel is over somewhere it can land. */
+export const dropTarget = writable<DropTarget | null>(null);
+/** Bumped when the person asked for a floating panel by name: its window takes the focus. */
+export const focusRequest = writable<{ id: string; turn: number } | null>(null);
 
-function generateId(kind: string, payload?: FloatingPanelOptions['payload']): string {
-	const stableKey = payload?.channelId || payload?.panelId || payload?.placeId;
-	if (stableKey) return `${kind}-${stableKey}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-	return `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
+/** The window below the desktop titlebar. */
 export function getViewportRect(): Rect {
 	if (!browser) return { x: 0, y: 0, width: 1280, height: 800 };
-	const root = document.documentElement;
-	const chromeHeight = root.dataset.desktopShell === 'true'
-		? parseFloat(getComputedStyle(root).getPropertyValue('--desktop-titlebar-height')) || 0
-		: 0;
-	const top = Math.min(window.innerHeight, Math.max(0, chromeHeight));
+	const top = Math.min(window.innerHeight, pageTop());
 	return { x: 0, y: top, width: window.innerWidth, height: window.innerHeight - top };
 }
 
-function getNextZIndex(state: FloatingPanelStoreState): number {
-	return state.panels.length === 0 ? BASE_Z_INDEX : Math.max(...state.panels.map((panel) => panel.zIndex)) + 1;
+/** Where panels may go: the viewport less the stub rail, which is how a panel gets back. */
+export function getWorkArea(): Rect {
+	const viewport = getViewportRect();
+	const rail = browser ? document.querySelector?.('.rail')?.getBoundingClientRect() : undefined;
+	if (!rail?.width) return viewport;
+	const onLeft = rail.left < viewport.width / 2;
+	return { ...viewport, x: viewport.x + (onLeft ? rail.width : 0), width: viewport.width - rail.width };
 }
 
-function resolveRect(options: FloatingPanelOptions, panelCount: number): Rect {
-	const viewport = getViewportRect();
-	const defaultRect = createDefaultRect(viewport);
-	const offset = getCascadeOffset(panelCount % 8);
-	const requested = options.rect || {};
-	return clampRectToViewport(
-		{
-			x: requested.x ?? defaultRect.x + offset,
-			y: requested.y ?? defaultRect.y + offset,
-			width: requested.width ?? defaultRect.width,
-			height: requested.height ?? defaultRect.height
-		},
-		viewport,
-		MIN_WIDTH,
-		MIN_HEIGHT
+const topZ = (list: readonly FloatingPanel[]) => list.reduce((max, panel) => Math.max(max, panel.z), 0);
+const change = (id: string, next: (panel: FloatingPanel, list: FloatingPanel[]) => FloatingPanel) =>
+	panels.update((list) => (list.some((panel) => panel.id === id) ? list.map((panel) => (panel.id === id ? next(panel, list) : panel)) : list));
+
+export function isFloating(id: string): boolean {
+	return get(panels).some((panel) => panel.id === id);
+}
+
+export function floatingPanel(id: string): FloatingPanel | undefined {
+	return get(panels).find((panel) => panel.id === id);
+}
+
+/** Open a window for the panel, or bring its window forward when it has one. */
+export function openFloating(id: string, rect?: Rect): void {
+	if (raiseFloating(id)) {
+		if (rect) moveFloating(id, rect);
+		return;
+	}
+	panels.update((list) => [
+		...list,
+		{ id, z: topZ(list) + 1, rect: rect ? clampRectToViewport(rect, getViewportRect()) : createDefaultRect(getWorkArea(), list.length) }
+	]);
+}
+
+export function closeFloating(id: string): void {
+	panels.update((list) => (list.some((panel) => panel.id === id) ? list.filter((panel) => panel.id !== id) : list));
+}
+
+/** Bring a panel's window in front. False when it has none. */
+export function raiseFloating(id: string): boolean {
+	if (!isFloating(id)) return false;
+	// The list keeps its order: moving a mounted panel in the page would reload what it embeds.
+	if (get(frontPanelId) !== id) change(id, (panel, list) => ({ ...panel, z: topZ(list) + 1 }));
+	return true;
+}
+
+let turn = 0;
+export function focusFloating(id: string): boolean {
+	if (!raiseFloating(id)) return false;
+	focusRequest.set({ id, turn: ++turn });
+	return true;
+}
+
+export function moveFloating(id: string, rect: Rect): void {
+	change(id, (panel) => ({ id: panel.id, z: panel.z, rect: clampRectToViewport(rect, getViewportRect()) }));
+}
+
+export function snapFloating(id: string, zone: SnapZone): void {
+	change(id, (panel) => ({ ...panel, restore: panel.snapped ? panel.restore : panel.rect, rect: getSnapRect(zone, getWorkArea()), snapped: zone }));
+}
+
+export function restoreFloating(id: string): void {
+	change(id, (panel) => ({ id: panel.id, z: panel.z, rect: fitRect(panel.restore ?? panel.rect, getWorkArea()) }));
+}
+
+/**
+ * The window changed size: nothing may be left where it cannot be reached. Below the phone
+ * breakpoint nothing floats, so the places are kept for when the window is wide again.
+ */
+export function refitFloating(): void {
+	const area = getWorkArea();
+	if (getViewportRect().width <= PHONE_WIDTH || area.height < 1) return;
+	panels.update((list) =>
+		list.map((panel) => ({ ...panel, rect: panel.snapped ? getSnapRect(panel.snapped, area) : fitRect(panel.rect, area) }))
 	);
 }
 
-function getDefaultTitle(kind: FloatingPanelState['kind'], payload: FloatingPanelState['payload']): string {
-	switch (kind) {
-		case 'channel-chat':
-			return payload.channelName ? `#${payload.channelName}` : 'Channel';
-		case 'server-map':
-			return 'Map';
-		case 'workspace-panel':
-			return payload.panelId || 'Panel';
-		default:
-			return 'Panel';
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isRect = (value: unknown): value is Rect => {
+	const rect = value as Rect | null;
+	return !!rect && finite(rect.x) && finite(rect.y) && finite(rect.width) && finite(rect.height);
+};
+const ZONES = new Set<string>(['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right', 'maximize']);
+
+function readSaved(): Record<string, unknown> {
+	try {
+		const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+		return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+	} catch {
+		return {};
 	}
 }
 
-function createFloatingPanelStore() {
-	const { subscribe, update } = writable<FloatingPanelStoreState>({
-		panels: [],
-		focusedPanelId: null,
-		ghostRect: null,
-		ghostVisible: false
+function parseSaved(value: unknown): FloatingPanel[] {
+	if (!Array.isArray(value)) return [];
+	const seen = new Set<string>();
+	return value
+		.filter((item): item is FloatingPanel => {
+			const ok = !!item && typeof item.id === 'string' && isRect(item.rect) && !seen.has(item.id);
+			if (ok) seen.add(item.id);
+			return ok;
+		})
+		.slice(-MAX_SAVED)
+		.map((item, index) => ({
+			id: item.id,
+			rect: item.rect,
+			z: index + 1,
+			...(typeof item.snapped === 'string' && ZONES.has(item.snapped) ? { snapped: item.snapped, restore: isRect(item.restore) ? item.restore : item.rect } : {})
+		}));
+}
+
+/** Every set by "server#account". What was saved before accounts were told apart is nobody's. */
+function savedSets(): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(readSaved()).filter(([scope]) => scope.includes('#')));
+}
+
+/**
+ * Bring back this account's floating panels and keep them saved. Panel ids can name channels, so
+ * each account on each server has its own set, and without an account none is kept. Saving waits
+ * for a pause: a drag changes the position every frame.
+ */
+export function startFloatingPanels(server: string, account: string | null): () => void {
+	if (!browser) return () => {};
+	const scope = account ? `${server}#${account}` : null;
+	panels.set(scope ? parseSaved(readSaved()[scope]) : []);
+	refitFloating();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const save = () => {
+		clearTimeout(timer);
+		timer = undefined;
+		if (!scope) return;
+		const all = savedSets();
+		const list = [...get(panels)].sort((a, b) => a.z - b.z).map(({ id, rect, snapped, restore }) => ({ id, rect, snapped, restore }));
+		if (list.length) all[scope] = list;
+		else delete all[scope];
+		try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* the windows still work for this session */ }
+	};
+	let first = true;
+	const stop = panels.subscribe(() => {
+		if (first) { first = false; return; }
+		clearTimeout(timer);
+		timer = setTimeout(save, 250);
 	});
-
-	function openFloatingPanel(options: FloatingPanelOptions): string {
-		let openedId = '';
-		update((state) => {
-			const id = generateId(options.kind, options.payload);
-			openedId = id;
-			const existing = state.panels.find((panel) => panel.id === id);
-			if (existing) {
-				const zIndex = getNextZIndex(state);
-				return {
-					...state,
-					focusedPanelId: id,
-					panels: state.panels.map((panel) => panel.id === id ? { ...panel, zIndex } : panel)
-				};
-			}
-			const panel: FloatingPanelState = {
-				id,
-				kind: options.kind,
-				title: options.title || getDefaultTitle(options.kind, options.payload || {}),
-				payload: options.payload || {},
-				mode: 'floating',
-				rect: resolveRect(options, state.panels.length),
-				zIndex: getNextZIndex(state)
-			};
-			return { ...state, panels: [...state.panels, panel], focusedPanelId: id };
-		});
-		return openedId;
-	}
-
-	function closeFloatingPanel(id: string): void {
-		update((state) => {
-			const panels = state.panels.filter((panel) => panel.id !== id);
-			const focusedPanelId = state.focusedPanelId === id ? panels.at(-1)?.id ?? null : state.focusedPanelId;
-			return { ...state, panels, focusedPanelId };
-		});
-	}
-
-	function focusFloatingPanel(id: string): void {
-		update((state) => {
-			if (!state.panels.some((panel) => panel.id === id)) return state;
-			const zIndex = getNextZIndex(state);
-			return {
-				...state,
-				focusedPanelId: id,
-				panels: state.panels.map((panel) => panel.id === id ? { ...panel, zIndex } : panel)
-			};
-		});
-	}
-
-	function moveFloatingPanel(id: string, rect: Rect): void {
-		update((state) => ({
-			...state,
-			panels: state.panels.map((panel) =>
-				panel.id === id
-					? { ...panel, rect: clampRectToViewport(rect, getViewportRect(), MIN_WIDTH, MIN_HEIGHT), mode: 'floating', snapZone: undefined }
-					: panel
-			)
-		}));
-	}
-
-	function resizeFloatingPanel(id: string, rect: Rect): void {
-		update((state) => ({
-			...state,
-			panels: state.panels.map((panel) =>
-				panel.id === id ? { ...panel, rect: clampRectToViewport(rect, getViewportRect(), MIN_WIDTH, MIN_HEIGHT) } : panel
-			)
-		}));
-	}
-
-	function snapFloatingPanel(id: string, zone: SnapZone, viewport: Rect = getViewportRect()): void {
-		update((state) => ({
-			...state,
-			panels: state.panels.map((panel) =>
-				panel.id === id
-					? {
-							...panel,
-							previousRect: panel.mode === 'floating' ? panel.rect : panel.previousRect,
-							rect: getSnapRect(zone, viewport),
-							mode: zone === 'maximize' ? 'maximized' : 'docked',
-							snapZone: zone
-						}
-					: panel
-			)
-		}));
-	}
-
-	function restoreFloatingPanel(id: string): void {
-		update((state) => ({
-			...state,
-			panels: state.panels.map((panel) =>
-				panel.id === id && panel.previousRect
-					? { ...panel, rect: panel.previousRect, previousRect: undefined, mode: 'floating', snapZone: undefined }
-					: panel
-			)
-		}));
-	}
-
-	function showGhost(rect: Rect | null): void {
-		update((state) => ({ ...state, ghostRect: rect, ghostVisible: Boolean(rect) }));
-	}
-
-	function hideGhost(): void {
-		update((state) => ({ ...state, ghostRect: null, ghostVisible: false }));
-	}
-
-	function getPanel(id: string): FloatingPanelState | undefined {
-		return get({ subscribe }).panels.find((panel) => panel.id === id);
-	}
-
-	return {
-		subscribe,
-		openFloatingPanel,
-		closeFloatingPanel,
-		focusFloatingPanel,
-		moveFloatingPanel,
-		resizeFloatingPanel,
-		snapFloatingPanel,
-		restoreFloatingPanel,
-		showGhost,
-		hideGhost,
-		getPanel
+	window.addEventListener('resize', refitFloating);
+	window.addEventListener('pagehide', save);
+	return () => {
+		stop();
+		if (timer) save();
+		window.removeEventListener('resize', refitFloating);
+		window.removeEventListener('pagehide', save);
+		panels.set([]);
 	};
 }
-
-export const floatingPanelStore = createFloatingPanelStore();
-export const panels = derived(floatingPanelStore, ($store) => $store.panels);
-export const focusedPanelId = derived(floatingPanelStore, ($store) => $store.focusedPanelId);
-export const ghostRect = derived(floatingPanelStore, ($store) => $store.ghostRect);
-export const ghostVisible = derived(floatingPanelStore, ($store) => $store.ghostVisible);

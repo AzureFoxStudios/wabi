@@ -112,6 +112,7 @@
 	onMount(() => {
 		const latest = draftOwner.read();
 		if (latest) restore(latest);
+		draftOwner.hold(snapshot);
 		isSubmitting = draftOwner.isSending();
 		void tick().then(autosize);
 		return draftOwner.onSendState((pending, update) => {
@@ -127,6 +128,7 @@
 
 	onDestroy(() => {
 		if (!discarded) draftOwner.save(snapshot());
+		draftOwner.release();
 		mounted = false;
 		revokePreviews();
 	});

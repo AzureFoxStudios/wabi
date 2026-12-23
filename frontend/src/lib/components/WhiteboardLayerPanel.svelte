@@ -101,8 +101,8 @@
 			<div class="layer-panel-subtitle">{stackLayers.length} {stackLayers.length === 1 ? 'layer' : 'layers'}</div>
 		</div>
 		<div class="layer-add-actions" role="group" aria-label={$_('wb.add_layer')}>
-			<button type="button" class="layer-add-seg" on:click={() => createLayer('vector')}>{$_('wb.add_vector')}</button>
-			<button type="button" class="layer-add-seg raster" on:click={() => createLayer('raster')}>{$_('wb.add_paint')}</button>
+			<button type="button" class="w-btn w-btn--sm" on:click={() => createLayer('vector')}>{$_('wb.add_vector')}</button>
+			<button type="button" class="w-btn w-btn--sm" on:click={() => createLayer('raster')}>{$_('wb.add_paint')}</button>
 		</div>
 	</header>
 
@@ -114,7 +114,7 @@
 			</div>
 			<label class="inspector-row">
 				<span>{$_('wb.opacity')}</span>
-				<input type="range" min="0" max="1" step="0.01" value={activeLayer.opacity} on:input={(e) => setLayerOpacity(activeLayer.id, Number((e.currentTarget as HTMLInputElement).value))} />
+				<input class="w-range" type="range" min="0" max="1" step="0.01" style="--w-range-fill: {activeLayer.opacity * 100}%" value={activeLayer.opacity} on:input={(e) => setLayerOpacity(activeLayer.id, Number((e.currentTarget as HTMLInputElement).value))} />
 				<input class="opacity-number" aria-label={$_('wb.layer_opacity_percent')} type="number" min="0" max="100" step="1" value={Math.round(activeLayer.opacity * 100)} on:change={(e) => { const value = (e.currentTarget as HTMLInputElement).valueAsNumber; if (Number.isFinite(value)) setLayerOpacity(activeLayer.id, Math.max(0, Math.min(100, value)) / 100); }} /><span>%</span>
 			</label>
 			<label class="inspector-row">
@@ -126,16 +126,16 @@
 				</select>
 			</label>
 			<div class="layer-locks" role="group" aria-label={$_('wb.layer_locks')}>
-                <button type="button" aria-pressed={!!activeLayer.lockPosition} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPosition: !activeLayer.lockPosition })} title={$_('wb.lock_position_tip')}>{$_('wb.lock_position')}</button>
-                <button type="button" aria-pressed={!!activeLayer.lockPixels} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPixels: !activeLayer.lockPixels })} title={$_('wb.lock_content_tip')}>{$_('wb.lock_content')}</button>
-                {#if activeLayer.mode === 'raster'}<button type="button" aria-pressed={!!activeLayer.lockAlpha} on:click={() => boardStore.updateLayer(activeLayer.id, { lockAlpha: !activeLayer.lockAlpha })} title={$_('wb.lock_transparency_tip')}>{$_('wb.lock_transparency')}</button>{/if}
+                <button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockPosition} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPosition: !activeLayer.lockPosition })} title={$_('wb.lock_position_tip')}>{$_('wb.lock_position')}</button>
+                <button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockPixels} on:click={() => boardStore.updateLayer(activeLayer.id, { lockPixels: !activeLayer.lockPixels })} title={$_('wb.lock_content_tip')}>{$_('wb.lock_content')}</button>
+                {#if activeLayer.mode === 'raster'}<button type="button" class="w-btn w-btn--sm" aria-pressed={!!activeLayer.lockAlpha} on:click={() => boardStore.updateLayer(activeLayer.id, { lockAlpha: !activeLayer.lockAlpha })} title={$_('wb.lock_transparency_tip')}>{$_('wb.lock_transparency')}</button>{/if}
             </div>
 			<div class="inspector-actions">
-				<button type="button" class:active={activeLayer.locked} aria-pressed={activeLayer.locked} on:click={() => toggleLayerLocked(activeLayer.id, !activeLayer.locked)}>{activeLayer.locked ? 'Unlock layer' : 'Lock layer'}</button>
-				<button type="button" on:click={() => moveLayerVisually(activeLayer.id, 'up')} title={$_('wb.bring_forward')}>↑</button>
-				<button type="button" on:click={() => moveLayerVisually(activeLayer.id, 'down')} title={$_('wb.send_backward')}>↓</button>
-				{#if selectedCount > 0}<button type="button" on:click={() => assignSelection(activeLayer.id)} title={$_('wb.move_selection_tip', { values: { count: selectedCount, layer: activeLayer.name } })}>{$_('wb.move_selection_here')}</button>{/if}
-				<button type="button" class="danger" on:click={() => deleteLayer(activeLayer.id)} disabled={stackLayers.length <= 1} title={$_('wb.delete_layer')}>{$_('wb.delete')}</button>
+				<button type="button" class="w-btn w-btn--sm" aria-pressed={activeLayer.locked} on:click={() => toggleLayerLocked(activeLayer.id, !activeLayer.locked)}>{activeLayer.locked ? 'Unlock layer' : 'Lock layer'}</button>
+				<button type="button" class="w-btn w-btn--sm" on:click={() => moveLayerVisually(activeLayer.id, 'up')} title={$_('wb.bring_forward')}>↑</button>
+				<button type="button" class="w-btn w-btn--sm" on:click={() => moveLayerVisually(activeLayer.id, 'down')} title={$_('wb.send_backward')}>↓</button>
+				{#if selectedCount > 0}<button type="button" class="w-btn w-btn--sm" on:click={() => assignSelection(activeLayer.id)} title={$_('wb.move_selection_tip', { values: { count: selectedCount, layer: activeLayer.name } })}>{$_('wb.move_selection_here')}</button>{/if}
+				<button type="button" class="w-btn w-btn--sm w-btn--danger" on:click={() => deleteLayer(activeLayer.id)} disabled={stackLayers.length <= 1} title={$_('wb.delete_layer')}>{$_('wb.delete')}</button>
 			</div>
 		</section>
 	{/if}
@@ -184,295 +184,155 @@
 </div>
 
 <style>
- .layer-locks { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
- .layer-locks button { border: 1px solid var(--w-line); border-radius: calc(6px * var(--w-rs, 1)); padding: 6px 8px; background: var(--w-bg2); color: var(--w-mute); }
- .layer-locks button[aria-pressed="true"] { background: var(--w-accent); color: var(--w-text); }
 	.layer-panel {
 		display: flex;
 		flex-direction: column;
-		gap: 0.65rem;
+		gap: 14px;
 		min-height: 0;
-		padding: 0.7rem;
+		padding: 14px 16px;
 		color: var(--w-text);
+		font: var(--w-t-ui);
 	}
-
-	.layer-panel-header {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 0.5rem;
-	}
-
-	.layer-panel-title {
-		font-size: 0.72rem;
-		font-weight: 700;
-		text-transform: uppercase;
-	}
-
-	.layer-panel-subtitle {
-		margin-top: 0.15rem;
-		font-size: 0.68rem;
-		color: color-mix(in srgb, var(--w-text) 62%, transparent);
-	}
-
-	.layer-add-actions {
-		display: inline-flex;
-		border-radius: calc(8px * var(--w-rs, 1));
-		overflow: hidden;
-		border: 1px solid color-mix(in srgb, var(--w-text) 14%, transparent);
-	}
-
-	.layer-add-seg {
-		border: 0;
-		border-radius: 0;
-		background: color-mix(in srgb, var(--w-raise) 70%, transparent);
-		color: inherit;
-		font-size: 0.7rem;
-		padding: 0.28rem 0.5rem;
-		cursor: pointer;
-		transition: box-shadow 0.12s, color 0.12s, background 0.12s;
-	}
-
-	.layer-add-seg + .layer-add-seg {
-		border-left: 1px solid color-mix(in srgb, var(--w-text) 14%, transparent);
-	}
-
-	.layer-add-seg:hover {
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--w-accent) 60%, transparent);
-		background: color-mix(in srgb, var(--w-accent) 14%, transparent);
-		color: var(--w-accent);
-	}
-
-	.layer-add-seg.raster {
-		color: var(--w-accent);
-	}
-
-	.layer-add-seg.raster:hover {
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--w-accent) 60%, transparent);
-		background: color-mix(in srgb, var(--w-accent) 14%, transparent);
-		color: var(--w-accent);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.layer-add-seg {
-			transition: none;
-		}
-	}
-
-	.inspector-actions button {
-		border: 1px solid color-mix(in srgb, var(--w-text) 14%, transparent);
-		border-radius: calc(8px * var(--w-rs, 1));
-		background: color-mix(in srgb, var(--w-raise) 70%, transparent);
-		color: inherit;
-		font-size: 0.7rem;
-		padding: 0.28rem 0.5rem;
-		cursor: pointer;
-	}
-
-	.layer-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.28rem;
-		min-height: 0;
-		overflow: auto;
-	}
-
-	.layer-row {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) 1.7rem 1.7rem;
-		align-items: center;
-		gap: 0.2rem;
-		min-height: 2.1rem;
-		padding: 0.15rem 0.25rem;
-		border-radius: calc(8px * var(--w-rs, 1));
-		border: 1px solid transparent;
-	}
-
-	.layer-row.active {
-		background: color-mix(in srgb, var(--w-accent) 16%, transparent);
-		border-color: color-mix(in srgb, var(--w-accent) 34%, transparent);
-	}
-
-	.layer-select {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		color: inherit;
-		cursor: grab;
-	}
-
-	.layer-row-handle {
-		opacity: 0.45;
-	}
-
-	.layer-type-icon {
-		display: inline-flex;
-		width: 1.15rem;
-		height: 1.15rem;
-		align-items: center;
-		justify-content: center;
-		color: color-mix(in srgb, var(--w-text) 82%, transparent);
-	}
-
-	.layer-type-icon.raster {
-		color: var(--w-accent);
-	}
-
-	.layer-type-icon svg,
-	.layer-icon-btn svg {
-		width: 0.9rem;
-		height: 0.9rem;
-	}
-
-	.layer-name-input {
-		min-width: 0;
-		width: 100%;
-		border: 0;
-		background: transparent;
-		color: inherit;
-		font-size: 0.78rem;
-		padding: 0.2rem 0.15rem;
-	}
-
-	.layer-icon-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 1.7rem;
-		height: 1.7rem;
-		border: 0;
-		border-radius: calc(6px * var(--w-rs, 1));
-		background: transparent;
-		color: color-mix(in srgb, var(--w-text) 88%, transparent);
-		cursor: pointer;
-	}
-
-	.layer-icon-btn.off {
-		opacity: 0.35;
-	}
-
-	.layer-inspector {
-		display: grid;
-		gap: 0.45rem;
-		padding-top: 0.55rem;
-		border-top: 1px solid color-mix(in srgb, var(--w-text) 10%, transparent);
-	}
-
+	.layer-panel-header,
 	.inspector-topline,
 	.inspector-row,
-	.inspector-actions {
+	.inspector-actions,
+	.layer-locks {
 		display: flex;
 		align-items: center;
-		gap: 0.45rem;
+		gap: 8px;
 	}
-
-	.inspector-name {
-		font-size: 0.78rem;
-		font-weight: 600;
+	.layer-panel-header {
+		justify-content: space-between;
 	}
-
-	.inspector-kind {
-		font-size: 0.62rem;
-		text-transform: uppercase;
-		color: color-mix(in srgb, var(--w-text) 58%, transparent);
+	/* The panel's own title already says Layers. */
+	.layer-panel-title {
+		display: none;
 	}
-
+	.layer-panel-subtitle,
+	.inspector-kind,
 	.inspector-row span:first-child {
-		width: 3.4rem;
-		font-size: 0.68rem;
-		color: color-mix(in srgb, var(--w-text) 68%, transparent);
+		color: var(--w-mute);
+		font: var(--w-t-small);
 	}
-
-	.inspector-row input,
-	.inspector-row select {
+	.layer-add-actions {
+		display: flex;
+		gap: 6px;
+	}
+	.layer-inspector {
+		display: grid;
+		gap: 10px;
+		padding-block: 12px;
+		border-block: var(--w-bw) solid var(--w-line);
+	}
+	.inspector-topline {
+		align-items: baseline;
+		justify-content: space-between;
+	}
+	.inspector-name {
+		font: var(--w-t-label);
+	}
+	.inspector-row span:first-child {
+		flex: 0 0 56px;
+	}
+	.inspector-row :is(select, .opacity-number),
+	.layer-name-input {
+		min-width: 0;
+		height: 30px;
+		padding: 0 8px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: var(--w-sink);
+		color: var(--w-text);
+		font: var(--w-t-small);
+	}
+	.inspector-row select,
+	.inspector-row .w-range {
 		flex: 1;
 		min-width: 0;
 	}
-
-	.inspector-row input[type='range'] {
-		-webkit-appearance: none;
-		appearance: none;
-		height: 4px;
-		border: 0;
+	.inspector-row .opacity-number {
+		flex: 0 0 52px;
+		width: 52px;
+		box-sizing: border-box;
+	}
+	.layer-locks,
+	.inspector-actions {
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	:is(.layer-locks, .inspector-actions) [aria-pressed='true'] {
+		border-color: var(--w-accent);
+		background: var(--w-raise);
+	}
+	.layer-list {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-height: 0;
+		margin-inline: -8px;
+		overflow: auto;
+	}
+	.layer-row {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) 28px 28px;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px;
+		border-radius: var(--radius-sm);
+	}
+	.layer-row:hover {
+		background: var(--w-lift);
+	}
+	.layer-row.active {
+		background: var(--w-raise);
+	}
+	.layer-select {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 		padding: 0;
-		border-radius: calc(6px * var(--w-rs, 1));
-		background: color-mix(in srgb, var(--w-mute) 22%, transparent);
-		outline: none;
+		border: 0;
+		background: none;
+		color: inherit;
+		cursor: grab;
+	}
+	.layer-row-handle {
+		color: var(--w-faint);
+	}
+	.layer-name-btn {
+		min-width: 0;
+		padding: 6px 0;
+		overflow: hidden;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: var(--w-t-label);
+		text-align: start;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		cursor: pointer;
 	}
-
-	.inspector-row input[type='range']::-webkit-slider-thumb {
-		-webkit-appearance: none;
-		appearance: none;
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--w-accent);
+	.layer-icon-btn {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-mute);
 		cursor: pointer;
-		transition: transform 0.12s;
 	}
-
-	.inspector-row input[type='range']::-webkit-slider-thumb:hover {
-		transform: scale(1.25);
+	.layer-icon-btn:hover {
+		color: var(--w-text);
 	}
-
-	.inspector-row input[type='range']::-moz-range-thumb {
-		width: 10px;
-		height: 10px;
-		border: none;
-		border-radius: 50%;
-		background: var(--w-accent);
-		cursor: pointer;
-		transition: transform 0.12s;
+	.layer-icon-btn.off {
+		color: var(--w-faint);
 	}
-
-	.inspector-row input[type='range']::-moz-range-thumb:hover {
-		transform: scale(1.25);
+	.layer-icon-btn svg {
+		width: 16px;
+		height: 16px;
 	}
-
-	.inspector-row input[type='range']:disabled {
-		opacity: 0.4;
-		cursor: not-allowed;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.inspector-row input[type='range']::-webkit-slider-thumb,
-		.inspector-row input[type='range']::-moz-range-thumb {
-			transition: none;
-		}
-	}
-
-	.tabular {
-		width: 1.8rem;
-		font-variant-numeric: tabular-nums;
-		font-size: 0.68rem;
-		text-align: right;
-	}
-
-	.inspector-actions .danger {
-		margin-left: auto;
-		color: #fda4af;
-	}
-
-	.inspector-actions button:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-
- .layer-panel { background: var(--w-bg); }
- .layer-row { min-height: 56px; padding: 8px; gap: 8px; background: var(--w-bg2); }
- .layer-name-btn { text-align: left; background: transparent; color: var(--w-text); border: 0; font-size: 13px; min-height: 36px; }
- .layer-icon-btn { min-height: 32px; }
- .layer-inspector { padding: 12px; background: var(--w-bg2); border-radius: calc(10px * var(--w-rs, 1)); }
- .inspector-row select, .layer-name-input { background: var(--w-bg); color: var(--w-text); border: 1px solid var(--w-line); border-radius: calc(6px * var(--w-rs, 1)); min-height: 32px; }
- .inspector-row input[type=range] { min-height: 32px; height: 32px; background: transparent; background-image: linear-gradient(var(--w-line), var(--w-line)); background-size: 100% 4px; background-repeat: no-repeat; background-position: center; }
- .inspector-row input[type=range]::-webkit-slider-thumb { width: 16px; height: 16px; border: 2px solid var(--w-text); }
- .inspector-row input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 2px solid var(--w-text); }
- .inspector-row .opacity-number { flex: 0 0 48px; width: 48px; min-height: 32px; padding: 4px; border-radius: calc(6px * var(--w-rs, 1)); border: 1px solid var(--w-line); background: var(--w-bg); color: var(--w-text); }
- .inspector-actions { flex-wrap: wrap; }
- .inspector-actions button.active { border-color: var(--w-accent); }
-
 </style>

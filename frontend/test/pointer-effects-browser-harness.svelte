@@ -1,12 +1,12 @@
 <script lang="ts">
-	import PointerEffectsTab from '../src/lib/effects/PointerEffectsTab.svelte';
+	import MouseFeelerSettings from '../src/lib/effects/MouseFeelerSettings.svelte';
 	let clicks = $state(0);
 </script>
 
 <main>
 	<aside aria-label="Appearance settings">
 		<header><span>APPEARANCE</span><h1>A little world under Wabi</h1><p>Production pointer controls · isolated browser verification</p></header>
-		<PointerEffectsTab />
+		<MouseFeelerSettings />
 	</aside>
 	<section id="pointer-stage" aria-label="Pointer test workspace">
 		<div class="stage-intro"><span>WABI / CREATIVE ROOM</span><h2>Move. Discover. Settle.</h2><p>Scattered objects and connected worlds live alongside your conversations.</p></div>

@@ -68,18 +68,18 @@
 </div>
 
 <style>
-	.log { display: grid; gap: 6px; min-width: 0; }
-	p { margin: 0 0 8px; color: var(--w-mute); overflow-wrap: anywhere; }
-	.is-error { color: var(--w-danger); }
-	ol { max-height: 22rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; border-block: var(--w-bw, 1px) solid var(--w-line); }
+	.log { display: grid; min-width: 0; }
+	.log > .w-disclosure { padding: 0; }
+	p { margin: 0 0 12px; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	p.is-error { color: var(--w-danger); }
+	ol { max-height: 22rem; margin: 0 0 8px; padding: 0; overflow-y: auto; list-style: none; border-block: var(--w-bw) solid var(--w-line); }
 	ol:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	li { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 2px 12px; padding: 8px 0; }
-	li + li { border-top: var(--w-bw, 1px) solid var(--w-line); }
-	li span { min-width: 0; overflow-wrap: anywhere; }
-	time, small { font: var(--w-t-small); color: var(--w-mute); }
+	li { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 2px 16px; padding: 8px 0; font: var(--w-t-small); }
+	li + li { border-top: var(--w-bw) solid var(--w-line); }
+	li span { min-width: 0; color: var(--w-text); overflow-wrap: anywhere; }
+	time, small { color: var(--w-mute); font: inherit; }
 	small { display: block; }
 	@media (max-width: 640px) {
 		li { grid-template-columns: minmax(0, 1fr); }
-		.w-disclosure { min-height: 44px; }
 	}
 </style>

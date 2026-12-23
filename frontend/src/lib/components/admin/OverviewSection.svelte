@@ -94,7 +94,6 @@
 	{:else}
 		<section class="server-center-hero" aria-labelledby="admin-overview-heading">
 			<div>
-				<span class="admin-section-label">{$_('overview.server_center')}</span>
 				<h2 id="admin-overview-heading">{$connected ? $_('overview.hero_title_online') : $_('overview.hero_title_offline')}</h2>
 				<p>{$_('overview.hero_summary', { values: { online: onlineMembers.toLocaleString(), channels: stats.overview.totalChannels.toLocaleString(), known: roster.length.toLocaleString() } })}</p>
 			</div>
@@ -168,5 +167,95 @@
 </div>
 
 <style>
-	.server-center-hero{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:24px;border:1px solid var(--w-line-strong);border-radius:18px;background:linear-gradient(135deg,var(--w-raise),var(--w-bg2));margin-bottom:16px}.server-center-hero h2{margin:5px 0 5px;font-size:clamp(1.35rem,3vw,2rem)}.server-center-hero p{margin:0;color:var(--w-mute)}.server-center-health-dot{display:flex;align-items:center;gap:8px;white-space:nowrap;padding:7px 11px;border:1px solid var(--w-line-strong);border-radius:999px;color:var(--w-mute)}.server-center-health-dot span{width:9px;height:9px;border-radius:50%;background:var(--w-mute)}.server-center-health-dot.healthy span{background:#57b66b;box-shadow:0 0 0 4px color-mix(in srgb,#57b66b 18%,transparent)}.card-kicker{display:block;margin-bottom:2px;font-size:.7rem;letter-spacing:.09em;text-transform:uppercase;color:var(--w-mute)}.attention-card{overflow:hidden}.admin-moderation-grid{margin-top:16px}.admin-home-card-header .admin-refresh{min-height:38px;padding:7px 12px;border:1px solid var(--w-line-strong);background:var(--w-bg2);color:var(--w-text);border-radius:calc(10px * var(--w-rs, 1));font:inherit;cursor:pointer}.admin-home-card-header .admin-refresh:hover{background:var(--w-raise)}.server-tool-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.server-tool-grid button{display:grid;grid-template-columns:1fr auto;text-align:left;gap:3px 10px;align-items:center;padding:14px;border:1px solid var(--w-line-strong);border-radius:12px;background:var(--w-bg2);color:var(--w-text);font:inherit;cursor:pointer}.server-tool-grid button:hover{background:var(--w-raise)}.server-tool-grid strong,.server-tool-grid span{grid-column:1}.server-tool-grid span{color:var(--w-mute);font-size:.82rem}.server-tool-grid b{grid-column:2;grid-row:1/3;font-size:1.15rem}.admin-stat-presence{font-size:1.35rem}@media(max-width:850px){.server-tool-grid{grid-template-columns:1fr 1fr}}@media(max-width:600px){.server-center-hero{display:grid}.server-tool-grid{grid-template-columns:1fr}}
+	.server-center-hero {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 12px 24px;
+		padding-bottom: 24px;
+	}
+	.server-center-hero h2 {
+		margin: 0 0 4px;
+		color: var(--w-text);
+		font: var(--w-t-display);
+		text-wrap: balance;
+	}
+	.server-center-hero p {
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-mono);
+	}
+	.server-center-health-dot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--w-mute);
+		font: var(--w-t-label-sm);
+		white-space: nowrap;
+	}
+	.server-center-health-dot span {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--w-faint);
+	}
+	.server-center-health-dot.healthy {
+		color: var(--w-text);
+	}
+	.server-center-health-dot.healthy span {
+		background: var(--w-ok);
+	}
+	.admin-home > .admin-summary-grid {
+		padding-bottom: 28px;
+	}
+	.card-kicker {
+		margin-bottom: 4px;
+	}
+	.server-tool-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 40px;
+		margin-top: 16px;
+	}
+	.server-tool-grid button {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 2px 12px;
+		min-height: 60px;
+		padding: 10px 0;
+		border: 0;
+		border-top: var(--w-bw) solid var(--w-line);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+		text-align: left;
+		cursor: pointer;
+	}
+	.server-tool-grid :is(strong, span) {
+		grid-column: 1;
+	}
+	.server-tool-grid strong {
+		font: var(--w-t-label);
+	}
+	.server-tool-grid span {
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.server-tool-grid b {
+		grid-row: 1 / 3;
+		grid-column: 2;
+		color: var(--w-faint);
+		font: var(--w-t-ui);
+		transition: color var(--w-dur-1) var(--w-ease);
+	}
+	.server-tool-grid button:hover :is(strong, b) {
+		color: var(--w-accent);
+	}
+	@media (max-width: 850px) {
+		.server-tool-grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 </style>

@@ -104,6 +104,7 @@
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { pageTop } from '$lib/pageTop';
 	import { escapeIsForAnotherSurface } from './tooltipEscape';
 
 	interface Props {
@@ -361,8 +362,11 @@
 		const t = bubble.getBoundingClientRect();
 		const vw = window.innerWidth;
 		const vh = window.innerHeight;
+		// The desktop title bar's own buttons may use its space; everything else stays below it.
+		const bar = pageTop();
+		const ceiling = MARGIN + (a.top < bar ? 0 : bar);
 		const fits: Record<TooltipPlacement, boolean> = {
-			top: a.top - GAP - t.height >= MARGIN,
+			top: a.top - GAP - t.height >= ceiling,
 			bottom: a.bottom + GAP + t.height <= vh - MARGIN,
 			left: a.left - GAP - t.width >= MARGIN,
 			right: a.right + GAP + t.width <= vw - MARGIN
@@ -379,7 +383,7 @@
 			y = a.top + a.height / 2 - t.height / 2;
 		}
 		x = Math.round(Math.min(Math.max(x, MARGIN), Math.max(MARGIN, vw - MARGIN - t.width)));
-		y = Math.round(Math.min(Math.max(y, MARGIN), Math.max(MARGIN, vh - MARGIN - t.height)));
+		y = Math.round(Math.min(Math.max(y, ceiling), Math.max(ceiling, vh - MARGIN - t.height)));
 		bubble.dataset.side = side;
 		bubble.style.left = `${x}px`;
 		bubble.style.top = `${y}px`;

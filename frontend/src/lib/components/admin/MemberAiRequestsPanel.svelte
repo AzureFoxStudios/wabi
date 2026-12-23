@@ -184,7 +184,7 @@
 							<p>{asked(row)}</p>
 							{#if row.shownNote}<p class="note"><bdi>{$_('member_ai.note', { values: { note: row.shownNote } })}</bdi></p>{/if}
 							<p>{row.memberInGoodStanding ? count(row) : $_('member_ai.not_standing')}</p>
-							<label class="reason">{$_('member_ai.reason')}<input class="w-field" bind:value={reasons[row.requestId]} maxlength="280" autocomplete="off" disabled={saving} /></label>
+							<label class="reason"><span class="w-label">{$_('member_ai.reason')}</span><input class="w-field" bind:value={reasons[row.requestId]} maxlength="280" autocomplete="off" disabled={saving} /></label>
 							<div class="choices">
 								{#if row.memberInGoodStanding}<button type="button" class="w-btn w-btn--primary" aria-label={say('approve_name', row)} disabled={saving} onclick={() => void decide({ kind: 'approve', requestId: row.requestId }, row)}>{$_('member_ai.approve')}</button>{/if}
 								<button type="button" class="w-btn" aria-label={say('deny_name', row)} disabled={saving} onclick={() => void decide({ kind: 'deny', requestId: row.requestId, reason: reasons[row.requestId] }, row)}>{$_('member_ai.deny')}</button>
@@ -231,24 +231,23 @@
 {/if}
 
 <style>
-	.member-ais { display: grid; gap: 12px; padding: 24px 0; border-top: var(--w-bw, 1px) solid var(--w-line); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
-	h3 { margin: 0; font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
-	h4 { margin: 8px 0 0; font: 600 calc(13.5px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
+	.member-ais { display: grid; gap: 12px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); font: var(--w-t-small); color: var(--w-text); }
+	h3 { margin: 0; font: var(--w-t-heading); color: var(--w-text); }
+	h4 { margin: 8px 0 0; font: var(--w-t-label); color: var(--w-text); }
 	p { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
 	ul { display: grid; margin: 0; padding: 0; list-style: none; }
-	li { display: grid; gap: 6px; min-width: 0; padding: 14px 0; border-top: var(--w-bw, 1px) solid var(--w-line); }
-	strong { overflow-wrap: anywhere; font: 600 calc(14.5px * var(--w-fs, 1))/1.4 var(--w-sans); }
+	li { display: grid; gap: 6px; min-width: 0; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
+	strong { overflow-wrap: anywhere; font: var(--w-t-label); }
 	.note { white-space: pre-line; }
-	.reason { display: grid; gap: 4px; max-width: 30rem; }
-	.reason .w-field { width: 100%; box-sizing: border-box; }
-	.marks { padding: 8px 12px; border-inline-start: 3px solid var(--w-warn); }
+	.reason { display: grid; gap: 4px; max-width: 30rem; margin-top: 6px; }
+	.marks { padding: 8px 12px; border-inline-start: 2px solid var(--w-warn); }
 	.marks p { color: var(--w-text); }
 	.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 	.news { outline: none; }
 	.news:not(:has(p)) { display: none; }
 	.is-error { color: var(--w-danger); }
 	.is-paused { color: var(--w-text); }
-	summary { width: fit-content; cursor: pointer; color: var(--w-mute); border-radius: calc(6px * var(--w-rs, 1)); }
+	summary { width: fit-content; cursor: pointer; color: var(--w-mute); border-radius: var(--radius-inner); }
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	@media (max-width: 640px) {
 		.member-ais { padding: 20px 0; }

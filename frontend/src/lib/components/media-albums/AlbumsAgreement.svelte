@@ -97,16 +97,17 @@
 		display: grid;
 		gap: 10px;
 		justify-items: start;
-		padding: 16px;
-		max-width: 46ch;
-		line-height: 1.45;
+		max-width: 56ch;
 	}
 	.albums-agreement h3,
 	.albums-agreement p {
 		margin: 0;
 	}
+	.albums-agreement h3 {
+		font: var(--w-t-heading);
+	}
 	.albums-agreement__count {
-		font-weight: 600;
+		color: var(--w-mute);
 	}
 	.albums-agreement-open {
 		display: flex;
@@ -114,8 +115,8 @@
 		align-items: center;
 		gap: 8px;
 		margin: 0 0 8px;
-		font-size: 12px;
-		color: var(--w-dim, inherit);
+		color: var(--w-mute);
+		font: var(--w-t-small);
 	}
 	.albums-agreement-notice {
 		margin: 0 0 8px;

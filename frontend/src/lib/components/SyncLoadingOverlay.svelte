@@ -32,39 +32,39 @@
 {/if}
 
 <style>
+	/* A line at the very top while messages are fetched, and which channel it is on. */
 	.sync-bar-top {
 		position: fixed;
-		top: 0;
-		left: 0;
-		right: 0;
-		height: 3px;
-		background: rgba(var(--accent-primary-rgb, 99, 102, 241), 0.15);
+		inset: 0 0 auto;
 		z-index: var(--z-lightbox, 2000);
+		height: 2px;
+		background: var(--w-line);
 	}
-
 	.sync-fill {
 		height: 100%;
-		background: linear-gradient(90deg, var(--color-info, var(--color-info, #6366f1)), var(--accent-primary, #8b5cf6), var(--accent-primary, var(--accent-primary, #a855f7)));
-		transition: width 0.3s ease;
-		box-shadow: 0 0 6px var(--color-info, var(--color-info, #6366f1));
+		background: var(--w-accent);
+		transition: width 0.3s var(--w-ease);
 	}
-
 	.sync-label {
 		position: fixed;
 		top: 8px;
 		right: 16px;
-		font-size: 11px;
-		font-family: 'Courier New', monospace;
-		color: var(--accent-primary, #8b5cf6);
-		background: rgba(15, 15, 26, 0.85);
-		padding: 2px 8px;
-		border-radius: 4px;
-		display: flex;
-		gap: 8px;
 		z-index: var(--z-lightbox, 2000);
+		display: flex;
+		gap: 10px;
+		padding: 4px 10px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-sm);
+		background: var(--w-bg);
+		color: var(--w-text);
+		font: var(--w-t-mono);
 	}
-
 	.sync-count {
-		color: var(--text-muted, #64748b);
+		color: var(--w-mute);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.sync-fill {
+			transition: none;
+		}
 	}
 </style>

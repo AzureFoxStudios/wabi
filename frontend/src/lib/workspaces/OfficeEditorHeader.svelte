@@ -198,6 +198,30 @@
 		}
 	}
 
+	/* Beside an open side panel the tab right below already says PREVIEW; Write | Read needs the room. */
+	@container stage (min-width: 600px) and (max-width: 759.98px) {
+		.oeh-chip:global(.w-tag--mat),
+		:global(.oeh-sep) {
+			display: none;
+		}
+	}
+	/* The seal already says a shared file is shared; ⋯ names the role. */
+	@container stage (min-width: 600px) and (max-width: 699.98px) {
+		.w-seal + .oeh-scope {
+			display: none;
+		}
+		/* No room to read it; it stays a live region and ⋯ repeats it. */
+		.w-seal ~ .oeh-status {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			clip-path: inset(50%);
+		}
+		.oeh-title {
+			min-width: 80px;
+		}
+	}
+
 	@container stage (max-width: 759.98px) {
 		.oeh-crumb__words,
 		.oeh-scope__words {

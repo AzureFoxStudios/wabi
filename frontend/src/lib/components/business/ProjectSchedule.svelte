@@ -10,6 +10,11 @@
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { copyToClipboard } from '$lib/shareToChannel';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import LoadLine from '$lib/components/ui/LoadLine.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
+	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 
 	let { channelId }: { channelId: string } = $props();
 	type Item = { taskId: string; title: string; status: string; priority: string; dueDateMillis: number | null; assigneeUserId: number | null; isArchived: boolean };
@@ -66,13 +71,17 @@
 </script>
 
 <section class="schedule" aria-label={$_('project_schedule.aria_label')}>
+	<LoadLine active={loading} label={$_('project_schedule.loading')} class="schedule-load" />
 	<header>
-		<div><p class="kicker">{$_('project_schedule.by_day')}</p><h2>{$_('project_schedule.heading')}</h2><p class="hint">{$_('project_schedule.hint')}</p></div>
-		<div class="actions">{#if notice}<span class="notice" role="status">{notice}</span>{/if}<button type="button" onclick={copyText} disabled={!groups.length}>{$_('project_schedule.copy_as_text')}</button><button type="button" onclick={() => void load()} disabled={loading}>{$_('network_health.refresh')}</button></div>
+		<p>{$_('project_schedule.hint')}</p>
+		<div class="actions">
+			{#if notice}<span class="notice" role="status">{notice}</span>{/if}
+			<button type="button" class="w-btn w-btn--quiet" onclick={copyText} disabled={!groups.length}><Icon name="copy" size={16} />{$_('project_schedule.copy_as_text')}</button>
+			<Tooltip text={$_('network_health.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('network_health.refresh')} onclick={() => void load()} disabled={loading}><Icon name="refresh" /></button></Tooltip>
+		</div>
 	</header>
-	{#if error}<p class="error" role="alert">{error}</p>
-	{:else if loading}<p class="hint" role="status">{$_('project_schedule.loading')}</p>
-	{:else if !groups.length}<p class="hint">{$_('project_schedule.empty')}</p>
+	{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
+	{:else if !groups.length}{#if !loading}<EmptyState icon="calendarCheck" as="h3" title={$_('project_schedule.empty_title')} text={$_('project_schedule.empty')} />{/if}
 	{:else}
 		<div class="table-scroll"><table>
 			<thead><tr><th>{$_('project_schedule.th_day')}</th><th>{$_('project_schedule.th_what')}</th><th>{$_('project_schedule.th_who')}</th><th>{$_('project_schedule.th_status')}</th></tr></thead>
@@ -93,27 +102,24 @@
 </section>
 
 <style>
-	.schedule { padding: 1.25rem clamp(1rem, 3vw, 2.25rem) 2rem; color: var(--w-text); display: grid; gap: 1rem; align-content: start; }
-	header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem 1.5rem; align-items: flex-end; }
-	.kicker { margin: 0 0 .2rem; font: 600 .66rem var(--w-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--w-mute); }
-	h2 { margin: 0; font: 600 1.7rem/1.15 var(--w-serif); }
-	.hint { margin: .3rem 0 0; color: var(--w-mute); font-size: .85rem; }
-	.actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-	.actions button { min-height: 32px; padding: 4px 12px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(8px * var(--w-rs, 1)); background: transparent; color: var(--w-text); font: 600 .78rem var(--w-sans); cursor: pointer; }
-	.actions button:hover:not(:disabled) { border-color: var(--w-accent); color: var(--w-accent); }
-	.actions button:disabled { opacity: .5; cursor: default; }
-	.notice { font: 500 .72rem var(--w-mono); color: var(--w-mute); }
-	.error { color: var(--w-danger); }
+	.schedule { position: relative; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 0 var(--w-gutter) 32px; color: var(--w-text); }
+	.schedule > :global(.schedule-load) { position: absolute; inset: 0 0 auto; }
+	header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; min-height: 52px; padding: 10px 0; box-sizing: border-box; }
+	header p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+	.actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+	.notice { margin-inline-end: 8px; color: var(--w-mute); font: var(--w-t-small); }
 	.table-scroll { overflow-x: auto; }
 	table { width: 100%; border-collapse: collapse; }
-	th { text-align: left; font: 600 .66rem var(--w-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--w-faint); padding: .5rem .75rem; border-bottom: var(--w-bw, 1px) solid var(--w-line-strong); }
-	td { padding: .6rem .75rem; border-bottom: var(--w-bw, 1px) solid var(--w-line); vertical-align: top; font-size: .92rem; }
-	.day { white-space: nowrap; font: 600 .82rem var(--w-mono); color: var(--w-sig); width: 1%; }
-	.day em { display: block; font: 500 .66rem var(--w-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--w-mute); }
+	th { padding: 0 16px 8px 0; border-bottom: var(--w-bw) solid var(--w-line-strong); color: var(--w-faint); font: var(--w-t-kicker); letter-spacing: 0.12em; text-align: start; text-transform: uppercase; }
+	td { padding: 10px 16px 10px 0; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); vertical-align: baseline; }
+	.day { width: 1%; min-width: 7rem; color: var(--w-mute); font: var(--w-t-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.day em { display: block; margin-top: 2px; color: var(--w-faint); font: var(--w-t-micro); }
 	.day em.late { color: var(--w-danger); }
 	.day .today { color: var(--w-text); }
-	.what { font: 600 1rem/1.35 var(--w-serif); overflow-wrap: anywhere; }
-	.who, .state { color: var(--w-mute); font-size: .82rem; white-space: nowrap; }
-	tr.done .what { color: var(--w-mute); text-decoration: line-through; text-decoration-color: var(--w-deco); }
-	tr.overdue .what { box-shadow: inset 2px 0 0 var(--w-danger); padding-left: .5rem; }
+	.what { overflow-wrap: anywhere; }
+	.who, .state { width: 1%; color: var(--w-mute); font: var(--w-t-small); white-space: nowrap; }
+	tr.done .what { color: var(--w-mute); text-decoration: line-through; text-decoration-color: var(--w-line-strong); }
+	tr.overdue .what { color: var(--w-text); }
+	/* A day's own cards share its rule: only the last row of the day draws one across the date. */
+	tr:has(+ tr .day:empty) .day { border-bottom-color: transparent; }
 </style>

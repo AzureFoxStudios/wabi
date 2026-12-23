@@ -1,44 +1,40 @@
+<!--
+	Companion panels in windows of their own over the page (layoutStoreRightPanel's floatPanel and
+	dockPanel move them there and back). Nothing is loaded until the first one opens. Phones show
+	every panel as a sheet, so none float there; they come back when the window is wide again.
+-->
 <script lang="ts">
-	import { _ } from '$lib/i18n';
-	import FloatingPanel from './FloatingPanel.svelte';
-	import FloatingPanelGhost from './FloatingPanelGhost.svelte';
-	import { ghostRect, ghostVisible, panels } from '$lib/windowing/floatingPanelStore';
-	import type { FloatingPanelState } from '$lib/windowing/types';
+	import { isMobile } from '$lib/layoutStoreStates';
+	import { dropTarget, floatingPanels, frontPanelId } from '$lib/windowing/floatingPanelStore';
+	import { canAccessWorkspacePanel, workspacePanelRegistry } from '$lib/workspacePanels';
+	import { currentUser } from '$lib/socket';
 
-	function describePanel(panel: FloatingPanelState): string {
-		if (panel.kind === 'server-map') return $_('floating_panel.server_map');
-		return $_('floating_panel.workspace');
-	}
+	let { onopensettings }: { onopensettings?: (detail: { paymentSurface?: 'connections' } | undefined) => void } = $props();
+
+	// A panel with no manifest right now (its channel or add-on is not here, or this account may no
+	// longer open it) keeps its saved place and simply is not drawn.
+	const shown = $derived(
+		$isMobile ? [] : $floatingPanels.flatMap((panel) => {
+			const manifest = $workspacePanelRegistry[panel.id];
+			return manifest && canAccessWorkspacePanel(manifest, $currentUser) ? [{ panel, manifest }] : [];
+		})
+	);
+	let Frame = $state<typeof import('./FloatingPanel.svelte').default | null>(null);
+	$effect(() => {
+		if (shown.length && !Frame) void import('./FloatingPanel.svelte').then((module) => (Frame = module.default));
+	});
 </script>
 
-<div class="floating-panel-layer" aria-live="polite">
-	{#each $panels as panel (panel.id)}
-		<FloatingPanel {panel}>
-			{#if panel.kind === 'channel-chat' && panel.payload.channelId}
-				<!-- The same Chat as center stage and the dock, told which channel it shows. -->
-				<div class="floating-panel-chat">
-					{#await import('../Chat.svelte') then module}
-						<svelte:component this={module.default} channelId={panel.payload.channelId} surface="companion" />
-					{/await}
-				</div>
-			{:else}
-			<div class="floating-panel-shell-content">
-				<div class="floating-panel-shell-eyebrow">{$_('floating_panel.eyebrow')}</div>
-				<h2>{panel.title}</h2>
-				<p>{describePanel(panel)}</p>
-				{#if panel.payload.channelId}
-					<dl class="floating-panel-meta">
-						<div><dt>{$_('server_policy.channel_id')}</dt><dd>{panel.payload.channelId}</dd></div>
-						<div><dt>{$_('floating_panel.channel_name')}</dt><dd>{panel.payload.channelName || $_('payment_intent.unknown')}</dd></div>
-					</dl>
-				{/if}
-			</div>
-			{/if}
-		</FloatingPanel>
-	{/each}
-	<FloatingPanelGhost rect={$ghostRect} visible={$ghostVisible} />
-</div>
-
-<style>
-	.floating-panel-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-</style>
+{#if shown.length || $dropTarget}
+	<div class="float-layer">
+		{#if Frame}
+			{#each shown as { panel, manifest } (panel.id)}
+				<Frame {panel} {manifest} front={$frontPanelId === panel.id} {onopensettings} />
+			{/each}
+		{/if}
+		{#if $dropTarget}
+			{@const { rect, kind } = $dropTarget}
+			<div class="float-target" data-kind={kind} style:left="{rect.x}px" style:top="{rect.y}px" style:width="{rect.width}px" style:height="{rect.height}px" aria-hidden="true"></div>
+		{/if}
+	</div>
+{/if}

@@ -1,13 +1,44 @@
 <script lang="ts">
-	import MouseFeeler from './MouseFeeler.svelte';
+	/*
+		Root mount for the visual effects a person can switch on. Everyone passes through here and
+		almost nobody has one on, so the moving background and the pointer effect are downloaded
+		only once they are wanted. After that they stay mounted and follow their own settings.
+		The CRT filter is small and works on the whole composed page, so it is always here.
+	*/
+	import { onMount, type Component } from 'svelte';
+	import { currentTheme } from '$lib/theme/themeStore';
 	import CRTPostProcess from './CRTPostProcess.svelte';
+	import { FEELER_SETTINGS_EVENT, FEELER_STORAGE_KEY, readFeelerSettings } from './mouseFeelerConfig';
+
+	let Ambient = $state.raw<Component | null>(null);
+	let Feeler = $state.raw<Component | null>(null);
+
+	const wantsAmbient = $derived(Boolean($currentTheme.ambient?.effect && $currentTheme.ambient.effect !== 'none'));
+
+	// An effect that cannot be downloaded is an effect that is not shown; the next change tries again.
+	const skip = (error: unknown) => console.warn('[effects] could not be loaded', error);
+
+	$effect(() => {
+		if (wantsAmbient && !Ambient) void import('./AmbientBackground.svelte').then((module) => (Ambient = module.default), skip);
+	});
+
+	onMount(() => {
+		const consider = () => {
+			if (!Feeler && readFeelerSettings().enabled) void import('./MouseFeeler.svelte').then((module) => (Feeler = module.default), skip);
+		};
+		const considerStorage = (event: StorageEvent) => {
+			if (event.key === FEELER_STORAGE_KEY || event.key === null) consider();
+		};
+		consider();
+		window.addEventListener(FEELER_SETTINGS_EVENT, consider);
+		window.addEventListener('storage', considerStorage);
+		return () => {
+			window.removeEventListener(FEELER_SETTINGS_EVENT, consider);
+			window.removeEventListener('storage', considerStorage);
+		};
+	});
 </script>
 
-<!--
-	Root mount for user-owned local visual effects.
-	Pointer effects render as overlays; CRT is a true screen post-process that
-	filters the fully composed document so backgrounds and interface geometry
-	share one distorted display surface.
--->
-<MouseFeeler />
+{#if Ambient}<Ambient />{/if}
+{#if Feeler}<Feeler />{/if}
 <CRTPostProcess />

@@ -410,12 +410,6 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.kanban-board .column-hint {
-	margin: 2px 0 0;
-	color: var(--w-faint);
-	font: var(--w-t-small);
-	font-size: calc(12px * var(--w-fs));
-}
 .kanban-board .column-count {
 	flex: none;
 	color: var(--w-faint);

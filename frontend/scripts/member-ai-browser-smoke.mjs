@@ -172,7 +172,7 @@ try {
 	await member.page.keyboard.press('Enter');
 	const list = member.page.locator('.room-ais');
 	await list.getByText("hana_fixture's AI").waitFor();
-	assert.equal(await member.page.locator('.composer__ai').count(), 0, 'said once on a wide screen');
+	assert.equal(await member.page.locator('.composer .privacy-badge__aside').count(), 0, 'said once on a wide screen');
 	await app.picture(member.page, '4-room-1440-en');
 	await member.page.keyboard.press('Escape');
 	assert.equal(await chip.evaluate((node) => node === document.activeElement), true);
@@ -180,8 +180,8 @@ try {
 	await member.page.setViewportSize(PHONE);
 	for (const [language, words] of [['es', 'Espacio con IA'], ['th', 'พื้นที่ที่มี AI'], ['en', 'AI space']]) {
 		await app.setLanguage(member.page, language);
-		await member.page.locator('.composer__ai').getByText(words).waitFor();
-		const box = await member.page.locator('.composer__ai').boundingBox(), nav = await member.page.locator('.mobile-bottom-nav').boundingBox();
+		await member.page.locator('.composer .privacy-badge__aside').getByText(words).waitFor();
+		const box = await member.page.locator('.composer .privacy-badge__aside').boundingBox(), nav = await member.page.locator('.mobile-bottom-nav').boundingBox();
 		assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width && box.y + box.height <= nav.y + 1, `the words are on the screen: ${JSON.stringify([box, nav])}`);
 		await app.picture(member.page, `6-composer-390-${language}`);
 	}

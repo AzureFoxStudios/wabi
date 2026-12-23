@@ -1,25 +1,4 @@
-/* ==========================================================================
-   SETTINGS — HEADER CONTROLS (legacy, global)
-   .header-icon, .header-actions and .close-btn are still used by surfaces outside Settings
-   (SurfaceHeader, Lore, planner modals, media), so they stay until those move to the kit.
-   The settings header itself is the frame's (.settings-head, .w-ibtn). Hover never scales (§2.7).
-   ========================================================================== */
 
-.header-icon {
-	width: 26px;
-	height: 26px;
-	stroke: currentColor;
-	stroke-width: 2;
-	flex-shrink: 0;
-}
-
-.header-actions {
-	display: flex;
-	align-items: center;
-	gap: 0.55rem;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-}
 
 /* A quiet icon button on roles (§7.2): no fill at rest, raise on hover, accent focus ring. This is
    the same button modal-skin.css draws for every legacy modal; each consumer outside a modal

@@ -2,7 +2,6 @@
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import ProfileDecoration from '$lib/components/ProfileDecoration.svelte';
 	import ProfileMedia from '$lib/components/ProfileMedia.svelte';
-	import { safeNameStyle, nameStylesVisible } from '$lib/addons/nameStyles';
 	import type { Message, User, Emoji, FileAttachment, Channel } from '$lib/socket';
 	import { _, currentLocale } from '$lib/i18n';
 	import type { ChatFilterResult } from '$lib/chatEnhancements';
@@ -53,7 +52,6 @@
 	export let messageAnimation: { enabled: boolean; preset: AnimationPassPreset; duration: number; distance: number };
 	export let gifCaptionStyleClass: string;
 	export let currentChannel: string;
-	export let themeStore: any;
 	export let displayEnhancementSettingsStore: any;
 	export let roleDefinitions: any[];
 	export let channels: Channel[];
@@ -87,7 +85,6 @@
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onOpenMapPanel: (placeId: string, options: any) => void;
 	export let onOpenFullMapTab: (placeId: string, options: any) => void;
 	export let onOpenPreferredMapSurface: (placeId: string, options: any) => void;
@@ -162,34 +159,6 @@
 
 	function getUserColor(user: User | undefined, username: string): string {
 		return resolveUserDisplayColor(user?.roleColor, user?.color);
-	}
-
-	// The name's color is ProfileName's identity ink (--ink); the wrapper only carries the font
-	// settings, so nothing else in it inherits the raw chosen color.
-	function getUsernameStyle(user: User | undefined, username: string, themeState: any): string {
-		let style = '';
-		const resolvedUser = user;
-
-		if (themeState.uniformFontEnabled) {
-			if (themeState.uniformFontFamily && themeState.uniformFontFamily !== 'inherit') {
-				style += `font-family: ${themeState.uniformFontFamily}, var(--w-sans);`;
-			}
-			if (themeState.uniformFontSize && themeState.uniformFontSize !== 'inherit') {
-				style += `font-size: ${themeState.uniformFontSize};`;
-			}
-			if (themeState.uniformFontWeight) {
-				style += `font-weight: ${themeState.uniformFontWeight};`;
-			}
-			if (themeState.uniformFontStyle) {
-				style += `font-style: ${themeState.uniformFontStyle};`;
-			}
-		} else {
-			if (resolvedUser?.usernameFont) {
-				style += safeNameStyle(resolvedUser.usernameFont, $nameStylesVisible);
-			}
-		}
-
-		return style;
 	}
 
 	function getUserTopRoleName(user: User | undefined): string {
@@ -326,11 +295,9 @@
 			{isPersonalPinned}
 			{groupedWithPrevious}
 			{displayEnhancementSettingsStore}
-			{themeStore}
 			onUsernameClick={onHandleUsernameClick}
 			onUsernameContextMenu={onHandleUsernameContextMenu}
 			{getUserColor}
-			{getUsernameStyle}
 			{getTopRoleBadgeLabel}
 			{getTopRoleBadgeTone}
 			{shouldShowStaffTag}
@@ -375,7 +342,6 @@
 				{onImageContextMenu}
 				{onDownloadAttachment}
 				{onOpenBlendImportSettings}
-				{onOpenModelInDedicatedTab}
 					{onHandleMarkdownContentClick}
 					{LinkPreviewComponent}
 					{ensureLinkPreviewLoaded}
