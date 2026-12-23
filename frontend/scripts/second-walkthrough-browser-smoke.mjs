@@ -128,6 +128,9 @@ try {
 	}).catch(() => {});
 	const manage = phone.getByRole('button', { name: 'Manage server' });
 	if (await manage.isVisible().catch(() => false)) {
+		// The tabs that lay over the buttons come after Welcome.
+		await phone.getByRole('button', { name: 'Explore server' }).click();
+		await phone.locator('.hub-tabs').waitFor();
 		const free = await manage.evaluate((button) => {
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			return [top + 4, (top + bottom) / 2, bottom - 4].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)));
