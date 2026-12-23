@@ -291,6 +291,32 @@ async fn record_lore_commit_and_change(
     out
 }
 
+/// Before a change: what was cut off before it, by a kill or by a commit that failed, is
+/// brought to its end and written down under the name of the person who made it. Otherwise
+/// this change would take it along.
+async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
+    let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
+    for (change, revision) in lore.finish_changes(channel_id).await {
+        let action = match change.kind { wabi_lore::ChangeKind::Upload => "upload", wabi_lore::ChangeKind::Delete => "delete" };
+        // It may have been written down too, and only not struck off.
+        let known = revision.is_empty() && state.wdb.list_lore_file_changes(channel_id, 0).await.unwrap_or_default().iter().rev()
+            .find(|known| known.path == change.path)
+            .is_some_and(|known| known.action == action && known.etag == change.sha256);
+        if known {
+            lore.end_change(channel_id, &change.id).await;
+            continue;
+        }
+        let outcome = record_lore_commit_and_change(
+            state, channel_id, &repo_name, &revision, &change.path, action, change.sha256.as_deref(), &change.message, change.author_id,
+        ).await;
+        if outcome.change_cursor == 0 { continue; }
+        lore.end_change(channel_id, &change.id).await;
+        emit_lore_file_changed(state, channel_id, serde_json::json!({
+            "action": action, "path": change.path, "revision": revision, "authorUserId": change.author_id, "cursor": outcome.change_cursor,
+        })).await;
+    }
+}
+
 /// Broadcast `lore:file-changed` to the channel's socket room (wire id).
 /// Follows the retention-reaper pattern (state.sio handle, fire-and-forget).
 async fn emit_lore_file_changed(state: &AppState, channel_id: i64, payload: serde_json::Value) {
@@ -1584,6 +1610,10 @@ async fn promote_from_message(
         )
     });
     rights.let_go();
+    finish_earlier_changes(&state, &lore, repo_channel_id).await;
+    let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &target_path, &commit_message, auth.user_id, None);
+    let change = begun.id.clone();
+    lore.begin_change(repo_channel_id, begun, true).await?;
     let result = lore
         .promote_file(
             repo_channel_id,
@@ -1614,6 +1644,8 @@ async fn promote_from_message(
         timestamp_micros: now_micros(),
     };
     state.wdb.lore_record_promote(&record).await?;
+
+    lore.end_change(repo_channel_id, &change).await;
 
     // Audit system message in the origin channel. `^c/` renders as a citation
     // chip with drift detection in the existing frontend.
@@ -1989,6 +2021,7 @@ async fn snapshot(
             }
             check_commit_message(&payload.message)?;
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             let revision = lore
                 .commit_staged(channel_id, &payload.message, auth.user_id)
                 .await?;
@@ -2552,6 +2585,7 @@ async fn upload_file(
             };
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             // Optimistic concurrency: only when the client sent an If-Match. Without
             // a precondition the head-etag fetch is skipped entirely — it syncs the
             // repo (a per-file round-trip in sidecar mode) and could fail requests
@@ -2607,6 +2641,9 @@ async fn upload_file(
                 .into_response());
             }
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &repo_path, &message, auth.user_id, Some(&etag));
+            let change = begun.id.clone();
+            lore.begin_change(channel_id, begun, false).await?;
             let result = lore
                 .upload_file(
                     channel_id,
@@ -2636,6 +2673,8 @@ async fn upload_file(
                 cursor = outcome.change_cursor;
             }
 
+            // Not written down: the next change tries that again.
+            if cursor != 0 { lore.end_change(channel_id, &change).await; }
             emit_lore_file_changed(
                 &state,
                 channel_id,
@@ -2807,8 +2846,12 @@ async fn upload_recording(
             check_commit_message(&message)?;
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, lore_channel_id).await;
             let tmp_path = temporary.path();
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Upload, &repo_path, &message, auth.user_id, Some(&etag));
+            let change = begun.id.clone();
+            lore.begin_change(lore_channel_id, begun, false).await?;
             let result = lore
                 .upload_file(
                     lore_channel_id,
@@ -2837,6 +2880,7 @@ async fn upload_recording(
                 wdb_recorded = outcome.commit_recorded;
             }
 
+            lore.end_change(lore_channel_id, &change).await;
             emit_lore_file_changed(
                 &state,
                 lore_channel_id,
@@ -3180,6 +3224,7 @@ async fn delete_file(
             }
 
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             // Optimistic concurrency on deletes too — only when If-Match was sent.
             let if_match = headers
                 .get(axum::http::header::IF_MATCH)
@@ -3192,6 +3237,9 @@ async fn delete_file(
                 }
             }
 
+            let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Delete, &path, &message, auth.user_id, None);
+            let change = begun.id.clone();
+            lore.begin_change(channel_id, begun, false).await?;
             lore.delete_file(channel_id, &path, &message).await?;
 
             let mut cursor = 0u64;
@@ -3211,6 +3259,8 @@ async fn delete_file(
                 cursor = outcome.change_cursor;
             }
 
+            // Not written down: the next change tries that again.
+            if cursor != 0 { lore.end_change(channel_id, &change).await; }
             emit_lore_file_changed(
                 &state,
                 channel_id,
@@ -3445,6 +3495,7 @@ async fn create_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.create_branch(channel_id, branch_name, base_revision)
                 .await?;
 
@@ -3486,6 +3537,7 @@ async fn merge_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.merge_branch(channel_id, &branch_name).await?;
 
             info!(channel_id, branch_name, "Branch merged via API");
@@ -3521,6 +3573,7 @@ async fn approve_review_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.approve_review_branch(channel_id, &branch_name).await?;
             info!(channel_id, branch_name, "Review branch approved via API");
             Ok(Json(
@@ -3555,6 +3608,7 @@ async fn reject_review_branch(
                 return Ok(mirror_read_only_response());
             }
             rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
             lore.reject_review_branch(channel_id, &branch_name).await?;
             info!(channel_id, branch_name, "Review branch rejected via API");
             Ok(Json(
