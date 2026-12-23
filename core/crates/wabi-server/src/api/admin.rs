@@ -1854,6 +1854,12 @@ async fn save_policy(
         }
     };
     if key == "frontend_app_metadata" {
+        // The public pictures are told apart from other files by these names.
+        for field in ["iconUrl", "bannerUrl", "deskBackgroundUrl", "deskStillUrl"] {
+            if let Some(address) = merged.get(field).and_then(Value::as_str) {
+                merged[field] = json!(crate::upload_uses::plain_upload_path(address));
+            }
+        }
         let metadata = match serde_json::from_value::<FrontendAppMetadataPolicy>(merged.clone()) {
             Ok(metadata) => metadata,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, "Invalid Reference Desk metadata"),

@@ -145,6 +145,7 @@ pub struct AppState {
     pub ai_connections: crate::ai_connections::AiConnections,
     /// Ownership registry for files under `/uploads/` (ops metadata, not authz)
     pub upload_registry: UploadRegistry,
+    pub live_encrypted_files: crate::upload_uses::LiveEncryptedFiles,
     /// Media room routing registry (voice/video assignment to helper nodes)
     pub media_registry: crate::media::MediaRoomRegistry,
     /// Current Socket.IO handle for HTTP handlers that need to broadcast.
@@ -840,6 +841,7 @@ impl AppState {
             bot_conversations: Default::default(),
             ai_connections,
             upload_registry,
+            live_encrypted_files: Default::default(),
             media_registry,
             sio: std::sync::RwLock::new(None),
             connected_users: Arc::new(RwLock::new(HashMap::new())),

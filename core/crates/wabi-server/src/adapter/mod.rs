@@ -62,6 +62,7 @@ pub struct WdbAdapter {
     payment_write: tokio::sync::Mutex<()>,
     /// Per room, the earliest date something new may get (`now_in`).
     clock_floor: std::sync::OnceLock<ClockFloor>,
+    pub(crate) upload_writes: crate::upload_uses::UploadWrites,
 }
 
 type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
@@ -197,6 +198,7 @@ impl WdbAdapter {
             message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
             clock_floor: std::sync::OnceLock::new(),
+            upload_writes: Default::default(),
         })
     }
 
@@ -473,6 +475,9 @@ impl WdbAdapter {
         let event_type_owned = event_type.to_string();
         let stream_id_for_cmd = stream_id.clone();
         let plaintext_for_cmd = plaintext;
+        // Held until the write is saved, so a delete that is closing one of the
+        // files named here sees this use.
+        let _names_upload = self.upload_writes.begin(event_type, &plaintext_for_cmd).await;
         // Ensure the stream has an encryption key (derived from bootstrap key).
         self.engine
             .get_or_create_stream_key(&stream_id_for_cmd)

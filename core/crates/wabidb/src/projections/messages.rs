@@ -681,6 +681,42 @@ impl MessagesProjection {
         Ok(records)
     }
 
+    /// Whether a message other than `except_message_id`, in any room, still
+    /// names the uploaded file `name`: as a file, or in its text, picture or
+    /// marked references. Only the latest version of a message counts and only
+    /// while it is not deleted. A row that names the file and cannot be read is
+    /// an error, which the caller must take as "in use".
+    ///
+    /// Text of an encrypted room is unreadable here. The files of an encrypted
+    /// message are named outside its envelope, so those are seen.
+    pub fn live_messages_naming_upload(
+        state: &ProjectionState,
+        name: &str,
+        except_message_id: &str,
+    ) -> Result<bool> {
+        let mut found = false;
+        state.read_model().read(|conn| {
+            read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
+                // Almost every row ends here, without being decoded.
+                if !crate::projections::upload_uses::contains(value, name.as_bytes()) {
+                    return Ok(true);
+                }
+                let record = decode_record(value)?;
+                if record.is_deleted || record.message_id == except_message_id {
+                    return Ok(true);
+                }
+                found = record.files.iter().any(|file| crate::projections::upload_uses::upload_name(&file.file_url) == Some(name))
+                    || std::iter::once(&record.encrypted_body_ref)
+                        .chain(&record.extras.gif_url)
+                        .chain(&record.extras.emoji_url)
+                        .chain(&record.extras.entities_json)
+                        .any(|text| text.contains(name));
+                Ok(!found)
+            })
+        })?;
+        Ok(found)
+    }
+
     /// Remove all soft-deleted messages: their latest row and every stored
     /// version, so an older live version cannot reappear. Returns the number
     /// of rows removed (one latest row plus one row per event of each removed
@@ -2168,5 +2204,58 @@ mod tests {
             (5, "8bd61196391107fb6ace5af422a2520b1d22b618b4a0eeac30280933c9c33dca"),
             "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
         );
+    }
+
+    #[test]
+    fn a_file_is_in_use_while_another_live_message_names_it() {
+        let state = ProjectionState::new();
+        let named = |id: &str, channel: &str, urls: &[&str], text: &str| {
+            let mut record = base_record(id, channel, 1_000);
+            record.encrypted_body_ref = text.into();
+            record.files = urls.iter().map(|url| FileAttachmentRecord {
+                file_url: (*url).into(), file_name: "a.png".into(), file_size: 1,
+            }).collect();
+            record
+        };
+        let apply = |seq: u64, kind: &str, record: &MessageRecord| {
+            MessagesProjection.apply(&make_event(seq, kind, record), &state).unwrap();
+        };
+        let uses = |name: &str, except: &str| {
+            MessagesProjection::live_messages_naming_upload(&state, name, except).unwrap()
+        };
+        let mut first = named("first", "room-a", &["/uploads/a.png"], "");
+        let mut second = named("second", "room-b", &["/uploads/a.png?lk=1"], "");
+        apply(1, "message_created", &first);
+        assert!(!uses("a.png", "first"), "the excepted message is no use");
+        assert!(uses("a.png", "other"));
+        apply(2, "message_created", &second);
+        assert!(uses("a.png", "first"), "another room, and an address with a query");
+        assert!(!uses("other.png", "first"));
+        // Edited, then deleted: neither the older row nor any other counts.
+        second.encrypted_body_ref = "new words".into();
+        second.edit_history = vec![(1_000, "/uploads/a.png".into())];
+        apply(3, "message_edited", &second);
+        assert!(uses("a.png", "first"));
+        second.is_deleted = true;
+        apply(4, "message_deleted", &second);
+        assert!(!uses("a.png", "first"));
+        first.is_deleted = true;
+        apply(5, "message_deleted", &first);
+        assert!(!uses("a.png", ""));
+        // A pasted address, and a file whose name only ends the same.
+        apply(6, "message_created", &named("text", "room-b", &[], "look: https://chat.example/uploads/a.png"));
+        assert!(uses("a.png", ""));
+        apply(7, "message_created", &named("near", "room-b", &["/uploads/extra-b.png"], ""));
+        assert!(!uses("b.png", ""));
+    }
+
+    #[test]
+    fn a_row_that_names_the_file_and_cannot_be_read_is_an_error() {
+        let state = ProjectionState::new();
+        state.read_model().write(|conn| {
+            read_model::put_message(conn, b"key", "room", "broken", 1, b"\xffnot a record /uploads/a.png")
+        }).unwrap();
+        assert!(MessagesProjection::live_messages_naming_upload(&state, "a.png", "").is_err());
+        assert!(!MessagesProjection::live_messages_naming_upload(&state, "b.png", "").unwrap());
     }
 }

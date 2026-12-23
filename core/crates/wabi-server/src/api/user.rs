@@ -192,9 +192,10 @@ pub(crate) fn profile_image_url(
     value: &serde_json::Value,
     field: &str,
 ) -> std::result::Result<String, String> {
-    let url = match value {
-        serde_json::Value::Null => "",
-        serde_json::Value::String(url) => url.trim(),
+    // Without the signed part: that is a key, and it runs out.
+    let url = &match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(url) => crate::upload_uses::plain_upload_path(url.trim()),
         _ => return Err(format!("{field} must be an image URL or null")),
     };
     if url.is_empty() {

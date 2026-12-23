@@ -118,7 +118,7 @@ fn spawn_channel_push(state: Arc<AppState>, channel_id: String, sender: i64, fro
 }
 
 #[allow(dead_code)]
-async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) {
+async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: SocketIo) {
     let client_message_id = cmd.get("clientMessageId").and_then(Value::as_str).map(String::from);
     let channel_id = cmd.get("channelId").and_then(Value::as_str).map(String::from);
     let fail = |code: &str, outcome: &str, error: &str| {
@@ -138,6 +138,7 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
         fail("invalid_request", "rejected", "The message request is invalid.");
         return;
     }
+    crate::upload_uses::plain_message_addresses(&mut cmd);
     let text = cmd.get("text").and_then(Value::as_str).unwrap_or("").to_string();
     if cmd.get("type").and_then(Value::as_str).unwrap_or("text") == "text" && text.trim().is_empty() {
         fail("invalid_request", "rejected", "Enter a message before sending.");
@@ -305,6 +306,10 @@ async fn on_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo
 
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
+        if e2ee {
+            state.app.live_encrypted_files.remember(&message_id, files.iter()
+                .filter_map(|file| crate::upload_uses::upload_name(&file.file_url)).map(str::to_owned).collect());
+        }
     } else {
         match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
             Ok(wdb_id) => message_id = wdb_id,
@@ -572,6 +577,9 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     let can_moderate_messages = if user_id > 0 && !is_private_conversation {
         state.app.is_admin(user_id).await || state.app.has_role(user_id, "Moderator").await
     } else { false };
+    // Who wrote it, for closing its files. Without staff rights only one's own
+    // message can be deleted.
+    let mut author: Option<i64> = (!can_moderate_messages).then_some(user_id);
     if !can_moderate_messages {
         let mut allowed = false;
         {
@@ -600,7 +608,6 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         // the owner. With the owner's staff_peer_actions switch on, an admin
         // also deletes a different admin's message, only in a channel whose
         // kind is known to be a community channel (a failed lookup is not).
-        let mut author: Option<i64> = None;
         {
             let session = state.app.session_messages.read().await;
             if let Some(m) = session.get(&channel_id).and_then(|msgs| msgs.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()))) {
@@ -625,6 +632,7 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     // Durable messages must commit their tombstone before any visible removal
     // or success event, even when an in-memory copy is also present.
     let written = message_written(&state, &channel_id, &message_id).await;
+    let files = crate::upload_uses::files_of_message(&state.app, &channel_id, &message_id).await;
     if !message_id.starts_with("live_") {
         if let Err(error) = state.app.wdb.delete_message(&message_id, user_id as u64).await {
             warn!("Failed to confirm deletion of message {}: {}", message_id, error);
@@ -641,6 +649,11 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
         if let Some(msgs) = session.get_mut(&channel_id) {
             msgs.retain(|m| m.get("id").and_then(|v| v.as_str()) != Some(message_id.as_str()));
         }
+    }
+    // Before anybody is told, so a message that is seen to go has its files
+    // closed. Without a known author no file can be matched, and none is.
+    if let Some(author) = author {
+        crate::upload_uses::close_files_of_deleted_message(&state.app, &channel_id, &message_id, author, user_id, files).await;
     }
     let payload = json!({"channelId": channel_id, "messageId": message_id});
     let _ = socket.emit("message-deleted", &payload);

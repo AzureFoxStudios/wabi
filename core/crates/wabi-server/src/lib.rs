@@ -65,6 +65,7 @@ pub mod standby;
 pub mod startup;
 pub mod state;
 pub mod upload_registry;
+pub mod upload_uses;
 pub mod web_push;
 pub mod websocket;
 // Test binaries only: the one wabi-consensus fork gate source, included
