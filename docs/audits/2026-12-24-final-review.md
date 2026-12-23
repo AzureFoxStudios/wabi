@@ -31,10 +31,10 @@ Each has a test that failed before the repair. Commits are on this branch.
 |---|---|---|---|---|---|---|
 | 1 | Critical | A connected AI answers in chat (also when the answer is refused), people write, somebody signs in or out: the whole server stood still for good. `/livez` still said "alive" | the same order is in its code; not run there | Whoever holds the lock for how long messages are kept never waits for a sign-in or a key: it tries, lets go and begins again | `an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_waiting` | `6e585c1` |
 | 2 | High | A bot writes in a group with bots allowed, another bot posts, the owner renews any bot key: nobody could send a message in any room | no: the group switch is newer | As 1 | `two_bots_and_a_new_key_do_not_stop_everybodys_messages` | `6e585c1` |
-| 3 | High | Both people deleted a private chat: a file of it that was forwarded to a room or stood on a page was erased from the disk, with the owner's switch off | no: new with the update | A file used outside the chat stays and opens. The others go, as before | `a_deleted_private_chat_takes_no_file_that_is_used_elsewhere` | `6e585c1` |
-| 4 | Medium | With the switch on, a file went although another message showed it, when that message had a whole address (`https://…/uploads/x`) or a slash too few or too many, and the server had been restarted | no: nothing is erased there | Every way a message names a file counts as a use | `an_attachment_with_an_unusual_address_keeps_the_file_after_a_restart` | `6e585c1` |
+| 3 | High | Both people deleted a private chat: a file of it that was forwarded to a room or stood on a page was erased from the disk, with the owner's switch off | no: new with the update | A file used outside the chat stays and opens. The others go, as before | `a_deleted_private_chat_takes_no_file_that_is_used_elsewhere` | `6e585c1`, `2a44d95` |
+| 4 | Medium | With the switch on, a file went although another message showed it, when that message had a whole address (`https://…/uploads/x`) or a slash too few or too many, and the server had been restarted | no: nothing is erased there | Every way a message names a file counts as a use | `an_attachment_with_an_unusual_address_keeps_the_file_after_a_restart` | `6e585c1`, `3cf351e` |
 | 5 | Medium | A private file opened in a tab was kept by the web app as its start page, with its signed address, also after the sign-out. Without a connection the next person saw it instead of Wabi | **yes** (read) | Only the app is kept. What an older version kept is thrown away | `leftForNextAccount.test.ts` | `b822dd9` |
-| 6 | Medium | After a sign-out the next person in the same tab saw the names of rooms (hidden ones too) and chat partners of the one before, until their own list came | **yes** (read) | Forgotten at the sign-out | the same | `b822dd9` |
+| 6 | Medium | After a sign-out the next person in the same tab saw the names of rooms (hidden ones too) and chat partners of the one before, until their own list came | **yes** (read) | Forgotten at the sign-out | the same | `b822dd9`, `ef17461` |
 | 7 | Medium | The same for what was open in the reader and the 3D viewer, with its content. By the same test also Lore files and the names of sent files | **yes** (read) | Forgotten at the sign-out | the same | `b822dd9` |
 | 8 | Medium | An ordinary stop of the server cut off a Lore change after 4 seconds: the file was in the project, and no list of changes knew it | no: it waited for every request | The stop waits up to 60 seconds for the change that runs and begins no other | `a_stop_waits_for_the_lore_change_that_runs_and_begins_no_other` | `6e585c1` |
 | 9 | Medium | Files of breakout rooms opened on after the rooms were closed. Those of every other deleted room do not | yes, for every deleted room | They close like the others | `closing_breakout_rooms_closes_their_files` | `6e585c1` |
@@ -117,5 +117,14 @@ while they are changed, group calls, data really written by the live version, sw
 
 ## Tests
 
-The repairs were tested one by one. The full server run, the merge with the audit branch and the check of the web repairs in a real
-browser are still under way; this section is completed with their numbers.
+- **Server, all of it, with the Lore add-on:** 2660 passed, 6 failed. Three always fail in this sandbox (no IPv6, signed in as root). Three were from this
+  work: one showed a mistake in repair 3 (the chat's own album counted as a use outside it), two were mistakes in new tests. After the repairs, and after the merge with the
+  audit branch at `12ca480`, the eight test files concerned were run again and all passed; the whole run was not repeated.
+- **Database:** 1036 passed, none failed. A first version of repair 4 was too wide; an older test caught it.
+- **Without the Lore add-on:** it compiles, tests included; they were not run that way.
+- **Web app:** all pass except the file that needs the package `xlsx`, which cannot be downloaded here. The type check has its four known errors for the same reason.
+- **Helper scripts:** all pass after one new test was moved to a file that GitHub's checks run.
+- **The repaired server for real:** the two scripts that made the old one stand still after 2 to 9 seconds ran for 60 seconds each without a stop, and the forwarded file of repair 3 was still there.
+- **A real browser**, with the repaired app: findings 5, 6, 7 (reader and 3D viewer) and 14 are gone. It also showed that the first version of repair 6 did nothing although its test passed; that is
+  repaired and its test now looks at the right thing. Lore files and the names of sent files were tested without a browser.
+- Not run: `power-loss`, the container install, the other browser checks of the repository.
