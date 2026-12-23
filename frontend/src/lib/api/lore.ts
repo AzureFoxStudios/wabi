@@ -1,4 +1,5 @@
 import { getApiBase, fetchWithTimeout } from './utils';
+import { uploadTimeoutMs } from '$lib/apiRequest';
 import { getSocket } from '$lib/socketConnection';
 
 export interface LoreRepo {
@@ -258,10 +259,12 @@ export async function uploadLoreFile(
 		'Content-Type': 'application/octet-stream'
 	};
 	if (ifMatch !== undefined) headers['If-Match'] = ifMatch === null ? '""' : `"${ifMatch}"`;
+	const body = typeof file === 'string' ? file : await file.arrayBuffer();
 	const res = await fetchWithTimeout(url, {
 		method: 'PUT',
 		headers,
-		body: typeof file === 'string' ? file : await file.arrayBuffer()
+		body,
+		timeoutMs: uploadTimeoutMs(typeof body === 'string' ? body.length : body.byteLength)
 	});
 	if (!res.ok) {
 		const err = await res.json().catch(() => ({}));
@@ -406,7 +409,8 @@ export async function getSignedLoreUrl(
 	}
 	const payload = (await res.json()) as { url?: string; expiresAt?: number };
 	if (!payload.url) throw new Error('Signed URL response missing url');
-	return payload.url;
+	// The server gives a path of its own; in the desktop app the page is somewhere else.
+	return new URL(payload.url, `${loreUrl('').replace(/\/api\/.*$/, '')}/`).href;
 }
 
 export async function deleteLoreFile(

@@ -41,7 +41,7 @@ On the branch `claude/bold-pasteur-gfch5s` only.
 | Who places it | The owner and admins, on somebody of lower rank | Staff who outrank the member, from a report. A safety rule also can, for at most 7 days |
 | How it ends | It is lifted where it was put | By itself, or staff who outrank the member end it, from its report or from the member's profile. Either way all of the member's community timeouts end at once; channel bans and mutes stay; no notice is sent |
 
-- Nobody can mute, time out or ban the owner from a channel, and no safety rule looks at the owner's messages. What an admin carried before becoming the owner stops counting at that moment.
+- Nobody can mute, time out or ban the owner from a channel, and no safety rule looks at the owner's messages. What an admin carried before becoming the owner stops counting at that moment, a server ban included. Ownership cannot be given to somebody who is banned from the server.
 - What a previous owner placed on an admin counts as placed by a non-owner once the ownership has moved.
 - DMs, groups and their calls are not touched by either. A timeout is not placed on somebody from a report about a private chat.
 - When a timeout ends the person may join voice rooms again. Nobody is put back.

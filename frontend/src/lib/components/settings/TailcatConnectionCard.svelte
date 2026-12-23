@@ -14,7 +14,7 @@
 	import { clearAuthSession, clearStoredIdentity, getAuthToken } from '$lib/authSession';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { getServerUrl, setConfiguredServerUrl } from '$lib/serverUrl';
-	import { clearTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
+	import { clearTailcatConnection, recoverStoppedTailcatConnection, rememberTailcatConnection, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import {
 		getTailcatConnectInfo,
 		registerTailcatKey,
@@ -23,10 +23,13 @@
 	} from '$lib/api/tailcat';
 	import { tailcatCardState } from '$lib/tailcatCardState';
 	import { tailcatRegisterErrorKey } from '$lib/tailcatRegisterError';
+	import { doorIsOpen, doorOf, useDoor, type TunnelStatus } from '$lib/tunnelDoor';
+	import Switch from '../ui/Switch.svelte';
 
 	let info: TailcatConnectInfo | null = $state(null);
-	let tunnel: { connected: boolean; socksPort: number | null; proxyPort: number | null } | null =
-		$state(null);
+	let tunnel: TunnelStatus | null = $state(null);
+	/** This computer's choice: other programs may use the tunnel. null while not known. */
+	let othersAllowed: boolean | null = $state(null);
 	let busy = $state(false);
 	let error = $state('');
 	let notice = $state('');
@@ -58,9 +61,18 @@
 		error = '';
 		try {
 			if (desktop) {
-				tunnel = await invoke<{ connected: boolean; socksPort: number | null; proxyPort: number | null }>(
+				tunnel = await invoke<TunnelStatus>(
 					'tailcat_status'
 				);
+				// Asked about a tunnel that died, the app gives its port back, and any program
+				// can take that. From here on nothing may go there.
+				const status = tunnel;
+				useDoor(doorOf(status));
+				if (await recoverStoppedTailcatConnection(async () => status)) {
+					window.location.reload();
+					return;
+				}
+				othersAllowed = await invoke<boolean>('tailcat_access_get').catch(() => null);
 			}
 			info = await getTailcatConnectInfo(getAuthToken());
 			refusedStatus = null;
@@ -91,28 +103,39 @@
 	}
 
 	async function connect(): Promise<void> {
-		if (!info?.address) return;
 		busy = true;
-		error = '';
 		notice = '';
+		// Right after registering, the server may not have had its address yet.
+		if (!info?.address) await refresh();
+		if (!info?.address) {
+			error ||= $_('tail.err_no_address');
+			busy = false;
+			return;
+		}
+		error = '';
 		let tunnelStarted = false;
 		try {
 			const previousUrl = getServerUrl();
-			const result = await invoke<{ socksPort: number; proxyPort: number }>('tailcat_connect', {
+			const result = await invoke<{ proxyPort: number; tunnelKey: string; sameAddress: boolean; openToLocalPrograms: boolean }>('tailcat_connect', {
 				address: info.address,
 				pipePort: info.pipePort
 			});
 			tunnelStarted = true;
 			const proxyUrl = `http://127.0.0.1:${result.proxyPort}`;
+			// Every request to the tunnel needs its key from here on, this one too.
+			useDoor(doorOf({ connected: true, ...result }));
 			// Probe without credentials. A running SOCKS process alone does not
 			// prove that the local forwarder reaches a ready Wabi server.
 			const ready = await fetch(`${proxyUrl}/readyz`, { signal: AbortSignal.timeout(5000) });
 			if (!ready.ok) throw new Error('Private tunnel could not reach a ready server');
 			rememberTailcatConnection(previousUrl, proxyUrl);
-			// A random proxy port can coincide with one used by another tunnel.
-			// Never inherit credentials or an account label from that old URL.
-			clearAuthSession(proxyUrl);
-			clearStoredIdentity(proxyUrl);
+			// The same server gets the same port again, and its sign-in and settings with
+			// it. Any other port may have belonged to another tunnel: never inherit
+			// credentials or an account label from that old URL.
+			if (!result.sameAddress) {
+				clearAuthSession(proxyUrl);
+				clearStoredIdentity(proxyUrl);
+			}
 			setConfiguredServerUrl(proxyUrl, false);
 			// Authentication is URL-scoped. Reconnect through the new address;
 			// do not copy a bearer token to an unverified loopback proxy.
@@ -120,10 +143,11 @@
 		} catch (e) {
 			if (tunnelStarted) {
 				await invoke('tailcat_disconnect').catch(() => {});
+				useDoor(null);
 				if (!restoreTailcatConnection()) clearTailcatConnection();
 			}
 			console.warn('[Private access] connect failed:', e);
-			error = $_('tail.err_connect');
+			error = $_(String(e).includes('no-tunnel-key') ? 'tail.err_key' : 'tail.err_connect');
 		} finally {
 			busy = false;
 		}
@@ -135,6 +159,7 @@
 		notice = '';
 		try {
 			await invoke('tailcat_disconnect');
+			useDoor(null);
 			if (!restoreTailcatConnection()) {
 				throw new Error(TUNNEL_CLOSED);
 			}
@@ -142,6 +167,25 @@
 		} catch (e) {
 			console.warn('[Private access] disconnect failed:', e);
 			error = e instanceof Error && e.message === TUNNEL_CLOSED ? TUNNEL_CLOSED : $_('tail.err_disconnect');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function allowOthers(open: boolean): Promise<void> {
+		busy = true;
+		error = '';
+		notice = '';
+		try {
+			await invoke('tailcat_access_set', { open });
+			othersAllowed = open;
+			doorIsOpen(open);
+		} catch (e) {
+			console.warn('[Private access] the switch was not saved:', e);
+			error = $_(open ? 'tail.err_access_open' : 'tail.err_access_close');
+			// Closing works even when it cannot be saved; what is saved is what the switch shows.
+			if (!open) doorIsOpen(false);
+			othersAllowed = await invoke<boolean>('tailcat_access_get').catch(() => null);
 		} finally {
 			busy = false;
 		}
@@ -182,6 +226,22 @@
 				<div class="w-srow__control tailcat__register">
 					<input id="tailcat-label" class="w-field" type="text" bind:value={label} maxlength={64} />
 					<button type="button" class="w-btn w-btn--sm w-btn--primary" disabled={busy} aria-busy={busy} onclick={registerDevice}>{$_('tail.register')}</button>
+				</div>
+			</div>
+		{/if}
+		{#if desktop && othersAllowed !== null && ['connected', 'registered', 'not_registered', 'error'].includes(card)}
+			<div class="w-srow">
+				<div class="w-srow__text">
+					<p class="w-srow__label" id="tailcat-others">{$_('tail.access_label')}</p>
+					<p class="w-srow__hint" id="tailcat-others-hint">{$_('tail.access_hint')}</p>
+					<p class="w-srow__hint">{$_('tail.access_limit')}</p>
+					{#if othersAllowed && card === 'connected' && tunnel?.proxyPort}
+						<p class="w-srow__hint">{$_('tail.access_address', { values: { address: `http://127.0.0.1:${tunnel.proxyPort}` } })}</p>
+					{/if}
+				</div>
+				<div class="w-srow__control">
+					<!-- Not bound: it moves when the app has saved the choice. -->
+					{#key othersAllowed}<Switch labelledby="tailcat-others" describedby="tailcat-others-hint" disabled={busy} checked={othersAllowed} onchange={(open) => void allowOthers(open)} />{/key}
 				</div>
 			</div>
 		{/if}

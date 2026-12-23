@@ -619,6 +619,34 @@ async fn signing_out_everywhere_while_allow_is_still_arriving_stops_it() {
     assert!(!String::from_utf8_lossy(&answer).contains("code="));
 }
 
+/// Each sign-out of everybody goes one second past the one before, and a restore up to
+/// a day further. Until the clock is there, people sign in with that later time, and so
+/// must what they allow: the app was told that its approval had ended already.
+#[tokio::test]
+async fn an_ai_can_be_connected_while_the_last_sign_out_lies_ahead_of_the_clock() {
+    let w = world().await;
+    let id = w.connection().await;
+    for _ in 0..30 { w.state.revoke_all_tokens().await.unwrap(); }
+    let cutoff = w.state.revocations.read().await.epoch as i64;
+    assert!(cutoff > chrono::Utc::now().timestamp() + 10);
+    let claims = JwtClaims {
+        sub: w.member.to_string(), username: "member".into(), is_guest: false, exp: chrono::Utc::now().timestamp() + 900, iat: cutoff,
+        jti: uuid::Uuid::new_v4().to_string(), stepup: false, token_type: "access".into(),
+    };
+    let key = jsonwebtoken::EncodingKey::from_secret(w.state.config.jwt_secret.as_bytes());
+    let bearer = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key).unwrap();
+    let client = w.client(&id, BACK).await;
+    let (status, answer) = w.json(Method::POST, &format!("/api/ai-connections/{id}/allow"), &bearer, w.ask(&id, &client)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, tokens) = w.redeem(&id, &client, &code(&answer), &verifier()).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    // A later sign-out still ends it.
+    let access = tokens["access_token"].as_str().unwrap();
+    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.0, StatusCode::OK);
+    w.state.revoke_all_tokens().await.unwrap();
+    assert_eq!(w.rpc(&id, access, "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn one_member_cannot_block_everybody_elses_sign_ins() {
     let w = world().await;

@@ -425,14 +425,15 @@ async fn a_code_ends_with_its_makers_standing() {
     blacklist.add_user(s.admin_id, "test", None).await.unwrap();
     let banned = s.join(&by_banned).await;
     assert_eq!(banned.0, StatusCode::FORBIDDEN);
-    assert_eq!(s.join(&worker).await.0, StatusCode::OK, "other powers are not checked");
+    // The owner's setting is about call helpers only; a banned maker is asked for with every power.
+    assert_eq!(s.join(&worker).await, banned);
     blacklist.remove_user(s.admin_id).await.unwrap();
     s.state.wdb.ingest_event("rbac", "remove_role",
         &json!({"userId": s.admin_id, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": s.owner_id}))
         .await.unwrap();
     assert!(!s.state.is_admin(s.admin_id).await);
     assert_eq!(s.join(&by_banned).await, banned, "the same answer for both");
-    assert_eq!(s.machines().await, 1);
+    assert_eq!(s.machines().await, 0);
     // A banned person's code is not the owner's trouble.
     let by_owner = s.code(&s.owner, &["media_relay"]).await;
     assert_eq!(s.join(&by_owner).await.0, StatusCode::OK);

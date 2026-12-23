@@ -69,10 +69,12 @@ impl Wake {
 /// paying for. No switch opens it to more, and a share with a Project does not either:
 /// that is about the Assistant.
 ///
+/// `author_is_invite`: the author is the account of an AI invite (`AiConnections::speaks_as`).
+///
 /// `invited`: the person whose sign-in this answer comes through, for an AI invite. Then
 /// their own AI app writes the answer and they pay for it, whoever the mark names. So a
 /// marked bot answers them there, and not the marked member.
-pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
+pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, author_is_invite: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
     if author == bot {
         return None; // Another rule stops an AI that answers itself.
     }
@@ -98,6 +100,8 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, mem
                     let theirs = match (author_is_bot, keeper) {
                         (false, _) => author == member,
                         (true, Some(keeper)) => keeper == member,
+                        // It writes for whoever pressed Allow, not for the member it is marked for.
+                        (true, None) if author_is_invite => false,
                         (true, None) => state.bot_sponsors.marked(author) == Ok(Some(member)),
                     };
                     (!theirs).then_some(NOT_THEIR_PAID_BOT)

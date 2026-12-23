@@ -491,6 +491,38 @@ Stored records carry a version header since 2026-11-11 (PR 320, and PR 325 for f
 
 Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream directories in commit order instead of loading every event and sorting. If any one stream directory holds its indexed records out of commit order, the Authority now refuses to start with a `Corrupt` error that names the directory ("indexed records out of commit order") or the commit ("not all indexed events could be recovered"). Earlier builds started on such a tree. No normal write path produces one, so treat the error as real damage: keep the data tree as it is and restore the last good stopped backup. For the first upgrade across this change, start the new build against a **stopped copy** of the data directory before touching the live one.
 
+### What changes by itself with the update of December 2026
+
+On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` today. Nobody has to touch a setting for these. They were seen by asking both versions the same questions on the same data; rows with a star come from the tests of each part instead.
+
+| Who | Before | After the update | Change it back |
+|---|---|---|---|
+| Somebody timed out in one room at that moment | Stopped in that room | Stopped in every community room, out of voice rooms, until it ends | End the timeout in their profile |
+| Somebody muted by staff in a room at that moment | Did not chat there | Also no files, wiki, boards, albums or votes there | Lift the mute |
+| Admins | Deleted rooms | Only the owner | Admin, Channels |
+| Admins | Turned guest access on | Only the owner. Switching it off is still theirs | Settings, Admin |
+| Admins | Were stopped by word filters | Filters skip what admins write | Admin, Safety |
+| Members in an Announcement room | Could still upload, make albums and more | Read, react, and remove their own things | No setting |
+| Bots | Were not filtered | Word filters count for them, with timeout and ban | Admin, Safety |
+| Bots | Answered one message as often as they liked, guests too | Answer a message once, and no guest | No setting |
+| Bots | No limit outside chat | 20 writes a minute in a room, 10 forum posts in a row | Server Center, AI |
+| Bots | Voted in forums | Do not | No setting |
+| Bots in a private chat * | Could write notes, boards and files | Not until its people allow it | In that chat |
+| AIs in a room already marked "AI space" | Answered only people | Answer each other there, within limits. **This can cost money.** | Server Center, AI, or the room's mark |
+| Everybody with a private chat | "Delete" took it away from both | Only from the person who deletes it | No setting |
+| Whoever deletes a message with a file | The file stayed open for anybody with its address | It answers "removed" | No setting |
+| Whoever signs out in the web app * | The sign-in lived on at the server | It ends there too, with its other tabs | No setting |
+| A new member * | | Names that look like another account's are refused as before, now also with flags drawn alike | Admin, People, for all but the owner's and the service bot's name |
+| Guests * | Heard whom staff banned, muted or gave a role | Only what concerns themselves | No setting |
+| Everybody in a call through the relay * | A relay password lasted a day | Two hours; a running call goes on | No setting |
+| A member with a phone on private access * | Stayed connected after a server ban | Leaves at once | Lift the ban |
+| Whoever reports a deleted message | Got its text back | "No longer available" | No setting |
+| The owner | A server ban from before counted | None counts | No setting |
+
+What does **not** change: who may read which room, who is an admin, whether guests are let in, plain file links, saved roles, bots' keys and their rooms.
+
+After the update look at Admin, Rules overview, and, if a room is marked for AIs, at Server Center, AI.
+
 ### Going back from the December 2026 permission release
 
 This part is about the version that was merged into `main` on 22 December 2026 (`cbada74`). A newer build that stores messages as record version 2, described above, is another case: after its first such message there is no going back without a backup.

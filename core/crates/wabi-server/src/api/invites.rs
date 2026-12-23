@@ -93,9 +93,7 @@ fn save(data: &str, registry: &Registry) -> Result<()> {
 }
 fn digest(token: &str) -> Result<String> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(AppError::Forbidden(
-            "Invitation is invalid, expired, revoked or already used".into(),
-        ));
+        return Err(not_usable());
     }
     Ok(hex::encode(Sha256::digest(token.as_bytes())))
 }
@@ -110,6 +108,15 @@ fn usable(grant: &Grant, digest: &str, now: i64) -> bool {
             == 0;
     equal && !grant.consumed && !grant.revoked && now < grant.expires_at
 }
+pub(crate) fn not_usable() -> AppError {
+    AppError::Forbidden("Invitation is invalid, expired, revoked or already used".into())
+}
+/// Who made this invitation, if it can still be used. Caller holds GRANTS.
+pub(crate) fn maker(data: &str, token: &str) -> Result<Option<i64>> {
+    let hash = digest(token)?;
+    let now = chrono::Utc::now().timestamp();
+    Ok(load(data)?.grants.iter().find(|grant| usable(grant, &hash, now)).map(|grant| grant.created_by))
+}
 /// Caller holds GRANTS through policy evaluation and this commit.
 pub(crate) fn consume(data: &str, token: &str) -> Result<()> {
     let hash = digest(token)?;
@@ -119,9 +126,7 @@ pub(crate) fn consume(data: &str, token: &str) -> Result<()> {
         .grants
         .iter_mut()
         .find(|grant| usable(grant, &hash, now))
-        .ok_or_else(|| {
-            AppError::Forbidden("Invitation is invalid, expired, revoked or already used".into())
-        })?;
+        .ok_or_else(not_usable)?;
     grant.consumed = true;
     save(data, &registry)
 }
