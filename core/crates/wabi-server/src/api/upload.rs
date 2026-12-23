@@ -29,12 +29,15 @@ use tokio::sync::{Mutex, RwLock};
 use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
 
+use super::incoming_file::FileForm;
 use crate::auth_extractor::AuthUser;
 use crate::error::Result;
 use crate::state::AppState;
 use crate::upload_registry::UploadKind;
 
 const MAX_RESUMABLE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+/// The server icon, banner and posters. The app itself offers 10 MB.
+const BRANDING_MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// Upload session state — stored in-memory for the lifetime of the server process.
 #[derive(Debug, Clone)]
@@ -642,7 +645,7 @@ pub struct SimpleUploadResponse {
 async fn upload_simple(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<{ BRANDING_MAX_BYTES }>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot use this upload".into()));
@@ -655,28 +658,11 @@ async fn upload_simple(
         ));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "branding".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "file" {
-            filename = field.file_name().unwrap_or("branding").to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
+    let file = form
+        .file(&["file"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "branding".to_string()));
 
     // The body wait can outlast a revocation, a ban or a demotion. Recheck
     // the credential and the admin role after it, and hold both proofs
@@ -748,38 +734,17 @@ const BACKGROUND_MAX_BYTES: usize = 25 * 1024 * 1024;
 pub async fn upload_background_image(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<{ BACKGROUND_MAX_BYTES }>,
 ) -> Result<Json<BackgroundImageResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload backgrounds".into()));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "background.png".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "backgroundImage" {
-            filename = field.file_name().unwrap_or("background").to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
-
-    if file_data.len() > BACKGROUND_MAX_BYTES {
-        return Err(anyhow::anyhow!("File is too large. Maximum size is 25MB.").into());
-    }
+    let file = form
+        .file(&["backgroundImage"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "background".to_string()));
 
     // Sniff the actual content instead of trusting the client MIME string:
     // magic-byte check keeps a mislabeled script from landing as a "video".
@@ -879,42 +844,17 @@ fn profile_media_extension(data: &[u8]) -> std::result::Result<String, String> {
 pub async fn upload_profile_media(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<{ PROFILE_MEDIA_MAX_BYTES }>,
 ) -> Result<Json<SimpleUploadResponse>> {
     if auth.is_guest {
         return Err(crate::error::AppError::Forbidden("Guests cannot upload media".into()));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "media".to_string();
-
-    while let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "file" {
-            filename = field.file_name().unwrap_or("media").to_string();
-            file_data.clear();
-            while let Some(chunk) = field
-                .chunk()
-                .await
-                .map_err(|error| anyhow::anyhow!(error))?
-            {
-                if file_data.len().saturating_add(chunk.len()) > PROFILE_MEDIA_MAX_BYTES {
-                    return Err(crate::error::AppError::BadRequest(
-                        "Profile image is too large. Maximum size is 10 MiB.".into(),
-                    ));
-                }
-                file_data.extend_from_slice(&chunk);
-            }
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No file data provided").into());
-    }
+    let file = form
+        .file(&["file"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No file data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "media".to_string()));
 
     let ext = profile_media_extension(&file_data).map_err(crate::error::AppError::BadRequest)?;
 
@@ -964,7 +904,7 @@ pub struct ProfilePictureResponse {
 pub async fn upload_profile_picture(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    mut multipart: axum::extract::Multipart,
+    form: FileForm<{ PROFILE_MEDIA_MAX_BYTES }>,
 ) -> Result<Json<ProfilePictureResponse>> {
     // WS-3e: guests cannot upload profile pictures.
     if auth.is_guest {
@@ -973,31 +913,11 @@ pub async fn upload_profile_picture(
         ));
     }
 
-    let mut file_data: Vec<u8> = Vec::new();
-    let mut filename = "profile-picture.png".to_string();
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?
-    {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "profilePicture" {
-            filename = field
-                .file_name()
-                .unwrap_or("profile-picture.png")
-                .to_string();
-            file_data = field
-                .bytes()
-                .await
-                .map_err(|e| anyhow::anyhow!(e))?
-                .to_vec();
-        }
-    }
-
-    if file_data.is_empty() {
-        return Err(anyhow::anyhow!("No profile picture data provided").into());
-    }
+    let file = form
+        .file(&["profilePicture"])
+        .await?
+        .ok_or_else(|| crate::error::AppError::BadRequest("No profile picture data provided".into()))?;
+    let (file_data, filename) = (file.bytes, file.file_name.unwrap_or_else(|| "profile-picture.png".to_string()));
 
     let ext = std::path::Path::new(&filename)
         .extension()

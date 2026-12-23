@@ -101,7 +101,7 @@ async fn private_upload_source(
             // The transport-wide body limit (RequestBodyLimitLayer) surfaces as
             // a LengthLimitError on the stream; that is a size rejection, so it
             // stays 413 as it was before streaming, not a malformed request.
-            Err(error) if is_length_limit_error(&error) => return Ok(None),
+            Err(error) if super::incoming_file::stopped_at_the_ceiling(&error) => return Ok(None),
             Err(error) => {
                 return Err(AppError::BadRequest(format!(
                     "Upload body could not be read: {error}"
@@ -117,17 +117,6 @@ async fn private_upload_source(
     }
     writer.flush().await?;
     Ok(Some((temporary, hex::encode(hasher.finalize()))))
-}
-
-fn is_length_limit_error(error: &axum::Error) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(current) = source {
-        if current.is::<http_body_util::LengthLimitError>() {
-            return true;
-        }
-        source = current.source();
-    }
-    false
 }
 
 fn blob_too_large_response(max_bytes: u64) -> axum::response::Response {

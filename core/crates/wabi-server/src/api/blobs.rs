@@ -37,6 +37,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -85,16 +86,29 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 /// POST /api/blobs/upload
-/// Body is the raw blob bytes. Metadata in query params.
+/// Body is the raw blob bytes. Metadata in query params. The bytes go to disk
+/// as they arrive: a file may be as large as the operator's ceiling for a
+/// request allows, which is more than fits in memory.
 async fn upload_blob(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
     Query(q): Query<UploadBlobQuery>,
-    body: axum::body::Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<UploadBlobResponse>, BlobApiError> {
     if auth.is_guest {
         return Err(BlobApiError::Unauthorized);
     }
+    let mut incoming = state.blob_registry.receive().await?;
+    let mut parts = body.into_data_stream();
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|error| match super::incoming_file::stopped_at_the_ceiling(&error) {
+            true => BlobApiError::TooLarge,
+            false => BlobApiError::BrokeOff,
+        })?;
+        incoming.write(&part).await?;
+    }
+    // Everything below is asked after the last byte came: a large file takes
+    // long enough for a ban, a mute or a pause to happen meanwhile.
     // The room tag is a label, so this is the ordinary room access check; an
     // Announcement channel takes labels from staff only, as it takes everything
     // else, and a file put in a channel is a contribution, so the caller's own
@@ -132,15 +146,7 @@ async fn upload_blob(
     };
     let meta = state
         .blob_registry
-        .store_blob(
-            &body,
-            q.original_name,
-            q.mime_type,
-            uploaded_by,
-            q.channel_id,
-            q.message_id,
-            None,
-        )
+        .store_received(incoming, q.original_name, q.mime_type, uploaded_by, q.channel_id, q.message_id)
         .await
         .map_err(BlobApiError::from)?;
     // The same bytes may already be stored with a human-space room's tag. An
@@ -382,6 +388,10 @@ pub enum BlobApiError {
     TagUnavailable,
     /// The owner turned downloads by fingerprint off for bots.
     BotRefused,
+    /// The file is larger than the operator's ceiling for a request.
+    TooLarge,
+    /// The file stopped arriving before its end.
+    BrokeOff,
     /// The caller is muted or timed out in the room the upload names, or is an AI account
     /// that reached its write limit.
     Restricted(crate::error::AppError),
@@ -421,6 +431,8 @@ impl IntoResponse for BlobApiError {
             }
             BlobApiError::TagRefused => (StatusCode::FORBIDDEN, "channel tag refused"),
             BlobApiError::BotRefused => (StatusCode::FORBIDDEN, "bot downloads are off on this server"),
+            BlobApiError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "the file is larger than this server takes"),
+            BlobApiError::BrokeOff => (StatusCode::BAD_REQUEST, "the file did not arrive completely"),
             BlobApiError::TagUnavailable => {
                 (StatusCode::SERVICE_UNAVAILABLE, "the room could not be checked")
             }
