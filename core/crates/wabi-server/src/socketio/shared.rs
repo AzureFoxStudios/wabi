@@ -1121,6 +1121,7 @@ pub fn spawn_sweep_loop(state: SioState) -> tokio::task::JoinHandle<()> {
                 // Guest reconciliation: catches disconnects on_disconnect
                 // missed and guests whose stale socket entry was just swept.
                 reap_disconnected_guests(&state).await;
+                close_empty_private_media_rooms(&state.app, Instant::now()).await;
             }).await;
         }
     })
