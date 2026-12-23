@@ -159,7 +159,7 @@ To learn from: three of the nine are the same mistake. The server asks "may you?
 | 9 | A file that a kill left in a Lore project goes into the next person's snapshot | **It happened** with a stand-in program, and also without a kill when a commit failed once | A change is noted before it begins. What was cut off is finished before the next change, under the name of the person who made it, and the list of changes knows it | `a_change_that_a_kill_cut_off_does_not_go_into_the_next_persons`, `a_change_whose_commit_failed_does_not_go_into_the_next_persons` | `6635139` |
 
 **Attacked once more.** Another agent read the seven repairs and looked for new holes. It found no standstill, no way to more rights and no way to lock you out, but these weak places. All are
-repaired in a commit of their own, `Second look at the last nine`:
+repaired in `efea77a`. Most have a test now, but these tests were not run on the code before the repair, and the points about a file sent from a chat and about new rooms were only read:
 
 - An upload that waited at the door held up every live backup (3, 8). Now a backup does not wait for it.
 - A file sent from a chat to Lore that failed before it arrived could later be listed as an upload (9). It is compared by its content now.
@@ -182,3 +182,11 @@ repaired in a commit of their own, `Second look at the last nine`:
 - Where the page and the code left room in 2, the side that keeps less was taken: a voice room inside also gets shorter when the outer one gets *longer* but still keeps less than it.
 - "At a time" is two for uploads too, so that one can arrive while the other is stored.
 - A Lore change whose commit failed is finished later although its sender saw an error: the file was in the project already.
+
+**Tests**, after the merge with the audit branch at `04f56fa`:
+
+- **Server without the Lore add-on, with the built web app:** 2507 passed, 3 failed. These three always fail in this kind of machine (no IPv6, signed in as root).
+- **Server with the Lore add-on:** 2686 passed, 14 failed: the same three, and eleven that need the built web app, which was missing in that run. All eleven passed in the other one.
+- **The Lore add-on itself:** 74 passed. Its 8 checks against the real program were not run.
+- **Helper scripts and documents** (`scripts/tests`): 735 run, none failed, 160 of them skipped here.
+- **A real browser:** only the guest of point 6. The web app was not changed.
