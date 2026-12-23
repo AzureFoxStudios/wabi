@@ -74,7 +74,13 @@ async fn the_last_snapshot_is_written_while_somebody_is_connected() {
     let sid = serde_json::from_str::<Value>(open.strip_prefix('0').unwrap()).unwrap()["sid"].as_str().unwrap().to_owned();
     let path = s.url(&format!("/socket.io/?EIO=4&transport=polling&sid={sid}"));
     http.post(&path).body(format!("40{}", json!({"token": token}))).send().await.unwrap();
-    let answer = http.get(&path).send().await.unwrap().text().await.unwrap();
+    // On a busy machine the server's ping ("2") can come before the answer to the sign-in.
+    let mut answer = String::new();
+    for _ in 0..10 {
+        answer = http.get(&path).send().await.unwrap().text().await.unwrap();
+        if answer.contains("\"sid\"") { break; }
+        if answer.split('\u{1e}').any(|packet| packet == "2") { http.post(&path).body("3").send().await.unwrap(); }
+    }
     assert!(answer.contains("\"sid\""), "{answer}");
     let took = s.stop().await;
     assert!(s.snapshot().is_file(), "no snapshot after {took:?}");

@@ -996,4 +996,24 @@ told the owner of section tabs across the top. They are not built, only drawn in
 so after the merge. **They are undecided, not approved:** later that day the owner wrote in the design chat
 "I'm not sure about sections, I'm like 50/50." That chat proposed something smaller, a "My desk" group in the
 left sidebar for the views that belong to a person and not to a room (Activity, My Planner, Notes, Documents,
-Sheets, Present). The owner has not answered. Build neither before they do.
+Sheets, Present). Asked again that evening, the owner answered "Build My desk", and a few minutes later
+"wait and hold on my desk". Both are on hold: build neither until the owner says so.
+
+Agent's note, evening of 23 December: the owner wrote "we have 24 hours until reset. I want you tackling wabi
+hard and see if we can knock out the audit by then", "should be the wabi cards", and "I'm sleeping so assume
+automatic approval". The audit session reads this as leave to finish the board's cards with the recommended
+side of the questions that held them. It does not read it as leave to merge into `main`, to touch the live
+server, or to build what the owner put on hold. **These are the agent's choices, not the owner's answers; each
+can be changed, and each is to be shown to the owner before the update goes live:**
+
+- H5: files uploaded in a room that is deleted stop opening, unless something elsewhere still uses them.
+- H1: erasing the files of a removed message from the disk becomes a switch of the owner, off until they turn it
+  on; a file held by an open report stays until the report is closed.
+- A3: all of one member's AIs count as one vote on a post; old scores are recounted once where the whole history
+  is there. The log keeps every event.
+- A4: a private group with an AI in it can be encrypted, and the AI cannot read or post there.
+- A5: only staff above an AI's keeper may act on it; admins on each other's AIs while the owner's switch for
+  admins is on.
+- Lore buttons follow the rights the server enforces.
+- Not built, as before: q46 (reliability comes first), N7 (a stricter relay could stop calls that work), and the
+  relay switch the owner did not choose.

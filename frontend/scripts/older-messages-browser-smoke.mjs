@@ -253,6 +253,21 @@ try {
 			await page.locator('.stage-pop__jump').first().click();
 		} else await page.evaluate(async ({ room, id }) => (await import('/src/lib/messageLinks.ts')).openMessage(room, id), { room: long, id: said[60] });
 		await standsAt(said[60], 'the pinned message');
+		// While one room gives way to the next, what leaves can stand behind the new rows for a moment.
+		await page.evaluate(async ({ room, id }) => {
+			const box = document.querySelector('.messages');
+			const live = box.querySelector(':scope > .messages-pane');
+			const leaving = live.cloneNode(true);
+			leaving.inert = true;
+			// It holds fewer rows, so the same message stands elsewhere in it.
+			[...leaving.querySelectorAll('[data-message-id]')].slice(0, 30).forEach((row) => row.remove());
+			leaving.style.cssText = 'position: absolute; inset: 0 0 auto; opacity: 0;';
+			live.after(leaving);
+			(await import('/src/lib/messageLinks.ts')).openMessage(room, id);
+			await new Promise((done) => setTimeout(done, 300));
+			leaving.remove();
+		}, { room: long, id: said[45] });
+		await standsAt(said[45], 'a message jumped to while the room before still leaves');
 		await pin(said[60]);
 
 		said.push(await say(long, `about line 80, ${name}`, { replyTo: said[80] }));
