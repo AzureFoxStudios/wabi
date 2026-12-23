@@ -10,6 +10,7 @@ import { fetchUpload } from './fileLinks/fetchSigned';
 import { serverOf, signedUploadUrl, uploadLinks } from './fileLinks/uploadLinkStore';
 import { glanceMediaKind } from './glanceTarget';
 import { MAX_NATIVE_EXPORT_BYTES } from './workspaces/fileExportCore';
+import { closedToOthers } from './tunnelDoor';
 import { modelPreviewKind } from './modelAttachmentPolicy';
 
 export type UploadViewer = 'glance' | 'model' | 'reader';
@@ -93,6 +94,8 @@ export async function openUpload(address: string, options: OpenUploadOptions = {
 const realDeps: OpenUploadDeps = {
 	server: serverOf,
 	async isPublic(server, url) {
+		// The browser is another program: the private tunnel turns it away.
+		if (closedToOthers(url)) return false;
 		const link = await signedUploadUrl(url);
 		return linkEnd(link) === null && ['open', 'old'].includes(uploadLinks.mode(server));
 	},

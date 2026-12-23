@@ -1563,7 +1563,8 @@
     "refused": "Wabi doesn’t open this kind of link.",
     "file_saved": "The file is saved.",
     "file_downloads": "The file is on its way to your downloads folder.",
-    "file_failed": "That file couldn’t be opened. It may be gone, or its link may have run out."
+    "file_failed": "That file couldn’t be opened. It may be gone, or its link may have run out.",
+    "tunnel_closed": "Your browser can't use private access. To allow it, turn on “Let other programs on this computer use private access” in Settings › Privacy & security."
   },
   "embed_notice": {
     "title": "{name} can’t be shown inside the desktop app",
@@ -3916,7 +3917,8 @@
     "revoking": "Revoking…",
     "sync_title": "Sync your editor (VS Code, Sublime, vim, …)",
     "sync_desc_1": "is a folder-level two-way sync daemon — any editor works, because it",
-    "sync_desc_2": "syncs a plain folder. Run the three commands below (paste your minted token when asked)."
+    "sync_desc_2": "syncs a plain folder. Run the three commands below (paste your minted token when asked).",
+    "tunnel_closed": "You're connected through private access, and wabi-sync is a program of its own. To let it in, turn on “Let other programs on this computer use private access” in Settings › Privacy & security."
   },
   "call": {
     "tool_arrow": "Arrow",
@@ -4016,7 +4018,7 @@
     "hint_connect_usual": "Connect the usual way, with the server address.",
     "hint_browser": "In the browser, keep using the usual server address.",
     "hint_register": "Registering ties a key on this device to your account. An admin can revoke it at any time.",
-    "hint_connecting": "Connecting switches the app to the tunnel address and asks you to sign in there.",
+    "hint_connecting": "Connecting switches the app to the tunnel address. The first time, you sign in there.",
     "disconnect": "Disconnect",
     "connect": "Connect",
     "connecting": "Connecting…",
@@ -4031,7 +4033,14 @@
     "state_members_only": "Private access is for registered members",
     "hint_members_only": "Guests and bots can't use it. Keep using the usual server address.",
     "state_unknown": "Private access is unknown right now",
-    "err_key_held": "This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again."
+    "err_key_held": "This computer's key is already registered to another account on this server. Ask the server owner or an admin to forget the old key, then register again.",
+    "access_label": "Let other programs on this computer use private access",
+    "access_hint": "Off: only the Wabi app can use the private tunnel. That is new: earlier versions let every program in, so if your browser or another tool stopped working through it, this switch is why. On: other programs on this computer can reach this Wabi server through it. Web pages are always refused. A change works at once.",
+    "access_limit": "Not covered: the Tailcat program that carries the tunnel has a port of its own on this computer, and Wabi can't lock that one.",
+    "access_address": "Other programs use this address while you are connected: {address}",
+    "err_access_open": "This choice couldn't be saved, so other programs stay out. Check that Wabi may write to its settings folder, then try again.",
+    "err_access_close": "Other programs are shut out now, but this choice couldn't be saved. They get in again the next time you connect. Check that Wabi may write to its settings folder, then try again.",
+    "err_key": "This computer couldn't make a key for the private tunnel, so nothing was changed. You're still on your usual address. Restart the app and try again."
   },
   "lmp": {
     "aria": "Long message preview",

@@ -51,3 +51,9 @@ export function isMobileTauri(): boolean {
 export function isDesktopTauri(): boolean {
 	return getTauriPlatform() === 'desktop';
 }
+
+/** The window the app opens with. Its pop-outs are Wabi's own pages too, but may ask the native part for little. */
+export function isMainWindow(): boolean {
+	const native = (window as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }).__TAURI_INTERNALS__;
+	return native?.metadata?.currentWindow?.label === 'main';
+}

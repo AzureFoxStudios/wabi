@@ -3,6 +3,7 @@
 	import { portal } from '$lib/actions/portal';
 	import { onMount } from 'svelte';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { closedToOthers } from '$lib/tunnelDoor';
 	import { getAuthToken } from '$lib/authSession';
 	import {
 		parseLoreChannelId,
@@ -21,6 +22,8 @@
 	} = $props();
 
 	let serverUrl = $state(getServerUrl());
+	/** wabi-sync is a program of its own, which the private tunnel turns away unless it is allowed in. */
+	let turnedAway = $derived(closedToOthers(serverUrl));
 	let channelId = $derived(parseLoreChannelId(channelKey));
 	let repoIdText = $derived(channelId != null ? `ch_${channelId.toString(16)}` : '');
 	let token = $state('');
@@ -235,6 +238,7 @@
 							{copied === 'server' ? $_('lpanel.copied') : $_('lore_viewer.copy')}
 						</button>
 					</div>
+					{#if turnedAway}<p class="lore-connect-hint">{$_('lpanel.tunnel_closed')}</p>{/if}
 				</div>
 
 				<div class="lore-connect-field">

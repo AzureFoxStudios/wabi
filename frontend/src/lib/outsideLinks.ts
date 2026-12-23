@@ -8,6 +8,8 @@
  */
 import { realUrl } from './fileLinks/uploadLinks';
 import { currentServer } from './fileLinks/uploadLinkStore';
+import { addressForBrowser } from './tailcatConnection';
+import { closedToOthers } from './tunnelDoor';
 import { isUploadAddress, openUploadAndTell } from './openUpload';
 
 export type LinkPlace =
@@ -19,6 +21,8 @@ export type LinkPlace =
 	| 'system'
 	/** Any other kind. The window would show an error page in place of Wabi (`xmpp:`, `ftp:`), or what the link itself holds (`javascript:`, `data:`). */
 	| 'refuse'
+	/** An address of the private tunnel, which lets no other program in. */
+	| 'tunnel'
 	/** Another site. */
 	| 'browser';
 
@@ -26,7 +30,8 @@ export function placeOf(url: URL, ownOrigin: string, isFile: (url: URL) => boole
 	if (url.protocol === 'mailto:' || url.protocol === 'tel:') return 'system';
 	if (url.href.startsWith(`${ownOrigin}/`) || url.protocol === 'blob:') return 'leave';
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'refuse';
-	return isFile(url) ? 'file' : 'browser';
+	if (isFile(url)) return 'file';
+	return closedToOthers(url.href) ? 'tunnel' : 'browser';
 }
 
 type Deps = {
@@ -44,7 +49,7 @@ async function openNatively(url: string): Promise<void> {
 
 async function tellFailed(place: LinkPlace): Promise<void> {
 	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);
-	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : place === 'refuse' ? 'outside_link.refused' : 'outside_link.failed'), { tone: 'error' });
+	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : place === 'refuse' ? 'outside_link.refused' : place === 'tunnel' ? 'outside_link.tunnel_closed' : 'outside_link.failed'), { tone: 'error' });
 }
 
 export function installOutsideLinks(
@@ -62,9 +67,9 @@ export function installOutsideLinks(
 	const asOnServer = (url: URL): URL => {
 		const own = `${view.location.origin}/`, server = (deps.server ?? currentServer)();
 		if (!server || !url.href.startsWith(own) || url.href.split('#')[0] === doc.baseURI.split('#')[0]) return url;
-		return parse(`${server}/${url.href.slice(own.length)}`) ?? url;
+		return parse(addressForBrowser(`${server}/${url.href.slice(own.length)}`)) ?? url;
 	};
-	const send = (url: URL, where: LinkPlace) => void deps.open(url.href).catch(() => deps.failed(where));
+	const send = (url: URL, where: LinkPlace) => where === 'tunnel' ? deps.failed(where) : void deps.open(url.href).catch(() => deps.failed(where));
 
 	function onClick(event: MouseEvent): void {
 		// Middle click arrives as `auxclick`; the right button opens a menu.

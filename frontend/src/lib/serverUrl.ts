@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { brandConfig } from '$lib/branding';
+import { forgetTunnelAddress } from './tunnelDoor';
 
 const PERSISTED_URL_KEY = 'wabi.serverUrl';
 const PERSISTED_REMEMBER_KEY = 'wabi.serverUrlRemember';
@@ -106,6 +107,7 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	}
 
 	if (browser) {
+		forgetTunnelAddress(normalized);
 		if (remember) {
 			localStorage.setItem(PERSISTED_URL_KEY, normalized);
 			localStorage.setItem(PERSISTED_REMEMBER_KEY, 'true');

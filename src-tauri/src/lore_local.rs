@@ -158,8 +158,12 @@ fn endpoint(g: &Grant, path: &str) -> Result<Url> {
         .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "files", path]);
     Ok(url)
 }
-fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(300)).build()?)
+/// For requests to this one server. Over private access they pass the app's own door and carry its key.
+fn client(window: &WebviewWindow, server: &Url) -> Result<reqwest::Client> {
+    use tauri::Manager;
+    let door = window.state::<crate::tailcat::TailcatState>();
+    let headers = door.key_header(server).map(|(name, key)| (reqwest::header::HeaderName::from_static(name), key)).into_iter().collect();
+    Ok(reqwest::Client::builder().default_headers(headers).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(300)).build()?)
 }
 /// The server meters each route per address, and a project download asks for
 /// hundreds of files back to back. Wait out "slow down" instead of stopping.
@@ -426,7 +430,7 @@ pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWor
     async {
         if message.trim().is_empty() || message.len() > 8000 || token.is_empty() { bail!("A summary and active session are required"); }
         let target = assert_local(&g, &path, &local_hash)?;
-        let http = client()?;
+        let http = client(&window, &g.server)?;
         let mut repo_url = g.server.clone();
         repo_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
             .extend(["api", "addons", "lore", "repos", &g.channel.to_string()]);
@@ -494,7 +498,7 @@ pub async fn lore_local_commit(window: WebviewWindow, state: State<'_, LocalWork
         let mut url = g.server.clone();
         url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
             .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "snapshot"]);
-        response_ok(send_patiently(client()?.post(url).bearer_auth(&token).json(&json!({"message": message}))).await?).await?;
+        response_ok(send_patiently(client(&window, &g.server)?.post(url).bearer_auth(&token).json(&json!({"message": message}))).await?).await?;
         Ok(())
     }.await.map_err(|e: anyhow::Error| e.to_string())
 }
@@ -505,7 +509,7 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
     let _guard = g.gate.lock().await;
     async {
         let target = assert_local(&g, &path, &local_hash)?;
-        let resp = send_patiently(client()?.get(endpoint(&g, &path)?).bearer_auth(&token)).await?;
+        let resp = send_patiently(client(&window, &g.server)?.get(endpoint(&g, &path)?).bearer_auth(&token)).await?;
         if remote_etag.is_none() {
             if local_hash.is_none() { bail!("No tracked local file to remove"); }
             // A hidden/unreadable repo may also return 404. Prove the repo is readable
@@ -513,7 +517,7 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
             let mut manifest_url = g.server.clone();
             manifest_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
                 .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "manifest"]);
-            let manifest: Value = response_ok(send_patiently(client()?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
+            let manifest: Value = response_ok(send_patiently(client(&window, &g.server)?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
             let files = manifest["files"].as_array().context("Invalid remote manifest")?;
             if files.iter().any(|file| file["path"].as_str() == Some(path.as_str())) { bail!("Remote file is no longer deleted; refresh"); }
             if resp.status() != reqwest::StatusCode::NOT_FOUND { bail!("Remote deletion changed; refresh before pulling"); }
@@ -544,7 +548,7 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
             let mut manifest_url = g.server.clone();
             manifest_url.path_segments_mut().map_err(|_| anyhow!("Invalid server URL"))?.pop_if_empty()
                 .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "manifest"]);
-            let manifest: Value = response_ok(send_patiently(client()?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
+            let manifest: Value = response_ok(send_patiently(client(&window, &g.server)?.get(manifest_url).bearer_auth(&token)).await?).await?.json().await?;
             let listed = manifest["files"].as_array().context("Invalid remote manifest")?.iter()
                 .find(|file| file["path"].as_str() == Some(path.as_str())).and_then(|file| file["etag"].as_str());
             if listed != remote_etag.as_deref() { bail!("Server version changed during download. Refresh and retry."); }

@@ -12,6 +12,13 @@
 //!
 //! Websockets (socket.io) bridge via HTTP upgrades; if an upgrade ever fails,
 //! socket.io degrades to polling on its own.
+//!
+//! Who gets through (docs/plans/2026-12-23-desktop-tunnel-gate.md):
+//!   - a foreign `Host` or `Origin` never;
+//!   - a request with this connection's key, always. The app writes the key in
+//!     front of the path (`/_wabi-tunnel/<key>/api/…`), its native code in a
+//!     header. It is taken off before the server is asked;
+//!   - a request without the key only while the person's own switch is on.
 
 use bytes::Bytes;
 use futures_util::stream::TryStreamExt;
@@ -21,6 +28,7 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
+use std::sync::Arc;
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -82,16 +90,136 @@ fn admitted_host_and_origin(headers: &http::HeaderMap, listen_port: u16, develop
     }
 }
 
-fn refused() -> Response<PBody> {
+/// What stands in front of the path of a request the app's page makes.
+const KEY_PREFIX: &str = "/_wabi-tunnel/";
+/// How the app's native code carries the key: an address can end up in an error text.
+pub const KEY_HEADER: &str = "x-wabi-tunnel-key";
+
+/// The door of one connection.
+pub struct Door {
+    listen_port: u16,
+    development: bool,
+    key: String,
+    /// The person's switch: whether other programs get through without the key.
+    open: watch::Receiver<bool>,
+}
+
+impl Door {
+    pub fn new(listen_port: u16, key: String, open: watch::Receiver<bool>) -> Self {
+        Self { listen_port, development: cfg!(debug_assertions), key, open }
+    }
+
+    fn is_key(&self, given: &[u8]) -> bool {
+        // Compared to the end, so the time taken says nothing about the key.
+        !self.key.is_empty()
+            && given.len() == self.key.len()
+            && given.iter().zip(self.key.as_bytes()).fold(0, |rest, (a, b)| rest | (a ^ b)) == 0
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Admitted {
+    /// Path and query as the server gets them.
+    path: String,
+    /// The key stood in the path, so an address the server answers with needs it too.
+    key_in_path: bool,
+    /// The app itself; everybody else is here because the switch is on.
+    app: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Refusal {
+    /// The switch would not help: a web page, or a wrong key.
+    Never,
+    /// Another program while the door is closed.
+    Closed,
+}
+
+impl Refusal {
+    fn text(&self) -> &'static str {
+        match self {
+            Self::Never => "This private tunnel only serves the Wabi app\n",
+            Self::Closed => "This private tunnel only serves the Wabi app. To let other programs on this computer use it, open Wabi on this computer, go to Settings > Privacy & security > Private access and turn on \"Let other programs on this computer use private access\".\n",
+        }
+    }
+}
+
+/// Browsers say when a page of another site asks; other programs do not. This
+/// catches what carries no `Origin`, such as a picture in a foreign page.
+fn asked_by_another_site(headers: &http::HeaderMap, listen_port: u16) -> bool {
+    let foreign_site = headers.get_all("sec-fetch-site").iter().any(|site| site != "none" && site != "same-origin");
+    let foreign_referer = headers.get_all(header::REFERER).iter().any(|referer| {
+        let own = [format!("http://127.0.0.1:{listen_port}/"), format!("http://localhost:{listen_port}/")];
+        !referer.to_str().is_ok_and(|referer| own.iter().any(|own| referer.starts_with(own)))
+    });
+    foreign_site || foreign_referer
+}
+
+fn admit(door: &Door, uri: &http::Uri, headers: &http::HeaderMap) -> Result<Admitted, Refusal> {
+    if !admitted_host_and_origin(headers, door.listen_port, door.development) {
+        return Err(Refusal::Never);
+    }
+    let asked = uri.path_and_query().map(|asked| asked.as_str()).unwrap_or("/");
+    if let Some(rest) = asked.strip_prefix(KEY_PREFIX) {
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        if !door.is_key(&rest.as_bytes()[..end]) {
+            return Err(Refusal::Never);
+        }
+        let rest = &rest[end..];
+        let path = if rest.starts_with('/') { rest.to_string() } else { format!("/{rest}") };
+        return Ok(Admitted { path, key_in_path: true, app: true });
+    }
+    let path = asked.to_string();
+    let mut given = headers.get_all(KEY_HEADER).iter();
+    if let Some(key) = given.next() {
+        return if given.next().is_none() && door.is_key(key.as_bytes()) {
+            Ok(Admitted { path, key_in_path: false, app: true })
+        } else {
+            Err(Refusal::Never)
+        };
+    }
+    if asked_by_another_site(headers, door.listen_port) {
+        return Err(Refusal::Never);
+    }
+    if *door.open.borrow() {
+        Ok(Admitted { path, key_in_path: false, app: false })
+    } else {
+        Err(Refusal::Closed)
+    }
+}
+
+fn refused(why: Refusal) -> Response<PBody> {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
         .body(
-            http_body_util::Full::new(Bytes::from_static(b"This private tunnel only serves the Wabi app"))
+            http_body_util::Full::new(Bytes::from_static(why.text().as_bytes()))
                 .map_err(|never| match never {})
                 .boxed(),
         )
         .expect("static response")
+}
+
+/// The app's page asked with the key in the address, so it needs the key in the
+/// address it is sent on to, if that is still this server.
+fn onward(location: &http::HeaderValue, target: &str, key: &str) -> Option<http::HeaderValue> {
+    let location = location.to_str().ok()?;
+    let path = match location.strip_prefix(&format!("http://{target}")) {
+        Some("") => "/",
+        Some(path) if path.starts_with(['/', '?', '#']) => path,
+        Some(_) => return None,
+        None if location.starts_with('/') && !location.starts_with("//") => location,
+        None => return None,
+    };
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    http::HeaderValue::from_str(&format!("{KEY_PREFIX}{key}{slash}{path}")).ok()
+}
+
+/// The server and nothing else: a redirect goes back to whoever asked, and this
+/// forwarder never follows one to another place.
+fn upstream_client(builder: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
+    builder.redirect(reqwest::redirect::Policy::none()).build()
 }
 
 /// Run the forwarder on a pre-bound loopback listener until `shutdown` fires.
@@ -100,13 +228,13 @@ pub async fn run(
     listener: TcpListener,
     target_authority: String,
     socks_port: u16,
+    door: Door,
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let listen = listener.local_addr()?;
-    let listen_port = listen.port();
-    let development = cfg!(debug_assertions);
+    let door = Arc::new(door);
     let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{socks_port}"))?;
-    let client = reqwest::Client::builder().proxy(proxy).build()?;
+    let client = upstream_client(reqwest::Client::builder().proxy(proxy))?;
     log::info!("[tailcat-proxy] forwarder on {listen} -> {target_authority} via socks:{socks_port}");
     loop {
         tokio::select! {
@@ -125,13 +253,15 @@ pub async fn run(
                 };
                 let client = client.clone();
                 let target = target_authority.clone();
+                let door = door.clone();
                 tokio::spawn(async move {
                     let service = service_fn(move |req| {
                         let client = client.clone();
                         let target = target.clone();
+                        let door = door.clone();
                         async move {
                             Ok::<_, std::convert::Infallible>(
-                                proxy_one(client, target, listen_port, development, req).await,
+                                proxy_one(client, target, door, req).await,
                             )
                         }
                     });
@@ -149,14 +279,14 @@ pub async fn run(
 async fn proxy_one(
     client: reqwest::Client,
     target: String,
-    listen_port: u16,
-    development: bool,
+    door: Arc<Door>,
     req: Request<Incoming>,
 ) -> Response<PBody> {
-    if !admitted_host_and_origin(req.headers(), listen_port, development) {
-        return refused();
-    }
-    match proxy_inner(client, &target, req).await {
+    let admitted = match admit(&door, req.uri(), req.headers()) {
+        Ok(admitted) => admitted,
+        Err(why) => return refused(why),
+    };
+    match proxy_inner(client, &target, &door, admitted, req).await {
         Ok(res) => res,
         Err(e) => {
             log::warn!("[tailcat-proxy] error: {e}");
@@ -171,25 +301,26 @@ async fn proxy_one(
 async fn proxy_inner(
     client: reqwest::Client,
     target: &str,
+    door: &Door,
+    admitted: Admitted,
     req: Request<Incoming>,
 ) -> anyhow::Result<Response<PBody>> {
     let (mut parts, body) = req.into_parts();
     let server_upgrade = parts.extensions.remove::<OnUpgrade>();
     let upgrading = server_upgrade.is_some();
 
-    let path = parts
-        .uri
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| "/".to_string());
-    let url: reqwest::Url = format!("http://{target}{path}").parse()?;
+    let url: reqwest::Url = format!("http://{target}{}", admitted.path).parse()?;
 
     let mut builder = client.request(
         reqwest::Method::from_bytes(parts.method.as_str().as_bytes())?,
         url,
     );
     for (name, value) in parts.headers.iter() {
-        if is_hop_by_hop(name, upgrading) || name == header::HOST {
+        if is_hop_by_hop(name, upgrading) || name == header::HOST || name == KEY_HEADER {
+            continue;
+        }
+        // A file loaded with the key can name its own address when it asks for another.
+        if name == header::REFERER && value.as_bytes().windows(door.key.len().max(1)).any(|part| door.is_key(part)) {
             continue;
         }
         builder = builder.header(name, value);
@@ -202,14 +333,19 @@ async fn proxy_inner(
     let stream = body.into_data_stream();
     let builder = builder.body(reqwest::Body::wrap_stream(stream));
 
-    let cres = builder.send().await?;
+    // The address stays out of the error: it can hold a signed file link.
+    let cres = builder.send().await.map_err(reqwest::Error::without_url)?;
     let status = cres.status();
     let is_101 = status == StatusCode::SWITCHING_PROTOCOLS;
     let mut headers: Vec<(http::HeaderName, http::HeaderValue)> = Vec::new();
     for (name, value) in cres.headers().iter() {
-        if !is_hop_by_hop(name, is_101) {
-            headers.push((name.clone(), value.clone()));
+        if is_hop_by_hop(name, is_101) {
+            continue;
         }
+        let onward = (admitted.key_in_path && name == header::LOCATION)
+            .then(|| onward(value, target, &door.key))
+            .flatten();
+        headers.push((name.clone(), onward.unwrap_or_else(|| value.clone())));
     }
     // upgrade(self) consumes the response — split it last.
     let (client_upgrade, body_stream) = if is_101 {
@@ -236,6 +372,7 @@ async fn proxy_inner(
         // The downstream handle belongs to the incoming request, not the
         // response we constructed. Keep it paired with reqwest's upstream IO.
         if let (Some(su), Some(cu)) = (server_upgrade, client_upgrade) {
+            let mut open = door.open.clone();
             tokio::spawn(async move {
                 let server_io = match su.await {
                     Ok(io) => io,
@@ -255,8 +392,19 @@ async fn proxy_inner(
                 // reqwest::Upgraded already speaks tokio traits.
                 let mut server_io = TokioIo::new(server_io);
                 let mut client_io = client_io;
-                if let Err(e) = copy_bidirectional(&mut server_io, &mut client_io).await {
-                    log::debug!("[tailcat-proxy] tunnel closed: {e}");
+                // Closing the door also ends what another program has open.
+                let closed = async {
+                    if admitted.app || open.wait_for(|open| !open).await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                };
+                tokio::select! {
+                    done = copy_bidirectional(&mut server_io, &mut client_io) => {
+                        if let Err(e) = done {
+                            log::debug!("[tailcat-proxy] tunnel closed: {e}");
+                        }
+                    }
+                    _ = closed => log::info!("[tailcat-proxy] the door was closed: another program's connection ended"),
                 }
             });
         }
@@ -309,12 +457,15 @@ mod upgrade_tests {
             let (stream, _peer) = proxy_listener.accept().await.unwrap();
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
             let target = target.to_string();
-            let listen_port = proxy_address.port();
+            let door = Arc::new(Door {
+                listen_port: proxy_address.port(), development: false, key: "k".repeat(64), open: watch::channel(true).1,
+            });
             let service = service_fn(move |req| {
                 let client = client.clone();
                 let target = target.clone();
+                let door = door.clone();
                 async move {
-                    Ok::<_, std::convert::Infallible>(proxy_one(client, target, listen_port, false, req).await)
+                    Ok::<_, std::convert::Infallible>(proxy_one(client, target, door, req).await)
                 }
             });
             hyper::server::conn::http1::Builder::new()
@@ -409,102 +560,231 @@ mod admission_tests {
 }
 
 #[cfg(test)]
-mod refusal_tests {
+mod door_tests {
     use super::*;
     use std::net::SocketAddr;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::Mutex;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
-    async fn counting_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+    const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    const WEB_PAGE: &str = "This private tunnel only serves the Wabi app\n";
+
+    /// A stand-in server that writes down each request as it arrives: `/path`, then its headers.
+    async fn upstream() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let count = Arc::new(AtomicUsize::new(0));
-        let seen = count.clone();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
         tokio::spawn(async move {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
-                let seen = seen.clone();
+                let log = log.clone();
                 tokio::spawn(async move {
-                    let service = service_fn(move |_req: Request<Incoming>| {
-                        seen.fetch_add(1, Ordering::SeqCst);
+                    let service = service_fn(move |mut req: Request<Incoming>| {
+                        log.lock().unwrap().push(format!("{} {:?}", req.uri(), req.headers()));
                         async move {
-                            Ok::<_, std::convert::Infallible>(
-                                Response::builder().status(StatusCode::OK).body(empty()).unwrap(),
-                            )
+                            let answer = Response::builder();
+                            let answer = match req.uri().path() {
+                                "/moved" => answer.status(StatusCode::FOUND).header(header::LOCATION, "/there?a=1"),
+                                "/elsewhere" => answer.status(StatusCode::FOUND).header(header::LOCATION, "http://other.example/x"),
+                                "/socket" => {
+                                    let upgrade = hyper::upgrade::on(&mut req);
+                                    tokio::spawn(async move {
+                                        let mut io = TokioIo::new(upgrade.await.unwrap());
+                                        let mut byte = [0];
+                                        while io.read_exact(&mut byte).await.is_ok() { io.write_all(&byte).await.unwrap(); }
+                                    });
+                                    answer.status(StatusCode::SWITCHING_PROTOCOLS)
+                                        .header(header::CONNECTION, "upgrade").header(header::UPGRADE, "echo")
+                                }
+                                _ => answer,
+                            };
+                            Ok::<_, std::convert::Infallible>(answer.body(empty()).unwrap())
                         }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(stream), service)
+                        .with_upgrades()
                         .await;
                 });
             }
         });
-        (address, count)
+        (address, seen)
     }
 
-    async fn forwarder(target: SocketAddr) -> SocketAddr {
+    /// A SOCKS proxy that leads to `target` wherever it is asked to go, as Tailcat does for the server's name.
+    async fn socks(target: SocketAddr) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
             loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let client = client.clone();
-                let target = target.to_string();
-                let listen_port = address.port();
+                let (mut stream, _) = listener.accept().await.unwrap();
                 tokio::spawn(async move {
-                    let service = service_fn(move |req| {
-                        let client = client.clone();
-                        let target = target.clone();
-                        async move {
-                            Ok::<_, std::convert::Infallible>(
-                                proxy_one(client, target, listen_port, false, req).await,
-                            )
-                        }
-                    });
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await;
+                    let mut head = [0; 2];
+                    stream.read_exact(&mut head).await.unwrap();
+                    stream.read_exact(&mut vec![0; head[1] as usize]).await.unwrap();
+                    stream.write_all(&[5, 0]).await.unwrap();
+                    let mut asked = [0; 5];
+                    stream.read_exact(&mut asked).await.unwrap();
+                    assert_eq!(asked[3], 3, "asked by name");
+                    let mut name = vec![0; asked[4] as usize + 2];
+                    stream.read_exact(&mut name).await.unwrap();
+                    assert_eq!(&name[..asked[4] as usize], b"server.tailcat");
+                    stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+                    let mut server = TcpStream::connect(target).await.unwrap();
+                    let _ = copy_bidirectional(&mut stream, &mut server).await;
                 });
             }
         });
-        address
+        port
     }
 
-    async fn send(proxy: SocketAddr, host: &str, origin: Option<&str>) -> String {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let mut stream = TcpStream::connect(proxy).await.unwrap();
-            let origin = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
-            let request = format!("GET /api/health HTTP/1.1\r\nHost: {host}\r\n{origin}Connection: close\r\n\r\n");
-            stream.write_all(request.as_bytes()).await.unwrap();
-            let mut response = Vec::new();
-            stream.read_to_end(&mut response).await.unwrap();
-            String::from_utf8_lossy(&response).into_owned()
-        })
-        .await
-        .expect("forwarder must answer")
+    struct Setup { door: SocketAddr, seen: Arc<Mutex<Vec<String>>>, open: watch::Sender<bool>, _stop: watch::Sender<bool> }
+
+    /// The forwarder as the app runs it, in front of the stand-ins.
+    async fn setup(open: bool) -> Setup {
+        let (server, seen) = upstream().await;
+        let socks = socks(server).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let door = listener.local_addr().unwrap();
+        let (open, is_open) = watch::channel(open);
+        let (stop, stopped) = watch::channel(false);
+        tokio::spawn(run(listener, "server.tailcat:80".into(), socks, Door::new(door.port(), KEY.into(), is_open), stopped));
+        Setup { door, seen, open, _stop: stop }
+    }
+
+    impl Setup {
+        async fn ask(&self, path: &str, headers: &[&str]) -> String {
+            self.ask_as(&format!("127.0.0.1:{}", self.door.port()), path, headers).await
+        }
+        async fn ask_as(&self, host: &str, path: &str, headers: &[&str]) -> String {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let mut stream = TcpStream::connect(self.door).await.unwrap();
+                let extra: String = headers.iter().map(|header| format!("{header}\r\n")).collect();
+                stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n").as_bytes()).await.unwrap();
+                let mut answer = Vec::new();
+                stream.read_to_end(&mut answer).await.unwrap();
+                String::from_utf8_lossy(&answer).into_owned()
+            }).await.expect("the forwarder answers")
+        }
+        fn asked(&self) -> Vec<String> { std::mem::take(&mut self.seen.lock().unwrap()) }
+        /// Refused, and the server never heard of it.
+        fn refused(&self, answer: &str, body: &str) {
+            assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+            assert!(answer.ends_with(body), "{answer}");
+            assert!(!answer.contains(KEY), "{answer}");
+            assert_eq!(self.asked(), Vec::<String>::new());
+        }
+        async fn socket(&self, path: &str) -> TcpStream {
+            let mut stream = TcpStream::connect(self.door).await.unwrap();
+            stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: upgrade\r\nUpgrade: echo\r\n\r\n", self.door.port()).as_bytes()).await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") { head.push(stream.read_u8().await.unwrap()); }
+            assert!(head.starts_with(b"HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
+            stream
+        }
+    }
+    fn keyed(path: &str) -> String { format!("{KEY_PREFIX}{KEY}{path}") }
+
+    #[tokio::test]
+    async fn a_closed_door_needs_the_key() {
+        let it = setup(false).await;
+        for headers in [&[][..], &["Origin: tauri://localhost"], &["Sec-Fetch-Site: none"]] {
+            let answer = it.ask("/api/x", headers).await;
+            assert!(answer.contains("Let other programs on this computer use private access"), "names the switch: {answer}");
+            it.refused(&answer, ".\n");
+        }
+        it.refused(&it.ask("/api/x", &["Sec-Fetch-Site: cross-site"]).await, WEB_PAGE);
+        for headers in [&[][..], &["Origin: tauri://localhost"], &["Sec-Fetch-Site: cross-site", "Referer: tauri://localhost/"]] {
+            assert!(it.ask(&keyed("/api/x?a=1"), headers).await.starts_with("HTTP/1.1 200"));
+            let asked = it.asked();
+            assert_eq!(asked.len(), 1);
+            assert!(asked[0].starts_with("/api/x?a=1 "), "the key is taken off: {}", asked[0]);
+            assert!(!asked[0].contains(KEY), "{}", asked[0]);
+        }
     }
 
     #[tokio::test]
-    async fn refused_requests_never_reach_the_private_server() {
-        let (upstream, count) = counting_upstream().await;
-        let proxy = forwarder(upstream).await;
-        let own_host = format!("127.0.0.1:{}", proxy.port());
+    async fn a_wrong_or_misplaced_key_is_no_key() {
+        for open in [false, true] {
+            let it = setup(open).await;
+            let wrong = KEY.replace("00", "01");
+            for path in [
+                format!("{KEY_PREFIX}{wrong}/api/x"), format!("{KEY_PREFIX}/api/x"), KEY_PREFIX.to_string(),
+                format!("{KEY_PREFIX}{}/api/x", &KEY[1..]), format!("{KEY_PREFIX}{KEY}0/api/x"), format!("{KEY_PREFIX}{}/api/x", KEY.to_uppercase()),
+            ] {
+                it.refused(&it.ask(&path, &[]).await, WEB_PAGE);
+            }
+            it.refused(&it.ask("/api/x", &[&format!("{KEY_HEADER}: {wrong}")]).await, WEB_PAGE);
+            it.refused(&it.ask("/api/x", &[&format!("{KEY_HEADER}: {KEY}"), &format!("{KEY_HEADER}: {KEY}")]).await, WEB_PAGE);
+        }
+        let it = setup(false).await;
+        for path in [format!("/api/x?key={KEY}"), format!("/x{}", keyed("/api/x")), format!("/{}", keyed("/api/x"))] {
+            it.refused(&it.ask(&path, &[]).await, ".\n");
+        }
+    }
 
-        let rebound = send(proxy, &format!("attacker.example:{}", proxy.port()), None).await;
-        assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
-        assert!(rebound.contains("This private tunnel only serves the Wabi app"), "{rebound}");
-        assert_eq!(count.load(Ordering::SeqCst), 0);
+    #[tokio::test]
+    async fn an_open_door_lets_programs_in_and_web_pages_not() {
+        let it = setup(true).await;
+        assert!(it.ask("/api/x", &[]).await.starts_with("HTTP/1.1 200"));
+        assert!(it.ask("/api/x", &["Sec-Fetch-Site: none"]).await.starts_with("HTTP/1.1 200"), "an address typed into a browser");
+        assert_eq!(it.asked().len(), 2);
+        for headers in [&["Origin: https://evil.example"][..], &["Origin: null"], &["Sec-Fetch-Site: cross-site"], &["Sec-Fetch-Site: same-site"], &["Referer: https://evil.example/"]] {
+            it.refused(&it.ask("/api/x", headers).await, WEB_PAGE);
+        }
+        let rebound = format!("attacker.example:{}", it.door.port());
+        it.refused(&it.ask_as(&rebound, "/api/x", &[]).await, WEB_PAGE);
+        // The key does not help a page that got hold of it.
+        it.refused(&it.ask_as(&rebound, &keyed("/api/x"), &[]).await, WEB_PAGE);
+        it.refused(&it.ask(&keyed("/api/x"), &["Origin: https://evil.example"]).await, WEB_PAGE);
+    }
 
-        let foreign = send(proxy, &own_host, Some("https://evil.example")).await;
-        assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
-        assert_eq!(count.load(Ordering::SeqCst), 0);
+    #[tokio::test]
+    async fn the_switch_works_at_once_and_ends_open_connections_of_others() {
+        let it = setup(true).await;
+        let mut other = it.socket("/socket").await;
+        let mut app = it.socket(&keyed("/socket")).await;
+        for stream in [&mut other, &mut app] {
+            stream.write_all(b"a").await.unwrap();
+            assert_eq!(stream.read_u8().await.unwrap(), b'a');
+        }
+        it.asked();
+        it.open.send_replace(false);
+        let ended = tokio::time::timeout(Duration::from_secs(5), other.read_u8()).await.expect("ends");
+        assert!(ended.is_err());
+        it.refused(&it.ask("/api/x", &[]).await, ".\n");
+        app.write_all(b"b").await.unwrap();
+        assert_eq!(app.read_u8().await.unwrap(), b'b', "the app's own connection stays");
+    }
 
-        let app = send(proxy, &own_host, Some("tauri://localhost")).await;
-        assert!(app.starts_with("HTTP/1.1 200"), "{app}");
-        assert_eq!(count.load(Ordering::SeqCst), 1);
+    #[tokio::test]
+    async fn the_key_in_a_header_is_taken_off_and_never_passed_on() {
+        let it = setup(false).await;
+        assert!(it.ask("/api/x", &[&format!("X-Wabi-Tunnel-Key: {KEY}")]).await.starts_with("HTTP/1.1 200"));
+        let referer = format!("Referer: http://127.0.0.1:{}{}", it.door.port(), keyed("/style.css"));
+        assert!(it.ask(&keyed("/font"), &[&referer]).await.starts_with("HTTP/1.1 200"));
+        let asked = it.asked();
+        assert_eq!(asked.len(), 2);
+        assert!(asked.iter().all(|request| !request.contains(KEY)), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_keeps_the_key_and_is_never_followed_here() {
+        let it = setup(true).await;
+        let moved = it.ask(&keyed("/moved"), &[]).await.to_lowercase();
+        assert!(moved.contains(&format!("location: {}\r\n", keyed("/there?a=1"))), "{moved}");
+        assert!(it.ask("/moved", &[]).await.to_lowercase().contains("location: /there?a=1\r\n"));
+        let elsewhere = it.ask(&keyed("/elsewhere"), &[]).await.to_lowercase();
+        assert!(elsewhere.contains("location: http://other.example/x\r\n"), "{elsewhere}");
+        assert_eq!(it.asked().len(), 3);
+        // Written with the name the server is dialled by.
+        let onward = |location: &str| onward(&location.parse().unwrap(), "server.tailcat:80", "k").map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(onward("http://server.tailcat:80/a").as_deref(), Some("/_wabi-tunnel/k/a"));
+        assert_eq!(onward("http://server.tailcat:80").as_deref(), Some("/_wabi-tunnel/k/"));
+        assert_eq!(onward("http://server.tailcat:8080/a"), None);
+        assert_eq!(onward("//other.example/a"), None);
     }
 }
