@@ -175,7 +175,8 @@
 		if (localAddonControlMatches('translator_addon')) {
 			void ensureCommunityTranslatorConfig(true).then(() => {
 				loadTranslatorAddonSettings();
-				return checkTranslatorProvider();
+				// Switched off, it asks nobody: a browser may put a question about the local network.
+				return translatorMode === 'off' ? undefined : checkTranslatorProvider();
 			});
 		}
 		return () => window.removeEventListener(TRANSLATOR_SETTINGS_CHANGED_EVENT, refresh);
