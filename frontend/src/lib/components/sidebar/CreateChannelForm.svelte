@@ -177,6 +177,8 @@
 					</label>
 				{/each}
 			</div>
+			<!-- In full: the card has room for a few words only, and this kind changes who may write. -->
+			{#if newChannelType === 'announcement'}<p class="w-field-hint create-hint create-kind-means">{$_('cch.hint_announcement')}</p>{/if}
 		</fieldset>
 
 		{#if !isFolderType}

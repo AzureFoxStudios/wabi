@@ -50,6 +50,8 @@ Also verify a real client flow: log in, open/create a channel, send/read represe
 
 If the Authority is not ready locally, adding a tunnel, TURN server, or second machine only makes debugging harder.
 
+Now make recovery codes in Admin › People (the first-time set-up offers it too) and keep them away from this computer: they are the way back in after a [lost password](BACKUP_AND_RECOVERY.md#lost-password-of-the-owner).
+
 ## 3. Understand your data before exposing the server
 
 The default host state lives under:

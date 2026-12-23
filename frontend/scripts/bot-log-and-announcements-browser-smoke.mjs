@@ -94,7 +94,7 @@ try {
 	const form = ownerPage.locator('.create-channel-dialog');
 	const newChannel = () => ownerPage.evaluate(() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'announcement' } })));
 	await newChannel();
-	await form.getByText('Everyone can read, only moderators and above post').waitFor();
+	await form.locator('.create-kind-means', { hasText: 'Everyone can read, only moderators and above post' }).waitFor();
 	assert.ok(await form.getByRole('radio', { name: 'Announcements' }).isChecked());
 	await form.locator('#create-channel-name').fill('news-fixture');
 	await shot(ownerPage, 'new-announcements');
@@ -146,7 +146,9 @@ try {
 	for (const [code, hint] of [['es', 'Todos pueden leer'], ['th', 'ทุกคนอ่านได้'], ['en', 'Everyone can read']]) {
 		await language(ownerPage, code);
 		await newChannel();
-		await form.getByText(hint, { exact: false }).waitFor();
+		await form.locator('.create-kind-means', { hasText: hint }).waitFor();
+		await ownerPage.waitForTimeout(300); // the dialog fades in
+		assert.deepEqual(await form.locator('.create-kind-name').evaluateAll((names) => names.filter((name) => name.scrollWidth > name.clientWidth + 1).map((name) => name.textContent)), [], `a kind runs out of its card in ${code}`);
 		await noSideways(ownerPage, `the new channel form in ${code}`);
 		await shot(ownerPage, `new-announcements-phone-${code}`);
 	}

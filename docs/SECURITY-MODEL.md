@@ -989,11 +989,16 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   a transfer no previous owner can use `/api/auth/recover` to take the server
   back. The new owner issues their own codes. Unused invitations and helper
   codes of the old owner end too (section 4, "What a former owner keeps").
-- **`POST /api/admin/recovery-codes`** — **owner-only**. Returns a fresh set of
-  one-time codes (`state.rs:469` `generate_recovery_codes`). Shown once.
-- **`POST /api/auth/recover`** `{ "userId": <id>, "code": "..." }` — **public, no
+- **`POST /api/admin/recovery-codes`** — **owner-only**. Returns five new
+  one-time codes, once, and ends every older code, whoever holds it. `GET` on the same
+  path (owner-only) says how many of the owner's codes are unused, never a code.
+  Screen: Admin › People, and the last part of the first-time set-up.
+- **`POST /api/auth/recover`** `{ "code": "...", "newPassword": "..." }` — **public, no
   JWT**. Consumes a recovery code (`state.rs:485` `consume_recovery_code`),
-  reasserts ownership, and force-revokes all tokens. This is the escape hatch
+  reasserts ownership, and force-revokes all tokens. With `newPassword` the account also
+  gets that password in the same write, so a code helps an owner who cannot sign in. The code
+  alone says whose it is; a `userId` that is sent must match. Every refusal of a code is the
+  same 401. Screen: "I run this server and lost my password" on the sign-in page. This is the escape hatch
   when the password is lost but codes are available.
 
 Design principle: ownership is never "lost" as long as either recovery codes or
@@ -1002,7 +1007,8 @@ and end at the next transfer of ownership. If an attacker with the owner's
 password and a step-up token transfers ownership, the real owner's codes are
 spent too; recovery from that is the machine console (§7). Codes still work
 when the owner was replaced in any other way (for example by the operator
-reset, §7), until the next transfer.
+reset, §7), until the next transfer or until the new owner makes codes. Changing a password
+does not end codes: they are the way back when somebody else changed it.
 
 ---
 
@@ -1293,14 +1299,15 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/auth/register` | none | first registrant becomes owner |
 | POST | `/api/auth/login` | password | bcrypt verify; wrong ones are slowed (§6, Password guessing) |
 | POST | `/api/auth/logout` | bearer | ends the caller's sign-in (plain-`jti` tokens: revokes own `jti`) |
-| POST | `/api/auth/recover` | none | one-time recovery code → reassert owner |
+| POST | `/api/auth/recover` | none | one-time recovery code → reassert owner, and a new password when one is sent |
 | POST | `/api/auth/stepup` | bearer | password → 10-min step-up token; wrong ones are slowed for that sign-in |
 | POST | `/api/admin/users/clear-login-lockout` | admin | forgets wrong passwords counted for an account; same rank rule as `reset-password` |
 | POST | `/api/admin/revoke/user` | admin + **step-up** | cannot target the owner; only the owner can revoke another administrator's sessions |
 | POST | `/api/admin/revoke/token` | owner + **step-up** | by `jti`; ends the whole sign-in when the id carries one |
 | POST | `/api/admin/revoke/all` | owner + **step-up** | global epoch bump |
 | POST | `/api/admin/transfer-ownership` | owner + **step-up** | |
-| POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once |
+| GET | `/api/admin/recovery-codes` | owner | how many are unused |
+| POST | `/api/admin/recovery-codes` | owner + **step-up** | returns codes once, ends older ones |
 | POST | `/api/admin/users/reset-password` | admin + **step-up** | not self, owner or bot; only the owner can reset another admin; recorded in `staff-password-resets-v1.json` before the password changes (503 and no change if it cannot be recorded) |
 | GET | `/api/admin/users/password-resets` | owner | staff password resets, newest first: who, whom, when, and whether the member is still being told |
 | GET/POST | `/api/admin/policies/staff_peer_actions` | admin read; owner write; **step-up** (minted within 120 s) only to turn on | `{adminsOnAdmins}` stored with `changedBy`/`changedAt` in `admin_policies.json`; the rank checks treat any read error as off |
@@ -1337,9 +1344,9 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 ## 11. Recovery runbook (for operators)
 
 **Lost owner password, but have recovery codes:**
-1. `POST /api/auth/recover` with `userId` + a recovery code → ownership
-   reasserted, all tokens revoked.
-2. Log in fresh, rotate recovery codes via `/api/admin/recovery-codes`.
+1. On the sign-in page, "I run this server and lost my password": a code and a new
+   password → ownership reasserted, password changed, all tokens revoked.
+2. Sign in, look in Admin › People how many codes are left and make new ones if needed.
 
 Codes issued before a transfer of ownership no longer work, whoever holds
 them: the transfer spends them. After a transfer, only the new owner's codes recover the server.
@@ -1353,7 +1360,8 @@ them: the transfer spends them. After a transfer, only the new owner's codes rec
    `WABI_OPERATOR_PORT` is set) with the new owner `userId` → ownership
    reassigned, global tokens revoked. The same request on the main port gets
    403.
-3. Log in as the new owner.
+3. Log in as the new owner. This changes no password; how to get the old account back:
+   `docs/deployment/BACKUP_AND_RECOVERY.md`, "Lost password of the owner".
 
 **Suspected bearer-token theft:**
 1. `POST /api/auth/stepup` (re-prove password) → get step-up token.

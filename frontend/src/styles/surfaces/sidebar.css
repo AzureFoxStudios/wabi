@@ -890,6 +890,12 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 6px;
 }
+/* Two columns leave a phone no room for the names and hints. */
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
 :root .create-channel-dialog .create-kind {
 	display: grid;
 	grid-template-columns: 16px 20px minmax(0, 1fr);
