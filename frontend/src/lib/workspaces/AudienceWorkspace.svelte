@@ -15,7 +15,7 @@
 -->
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
-	import { captureScope, request, targets, presentationLink, WorkspaceError, OFFICE_TOOL_VIEW, type AudienceState, type AudienceSlide, type Scope } from './bridge';
+	import { captureScope, openWorkspace, request, targets, presentationLink, WorkspaceError, OFFICE_TOOL_VIEW, type AudienceState, type AudienceSlide, type Scope } from './bridge';
 	import AudienceSlideView from './AudienceSlide.svelte';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -28,6 +28,7 @@
 	import { serverMembers, currentUser } from '$lib/presenceIdentity';
 	import { toast } from '$lib/toast';
 	import { _ } from '$lib/i18n';
+	import { isMobile } from '$lib/layoutStoreStates';
 	import './workspace.css';
 	import './slides.css';
 	interface Question { id: string; slideId: string; authorUserId: number; authorName: string; body: string; createdAt: number; resolved: boolean; }
@@ -179,7 +180,8 @@
 		else { follow = false; independentId = id; }
 	}
 	function key(event: KeyboardEvent) {
-		if (!root?.contains(document.activeElement) && !document.fullscreenElement) return;
+		// Nothing has the keyboard right after the start or a click on the slide: then the keys are for the show.
+		if (document.activeElement && document.activeElement !== document.body && !root?.contains(document.activeElement) && !document.fullscreenElement) return;
 		if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
 		if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); move(1); }
 		else if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); move(-1); }
@@ -235,7 +237,13 @@
 		void command('handoff', { targetUserId: target });
 	}
 
+	/** A phone's bar has room for two: what ends the show or asks about it, and this menu with the rest. */
+	const browseAction = $derived(follow
+		? { id: 'browse', label: 'Browse independently', icon: 'columns' as const, onSelect: () => { follow = false; independentId = presentationState?.slideId ?? ''; } }
+		: { id: 'follow', label: 'Back to presenter', icon: 'present' as const, onSelect: () => { follow = true; independentId = presentationState?.slideId ?? ''; } });
 	const moreItems = $derived.by((): MenuEntry[] => [
+		...($isMobile && presentationState && !presentationState.ended ? [browseAction] : []),
+		...($isMobile ? [{ id: 'fullscreen', label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', icon: isFullscreen ? 'collapse' : 'expand', disabled: !selected, onSelect: () => void fullscreen() } satisfies MenuEntry] : []),
 		{ id: 'link', label: 'Copy presentation link', icon: 'link', onSelect: () => void copyLink() },
 		...(presenter
 			? [{ id: 'handoff', label: 'Pass control…', icon: 'users', hint: 'Your private notes stay here', disabled: busy, onSelect: () => { handoff = ''; handoffOpen = true; } } satisfies MenuEntry]
@@ -246,14 +254,10 @@
 		const state = presentationState;
 		if (!state) return [];
 		const list: StageHeaderAction[] = [];
-		if (!state.ended) {
-			list.push(follow
-				? { id: 'browse', label: 'Browse independently', icon: 'columns', variant: 'quiet', onSelect: () => { follow = false; independentId = state.slideId; } }
-				: { id: 'follow', label: 'Back to presenter', icon: 'present', variant: 'primary', onSelect: () => { follow = true; independentId = state.slideId; } });
-		}
+		if (!state.ended && !$isMobile) list.push({ ...browseAction, variant: follow ? 'quiet' : 'primary' });
 		if (!presenter) list.push({ id: 'questions', label: openQuestions ? `Questions, ${openQuestions} open` : 'Questions', icon: 'chat', iconOnly: true, pressed: columnOpen, onSelect: () => { columnOpen = !columnOpen; } });
-		list.push({ id: 'fullscreen', label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', icon: isFullscreen ? 'collapse' : 'expand', iconOnly: true, disabled: !selected, onSelect: () => void fullscreen() });
-		if (presenter) list.push({ id: 'end', label: 'End presentation', variant: 'danger', disabled: busy, onSelect: () => void command('end') });
+		if (!$isMobile) list.push({ id: 'fullscreen', label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', icon: isFullscreen ? 'collapse' : 'expand', iconOnly: true, disabled: !selected, onSelect: () => void fullscreen() });
+		if (presenter && !state.ended) list.push({ id: 'end', label: 'End presentation', variant: 'danger', disabled: busy, onSelect: () => void command('end') });
 		list.push({ id: 'more', label: 'Presentation options', icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
 		return list;
 	});
@@ -315,7 +319,7 @@
 							{#if displayPointer && follow && displayPointer.slideId === selected.id && !presentationState?.blank}<span class="laser-dot" style:left={`${displayPointer.x * 100}%`} style:top={`${displayPointer.y * 100}%`} aria-hidden="true"></span>{/if}
 						</div>
 					{:else if presentationState?.ended}
-						<div class="room-empty" role="status"><p class="room-empty__title">This presentation has ended</p><p class="room-empty__text">Your call, if you are in one, stays connected.</p></div>
+						<div class="room-empty" role="status"><p class="room-empty__title">This presentation has ended</p><p class="room-empty__text">Your call, if you are in one, stays connected.</p><button type="button" class="w-btn w-btn--quiet" onclick={() => openWorkspace('present')}>{$_('audience_ws.to_decks')}</button></div>
 					{:else}
 						<div class="room-empty" role="status"><p class="room-empty__title">Loading the approved slides…</p><p class="room-empty__text">The room shows only the slides the presenter approved.</p></div>
 					{/if}

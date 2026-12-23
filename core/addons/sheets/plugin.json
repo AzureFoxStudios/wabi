@@ -7,7 +7,7 @@
   "frontend": {
     "contributions": {
       "channelTypes": [],
-      "workspacePanels": ["workspace-sheets"],
+      "workspacePanels": [],
       "settingsPages": ["sheets"],
       "mobileTabs": ["workspace-sheets"]
     },
