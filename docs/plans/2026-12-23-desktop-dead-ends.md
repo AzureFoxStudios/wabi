@@ -145,6 +145,11 @@ Written down, not repaired:
 - **"Open in a new window"** would need the right to make windows. A page could then make any
   window, so a command that opens only Wabi's own pop-out is the better way. The new window
   also does not know a sign-in that is not remembered.
+  *On `design/polish-2026-12` (23 December) this is different:* that branch gives the main window
+  `core:webview:allow-create-webview-window` and offers the entry in the app. Its windows are named
+  `detached-…`, may only exchange events and close themselves, and borrow the main window's sign-in.
+  The objection above stands: the page could then make other windows too. The second reviewer and the
+  owner decide; see "One decision" in `2026-12-23-design-polish-handoff.md`.
 - **Steam games** would need `steam://run/<number>` in the list of links the app may hand over,
   for a button and never for a link in a message.
 - **"Export audience PDF" in Present** opens an empty window to print from. The app gets none, so

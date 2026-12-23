@@ -1,10 +1,26 @@
 # Design polish branch: hand-over (2026-12-23)
 
 `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
-that lift out and open in their own windows. It is based on `claude/bold-pasteur-gfch5s` at `4b5948ccb` and
-meant to go into it. The small branch `fix/desktop-questions-and-whiteboard` is already merged there.
+that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is merged in up to
+`466b6a61f`, and this branch is meant to go into it. The small branch
+`fix/desktop-questions-and-whiteboard` is already merged there.
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
+
+## One decision, for the second reviewer and the owner
+
+May the desktop app's page make windows? `2026-12-23-desktop-dead-ends.md` says no: a page with that right could
+make any window, and a command that opens only Wabi's own pop-out is better. This branch does give the main
+window that right (`core:webview:allow-create-webview-window`), because the pop-out windows need it, and offers
+"Open in a new window" in the app. What limits it today:
+
+- Only the window called `main` has the right. A pop-out may exchange events and close itself (`detached.json`),
+  and `own_page.rs` refuses native commands to other sites as before.
+- One place in the code makes windows (`windowing/panelWindows.ts`), always named `detached-…`. The test in
+  `nativeCommands.test.ts` that said "no window is made from the page" now checks all of this instead.
+
+If the answer is no: take the permission out and let `canOpenDetachedPanel` say no on the desktop. Panels still
+float and dock there. The command that opens only Wabi's pop-out can come later; it belongs in `lib.rs`.
 
 ## What changed
 
@@ -25,12 +41,32 @@ This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 - Desktop questions wait for an answer. Before, a ban or a delete could go ahead without one.
 - The note, document and code editors keep their layout in the desktop app.
 
-## Browser checks
+## Results
 
-All 56 were run together at `83ecc5437`, the last commit that changes the app; 53 passed. After that run `sign-out` and
-`signed-file-links` were tightened as told below; they pass, `sign-out` three times at once beside the other.
+The app's code is final at `875788423`; later commits change checks and documents only.
 
-Three checks were changed for this branch. Please look at them:
+| What | Result |
+|---|---|
+| Unit tests | 4,575 pass |
+| Type check | 0 errors, 65 warnings |
+| Python guards in `scripts/tests` | 715 run, none fail; 160 of them skipped, all because PowerShell is not installed here |
+| Browser checks, all 59 together | 56 pass |
+| The other three, on their own | `dm-friends-end-to-end` and `pointer-effects` pass in a full browser with a screen, `build-identity` in a build stamped with its commit |
+| Terminal client | 74 tests pass |
+| Desktop app, `desktop-panel-windows-smoke` (new) | passes |
+| Desktop app, `desktop-dead-ends-smoke` | all but the system's save window (2 steps) |
+| Desktop app, `desktop-own-pages-smoke` | all but a mouse click in a second window (1 step) |
+| Desktop app, `desktop-shell-native-smoke` | menu, server list, rail and Settings pass; stops at "Maximize window" |
+
+The desktop checks ran on a debug build, on a screen that shows one window at a time and always full size. The
+three steps of the second and third row fail the same way there with `466b6a61f` itself; the last one needs a window
+manager. Please run these three once on a normal screen. The server's own tests were not run here: outside
+`core/crates/wabi-tui`, `core/` is the same as in the base.
+
+An earlier version of this page said that `dm-friends`, `pointer-effects` and `build-identity` cannot pass on the test
+machine. That was wrong: they need the set-up above, and `dm-friends` also looked for the old badge's names.
+
+Checks of the other branch that were changed. Please look at them:
 
 - `sign-out`: its first step asked the server once, right after the sign-in page showed, and failed twice when
   other checks ran beside it. The page does not wait for the server (`handleLogout` is the same code in both
@@ -38,13 +74,11 @@ Three checks were changed for this branch. Please look at them:
   pop-out steps are new.
 - `signed-file-links` finds the picture viewer by its role and its button, not by class names this design does not
   have, and asks that the viewer and a pop-out window show the picture through its link.
-- `staff-notices` uses this design's class name for the storage page's heading.
-
-Three fail in the test machine's browser, as they did before: `dm-friends-end-to-end` (no service worker),
-`pointer-effects` (nothing is drawn) and `build-identity` (needs a version stamp).
-
-Unit tests, the type check and the terminal client's 71 tests pass. The server's own tests were not run here: outside
-`core/crates/wabi-tui`, `core/` is the same as in the base.
+- `staff-notices`, `member-ai-browser-smoke`, `desktop-dead-ends-smoke` and `dm-friends-end-to-end` look for this
+  design's names.
+- `nativeCommands.test.ts`: the window rule, see "One decision".
+- `volunteer-boosters-field` covers the access code in its pictures again and stops when it cannot find it. It
+  needs a second machine and was not run.
 
 ## The pop-out windows, after their security review
 
@@ -59,9 +93,18 @@ The review of `e5cbc1fbf` found the shape sound and asked for these. Please read
 - A sign-out in another window ends a pop-out of the same sign-in, and no other. It shows why it stopped
   in place of the chat. `sign-out-browser-smoke` proves it for a remembered and for a lent sign-in, and with a
   main window that changed accounts.
-- `authRefresh.ts`, `windowLink.ts`, `lib.rs` and the capability files were not touched for this.
+- `lib.rs`, `own_page.rs` and the capability files were not touched for this.
 - Pop-outs need no native command beyond the two that `own_page.rs` allows. Read from the code, not run: the 3D
   viewer and the layout fall back by themselves, and Tasks uses the native planner only on `/personal`.
+
+After the second review (`8d5f72386`, `ea31f4551`), which changed `detachedSession.ts`, `authRefresh.ts`,
+`authKeepAlive.ts`, `windowLink.ts`, `panelWindows.ts` and `hooks.client.ts`. Please read these six again:
+
+- A window that has stopped says goodbye once, is off the list and is given nothing more, so its panel opens again.
+- A pop-out drops the copies of refresh tokens it was born with, except a remembered one of its own server, and
+  renews for no other server. `/detached` opened in the app's own tab touches no stored sign-in.
+- The main window lists a pop-out, and follows its links, only when server and account are its own.
+- No menu offers a window on the desktop while the server's address is known to one window only.
 
 Changed tests: about forty test and check files that existed before were edited, most of them because
 markup, class names or wording moved. Please look at them for weakened checks:
@@ -75,10 +118,37 @@ Largest: `settingsFrameSource`, `settingsFrame`, `designLint`, `callShell`, `cal
 `ai-guardrails` and `project-worker-recovery` looked for native `<option>` elements; they open the app's
 menus now, including the one that proves another person is not offered your bot.
 
+## The second review, point by point
+
+| Point | What | Commit |
+|---|---|---|
+| 1 | Drafts survive float, dock and send | `d0b0e1ef8`, `a4e17ebd0` |
+| 2, 5, 6, 7 | Pop-out windows and their sign-in | `8d5f72386` |
+| 3 | The friends check and its badge | `6a817f268` |
+| 4, 17 | Terminal client: paging, who can read, a late answer, a crash | `27c5326ec` |
+| 8 | No window offered that would not work | `ea31f4551` |
+| 9, 10 | Float places belong to the account; an unsaved code edit is asked about | `d4ded9474` |
+| 11 | Pictures in the journal | `0bad8b83d` |
+| 12 | Every label has words, in three languages | `ea96793c1`, `1922f8f01` |
+| 13, 15 | Controls after Cancel; desktop settings before they are known | `a5e9aa24b` |
+| 14 | Somebody without media in a call | `ea96793c1` |
+| 16 | The access code in the field trial's pictures | `989226cdd` |
+
+What these do not cover:
+
+- **10:** a panel closed by the app itself, for example by going to another page, does not ask. The other side panels
+  (admin, media, reader, profile, tasks, calls) were searched for typed text they would lose; none was found.
+- **13:** the project picker in `LoreRepositoryWorkspace` is repaired, but nothing in the app opens it today.
+- **14:** the word shows whenever a person's tile has no media, and it is never wrong: everyone drawn in a call comes
+  from a list that always has their stream. For the same reason nothing in the app reaches it today, and the old
+  tile's "Disconnected" was out of reach too. People who are in the room but not connected get no tile
+  (`rosterParticipants` in `CallModal.svelte` is worked out and never used). Showing them is a decision of its own.
+
 ## Not tested
 
-A call through a real LiveKit server, the desktop update check, and, in the packaged desktop app, the
-whiteboard picture fix and the pop-out windows.
+A call through a real LiveKit server, the desktop update check, the packaged (release) desktop app, and the
+whiteboard picture fix in the desktop app. When the system's password store asks a question that nobody answers,
+the desktop app waits at "Checking your session"; that is older than this branch and was not changed.
 
 ## Next ideas
 
