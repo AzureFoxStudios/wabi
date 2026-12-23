@@ -10,7 +10,7 @@ machine, in a network without any way out. Nothing touched the live server.
 ## In plain words
 
 - **The update goes well.** No message, file, vote or setting was lost, there and back.
-- **The first start takes about three seconds longer than usual** with 100,000 messages, once. The server counts the forum votes again. After that it starts as before.
+- **The first start takes about two seconds longer than usual** with 100,000 messages, once. The server counts the forum votes again. After that it starts as before.
 - **Going back became easier.** After an ordinary stop the old version now always starts. Only after a crash, soon after somebody added a picture to an album, it does not.
 - **The backup right before the update is still the only way to get everything exactly as it was.**
 - **Tell your people one thing: old messages can be read again.** Before, a room showed its last 100 messages. Now everybody who may enter a room, guests too, can read back to the first message it still keeps.
@@ -25,7 +25,7 @@ machine, in a network without any way out. Nothing touched the live server.
    - Are there old rooms that new members or guests should not read back to the beginning? Set who may enter them, or how long they keep messages, now.
 2. **Write down which version runs now.** You need it to go back.
 3. **Stop the server and copy its data**, all of it, never single files: [the stopped backup](../deployment/BACKUP_AND_RECOVERY.md#safest-supported-backup-stop-copy-start). This takes longer than the update.
-4. **Put the new version in place and start it.** Give the first start time and do not stop it: 
+4. **Put the new version in place and start it.** Give the first start time, and do not stop it:
 
    | Messages on the server | First start | Every later start | Old version |
    |---|---|---|---|
