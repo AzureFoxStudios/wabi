@@ -108,6 +108,31 @@
 	font: var(--w-t-ui);
 }
 
+/* The same dialogs inside the app's dialog frame: it brings edge, size and title. */
+.planner-dialog.planner {
+	display: block;
+	height: auto;
+	overflow: visible;
+	background: none;
+}
+.planner .modal.modal--framed {
+	max-width: none;
+	max-height: none;
+	overflow: visible;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+.planner .modal--framed > form {
+	padding: 8px 24px 24px;
+}
+@media (pointer: coarse) {
+	.planner .modal--framed :is(.submit-btn, .cancel-btn, .delete-btn) {
+		height: 44px;
+	}
+}
+
 .planner .modal-header {
 	display: flex;
 	align-items: center;
