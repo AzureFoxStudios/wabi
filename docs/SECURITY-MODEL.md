@@ -403,6 +403,34 @@ Every request, on any bot, is also paused when the person who asked can no longe
 Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
 only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
+**A member's own AI** (on the audit branch only: not in `main`, not live; no app screen exists for it yet).
+A registered member asks for an AI account (`POST /api/bot/member-ai/request`), one open request at a time. Guests and
+bots cannot. Only the owner approves, with a password confirmation from the last two minutes, and once for each request.
+The member is then the AI's keeper. Nobody is given its key, and the owner's "new key" route refuses it, so until members
+can sign their AI in with Allow (not built) no program can use it.
+
+- **It reaches no further than its keeper.** At every request the server asks that the keeper is really in the room and can
+  open it now; seeing every room as an admin does not count. It writes only while the keeper is not timed out or muted
+  there and has accepted the rules. While the keeper is banned from the server, switched off or deleted, it is refused
+  everywhere. The AI is not told which of these it was.
+- **It obeys what every AI obeys**, asked about the AI account itself: human spaces, the pause of all bots, the limits,
+  Announcement rooms, word filters, the bot log. The keeper's rank lifts none of it.
+- **Only its keeper** opens a DM with it or adds it to a group. When the keeper leaves a group, it stays in the list and
+  can read nothing there.
+- **It is paid for by its keeper.** The owner cannot move that mark; the keeper alone shares it with a Project.
+- **Pause and retire.** The keeper and the owner each have a pause. To pause needs no password, to resume does. The owner retires it
+  for good: its key is off, it leaves every community room, and what it wrote stays. A write that was waiting when it was
+  paused is refused.
+- **The file** `bot_requests.json` says whose AI each is. Unreadable at the start: the server runs, requests, approvals and pauses
+  answer 503, and **every** bot is refused, because the server cannot tell whose it is. The owner can still switch off any bot, retire, and act
+  as staff. Damaged or taken away while the server runs: members' AIs are refused, the owner's go on.
+- **What it does not stop:** a file whose fingerprint or open link the AI knows, as for every signed-in account; what the
+  AI already read; whoever runs the server. A room's list still names the AI while its keeper is away.
+
+Rules in `member_ai.rs`, who ranks above an AI in [ROLES.md](architecture/ROLES.md#ai-accounts-who-stands-above-them), design in
+[the plan](plans/2026-12-23-members-own-ai.md). Contracts: `tests/member_ai_contract.rs`, `tests/member_ai_reach_contract.rs`,
+`tests/member_ai_private_chats_contract.rs`, `tests/ai_keeper_rank_contract.rs`.
+
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
 in `main`, not live). A bot's message counts as a call too, but only in a community
 room with its own mark "AI space", while the owner's switch `bot_wake` is on, and

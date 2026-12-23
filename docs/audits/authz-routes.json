@@ -886,6 +886,55 @@
   },
   {
    "method": "POST",
+   "path": "/bot/member-ai/approve",
+   "handler": "approve",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/deny",
+   "handler": "deny",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/member-ai/mine",
+   "handler": "mine",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/pause",
+   "handler": "pause",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/request",
+   "handler": "request",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/member-ai/requests",
+   "handler": "requests",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/retire",
+   "handler": "retire",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
    "path": "/bot/project-access",
    "handler": "handle_project_access",
    "source": "core/crates/wabi-server/src/api/bots.rs",
@@ -2086,6 +2135,13 @@
    "path": "/push/vapid-public-key",
    "handler": "get_vapid_public_key",
    "source": "core/crates/wabi-server/src/api/push.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/server-center/ai-accounts/{bot_user_id}/remove-from-room",
+   "handler": "super::member_ai::remove_from_room",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
    "gate": null
   },
   {

@@ -9480,6 +9480,7 @@
     "other_room_ai_marks": "Salas con ajuste propio de IA",
     "other_bot_rooms": "Las salas que puede abrir cada bot y dónde puede publicar sin que lo llamen",
     "other_bot_sponsors": "Qué miembro paga cada bot y con qué proyectos lo comparte (Proyecto, página Asistente)",
+    "other_member_ais": "Las IA propias de los miembros: quién pidió una, de quién es cada una y cuáles están en pausa",
     "other_ai_connections": "Aplicaciones de IA conectadas, incluidas las IA de los miembros",
     "other_invitations": "Invitaciones",
     "other_lore_roles": "Roles de Lore",
