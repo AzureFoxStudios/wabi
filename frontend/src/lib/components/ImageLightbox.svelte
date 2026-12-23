@@ -115,15 +115,45 @@
 	const local = $derived(!shown || staysOnDevice(shown));
 	async function copyLink(): Promise<void> {
 		if (!shown || local || !navigator.clipboard) return;
-		await navigator.clipboard.writeText(shown).catch((error) => console.warn('Failed to copy image link:', error));
+		try {
+			await navigator.clipboard.writeText(shown);
+			toast($_('image_viewer.link_copied'));
+		} catch (error) {
+			console.warn('Failed to copy image link:', error);
+			toast($_('image_viewer.copy_failed'), { tone: 'error' });
+		}
+	}
+	/** Browsers put only PNG on the clipboard; any other picture is drawn as one first. */
+	async function asPng(blob: Blob): Promise<Blob> {
+		if (blob.type === 'image/png') return blob;
+		const picture = await createImageBitmap(blob);
+		const canvas = document.createElement('canvas');
+		canvas.width = picture.width;
+		canvas.height = picture.height;
+		canvas.getContext('2d')!.drawImage(picture, 0, 0);
+		picture.close();
+		return new Promise((resolve, reject) => canvas.toBlob((png) => (png ? resolve(png) : reject(new Error('No PNG'))), 'image/png'));
+	}
+	async function download(): Promise<void> {
+		if (!shown) return;
+		try {
+			const response = await fetchUpload(shown);
+			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
+			const address = URL.createObjectURL(await response.blob());
+			Object.assign(document.createElement('a'), { href: address, download: name }).click();
+			setTimeout(() => URL.revokeObjectURL(address), 60_000);
+		} catch (error) {
+			console.warn('Failed to download image:', error);
+			toast($_('image_viewer.download_failed'), { tone: 'error' });
+		}
 	}
 	async function copyImage(): Promise<void> {
 		if (!shown || !navigator.clipboard || typeof ClipboardItem === 'undefined') return copyLink();
 		try {
 			const response = await fetchUpload(shown);
 			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
-			const blob = await response.blob();
-			await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
+			await navigator.clipboard.write([new ClipboardItem({ 'image/png': await asPng(await response.blob()) })]);
+			toast($_('image_viewer.image_copied'));
 		} catch (error) {
 			console.warn('Failed to copy image, falling back to link copy:', error);
 			await copyLink();
@@ -168,6 +198,7 @@
 				triggerLabel={$_('messages.viewer.more_actions')}
 				align="end"
 				items={[
+					{ id: 'download', label: $_('files_ws.download'), icon: 'download', onSelect: () => void download() },
 					...(local ? [] : [{ id: 'link', label: $_('messages.viewer.copy_image_link'), icon: 'link', onSelect: () => void copyLink() }] as const),
 					{ id: 'image', label: $_('messages.viewer.copy_image'), icon: 'copy', onSelect: () => void copyImage() },
 					...(local ? [] : [{ id: 'search', label: $_('messages.viewer.reverse_search'), icon: 'search', onSelect: reverseSearch }] as const)
