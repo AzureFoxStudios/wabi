@@ -1,7 +1,7 @@
 import { get, readable } from 'svelte/store';
 import { activeServerUrl, normalizeServerUrl } from '../serverUrl';
 import { currentUser } from '../presenceIdentity';
-import { authSessionGeneration, clearAuthSession, currentSignInId, getAuthToken, getGuestSessionId, getStoredDbUserId, onAuthSessionCleared } from '../authSession';
+import { authSessionGeneration, clearAuthSession, currentSignInId, getAuthToken, getGuestSessionId, getStoredDbUserId, isTemporaryGuestSession, onAuthSessionCleared } from '../authSession';
 import { NotebookError, type NotebookOwner } from './types';
 
 export interface NotebookOwnerState {
@@ -40,6 +40,8 @@ function identity(): Identity {
 	if (token) {
 		// A socket from a previous account/server can briefly remain mounted.
 		// Stored identity belongs to the explicitly scoped authentication record.
+		// A guest carries a token but never a stored account: theirs is the live one.
+		if (isTemporaryGuestSession(endpoint) && user?.isRegistered === false && liveId) return { server: endpoint, generation, kind: 'guest', id: `guest-account:${liveId}` };
 		if (!storedId || (liveId && liveId !== storedId) || user?.isRegistered === false) {
 			throw new NotebookError('unavailable', 'Waiting for your account identity before opening Notes.');
 		}
