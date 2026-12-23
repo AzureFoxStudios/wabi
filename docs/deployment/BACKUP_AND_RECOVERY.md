@@ -491,6 +491,7 @@ On the audit branch only, not in `main` yet. For a server that runs `f66c6aa` to
 | Whoever signs out in the web app * | The sign-in lived on at the server | It ends there too, with its other tabs | No setting |
 | A new member * | | Names that look like another account's are refused as before, now also with flags drawn alike | Admin, People, for all but the owner's and the service bot's name |
 | Guests * | Heard whom staff banned, muted or gave a role | Only what concerns themselves | No setting |
+| Everybody in a call through the relay * | A relay password lasted a day | Two hours; a running call goes on | No setting |
 | A member with a phone on private access * | Stayed connected after a server ban | Leaves at once | Lift the ban |
 | Whoever reports a deleted message | Got its text back | "No longer available" | No setting |
 | The owner | A server ban from before counted | None counts | No setting |

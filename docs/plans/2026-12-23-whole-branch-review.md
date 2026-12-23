@@ -12,7 +12,7 @@ A finding is only what was seen to happen. What was only read is listed as suspe
 
 - **The worst: the whole server could stand still for good.** Five ways were proved, each with two
   ordinary things at the same moment, for example deleting a message with a picture while staff ban somebody.
-  Only a restart helped. All five are repaired. Three of them were new on this branch.
+  Only a restart helped. All five are repaired. Three of them were new on this branch, two are in the live version.
 - **Anybody signed in, a guest too, could freeze the server and hold off their own ban**, with one request
   that never ends. Live has this too. Repaired.
 - **A deleted message could be read back** by reporting it. Live too. Repaired.
@@ -34,25 +34,25 @@ The tests are in `whole_branch_review_contract.rs`, `events_meet_sign_outs_contr
 | 2 | Critical | A call request whose last byte never comes kept every ban waiting, and everybody behind the ban | The request is read whole first | **yes** | `24d2ecc` |
 | 3 | Critical | Picking a role by reaction while a sign-in is renewed: stood still for good | As 1 | **yes** | `8847982` |
 | 4 | Critical | Deleting a big private chat while a sign-in is renewed: the same | As 1 | no | `8847982` |
-| 5 | Critical | Opening a chat with one's own AI while a sign-in is renewed: the same | The event asks with the proof it holds | yes, by reading | `8847982` |
+| 5 | Critical | Opening a chat with one's own AI while a sign-in is renewed: the same | The event asks with the proof it holds | **yes** | `8847982` |
 | 6 | High, rare | The owner saves two settings at once while somebody signs out: the same | The password is checked before the settings are locked. Proved by script, no test | no | `8847982` |
-| 7 | High | A report about a deleted or run-out message answered with its full text, to members, guests and bots | "Message is no longer available to report" | **yes** | REPAIRS |
-| 8 | High | A server ban kept the owner out, and nobody in the app could lift it. Ownership could go to a banned account | No server ban counts for the owner. A banned account cannot be made the owner | **yes** | REPAIRS |
-| 9 | Medium | A former owner who was banned took the server back with an old recovery code after an operator reset | Refused like a wrong code while they are banned | **yes** | REPAIRS |
-| 10 | Medium | A request begun before a ban, a sign-out or a new bot key still wrote after it: shared notes, uploads, stored files, own settings, a room's name and keeping time | The sign-in is asked again when the body has arrived, for every route | **yes** | REPAIRS |
-| 11 | Medium | The same trick gave links that open files for hours after "sign out everywhere" | As 10, and the link is made while the sign-in is held | no | REPAIRS |
-| 12 | Medium | A banned person went on filling the disk with parts of an upload begun before | A ban ends it. A sign-in that merely ran out does not (answer 46) | **yes** | REPAIRS |
-| 13 | Medium | With "Admins can act on other admins" on, an admin undid the owner's ban of another admin: demote, then unban | A banned admin's role is the owner's to change | **yes** | REPAIRS |
-| 14 | Medium | A helper code of a banned or former admin still let a machine in, except for call relays | Every code is worth what its maker is worth now | **yes** | REPAIRS |
-| 15 | Medium | A former owner who was banned came in again with an invitation they had kept | An invitation of somebody banned lets nobody in | **yes** | REPAIRS |
-| 16 | Medium | A word filter with "ban", switched on for private chats, shut a member out of their own DM for good, and nobody could lift it | Staff above them lift it from a report about something they wrote there | **yes** | REPAIRS |
-| 17 | Medium | A shared AI invite that is marked for a member opened that member's other paid bot to everybody | The account of an invite does not count as the member it is marked for | no | REPAIRS |
-| 18 | Medium | An unfinished request, also of a stranger, stayed for ever. A live backup waits for every request | It ends with the time limit (30 seconds) | **yes** | REPAIRS |
-| 19 | Low | A moderator took a room they are not shown out of its folder, and could put a room into it | Only its place in the order can still be changed | **yes** | REPAIRS |
-| 20 | Low | A hidden voice room was given away by its AI mark | The room inside looks as if it stood alone | partly | REPAIRS |
-| 21 | Low | A member who became the owner could never resume their own AI that the former owner had paused | Resume ends both pauses | no | REPAIRS |
-| 22 | Low | No AI app could be connected while the last sign-out lies ahead of the clock, as after some restores | The approval gets that later time | **yes** | REPAIRS |
-| 23 | Low | A Lore role change that "could not be saved" held until the restart; a damaged file was replaced without a copy | It is taken back; a copy is kept | **yes** | REPAIRS |
+| 7 | High | A report about a deleted or run-out message answered with its full text, to members, guests and bots | "Message is no longer available to report" | **yes** | `408e7ee` |
+| 8 | High | A server ban kept the owner out, and nobody in the app could lift it. Ownership could go to a banned account | No server ban counts for the owner. A banned account cannot be made the owner | **yes** | `408e7ee` |
+| 9 | Medium | A former owner who was banned took the server back with an old recovery code after an operator reset | Refused like a wrong code while they are banned | **yes** | `408e7ee` |
+| 10 | Medium | A request begun before a ban, a sign-out or a new bot key still wrote after it: shared notes, uploads, stored files, own settings, a room's name and keeping time | The sign-in is asked again when the body has arrived, for every route | **yes** | `408e7ee` |
+| 11 | Medium | The same trick gave links that open files for hours after "sign out everywhere" | As 10, and the link is made while the sign-in is held | no | `408e7ee` |
+| 12 | Medium | A banned person went on filling the disk with parts of an upload begun before | A ban ends it. A sign-in that merely ran out does not (answer 46) | **yes** | `408e7ee` |
+| 13 | Medium | With "Admins can act on other admins" on, an admin undid the owner's ban of another admin: demote, then unban | A banned admin's role is the owner's to change | **yes** | `408e7ee` |
+| 14 | Medium | A helper code of a banned or former admin still let a machine in, except for call relays | Every code is worth what its maker is worth now | **yes** | `408e7ee` |
+| 15 | Medium | A former owner who was banned came in again with an invitation they had kept | An invitation of somebody banned lets nobody in | **yes** | `408e7ee` |
+| 16 | Medium | A word filter with "ban", switched on for private chats, shut a member out of their own DM for good, and nobody could lift it | Staff above them lift it from a report about something they wrote there | **yes** | `408e7ee` |
+| 17 | Medium | A shared AI invite that is marked for a member opened that member's other paid bot to everybody | The account of an invite does not count as the member it is marked for | no | `408e7ee` |
+| 18 | Medium | An unfinished request, also of a stranger, stayed for ever. A live backup waits for every request | It ends with the time limit (30 seconds; a file may take longer while it arrives) | **yes** | `408e7ee`, `db9ca57` |
+| 19 | Low | A moderator took a room they are not shown out of its folder, and could put a room into it | Only its place in the order can still be changed | **yes** | `408e7ee` |
+| 20 | Low | A hidden voice room was given away by its AI mark | The room inside looks as if it stood alone | partly | `408e7ee` |
+| 21 | Low | A member who became the owner could never resume their own AI that the former owner had paused | Resume ends both pauses | no | `408e7ee` |
+| 22 | Low | No AI app could be connected while the last sign-out lies ahead of the clock, as after some restores | The approval gets that later time | **yes** | `408e7ee` |
+| 23 | Low | A Lore role change that "could not be saved" held until the restart; a damaged file was replaced without a copy | It is taken back; a copy is kept | **yes** | `408e7ee` |
 
 The live version cannot be repaired piece by piece here: these repairs come with the update.
 
@@ -65,7 +65,6 @@ how bad it is, in the reviewer's view.
 |---|---|---|
 | Medium | **Bot keys outlive a handover.** A former owner who kept a bot's key reads and posts with it, also after they are banned and after "sign out everybody". Live too | Tell the new owner at the handover, with the list of bots to renew. Do not switch bots off by themselves |
 | Medium | **Unused invitations and helper codes of a former owner** work on as long as that person is not banned. Live too | End them with the handover, as recovery codes are |
-| Medium | **A live backup can be made to fail by a stranger.** Requests begun and not finished hold it up; it gives up after 15 seconds, and everybody waits that long. Repair 18 ends each after 30 seconds, but new ones can follow. Only where live checkpoints are set up. Live too | Do not count a request until its body is there |
 | Medium | **A room is announced before it can be hidden.** Everybody hears the name of a new room, and only then can its lowest role be set. Live too | Let the lowest role be chosen while making the room. Until then: neutral name, close it, rename it |
 | Medium | **A damaged `admin_policies.json` cannot be repaired in the app.** The owner gets in, but no setting can be saved, bots are paused and nobody can join | "Start again" for the owner, with a copy kept and the strict values, as for `ai_spaces.json` |
 | Medium | **Nine damaged small files keep the server from starting**, even the switch for volunteer boosting, and some errors do not name the file. Meant so for most of them | Name the file in every message and in the log; a damaged switch means off |
@@ -89,6 +88,8 @@ how bad it is, in the reviewer's view.
 
 | What | What would settle it |
 |---|---|
+| A request of the live connection (`/socket.io`) that never ends still holds up a live backup | Such a request during a backup |
+| Packing a Lore project for download holds up everybody meanwhile | A big project |
 | A signed Lore download link works up to an hour after a sign-out or a new bot key | A server with the Lore add-on |
 | `blob_registry.json` and `media_rooms.json` say "saved" when they were not | Make them unwritable, then upload |
 | The experimental standby copy lacks some newer files (`upload_closings.json`, `ai_spaces.json.damaged`, `tailcat/`) | A run with two servers |
@@ -192,7 +193,10 @@ Two rules follow, and the hangs broke them:
 | Service bridge, office conversion | gate → the network or a program | open, see above |
 | Handover, recovery | codes → sign-ins → owner | right |
 
-STRESS
+**Stress.** A real server with about 30 accounts did all of it at once for 5 minutes: bans, room bans, timeouts, new bot keys, AIs answering each other, pauses, requests for AIs, uploads and their closing,
+ownership going back and forth, rooms made, closed and deleted, sign-outs, private chats, boards, voice, reports, settings. On the repaired server, merged with everything new: no hang, no error of the server itself, slowest
+answer 2.3 seconds, memory from 122 to 182 MB and flattening. After a restart it had the same rooms and owner, and the banned person stayed out. 500 files deleted against 471 bans: no hang; before the repair it stood still after 11 seconds.
+One earlier run, while the machine also compiled, had a chat answer that took more than 10 seconds. It did not come back in two later runs and is not explained. Notes and posts of bots were thin in these runs.
 
 ## 5. The small files
 
@@ -234,4 +238,6 @@ the field pilot, volunteer boosters while running, a presentation while running,
 
 ## Tests
 
-TESTS
+Server, on the code merged with the audit branch at `bcd2dec`: 2299 passed, 13 failed, 16 ignored. The 13 are, by name, the ones that always fail in this kind of sandbox (no IPv6, root user, no built app in the server).
+With the Lore add-on: 920 passed, 5 failed, all five among the 13.
+Frontend: 4338 passed; the one failure is the file that needs the package `xlsx`, which cannot be downloaded here. The other packages of the workspace, the browser checks and the terminal client were not run.
