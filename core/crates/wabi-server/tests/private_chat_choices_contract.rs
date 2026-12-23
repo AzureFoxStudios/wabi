@@ -839,6 +839,76 @@ async fn bots_work_in_a_private_chat_only_while_its_people_allow_it() {
     }
 }
 
+/// A bot can put no file into a chat message, so a file it uploads there is work
+/// on its own, and so is a call it opens.
+#[tokio::test]
+async fn a_bot_uploads_and_calls_in_a_private_chat_only_while_its_people_allow_it() {
+    let s = Server::start().await;
+    let group = "group-files";
+    s.state.wdb.create_group(group, "g", s.anna, &[s.anna, s.ben, s.bot]).await.unwrap();
+    let dm = s.dm(s.anna, s.bot).await;
+    let [low, high] = if format!("user-{}", s.anna) < format!("user-{}", s.bot) { [s.anna, s.bot] } else { [s.bot, s.anna] };
+    let direct = format!("dm:user-{low}:user-{high}");
+    let file = |room: &str, album: bool| json!({"fileName": "b.txt", "fileSize": 0, "mimeType": "text/plain", "channelId": room, "forAlbum": album});
+    let call = |id: &str, room: &str| json!({"session_id": id, "channel_id": room, "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    let tries = |room: &'static str| vec![
+        ("file_upload", "/upload/resumable/init", file(room, false)),
+        ("file_upload", "/upload/resumable/init", file(room, true)),
+        ("call_start", "/calls/sessions", call(&format!("channel:{room}"), room)),
+    ];
+    let mut shut = tries(group);
+    shut.push(("file_upload", "/upload/resumable/init", file(&dm, true)));
+    shut.push(("call_start", "/calls/sessions", call(&direct, &dm)));
+    let mut through = vec![];
+    for (what, path, body) in shut {
+        let (status, answer) = s.call("POST", path, s.bot, body.clone()).await;
+        let refused = status == StatusCode::FORBIDDEN && answer["error"].as_str().is_some_and(|text| text.contains("only when its members turn it on"));
+        let logged = audit(&s).lines().any(|line| line.contains("workspace_write_refused") && line.contains(&format!("\"{what}\"")));
+        if !refused || !logged {
+            through.push(format!("{body} -> {status} {answer}"));
+        }
+    }
+    assert!(through.is_empty(), "the bot got past the switch:\n{}", through.join("\n"));
+    assert!(s.state.wdb.get_call_session(&format!("channel:{group}")).await.unwrap().is_none());
+    assert!(s.state.wdb.get_call_session(&direct).await.unwrap().is_none());
+
+    // A person is not asked, and the bot may not join their call either.
+    let started = call(&format!("channel:{group}"), group);
+    assert_eq!(s.call("POST", "/calls/sessions", s.ben, started).await.0, StatusCode::OK);
+    let join = format!("/calls/sessions/channel:{group}/join");
+    let as_bot = json!({"stable_user_id": format!("user-{}", s.bot)});
+    assert_eq!(s.call("POST", &join, s.bot, as_bot.clone()).await.0, StatusCode::FORBIDDEN);
+    s.upload(group, s.ben, b"a person's").await;
+
+    let switch = format!("/conversation-bot-workspace/{group}");
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    let (_, opened) = s.call("POST", "/upload/resumable/init", s.bot, file(group, false)).await;
+    let (id, token) = (opened["uploadId"].clone(), opened["uploadToken"].clone());
+    assert!(id.is_string(), "{opened}");
+    assert_eq!(s.call("POST", &join, s.bot, as_bot).await.0, StatusCode::OK);
+    // Switched off between the start and the end of an upload: the file does not arrive.
+    let finish = json!({"uploadId": id, "uploadToken": token});
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": false})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/complete", s.bot, finish.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/complete", s.bot, finish).await.0, StatusCode::OK);
+
+    // Nor may it end a call it opened while it was allowed.
+    let own = "group-own-call";
+    s.state.wdb.create_group(own, "g", s.anna, &[s.anna, s.bot]).await.unwrap();
+    let own_switch = format!("/conversation-bot-workspace/{own}");
+    assert_eq!(s.call("PUT", &own_switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/calls/sessions", s.bot, call(&format!("channel:{own}"), own)).await.0, StatusCode::OK);
+    assert_eq!(s.call("PUT", &own_switch, s.anna, json!({"allowed": false})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/channel:{own}/end"), s.bot, Value::Null).await.0, StatusCode::FORBIDDEN);
+
+    // A community room does not ask it.
+    let room = s.state.wdb.create_channel("voice", ChannelKind::Voice, s.owner, false).await.unwrap();
+    s.state.wdb.add_channel_member(&room, s.bot, MemberRole::Member).await.unwrap();
+    assert_eq!(s.call("POST", "/calls/sessions", s.bot, call("free", &room)).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/upload/resumable/init", s.bot, file(&room, false)).await.0, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn switching_bots_off_waits_for_a_write_that_was_let_in() {
     let s = Server::start().await;
@@ -922,4 +992,153 @@ async fn a_board_save_and_a_message_in_one_dm_do_not_wait_for_each_other() {
     let (status, answer) = tokio::time::timeout(std::time::Duration::from_secs(10), both).await
         .expect("the board save and the message wait for each other");
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+/// The record of a direct call follows the DM of its two people: who deleted the
+/// DM does not read an earlier call any more, and when both did nobody does.
+#[tokio::test]
+async fn an_ended_direct_call_is_not_read_after_its_dm_was_deleted() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let id = format!("dm:{}", dm.strip_prefix("dm-").unwrap().replacen("-user-", ":user-", 1));
+    let start = json!({"session_id": id, "channel_id": dm, "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    let paths = [format!("/calls/sessions/{id}"), format!("/calls/sessions/{id}/participants")];
+    let read = |who: u64| { let (s, paths) = (&s, &paths); async move {
+        let mut found = vec![];
+        for path in paths { found.push(s.get(path, who).await); }
+        found
+    }};
+    let unused = s.get("/calls/sessions/channel:never-used", s.anna).await;
+    assert_eq!(unused.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.call("POST", "/calls/sessions", s.anna, start.clone()).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/{id}/join"), s.anna, json!({"stable_user_id": user(s.anna)})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/{id}/end"), s.anna, Value::Null).await.0, StatusCode::OK);
+    for who in [s.anna, s.ben] {
+        assert!(read(who).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    }
+
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    delete(&mut anna, &dm).await;
+    assert_eq!(read(s.anna).await, [unused.clone(), unused.clone()], "she deleted the DM");
+    assert!(read(s.ben).await.iter().all(|answer| answer.0 == StatusCode::OK), "he keeps it");
+    open(&mut anna, s.ben).await;
+    assert_eq!(read(s.anna).await, [unused.clone(), unused.clone()], "opening it again brings nothing back");
+
+    // A new call is there for both, also one that nobody ended, until both delete the DM.
+    assert_eq!(s.call("POST", "/calls/sessions", s.ben, start.clone()).await.0, StatusCode::OK);
+    assert!(read(s.anna).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    delete(&mut anna, &dm).await;
+    delete(&mut ben, &dm).await;
+    for who in [s.anna, s.ben] {
+        assert_eq!(read(who).await, [unused.clone(), unused.clone()], "both deleted it");
+    }
+    open(&mut anna, s.ben).await;
+    for who in [s.anna, s.ben] {
+        assert_eq!(read(who).await, [unused.clone(), unused.clone()], "a new DM starts without it");
+    }
+    assert_eq!(s.call("POST", "/calls/sessions", s.anna, start).await.0, StatusCode::OK);
+    assert!(read(s.ben).await.iter().all(|answer| answer.0 == StatusCode::OK));
+}
+
+struct Direct { id: String, start: Value }
+
+fn direct(one: u64, other: u64) -> Direct {
+    let mut pair = [user(one), user(other)];
+    pair.sort();
+    let id = format!("dm:{}:{}", pair[0], pair[1]);
+    let start = json!({"session_id": id, "channel_id": "hint", "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    Direct { id, start }
+}
+
+impl Direct {
+    async fn enter(&self, s: &Server, who: u64) {
+        assert_eq!(s.call("POST", "/calls/sessions", who, self.start.clone()).await.0, StatusCode::OK);
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/join", self.id), who, json!({"stable_user_id": user(who)})).await.0, StatusCode::OK);
+    }
+    async fn leave(&self, s: &Server, who: u64) {
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/leave", self.id), who, Value::Null).await.0, StatusCode::OK);
+    }
+    async fn say(&self, s: &Server, who: u64, text: &str) {
+        let signal = json!({"signal_type": "offer", "target_user_id": null, "payload": text});
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/signals", self.id), who, signal).await.0, StatusCode::OK);
+    }
+    async fn read(&self, s: &Server, who: u64) -> Vec<(StatusCode, Value)> {
+        let mut found = vec![];
+        for part in ["", "/participants", "/signals"] {
+            found.push(s.get(&format!("/calls/sessions/{}{part}", self.id), who).await);
+        }
+        found
+    }
+    async fn is_gone(&self, s: &Server, who: u64, when: &str) {
+        for answer in self.read(s, who).await {
+            assert_eq!(answer.0, StatusCode::NOT_FOUND, "{when}: {}", answer.1);
+        }
+    }
+}
+
+/// The app only creates, joins and leaves; it never says that a call is over.
+#[tokio::test]
+async fn a_direct_call_the_way_the_app_makes_it_leaves_no_record_behind_its_dm() {
+    use wabi_server::socketio::{dm_link_forget, dm_link_remember};
+    let s = Server::start().await;
+    let (a, b) = (user(s.anna), user(s.ben));
+    let call = direct(s.anna, s.ben);
+
+    // Without a DM: there while they talk, gone afterwards.
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    assert!(call.read(&s, s.anna).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    for who in [s.anna, s.ben] { call.leave(&s, who).await; }
+    dm_link_forget(&a, &b);
+    for who in [s.anna, s.ben] { call.is_gone(&s, who, "no DM").await; }
+
+    // Ben says something, and the app of Anna is closed without leaving. She deletes the DM.
+    let dm = s.dm(s.anna, s.ben).await;
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    call.say(&s, s.ben, "OLD-CALL").await;
+    call.leave(&s, s.ben).await;
+    dm_link_forget(&a, &b);
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    delete(&mut anna, &dm).await;
+    call.is_gone(&s, s.anna, "she deleted the DM").await;
+    assert_eq!(call.read(&s, s.ben).await[0].0, StatusCode::OK, "he keeps it");
+    // Their next call brings nothing of it back.
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    let signals = call.read(&s, s.anna).await.pop().unwrap();
+    assert_eq!(signals, (StatusCode::OK, json!({"signals": []})));
+
+    // Both delete the DM while they talk. The call goes on, and then nothing is left.
+    open(&mut anna, s.ben).await;
+    for client in [&mut anna, &mut ben] { delete(client, &dm).await; }
+    assert!(s.state.wdb.get_channel(&dm).await.unwrap().is_none());
+    call.say(&s, s.anna, "still here").await;
+    for who in [s.anna, s.ben] { call.leave(&s, who).await; }
+    dm_link_forget(&a, &b);
+    for who in [s.anna, s.ben] { call.is_gone(&s, who, "both deleted the DM during the call").await; }
+    // A new DM and a new call: its own record, with its own beginning.
+    let before = s.state.wdb.get_call_session(&call.id).await.unwrap().unwrap().started_at_micros;
+    open(&mut anna, s.ben).await;
+    call.is_gone(&s, s.anna, "a new DM").await;
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    assert!(s.state.wdb.get_call_session(&call.id).await.unwrap().unwrap().started_at_micros > before);
+}
+
+/// A guest is called by a member it shares no room with. Its app opens the record
+/// while it still rings, before it answers.
+#[tokio::test]
+async fn a_guest_can_answer_a_member_it_shares_no_room_with() {
+    let s = Server::start().await;
+    let call = direct(s.anna, s.guest);
+    assert_eq!(s.call("POST", "/calls/sessions", s.guest, call.start.clone()).await.0, StatusCode::NOT_FOUND, "nobody called");
+    let anna = s.socket(s.anna).await;
+    let mut guest = s.socket(s.guest).await;
+    anna.emit("call-initiate", json!({"targetUserId": user(s.guest)})).await;
+    guest.first(&["call-incoming"]).await;
+    call.enter(&s, s.guest).await;
+    guest.emit("call-answer", json!({"callerId": user(s.anna), "targetUserId": user(s.anna)})).await;
+    call.enter(&s, s.anna).await;
 }

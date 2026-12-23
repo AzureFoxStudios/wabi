@@ -1,6 +1,7 @@
 //! A server full of listeners: an owner, staff, members with and without a
-//! role, a guest, a bot and the account of an AI connection, each with a
-//! device that stays connected. All accounts are fixtures.
+//! role and a guest, each with a device that stays connected; and a bot and the
+//! account of an AI connection, which get no live connection and so hear nothing.
+//! All accounts are fixtures.
 #![allow(dead_code)]
 #[path = "socket_client.rs"]
 mod socket_client;
@@ -200,6 +201,12 @@ impl Server {
         Client::connect(&self.app, &self.bearer(user)).await
     }
 
+    /// The account of a bot gets no live connection, also not with a good token.
+    pub async fn turned_away(&self, bot: u64) {
+        let answer = Client::knock(&self.app, &self.bearer(bot)).await.1;
+        assert!(answer.starts_with("44"), "a bot is connected: {answer}");
+    }
+
     /// The device, and the first state it was sent.
     pub async fn connect_with_init(&self, user: u64) -> (Client, Value) {
         let mut client = self.connect(user).await;
@@ -208,12 +215,14 @@ impl Server {
         (client, init)
     }
 
-    /// Everybody listens from now on.
+    /// Everybody listens from now on who can. The bots cannot.
     pub async fn listen(&self) -> Listeners {
+        self.turned_away(self.bot).await;
+        self.turned_away(self.ai).await;
         let mut clients = BTreeMap::new();
         for (name, user) in [
             ("owner", self.owner), ("admin", self.admin), ("moderator", self.moderator), ("holder", self.holder),
-            ("member", self.member), ("guest", self.guest), ("bot", self.bot), ("ai", self.ai),
+            ("member", self.member), ("guest", self.guest),
         ] {
             clients.insert(name, self.connect(user).await);
         }
@@ -227,8 +236,7 @@ impl Server {
     }
 }
 
-pub const EVERYBODY: [&str; 8] = ["owner", "admin", "moderator", "holder", "member", "guest", "bot", "ai"];
-pub const PEOPLE: [&str; 6] = ["owner", "admin", "moderator", "holder", "member", "guest"];
+pub const EVERYBODY: [&str; 6] = ["owner", "admin", "moderator", "holder", "member", "guest"];
 pub const STAFF: [&str; 3] = ["owner", "admin", "moderator"];
 
 pub struct Listeners {
