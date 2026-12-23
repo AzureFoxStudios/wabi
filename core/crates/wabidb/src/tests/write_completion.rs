@@ -24,6 +24,8 @@ fn config_at(path: &std::path::Path) -> WabiDbConfig {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        numbers_in_use: Vec::new(),
     }
 }
 
@@ -308,6 +310,8 @@ async fn projection_failure_is_durable_but_never_successful_or_ready_on_restart(
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config()).await.unwrap();
     engine.get_or_create_stream_key("bad").await.unwrap();

@@ -1220,7 +1220,7 @@ is not safe for that reason alone. The door's commands (`status`,
 (`docs/deployment/OPERATOR_CHECKPOINT_CONTROL.md`).
 
 Endpoints (on `127.0.0.1:<WABI_OPERATOR_PORT>` only):
-- `GET  /api/operator/status` — shows current owner + whether enabled.
+- `GET  /api/operator/status` — shows current owner + whether enabled, and (audit branch) `database: stopped` with the storage error in `database_problem` while the database takes no writes. `GET /readyz` tells everybody else only `not_ready`.
 - `POST /api/operator/reset-owner` `{ "userId": <id> }` — reassigns ownership,
   revokes old owner's tokens, force-revokes all.
 - `POST /api/operator/revoke-all` — global token revocation.

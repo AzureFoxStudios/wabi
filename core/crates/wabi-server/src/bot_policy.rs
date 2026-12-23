@@ -138,6 +138,8 @@ impl AuditEvent {
 pub struct BotPolicy {
     data_dir: PathBuf,
     policy: tokio::sync::RwLock<PolicyData>,
+    /// Why the file could not be read at the start.
+    damaged: std::sync::Mutex<Option<String>>,
     audit_lock: tokio::sync::Mutex<()>,
     /// (bot, member, event) -> when its hour began, and how often it came since.
     repeats: std::sync::Mutex<HashMap<(u64, i64, &'static str), (i64, u32)>>,
@@ -147,20 +149,23 @@ impl BotPolicy {
     /// Load the unprompted-post exceptions. A missing file means none. A
     /// malformed file stops startup instead of being silently replaced, like
     /// the other registries in the data directory.
-    pub fn load(data_dir: PathBuf) -> Result<Self> {
-        let path = data_dir.join(POLICY_FILE);
-        let policy = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("{} is malformed; restore it or remove it to allow no unprompted bot posts", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => PolicyData::default(),
-            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
-        };
-        Ok(Self {
+    /// The file only allows things, so a damaged one allows nothing.
+    pub fn load(data_dir: PathBuf) -> Self {
+        let (policy, damaged) = crate::sidecar_store::read_list(
+            &data_dir.join(POLICY_FILE), "No bot may write without being asked meanwhile; allowing one in a room again keeps a copy of the file and starts a new one.");
+        Self {
             data_dir,
             policy: tokio::sync::RwLock::new(policy),
+            damaged: std::sync::Mutex::new(damaged),
             audit_lock: tokio::sync::Mutex::new(()),
             repeats: Default::default(),
-        })
+        }
+    }
+
+    /// For Admin › Rules overview: as read at the start, or on the disk now.
+    pub fn is_damaged(&self) -> bool {
+        self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some()
+            || crate::sidecar_store::read::<PolicyData>(&self.data_dir.join(POLICY_FILE)).is_err()
     }
 
     pub async fn allows_unprompted(&self, bot_user_id: u64, channel_id: &str) -> bool {
@@ -200,9 +205,14 @@ impl BotPolicy {
         }
         let path = self.data_dir.join(POLICY_FILE);
         let data = candidate.clone();
-        tokio::task::spawn_blocking(move || persist(&path, &data))
+        let damaged = self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        tokio::task::spawn_blocking(move || match damaged {
+            Some(reason) => crate::sidecar_store::replacing_damaged(&path, &reason, || persist(&path, &data), Into::into),
+            None => persist(&path, &data),
+        })
             .await
             .context("bot post policy write task failed")??;
+        *self.damaged.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         *guard = candidate;
         Ok(())
     }
@@ -455,7 +465,7 @@ mod tests {
     #[tokio::test]
     async fn a_member_who_repeats_something_gets_few_lines_and_a_count() {
         let dir = tempfile::tempdir().unwrap();
-        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
         let start = now_micros();
         let refused = |member: i64, minute: i64| {
             let mut event = AuditEvent::new(7, "post_refused").actor(member).reason("Not called");
@@ -486,23 +496,25 @@ mod tests {
     #[tokio::test]
     async fn unprompted_policy_survives_reload_and_malformed_file_stops_startup() {
         let dir = tempfile::tempdir().unwrap();
-        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
         policy.set_unprompted(7, "ch_a", true).await.unwrap();
         policy.set_unprompted(7, "ch_b", true).await.unwrap();
         policy.set_unprompted(7, "ch_b", false).await.unwrap();
-        let reloaded = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let reloaded = BotPolicy::load(dir.path().to_path_buf());
         assert!(reloaded.allows_unprompted(7, "ch_a").await);
         assert!(!reloaded.allows_unprompted(7, "ch_b").await);
         assert!(!reloaded.allows_unprompted(8, "ch_a").await);
 
         std::fs::write(dir.path().join(POLICY_FILE), b"{not json").unwrap();
-        assert!(BotPolicy::load(dir.path().to_path_buf()).is_err());
+        let damaged = BotPolicy::load(dir.path().to_path_buf());
+        assert!(damaged.is_damaged(), "it starts, allows nothing and says so");
+        assert!(damaged.policy.read().await.unprompted.is_empty());
     }
 
     #[tokio::test]
     async fn audit_log_filters_by_bot_rotates_and_skips_torn_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let policy = BotPolicy::load(dir.path().to_path_buf()).unwrap();
+        let policy = BotPolicy::load(dir.path().to_path_buf());
         policy.record(AuditEvent::new(1, "post").channel("ch_a").message("m1")).await;
         policy.record(AuditEvent::new(2, "post").channel("ch_b")).await;
         policy.record(AuditEvent::new(1, "post_refused").channel("ch_c").reason("no trigger")).await;

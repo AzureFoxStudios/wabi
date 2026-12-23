@@ -138,10 +138,12 @@ impl WdbAdapter {
             location: "wabidb root key resolution".into(),
             detail: format!("failed to resolve bootstrap root key: {e}"),
         })?;
-        Ok(WabiDbConfig::new(
+        let mut config = WabiDbConfig::new(
             data_dir.to_path_buf(),
             wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
-        ))
+        );
+        config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
+        Ok(config)
     }
 
     /// Open the engine at the given data dir with the resolved bootstrap key.
@@ -192,7 +194,13 @@ impl WdbAdapter {
                 reason: "invalid node ID".into(),
             });
         }
-        let engine = WabiDbEngine::open_with_modules(config, node_id, modules).await?;
+        let data_dir = config.data_dir.clone();
+        let engine = match WabiDbEngine::open_with_modules(config, node_id, modules).await {
+            Err(WabiError::WrongRootKey { .. }) => {
+                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir).await });
+            }
+            opened => opened?,
+        };
         Ok(Self {
             engine: Arc::new(engine),
             group_creation_write: tokio::sync::Mutex::new(()),

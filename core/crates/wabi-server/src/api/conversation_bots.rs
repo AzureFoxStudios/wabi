@@ -57,6 +57,11 @@ impl ConversationBots {
         Self(SidecarStore::open(data_dir, FILE))
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.0.is_damaged()
+    }
+
     pub fn allowed(&self, channel_id: &str) -> std::result::Result<bool, SidecarError> {
         Ok(self.0.get()?.channels.get(channel_id).is_some_and(|switch| switch.allowed))
     }

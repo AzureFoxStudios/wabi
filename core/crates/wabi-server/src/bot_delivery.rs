@@ -387,6 +387,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            numbers_in_use: Vec::new(),
         };
         let engine = WdbAdapter::open_with_config(config).await.unwrap();
 

@@ -8,7 +8,9 @@
 import { adminSectionsFor, type AdminSection } from './adminNavigation';
 
 const CODE = /^[a-z0-9_]{1,48}$/;
-const FILE = /^[a-z0-9_-]{1,60}\.(json|txt)$/i;
+const FILE = /^(tailcat\/keys\.json|[a-z0-9_-]{1,60}\.(json|txt))$/i;
+/** Damaged, these leave rules on the page unknown; the others hold what people or programs did. */
+const RULE_FILES = ['admin_policies', 'server_center', 'ai_spaces', 'upload_links', 'addons', 'lore_roles'].map((name) => `${name}.json`);
 const STATES = ['ok', 'malformed', 'unreadable'] as const;
 
 type RuleState = (typeof STATES)[number];
@@ -35,6 +37,8 @@ export type ServerRules = {
 	elsewhere: Array<{ id: string; reason: string; home: string }>;
 	blockedByCodes: string[];
 	unreadableFiles: string[];
+	/** Of those, the ones the owner can start again from this page. */
+	startAgainFiles: string[];
 	/** Rows that made no sense and are not shown. */
 	dropped: number;
 };
@@ -72,12 +76,15 @@ function parseRule(raw: unknown): ServerRule | null {
 export function parseServerRules(payload: unknown): ServerRules | null {
 	if (!isRecord(payload) || !Array.isArray(payload.rules)) return null;
 	const rules = payload.rules.map(parseRule).filter((rule): rule is ServerRule => rule !== null);
+	const files = (value: unknown) => listOf(value).filter((name): name is string => typeof name === 'string' && FILE.test(name));
+	const unreadableFiles = files(payload.unreadableFiles);
 	return {
 		rules,
 		elsewhere: listOf(payload.elsewhere).flatMap((item) =>
 			isRecord(item) && isCode(item.id) && isCode(item.reason) ? [{ id: item.id, reason: item.reason, home: isHome(item.home) ? item.home : 'none' }] : []),
 		blockedByCodes: codes(payload.blockedByCodes),
-		unreadableFiles: listOf(payload.unreadableFiles).filter((name): name is string => typeof name === 'string' && FILE.test(name)),
+		unreadableFiles,
+		startAgainFiles: files(payload.startAgainFiles).filter((name) => unreadableFiles.includes(name)),
 		dropped: payload.rules.length - rules.length
 	};
 }
@@ -99,7 +106,7 @@ export function ruleLink(home: string, role: string | null | undefined): RuleLin
 
 /** How a settings file that cannot be read is put right. */
 export function fileFixKeys(file: string): string[] {
-	return [`rules_overview.file_fix_${file.replace(/\W/g, '_')}`, 'rules_overview.file_fix'];
+	return [`rules_overview.file_fix_${file.replace(/\W/g, '_')}`, RULE_FILES.includes(file) ? 'rules_overview.file_fix' : 'rules_overview.file_fix_other'];
 }
 
 /** The words for where a rule is changed. */

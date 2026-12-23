@@ -53,6 +53,11 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
         Self { path, current: RwLock::new(current), writer: Mutex::new(()) }
     }
 
+    /// Whether the file cannot be read now, or could not when it was last used.
+    pub fn is_damaged(&self) -> bool {
+        self.get().is_err() || read::<T>(&self.path).is_err()
+    }
+
     pub fn get(&self) -> Result<Arc<T>, SidecarError> {
         self.current
             .read()
@@ -151,13 +156,44 @@ pub(crate) fn read<T: Default + DeserializeOwned>(path: &Path) -> Result<T, Stri
         Err(error) => return Err(error.to_string()),
     }
     let raw = std::fs::read(path).map_err(|error| error.to_string())?;
-    // Serde reads a list as a struct whose fields all have defaults, which
-    // would turn "[]" into "nothing saved".
-    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(|error| error.to_string())?;
+    from_object(&raw).map_err(|error| error.to_string())
+}
+
+/// What a settings file says. Serde reads a list as a struct whose fields all
+/// have defaults, which would turn "[]" into "nothing saved"; here only an
+/// object counts.
+pub(crate) fn from_object<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)?;
     if !value.is_object() {
-        return Err("the file has the wrong shape".into());
+        return Err(serde::de::Error::custom("the file has the wrong shape"));
     }
-    serde_json::from_value(value).map_err(|error| error.to_string())
+    serde_json::from_value(value)
+}
+
+/// Read a file whose loss costs little, so that the server goes on without it.
+/// A damaged one is moved aside as `<name>.damaged-<time>` first. When even that
+/// fails the reason is given, and the caller must then not save over it.
+pub(crate) fn read_or_set_aside<T: Default + DeserializeOwned>(path: &Path, meanwhile: &str) -> (T, Option<String>) {
+    let reason = match std::fs::read(path) {
+        Ok(bytes) => match from_object(&bytes) {
+            Ok(content) => return (content, None),
+            Err(error) => error.to_string(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (T::default(), None),
+        Err(error) => error.to_string(),
+    };
+    let mut aside = path.to_owned().into_os_string();
+    aside.push(format!(".damaged-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S%3f")));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => {
+            tracing::error!(file = %path.display(), %reason, kept = %Path::new(&aside).display(), "a file cannot be read. It is kept under another name and a new one begins. {meanwhile}");
+            (T::default(), None)
+        }
+        Err(error) => {
+            tracing::error!(file = %path.display(), %reason, %error, "a file cannot be read, and could not be kept under another name. It is left as it is, and nothing is saved in it until it is repaired or removed and the server restarted. {meanwhile}");
+            (T::default(), Some(reason))
+        }
+    }
 }
 
 fn persist<T: Serialize>(path: &Path, content: &T) -> Result<(), String> {

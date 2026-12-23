@@ -73,6 +73,11 @@ impl FileOffers {
         Self { choices: SidecarStore::open(data_dir, FILE), passed: Mutex::default() }
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.choices.is_damaged()
+    }
+
     /// An offer was passed on: the two may now set up this one transfer.
     pub fn remember(&self, sender: i64, target: i64, id: &str) {
         let mut passed = self.passed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

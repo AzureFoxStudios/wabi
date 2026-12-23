@@ -107,6 +107,7 @@ impl CommunityRosterStore {
         let public_key = key.verifying_key().to_encoded_point(false);
         let community_id = hex::encode(Sha256::digest(public_key.as_bytes()));
         let saved: Option<SavedRoster> = if read_legacy {
+            (|| -> anyhow::Result<Option<SavedRoster>> {
             let bytes = match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                     Some(fs::read(&path)?)
@@ -130,7 +131,8 @@ impl CommunityRosterStore {
                     );
                     Ok(parsed)
                 })
-                .transpose()?
+                .transpose()
+            })().map_err(|error| crate::small_files::stops_the_start("community_roster.json", &path, error))?
         } else {
             None
         };

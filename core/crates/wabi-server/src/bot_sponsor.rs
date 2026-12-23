@@ -86,6 +86,11 @@ impl BotSponsors {
         Self(SidecarStore::open(data_dir, FILE))
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.0.is_damaged()
+    }
+
     /// The member this bot is marked for. Memory only; safe under a bot credential.
     pub(crate) fn marked(&self, bot: u64) -> std::result::Result<Option<u64>, SidecarError> {
         Ok(self.0.get()?.bots.get(&bot).map(|mark| mark.sponsor_user_id))

@@ -13,6 +13,7 @@
 	import { fetchServerRules } from '$lib/api/serverRules';
 	import type { AdminSection } from '$lib/adminNavigation';
 	import { createServerRulesLoader, EMPTY_SERVER_RULES, fileFixKeys, homeKeys, ruleLink, serverRuleGroups, type RuleLink } from '$lib/serverRulesView';
+	import DamagedFileNotice from './DamagedFileNotice.svelte';
 	import LoadLine from '../ui/LoadLine.svelte';
 	import Notice from '../ui/Notice.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
@@ -108,7 +109,7 @@
 			{#if page.dropped}<p class="quiet">{$_('rules_overview.some_dropped', { values: { count: page.dropped } })}</p>{/if}
 		{/if}
 		{#each page.rules.unreadableFiles as file (file)}
-			<Notice title={$_('rules_overview.file_unreadable', { values: { file } })} text={say(fileFixKeys(file))} />
+			<DamagedFileNotice {file} advice={say(fileFixKeys(file))} {server} mayStartAgain={role === 'owner' && page.rules.startAgainFiles.includes(file)} onDone={() => void loader.refresh()} />
 		{/each}
 		{#if problems && !page.rules.unreadableFiles.length}
 			<Notice tone="warn" title={$_('rules_overview.some_not_read')} />

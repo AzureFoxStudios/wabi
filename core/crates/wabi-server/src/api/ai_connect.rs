@@ -270,7 +270,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
             let bot_user_id = state.wdb.create_user(&name, Some(&name), &dummy).await?;
             // The key itself is dropped here. Only its fingerprint is used.
             state.member_ais.forget_reused(bot_user_id);
-            let (_, record) = state.bot_registry.create(bot_user_id).await?;
+            let (_, record) = super::bots::first_key(&state, bot_user_id).await?;
             let connection = Connection {
                 id: AiConnections::new_id(),
                 app,

@@ -510,6 +510,11 @@ impl PendingClosings {
         Self(SidecarStore::open(data_dir, PENDING_FILE))
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.0.is_damaged()
+    }
+
     pub(crate) fn note(&self, closing: &Closing) {
         self.change(|closings| closings.push(closing.clone()));
     }

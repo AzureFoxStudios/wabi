@@ -840,6 +840,141 @@ pub async fn member_translator_config(
     Json(config).into_response()
 }
 
+/// What "Start again" writes in the place of a damaged `admin_policies.json`:
+/// for every rule in it the same strict side the server already takes while the
+/// file cannot be read. Nobody new may join, bots stay paused, and nothing is
+/// handed to admins; the owner then opens what they want. Settings that are no
+/// rule (names, pictures, texts) are gone and start empty.
+fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
+    let rules = [
+        ("auth_policy", json!({ "mode": "closed", "allowGuest": false, "allowRegister": false, "emailVerifyRequired": false })),
+        ("staff_peer_actions", json!({ "adminsOnAdmins": false })),
+        ("ai_space_marking", json!({ "adminsMayMark": false })),
+        ("channel_deletion", json!({ "adminsMayDelete": false })),
+        ("account_names", json!({ "refuseLookAlikes": true })),
+        ("guest_access_opening", json!({ "adminsMayOpen": false })),
+        ("bot_blob_downloads", json!({ "botsMayDownload": false })),
+        ("bots_paused", json!({ "paused": true })),
+        ("bot_activity_log", json!({ "keepPrivateChatIds": false })),
+        ("bot_wake", json!({ "ownerBotsWakeEachOther": false, "memberAisWakeOwnerBots": false })),
+        ("member_ai_placement", json!({ "membersMayPlace": false })),
+        ("ai_conversation_limits", json!(crate::bot_conversation::Limits::STRICT)),
+        ("bot_surface_limits", json!(crate::bot_surface_limits::Limits::STRICT)),
+        ("safety_rules_for_admins", json!({ "mode": "block" })),
+        ("guest_profile_images", json!({ "guestImagesAllowed": false })),
+        ("call_helper_machines", json!({ "adminsMayAdd": false })),
+        ("report_handling", json!({ "moderatorsHandle": false })),
+        ("reference_desk_visibility", json!({ "beforeSignIn": false })),
+        // Used only when the database holds no payment rule.
+        ("payments_access", serde_json::to_value(PaymentAccessPolicy { enabled: false, ..Default::default() }).unwrap()),
+    ];
+    rules
+        .into_iter()
+        .map(|(key, mut value)| {
+            if !matches!(key, "auth_policy" | "payments_access") {
+                value["changedBy"] = json!(actor);
+                value["changedAt"] = json!(at);
+            }
+            (key.to_string(), value)
+        })
+        .collect()
+}
+
+const CAN_START_AGAIN: [&str; 2] = ["admin_policies.json", "blacklist.txt"];
+
+/// Of the files that cannot be read, those `start_file_again` can replace.
+pub(super) fn can_start_again(state: &AppState, unreadable: &[&'static str]) -> Vec<&'static str> {
+    unreadable
+        .iter()
+        .copied()
+        .filter(|name| match *name {
+            "admin_policies.json" => true,
+            "blacklist.txt" => bans_unknown(state),
+            _ => false,
+        })
+        .collect()
+}
+
+fn bans_unknown(state: &AppState) -> bool {
+    state.blacklist.try_read().is_ok_and(|bans| bans.as_ref().is_some_and(|bans| bans.is_unknown()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartAgainInput {
+    file: String,
+}
+
+/// POST /server-rules/start-again: the owner's way out of a damaged file that
+/// otherwise only somebody at the server machine could repair. Asks for the
+/// password again. A copy of the damaged file is kept beside the new one.
+/// A file that can be read is left alone (409).
+async fn start_file_again(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Extension(store): Extension<Arc<RwLock<PolicyStore>>>,
+    request: axum::extract::Request,
+) -> Response {
+    let actor = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can start a settings file again");
+    }
+    let input = match <Json<StartAgainInput> as axum::extract::FromRequest<()>>::from_request(request, &()).await {
+        Ok(Json(input)) => input,
+        Err(rejection) => return rejection.into_response(),
+    };
+    // Again after the body: the ownership may have moved while it arrived.
+    if !state.is_owner(actor).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the server owner can start a settings file again");
+    }
+    if !CAN_START_AGAIN.contains(&input.file.as_str()) {
+        return json_error(StatusCode::NOT_FOUND, "This file cannot be started again from here");
+    }
+    if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+        return refusal;
+    }
+    let nothing_to_do = || json_error(StatusCode::CONFLICT, "This file can be read; there is nothing to start again");
+    if input.file == "blacklist.txt" {
+        let Some(bans) = state.get_blacklist().await else { return nothing_to_do() };
+        match bans.nobody_is_banned().await {
+            Ok(true) => {}
+            Ok(false) => return nothing_to_do(),
+            Err(error) => return policy_unavailable(&error),
+        }
+        tracing::warn!(actor, "the owner said that nobody is banned; the empty blacklist.txt was replaced");
+        return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
+    }
+    {
+        let guard = store.write().await;
+        let reason = match crate::sidecar_store::read::<serde_json::Map<String, Value>>(&guard.path) {
+            Ok(_) => return nothing_to_do(),
+            Err(reason) => reason,
+        };
+        let fresh = strict_policies(actor, &chrono::Utc::now().to_rfc3339());
+        let bytes = match serde_json::to_vec_pretty(&fresh) {
+            Ok(bytes) => bytes,
+            Err(error) => return policy_unavailable(&error.into()),
+        };
+        if let Err(error) = crate::sidecar_store::replacing_damaged(
+            &guard.path, &reason, || crate::sidecar_store::write_whole(&guard.path, &bytes), |error| error,
+        ) {
+            return policy_unavailable(&error.into());
+        }
+    }
+    state.sync_name_rule().await;
+    tracing::warn!(actor, "the owner started admin_policies.json again: joining is closed and bots are paused until they are opened again");
+    if let Some(io) = state.socket_io() {
+        // Everybody's app reads the settings it shows again. No value is sent.
+        for event in ["bots-paused-updated", "staff-peer-actions-updated", "ai-space-marking-updated", "channel-deletion-policy-updated", "account-names-updated"] {
+            let _ = io.broadcast().emit(event, &json!({})).await;
+        }
+    }
+    Json(json!({ "file": input.file, "startedAgain": true })).into_response()
+}
+
 fn is_valid_policy_key(key: &str) -> bool {
     matches!(
         key,
@@ -1025,6 +1160,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/runtime-guardrails", get(get_runtime_guardrails))
         .route("/network-health", get(super::network_health::get))
         .route("/server-rules", get(super::server_rules::get))
+        .route("/server-rules/start-again", post(start_file_again))
         .route(
             "/payments/blocks",
             get(list_payment_blocks).post(create_payment_block),

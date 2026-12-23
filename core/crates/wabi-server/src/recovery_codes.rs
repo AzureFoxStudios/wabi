@@ -144,7 +144,7 @@ pub(crate) async fn open(
         return Ok(read(engine)?);
     }
     let path = Path::new(data_dir).join("recovery_codes.json");
-    let legacy = match std::fs::symlink_metadata(&path) {
+    let legacy = (|| -> anyhow::Result<BTreeMap<_, _>> { Ok(match std::fs::symlink_metadata(&path) {
         Ok(metadata) => {
             if !metadata.is_file()
                 || metadata.file_type().is_symlink()
@@ -160,7 +160,7 @@ pub(crate) async fn open(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
         Err(error) => return Err(error).context("inspect legacy recovery codes"),
-    };
+    }) })().map_err(|error| crate::small_files::stops_the_start("recovery_codes.json", &path, error))?;
     let mut batch = Vec::with_capacity(projection::MAX_OPERATIONS);
     for (digest, user_id) in legacy {
         if batch.len() == projection::MAX_OPERATIONS {
