@@ -36,6 +36,10 @@ pub const REFRESH_SECONDS: i64 = 60 * 24 * 60 * 60;
 /// So long after it was used, the latest used refresh token is only refused: an
 /// app whose answer got lost asks again. Later than that the sign-in ends.
 pub const REPEAT_SECONDS: i64 = 60;
+/// After such a repeat, a new sign-in of the same member to the same connection
+/// within this time ends the old one: its app was the one that got no answer, so
+/// whoever still renews the old one may be somebody else.
+const DOUBT_SECONDS: i64 = 24 * 60 * 60;
 /// An approval is redeemed by the waiting app at once, or never.
 pub const CODE_SECONDS: i64 = 60;
 const MAX_CONNECTIONS: usize = 512;
@@ -143,6 +147,8 @@ struct Used {
     /// Hash of the latest used one, and when it was used.
     last_hash: String,
     last_at: i64,
+    /// When a repeat of the latest one was last taken for a lost answer, or 0.
+    doubted_at: i64,
     /// The sign-in: the hash of its refresh token that is good now.
     refresh_hash: String,
     refresh_expires: i64,
@@ -161,7 +167,7 @@ impl From<Used> for Session {
             client: used.last_hash,
             approved_at: used.last_at,
             access_hash: used.first_hash,
-            access_expires: 0,
+            access_expires: used.doubted_at,
             refresh_hash: used.refresh_hash,
             refresh_expires: used.refresh_expires,
         }
@@ -202,6 +208,7 @@ impl From<Stored> for Data {
                     first_hash: session.access_hash,
                     last_hash: session.client,
                     last_at: session.approved_at,
+                    doubted_at: session.access_expires,
                     refresh_hash: session.refresh_hash,
                     refresh_expires: session.refresh_expires,
                 }),
@@ -404,6 +411,11 @@ impl AiConnections {
                 bail!("connection removed");
             }
             let mine = |s: &Session| s.connection_id == approval.connection_id && s.user_id == approval.user_id;
+            let doubted: Vec<_> = data.used.iter()
+                .filter(|used| now().abs_diff(used.doubted_at) <= DOUBT_SECONDS as u64)
+                .map(|used| used.refresh_hash.clone())
+                .collect();
+            data.sessions.retain(|s| !mine(s) || !doubted.contains(&s.refresh_hash));
             // The oldest sign-in of the same member makes room.
             while data.sessions.iter().filter(|s| mine(s)).count() >= MAX_SESSIONS_PER_MEMBER {
                 let oldest = data.sessions.iter().enumerate()
@@ -464,7 +476,10 @@ impl AiConnections {
             session.access_expires = now() + ACCESS_SECONDS;
             session.refresh_hash = hash(&tokens.refresh);
             session.refresh_expires = now() + REFRESH_SECONDS;
+            // A doubt stays when the tokens are renewed, or a thief would clear it.
+            let doubted_at = data.used.iter().find(|u| u.refresh_hash == wanted).map_or(0, |u| u.doubted_at);
             let used = Used {
+                doubted_at,
                 connection_id: id,
                 user_id: session.user_id,
                 first_hash: hash(&first),
@@ -483,17 +498,24 @@ impl AiConnections {
     /// A refresh token that is not good now was sent. If it is a used one of a
     /// sign-in that still goes on, the app or somebody who took its tokens sent
     /// it, and nobody can tell which: the sign-in ends for both (RFC 6819
-    /// 5.2.2.3). A lost answer is no reason (`REPEAT_SECONDS`). The member whose
-    /// sign-in ended, if one did.
+    /// 5.2.2.3). A lost answer is no reason (`REPEAT_SECONDS`), but it is noted for the
+    /// next sign-in (`DOUBT_SECONDS`). The member whose sign-in ended, if one did.
     pub async fn refuse_used(&self, connection_id: &str, token: &str) -> Result<Option<i64>> {
         // Looked at first, so that a made-up token never writes the file.
-        let ends = |data: &Data, token: &str, id: &str| data.used_of(id, token).filter(|used| !is_lost_answer(used, token, now())).cloned();
-        if ends(&*self.data.read().await, token, connection_id).is_none() {
-            return Ok(None);
+        match self.data.read().await.used_of(connection_id, token) {
+            None => return Ok(None),
+            Some(used) if used.doubted_at >= used.last_at && is_lost_answer(used, token, now()) => return Ok(None),
+            Some(_) => {}
         }
         let (id, token) = (connection_id.to_owned(), token.to_owned());
         self.change(move |data| {
-            let Some(used) = ends(data, &token, &id) else { return Ok(None) };
+            let Some(used) = data.used_of(&id, &token).cloned() else { return Ok(None) };
+            if is_lost_answer(&used, &token, now()) {
+                for noted in data.used.iter_mut().filter(|u| u.refresh_hash == used.refresh_hash) {
+                    noted.doubted_at = now();
+                }
+                return Ok(None);
+            }
             data.sessions.retain(|s| s.connection_id != id || s.refresh_hash != used.refresh_hash);
             Ok(Some(used.user_id))
         })
@@ -658,6 +680,32 @@ mod tests {
         assert!(later.by_refresh("a", &second.refresh).await.is_none());
         let after = restarted(&later, 0);
         assert!(after.data.read().await.sessions.is_empty() && after.data.read().await.used.is_empty());
+    }
+
+    /// A thief renews first; the app's own try comes within the minute, and its
+    /// person signs in again. The thief's tokens end then, however often renewed.
+    #[tokio::test]
+    async fn signing_in_again_after_a_refused_repeat_ends_the_old_sign_in() {
+        let (_dir, store) = kept();
+        let other = store.open(approval()).await.unwrap();
+        let first = store.open(approval()).await.unwrap();
+        let stolen = store.renew("a", &first.refresh).await.unwrap().unwrap();
+        assert_eq!(store.refuse_used("a", &first.refresh).await.unwrap(), None);
+        let stolen = store.renew("a", &stolen.refresh).await.unwrap().unwrap();
+        let store = restarted(&store, 0);
+        store.open(Approval { user_id: 6, ..approval() }).await.unwrap();
+        assert!(store.by_access("a", &stolen.access).await.is_some(), "another member's sign-in changes nothing");
+        let again = store.open(approval()).await.unwrap();
+        assert!(store.by_access("a", &stolen.access).await.is_none());
+        assert!(store.renew("a", &stolen.refresh).await.unwrap().is_none());
+        assert!(store.by_access("a", &again.access).await.is_some());
+        assert!(store.by_access("a", &other.access).await.is_some(), "a sign-in nobody doubts goes on");
+
+        // Without a repeat, and long after one, a new sign-in leaves the others alone.
+        let next = store.renew("a", &again.refresh).await.unwrap().unwrap();
+        store.data.write().await.used[0].doubted_at = now() - DOUBT_SECONDS - 5;
+        store.open(approval()).await.unwrap();
+        assert!(store.by_access("a", &next.access).await.is_some());
     }
 
     #[tokio::test]
