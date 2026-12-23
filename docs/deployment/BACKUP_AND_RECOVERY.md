@@ -38,14 +38,14 @@ Include `server_center.json` in the stopped Authority data-directory backup. It 
 
 ## Who handles reports, and the Reference Desk before sign-in
 
-On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet. `admin_policies.json` can also hold two more settings, each with who changed it last and when:
+On the branch `claude/bold-pasteur-gfch5s` only (22 December 2026), not in `main` yet. `admin_policies.json` can also hold two more settings, each with who changed it last and when:
 
 | Setting | Nothing saved | File or value cannot be read |
 |---|---|---|
 | `report_handling` (`moderatorsHandle`): who handles reports | moderators, admins and the owner | admins and the owner |
 | `reference_desk_visibility` (`beforeSignIn`): may people who are not signed in read the Reference Desk | yes | no |
 
-Restoring an older copy, or promoting an experimental standby, can bring an older choice back. No startup log line exists for them: look at Admin › Rules overview after a restore. It lists every rule as it holds now and names a settings file that cannot be read.
+Restoring an older copy, or promoting an experimental standby, can bring an older choice back. No startup log line exists for them: look at Admin › Rules overview after a restore. It lists every rule as it holds now and names a settings file that cannot be read. A rule marked as not understood is damaged by itself: the server takes the strict side, and saving that setting again repairs it. When a whole file cannot be read, the page shows for each rule in it what the server does until the file is repaired or a backup is put back.
 
 **Going back to an older version:** nothing has to be changed first. The older server ignores both settings and keeps them in the file, and they count again after the next upgrade. Until then moderators can handle reports again, and **anybody can read the Reference Desk without signing in, also when you had switched that off**. Take text out of the desk first if that matters.
 

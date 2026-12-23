@@ -82,22 +82,111 @@ separate from per-file or per-role upload enforcement. In particular, resumable
 upload admission and cumulative chunk accounting require their own security
 review; this UI work does not certify those paths.
 
-Authentication admission policy is a separate outstanding boundary: its current
-file loader can fall back to default admission when the file is unreadable or
-malformed. The payment fail-closed guarantees above must not be generalized to
-every historical policy loader.
+Sign-up and guest entry (`load_auth_policy` in `api/auth.rs`) use the defaults only
+when the file or the setting is missing. When the file cannot be read, or the saved
+setting is damaged, both refuse everybody until it is repaired. That was read for this
+loader and the payment one; do not assume it for every older policy loader.
 
-## One list of every rule
+## Rules overview
 
-On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet.
+Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet.
 
-`GET /api/admin/server-rules` (`api/server_rules.rs`) lists every setting that decides who
-may do what, for the owner and admins, and changes none. Each value is asked from the
-function that enforces it, never from a second reading of the file. Settings that are saved
-without being enforced (the three forms above, the word filters' flag room and donations)
-are named there with that reason. A new setting has to get a row or a reason: a test reads
-the setting names out of the code and fails otherwise. How to add one:
-[the design](../plans/2026-12-22-rules-overview.md#adding-a-rule).
+Admin › Rules overview shows the owner and admins every setting that decides who may do
+what: what holds now, what a new server starts with, who may change it, and a link to
+where. The page changes nothing. It shows what the server does; it hides nothing from
+whoever runs the machine. Its route is `GET /api/admin/server-rules`, in
+`api/server_rules.rs`. Each value is asked from the server at that moment, never from a
+second reading of the file by the page.
+
+One row has `id`, `group`, `state`, `value`, `default`, `values` (every word the value can
+be), `range` (numbers only), `whoMayChange`, `youMayChange` and `home` (where it is
+changed), and when they apply `count`, `until` and `blockedBy`. `state` is one of:
+
+- `ok`: the setting was read, or nothing is saved.
+- `malformed`: the file can be read, this one setting in it cannot. `value` is what the
+  server does then, which is the strict side. Saving the setting again repairs it.
+- `unreadable`: the file cannot be read. `value` is what the server does then; the page
+  names the file.
+
+`blockedBy` says what a reader must know beside the value. The answer lists all these words
+in `blockedByCodes`:
+
+- "On", but nobody new gets in that way now: `raid_mode`, `desktop_host`, `join_mode`,
+  `server_center_unreadable`.
+- Add-ons: `set_on_server_machine` (fixed where the server runs, so the switch in the app
+  does nothing), `not_in_this_build`, `applies_after_restart`.
+- `word_filters_off`: the switch is on, but the filters themselves are off.
+- `statement_only`: members are told this, and nothing in the server acts on it.
+
+| Rule | A new server starts with | Saved in | Asked from | Who may change it | Where |
+|---|---|---|---|---|---|
+| `join_mode` | `open` | `admin_policies.json#auth_policy` | `sign_up_rule` | the owner and admins | `settings:admin` |
+| `guest_access` | `off` | `admin_policies.json#auth_policy` | `guest_admission_refusal` | the owner and admins | `settings:admin` |
+| `raid_mode` | `off` | `server_center.json#raidMode.until` | `raid_mode_active` | the owner and admins | `admin:moderation` |
+| `rules_acknowledgement` | `off` | `server_center.json#communityRules.requireAckBeforePosting` | `rules_overview` | the owner and admins | `admin:moderation` |
+| `desk_before_sign_in` | `before_sign_in` | `admin_policies.json#reference_desk_visibility` | `desk_shown_before_sign_in` | the owner and admins | `admin:branding` |
+| `look_alike_names` | `on` | `admin_policies.json#account_names` | `look_alike_names_refused` | the owner | `admin:users` |
+| `guest_profile_images` | `on` | `admin_policies.json#guest_profile_images` | `guest_media_policy` | the owner | `settings:admin` |
+| `guest_default_media` | `none` | `admin_policies.json#guest_default_media` | `guest_media_policy` | the owner and admins | `settings:admin` |
+| `staff_peer_actions` | `off` | `admin_policies.json#staff_peer_actions` | `admin_peer_actions_granted` | the owner | `admin:roles` |
+| `report_handling` | `mods_and_admins` | `admin_policies.json#report_handling` | `moderators_handle_reports` | the owner | `admin:moderation` |
+| `channel_deletion` | `owner_only` | `admin_policies.json#channel_deletion` | `admins_may_delete_channels` | the owner | `admin:channels` |
+| `call_helper_machines` | `owner_admins` | `admin_policies.json#call_helper_machines` | `admins_may_add_call_helpers` | the owner | `admin:infrastructure` |
+| `ai_space_marking` | `owner_admins` | `admin_policies.json#ai_space_marking` | `admins_may_mark_ai_spaces` | the owner | `admin:ai` |
+| `word_filters` | `off` | `server_center.json#safety.enabled` | `rules_overview` | the owner and admins | `admin:safety` |
+| `word_filters_for_admins` | `skip` | `admin_policies.json#safety_rules_for_admins` | `safety_rules_for_admins` | the owner | `admin:safety` |
+| `private_chat_word_filters` | `off` | `server_center.json#privacy.privateContentAutomation` | `rules_overview` | the owner and admins | `admin:privacy` |
+| `report_snapshot_days` | `until_removed` | `server_center.json#privacy.reportEvidenceDays` | `report_evidence_days` | the owner and admins | `admin:privacy` |
+| `default_retention` | `24h` | `server_center.json#privacy.defaultRetention` | `privacy_default_retention` | the owner and admins | `admin:privacy` |
+| `plain_upload_links` | `on` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
+| `upload_link_lifetime` | `12` | `admin_policies.json#upload_links` | `policy` | the owner | `admin:storage` |
+| `analytics` | `off` | `server_center.json#privacy.analyticsMode` | `rules_overview` | the owner and admins | `admin:privacy` |
+| `external_processing` | `none` | `server_center.json#privacy.externalProcessing` | `rules_overview` | the owner and admins | `admin:privacy` |
+| `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
+| `ai_spaces_default` | `ai` | `ai_spaces.json#default` | `load` | the owner | `admin:ai` |
+| `bot_wake` | `on` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
+| `ai_chain_depth` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
+| `ai_floor_posts` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
+| `ai_room_posts` | `6` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
+| `ai_server_posts` | `30` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
+| `bot_blob_downloads` | `on` | `admin_policies.json#bot_blob_downloads` | `bot_blob_downloads_allowed` | the owner | none yet |
+| `bot_activity_log` | `masked` | `admin_policies.json#bot_activity_log` | `bot_log_keeps_private_chat_ids` | the owner | `admin:privacy` |
+| `payments` | `on` | `admin_policies.json#payments_access` | `load_access_policy` | the owner and admins | `admin:payments` |
+| `office_tools` | `off` | `workspace settings` | `office_tools` | the owner and admins | `settings:admin` |
+| `volunteer_boosting` | `off` | `volunteer_boosters.json` | `is_on` | the owner and admins | `admin:infrastructure` |
+| `addon_steam` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `addon_project_workers` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `addon_game_sync` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `addon_tailcat` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `addon_lore` | `off` | `addons.json` | `runtime_flags` | the owner and admins | `settings:addons` |
+| `lore_default_access` | `view` | `lore_roles.json#defaultPolicy` | `default_policy_is_open` | the owner and admins | `lore` |
+| `lore_guest_file_changes` | `off` | `lore_roles.json#guestFileChanges` | `guest_file_changes_allowed` | the owner and admins | `lore` |
+
+The two file link rules (`plain_upload_links` and `upload_link_lifetime`, on the branch
+`claude/signed-file-links` only) are read and saved under the policy name `upload_links`,
+like the others, but kept in a file of their own, `upload_links.json`, so that the owner can
+repair them in the app when that file is damaged.
+
+Not a rule, so without a row. The page names these under "Also set elsewhere":
+
+| Reason | Means | What |
+|---|---|---|
+| `content` | text, pictures or an address, not a rule | `server_identity`, `translator` |
+| `per_item` | set for one room, person, bot, machine or invitation | `room_gates`, `community_roles`, `room_retention`, `voice_rooms`, `room_ai_marks`, `bot_rooms`, `ai_connections`, `invitations`, `lore_roles`, `service_roles`, `private_access_devices`, `payment_blocks`, `community_entry_points`, `personal_choices` |
+| `server_machine` | set where the server runs | `server_machine` |
+| `not_enforced` | saved, and nothing in the server acts on it | `size_limits`, `community_nodes`, `runtime_tuning`, `filter_flag_room`, `donations` |
+
+**What the page cannot show:** the add-on rows and the two Lore rows say what the server
+does now, with state `ok`, also when `addons.json` or `lore_roles.json` was damaged when the
+server started. Only the server's log says so.
+
+**For builders:** a new server-wide setting adds a row whose value comes from the function
+that enforces it, or a line with a reason. `every_setting_has_a_row_or_a_reason` reads the
+setting names out of the code and fails otherwise, and `scripts/tests/test_rules_overview_docs.py`
+keeps the tables here equal to the list. How to add one:
+[the design](../plans/2026-12-22-rules-overview.md#adding-a-rule). Two tasks that are not
+built would each add a server-wide rule: `q32-g2-bot-sponsor-store-and-routes` and
+`q45-tunnel-closed-by-default-with-a-local-switch`.
 
 ## Human spaces and AI spaces
 

@@ -270,7 +270,7 @@ file or the saved value cannot be read, and turning it on needs the owner's
 password again. It covers these two routes only: not uploads, and not
 `/uploads` links ([who can open an uploaded file](#who-can-open-an-uploaded-file)).
 
-**One page lists the rules (branch `claude/rules-overview` only, not in `main` yet).**
+**One page lists the rules (branch `claude/bold-pasteur-gfch5s` only, not in `main` yet).**
 `GET /api/admin/server-rules` (Admin › Rules overview) answers the owner and admins:
 401 without a person's sign-in (a bot key and an AI connection's token are not one),
 403 for guests, members and moderators. Every value comes from the function that
