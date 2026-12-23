@@ -85,3 +85,9 @@ test('an address in a message ends where the address ends', () => {
 	expect(extractUrls('https://a.example/Tea_(drink) https://a.example/?q=1&b=2')).toEqual(['https://a.example/Tea_(drink)', 'https://a.example/?q=1&b=2']);
 	expect(extractUrls('nothing')).toEqual([]);
 });
+
+test('a message that ends in very many brackets holds nobody up', () => {
+	const address = 'https://a.example/x_(y)';
+	expect(extractUrls(address + ')]'.repeat(100_000))).toEqual([address]);
+	expect(extractUrls('https://a.example/' + '('.repeat(50_000) + ')'.repeat(50_001))[0]).toHaveLength(18 + 100_000);
+});

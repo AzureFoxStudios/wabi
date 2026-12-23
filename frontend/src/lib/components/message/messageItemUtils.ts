@@ -178,9 +178,16 @@ export function extractUrls(text: string): string[] {
 }
 
 function withoutTrailingMarks(url: string): string {
-	for (let end = url.length; ; end--) {
-		const last = url[end - 1], kept = url.slice(0, end);
-		const opener = last === ')' ? '(' : last === ']' ? '[' : '';
-		if (opener ? kept.split(last).length <= kept.split(opener).length : !/[.,;:!?'*~|`]/.test(last)) return kept;
+	// Counted once: a message can end in very many brackets.
+	const count = (mark: string) => url.split(mark).length - 1;
+	const extra = { ')': count(')') - count('('), ']': count(']') - count('[') };
+	let end = url.length;
+	for (; ; end--) {
+		const last = url[end - 1];
+		if (last === ')' || last === ']') {
+			if (extra[last] <= 0) break;
+			extra[last]--;
+		} else if (!/[.,;:!?'*~|`]/.test(last)) break;
 	}
+	return url.slice(0, end);
 }

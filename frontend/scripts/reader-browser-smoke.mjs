@@ -43,7 +43,7 @@ try {
 	await writeFile(path.join(fixture, 'environment.js'), 'export const browser = true; export const dev = true; export const building = false;');
 	await writeFile(path.join(fixture, 'serverUrl.js'), `import { writable } from 'svelte/store'; export const activeServerUrl = writable(''); export const getServerUrl = () => location.origin;`);
 	await writeFile(path.join(fixture, 'uploadLinkStore.js'), 'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
-	await writeFile(path.join(fixture, 'authSession.js'), 'export const getAuthToken = () => null; export const getGuestSessionId = () => null; export const getStoredDbUserId = () => null;');
+	await writeFile(path.join(fixture, 'authSession.js'), 'export const getAuthToken = () => null; export const getGuestSessionId = () => null; export const getStoredDbUserId = () => null; export const onAuthSessionCleared = () => () => {};');
 	await writeFile(path.join(fixture, 'tabQueue.js'), 'export const mobileTabQueue = { openAddonTab() {} };');
 	await writeFile(path.join(fixture, 'channelStore.js'), `import { writable } from 'svelte/store'; export const currentChannel = writable('general'); export const channels = writable([]);`);
 	await writeFile(path.join(fixture, 'loreWorkspace.js'), 'export const openLoreSurface = () => {};');

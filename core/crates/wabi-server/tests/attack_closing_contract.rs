@@ -98,6 +98,7 @@ async fn sound_events_of_somebody_in_no_call_are_limited_too() {
     let w = world().await;
     let room = chat_room(&w, "lobby", &[w.owner, w.hana]).await;
     let private = w.room("private", ChannelKind::Voice, &[w.owner]).await;
+    w.open_to_guests().await;
     let app = with_sockets(&w);
     let guest = w.guest("visitor", &room).await;
     let loud = socket_client::Client::connect(&app, &w.as_guest(guest)).await;
