@@ -170,6 +170,49 @@ impl ForumProjection {
         newest
     }
 
+    /// Whether any saved post carries a vote.
+    pub(crate) fn holds_votes(state: &ProjectionState) -> bool {
+        let mut found = false;
+        state.for_each("forum_posts", |_key, value| {
+            // A row nobody can read is no reason to skip the recount.
+            found |= decode_record(value).map_or(true, |post| post.votes_up + post.votes_down > 0);
+        });
+        found
+    }
+
+    /// Whether posts rebuilt from the log are the saved ones, but for their
+    /// scores. A post that has votes in one and none in the other means that
+    /// votes are missing from the log, so that counts as a difference too.
+    pub(crate) fn only_votes_differ(
+        saved: &ProjectionState,
+        rebuilt: &ProjectionState,
+    ) -> std::result::Result<(), String> {
+        let mut problem = None;
+        let mut found = 0;
+        saved.for_each("forum_posts", |key, value| {
+            if problem.is_some() {
+                return;
+            }
+            let ours = decode_record(value);
+            let theirs = rebuilt.get("forum_posts", key).map(|value| decode_record(&value));
+            let (Ok(ours), Some(Ok(theirs))) = (ours, theirs) else {
+                problem = Some("a saved post is not in the log, or cannot be read".to_string());
+                return;
+            };
+            found += 1;
+            let voted = |post: &ForumPostRecord| post.votes_up + post.votes_down > 0;
+            if voted(&ours) != voted(&theirs) {
+                problem = Some(format!("the votes on {} are not in the log", ours.post_id));
+            } else if (ForumPostRecord { votes_up: ours.votes_up, votes_down: ours.votes_down, ..theirs }) != ours {
+                problem = Some(format!("{} is not the same in the log", ours.post_id));
+            }
+        });
+        if problem.is_none() && found != rebuilt.index_len("forum_posts") {
+            problem = Some("the log holds posts that were not saved".to_string());
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
     /// Remove all soft-deleted records from the `forum_posts` index.
     pub fn compact(state: &ProjectionState) -> usize {
         state.compact_index("forum_posts", |_key, value| {
