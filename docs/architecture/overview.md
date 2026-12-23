@@ -221,6 +221,10 @@ Exact retention labels and policy epochs are initialized synchronously in `AppSt
 
 Realtime channel settings delegate retention changes to `api::channels::apply_channel_retention`, matching the REST path. Settings receipts contain only the changed fields instead of representing omitted retention/spoiler values as null resets.
 
+### Desktop app: who may call native code
+
+The desktop shell answers its native commands only to Wabi's own bundled page: all of them in the main window, two in a pop-out. A page of another site gets none, in any window. Links to other sites leave for the person's browser. The rules, their files and the check are in [Build the desktop client](../deployment/BUILD-NATIVE.md#what-a-page-may-do-in-the-desktop-app).
+
 ### Independent personal Planner (development candidate)
 
 The `/personal` app-level surface reuses Planner views with an identity independent of community authentication. Browser records use a distinct IndexedDB scope. Desktop records use the bundled `wabi-server --personal-planner` mode over private stdin/stdout IPC via an origin-checked main-window Tauri command. This mode exits before normal server logging, configuration, network listeners, helpers or Authority/WabiDB startup. It stores versioned JSON snapshots under the native app data `personal-planner` folder, with cross-process operation locking, revision conflict drafts and immutable synchronized commits. These are personal snapshot records, not new community projections, replication or federation. No old account records migrate automatically. See [Local Planner](../features/LOCAL_PLANNER.md) and [acceptance](../testing/PERSONAL_PLANNER_ACCEPTANCE_2026-09-28.md).
