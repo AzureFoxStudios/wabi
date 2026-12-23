@@ -68,7 +68,7 @@ fn ends_with_one_of(name: &str, ends: &[&str]) -> bool {
 fn is_account_name(name: &str) -> bool {
     ends_with_one_of(name, &[
         "user", "users", "userid", "userids", "by", "owner", "ownerid", "actor", "keeper", "sponsor", "member", "members", "uploader",
-        "uploaderid", "author", "speakers", "maker", "issuer", "welcomepending", "albumagreements",
+        "uploaderid", "author", "deleter", "speakers", "maker", "issuer", "welcomepending", "albumagreements",
     ])
 }
 

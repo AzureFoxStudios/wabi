@@ -785,6 +785,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            lists.instance_operations.run(async { lists.seen_files.note() }).await;
             if lists.blob_registry.is_unsaved() || (lists.media_registry.is_unsaved() && !lists.media_registry.is_damaged()) {
                 lists.instance_operations.run(async {
                     lists.blob_registry.save_again().await;

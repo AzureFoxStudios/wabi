@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * Admin › Rules overview: one settings file the server cannot read, and what to do. For two of them
-	 * the owner has a button here: a copy of the file is kept and a new one begins. It asks for the
+	 * Admin › Rules overview: one settings file the server cannot read, and what to do. For some
+	 * the owner has a button here: a copy of the file is kept and a new one begins, or the
+	 * server goes on without a file that is gone. It asks for the
 	 * password, and the server decides (`/api/admin/server-rules/start-again`).
 	 */
 	import { _ } from '$lib/i18n';
@@ -14,15 +15,19 @@
 	import { passwordWaitOf } from '$lib/passwordWait';
 	import Notice from '../ui/Notice.svelte';
 
-	let { file, advice, server, mayStartAgain, onDone }: {
+	let { file, advice: usual, server, isGone, mayStartAgain, onDone }: {
 		file: string;
 		advice: string;
 		server: string;
+		/** The server waits for the owner's word about it. */
+		isGone: boolean;
 		mayStartAgain: boolean;
 		onDone: () => void;
 	} = $props();
 
-	const isBans = $derived(file === 'blacklist.txt');
+	/** Words for the three things the button can mean. */
+	const words = $derived(file === 'blacklist.txt' ? 'nobody_banned' : file === 'admin_policies.json' ? 'start_again' : 'go_on_without');
+	const advice = $derived(words === 'go_on_without' && isGone ? $_('rules_overview.file_gone') : usual);
 	let busy = $state(false);
 	let problem = $state('');
 
@@ -34,9 +39,9 @@
 		const generation = authSessionGeneration(server);
 		try {
 			const password = await promptPassword({
-				title: $_(isBans ? 'rules_overview.nobody_banned_title' : 'rules_overview.start_again_title'),
-				body: $_(isBans ? 'rules_overview.nobody_banned_body' : 'rules_overview.start_again_body'),
-				confirm: $_(isBans ? 'rules_overview.nobody_banned' : 'rules_overview.start_again'),
+				title: $_(`rules_overview.${words}_title`),
+				body: $_(`rules_overview.${words}_body`),
+				confirm: $_(`rules_overview.${words}`),
 				cancel: $_('common.cancel'),
 				label: $_('rules_overview.start_again_password'),
 				danger: true
@@ -60,6 +65,6 @@
 <Notice
 	title={$_('rules_overview.file_unreadable', { values: { file } })}
 	text={problem ? `${advice} ${problem}` : advice}
-	retryLabel={$_(isBans ? 'rules_overview.nobody_banned' : 'rules_overview.start_again')}
+	retryLabel={$_(`rules_overview.${words}`)}
 	onretry={mayStartAgain ? () => void startAgain() : undefined}
 />

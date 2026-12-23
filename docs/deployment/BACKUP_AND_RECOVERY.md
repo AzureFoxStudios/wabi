@@ -49,7 +49,7 @@ Two mistakes around this moment were repaired. In older versions an entry writte
 
 *On the audit branch only, 23 December 2026.*
 
-Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy, never switches something on, and never lets somebody in who was kept out. Admin › Rules overview names every damaged file to the owner and admins.
+Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
 **These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
@@ -67,7 +67,22 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
 
-**A missing file is not a damaged one:** Wabi begins a new one, as on a new server. If `blacklist.txt` is missing on a server that has accounts, everybody who was banned can come in again; the log warns about it. After a restore, check that the small files are there.
+**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
+
+- The first five are put back as a file that cannot be read (an empty one for `blacklist.txt`), and everything said above about damaged files holds.
+- Without `server_center.json` or `channel_retention.json` **only the owner is let in**. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
+
+| What happened | What Wabi does |
+|---|---|
+| A new server, or a setting that was never saved | Starts as ever |
+| The first start with this version | Remembers the files that are there. One that was lost before that is not noticed |
+| The whole data folder is copied or restored | The list comes along and fits |
+| A backup from before this version is restored | There is no list: starts as ever, and makes one |
+| `seen_files.json` is gone or damaged too | Starts as ever. Damage is said in the log |
+| Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
+| You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
+
+A file is remembered within a minute after it is first saved. Wabi replaces its files whole, so it never leaves half of one; if another program cuts `blacklist.txt` off between two lines, nobody can see that. After such an accident put the backup back.
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
