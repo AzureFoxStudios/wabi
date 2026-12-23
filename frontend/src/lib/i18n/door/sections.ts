@@ -7,9 +7,9 @@
  * `node scripts/check-first-visit.mjs`, after a build, names a part that is used there and missing here.
  */
 export const DOOR_SECTIONS = [
-	'app_page', 'calls', 'common', 'community_roles', 'desktop', 'error_page', 'follow_level', 'guest_closing',
+	'app_page', 'calls', 'channel_type', 'common', 'community_roles', 'connection_badge', 'desktop', 'device_keys', 'error_page', 'follow_level', 'guest_closing',
 	'host_page', 'jump', 'layout', 'login', 'login_connection', 'lore_viewer', 'main_layout', 'messages', 'outside_link',
-	'owner_recovery', 'password_wait', 'recovery_codes', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
+	'owner_recovery', 'password_wait', 'privacy', 'recovery_codes', 'settings', 'shell', 'sidebar', 'titlebar', 'voice_rules'
 ] as const;
 
 export function doorPart<Messages extends object>(all: Messages): Messages {
