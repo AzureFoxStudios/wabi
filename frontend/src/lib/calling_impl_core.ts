@@ -415,6 +415,8 @@ type GroupCallRun = {
 	suspended: boolean; membershipRevision: string; name: string; localName: string;
 	/** Answers a ring, rather than starting the call. */
 	answers?: boolean;
+	/** How often each person has left this call. */
+	departures: Map<string, number>;
 };
 let groupCallRun: GroupCallRun | null = null;
 const outgoingRingDeadline = new OutgoingRingDeadline();
@@ -423,6 +425,12 @@ let nextDirectCallRequest = 0;
 function groupRunCurrent(run: GroupCallRun): boolean {
 	return groupCallRun === run && !run.suspended && !run.controller.signal.aborted && run.access() &&
 		run.socket.connected && run.socket.id === run.socketId;
+}
+/** Whether somebody has stayed in the call from now on. What they sent can wait here, for the
+ * microphone or for its turn, while they leave; it must not bring them back on screen. */
+function staysInCall(run: GroupCallRun, userId: string): () => boolean {
+	const seen = run.departures.get(userId);
+	return () => run.departures.get(userId) === seen;
 }
 function checkGroupRun(run: GroupCallRun): void {
 	if (!groupRunCurrent(run) || !run.socket.connected || run.socket.id !== run.socketId) {
@@ -2467,7 +2475,7 @@ function beginGroupCall(
 	void ready.catch(() => {}); // no peer may be waiting when capture is cancelled
 	const run: GroupCallRun = {
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
-		ready, prepared, rejectReady, established: false, cameraTracks: new Set(),
+		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(),
 		operation: null as unknown as Promise<MediaStream>,
 		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
@@ -2934,6 +2942,7 @@ export async function handleGroupCallParticipantJoined(
 ): Promise<void> {
 	const run = groupCallRun;
 	if (!run || run.socket !== socket || run.channelId !== data.channelId || !groupRunCurrent(run)) return;
+	const present = staysInCall(run, data.stableUserId || data.userId);
 	try { await run.ready; checkGroupRun(run); } catch { return; }
 	outgoingRingDeadline.clear(`group:${data.channelId}`);
 	const pending = get(outgoingCall);
@@ -2959,12 +2968,15 @@ export async function handleGroupCallParticipantJoined(
 	}
 
 	checkGroupRun(run);
+	if (!present()) return;
 	await createCallOffer(socket, data.userId, data.username, {
-		channelId: data.channelId, forceTransport: 'p2p', stillWanted: () => groupRunCurrent(run)
+		channelId: data.channelId, forceTransport: 'p2p', stillWanted: () => groupRunCurrent(run) && present()
 	});
 }
 
 export function handleGroupCallParticipantLeft(data: { channelId: string; userId: string }): void {
+	const run = groupCallRun?.channelId === data.channelId ? groupCallRun : null;
+	run?.departures.set(data.userId, (run.departures.get(data.userId) ?? 0) + 1);
 	if (get(activeGroupCall)?.id !== data.channelId) {
 		return;
 	}
@@ -3394,14 +3406,16 @@ export async function handleCallOffer(
 	channelId ||= undefined;
 	const access = channelId ? captureGroupAccess(channelId) : () => true;
 	const run = channelId && groupMembership.tracks(channelId) ? groupCallRun : null;
+	let present = () => true;
 	if (channelId && groupMembership.tracks(channelId)) {
 		if (!run || run.channelId !== channelId || !groupRunCurrent(run)) return;
+		present = staysInCall(run, senderId);
 		try { await run.ready; } catch { return; }
 	}
 	const socketId = socket.id;
 	// An offer that waited for its turn must not be answered in the next call with the same person.
 	const owned = get(localStream);
-	const wanted = () => access() && socket.connected && socket.id === socketId && (!run || groupRunCurrent(run)) &&
+	const wanted = () => access() && socket.connected && socket.id === socketId && (!run || groupRunCurrent(run)) && present() &&
 		(Boolean(channelId) || (directCallCurrent(senderId) && get(localStream) === owned));
 	if (!wanted()) return;
 	// A negotiated direct call answers a direct offer only where its plan
