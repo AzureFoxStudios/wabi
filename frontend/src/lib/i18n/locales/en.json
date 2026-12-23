@@ -14,7 +14,8 @@
     "discard": "Discard",
     "search": "Search",
     "loading": "Loading…",
-    "unsaved_changes": "Unsaved changes"
+    "unsaved_changes": "Unsaved changes",
+    "delete": "Delete"
   },
   "settings": {
     "title": "Settings",
@@ -2987,7 +2988,8 @@
   "call_tile": {
     "pin_tile": "Pin tile",
     "unpin_tile": "Unpin tile",
-    "speaking": "Speaking"
+    "speaking": "Speaking",
+    "disconnected": "Disconnected"
   },
   "lore_diff": {
     "unified": "Unified",

@@ -14,7 +14,8 @@
     "discard": "ทิ้ง",
     "search": "ค้นหา",
     "loading": "กำลังโหลด…",
-    "unsaved_changes": "การเปลี่ยนแปลงที่ยังไม่บันทึก"
+    "unsaved_changes": "การเปลี่ยนแปลงที่ยังไม่บันทึก",
+    "delete": "ลบ"
   },
   "settings": {
     "title": "การตั้งค่า",
@@ -2987,7 +2988,8 @@
   "call_tile": {
     "pin_tile": "ปักหมุดช่องวิดีโอ",
     "unpin_tile": "เลิกปักหมุดช่องวิดีโอ",
-    "speaking": "กำลังพูด"
+    "speaking": "กำลังพูด",
+    "disconnected": "ตัดการเชื่อมต่อแล้ว"
   },
   "lore_diff": {
     "unified": "แบบรวม",

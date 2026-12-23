@@ -18,6 +18,7 @@
 		isPinned: boolean;
 		isSpeaking: boolean;
 		isMuted: boolean;
+		isAway: boolean;
 		onPin: (tileId: string) => void;
 		presenterOverlayVisible: boolean;
 		activePresenterOverlayTileId: string;
@@ -29,7 +30,7 @@
 		onPresenterOverlayActivate: () => void;
 	}
 	let {
-		tile, name, person, hero, isPinned, isSpeaking, isMuted, onPin,
+		tile, name, person, hero, isPinned, isSpeaking, isMuted, isAway, onPin,
 		presenterOverlayVisible, activePresenterOverlayTileId, presenterOverlayTool, presenterOverlayColor,
 		presenterOverlayStrokeWidth, presenterOverlayElements, onPresenterOverlayChange, onPresenterOverlayActivate
 	}: Props = $props();
@@ -90,6 +91,7 @@
 		{#if tile.kind === 'screen'}<Icon name="monitor" size={12} />{/if}
 		{#if isMuted}<Icon name="micOff" size={12} label={$_('calls.muted')} />{/if}
 		<span>{name}</span>
+		{#if isAway}<span class="away">{$_('call_tile.disconnected')}</span>{/if}
 	</span>
 	<button type="button" class="w-ibtn w-ibtn--sm pin" aria-pressed={isPinned} aria-label={pinWords} title={pinWords} onclick={() => onPin(tile.id)}><Icon name="pin" /></button>
 </article>
@@ -179,6 +181,10 @@
 	.name > span {
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.name > .away {
+		flex: none;
+		color: var(--w-mute);
 	}
 	.pin {
 		position: absolute;

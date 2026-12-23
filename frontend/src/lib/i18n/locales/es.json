@@ -14,7 +14,8 @@
     "discard": "Descartar",
     "search": "Buscar",
     "loading": "Cargando…",
-    "unsaved_changes": "Cambios sin guardar"
+    "unsaved_changes": "Cambios sin guardar",
+    "delete": "Eliminar"
   },
   "settings": {
     "title": "Ajustes",
@@ -2987,7 +2988,8 @@
   "call_tile": {
     "pin_tile": "Fijar mosaico",
     "unpin_tile": "Desfijar mosaico",
-    "speaking": "Hablando"
+    "speaking": "Hablando",
+    "disconnected": "Desconectado"
   },
   "lore_diff": {
     "unified": "Unificada",

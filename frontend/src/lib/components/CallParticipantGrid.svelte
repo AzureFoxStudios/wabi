@@ -40,6 +40,8 @@
 	const heroes = $derived(orderedTiles.filter((tile) => heroIds.includes(tile.id)));
 	const others = $derived(orderedTiles.filter((tile) => !heroIds.includes(tile.id)));
 	const nameOf = (tile: RenderTile) => (tile.isLocal && tile.kind !== 'screen' ? $_('call_stage.you') : tile.label);
+	/** In the call, but nothing comes from them. */
+	const awayOf = (tile: RenderTile) => !tile.isLocal && !tile.stream;
 	const mutedOf = (tile: RenderTile) => tile.kind !== 'screen' && Boolean(tile.isLocal ? $isMuted : tile.isMuted);
 </script>
 
@@ -53,6 +55,7 @@
 			isPinned={pinnedTileIds.includes(tile.id)}
 			isSpeaking={isSpeaking(tile)}
 			isMuted={mutedOf(tile)}
+			isAway={awayOf(tile)}
 			{onPin}
 			{presenterOverlayVisible}
 			{activePresenterOverlayTileId}
@@ -73,6 +76,7 @@
 				{@const { avatarUrl, color, initial } = personOf(tile)}
 				{@const speaking = isSpeaking(tile)}
 				{@const muted = mutedOf(tile)}
+				{@const away = awayOf(tile)}
 				<li class="cstage-person" class:speaking class:muted>
 					<span class="cstage-stamp" class:cstage-stamp--pic={Boolean(avatarUrl)} style={$inkFor(color)}>
 						{#if avatarUrl}<img class="cstage-stamp__img" src={shownUrl(avatarUrl)} alt="" />
@@ -81,7 +85,7 @@
 					</span>
 					<span class="cstage-person__name">{nameOf(tile)}</span>
 					<span class="cstage-person__state">
-						{#if speaking}<Icon name="voice" size={12} />{$_('call_tile.speaking')}{:else if muted}{$_('call_stage.muted')}{/if}
+						{#if away}{$_('call_tile.disconnected')}{:else if speaking}<Icon name="voice" size={12} />{$_('call_tile.speaking')}{:else if muted}{$_('call_stage.muted')}{/if}
 					</span>
 				</li>
 			{/each}
