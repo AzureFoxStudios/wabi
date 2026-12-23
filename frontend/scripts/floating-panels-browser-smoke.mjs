@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-floating-panels-');
@@ -59,7 +60,7 @@ try {
 	}, { backend, account });
 	const boot = async () => {
 		await waitForAppShell(page);
-		await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+		await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	};
 	await page.goto(origin, { waitUntil: 'networkidle' });
 	await boot();
