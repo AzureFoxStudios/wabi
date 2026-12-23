@@ -2297,7 +2297,7 @@
   "message_content": {
     "album_deleted_status": "Deleted",
     "album_uploading_status": "Uploading",
-    "album_items_count": "{count} items",
+    "album_items_count": "{count, plural, one {# item} other {# items}}",
     "album_empty_status": "Empty album",
     "album_deleted_support": "This album was deleted. The chat message remains for history.",
     "album_uploading_support": "Uploading files into this shared album now.",
@@ -7664,7 +7664,8 @@
     "place_kept": "Your place is kept.",
     "place_kept_desc": "Reading position, bookmarks, and notes are saved on this device. Reopen the same document to continue.",
     "place_kept_local": "Local files are not uploaded. Documents remain available in Recent reads for this session.",
-    "image_viewer": "Image viewer"
+    "image_viewer": "Image viewer",
+    "not_text": "The Reader opens text, Markdown and HTML. It cannot open {name}."
   },
   "ucl": {
     "in_room": "In {name}",
@@ -7724,7 +7725,7 @@
     "added_other": "Added {n} files to \"{album}\".",
     "add_failed": "Couldn’t add the files to the album. Nothing was added.",
     "added_status": "Added {n}",
-    "items_count": "{n} items",
+    "items_count": "{n, plural, one {# item} other {# items}}",
     "click_upload": "Click to upload",
     "open_albums_latest": "Open Albums to browse the latest additions or add more files.",
     "upload_done": "Upload finished. Open Albums to browse what was added or click again to add more.",
@@ -10325,5 +10326,21 @@
     "reconnecting": "Reconnecting…",
     "unreachable": "Server unreachable",
     "keeps_trying": "Wabi keeps trying and connects by itself when the server answers. What you typed stays here."
+  },
+  "rdw": {
+    "discard_title": "Discard this draft?",
+    "discard_body": "What you changed in this text is deleted from this device. The original stays."
+  },
+  "server": {
+    "room_closed_to_you": "You no longer have access to “{room}”, so another room is shown."
+  },
+  "audience_ws": {
+    "to_decks": "Go to presentations"
+  },
+  "image_viewer": {
+    "link_copied": "Link copied.",
+    "image_copied": "Picture copied.",
+    "copy_failed": "That could not be copied.",
+    "download_failed": "The picture could not be downloaded."
   }
 }

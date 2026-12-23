@@ -2297,7 +2297,7 @@
   "message_content": {
     "album_deleted_status": "Eliminado",
     "album_uploading_status": "Subiendo",
-    "album_items_count": "{count} elementos",
+    "album_items_count": "{count, plural, one {# elemento} other {# elementos}}",
     "album_empty_status": "Álbum vacío",
     "album_deleted_support": "Este álbum fue eliminado. El mensaje del chat se conserva en el historial.",
     "album_uploading_support": "Subiendo archivos a este álbum compartido ahora mismo.",
@@ -7664,7 +7664,8 @@
     "place_kept": "Tu lugar queda guardado.",
     "place_kept_desc": "La posición de lectura, los marcadores y las notas se guardan en este dispositivo. Vuelve a abrir el mismo documento para continuar.",
     "place_kept_local": "Los archivos locales no se suben. Los documentos siguen disponibles en Lecturas recientes durante esta sesión.",
-    "image_viewer": "Visor de imágenes"
+    "image_viewer": "Visor de imágenes",
+    "not_text": "El Lector abre texto, Markdown y HTML. No puede abrir {name}."
   },
   "ucl": {
     "in_room": "En {name}",
@@ -7724,7 +7725,7 @@
     "added_other": "Se añadieron {n} archivos a \"{album}\".",
     "add_failed": "No se pudieron añadir los archivos al álbum. No se añadió nada.",
     "added_status": "Añadidos {n}",
-    "items_count": "{n} elementos",
+    "items_count": "{n, plural, one {# elemento} other {# elementos}}",
     "click_upload": "Haz clic para subir",
     "open_albums_latest": "Abre Álbumes para ver las últimas incorporaciones o añadir más archivos.",
     "upload_done": "La subida terminó. Abre Álbumes para ver lo añadido o haz clic de nuevo para añadir más.",
@@ -10325,5 +10326,21 @@
     "reconnecting": "Reconectando…",
     "unreachable": "No se puede acceder al servidor",
     "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí."
+  },
+  "rdw": {
+    "discard_title": "¿Descartar este borrador?",
+    "discard_body": "Lo que cambiaste en este texto se borra de este dispositivo. El original se conserva."
+  },
+  "server": {
+    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala."
+  },
+  "audience_ws": {
+    "to_decks": "Ir a las presentaciones"
+  },
+  "image_viewer": {
+    "link_copied": "Enlace copiado.",
+    "image_copied": "Imagen copiada.",
+    "copy_failed": "No se pudo copiar.",
+    "download_failed": "No se pudo descargar la imagen."
   }
 }
