@@ -511,6 +511,7 @@ async fn create_channel(
         ai_refused,
         min_role: min_role.map(str::to_owned),
         ai_space: req.ai_space,
+        joined: None,
     }))
 }
 
