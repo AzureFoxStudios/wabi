@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { emptyServer } from './disposable-server.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
@@ -42,7 +41,8 @@ export function apiOf(origin) {
 	});
 }
 
-export async function startApp() {
+/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. */
+export async function startApp(chromium) {
 	const server = await emptyServer();
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;

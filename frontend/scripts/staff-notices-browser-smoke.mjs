@@ -5,10 +5,11 @@
 // answer, because a server that lists such a report is an older one.
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { openAdmin } from './smoke-shell.mjs';
 
-const app = await startApp();
+const app = await startApp(chromium);
 const { api } = app;
 const NEW = 'Set-by-staff-3200!';
 

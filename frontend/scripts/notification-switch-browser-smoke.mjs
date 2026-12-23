@@ -3,10 +3,11 @@
 // push is sent anywhere); the server is a real, empty one. WABI_SMOKE_SCREENSHOTS names a folder.
 import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
+import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { openSettings } from './smoke-shell.mjs';
 
-const app = await startApp();
+const app = await startApp(chromium);
 const { api } = app;
 const steps = [];
 const step = (name, run) => steps.push([name, run]);

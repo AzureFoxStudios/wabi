@@ -4,10 +4,11 @@
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
 import { emptyServer } from './disposable-server.mjs';
+import { chromium } from 'playwright';
 import { apiOf, startApp } from './signed-in-page.mjs';
 import { openSettings } from './smoke-shell.mjs';
 
-const app = await startApp();
+const app = await startApp(chromium);
 const { api } = app;
 const other = await emptyServer();
 const loginPage = (page) => page.locator('.login-container');
