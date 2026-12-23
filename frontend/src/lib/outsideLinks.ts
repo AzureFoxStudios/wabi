@@ -11,20 +11,20 @@ import { currentServer } from './fileLinks/uploadLinkStore';
 import { isUploadAddress, openUploadAndTell } from './openUpload';
 
 export type LinkPlace =
-	/** Not ours to touch: our own page, an anchor, `blob:`, … */
+	/** Not ours to touch: our own page, an anchor, something made in the app (`blob:`). */
 	| 'leave'
 	/** A file of a community. Its address can be a key, so it goes to no other program as it is. */
 	| 'file'
 	/** `mailto:` and `tel:`: the system's own program. */
 	| 'system'
-	/** Another kind (`xmpp:`, `ftp:`, …). The window would show an error page in place of Wabi. */
+	/** Any other kind. The window would show an error page in place of Wabi (`xmpp:`, `ftp:`), or what the link itself holds (`javascript:`, `data:`). */
 	| 'refuse'
 	/** Another site. */
 	| 'browser';
 
 export function placeOf(url: URL, ownOrigin: string, isFile: (url: URL) => boolean = isUploadAddress): LinkPlace {
 	if (url.protocol === 'mailto:' || url.protocol === 'tel:') return 'system';
-	if (url.href.startsWith(`${ownOrigin}/`) || ['blob:', 'data:', 'javascript:'].includes(url.protocol)) return 'leave';
+	if (url.href.startsWith(`${ownOrigin}/`) || url.protocol === 'blob:') return 'leave';
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'refuse';
 	return isFile(url) ? 'file' : 'browser';
 }
@@ -76,14 +76,15 @@ export function installOutsideLinks(
 		const url = written && (target === '_blank' ? asOnServer(written) : written);
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return;
-		if (where === 'refuse') {
+		// Saving a picture the app holds as `data:` shows nothing in the window.
+		const download = link.getAttribute('download');
+		if (where === 'refuse' && !(download !== null && url.protocol === 'data:')) {
 			event.preventDefault();
 			deps.failed(where);
 			return;
 		}
 		// "Save this file": the browser part ignores that wish for a file of another
 		// address, and the community's server is one here.
-		const download = link.getAttribute('download');
 		if (download !== null && where !== 'file') return;
 		if (target && Array.from(doc.querySelectorAll('iframe[name]')).some((frame) => frame.getAttribute('name') === target)) return;
 		// A new window never opens in the desktop app, so with this target the

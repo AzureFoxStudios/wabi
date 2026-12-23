@@ -65,8 +65,10 @@ describe('where an address belongs', () => {
 		const place = (address: string, own = OWN) => placeOf(new URL(address, `${own}/`), own, () => false);
 		expect(place('https://example.com/a')).toBe('browser');
 		expect(place('http://127.0.0.1:3001/invite/x')).toBe('browser');
-		for (const address of ['/privacy', '#part', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1']) expect(place(address)).toBe('leave');
+		for (const address of ['/privacy', '#part', 'blob:tauri://localhost/1']) expect(place(address)).toBe('leave');
 		for (const address of ['file:///etc/passwd', 'steam://run/1', 'smb://host.invalid/x', 'view-source:mailto:a@example.com', 'xmpp:a@example.com', 'tauri://elsewhere/']) expect(place(address)).toBe('refuse');
+		// These would run or show something of the writer's in the app's own window.
+		for (const address of ['javascript:alert(1)', ' JavaScript:alert(1)', 'vbscript:x', 'data:text/html,x']) expect(place(address)).toBe('refuse');
 		for (const address of ['mailto:a@example.com', 'MAILTO:a@example.com?subject=x', 'tel:123']) expect(place(address)).toBe('system');
 		// Windows, where the app's own page is a web address.
 		expect(place('http://tauri.localhost/privacy', 'http://tauri.localhost')).toBe('leave');
@@ -106,11 +108,11 @@ describe('clicks', () => {
 		expect(at.opened).toEqual([]);
 	});
 
-	test('our own pages, anchors, downloads and other schemes are left as they are', () => {
+	test('our own pages, anchors and downloads are left as they are', () => {
 		const at = page();
 		for (const attributes of [
-			{ href: '/privacy' }, { href: '#part' }, { href: 'javascript:void 0' },
-			{ href: 'blob:tauri://localhost/1', download: 'a.txt' }, { href: 'data:text/plain,x' },
+			{ href: '/privacy' }, { href: '#part' },
+			{ href: 'blob:tauri://localhost/1', download: 'a.txt' }, { href: 'data:image/png;base64,AA==', download: 'code.png' },
 			{ href: 'https://example.com/file.zip', download: '' }, { href: 'https://[broken' }
 		] as Attributes[]) {
 			const link = at.click(attributes);
@@ -125,6 +127,16 @@ describe('clicks', () => {
 		expect(at.click({ href: '/privacy' }).cancelled).toBe(false);
 		expect(at.view.open('steam://run/1')).toBeNull();
 		expect([at.opened, at.native, at.failures.every((place) => place === 'refuse'), at.failures.length]).toEqual([[], [], true, 5]);
+	});
+
+	test('a link that is a script or a page in itself does nothing, whatever it asks for', () => {
+		const at = page();
+		for (const attributes of [
+			{ href: 'javascript:alert(1)' }, { href: 'javascript:alert(1)', target: '_blank' }, { href: 'javascript:alert(1)', download: 'a.txt' },
+			{ href: 'vbscript:x' }, { href: 'data:text/html,x' }
+		] as Attributes[]) expect(at.click(attributes).cancelled).toBe(true);
+		for (const address of ['javascript:alert(1)', 'data:text/html,x']) expect(at.view.open(address)).toBeNull();
+		expect([at.opened, at.native, at.failures.length]).toEqual([[], [], 7]);
 	});
 
 	test('a page of ours in a new tab opens in the browser, at the server', () => {
