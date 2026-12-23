@@ -43,6 +43,8 @@ async fn uploads_that_wait_do_not_fill_the_disk_and_none_is_lost() {
     let quiet = tokio::time::timeout(Duration::from_secs(10), w.state.instance_operations.quiesce()).await;
     assert!(quiet.is_ok(), "the uploads that wait hold up a live backup");
     assert!(sent.iter().filter(|sent| !sent.is_finished()).count() >= 6, "nothing waited any more");
+    // Meanwhile it is the turn of some. The time the backup takes is not theirs: nobody is refused for it.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     drop(quiet);
     let mut most = 0;
     while !sent.iter().all(|sent| sent.is_finished()) {

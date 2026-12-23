@@ -643,8 +643,9 @@ async fn place(state: &AppState, kind: &OfOne, user_id: i64, time: &Waiting) -> 
             places
         })
     };
-    // Nothing was begun yet, so a live backup does not wait for this.
-    state.instance_operations.body_wait().until(turn(places, time), || {}).await
+    // Nothing was begun yet, so a live backup does not wait for this. The time that the backup
+    // takes when it is this one's turn is not the sender's either.
+    state.instance_operations.body_wait().until(turn(places, time), || time.0.give(time.0.step * 10)).await
 }
 
 async fn turn(places: Arc<tokio::sync::Semaphore>, time: &Waiting) -> tokio::sync::OwnedSemaphorePermit {
