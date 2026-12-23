@@ -144,6 +144,31 @@ try {
 		await context.close();
 	}
 
+	{ // A stylesheet or the text gets lost once: the screen waits for it and never opens bare or in text keys.
+		const losing = async (lost, address) => {
+			const { context, page } = await visitor(WIDE);
+			await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+			const left = new Set(lost);
+			await page.route((url) => left.has(url.pathname), (route) => left.delete(new URL(route.request().url()).pathname) ? route.abort('connectionreset') : route.continue());
+			await page.goto(origin + address);
+			return { context, page, left };
+		};
+		const styles = list.app.filter((path) => path.endsWith('.css'));
+		const { context, page, left } = await losing(styles, '/');
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).waitFor();
+		assert.equal(left.size, 0, 'the styles were lost');
+		assert.deepEqual(await page.evaluate((styles) => styles.filter((path) => ![...document.styleSheets].some((sheet) => sheet.href?.endsWith(path))), styles), []);
+		await context.close();
+		const privacy = await losing(list.languages.en.app, '/privacy');
+		await privacy.page.locator('h1').first().waitFor();
+		assert.equal(privacy.left.size, 0, 'the text was lost');
+		assert.deepEqual(await rawKeys(privacy.page), [], '/privacy after a lost file');
+		await privacy.context.close();
+	}
+
 	{ // The server was updated while a page was open: the old names are gone there.
 		const { context, page } = await visitor(WIDE);
 		await page.goto(origin);

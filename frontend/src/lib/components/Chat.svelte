@@ -480,8 +480,8 @@
 			</button>
 		{/if}
 
-		<!-- No field before the rooms have arrived: what was typed there went nowhere and was gone a moment later. -->
-		{#if (currentChannelData || viewChannelId !== NO_ROOM_YET) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall)}
+		<!-- No field before the rooms have arrived, or where there is none: what was typed there went nowhere and was gone a moment later. -->
+		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall)}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}
