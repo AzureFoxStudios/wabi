@@ -110,6 +110,14 @@ listener allow-lists those keys whose owner passes the account check (hard rule 
   (`tailcat_proxy.rs`) and returns `{socksPort, proxyPort}`; the frontend switches the server URL
   to `http://127.0.0.1:<proxyPort>` via `setConfiguredServerUrl` (works because `tauri.localhost`
   is allowlisted in `serverUrl.ts`) and restores the prior URL on disconnect.
+- That address wants a key per connection. `frontend/src/lib/tunnelDoor.ts` adds it to every
+  request as it leaves the page and takes it off what the page reads; native code uses
+  `TailcatState::key_header`. The rest of the app keeps the plain address: never put the key in a
+  server URL, a setting, a link or a log. `tunnelDoor.guard.test.ts` names a way to load that the
+  module does not cover. `tailcat_access.json` (this computer) opens the door to other programs;
+  anything but a plain `true` is closed. Host, Origin and foreign-page checks hold in both
+  positions. The SOCKS port is not covered. Check with `scripts/desktop-tunnel-door-smoke.mjs`.
+  Design: `docs/plans/2026-12-23-desktop-tunnel-gate.md`.
 - Self-hosted DERP: set `WABI_TAILCAT_DERPMAP_URL` server-side (passed as `--derpmap-url`).
 
 ## Measured cross-NAT baseline (2026-09-02, <dev-host>→<host>)

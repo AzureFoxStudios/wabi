@@ -149,11 +149,11 @@ Written down, not repaired:
   for a button and never for a link in a message.
 - **"Export audience PDF" in Present** opens an empty window to print from. The app gets none, so
   it says that the browser blocked the print window (read in the code, not clicked).
-- **Saving files on a Mac:** the part that shows Wabi on macOS cancels a download when the app
+- **Saving files on a Mac:** (repaired the same day up to 32 MB, see [the tunnel page](2026-12-23-desktop-tunnel-gate.md)) the part that shows Wabi on macOS cancels a download when the app
   has not said what to do with it, and Wabi has not (read in its source, not tried). If so,
   most save buttons do nothing there. Files opened from a link use the save window and should
   work.
-- **Dropping files and dragging rooms on Windows:** the app has the setting under which Windows
+- **Dropping files and dragging rooms on Windows:** (changed the same day, not tried on Windows, same page) the app has the setting under which Windows
   keeps drag and drop from the page (`dragDropEnabled`; from its manual, not tried).
 - **Some message styling is missing.** `MessageContent.svelte` has a style block inside a condition,
   so it is made while the app runs, and the content rules refuse that (seen in the window). It
