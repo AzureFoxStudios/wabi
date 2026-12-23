@@ -59,13 +59,12 @@ async fn run(addr: String, pipe_port: u16) {
     }
 
     // 2. Local forwarder (production module).
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let proxy_port = l.local_addr().unwrap().port();
-    drop(l);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
     let (tx, rx) = tokio::sync::watch::channel(false);
     let target = format!("server.tailcat:{pipe_port}");
     tokio::spawn(app_lib::tailcat_proxy::run(
-        std::net::SocketAddr::from(([127, 0, 0, 1], proxy_port)),
+        listener,
         target,
         socks_port,
         rx,

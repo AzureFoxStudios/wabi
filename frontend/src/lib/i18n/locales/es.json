@@ -1556,6 +1556,9 @@
     "tool_pen": "Lápiz",
     "tool_eraser": "Borrador"
   },
+  "outside_link": {
+    "failed": "No se pudo abrir el enlace en tu navegador."
+  },
   "error_page": {
     "page_not_found": "Página no encontrada",
     "something_went_wrong": "Algo salió mal",

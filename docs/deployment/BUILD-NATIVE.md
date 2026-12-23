@@ -54,6 +54,23 @@ Keep the platform-specific Android/iOS configuration files. Mobile build and dev
 
 The same static frontend is installable as a PWA from an HTTPS Wabi server. A successful service-worker install caches the shell and every built immutable application asset, including code for screens the user has not opened yet. On this build that is roughly 8 MiB of one-time cache storage. The shell and those screens can reopen without reaching the server; live server data and calls still require connectivity. A failed asset download leaves the previous complete worker active rather than claiming offline readiness with a partial cache. `frontend/scripts/pwa-production-smoke.mjs` verifies the full asset cache, an offline reload, and offline fetching of an unvisited code chunk in Chromium. The release workflow runs that check after the static build.
 
+## What a page may do in the desktop app
+
+- **Native commands answer to Wabi's own page only.** One gate (`src-tauri/src/own_page.rs`) stands in front of every command in `src-tauri/src/lib.rs`. The window `main` gets all of them while it shows the bundled app (`tauri://localhost`, on Windows and Android `http(s)://tauri.localhost`; in debug builds also `http://localhost:5173`). A pop-out window (`detached-…`) on Wabi's page gets `open_external_url` and `get_platform`. Everything else is refused, also to a frame of another site inside Wabi's page: on Windows a frame is given the means to call, so the gate reads the origin the webview writes into the call. The content policy (`csp` in `tauri.conf.json`) lets no outside frame load today; the gate does not rely on that. A command's own check stays as a second lock. Plugin commands go through Tauri's permission files in `src-tauri/capabilities/` instead.
+- **A new command needs nothing extra for the main window.** To let a pop-out use one, add it to `POP_OUT_COMMANDS`. `workspace_export_file` has a check of its own that would accept a pop-out, but the gate does not let one reach it.
+- **Links to other sites open in the person's own browser** (`frontend/src/lib/outsideLinks.ts`), with or without a target, by middle click and by `window.open`. `open_external_url` takes `http` and `https` only; `mailto:` and `tel:` links do nothing, as before. The shell plugin is not used: its page script would take the clicks for itself.
+- **A file of a community is not handed over while its address is a key.** A signed file link, or a file of a server that asks for one, stays in the app: such a link does nothing in the desktop app, and the download buttons save the file. A file of a server that serves plain addresses opens in the browser.
+- **Only a new page in `main` ends a native call.** A pop-out that opens does not.
+- Frames inside the page (video players, maps, Glance) are not touched. The content policy names no outside frame, so in the packaged app they probably stay empty; nobody has looked yet. A link inside a frame that asks for a new window does nothing.
+
+`scripts/desktop-own-pages-smoke.mjs` checks this in a real Linux window; its first lines say how to build and run it. Windows and macOS have not been tried. They differ in the address of the app (Windows) and in what opens the browser (`ShellExecute` on Windows, `open` on macOS). To check there:
+
+1. Open the privacy page and click **Source code**: the browser opens, Wabi stays where it is.
+2. Click a link in a message, once with the left and once with the middle button: one browser tab each time.
+3. Close the browser completely, click a link again, and use Wabi while the browser starts: Wabi does not freeze.
+4. Play a YouTube video in a message and open a link with Alt+click (Glance): write down whether each one shows inside Wabi or stays empty.
+5. Join a call, change the microphone in the settings, sign out and in again with "remember me": native functions still answer.
+
 ## Desktop resource measurements
 
 Treat 180 MiB as an exploratory visible-idle **client** target, measured as the proportional memory (PSS) of the Tauri process and its WebKit children. Record the locally hosted Authority separately, then also report their combined total. `scripts/desktop-shell-native-smoke.mjs` records visible and minimized CPU/PSS when `WABI_IDLE_BENCHMARK_SECONDS=15` is set. Compare release builds on the same machine at the entry screen, in a normal community, during a call, and with a 3D model open. Record GPU usage with the target OS's profiler; process RSS totals double-count shared pages and are not a useful 180 MiB test.

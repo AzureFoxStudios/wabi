@@ -10,23 +10,28 @@ pub fn get_platform() -> String {
     std::env::consts::OS.to_string()
 }
 
-fn allowed_external_url(url: &str) -> Result<(), String> {
+/// The address to hand over, written the way a browser writes it: no raw quote
+/// or space from the page reaches another program's command line.
+fn allowed_external_url(url: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
     match parsed.scheme() {
-        "http" | "https" => Ok(()),
+        "http" | "https" => Ok(parsed),
         _ => Err(format!("scheme '{}' not allowed", parsed.scheme())),
     }
 }
 
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
-    allowed_external_url(&url)?;
+    let url = allowed_external_url(&url)?;
     #[cfg(not(mobile))]
     {
-        open::that(url).map_err(|e| e.to_string())
+        // Detached: when no browser runs yet the opener can become the browser
+        // itself, and waiting for it would freeze Wabi until it is closed.
+        open::that_detached(url.as_str()).map_err(|e| e.to_string())
     }
     #[cfg(mobile)]
     {
+        let _ = url;
         // This command was desktop-only before entrypoint consolidation.
         Err("Opening an external URL through this command is desktop-only".into())
     }
@@ -52,6 +57,12 @@ mod tests {
                 "unexpected allowed URL: {url}"
             );
         }
+    }
+
+    #[test]
+    fn an_external_url_carries_no_raw_quote_or_space() {
+        let url = allowed_external_url("https://example.com/a\" b?q=\" &c#\" d").unwrap();
+        assert!(!url.as_str().contains(['"', ' ']), "{url}");
     }
 }
 

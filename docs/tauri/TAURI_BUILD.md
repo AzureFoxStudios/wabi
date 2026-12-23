@@ -36,7 +36,6 @@
 
 - **Plugins**:
   - `tauri-plugin-notification` — Native notifications
-  - `tauri-plugin-shell` — Open external URLs
   - `tauri-plugin-fs` — File system access
   - `tauri-plugin-dialog` — Open/save dialogs
   - `tauri-plugin-log` — Logging to file
