@@ -7,7 +7,7 @@
 // from the saved files, from the log without the snapshot, and from the log
 // alone. Then OLD opens copies of the result; what it does is printed.
 // A removed item is counted in nothing the server lists, so only the engine
-// tests look at removed records; no server writes album_item_updated.
+// tests look at removed records.
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
