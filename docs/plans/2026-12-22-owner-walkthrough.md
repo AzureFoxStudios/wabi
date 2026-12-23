@@ -99,7 +99,8 @@ So the screen names "a match is refused" as the stricter choice.
 room and any room is inside it. The older refusal for breakout rooms keeps its own words. Without
 `preserve_children` nothing changes: the room and every room below it go. Who may delete does not change.
 
-Both questions before a delete count the rooms at every depth and say that files already shared by link still
+Both questions before a delete count the rooms at every depth, also for a folder (which counted only the
+rooms directly in it), and say that files already shared by link still
 open and that a copy stays in the server's storage and backups.
 
 ## Choices made without asking
@@ -122,3 +123,19 @@ open and that a copy stays in the server's storage and backups.
   concerned, not only the ones here. One line in the server, with a test.
 - The set-up first stayed open when another saved server was chosen: it was drawn anew for that server. A
   browser check found it. The Admin area now closes it.
+
+An independent reviewer then tried to break it, and these were repaired:
+
+- "Close without saving these", pressed while a part was being saved, let the rest of that part go on being
+  saved. Closing now stops everything not sent yet, and while saving the question says that what was already
+  sent may be saved.
+- On a slow connection the set-up could take the screen from an owner who had started to type. What they do is
+  now noticed until the server has said who they are, not only until its first answer.
+- The one-control test missed a second control that used a shared switch, or that wrote the route another way,
+  and it did not check the rules that are not saved as a policy. It does now.
+- The password typed on the bot download switch stayed in its field when the app moved to another server
+  address without a reload. That row is now drawn anew, as the ones beside it already were.
+- The set-up closes when the server or account changes; it now says so.
+- Words: the present value is marked after another device changed it; the summary says that admins can change
+  the rules for members and the roles too; two messages named a cause that was not certain; a folder's
+  question counts the rooms inside its rooms.

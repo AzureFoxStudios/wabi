@@ -184,7 +184,8 @@ built would each add a server-wide rule: `q32-g2-bot-sponsor-store-and-routes` a
 
 Every rule has one control in the app. `frontend/src/lib/serverRulesControls.ts` names it, and
 its test checks the source: one reachable place for each control, none on this page, and no
-other file that saves the same setting. The exceptions are listed there with a reason: the first
+other file that saves the same setting, by its key, by its shared switch or, for a rule that is not
+saved as a policy, by the route or function named there. The exceptions are listed there with a reason: the first
 sign-in screen (who can join) and the set-up walkthrough, which also shows two editors a second
 time (the rules for members, and the role list without the switch between admins).
 

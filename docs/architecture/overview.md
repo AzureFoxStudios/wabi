@@ -144,7 +144,7 @@ What stays when a community room is deleted (`delete_channel` in `api/channels.r
 - Files that were shared open by their `/uploads` link for anyone who has it, until they are revoked in Admin › Storage. Files in the blob store stay readable by their fingerprint (`/api/blobs`) for every signed-in account, and for bots while the owner allows that.
 - A voice room takes every room inside it along, at any depth; they cannot be kept (`preserve_children` is refused with 400, audit branch only since 23 December 2026). A folder can keep its channels.
 
-The question before a delete says this in short, with the number of rooms.
+The question before a delete says this in short, with the number of rooms at every depth, also for a folder.
 
 ## 7. Frontend architecture (`frontend/`)
 

@@ -68,7 +68,7 @@ try {
 	}, section);
 	const row = (page, id) => page.locator(`.rules [data-rule="${id}"]`);
 	const says = async (page, id, text) => row(page, id).locator('.value strong').getByText(text, { exact: true }).waitFor();
-	const refresh = (page) => page.locator('.rules .top button').click();
+	const refresh = (page) => page.locator('.rules .top').getByRole('button').last().click();
 
 	const page = await open(owner);
 	// Give the two roles through the app's own connection, then have two people sign in with them.

@@ -14,21 +14,26 @@ export type RuleControl = {
 	policyKey?: string;
 	/** The store that sends the save, when the component does not do it itself. Relative to `src/lib`. */
 	savedBy?: string;
+	/**
+	 * For a rule with no key there: what in the source sends the save, a route or a function (with its
+	 * bracket); a route is saved to with PUT unless `method` says otherwise. `in`: the file that sends it, when that is not the control. `helper`: where it is defined.
+	 */
+	sends?: Array<{ text: string; method?: 'POST'; in?: string; helper?: string }>;
 };
 
 const SWITCHES = 'policySwitches.ts';
 const JOINING = { control: 'settings/AdminSettingsTab.svelte', policyKey: 'auth_policy' };
-const PRIVACY = { control: 'admin/PrivacyCenter.svelte' };
+const PRIVACY = { control: 'admin/PrivacyCenter.svelte', sends: [{ text: '/api/server-center/privacy' }] };
 const AI_LIMITS = { control: 'admin/AiTalkRow.svelte', policyKey: 'ai_conversation_limits' };
-const ADDONS = { control: 'settings/AddonSettingsTab.svelte' };
-const LORE = { control: 'lore/LoreRolesAdmin.svelte' };
+const ADDONS: RuleControl = { control: 'settings/AddonSettingsTab.svelte', sends: [{ text: 'switchAddon(', helper: 'components/settings/addonDetection.ts' }, { text: '/switch`', method: 'POST', in: 'components/settings/addonDetection.ts' }] };
+const LORE = { control: 'lore/LoreRolesAdmin.svelte', sends: [{ text: 'setLoreDefaultPolicy(', helper: 'api/lore.ts' }, { text: 'setLoreGuestFileChanges(', helper: 'api/lore.ts' }] };
 
 export const RULE_CONTROLS: Record<string, RuleControl> = {
 	join_mode: JOINING,
 	guest_access: JOINING,
 	guest_access_opening: { control: 'settings/GuestAccessOpeningRow.svelte', policyKey: 'guest_access_opening', savedBy: SWITCHES },
-	raid_mode: { control: 'admin/RaidModePanel.svelte' },
-	rules_acknowledgement: { control: 'admin/CommunityRulesPanel.svelte' },
+	raid_mode: { control: 'admin/RaidModePanel.svelte', sends: [{ text: '/api/server-center/raid-mode' }] },
+	rules_acknowledgement: { control: 'admin/CommunityRulesPanel.svelte', sends: [{ text: '/api/server-center/rules' }] },
 	desk_before_sign_in: { control: 'admin/DeskVisibilityRow.svelte', policyKey: 'reference_desk_visibility', savedBy: SWITCHES },
 	look_alike_names: { control: 'admin/AccountNamesPanel.svelte', policyKey: 'account_names' },
 	guest_profile_images: { control: 'settings/GuestProfileImages.svelte', policyKey: 'guest_profile_images' },
@@ -38,8 +43,9 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	channel_deletion: { control: 'admin/ChannelDeletionRow.svelte', policyKey: 'channel_deletion' },
 	call_helper_machines: { control: 'admin/CallHelperPolicyRow.svelte', policyKey: 'call_helper_machines' },
 	ai_space_marking: { control: 'admin/AiSpacesServerRow.svelte', policyKey: 'ai_space_marking' },
-	ai_spaces_default: { control: 'admin/AiSpacesServerRow.svelte' },
-	word_filters: { control: 'admin/SafetyRulesPanel.svelte' },
+	// Who calls that file is held by aiSpaceChoiceSource.test.ts.
+	ai_spaces_default: { control: 'admin/AiSpacesServerRow.svelte', sends: [{ text: '/ai-spaces-default', in: 'aiSpaceChoice.ts' }] },
+	word_filters: { control: 'admin/SafetyRulesPanel.svelte', sends: [{ text: '/api/server-center/safety' }] },
 	word_filters_for_admins: { control: 'admin/SafetyAdminsModeRow.svelte', policyKey: 'safety_rules_for_admins' },
 	private_chat_word_filters: PRIVACY,
 	report_snapshot_days: PRIVACY,
@@ -54,9 +60,9 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	ai_server_posts: AI_LIMITS,
 	bot_blob_downloads: { control: 'admin/BotBlobDownloadsRow.svelte', policyKey: 'bot_blob_downloads', savedBy: SWITCHES },
 	bot_activity_log: { control: 'admin/BotActivityLogRow.svelte', policyKey: 'bot_activity_log' },
-	payments: { control: 'admin/PaymentAccessPanel.svelte' },
-	office_tools: { control: 'settings/AdminSettingsTab.svelte' },
-	volunteer_boosting: { control: 'admin/VolunteerBoostersPanel.svelte' },
+	payments: { control: 'admin/PaymentAccessPanel.svelte', sends: [{ text: 'saveAdminPaymentAccessPolicy(', in: 'components/AdminWorkspace.svelte', helper: 'api/admin.ts' }, { text: '/api/payments/access', method: 'POST', in: 'api/paymentCheckout.ts' }] },
+	office_tools: { control: 'settings/AdminSettingsTab.svelte', sends: [{ text: "'/capabilities'" }] },
+	volunteer_boosting: { control: 'admin/VolunteerBoostersPanel.svelte', sends: [{ text: '/api/boosters/policy' }] },
 	addon_steam: ADDONS,
 	addon_project_workers: ADDONS,
 	addon_game_sync: ADDONS,

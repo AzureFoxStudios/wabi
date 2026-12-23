@@ -35,7 +35,10 @@
 	const uid = $props.id();
 	const server = get(activeServerUrl);
 	const generation = authSessionGeneration(server);
-	const here = () => getServerUrl() === server && authSessionGeneration(server) === generation;
+	/** Closed: nothing more is sent, also not the rest of a part that was being saved. */
+	let closed = false;
+	const here = () => !closed && getServerUrl() === server && authSessionGeneration(server) === generation;
+	const stillHere = () => { if (!here()) throw new Error('moved'); };
 
 	let page = $state.raw(EMPTY_SERVER_RULES);
 	let picks = $state<Picks>({});
@@ -62,6 +65,7 @@
 	const changes = $derived(current ? changesOf(current, picks) : []);
 	const forPassword = $derived(changes.filter((change) => change.needsPassword).map((change) => change.rule));
 	const unreadable = $derived(allRules.some((rule) => rule.state === 'unreadable'));
+	const changedElsewhere = $derived(result?.outcome.kind === 'changed_elsewhere' ? result.outcome.rules : []);
 	const unsaved = $derived(parts.filter((part) => isUnsaved(part)));
 	const notStrictest = $derived(allRules.filter((rule) => rule.stricter && rule.current === rule.default));
 	const staffRanks = $derived([$_('upop.role_owner'), $_('upop.role_admin'), $_('upop.role_mod')]);
@@ -97,7 +101,7 @@
 	onMount(() => {
 		void loader.refresh();
 		root?.querySelector<HTMLElement>('h1')?.focus();
-		return () => { password = ''; loader.dispose(); };
+		return () => { closed = true; password = ''; loader.dispose(); };
 	});
 	$effect(() => { if (current && view === 'parts') opened[current.id] = true; });
 
@@ -167,9 +171,12 @@
 				await loader.refresh();
 				return page.state === 'ready' ? page.rules : null;
 			},
-			stepup: () => requestStepupToken(getApiBaseFor(server), token, typed),
+			stepup: () => {
+				stillHere();
+				return requestStepupToken(getApiBaseFor(server), token, typed);
+			},
 			save: (key, body, stepup) => {
-				if (!here()) throw new Error('moved');
+				stillHere();
 				return saveAdminPolicy(token, key, body, stepup);
 			}
 		});
@@ -191,6 +198,7 @@
 			return;
 		}
 		// Closed first: it must never wait for the server.
+		closed = true;
 		const words = $_('owner_setup.done_failed');
 		void finishOwnerSetup(server).then((noted) => { if (!noted) showToast(words, 'info', 10_000); });
 		onClose();
@@ -199,7 +207,7 @@
 
 {#snippet leaveQuestion()}
 	<div class="leaving" role="alert">
-		<p><strong>{$_('owner_setup.unsaved_title', { values: { parts: unsaved.map(partName).join(', ') } })}</strong> {$_('owner_setup.unsaved_text')}</p>
+		<p><strong>{$_('owner_setup.unsaved_title', { values: { parts: unsaved.map(partName).join(', ') } })}</strong> {saving ? $_('owner_setup.unsaved_saving', { values: { place: rulesPlace } }) : $_('owner_setup.unsaved_text')}</p>
 		<div class="buttons">
 			<button type="button" class="w-btn w-btn--primary" onclick={() => void open(unsaved[0].id)}>{$_('owner_setup.go_back')}</button>
 			<button type="button" class="w-btn" onclick={() => leave(true)}>{$_('owner_setup.close_without')}</button>
@@ -268,7 +276,7 @@
 														<input type="radio" name="{uid}-{rule.id}" value={choice} checked={picked === choice} onchange={() => pick(rule, choice)} />
 														<span>{choiceName(rule.id, choice)}</span>
 														{#if choice === rule.default}<span class="w-tag">{$_('owner_setup.default_mark')}</span>{/if}
-														{#if choice === rule.current && rule.current !== rule.default}<span class="w-tag">{$_('owner_setup.now_mark')}</span>{/if}
+														{#if choice === rule.current && (rule.current !== rule.default || changedElsewhere.includes(rule.id))}<span class="w-tag">{$_('owner_setup.now_mark')}</span>{/if}
 													</label>
 												{/each}
 											</div>

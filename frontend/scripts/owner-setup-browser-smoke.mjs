@@ -270,6 +270,36 @@ try {
 	await button(page, 'Close set-up').click();
 	await page.locator('.rules [data-rule]').first().waitFor();
 
+	// Another device puts a rule back to its default: the choice that holds now is marked.
+	await page.getByRole('button', { name: 'Review set-up choices' }).click();
+	await tab(page, 'guests').click();
+	const pictureRule = rule(page, 'Guests may use their own picture and banner');
+	await pictureRule.getByLabel('On').check();
+	assert.equal((await api('/admin/policies/guest_profile_images', { method: 'POST', token: owner.token, body: { guestImagesAllowed: true } })).status, 200);
+	await button(page, 'Save this part').click();
+	await panel(page).getByRole('alert').getByText('Changed somewhere else meanwhile', { exact: false }).waitFor();
+	assert.match(await pictureRule.locator('label').filter({ hasText: 'On' }).first().innerText(), /Default[\s\S]*Now/);
+
+	// Closed while a part is being saved: what was not sent yet stays unsent.
+	await tab(page, 'admins').click();
+	await rule(page, 'Who may delete channels').getByLabel('The owner alone').check();
+	const untouched = await policies();
+	let answerRules;
+	const rulesHeld = new Promise((resolve) => { answerRules = resolve; });
+	await page.route('**/api/admin/server-rules', async (route) => { await rulesHeld; await route.continue().catch(() => {}); });
+	await button(page, 'Save this part').click();
+	await button(page, 'Close set-up').click();
+	await setup(page).getByText('Saving is under way.', { exact: false }).waitFor();
+	await picture(page, 'desktop-7-closing-while-saving');
+	await button(page, 'Close without saving these').click();
+	await setup(page).waitFor({ state: 'detached' });
+	answerRules();
+	await page.waitForTimeout(1500);
+	assert.deepEqual(await policies(), untouched, '"Close without saving these" saves nothing');
+	await page.unroute('**/api/admin/server-rules');
+	await rulesPage(page);
+	await page.locator('.rules [data-rule]').first().waitFor();
+
 	// The settings file cannot be read: it says so, saves nothing, and closes.
 	const file = join(server.data, 'admin_policies.json');
 	const good = await readFile(file);
@@ -300,6 +330,7 @@ try {
 	page.on('request', (request) => { if (request.method() === 'POST' && /policies|owner-setup/.test(request.url())) sent += 1; });
 	await page.evaluate(async (origin) => (await import('/src/lib/serverUrl.ts')).setConfiguredServerUrl(origin, false), other.origin);
 	await setup(page).waitFor({ state: 'detached' });
+	await page.getByText('The set-up closed because the server or account changed.', { exact: false }).waitFor();
 	assert.equal(sent, 0, 'nothing is sent anywhere when the server changes');
 	assert.equal((await api('/server-center/reception', { token: elsewhere.token, origin: other.origin })).body.ownerSetupPending, true, 'the other server still has its own set-up to offer');
 
@@ -315,6 +346,39 @@ try {
 	await waitForAppShell(older);
 	await older.waitForTimeout(1000);
 	assert.equal(await setup(older).count(), 0);
+	// ---- A password typed for one server never goes to another --------------------------------------
+	await older.evaluate(async () => (await import('/src/lib/adminNavigationState.ts')).openAdminSection('storage'));
+	const downloads = older.locator('.policy-switch[data-setting]').filter({ hasText: 'fingerprint' });
+	await downloads.getByRole('switch').click();
+	await downloads.getByText('Saved', { exact: false }).waitFor();
+	await downloads.getByRole('switch').click();
+	await downloads.locator('input[type=password]').fill(PASSWORD);
+	await older.evaluate(async (origin) => (await import('/src/lib/serverUrl.ts')).setConfiguredServerUrl(origin, false), other.origin);
+	await downloads.locator('input[type=password]').waitFor({ state: 'detached' });
+
+	// ---- Somebody who is already typing keeps the screen, however slow the connection is --------------
+	const slow = await signedIn(elsewhere, undefined, other.origin);
+	await slow.addInitScript((origin) => sessionStorage.setItem('wabi.serverUrlSession', origin), other.origin);
+	let connect;
+	const connected = new Promise((resolve) => { connect = resolve; });
+	await slow.route('**/socket.io/**', async (route) => { await connected; await route.continue().catch(() => {}); });
+	await slow.routeWebSocket(/socket\.io/, async (socket) => { await connected; socket.connectToServer(); });
+	const reception = slow.waitForResponse((response) => response.url() === `${other.origin}/api/server-center/reception`);
+	await slow.goto(address, { waitUntil: 'domcontentloaded' });
+	assert.equal((await (await reception).json()).ownerSetupPending, true);
+	await slow.locator('.main-content').waitFor({ timeout: 60_000 });
+	await slow.waitForTimeout(500);
+	await slow.keyboard.press('Shift');
+	connect();
+	const ownerKnown = () => slow.evaluate(async () => {
+		const { currentUser } = await import('/src/lib/socket.ts');
+		return new Promise((resolve) => { let stop = () => {}; stop = currentUser.subscribe((user) => { if (user?.highestRole === 'owner') { queueMicrotask(() => stop()); resolve(true); } }); });
+	});
+	await ownerKnown();
+	await slow.waitForTimeout(1000);
+	assert.equal(await setup(slow).count(), 0, 'somebody who is doing something is not taken away from it');
+	await slow.reload({ waitUntil: 'domcontentloaded' });
+	await setup(slow).getByRole('tab').first().waitFor({ timeout: 60_000 });
 	console.log('First-time set-up: every part, keyboard, languages, phone width, failures and other people passed.');
 } finally {
 	await browser?.close();

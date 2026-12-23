@@ -26,13 +26,14 @@ export async function waitForAppShell(page, { timeout = 60000 } = {}) {
  * The owner of a new server is taken to the first-time set-up. A check that is about something else
  * skips it with its button, as a person would. For everybody else this does nothing. A person who
  * already did something is not taken there, so waiting for it ends after a while.
+ * A check may hold this answer back on purpose; then nobody is taken there yet, and it goes on.
  */
 export async function skipOwnerSetup(page) {
 	const pending = await page.evaluate(async () => {
 		for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) {
 			if (!key.startsWith('wabi_auth_token:')) continue;
 			const server = decodeURIComponent(key.slice('wabi_auth_token:'.length));
-			const answer = await fetch(`${server}/api/server-center/reception`, { headers: { Authorization: `Bearer ${store.getItem(key)}` } }).then((response) => response.json(), () => null).catch(() => null);
+			const answer = await fetch(`${server}/api/server-center/reception`, { headers: { Authorization: `Bearer ${store.getItem(key)}` }, signal: AbortSignal.timeout(5000) }).then((response) => response.json(), () => null).catch(() => null);
 			if (answer?.ownerSetupPending === true) return true;
 		}
 		return false;

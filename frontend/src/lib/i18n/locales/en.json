@@ -9468,7 +9468,7 @@
     "confirm_folder_keep": "Delete folder, keep channels",
     "gone": "{name} and its messages are removed for everyone. This can’t be undone.",
     "gone_with_rooms": "{name} and the {count, plural, one {# room} other {# rooms}} inside it are removed for everyone, with their messages. No one can open them in Wabi again. This can’t be undone.",
-    "folder_holds": "{name} holds {count, plural, one {# channel} other {# channels}}. You can keep them at the top level or delete them with the folder.",
+    "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or delete them with it.",
     "folder_empty": "{name} is removed for everyone. This can’t be undone.",
     "stays": "Files already shared by link still open by that link, and a copy stays in the server’s storage and backups."
   },
@@ -9482,7 +9482,7 @@
     "intro": "{total} parts. Nothing is saved until you press a save button. You can skip any part, or all of them: what you do not save stays as it is now, and the server works either way.",
     "one_time": "This is a one-time thing: it opens by itself only until you finish or skip it. To come back: {place}, then “{button}”.",
     "again": "The choices show what holds now. You can close this at any time.",
-    "limits": "These are the main rules that only you, as the owner, can set. The full list is in {place}. Rules decide what people can do in the app; they hide nothing from whoever runs the server machine.",
+    "limits": "The choices in the first parts are the main rules that only you, as the owner, can set. Admins can also change the rules for members and the roles. The full list is in {place}. Rules decide what people can do in the app; they hide nothing from whoever runs the server machine.",
     "parts_label": "Parts of the set-up",
     "part_of": "Part {current} of {total}: {label}, {status}",
     "part_heading": "{current} of {total}: {label}",
@@ -9533,8 +9533,8 @@
     "err_stopped": "Not everything in this part was saved",
     "err_wrong_password": "That password is not right",
     "err_nothing_saved": "Nothing in this part was saved: {rules}.",
-    "err_not_started": "The server did not answer",
-    "err_expired": "The password check ran out. Enter your password again.",
+    "err_not_started": "Saving could not start",
+    "err_expired": "The server no longer accepted the password check. Enter your password again. If that does not help, sign in again.",
     "err_changed": "Changed somewhere else meanwhile: {rules}",
     "err_changed_text": "Nothing was saved. “Now” shows the new value; choose again.",
     "load_failed_text": "Try again, or skip: the server stays as it is now.",
@@ -9551,6 +9551,8 @@
     "status_looked_at": "looked at",
     "status_unsaved": "not saved yet",
     "status_saved": "saved",
-    "status_kept": "kept as it is"
+    "status_kept": "kept as it is",
+    "unsaved_saving": "Saving is under way. What was already sent may still be saved; the rest is not. What is in force is in {place}.",
+    "moved": "The set-up closed because the server or account changed. What was not saved there is lost."
   }
 }

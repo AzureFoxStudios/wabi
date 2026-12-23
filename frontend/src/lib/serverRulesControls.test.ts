@@ -94,13 +94,45 @@ describe('one control for each rule', () => {
 		for (const [id, { control, policyKey, savedBy }] of Object.entries(RULE_CONTROLS)) {
 			if (!policyKey) continue;
 			const expected = [savedBy ?? `components/${control}`, ...SECOND_WRITERS.filter((writer) => writer.policyKeys.includes(policyKey)).map((writer) => `components/${writer.file}`)];
-			const found = writers.filter(([path, text]) => new RegExp(`['"/]${policyKey}['"]`).test(text)
+			const found = writers.filter(([path, text]) => new RegExp(`['"\`/]${policyKey}['"\`?/]`).test(text)
 				|| (path === 'components/admin/OwnerSetupWalkthrough.svelte' && Object.values(STEPS).some((step) => step.policyKey === policyKey))).map(([path]) => path);
 			expect(found.sort(), id).toEqual(expected.sort());
 		}
 		// A key that is not written out hides what is saved: only the set-up does that, from its own table.
 		const hidden = writers.filter(([, text]) => /saveAdminPolicy(<\w+>)?\(\s*\w+(\.\w+)?,\s*[^'\s]/.test(text)).map(([path]) => path);
 		expect(hidden.sort()).toEqual(['components/admin/AiTalkRow.svelte', 'components/admin/OwnerSetupWalkthrough.svelte', 'policySwitches.ts']);
+		// Helpers under api/ may name the keys they are for, and none of them is a rule's.
+		const inApi = files.filter((path) => path.startsWith('api/')).flatMap((path) => [...withoutComments(read(path)).matchAll(/saveAdminPolicy(?:<\w+>)?\(\s*\w+,\s*'(\w+)'/g)].map(([, key]) => [path, key]));
+		const ruleKeys = Object.values(RULE_CONTROLS).map((rule) => rule.policyKey);
+		// `closeToGuests` is one of the names looked for above.
+		expect(inApi.filter(([, key]) => ruleKeys.includes(key))).toEqual([['api/admin.ts', 'auth_policy']]);
 		for (const { reason, policyKeys } of SECOND_WRITERS) expect([reason.length > 10, policyKeys.length > 0]).toEqual([true, true]);
+	});
+
+	test('a shared switch is given to its own row and to no other', () => {
+		const switches = [...read('policySwitches.ts').matchAll(/export const (\w+) = wired\('(\w+)'/g)];
+		expect(switches.length).toBeGreaterThan(3);
+		for (const [, name, key] of switches) {
+			const [rule] = Object.values(RULE_CONTROLS).filter((entry) => entry.policyKey === key);
+			const users = files.filter((path) => new RegExp(`store=\\{${name}\\}|\\b${name}\\.save\\b|\\b${name} as\\b`).test(withoutComments(read(path))));
+			expect(users, name).toEqual([`components/${rule.control}`]);
+		}
+	});
+
+	test('a rule that is not saved as a policy has one sender too', () => {
+		const texts = files.filter((path) => path !== 'serverRulesControls.ts' && !path.startsWith('i18n/')).map((path) => [path, withoutComments(read(path))] as const);
+		for (const [id, { control, policyKey, sends }] of Object.entries(RULE_CONTROLS)) {
+			expect(Boolean(policyKey) !== Boolean(sends?.length), id).toBe(true);
+			for (const { text, method = 'PUT', in: sender, helper } of sends ?? []) {
+				const saves = new RegExp(text.endsWith('(') ? '' : `['"]${method}['"]`);
+				const found = texts.filter(([path, source]) => path !== helper && source.includes(text) && saves.test(source)).map(([path]) => path);
+				expect(found, `${id}: ${text}`).toEqual([sender ?? `components/${control}`]);
+				if (helper) expect(read(helper), `${id}: ${text}`).toMatch(new RegExp(`(function|const) ${text.slice(0, -1)}\\b`));
+			}
+		}
+		// The payments page of an older Settings still has its own save. Nobody can open it.
+		const old = 'settings/admin/AdminSettingsPayments.svelte';
+		expect(texts.filter(([, source]) => /\bsavePaymentAccess\((?!\s*token: )/.test(source)).map(([path]) => path)).toEqual([`components/${old}`]);
+		expect(waysTo(old)).toEqual([]);
 	});
 });

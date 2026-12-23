@@ -338,6 +338,9 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(folder.message).toContain('holds 2 channels');
 		expect(folder.message).toContain(stays);
 		expect(deleteConfirmCopy('folder', 'Empty', 0, t).secondary).toBeNull();
+		// A voice room in a folder goes with its own rooms: all of them are counted.
+		const nested = [{ id: 'f' }, { id: 'v', parentId: 'f' }, { id: 'a', parentId: 'v' }, { id: 'b', parentId: 'v' }];
+		expect(deleteConfirmCopy('folder', 'Studio', roomsBelow(nested, 'f'), t).message).toContain('holds 3 channels and rooms');
 	});
 
 	test('a voice room says how many rooms go with it and never offers to keep them', () => {

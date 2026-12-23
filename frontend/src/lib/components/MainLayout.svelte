@@ -901,6 +901,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const noticeInput = () => { busy = true; };
 		const stopNoticing = () => inputs.forEach(name => window.removeEventListener(name, noticeInput, true));
 		inputs.forEach(name => window.addEventListener(name, noticeInput, true));
+		let awaitingOwner = false;
 		void fetch(`${server}/api/server-center/reception`, {
 			headers: { Authorization: `Bearer ${token}` }, credentials: 'include'
 		}).then(async response => {
@@ -909,13 +910,20 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			const undisturbed = !busy && getServerUrl() === server && getAuthToken(server) === token && activeView === entryView;
 			// Only the owner of a new server is told this: first the set-up, then Welcome.
 			if (guide.ownerSetupPending === true && undisturbed) {
-				welcomeAfterSetup = guide.welcomePending === true || serverHubWelcome;
-				stopAwaitingOwner = whenOwnerIsKnown(server, () => { if (activeView === entryView) openOwnerSetup('first'); });
+				const welcomeNext = guide.welcomePending === true || serverHubWelcome;
+				// The rank can take a while on a slow connection: keep noticing until it is here.
+				awaitingOwner = true;
+				stopAwaitingOwner = whenOwnerIsKnown(server, () => {
+					stopNoticing();
+					if (busy || activeView !== entryView) return;
+					welcomeAfterSetup = welcomeNext;
+					openOwnerSetup('first');
+				});
 			} else if (guide.welcomePending && undisturbed) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
-		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(stopNoticing);
+		}).catch(() => { /* Desk remains manually reachable when offline. */ }).finally(() => { if (!awaitingOwner) stopNoticing(); });
 		return () => { stopNoticing(); stopAwaitingOwner(); };
 	});
 

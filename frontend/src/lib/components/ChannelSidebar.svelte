@@ -1004,7 +1004,7 @@
 		channelToDelete = id;
 		channelToDeleteName = channel?.name || id;
 		channelToDeleteNoun = channelNoun(channel?.type as string | undefined);
-		channelToDeleteChildCount = channelToDeleteNoun === 'folder' ? $channels.filter((item) => item.parentId === id).length : roomsBelow($channels, id);
+		channelToDeleteChildCount = roomsBelow($channels, id);
 		showDeleteConfirm = true;
 	}
 	async function confirmDeleteChannel() {
