@@ -88,6 +88,14 @@ async fn a_file_that_stops_or_only_trickles_does_not_stay() {
         assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{answer}");
         assert!(began.elapsed() < Duration::from_secs(4), "it stayed for {:?}", began.elapsed());
     }
+    // The time ends for the answer and for the file in the same moment. Whoever is first, it is the same answer.
+    for _ in 0..4 {
+        let token = w.token(w.anna);
+        let stopped = (0..12).map(|_| send(&app, &token, STORE, "application/octet-stream", Body::from_stream(arriving(1024, Duration::from_millis(1)).take(1).chain(futures::stream::pending()))));
+        for (status, answer) in futures::future::join_all(stopped).await {
+            assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{answer}");
+        }
+    }
     let quiet = tokio::time::timeout(Duration::from_secs(5), w.state.instance_operations.quiesce()).await;
     assert!(quiet.is_ok(), "an upload is still there");
     assert!(w.state.blob_registry.list_blobs().await.is_empty());

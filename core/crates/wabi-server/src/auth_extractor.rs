@@ -199,7 +199,10 @@ impl Arriving {
         let next = tokio::time::timeout_at(self.limit.ends(), futures::StreamExt::next(&mut self.body));
         // The time a checkpoint takes is not the sender's.
         let part = match self.wait.until(next, || self.limit.give(self.limit.step * 10)).await {
-            Err(_) => return Some((Err("the request did not arrive in time".into()), None)),
+            Err(_) => {
+                self.limit.is_over();
+                return Some((Err("the request did not arrive in time".into()), None));
+            }
             // The error itself, not one more wrapping of it: "too large" is known by it.
             Ok(Some(Err(error))) => return Some((Err(bare_error(error)), None)),
             Ok(Some(Ok(part))) => part,

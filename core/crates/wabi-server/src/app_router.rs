@@ -1181,6 +1181,7 @@ fn api_timeout_layer() -> TimeoutLayer {
 pub(crate) struct TimeLimit {
     pub(crate) step: Duration,
     ends: Arc<std::sync::Mutex<tokio::time::Instant>>,
+    over: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TimeLimit {
@@ -1188,7 +1189,7 @@ impl TimeLimit {
     pub(crate) const PACE: usize = 256 * 1024;
 
     pub(crate) fn start(step: Duration) -> Self {
-        Self { step, ends: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now() + step)) }
+        Self { step, ends: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now() + step)), over: Arc::default() }
     }
     pub(crate) fn ends(&self) -> tokio::time::Instant {
         *self.ends.lock().unwrap_or_else(|e| e.into_inner())
@@ -1197,6 +1198,11 @@ impl TimeLimit {
     pub(crate) fn give(&self, time: Duration) {
         let mut ends = self.ends.lock().unwrap_or_else(|e| e.into_inner());
         *ends = (*ends).max(tokio::time::Instant::now() + time);
+    }
+    /// The body was ended because the time is over. That is what the answer says then, also
+    /// when the handler, which only sees a file that broke off, is first.
+    pub(crate) fn is_over(&self) {
+        self.over.store(true, std::sync::atomic::Ordering::Release);
     }
     async fn passed(&self) {
         while tokio::time::Instant::now() < self.ends() {
@@ -1213,7 +1219,11 @@ async fn api_time_limit_middleware(
     let limit = TimeLimit::start(step);
     request.extensions_mut().insert(limit.clone());
     tokio::select! {
-        response = next.run(request) => response,
+        response = next.run(request) => if limit.over.load(std::sync::atomic::Ordering::Acquire) {
+            StatusCode::REQUEST_TIMEOUT.into_response()
+        } else {
+            response
+        },
         () = limit.passed() => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
 }
