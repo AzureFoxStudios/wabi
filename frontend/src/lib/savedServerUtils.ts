@@ -5,6 +5,7 @@
 
 import { browser } from '$app/environment';
 import type { FrontendAppMetadataPolicy, LaunchPageConfig } from './api';
+import { isWabiLogo } from './branding';
 import { getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername } from './authSession';
 import { normalizeServerUrl } from './serverUrl';
 import type { SavedServerEntry, SavedServerFolder, SavedServerView } from './savedServers';
@@ -88,10 +89,10 @@ export function deriveServerView(entry: SavedServerEntry, activeUrl: string | nu
 		metadata?.displayName ||
 		(useLaunchFallback ? launch?.brandName : null) ||
 		defaultDisplayName(entry.url);
-	const effectiveIconUrl = resolveServerAssetUrl(
-		entry.url,
-		metadata?.iconUrl || (useLaunchFallback ? launch?.logoUrl || null : null)
-	);
+	const iconUrl = metadata?.iconUrl || (useLaunchFallback ? launch?.logoUrl || null : null);
+	// A server without an icon of its own answers with Wabi's black drawing, unreadable on a dark theme.
+	// Every place that shows a server draws the mark or its first letter in the theme's colours instead.
+	const effectiveIconUrl = isWabiLogo(iconUrl) ? null : resolveServerAssetUrl(entry.url, iconUrl);
 	const effectiveBannerUrl = resolveServerAssetUrl(
 		entry.url,
 		metadata?.bannerUrl || (useLaunchFallback ? launch?.heroImageUrl || null : null)

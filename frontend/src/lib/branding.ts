@@ -51,6 +51,11 @@ export function smallBrandLogo(url: string | null | undefined): string {
 	return /^\/(?:wabi-logo\.(?:png|webp)|icon\.png)(?:\?.*)?$/.test(logo) ? brandConfig.logoSmallUrl : logo;
 }
 
+/** Wabi's own drawing, in any size it was ever named: not a picture somebody chose for their server. */
+export function isWabiLogo(url: string | null | undefined): boolean {
+	return /^\/(?:wabi-logo(?:-small|-boot)?\.(?:png|webp)|icon\.png)(?:\?.*)?$/.test(url ?? '');
+}
+
 /**
  * Neutral (unbranded) fallback glyph used when a community opts into the
  * strip-Wabi mode. Gray chat-bubble mark — no product identity baked in.
@@ -115,8 +120,13 @@ declare global {
 	interface Window {
 		__applyWabiBootBrand?: (snapshot?: BootBrandSnapshot | null) => void;
 		__hideWabiBootShell?: () => void;
-		/** Asks for the app's files before its code does (the script in src/app.html; only in a static build). */
-		__wabiFetchApp?: () => void;
+		/**
+		 * Asks for the app's files, or only for its text in the language in use, and is done when all have
+		 * arrived. Import them afterwards. Call it again after a failure (the script in src/app.html; only
+		 * in a static build that comes from a server).
+		 */
+		__wabiFetchApp?: () => Promise<unknown>;
+		__wabiFetchText?: () => Promise<unknown>;
 		__enterReconnectMode?: () => void;
 		__WABI_BOOT_BRAND__?: BootBrandSnapshot;
 		/** Server-stamped brand injected into index.html by wabi-server. */
