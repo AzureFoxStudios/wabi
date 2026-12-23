@@ -24,7 +24,7 @@ async function readFiles(item: NativeItem): Promise<File[]> {
 	for (const file of item.files) {
 		const parts: Blob[] = [];
 		for (let offset = 0; offset < file.size; ) {
-			const piece = await ask<ArrayBuffer>('phone_staged_read', { id: item.id, index: file.index, offset, length: PIECE });
+			const piece = new Uint8Array(await ask<ArrayBuffer>('phone_staged_read', { id: item.id, index: file.index, offset, length: PIECE }));
 			if (!piece.byteLength) throw new Error('A shared file ended early');
 			// A Blob per piece, so the browser may move it out of memory.
 			parts.push(new Blob([piece]));

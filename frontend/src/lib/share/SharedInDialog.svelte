@@ -80,6 +80,6 @@
 <style>
 	.hint { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
 	.words { width: 100%; height: auto; min-height: 76px; max-height: 30vh; padding-block: 8px; resize: none; }
-	.files { margin: 0; }
+	.files { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 	.files .staged-list { max-height: min(28vh, 190px); }
 </style>
