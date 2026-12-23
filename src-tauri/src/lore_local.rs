@@ -158,12 +158,34 @@ fn endpoint(g: &Grant, path: &str) -> Result<Url> {
         .extend(["api", "addons", "lore", "repos", &g.channel.to_string(), "files", path]);
     Ok(url)
 }
+/// A question to the server, its answer included.
+const ANSWER_LIMIT: Duration = Duration::from_secs(300);
+/// A download may take as long as it needs, but not stand still for longer than this.
+const QUIET_LIMIT: Duration = Duration::from_secs(60);
+/// The slowest line the server accepts brings 256 KB in 30 seconds; it may then
+/// take up to five minutes to store the file. This is a little more than both.
+fn upload_timeout(bytes: u64) -> Duration { Duration::from_secs(360 + bytes.div_ceil(8_000)) }
+
 /// For requests to this one server. Over private access they pass the app's own door and carry its key.
-fn client(window: &WebviewWindow, server: &Url) -> Result<reqwest::Client> {
+fn client(window: &WebviewWindow, server: &Url) -> Result<reqwest::Client> { Ok(client_builder(window, server).timeout(ANSWER_LIMIT).build()?) }
+/// Without a limit for the whole: `receive` watches that something arrives.
+fn download_client(window: &WebviewWindow, server: &Url) -> Result<reqwest::Client> { Ok(client_builder(window, server).build()?) }
+fn client_builder(window: &WebviewWindow, server: &Url) -> reqwest::ClientBuilder {
     use tauri::Manager;
     let door = window.state::<crate::tailcat::TailcatState>();
     let headers = door.key_header(server).map(|(name, key)| (reqwest::header::HeaderName::from_static(name), key)).into_iter().collect();
-    Ok(reqwest::Client::builder().default_headers(headers).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(300)).build()?)
+    reqwest::Client::builder().default_headers(headers).redirect(reqwest::redirect::Policy::none())
+}
+/// Write a download to `file` and give its size-checked SHA-256. Anything but a whole answer is an error.
+async fn receive(resp: reqwest::Response, file: &mut tokio::fs::File, quiet: Duration) -> Result<String> {
+    let mut stream = resp.bytes_stream(); let mut total = 0u64; let mut hash = Sha256::new();
+    while let Some(chunk) = tokio::time::timeout(quiet, stream.next()).await.map_err(|_| anyhow!("The download stopped arriving. Nothing was replaced; check the connection and pull again."))? {
+        let chunk = chunk?; total += chunk.len() as u64;
+        if total > MAX_TRANSFER { bail!("Download exceeded the 1 GiB safety limit"); }
+        file.write_all(&chunk).await?; hash.update(&chunk);
+    }
+    file.sync_all().await?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 /// The server meters each route per address, and a project download asks for
 /// hundreds of files back to back. Wait out "slow down" instead of stopping.
@@ -464,7 +486,7 @@ pub async fn lore_local_publish(window: WebviewWindow, state: State<'_, LocalWor
                 let n = file.read(&mut buffer).await?;
                 if n == 0 { Ok::<_, std::io::Error>(None) } else { buffer.truncate(n); Ok(Some((bytes::Bytes::from(buffer), file))) }
             });
-            let sent = http.put(url.clone()).query(&[("message", message.as_str()), ("stageOnly", if stage_only == Some(true) { "true" } else { "false" })]).bearer_auth(&token)
+            let sent = http.put(url.clone()).query(&[("message", message.as_str()), ("stageOnly", if stage_only == Some(true) { "true" } else { "false" })]).bearer_auth(&token).timeout(upload_timeout(length))
                 .header("Content-Type", "application/octet-stream").header("Content-Length", length.to_string())
                 .header("If-Match", format!("\"{}\"", remote_etag.as_deref().unwrap_or("")))
                 .body(reqwest::Body::wrap_stream(stream)).send().await?;
@@ -509,7 +531,8 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
     let _guard = g.gate.lock().await;
     async {
         let target = assert_local(&g, &path, &local_hash)?;
-        let resp = send_patiently(client(&window, &g.server)?.get(endpoint(&g, &path)?).bearer_auth(&token)).await?;
+        let resp = tokio::time::timeout(ANSWER_LIMIT, send_patiently(download_client(&window, &g.server)?.get(endpoint(&g, &path)?).bearer_auth(&token))).await
+            .map_err(|_| anyhow!("The server did not start sending the file. Nothing was replaced; try again."))??;
         if remote_etag.is_none() {
             if local_hash.is_none() { bail!("No tracked local file to remove"); }
             // A hidden/unreadable repo may also return 404. Prove the repo is readable
@@ -535,14 +558,8 @@ pub async fn lore_local_pull(window: WebviewWindow, state: State<'_, LocalWorksp
         if resp.content_length().is_some_and(|n| n > MAX_TRANSFER) { bail!("This desktop transfer exceeds the 1 GiB safety limit"); }
         let (temp, file) = temp_file(&g)?; drop(file);
         let mut file = tokio::fs::OpenOptions::new().write(true).open(&temp.0).await?;
-        let mut stream = resp.bytes_stream(); let mut total = 0u64; let mut hash = Sha256::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk?; total += chunk.len() as u64;
-            if total > MAX_TRANSFER { bail!("Download exceeded the 1 GiB safety limit"); }
-            file.write_all(&chunk).await?; hash.update(&chunk);
-        }
-        file.sync_all().await?; drop(file);
-        let downloaded_hash = format!("{:x}", hash.finalize());
+        let downloaded_hash = receive(resp, &mut file, QUIET_LIMIT).await?;
+        drop(file);
         if sampled {
             if etag.as_deref() != Some(downloaded_hash.as_str()) { bail!("Download did not arrive intact. Refresh and retry."); }
             let mut manifest_url = g.server.clone();
@@ -661,5 +678,60 @@ mod tests {
         assert_eq!(a, b);
         assert!(link_identity("https://wabi.chat", 12197, "").is_err());
         assert!(link_identity("file:///etc", 12197, "1").is_err());
+    }
+
+    #[test]
+    fn an_upload_has_time_for_the_slowest_line_the_server_accepts() {
+        for bytes in [0, 18 * 1024 * 1024, 1024 * 1024 * 1024u64] {
+            let sending = bytes as f64 * 30.0 / (256.0 * 1024.0);
+            let given = upload_timeout(bytes).as_secs_f64();
+            assert!(given >= sending + 300.0, "{bytes}: {given}");
+            assert!(given <= sending * 1.2 + 361.0, "{bytes}: {given} still ends one day");
+        }
+        assert_eq!(upload_timeout(0).as_secs(), 360);
+    }
+
+    /// Answers with ten parts, one every 100 ms, or only the first `parts` of them and then silence.
+    async fn slow_server(parts: usize, hang_up: bool) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut asked = [0; 1024];
+            stream.read(&mut asked).await.unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n").await.unwrap();
+            for _ in 0..parts {
+                stream.write_all(b"part").await.unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            if !hang_up { tokio::time::sleep(Duration::from_secs(30)).await; }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_download_may_be_slow_but_not_silent_and_never_half() {
+        let path = std::env::temp_dir().join(format!("wabi-slow-download-{}", unique()));
+        // Far shorter than the whole download takes.
+        let quiet = Duration::from_millis(500);
+        for (parts, hang_up, wanted) in [(10, true, Ok(())), (3, false, Err("stopped arriving")), (3, true, Err(""))] {
+            let answer = reqwest::Client::builder().no_proxy().build().unwrap().get(slow_server(parts, hang_up).await).send().await.unwrap();
+            let mut file = tokio::fs::File::create(&path).await.unwrap();
+            let started = std::time::Instant::now();
+            let got = receive(answer, &mut file, quiet).await;
+            match wanted {
+                Ok(()) => {
+                    assert!(started.elapsed() > quiet, "longer than the limit in all");
+                    assert_eq!(Some(got.unwrap()), current_hash(&path).unwrap());
+                    assert_eq!(fs::read(&path).unwrap(), b"part".repeat(10));
+                }
+                Err(text) => {
+                    let error = got.unwrap_err().to_string();
+                    assert!(error.contains(text), "{error}");
+                    assert!(started.elapsed() < Duration::from_secs(5));
+                }
+            }
+        }
+        fs::remove_file(&path).unwrap();
     }
 }
