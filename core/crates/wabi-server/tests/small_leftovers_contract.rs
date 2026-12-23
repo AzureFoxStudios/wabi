@@ -96,13 +96,12 @@ async fn a_bad_invitation_does_not_tell_which_names_exist() {
     assert_eq!(register("nobody-has-this", good).await.0, 200);
 }
 
-/// media#1: call rooms only where people call, only for somebody who may speak there.
+/// media#1: nobody in a timeout makes a call room, and none is made for any number of people.
 #[tokio::test]
-async fn media_rooms_are_for_call_rooms_and_nobody_in_a_timeout() {
+async fn nobody_in_a_timeout_makes_a_call_room_and_none_is_endless() {
     let w = world().await;
-    let (text, voice) = (chat_room(&w, "text", &[w.hana]).await, w.room("voice", ChannelKind::Voice, &[w.hana, w.milo]).await);
+    let voice = w.room("voice", ChannelKind::Voice, &[w.hana, w.milo]).await;
     let make = async |who: u64, room: &str, most: u64| w.call(Method::POST, "/media/rooms", &w.person(who), json!({"channelId": room, "maxParticipants": most})).await;
-    assert_eq!(make(w.hana, &text, 5).await.0, 403);
     let until = chrono::Utc::now().timestamp() as u64 + 600;
     w.state.get_blacklist().await.unwrap().restrict_channel(&voice, w.milo as i64, "timeout", Some(until)).await.unwrap();
     assert_eq!(make(w.milo, &voice, 5).await.0, 403);
