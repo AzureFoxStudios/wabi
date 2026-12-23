@@ -188,7 +188,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. No other power gets a switch like this for now.
   - Then (the agent's choice, open to your correction): No. Ending raid mode early is not "switching guests on".
   - Then (the agent's choice, open to your correction): No. The new switch asks for no second password.
-  - Stands: Queued: 5 tasks; 5 queued (8f). Part of the G1 plan (g1- tasks, rounds 8d to 8f). Not built.
+  - Stands: Built: 5 tasks (`fea8973`, 23 December; on the audit branch, not in `main`, not live). Only the owner turns guest access on; a switch in Settings › Admin lets admins do it too. Every admin can still close it. Turning it on asks for no password (the builder's choice).
 - **guest made as access closes.** Is a guest whose account is being made just as guest access closes let in?
   - Decided (the agent's choice, open to your correction): No. The guest is refused, not admitted until the next pass. Settled in the round on the recommended side.
   - Stands: Built. Built in 3738d36 (build round 8c2). Raised by the round's sweep and settled in the round, open to correction.
@@ -391,7 +391,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. Who may delete a room is unchanged. The planned owner switch decides it.
   - Then (the agent's choice, open to your correction): No. That earlier idea was dropped, because it would have given moderators a new way to delete rooms.
     - This replaces an earlier reading: Drops the earlier idea of deleting rooms when breakouts close.
-  - Stands: Queued and held: 5 tasks; 3 queued (8e, 8f), 2 held. Dropped. Nothing is built for it.
+  - Stands: Built: 3 tasks (`fea8973`, 23 December; on the audit branch, not in `main`, not live). Deleting a voice room deletes every room inside it, and the question before it says how many. Two more tasks, about files that still open by link, are held for the owner (H5).
 - **Call helper machines (fourth reply): same-network route.** Which helper machine may be named as the same-network route for a media room?
   - Decided (the agent's choice, open to your correction): One line the owner did not ask for: a same-network route for a media room is given only to a helper that may carry calls, and the answer is empty (204) when none is online. Routes for file downloads, uploads and the cache still go to any online helper that reported a local address. The discover route is unchanged.
   - Stands: Built. Built in 8f7f7f2, in `main` and live since 22 December (GET /api/lan/route). The rest of the call helper setting is on the audit branch since 22 December, not live.
@@ -1086,13 +1086,13 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **The admin dashboard.** What should the admin dashboard the owner asked for be?
   - You said: "we need an admin dashboard"
   - Decided (the agent's choice, open to your correction): The owner asked for one. Agent's first reading: one place in the existing admin area where the owner sees every rule they can set, its current value, its default and who may change it, without a second copy of any control. A read-only planning round maps the admin area first. The owner later said (D1) that a set-up walkthrough was meant.
-  - Stands: Built as Admin, Rules overview (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The set-up walkthrough (D1) is still queued.
+  - Stands: Built as Admin, Rules overview (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The set-up walkthrough (D1) was built a day later (`fea8973`).
 - **The dashboard as planned.** What is the planned dashboard page?
   - Decided (the agent's choice, open to your correction): One read-only page, 'Rules overview', added as the second entry of the admin area that already exists. It lists every server-wide rule that the server enforces and someone can set: 29 planned rows, plus the bot-download setting. Each row shows the value in use now, the default, a mark when they differ, who may change it, and a link to the one page where its control lives.
   - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live), with a row for every server-wide rule there is now. The page's name is the agent's choice.
 - **The dashboard as planned: no second control.** Can the overview page change any rule?
   - Decided (the agent's choice, open to your correction): No. The page has no switch and saves nothing, so no rule gets a second control. A row says when its settings file could not be read and shows the strict value in use meanwhile.
-  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). Still queued: a test that each rule has exactly one switch in the app (`dash-one-control-per-rule`).
+  - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live). The test that each rule has exactly one switch in the app came a day later (`fea8973`).
 - **The dashboard as planned: who sees it.** Who may open the overview page?
   - Decided (the agent's choice, open to your correction): The owner and admins see the page. Moderators, members, guests and bots are refused.
   - Stands: Built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live).
@@ -1112,19 +1112,19 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. Four defaults, each set by an earlier owner answer, are not the most limited choice: admins can add call helper machines; moderators and admins handle reports; bots may download a file by fingerprint; a safety rule blocks an admin's message without timing the admin out. The walkthrough and the docs say so.
     - This replaces an earlier reading: Corrects the agent's own earlier wording that skipping leaves "the strict, minimal set-up".
   - Then (the agent's choice, open to your correction): No. The planner proposed it, but that row was already assigned to an existing task, so it is not added twice.
-  - Stands: The list it reads is built (`44aa1b8`, 22 December; on the audit branch, not in `main`, not live), the call helper row with it. The walkthrough itself is queued (the `ob-` tasks, 8e and 8f).
+  - Stands: Built (`fea8973`, 23 December; on the audit branch, not in `main`, not live): the walkthrough, on top of the Rules overview it reads. It fills the page in place of the Admin menu, and waits for the next visit when the owner is already typing (the builder's choices).
 - **W3.** Should the walkthrough cover every rule only the owner can set, or only the rules about admins?
   - You said: "W3 a(+ separate into different tabs so people know how many things there are for a first time setup and understand this is all a one time thing unless they go back, we should probably add rules and roles into this as well to help onboarding)"
   - Decided (your decision): (a): every rule only the owner can set. Two additions from the owner. The steps are shown as separate tabs with a count, so a first-time owner sees how much there is and that it is a one-time thing unless they come back. The walkthrough also helps with "rules and roles".
   - Then (the agent's choice, open to your correction): Agent's reading, open to correction: "rules" is the server's own rules text for its members, and "roles" is setting up roles. The read-only round maps what exists for both and plans steps that lead to those controls.
   - Then (your decision): The set-up screen becomes numbered tabs with a count and says it is a one-time thing. It gains a Rules tab and a Roles tab that show the editors that already exist.
   - Then (the agent's choice, open to your correction): No. There is no tab for the Reference Desk, only a pointer to it.
-  - Stands: Queued: 6 tasks; 6 queued (8f). Part of the walkthrough plan (ob- tasks, rounds 8d to 8f). Not built.
+  - Stands: Built: 7 tasks (`fea8973`, 23 December; on the audit branch, not in `main`, not live). Six numbered parts with a count, two of them for the rules members read and for roles.
 - **W4.** Keep the four defaults that are not the strictest, or change any of them?
   - You said: "W4 a plus see above onboarding note."
   - Decided (your decision): (a): kept, and the walkthrough says which they are.
   - Then (your decision): They stay. In the walkthrough each of the four says that it is not the strictest choice and names the stricter one.
-  - Stands: Queued: 6 tasks; 6 queued (8f). 6 tasks shared with W3 (ob-; 5 changed, 1 new). Placed in rounds 8d to 8f. Not built.
+  - Stands: Built with W3 (`fea8973`, 23 December; on the audit branch, not in `main`, not live). The screen marks five defaults, not four: guests' own pictures and banners are the extra one.
 - **ai-23-walkthrough-ai-space-recipes.** Why is the walkthrough task about AI spaces held?
   - Decided (the agent's choice, open to your correction): It is held because it must first be planned again against the changed walkthrough tasks. It does not wait for an owner's answer.
   - Stands: Held: 1 task; 1 held. Held until it is re-planned. Counted among the 15 held tasks.

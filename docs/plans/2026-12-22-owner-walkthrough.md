@@ -1,7 +1,7 @@
 # First-time set-up for the owner, who may let guests in, and deleting a voice room
 
-22 December 2026. Built on branch `claude/owner-walkthrough`, from the audit branch at `ccbd515`. On that
-branch only: not in `main`, not live. Task records: `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`
+22 December 2026. Built on branch `claude/owner-walkthrough`, from the audit branch at `ccbd515`. Merged
+into the audit branch at `fea8973` on 23 December: not in `main`, not live. Task records: `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`
 (`dash-one-control-per-rule`, `g1-*`, `ob-*`, `g3-*`).
 
 The owner's words: "an onboarding "here's all the shit with admins what do you want user who's setting up
