@@ -2742,3 +2742,42 @@ async fn bot_key_cannot_register_an_encryption_device() {
     assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await, before);
     register_device(&app, &state, room.users[1], &device_id(room.users[1], 2)).await;
 }
+
+/// A timeout placed in the chat itself stops its key changes and readable-mode
+/// choice like it stops its messages. Taking an own agreement back stays open.
+#[tokio::test]
+async fn member_timed_out_in_the_chat_cannot_change_how_it_is_encrypted() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = http(&state);
+    let room = encrypted_group(&app, &state, "restricted", &["owner", "timed"]).await;
+    let timed = room.users[1];
+    let agree = |uid: u64, agree: bool| {
+        let (app, auth, ch) = (app.clone(), bearer(&state, uid), room.ch.clone());
+        async move { request(&app, Method::POST, &format!("/e2ee/channels/{ch}/albums-agreement"), &auth, json!({"agree": agree})).await.0 }
+    };
+    assert_eq!(agree(timed, true).await, StatusCode::OK);
+    let until = chrono::Utc::now().timestamp() as u64 + 600;
+    state.get_blacklist().await.unwrap().restrict_channel(&room.ch, timed as i64, "timeout", Some(until)).await.unwrap();
+
+    let all = room.recipients(&[0, 1]);
+    let (status, body) = set_room(&app, &state, room.device(1), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "rekey: {body}");
+    assert_eq!(room_status(&app, &state, timed, &room.ch).await.1["epoch"], 1);
+    assert_eq!(agree(timed, false).await, StatusCode::OK, "taking it back");
+    assert_eq!(agree(timed, true).await, StatusCode::FORBIDDEN, "agreeing");
+    let (status, body) = set_room(&app, &state, room.device(0), &room.ch, 2, &all, true).await;
+    assert_eq!(status, StatusCode::OK, "the others can: {body}");
+
+    // The same for a chat that is not encrypted yet, and for readable mode.
+    let ch = "group-restricted-pending";
+    state.wdb.create_group(ch, "pending", room.users[0], &room.users).await.unwrap();
+    state.get_blacklist().await.unwrap().restrict_channel(ch, timed as i64, "timeout", Some(until)).await.unwrap();
+    let (status, body) = set_room(&app, &state, room.device(1), ch, 1, &all, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "enable: {body}");
+    let path = format!("/e2ee/channels/{ch}/allow-server-readable");
+    let (status, body) = request(&app, Method::POST, &path, &bearer(&state, timed), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "readable mode: {body}");
+    let (status, body) = set_room(&app, &state, room.device(0), ch, 1, &all, false).await;
+    assert_eq!(status, StatusCode::OK, "the others can: {body}");
+}
