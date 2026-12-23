@@ -24,6 +24,7 @@
 		forumScore,
 		forumVersionNote,
 		forumVoteLabel,
+		forumVoteSourceNote,
 		forumVoteState,
 		sortForumThreads,
 		type ForumAction,
@@ -363,14 +364,12 @@
 		: [];
 	let starterActionsEl: HTMLElement | null = null;
 
-	// Votes cast from this view. The server counts every vote and does not report the viewer's own
-	// (ForumPost has no field for it), so a vote shows as pressed only where it was cast here. It
-	// cannot be switched or taken back either, so one vote locks both buttons (forumVoteState).
-	let myVotes: Record<string, 'up' | 'down'> = {};
+	// The server keeps one vote per account and says which one is the viewer's (ForumPost.my_vote).
 	$: votesOffered = canVoteOnPosts($currentUser);
 	let votingIds: Record<string, boolean> = {};
-	$: starterVote = threadStarter ? myVotes[threadStarter.post_id] : undefined;
+	$: starterVote = threadStarter?.my_vote;
 	$: starterVoting = threadStarter ? Boolean(votingIds[threadStarter.post_id]) : false;
+	$: starterVoteNote = threadStarter ? forumVoteSourceNote(threadStarter, $_) : '';
 	$: starterUp = forumVoteState('up', starterVote, starterVoting);
 	$: starterDown = forumVoteState('down', starterVote, starterVoting);
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
@@ -401,7 +400,6 @@
 		loadThreads(effectiveChannel);
 		closeCategoryEditor();
 		activeCategory = null;
-		myVotes = {};
 		postNotice = null;
 		categoryNotice = null;
 	}
@@ -481,14 +479,13 @@
 	}
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
-		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || myVotes[post.post_id]) return;
+		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || post.my_vote === direction) return;
 		const channel = effectiveChannel;
 		if (postNotice?.postId === post.post_id) postNotice = null;
 		votingIds = { ...votingIds, [post.post_id]: true };
 		try {
 			const { result, failure } = await runAction(() => votePost(channel, post.thread_id, post.post_id, direction), (done) => Boolean(done));
-			if (result) myVotes = { ...myVotes, [post.post_id]: direction };
-			else if (failure) sayAtPost(post, 'vote', failure);
+			if (!result && failure) sayAtPost(post, 'vote', failure);
 		} finally {
 			const { [post.post_id]: _done, ...rest } = votingIds;
 			votingIds = rest;
@@ -800,6 +797,7 @@
 										<Icon name="more" />
 									</Menu>
 								</div>
+								{#if starterVoteNote}<p class="forum-vote-source">{starterVoteNote}</p>{/if}
 								{#if postNotice && postNotice.postId === threadStarter.post_id}
 									<div class="forum-post-notice" use:reveal>
 										<Notice title={postNotice.title} text={postNotice.text} error={postNotice.error} ondismiss={() => dismissPostNotice(starterActionsEl)} />
@@ -818,7 +816,6 @@
 										{reply}
 										{draftSurface}
 										isSolution={reply.is_solution}
-										myVote={myVotes[reply.post_id]}
 										voting={Boolean(votingIds[reply.post_id])}
 										canVote={canCurrentUserPost}
 										{votesOffered}

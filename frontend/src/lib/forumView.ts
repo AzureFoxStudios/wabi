@@ -68,7 +68,7 @@ export type ForumAction = 'vote' | 'solution' | 'delete-reply' | 'remove-thread'
 export function forumActionCopy(action: ForumAction): { title: string; text: string } {
 	switch (action) {
 		case 'vote':
-			return { title: 'Your vote was not confirmed', text: 'The score shown is the last one the server sent. Reload the thread before you vote again.' };
+			return { title: 'Your vote was not confirmed', text: 'The score shown is the last one the server sent. You can press again: your vote counts only once.' };
 		case 'solution':
 			return { title: 'Could not mark the solution', text: 'The server did not confirm it. Reload the thread to check before you try again.' };
 		case 'delete-reply':
@@ -105,12 +105,27 @@ export function forumCanMarkSolution(canPick: boolean, viewerId: number | undefi
 }
 
 /**
- * A vote button's state. The server adds every vote and cannot take one back or switch it, so a
- * vote cast from this view locks both buttons: the one cast stays pressed, the other is
- * unavailable, and pressing either again sends nothing. While the request runs both wait.
+ * A vote button's state. An account has one vote on a post: the button it was given with stays
+ * pressed and does nothing more, the other one switches it. The server cannot take a vote back.
+ * While the request runs both wait.
  */
 export function forumVoteState(direction: 'up' | 'down', myVote: 'up' | 'down' | undefined, voting: boolean): { pressed: boolean; locked: boolean } {
-	return { pressed: myVote === direction, locked: voting || myVote !== undefined };
+	return { pressed: myVote === direction, locked: voting || myVote === direction };
+}
+
+/**
+ * What a reader has to know about where a score comes from, or '' when it is people's votes only.
+ * Votes without a known voter are left on servers whose history is no longer whole.
+ */
+export function forumVoteSourceNote(
+	post: Pick<ForumPost, 'ai_votes' | 'ai_votes_left_out' | 'unattributed_votes'>,
+	t: (key: string, options?: { values: { count: number } }) => string
+): string {
+	const notes: string[] = [];
+	if (post.ai_votes_left_out) notes.push(t('forum.ai_votes_left_out'));
+	else if (post.ai_votes > 0) notes.push(t('forum.ai_votes', { values: { count: post.ai_votes } }));
+	if (post.unattributed_votes > 0) notes.push(t('forum.votes_unattributed', { values: { count: post.unattributed_votes } }));
+	return notes.join(' ');
 }
 
 /**

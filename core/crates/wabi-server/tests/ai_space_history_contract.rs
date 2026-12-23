@@ -125,9 +125,7 @@ async fn bot_does_not_see_human_space_history() {
         (format!("{threads}/{t1}/posts"), json!({"body": "an answer"})),
         (format!("{threads}/{t1}/posts/{p1}/vote"), json!({"direction": "up"})),
     ] {
-        // A bot's vote is refused before the post is even looked for.
-        let refused = if path.ends_with("/vote") { StatusCode::FORBIDDEN } else { StatusCode::NOT_FOUND };
-        assert_eq!(s.call("POST", &path, &s.bot_key, body.clone()).await.0, refused, "{path}");
+        assert_eq!(s.call("POST", &path, &s.bot_key, body.clone()).await.0, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(s.call("POST", &path, &member, body).await.0, StatusCode::OK, "{path}");
     }
     let (status, _) = s.call("POST", &format!("{threads}/{t3}/posts"), &s.bot_key, json!({"body": "an answer"})).await;

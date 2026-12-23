@@ -617,6 +617,11 @@
 	font: var(--w-t-small);
 	font-variant-numeric: tabular-nums;
 }
+.forum-vote-source {
+	margin: 8px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
 .forum-vote-score {
 	min-width: 2ch;
 	padding: 0 4px;

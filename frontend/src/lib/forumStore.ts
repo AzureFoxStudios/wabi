@@ -28,6 +28,14 @@ export interface ForumPost {
 	tags: string[];
 	votes_up: number;
 	votes_down: number;
+	/** The caller's own vote, as the server has it. */
+	my_vote?: 'up' | 'down';
+	/** The part of the score that came from AI accounts. */
+	ai_votes: number;
+	/** AI accounts voted, and this human space does not count them. */
+	ai_votes_left_out: boolean;
+	/** The part of the score from before the server recorded who voted. */
+	unattributed_votes: number;
 	is_solution: boolean;
 	category?: string;
 	attachments?: ForumAttachment[];
@@ -168,6 +176,10 @@ export function createForumWorkspace() {
 			tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
 			votes_up: Number(t.votes_up ?? 0),
 			votes_down: Number(t.votes_down ?? 0),
+			my_vote: t.my_vote === 'up' || t.my_vote === 'down' ? t.my_vote : undefined,
+			ai_votes: Number(t.ai_votes_up ?? 0) + Number(t.ai_votes_down ?? 0),
+			ai_votes_left_out: Boolean(t.ai_votes_left_out),
+			unattributed_votes: Number(t.unattributed_up ?? 0) + Number(t.unattributed_down ?? 0),
 			is_solution: Boolean(t.is_solution),
 			category: t.category != null ? String(t.category) : undefined,
 			attachments: extractForumAttachments(body),

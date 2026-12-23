@@ -8,7 +8,7 @@
 	import { currentUser } from '$lib/presenceIdentity';
 	import type { ForumPost } from '$lib/forumStore';
 	import { formatForumTime, extractForumAttachments, resolveForumFileUrl, stripForumImageMarkdown, formatForumFileSize } from '$lib/forumStore';
-	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteState } from '$lib/forumView';
+	import { forumMillis, forumScore, forumVersionNote, forumVoteLabel, forumVoteSourceNote, forumVoteState } from '$lib/forumView';
 	import { forumShareItems } from '$lib/forumMenus';
 	import { inkFor } from '$lib/theme/identity';
 	import { slugify } from '$lib/objectRefRegistry';
@@ -23,8 +23,6 @@
 	export let channelId: string;
 	export let onDelete: () => void = () => {};
 	export let deleting = false;
-	/** The vote cast on this reply from this view, if any (the server does not report it). */
-	export let myVote: 'up' | 'down' | undefined = undefined;
 	export let voting = false;
 	export let canVote = true;
 	/** False for a guest, whose votes the server refuses: the score shows without buttons. */
@@ -39,6 +37,8 @@
 	export let draftSurface = 'center';
 
 	let actionsEl: HTMLElement | null = null;
+	$: myVote = reply.my_vote;
+	$: voteNote = forumVoteSourceNote(reply, $_);
 	$: up = forumVoteState('up', myVote, voting);
 	$: down = forumVoteState('down', myVote, voting);
 	$: noteId = `forum-vote-note-${draftSurface}-${reply.post_id}`;
@@ -153,6 +153,7 @@
 				<Icon name="more" />
 			</Menu>
 		</div>
+		{#if voteNote}<p class="forum-vote-source">{voteNote}</p>{/if}
 		{#if notice}
 			<div class="forum-post-notice" use:reveal>
 				<Notice title={notice.title} text={notice.text} error={notice.error} ondismiss={() => onDismissNotice(actionsEl)} />
