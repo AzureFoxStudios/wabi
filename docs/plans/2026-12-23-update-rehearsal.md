@@ -1,11 +1,10 @@
 # Rehearsal of the next update
 
 23 December 2026. From the version that runs on the live server (`f66c6aa`) to
-the newest one on the audit branch, and back. Rehearsed was `d892d7bd`: the
-audit branch at `65f383cd` and the one repair named below. The first visit in a
-browser and the memory were measured a little earlier the same day with `7f70d0b6`,
-before the last three pieces of work came in (hidden rooms, handing over a server,
-damaged files and the wrong key). Everything here was
+the newest one on the audit branch, and back. Rehearsed was `97b0fa6c`: the
+audit branch at `8f1f43eb` and the one repair named below. The speed was measured the
+same day with `d892d7bd`, and the first visit in a browser and the memory with
+`7f70d0b6`; both are a few steps older. Everything here was
 done with made-up people and made-up content on a test machine. Nothing touched
 the live server.
 
@@ -97,11 +96,11 @@ The screens show only a part, so everything stored was compared as well: every r
 
 | Eight people were writing when the server was killed | Messages it had accepted | Still there |
 |---|---|---|
-| Updated after a crash | 509 | 509 |
-| Back after using everything new, killed hard | 1183 | 1183 |
-| Forward again after using everything new, killed hard | 1183 | 1183 |
-| Back after nothing but chat, killed hard | 1204 | 1204 |
-| Forward again after nothing but chat, killed hard | 1204 | 1204 |
+| Updated after a crash | 497 | 497 |
+| Back after using everything new, killed hard | 1113 | 1113 |
+| Forward again after using everything new, killed hard | 1113 | 1113 |
+| Back after nothing but chat, killed hard | 1189 | 1189 |
+| Forward again after nothing but chat, killed hard | 1189 | 1189 |
 
 9 times people then went on using the server: signing in, renewing a sign-in, writing, an encrypted chat, a bot, a signed-in AI app, an invite. Also asked was what must **not** work: a banned member, a timed-out member, a room ban, staff rooms, a bot in a human space, somebody else's private chat. All 20 checks passed every time.
 
@@ -114,16 +113,16 @@ are listed with their documents in `scripts/update-rehearsal/announced.mjs`.
 
 | Server | Start of the old version | First start of the new | Second start of the new |
 |---|---|---|---|
-| a bit of everything, 2,000 messages | 0.10 s | 0.09 s | 0.12 s |
-| 100,000 messages | 1.13 s | 1.11 s | 1.13 s |
-| a bit of everything, killed hard before | 0.12 s | 0.12 s | |
-| 100,000 messages, everything read again from the log (the longest it can take) | | 6.39 s | |
+| a bit of everything, 2,000 messages | 0.08 s | 0.10 s | 0.09 s |
+| 100,000 messages | 1.13 s | 1.09 s | 1.17 s |
+| a bit of everything, killed hard before | 0.11 s | 0.10 s | |
+| 100,000 messages, everything read again from the log (the longest it can take) | | 5.70 s | |
 
 The test machine was slower in this run than in an earlier one that day (0.53, 0.63 and 0.68 s with 100,000 messages), for both versions alike. Stopping took less than a tenth of a second. Not counted: putting the new program or container in place, and the backup. The last update of the live server took 14 seconds in all.
 
 ### The files beside the database
 
-The version of this rehearsal was started without each of them, one at a time. (Newer builds of the audit branch treat a missing file more strictly: see [Found](#found).)
+Each file was taken away **before the update**, one at a time, and the new version was then started for the first time. It cannot know yet that something is missing.
 
 | File that is missing | What happens |
 |---|---|
@@ -139,6 +138,15 @@ The version of this rehearsal was started without each of them, one at a time. (
 | `e2ee_state.json` | Starts, without a word. The server no longer knows that a chat was encrypted, and has no keys for it |
 | `ai_connections.json`, `blob_registry.json`, `bot_audit.jsonl`, `bot_post_policy.json`, `conversation_notes.json`, `field_sessions_v1.json`, `join-invites-v1.json`, `lore_roles.json`, `staff-password-resets-v1.json`, `web_push.json` | Starts. What the file holds is gone |
 | `voice_policies.json` | Starts. Nothing in the answers compared here shows it; the voice rooms are open to everybody again |
+
+**After the update it is safer.** From its first start on, the new version remembers which files it had. Tried by taking the file away then:
+
+| File lost after the update | What happens |
+|---|---|
+| `server_center.json` or `channel_retention.json` | Only the owner is let in, until the file is back or the owner decides to go on without it |
+| `ai_spaces.json` or `admin_policies.json` | People come in as before. Staff rooms stay closed, and bots stay out of human spaces |
+
+What to do then: [a damaged small file](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file). So look before the update whether the files are all there.
 
 A **damaged** file is something else than a missing one: the new version treats it with more care ([a damaged small file](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)). This rehearsal only took files away; damaging them has its own tests.
 
@@ -233,11 +241,11 @@ So nothing is lost at once, but the way to recover is gone, and nobody is told. 
 
 **If the new version refuses to start after the update with this message,** the key in `.env` is not the one this data was written with. Take the line out of `.env`, or put the old value back. Do not go back to the old version to get past the message.
 
-**Smaller things, in both versions, not repaired in this rehearsal:**
+**Smaller things:**
 
 - In a community room people can see only the last 100 messages. Older ones are stored and safe, but no screen reaches them. In DMs and groups one can page back to the beginning. Repaired on the audit branch since, and not part of this rehearsal.
 - When somebody is connected at the stop, the server does not write its last snapshot. Nothing is lost (it reads its log again at the next start), but it is why the old version may refuse to start after an ordinary stop. Repaired on the audit branch since, and not part of this rehearsal: the snapshot is written at every ordinary stop, and a request that never ends holds it for four seconds at most.
-- A missing side file is not told (the table above), and three of them open something. Repaired on the audit branch since, and not part of this rehearsal: a file that was there and is gone opens nothing it had closed ([a file that is gone](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)).
+- A missing side file is not told (the table above), and three of them open something. The new version notices it for the most important files, but only when they are lost after its first start.
 
 **Repaired:**
 
