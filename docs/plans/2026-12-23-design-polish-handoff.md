@@ -59,8 +59,8 @@ The app's code is final at `875788423`; later commits change checks and document
 | Desktop app, `desktop-shell-native-smoke` | menu, server list, rail and Settings pass; stops at "Maximize window" |
 
 The desktop checks ran on a debug build, on a screen that shows one window at a time and always full size. The
-three steps of the second and third row fail the same way there with `466b6a61f` itself; the last one needs a window
-manager. Please run these three once on a normal screen. The server's own tests were not run here: outside
+failing steps of `desktop-dead-ends-smoke` and `desktop-own-pages-smoke` fail the same way there with `466b6a61f`
+itself; the last check needs a window manager. Please run these three once on a normal screen. The server's own tests were not run here: outside
 `core/crates/wabi-tui`, `core/` is the same as in the base.
 
 An earlier version of this page said that `dm-friends`, `pointer-effects` and `build-identity` cannot pass on the test
