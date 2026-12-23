@@ -54,3 +54,13 @@ Rust tests are in `core/crates/wabi-server/tests`, web tests in `frontend/src/li
 - An update of the desktop app does not look whether a call is running.
 - The banner "All bots are paused" in the Assistant is still a paragraph in bold.
 - Channel settings of a voice room that a member of staff has not joined show the usual values, not the saved ones; saving there is refused.
+
+## What was run
+
+- Server (`cargo test -p wabi-server`): 2397 passed, 3 failed. The three need IPv6 or a user that is not root, as in every such sandbox.
+- Web app: 4555 passed; one file and four type errors, all because the `xlsx` package cannot be fetched there.
+- `node scripts/check.mjs` for documents, helper programs, privacy and languages: passed.
+- 11 browser checks around the changed code: all passed. The whole set of 69 was not run here; two of them are new (`first-sign-in`, `paused-ai-note`).
+- The new tests for the notification and for an encrypted chat were tried against a server without that behaviour: both failed, as they should.
+- The real Linux desktop app, with a made-up community: a save in a window of its own, cancelled and accepted, and the wait after wrong passwords.
+- Not run: Lore and power-loss tests, WabiDB's own tests and the terminal client (nothing there was changed), Windows, macOS, phones.
