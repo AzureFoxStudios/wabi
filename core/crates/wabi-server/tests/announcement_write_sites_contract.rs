@@ -37,7 +37,7 @@ const STAFF_CHECKED: &[&str] = &[
     "require_game_participation(",
 ];
 /// Calls that do not.
-const OPEN: &[&str] = &["require_participation(", "require_participation_of_other(", "conversation_bots::require_write(", "ensure_channel_participant("];
+const OPEN: &[&str] = &["require_participation(", "require_participation_but_rules(", "require_participation_of_other(", "conversation_bots::require_write(", "ensure_channel_participant("];
 
 /// (file relative to src, enclosing fn, class, reason). One row per call.
 const TABLE: &[(&str, &str, Class, &str)] = &[
