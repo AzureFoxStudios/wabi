@@ -174,6 +174,21 @@ async fn a_human_mark_leaves_the_peoples_game_alone() {
     assert_ne!(state["status"], json!("none"), "the game is gone: {state}");
 }
 
+/// Tests run several servers in one process, and their room ids are the same.
+#[tokio::test]
+async fn a_game_belongs_to_one_server() {
+    std::env::set_var("WABI_GAME_SYNC_ENABLED", "true");
+    let (one, other) = (Server::start().await, Server::start().await);
+    let room = one.room("room", ChannelKind::Text).await;
+    assert_eq!(room, other.room("room", ChannelKind::Text).await);
+    let mut player = one.connect(one.member).await;
+    player.emit("game:create", json!({"channelId": room, "size": 9})).await;
+    assert_eq!(player.event("game:state").await["status"], "waiting");
+    let mut stranger = other.connect(other.member).await;
+    stranger.emit("game:join", json!({"channelId": room})).await;
+    assert_eq!(stranger.one_of(&["game:state", "game:error"]).await.1["status"], "none");
+}
+
 /// Hidden rooms in every live event, whatever its name: nested voice, staff rooms, moves, bans, breakouts, votes.
 #[tokio::test]
 async fn no_event_of_any_name_mentions_a_hidden_room() {
