@@ -35,13 +35,12 @@ const unwrap = <T>(event: MessageEvent): T | null =>
 /** Main window: hear from the windows it opened. `source` is the web window to focus later. */
 export async function listenAsMain(handle: (message: ToMain, reply: Reply, source: Window | null) => void): Promise<() => void> {
 	if (isDesktopTauri()) {
-		const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-		const { emit, emitTo } = await import('@tauri-apps/api/event');
-		const stop = await getCurrentWebviewWindow().listen<ToMain>(EVENT, ({ payload }) => {
-			// Labels are given out by openPanelWindow; an answer only ever goes to one of those windows.
+		const { emit, emitTo, listen } = await import('@tauri-apps/api/event');
+		const stop = await listen<ToMain>(EVENT, ({ payload }) => {
+			// The app names these windows (pop_out.rs); an answer only ever goes to one of them.
 			if (!payload?.id?.startsWith('detached-')) return;
 			handle(payload, (message) => void emitTo({ kind: 'WebviewWindow', label: payload.id }, EVENT, message), null);
-		});
+		}, { target: { kind: 'WebviewWindow', label: 'main' } });
 		void emit(ROLL_CALL);
 		return stop;
 	}
@@ -70,12 +69,12 @@ export interface MainLink {
 /** A window opened from the main one: its line back. Null when it was not opened from Wabi. */
 export async function connectToMain(handle: (message: ToWindow) => void, onRollCall: () => void): Promise<MainLink | null> {
 	if (isDesktopTauri()) {
-		const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+		const { getCurrentWindow } = await import('@tauri-apps/api/window');
 		const { emitTo, listen } = await import('@tauri-apps/api/event');
-		const self = getCurrentWebviewWindow();
-		const stops = [await self.listen<ToWindow>(EVENT, ({ payload }) => handle(payload)), await listen(ROLL_CALL, onRollCall)];
+		const { label } = getCurrentWindow();
+		const stops = [await listen<ToWindow>(EVENT, ({ payload }) => handle(payload), { target: { kind: 'WebviewWindow', label } }), await listen(ROLL_CALL, onRollCall)];
 		return {
-			id: self.label,
+			id: label,
 			send: (message) => {
 				void emitTo({ kind: 'WebviewWindow', label: 'main' }, EVENT, message);
 				return true;

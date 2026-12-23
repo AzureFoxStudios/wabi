@@ -30,7 +30,9 @@ const driver = spawn('WebKitWebDriver', [`--port=${port}`, '--host=127.0.0.1'], 
     HTTP_PROXY: '', HTTPS_PROXY: '', ALL_PROXY: '', NO_PROXY: '127.0.0.1,localhost',
     TAURI_WEBVIEW_AUTOMATION: 'true', WEBKIT_DISABLE_DMABUF_RENDERER: '1'
   },
-  stdio: ['ignore', 'pipe', 'pipe']
+  stdio: ['ignore', 'pipe', 'pipe'],
+  // A group of its own, so that a failed run can end the app and its server too.
+  detached: true
 });
 let log = '';
 for (const stream of [driver.stdout, driver.stderr]) stream.on('data', (data) => { log += data; });
@@ -85,6 +87,11 @@ async function openWindow() {
   await press('[role=menuitem]', '^Open in a new window');
   return waitFor(async () => (await handles()).find((handle) => !before.has(handle)), 'a second window');
 }
+/** What a native call from the window shown now ends in: 'refused: …' or 'done'. */
+async function nativeCall(command, args) {
+  await execute(`window.__asked = null; window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]).then(() => { window.__asked = 'done'; }, (error) => { window.__asked = 'refused: ' + error; })`, command, args);
+  return waitFor(() => execute('return window.__asked'), `an answer to ${command}`);
+}
 const gone = (handle) => waitFor(async () => !(await handles()).includes(handle), 'the window to close');
 
 try {
@@ -102,11 +109,24 @@ try {
   await chatOpen();
   const main = await request('GET', `/session/${session}/window`);
 
+  const windowsBefore = await handles();
+  for (const options of [{ label: 'detached-made-by-hand', url: '/detached' }, { label: 'other', url: 'https://example.com/' }]) {
+    assert.match(await nativeCall('plugin:webview|create_webview_window', { options }), /^refused: /);
+    assert.match(await nativeCall('plugin:window|create', { options }), /^refused: /);
+  }
+  await sleep(1000);
+  assert.deepEqual(await handles(), windowsBefore);
+  step('the page cannot make a window by itself');
+
   let popout = await openWindow();
   await show(popout);
   await waitFor(() => execute('return document.querySelector(".detached__body .composer__input")?.getBoundingClientRect().height > 0'), 'the chat in the new window', 30_000);
   assert.equal(await execute('return document.querySelectorAll("input[type=password]").length'), 0);
   step('a chat opens in a window of its own, already signed in');
+  const open = (await handles()).length;
+  assert.match(await nativeCall('open_panel_window', { panel: 'users', server: 'http://127.0.0.1:1', title: 'x', wide: false }), /^refused: /);
+  assert.equal((await handles()).length, open);
+  step('that window cannot open another one');
   await type('.composer__input', 'written in its own window\uE007');
   await waitFor(() => execute('return [...document.querySelectorAll(".message")].some((one) => one.textContent.includes("written in its own window"))'), 'the message in the new window');
   await picture('chat-window');
@@ -149,5 +169,5 @@ try {
     await execute('window.__TAURI_INTERNALS__?.invoke("host_quit").catch(() => {})').catch(() => {});
     await request('DELETE', `/session/${session}`).catch(() => {});
   }
-  driver.kill();
+  try { process.kill(-driver.pid); } catch { /* all of it has ended */ }
 }

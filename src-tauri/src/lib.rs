@@ -96,6 +96,7 @@ pub fn run() {
             shell_commands::get_platform,
             shell_commands::open_external_url,
             commands::open_model_viewer,
+            pop_out::open_panel_window,
             recording::save_call_recording,
             workspace_export::workspace_export_file,
             tailcat::tailcat_register_key,
@@ -173,6 +174,7 @@ mod desktop;
 mod linux_media;
 mod native_language;
 mod own_page;
+mod pop_out;
 #[cfg(not(mobile))]
 mod updater;
 #[cfg(not(mobile))]

@@ -35,11 +35,12 @@ export function canOpenInWindow(panel: PanelKind): boolean {
 async function open(panel: WorkspacePanelManifest): Promise<boolean> {
 	if (!canOpenInWindow(panel)) return false;
 	if (focusPanelWindow(panel.id)) return true;
-	const url = new URL('/detached', window.location.origin);
-	url.searchParams.set('panel', panel.id);
-	url.searchParams.set('server', getServerUrl());
-	const wide = panel.component === 'map' || panel.component === 'channel-chat';
-	const opened = await openWindow(url.toString(), `${panel.label} · ${brandName}`, wide ? { width: 960, height: 760 } : { width: 460, height: 720 });
+	const opened = await openWindow({
+		panel: panel.id,
+		server: getServerUrl(),
+		title: `${panel.label} · ${brandName}`,
+		wide: panel.component === 'map' || panel.component === 'channel-chat'
+	});
 	if (!opened) {
 		toast(get(_)('panels.window_failed'), { tone: 'error' });
 		return false;

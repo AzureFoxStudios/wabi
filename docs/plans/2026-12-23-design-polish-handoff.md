@@ -7,20 +7,25 @@ that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is mer
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 
-## One decision, for the second reviewer and the owner
+## How the desktop app opens a pop-out window
 
-May the desktop app's page make windows? `2026-12-23-desktop-dead-ends.md` says no: a page with that right could
-make any window, and a command that opens only Wabi's own pop-out is better. This branch does give the main
-window that right (`core:webview:allow-create-webview-window`), because the pop-out windows need it, and offers
-"Open in a new window" in the app. What limits it today:
+The page asks for one with a command of its own, `open_panel_window` (`src-tauri/src/pop_out.rs`), and has no
+right to make windows itself. The second reviewer chose this over giving the page that right, as an earlier
+version of this branch did (`core:webview:allow-create-webview-window`).
 
-- Only the window called `main` has the right. A pop-out may exchange events and close itself (`detached.json`),
-  and `own_page.rs` refuses native commands to other sites as before.
-- One place in the code makes windows (`windowing/panelWindows.ts`), always named `detached-…`. The test in
-  `nativeCommands.test.ts` that said "no window is made from the page" now checks all of this instead.
+- Only the window `main` on Wabi's own page may call it. A pop-out may exchange events and close itself
+  (`detached.json`, unchanged).
+- The page names the panel, the server, a title, and wide or narrow. The app writes the address, always its own
+  `/detached` with both texts encoded, and the window's name, `detached-` and a random number, which it returns.
+  Each text has a longest length, and a title loses its control characters.
+- `nativeCommands.test.ts` says "no window is made from the page" again, a little more strictly, and that no
+  capability file holds a permission to create anything. `pop_out_addresses.json` is read by the Rust test, which
+  checks what is written, and by `detachedPanels.test.ts`, which checks what the page reads from it.
+- `desktop-panel-windows-smoke` asks for windows directly from the page and for one from a pop-out, and is refused.
+  The app of `22fef5de6` fails that step: its page could.
 
-If the answer is no: take the permission out and let `canOpenDetachedPanel` say no on the desktop. Panels still
-float and dock there. The command that opens only Wabi's pop-out can come later; it belongs in `lib.rs`.
+If the owner wants no desktop pop-outs at all, `canOpenDetachedPanel` says no on the desktop; panels still float
+and dock there.
 
 ## What changed
 
@@ -77,7 +82,7 @@ Checks of the other branch that were changed. Please look at them:
   have, and asks that the viewer and a pop-out window show the picture through its link.
 - `staff-notices`, `member-ai-browser-smoke`, `desktop-dead-ends-smoke` and `dm-friends-end-to-end` look for this
   design's names.
-- `nativeCommands.test.ts`: the window rule, see "One decision".
+- `nativeCommands.test.ts`: the window rule, see "How the desktop app opens a pop-out window".
 - `volunteer-boosters-field` covers the access code in its pictures again and stops when it cannot find it. It
   needs a second machine and was not run.
 
@@ -94,7 +99,7 @@ The review of `e5cbc1fbf` found the shape sound and asked for these. Please read
 - A sign-out in another window ends a pop-out of the same sign-in, and no other. It shows why it stopped
   in place of the chat. `sign-out-browser-smoke` proves it for a remembered and for a lent sign-in, and with a
   main window that changed accounts.
-- `lib.rs`, `own_page.rs` and the capability files were not touched for this.
+- `lib.rs`, `own_page.rs` and the capability files were not touched for this. The window command came later.
 - Pop-outs need no native command beyond the two that `own_page.rs` allows. Read from the code, not run: the 3D
   viewer and the layout fall back by themselves, and Tasks uses the native planner only on `/personal`.
 

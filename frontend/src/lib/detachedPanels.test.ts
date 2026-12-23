@@ -30,6 +30,19 @@ test('the address says which channel, never what it is called', () => {
 	expect(readDetachedPanel(new URL('https://app.example/detached?panel=calls'))).toBeNull();
 });
 
+// The desktop app writes the address itself (src-tauri/src/pop_out.rs), and its test reads the same list.
+test('an address the desktop app writes is read back as it was meant', async () => {
+	const rows = await Bun.file(new URL('../../../src-tauri/src/pop_out_addresses.json', import.meta.url).pathname).json() as { panel: string; server: string; address: string }[];
+	const opened = rows.map(({ panel, server, address }) => {
+		const url = new URL(address, 'http://tauri.localhost/personal?panel=map#x');
+		expect([url.pathname, url.hash, [...url.searchParams]]).toEqual(['/detached', '', [['panel', panel], ['server', server]]]);
+		const read = readDetachedPanel(url);
+		if (read) expect([read.panel.id as string, read.server]).toEqual([panel, server]);
+		return read?.panel.id ?? null;
+	});
+	expect(opened).toEqual(['channel:general-1', 'users', 'users', null, null, null, null]);
+});
+
 // Regression: such a window stopped at once and said that the main window had moved to another server.
 test('the desktop app offers no window while only this one knows the server; a pop-up takes the address along', () => {
 	const chat = channelPanelManifest({ id: 'c1', name: 'general' })!;

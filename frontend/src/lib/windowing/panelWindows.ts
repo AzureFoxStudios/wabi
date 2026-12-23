@@ -42,8 +42,8 @@ export function focusPanelWindow(panelId: string): boolean {
 		entry.source.focus();
 		return true;
 	}
-	void import('@tauri-apps/api/webviewWindow').then(async ({ WebviewWindow }) => {
-		const target = await WebviewWindow.getByLabel(entry.id);
+	void import('@tauri-apps/api/window').then(async ({ Window }) => {
+		const target = await Window.getByLabel(entry.id);
 		if (!target) return forget(entry.id);
 		await target.unminimize().catch(() => undefined);
 		await target.setFocus();
@@ -134,22 +134,35 @@ async function showMain(): Promise<void> {
 	await getCurrentWindow().setFocus().catch(() => undefined);
 }
 
+/** What a new window shows: a panel, of this server. */
+interface PanelWindowRequest {
+	panel: string;
+	server: string;
+	title: string;
+	wide: boolean;
+}
+
 /** Open the window itself. Resolves false when the system or the browser refused. */
-export async function openWindow(url: string, title: string, size: { width: number; height: number }): Promise<boolean> {
-	const id = `detached-${crypto.randomUUID()}`;
+export async function openWindow(request: PanelWindowRequest): Promise<boolean> {
 	if (isDesktopTauri()) {
-		const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-		return new Promise((resolve) => {
-			const created = new WebviewWindow(id, { url, title, ...size, minWidth: 300, minHeight: 320, focus: true, center: true });
-			void created.once('tauri://created', () => resolve(true));
-			void created.once('tauri://destroyed', () => forget(id));
-			void created.once('tauri://error', (event) => {
-				console.error('[panelWindows] The window could not be created:', event.payload);
-				resolve(false);
-			});
-		});
+		try {
+			// This page may not make windows. The app makes this one kind (src-tauri/src/pop_out.rs) and says what it is called.
+			const { invoke } = await import('@tauri-apps/api/core');
+			const id = await invoke<string>('open_panel_window', { ...request });
+			const { once } = await import('@tauri-apps/api/event');
+			void once('tauri://destroyed', () => forget(id), { target: { kind: 'WebviewWindow', label: id } })
+				.catch((error) => console.warn('[panelWindows] Will not hear when the window closes:', error));
+			return true;
+		} catch (error) {
+			console.error('[panelWindows] The window could not be created:', error);
+			return false;
+		}
 	}
+	const url = new URL('/detached', window.location.origin);
+	url.searchParams.set('panel', request.panel);
+	url.searchParams.set('server', request.server);
+	const size = request.wide ? 'width=960,height=760' : 'width=460,height=720';
 	// No noopener: this is our own page, it needs its line back here, and with it a blocked pop-up
 	// could not be told from an open one.
-	return Boolean(window.open(url, id, `popup=yes,width=${size.width},height=${size.height}`));
+	return Boolean(window.open(url, `detached-${crypto.randomUUID()}`, `popup=yes,${size}`));
 }
