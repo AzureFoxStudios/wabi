@@ -79,6 +79,8 @@ test('the content rules let in no other host either', async () => {
 	const youtube = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'];
 	// Cloudflare adds its own counter to the page for an operator who switched that on there.
 	const cloudflare = 'https://static.cloudflareinsights.com';
+	// Nothing loads from there any more; the owner decides when that file changes, because the live server uses it.
+	const ownersFile = { name: 'Caddyfile.tunnel', still: 'https://esm.sh' };
 	const rules: Record<string, string> = { 'src-tauri/tauri.conf.json': JSON.parse(await text(`${FRONTEND}../src-tauri/tauri.conf.json`)).app.security.csp };
 	for await (const file of new Glob('Caddyfile*').scan(`${FRONTEND}..`)) {
 		const policies = [...(await text(`${FRONTEND}../${file}`)).matchAll(/^\s*Content-Security-Policy "([^"]*)"/gm)];
@@ -89,7 +91,7 @@ test('the content rules let in no other host either', async () => {
 	for (const [file, policy] of Object.entries(rules)) {
 		const parts = new Map(policy.split(';').map((rule) => { const [name, ...values] = rule.trim().split(/\s+/); return [name, values] as const; }));
 		const hosts = (name: string) => (parts.get(name) ?? parts.get('default-src')!).filter((value) => !/^'.*'$|^(?:blob|data):$/.test(value));
-		const scripts = file.startsWith('src-tauri') ? [] : file.includes('tunnel') ? [cloudflare, ...youtube] : youtube;
+		const scripts = file.startsWith('src-tauri') ? [] : file.includes('tunnel') ? [cloudflare, ...youtube, ...(file === ownersFile.name ? [ownersFile.still] : [])] : youtube;
 		expect([file, hosts('script-src').sort()]).toEqual([file, [...scripts].sort()]);
 		for (const name of ['script-src-elem', 'worker-src', 'style-src', 'font-src', 'object-src'])
 			if (parts.has(name)) expect([file, name, hosts(name)]).toEqual([file, name, []]);

@@ -80,7 +80,9 @@ is in the program and no operator has to add a file.
 
 ## Content policy
 
-`https://esm.sh` is out of all four Caddy files. The desktop app's rules had no other host and are
+`https://esm.sh` is out of `Caddyfile.example`, `Caddyfile.proxy` and `Caddyfile.tunnel-edge`.
+`Caddyfile.tunnel` still allows it: the live server uses that file and the owner decided that nobody else
+changes it (question 1). Nothing in Wabi loads from there any more. The desktop app's rules had no other host and are
 unchanged. Nothing was widened. An operator with a Caddy file of their own can take `https://esm.sh`
 out by hand; leaving it does no harm to how Wabi works.
 
@@ -119,13 +121,18 @@ Firefox and Safari, a real graphics card.
 
 ## Questions for the owner
 
-1. **Should YouTube's program go too?** Recommended: yes, as a job of its own. The player can be steered
+1. **Take `https://esm.sh` out of `Caddyfile.tunnel`?** That file tells the browsers of your visitors
+   which sites may run programs inside Wabi. `esm.sh` is still on the list, although Wabi asks it for
+   nothing. While it is there, a fault elsewhere in Wabi could be used to run a program from that site.
+   Recommended: yes, once the version with the built-in 3D engine is live. Before that, models would stop
+   opening. It is one word in one line, and Caddy has to load the file again.
+2. **Should YouTube's program go too?** Recommended: yes, as a job of its own. The player can be steered
    by messages to its frame, without a program of YouTube in the page. The shared queue then has to be
    tried with real videos.
-2. **Take `'unsafe-eval'` out of `Caddyfile.proxy` and the tunnel files?** Recommended: yes, after the
+3. **Take `'unsafe-eval'` out of `Caddyfile.proxy` and the tunnel files?** Recommended: yes, after the
    browser checks have run once behind that policy.
 
-3. **Keep a copy of the reader's source next to Wabi's releases?** The LGPL asks that people who get the
+4. **Keep a copy of the reader's source next to Wabi's releases?** The LGPL asks that people who get the
    program can get the source, and its text speaks of "the same place". Today the licence file links to
    the repository of somebody else, which could disappear. Recommended: yes, an archive of
    `SunboX/occt-import-js` at tag 0.0.28 with its Open CASCADE part, added to each release.
@@ -161,4 +168,4 @@ no growing memory). It proved eight faults. All are repaired:
 | The licence file named a tag that does not exist | no | Tag and commit |
 
 Two suspicions were followed as well: the build now notices when its list of engine files is wrong, and a
-phone app built with Tauri uses the viewer that is part of Wabi. The third is question 3.
+phone app built with Tauri uses the viewer that is part of Wabi. The third is question 4.
