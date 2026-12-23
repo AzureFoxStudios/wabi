@@ -52,6 +52,14 @@ fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
 }
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &std::path::Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => bytes.len() > 65536 || serde_json::from_slice::<Vec<RegisteredService>>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 async fn registry(state: &AppState) -> ApiResult<Vec<RegisteredService>> {
     let path = std::path::Path::new(&state.config.data_dir).join("service_endpoints.json");
     let bytes = match tokio::fs::read(path).await {

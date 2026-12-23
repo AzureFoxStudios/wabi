@@ -46,7 +46,7 @@ fn validate_jwt_secret(value: &str, allow_development_default: bool) -> io::Resu
     if value.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "jwt_secret is empty; restore it or configure an explicit signing key",
+            "the file jwt_secret (the key that signs every sign-in) is empty; put it back from a backup, or remove it only if everybody may be signed out and WABI_JWT_KEY is set to a new strong key",
         ));
     }
     if !allow_development_default && value.len() < 32 {
@@ -232,6 +232,55 @@ fn resolve_root_key_with(
     })
 }
 
+/// Set to `yes` by an operator whose original root key is lost for good, to open
+/// the data all the same (`WabiDbConfig::accept_unmatched_root_key`).
+pub const ACCEPT_LOST_ROOT_KEY: &str = "WABIDB_ACCEPT_LOST_ROOT_KEY";
+
+pub fn accepts_lost_root_key() -> bool {
+    std::env::var(ACCEPT_LOST_ROOT_KEY).is_ok_and(|value| value.trim() == "yes")
+}
+
+/// What to tell an operator whose root key opens nothing in `data_dir`: that it
+/// is not the key of this data, where it came from and what to do. Never a key.
+pub async fn explain_wrong_root_key(data_dir: &Path) -> String {
+    let from_env = std::env::var(wabidb::crypto::bootstrap::ENV_VAR_NAME).is_ok_and(|value| !value.trim().is_empty());
+    let mut file_fits = false;
+    if from_env {
+        let file = std::fs::read_to_string(data_dir.join("root_key")).ok();
+        if let Some(key) = file.and_then(|text| decode_root_key_hex(text.trim()).ok()) {
+            file_fits = matches!(wabidb::engine::key_check::try_root_key(data_dir, &key).await,
+                Ok(wabidb::engine::key_check::KeyVerdict::Opens { .. }));
+        }
+    }
+    wrong_root_key_text(data_dir, from_env, file_fits)
+}
+
+fn wrong_root_key_text(data_dir: &Path, from_env: bool, file_fits: bool) -> String {
+    let file = data_dir.join("root_key");
+    let (origin, advice) = match (from_env, file_fits) {
+        (true, true) => (
+            "the line WABIDB_ROOT_KEY (in .env or in the environment of the server)".to_string(),
+            format!("The key in the file {} does fit. Take the line WABIDB_ROOT_KEY out and start again.", file.display()),
+        ),
+        (true, false) => (
+            "the line WABIDB_ROOT_KEY (in .env or in the environment of the server)".to_string(),
+            format!("If that line was added or changed, put the old value back, or take the line out if this server used the file {} before. \
+                If the data comes from another server or from a backup, use the key that belongs to it.", file.display()),
+        ),
+        (false, _) => (
+            format!("the file {}", file.display()),
+            "Put the root_key file back that belongs to this data; it is in every full backup. \
+             If this server used to have a line WABIDB_ROOT_KEY in .env, put that line back.".to_string(),
+        ),
+    };
+    format!(
+        "Wabi did not start: this is not the key of this data. The key came from {origin}, and it opens none of the stored \
+         entries that were tried. Nothing stored was changed, and nothing is lost: with the right key everything is there. {advice} \
+         Only if the right key is lost for good: make a copy of the whole data folder, then start once with {ACCEPT_LOST_ROOT_KEY}=yes. \
+         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"The wrong root key\"."
+    )
+}
+
 fn decode_root_key_hex(value: &str) -> Result<[u8; 32], String> {
     let bytes = hex::decode(value).map_err(|e| e.to_string())?;
     if bytes.len() != 32 {
@@ -247,6 +296,17 @@ fn decode_root_key_hex(value: &str) -> Result<[u8; 32], String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wrong_key_message_says_where_the_key_came_from_and_what_to_do() {
+        let data = Path::new("/data/wabidb");
+        let from_file = wrong_root_key_text(data, false, false);
+        assert!(from_file.contains("came from the file /data/wabidb/root_key"), "{from_file}");
+        let from_env = wrong_root_key_text(data, true, false);
+        assert!(from_env.contains("came from the line WABIDB_ROOT_KEY"), "{from_env}");
+        assert!(!from_env.contains("does fit"));
+        assert!(wrong_root_key_text(data, true, true).contains("Take the line WABIDB_ROOT_KEY out"));
+    }
 
     #[test]
     fn first_boot_creates_missing_directories_and_reuses_keys() {

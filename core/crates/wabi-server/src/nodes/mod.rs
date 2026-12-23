@@ -226,6 +226,14 @@ pub enum NodeRegistryError {
     Persistence(String),
 }
 
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &std::path::Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<NodeRegistryData>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 impl NodeRegistry {
     #[cfg(test)]
     pub fn new_in_memory(authority_node_id: String) -> Self {
@@ -268,8 +276,8 @@ impl NodeRegistry {
                     .map_err(|error| NodeRegistryError::Persistence(error.to_string()))?;
                 serde_json::from_str::<NodeRegistryData>(&content).map_err(|error| {
                     NodeRegistryError::Persistence(format!(
-                        "invalid node registry {}: {error}",
-                        storage_path.display()
+                        "it is damaged at line {}, column {}",
+                        error.line(), error.column()
                     ))
                 })?
             }

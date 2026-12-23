@@ -145,7 +145,7 @@ const REGISTRY_UNAVAILABLE: &str = "Encryption state could not be read. Sending 
 
 fn read_unlocked(data_dir: &str) -> Result<E2eeData> {
     match std::fs::read(store_path(data_dir)) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
+        Ok(bytes) => crate::sidecar_store::from_object(&bytes)
             .map_err(|_| AppError::Internal(REGISTRY_UNAVAILABLE.into())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(E2eeData::default()),
         Err(_) => Err(AppError::Internal(REGISTRY_UNAVAILABLE.into())),
@@ -155,6 +155,11 @@ fn read_unlocked(data_dir: &str) -> Result<E2eeData> {
 fn read_data(data_dir: &str) -> Result<E2eeData> {
     let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
     read_unlocked(data_dir)
+}
+
+/// For Admin › Rules overview.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    read_data(data_dir).is_ok()
 }
 
 pub(super) fn room_is_enabled(data_dir: &str, channel_id: &str) -> Result<bool> {

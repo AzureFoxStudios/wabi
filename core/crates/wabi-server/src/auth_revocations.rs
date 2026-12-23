@@ -281,7 +281,7 @@ pub(crate) async fn open(data_dir: &str, engine: &WabiDbEngine) -> anyhow::Resul
         return Ok(read(engine)?);
     }
     let path = Path::new(data_dir).join("revocations.json");
-    let mut legacy = match std::fs::symlink_metadata(&path) {
+    let mut legacy = (|| -> anyhow::Result<RevocationStore> { Ok(match std::fs::symlink_metadata(&path) {
         Ok(metadata) => {
             if !metadata.is_file() || metadata.file_type().is_symlink() {
                 bail!("legacy revocations path is not a regular file");
@@ -293,7 +293,7 @@ pub(crate) async fn open(data_dir: &str, engine: &WabiDbEngine) -> anyhow::Resul
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => RevocationStore::default(),
         Err(error) => return Err(error).context("inspect legacy session revocations"),
-    };
+    }) })().map_err(|error| crate::small_files::stops_the_start("revocations.json", &path, error))?;
     legacy.prune_expired_jtis(chrono::Utc::now().timestamp().max(0) as u64);
     // Migration is bounded per command and idempotent before READY. A crash
     // mid-import cannot publish an Authority with only part of the denials.

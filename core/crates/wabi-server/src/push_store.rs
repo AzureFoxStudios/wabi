@@ -89,33 +89,30 @@ struct WebPushFile {
     subscriptions: HashMap<String, PushSubscriptionRecord>,
 }
 
+/// For Admin › Rules overview.
+pub(crate) fn file_is_damaged(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => crate::sidecar_store::from_object::<WebPushFile>(&bytes).is_err(),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 #[derive(Clone)]
 pub struct WebPushStore {
     path: PathBuf,
+    /// The file could not be read and not be put aside: it is never written over.
+    damaged: bool,
     inner: Arc<RwLock<WebPushFile>>,
 }
 
 impl WebPushStore {
     pub fn new_persistent(data_dir: impl AsRef<Path>) -> Self {
         let path = data_dir.as_ref().join("web_push.json");
-        let mut data = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str::<WebPushFile>(&text) {
-                Ok(data) => data,
-                Err(err) => {
-                    // Never silently replace a file we cannot read: fresh VAPID
-                    // keys would strand every existing subscription. Keep the
-                    // evidence for the operator and start clean.
-                    let aside = path.with_extension(format!("json.corrupt-{}", now_ms()));
-                    warn!(
-                        "web_push.json is unreadable ({err}); moving it to {} and starting fresh",
-                        aside.display()
-                    );
-                    let _ = std::fs::rename(&path, &aside);
-                    WebPushFile::default()
-                }
-            },
-            Err(_) => WebPushFile::default(),
-        };
+        // Never silently replace a file we cannot read: fresh VAPID keys strand
+        // every existing subscription. The old one is kept for the operator.
+        let (mut data, unusable): (WebPushFile, _) = crate::sidecar_store::read_or_set_aside(
+            &path, "Every device has to switch notifications on again.");
+        let damaged = unusable.is_some();
 
         if data.vapid_private_pem.is_none() || data.vapid_public_b64.is_none() {
             // Ensure the directory exists before writing the key file.
@@ -130,6 +127,9 @@ impl WebPushStore {
                         std::env::var("WABI_VAPID_SUBJECT")
                             .unwrap_or_else(|_| "mailto:admin@localhost".into()),
                     );
+                    if damaged {
+                        return Self { path, damaged, inner: Arc::new(RwLock::new(data)) };
+                    }
                     match serde_json::to_string_pretty(&data)
                         .map_err(anyhow::Error::from)
                         .and_then(|json| write_private_atomic(&path, json.as_bytes()))
@@ -149,8 +149,23 @@ impl WebPushStore {
 
         Self {
             path,
+            damaged,
             inner: Arc::new(RwLock::new(data)),
         }
+    }
+
+    /// Change what is stored: a copy first, then the disk, and only then what
+    /// is in memory. What could not be saved did not happen. When `change`
+    /// answers None nothing changed and nothing is written.
+    async fn change<T>(&self, change: impl FnOnce(&mut WebPushFile) -> Option<T>) -> anyhow::Result<Option<T>> {
+        let mut guard = self.inner.write().await;
+        let mut next = guard.clone();
+        let answer = change(&mut next);
+        if answer.is_some() {
+            self.persist(&next)?;
+            *guard = next;
+        }
+        Ok(answer)
     }
 
     pub async fn public_key(&self) -> Option<String> {
@@ -175,28 +190,29 @@ impl WebPushStore {
     /// `max_per_user` devices (the least recently registered are evicted), so
     /// stored push secrets stay bounded.
     pub async fn upsert(&self, record: PushSubscriptionRecord, max_per_user: usize) -> anyhow::Result<()> {
-        let mut guard = self.inner.write().await;
-        let (user_id, device_id) = (record.user_id, record.device_id.clone());
-        guard
-            .subscriptions
-            .retain(|endpoint, existing| {
-                *endpoint == record.endpoint
-                    || !(existing.user_id == user_id && existing.device_id == device_id)
-            });
-        guard.subscriptions.insert(record.endpoint.clone(), record);
-        let mut owned: Vec<(i64, String)> = guard
-            .subscriptions
-            .iter()
-            .filter(|(_, r)| r.user_id == user_id)
-            .map(|(endpoint, r)| (r.updated_at_ms, endpoint.clone()))
-            .collect();
-        if owned.len() > max_per_user.max(1) {
-            owned.sort();
-            for (_, endpoint) in owned.iter().take(owned.len() - max_per_user.max(1)) {
-                guard.subscriptions.remove(endpoint);
+        self.change(|guard| {
+            let (user_id, device_id) = (record.user_id, record.device_id.clone());
+            guard
+                .subscriptions
+                .retain(|endpoint, existing| {
+                    *endpoint == record.endpoint
+                        || !(existing.user_id == user_id && existing.device_id == device_id)
+                });
+            guard.subscriptions.insert(record.endpoint.clone(), record);
+            let mut owned: Vec<(i64, String)> = guard
+                .subscriptions
+                .iter()
+                .filter(|(_, r)| r.user_id == user_id)
+                .map(|(endpoint, r)| (r.updated_at_ms, endpoint.clone()))
+                .collect();
+            if owned.len() > max_per_user.max(1) {
+                owned.sort();
+                for (_, endpoint) in owned.iter().take(owned.len() - max_per_user.max(1)) {
+                    guard.subscriptions.remove(endpoint);
+                }
             }
-        }
-        self.persist_locked(&guard)?;
+            Some(())
+        }).await?;
         Ok(())
     }
 
@@ -211,18 +227,11 @@ impl WebPushStore {
         user_id: i64,
         endpoint: &str,
     ) -> anyhow::Result<bool> {
-        let mut guard = self.inner.write().await;
-        let owned = guard
-            .subscriptions
-            .get(endpoint)
-            .map(|record| record.user_id == user_id)
-            .unwrap_or(false);
-        if !owned {
-            return Ok(false);
-        }
-        guard.subscriptions.remove(endpoint);
-        self.persist_locked(&guard)?;
-        Ok(true)
+        let removed = self.change(|data| {
+            data.subscriptions.get(endpoint).filter(|record| record.user_id == user_id)?;
+            data.subscriptions.remove(endpoint)
+        }).await?;
+        Ok(removed.is_some())
     }
 
     /// Remove these records of one account in a single write, but only those
@@ -234,25 +243,14 @@ impl WebPushStore {
         user_id: i64,
         judged: &[PushSubscriptionRecord],
     ) -> anyhow::Result<usize> {
-        let mut guard = self.inner.write().await;
-        let before = guard.subscriptions.len();
-        for record in judged {
-            let unchanged = guard.subscriptions.get(&record.endpoint).is_some_and(|r| {
-                r.user_id == user_id
-                    && record.user_id == user_id
-                    && r.session_jti == record.session_jti
-                    && r.session_iat == record.session_iat
-                    && r.updated_at_ms == record.updated_at_ms
-            });
-            if unchanged {
-                guard.subscriptions.remove(&record.endpoint);
-            }
-        }
-        let removed = before - guard.subscriptions.len();
-        if removed > 0 {
-            self.persist_locked(&guard)?;
-        }
-        Ok(removed)
+        self.sign_out(|stored| judged.iter().any(|record| {
+            stored.endpoint == record.endpoint
+                && stored.user_id == user_id
+                && record.user_id == user_id
+                && stored.session_jti == record.session_jti
+                && stored.session_iat == record.session_iat
+                && stored.updated_at_ms == record.updated_at_ms
+        })).await
     }
 
     /// Remove every device registered by exactly this access token (`jti`),
@@ -263,14 +261,7 @@ impl WebPushStore {
         if jti.is_empty() {
             return Ok(0);
         }
-        let mut guard = self.inner.write().await;
-        let before = guard.subscriptions.len();
-        guard.subscriptions.retain(|_, r| r.session_jti != jti);
-        let removed = before - guard.subscriptions.len();
-        if removed > 0 {
-            self.persist_locked(&guard)?;
-        }
-        Ok(removed)
+        self.sign_out(|r| r.session_jti == jti).await
     }
 
     /// Remove every device registered by any token of one sign-in (records
@@ -280,22 +271,25 @@ impl WebPushStore {
         if sign_in.is_empty() {
             return Ok(0);
         }
+        self.sign_out(|r| crate::state::RevocationStore::sign_in_of(&r.session_jti) == Some(sign_in)).await
+    }
+
+    /// The devices of a sign-in that ended, or that were signed off. They are gone from memory even when
+    /// that cannot be saved: a "no" holds at once, and the error says that a
+    /// restart may bring them back.
+    async fn sign_out(&self, ended: impl Fn(&PushSubscriptionRecord) -> bool) -> anyhow::Result<usize> {
         let mut guard = self.inner.write().await;
         let before = guard.subscriptions.len();
-        guard.subscriptions.retain(|_, r| {
-            crate::state::RevocationStore::sign_in_of(&r.session_jti) != Some(sign_in)
-        });
+        guard.subscriptions.retain(|_, r| !ended(r));
         let removed = before - guard.subscriptions.len();
         if removed > 0 {
-            self.persist_locked(&guard)?;
+            self.persist(&guard)?;
         }
         Ok(removed)
     }
 
     pub async fn remove_user_device(&self, user_id: i64, device_id: &str) -> anyhow::Result<()> {
-        let mut guard = self.inner.write().await;
-        guard.subscriptions.retain(|_, r| !(r.user_id == user_id && r.device_id == device_id));
-        self.persist_locked(&guard)?;
+        self.sign_out(|r| r.user_id == user_id && r.device_id == device_id).await?;
         Ok(())
     }
 
@@ -304,13 +298,14 @@ impl WebPushStore {
     }
 
     pub async fn set_preferences(&self, user_id: i64, preferences: PushPreferences) -> anyhow::Result<()> {
-        let mut guard = self.inner.write().await;
-        if preferences == PushPreferences::default() {
-            guard.preferences.remove(&user_id);
-        } else {
-            guard.preferences.insert(user_id, preferences);
-        }
-        self.persist_locked(&guard)?;
+        self.change(|data| {
+            if preferences == PushPreferences::default() {
+                data.preferences.remove(&user_id);
+            } else {
+                data.preferences.insert(user_id, preferences);
+            }
+            Some(())
+        }).await?;
         Ok(())
     }
 
@@ -362,13 +357,14 @@ impl WebPushStore {
     /// Replace an account's opt-in list. An empty list drops the entry so an
     /// account that turned everything back off leaves no stored state behind.
     pub async fn set_push_channels(&self, user_id: i64, channels: BTreeSet<String>) -> anyhow::Result<()> {
-        let mut guard = self.inner.write().await;
-        if channels.is_empty() {
-            guard.push_channels.remove(&user_id);
-        } else {
-            guard.push_channels.insert(user_id, channels);
-        }
-        self.persist_locked(&guard)?;
+        self.change(|data| {
+            if channels.is_empty() {
+                data.push_channels.remove(&user_id);
+            } else {
+                data.push_channels.insert(user_id, channels);
+            }
+            Some(())
+        }).await?;
         Ok(())
     }
 
@@ -383,7 +379,8 @@ impl WebPushStore {
             .collect()
     }
 
-    fn persist_locked(&self, data: &WebPushFile) -> anyhow::Result<()> {
+    fn persist(&self, data: &WebPushFile) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.damaged, "web_push.json cannot be read, so nothing is saved in it until it is repaired or removed and the server restarted");
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -671,7 +668,7 @@ mod tests {
         let preserved = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_string_lossy().contains("corrupt"));
+            .any(|e| e.file_name().to_string_lossy().contains("web_push.json.damaged-"));
         assert!(preserved, "the unreadable original must be preserved for the operator");
         let _ = std::fs::remove_dir_all(dir);
     }

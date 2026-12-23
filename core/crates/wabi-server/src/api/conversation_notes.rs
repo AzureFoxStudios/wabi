@@ -63,10 +63,15 @@ fn store_path(data_dir: &str) -> PathBuf { PathBuf::from(data_dir).join("convers
 
 fn read_unlocked(data_dir: &str) -> Result<NoteStore> {
     match std::fs::read(store_path(data_dir)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| AppError::Internal(UNAVAILABLE.into())),
+        Ok(bytes) => crate::sidecar_store::from_object(&bytes).map_err(|_| AppError::Internal(UNAVAILABLE.into())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(NoteStore::default()),
         Err(_) => Err(AppError::Internal(UNAVAILABLE.into())),
     }
+}
+
+/// For Admin › Rules overview.
+pub(crate) fn file_reads(data_dir: &str) -> bool {
+    read_store(data_dir).is_ok()
 }
 
 fn write_unlocked(data_dir: &str, data: &NoteStore) -> Result<()> {

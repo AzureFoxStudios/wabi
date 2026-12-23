@@ -111,6 +111,13 @@ changed), and when they apply `count`, `until` and `blockedBy`. `state` is one o
 - `unreadable`: the file cannot be read. `value` is what the server does then; the page
   names the file.
 
+`unreadableFiles` names every small file that cannot be read (`small_files.rs`, one line for each file).
+`startAgainFiles` names those the owner can start again with `POST /api/admin/server-rules/start-again`:
+`admin_policies.json`, and a `blacklist.txt` with nothing in it. It is for the owner only and asks for
+the password again. A copy is kept, and every rule of `admin_policies.json` is saved with the value it
+has while the file cannot be read (`strict_policies` in `api/admin.rs`; a new setting needs its strict
+value there; test: `bad_moments_contract::the_owner_starts_damaged_settings_again`).
+
 `blockedBy` says what a reader must know beside the value. The answer lists all these words
 in `blockedByCodes`:
 

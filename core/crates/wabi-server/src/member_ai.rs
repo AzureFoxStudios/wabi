@@ -212,6 +212,11 @@ impl MemberAis {
         Self { store: SidecarStore::open(data_dir, FILE), path, seen: Mutex::new(seen), damaged: AtomicBool::new(false), lost: Default::default(), held: Default::default(), deciding: Default::default() }
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.damaged.load(Ordering::Acquire) || self.store.is_damaged()
+    }
+
     /// Notice that somebody changed, damaged, repaired or took away the file.
     /// Asked when a bot signs in and by the routes, before any lock.
     pub fn refresh(&self) {

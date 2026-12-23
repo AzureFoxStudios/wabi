@@ -353,7 +353,7 @@ impl ReqwestTransport {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(WabiError::Io(error)),
             };
-            let endpoint = Self::url(peer_endpoint, &format!("/api/v1/sync/sidecars/{name}"));
+            let endpoint = Self::url(peer_endpoint, &format!("/api/v1/sync/sidecars/{}", instance_sidecars::in_address(name)));
             if let Some(metadata) = metadata {
                 if !metadata.is_file()
                     || metadata.file_type().is_symlink()

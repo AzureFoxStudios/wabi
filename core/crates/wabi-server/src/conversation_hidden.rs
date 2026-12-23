@@ -44,6 +44,11 @@ impl ConversationHidden {
         Self(SidecarStore::open(data_dir, FILE))
     }
 
+    /// For Admin › Rules overview.
+    pub fn file_is_damaged(&self) -> bool {
+        self.0.is_damaged()
+    }
+
     pub fn mark(&self, channel_id: &str, user_id: i64) -> Result<Option<Mark>, SidecarError> {
         let hidden = self.0.get()?;
         Ok(u64::try_from(user_id).ok().and_then(|user| hidden.channels.get(channel_id)?.get(&user).cloned()))

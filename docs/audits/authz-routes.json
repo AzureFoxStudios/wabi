@@ -486,6 +486,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/admin/server-rules/start-again",
+   "handler": "start_file_again",
+   "source": "core/crates/wabi-server/src/api/admin.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/admin/service-access",
    "handler": "admin_get",

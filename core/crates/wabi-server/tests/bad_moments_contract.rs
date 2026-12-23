@@ -1,0 +1,463 @@
+//! What the server does at a bad moment: a damaged small file, the wrong root
+//! key, a disk that refuses a save, a database put back without its files, a
+//! live backup beside a request that never ends. Made-up accounts only.
+//!
+//! "Cannot be saved" is a folder in the place of the file: tests may run as
+//! root, for whom file permissions stop nothing.
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
+use futures::StreamExt;
+use serde_json::{json, Value};
+use std::{path::Path, sync::Arc, time::Duration};
+use tower::ServiceExt;
+use wabi_server::{
+    app_router::build_app_router,
+    auth_extractor::JwtClaims,
+    config::{LoreAddonConfig, ServerConfig, ServerRole},
+    state::AppState,
+};
+use wabidb::engine::wabi_store::WabiStore;
+
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+#[path = "fixtures/private_chat_server.rs"]
+#[allow(dead_code)]
+mod private_chat_server;
+use private_chat_server::Server;
+
+const HALF: &str = r#"{"a_secret_of_the_file": "hush"#;
+
+fn config(path: &Path) -> ServerConfig {
+    ServerConfig {
+        host: "127.0.0.1".into(), port: 0,
+        data_dir: path.to_string_lossy().into_owned(),
+        uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+        jwt_secret: "private-chat-contract-only".into(),
+        turn_enabled: false, turn_uri: None, turn_secret: None, node_id: "test".into(), is_primary: true,
+        server_role: ServerRole::Authority, authority_url: None, admin_user_ids: vec![],
+        blacklist_file: path.join("blacklist").to_string_lossy().into_owned(),
+        max_body_size: None, mesh_enabled: false, mesh_peers: vec![], lore: LoreAddonConfig::default(),
+    }
+}
+
+/// Start on this folder as it is; the words of a refused start.
+async fn start(path: &Path) -> Result<Arc<AppState>, String> {
+    match AppState::new(config(path)).await {
+        Ok(state) => Ok(Arc::new(state)),
+        Err(error) => Err(format!("{error:#}")),
+    }
+}
+
+fn copy_of(from: &Path) -> tempfile::TempDir {
+    fn copy(from: &Path, to: &Path) {
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    copy(from, dir.path());
+    dir
+}
+
+fn kept(dir: &Path, name: &str) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("{name}.damaged-")))
+        .map(|path| std::fs::read(path).unwrap()).collect()
+}
+
+fn in_the_way(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    std::fs::create_dir(path).unwrap();
+}
+
+/// As the owner who typed their password a moment ago.
+async fn confirmed(s: &Server, path: &str, body: Value) -> (StatusCode, Value) {
+    let now = chrono::Utc::now().timestamp();
+    let claims = JwtClaims {
+        sub: s.owner.to_string(), username: "owner".into(), is_guest: false, exp: now + wabi_server::auth_extractor::STEPUP_TTL_SECONDS, iat: now,
+        jti: uuid::Uuid::new_v4().to_string(), stepup: true, token_type: "access".into(),
+    };
+    let key = jsonwebtoken::EncodingKey::from_secret(s.state.config.jwt_secret.as_bytes());
+    let proof = jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key).unwrap();
+    let request = Request::post(path)
+        .header("authorization", format!("Bearer {}", s.token(s.owner)))
+        .header("x-stepup-token", proof)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string())).unwrap();
+    let answer = s.app.clone().oneshot(request).await.unwrap();
+    let status = answer.status();
+    (status, serde_json::from_slice(&to_bytes(answer.into_body(), 1 << 20).await.unwrap()).unwrap_or_default())
+}
+
+const AGAIN: &str = "/admin/server-rules/start-again";
+
+#[tokio::test]
+async fn a_server_with_another_root_key_does_not_start_and_says_what_to_do() {
+    let s = Server::start().await;
+    let dir = copy_of(s.dir.path());
+    let key = dir.path().join("wabidb/root_key");
+    let right = std::fs::read(&key).unwrap();
+    std::fs::write(&key, "ab".repeat(32)).unwrap();
+    let told = start(dir.path()).await.map(|_| ()).expect_err("it started with another key");
+    for part in ["not the key of this data", "wabidb/root_key", "backup"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!told.contains("abab"), "a key is never printed");
+    std::fs::write(&key, right).unwrap();
+    let state = start(dir.path()).await.unwrap();
+    assert!(state.wdb.get_user(s.anna).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_refused_start_names_the_file_what_it_is_for_and_what_to_do() {
+    let s = Server::start().await;
+    for (name, purpose) in [
+        ("bots.json", "bot"), ("server_center.json", "rules"), ("channel_retention.json", "keeps its messages"),
+        ("node_registry.json", "helper machines"), ("ai_connections.json", "AI"), ("upload_registry.json", "file"),
+        ("blacklist", "banned"),
+    ] {
+        for damaged in [HALF, r#"["a_secret_of_the_file"]"#] {
+            let dir = copy_of(s.dir.path());
+            std::fs::write(dir.path().join(name), damaged).unwrap();
+            let told = start(dir.path()).await.map(|_| ()).expect_err(name);
+            for part in [name, purpose, "backup", "BACKUP_AND_RECOVERY.md"] {
+                assert!(told.contains(part), "{name}: {part} is missing in: {told}");
+            }
+            assert!(!told.contains("a_secret"), "{name}: {told}");
+            assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), damaged.as_bytes(), "{name}");
+        }
+    }
+}
+
+/// These two only allow something, so damaged means "not allowed".
+#[tokio::test]
+async fn a_damaged_switch_for_something_optional_means_off() {
+    let s = Server::start().await;
+    let dir = copy_of(s.dir.path());
+    for name in ["volunteer_boosters.json", "bot_post_policy.json"] {
+        std::fs::write(dir.path().join(name), HALF).unwrap();
+    }
+    let s = s.on(dir).await;
+    assert_eq!(s.get("/boosters/status", s.anna).await.1["enabled"], false);
+    assert!(!s.state.bot_policy.allows_unprompted(s.bot, "somewhere").await);
+    let (_, rules) = s.get("/admin/server-rules", s.admin).await;
+    assert_eq!(rules["unreadableFiles"], json!(["bot_post_policy.json", "volunteer_boosters.json"]));
+    // The owner sets it again; what was there is kept.
+    let (status, answer) = s.call("PUT", "/boosters/policy", s.owner, json!({"enabled": true})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    s.state.bot_policy.set_unprompted(s.bot, "somewhere", true).await.unwrap();
+    for name in ["volunteer_boosters.json", "bot_post_policy.json"] {
+        assert_eq!(kept(s.dir.path(), name), [HALF.as_bytes()], "{name}");
+    }
+    assert_eq!(s.get("/admin/server-rules", s.admin).await.1["unreadableFiles"], json!([]));
+    let s = s.after_a_crash().await;
+    assert_eq!(s.get("/boosters/status", s.anna).await.1["enabled"], true);
+    assert!(s.state.bot_policy.allows_unprompted(s.bot, "somewhere").await);
+}
+
+#[tokio::test]
+async fn every_damaged_file_is_named_to_the_owner_and_admins_without_its_content() {
+    let s = Server::start().await;
+    let mut names = vec![
+        "admin_policies.json", "server_center.json", "ai_spaces.json", "addons.json", "upload_links.json",
+        "ai_connections.json", "bot_ai_sponsors.json", "bot_post_policy.json", "bot_requests.json", "bots.json", "channel_retention.json",
+        "conversation_bot_workspace.json", "conversation_hidden.json", "conversation_notes.json", "e2ee_state.json", "field_sessions_v1.json",
+        "file_offer_policy.json", "job_queue.json", "join-invites-v1.json", "lore_roles.json", "node_registry.json", "service_endpoints.json",
+        "staff-password-resets-v1.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json", "voice_listen_only_speakers.json",
+        "voice_policies.json", "volunteer_boosters.json", "web_push.json",
+    ];
+    std::fs::create_dir_all(s.file("tailcat")).unwrap();
+    for name in &names {
+        std::fs::write(s.file(name), HALF).unwrap();
+    }
+    std::fs::write(s.file("blacklist"), "nonsense|a_secret_of_the_file").unwrap();
+    names.push("blacklist.txt");
+    for who in [s.owner, s.admin] {
+        let (status, rules) = s.get("/admin/server-rules", who).await;
+        assert_eq!(status, StatusCode::OK);
+        let named: Vec<&str> = rules["unreadableFiles"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+        let silent: Vec<_> = names.iter().filter(|name| !named.contains(name)).collect();
+        assert!(silent.is_empty(), "silent: {silent:?}");
+        assert_eq!(named.len(), names.len(), "{named:?}");
+        assert!(!rules.to_string().contains("a_secret") && !rules.to_string().contains("hush"));
+    }
+    assert_eq!(s.get("/admin/server-rules", s.anna).await.0, StatusCode::FORBIDDEN);
+}
+
+/// The owner starts the damaged settings again: what they were is kept beside
+/// them, every rule stands as strictly as while nothing could be read, and
+/// from then on the owner can save.
+#[tokio::test]
+async fn the_owner_starts_damaged_settings_again() {
+    let s = Server::start().await;
+    let file = json!({"file": "admin_policies.json"});
+    assert_eq!(confirmed(&s, AGAIN, file.clone()).await.0, StatusCode::CONFLICT, "a file that reads is left alone");
+    let values = |rules: &Value| -> Vec<(String, Value)> {
+        rules["rules"].as_array().unwrap().iter().map(|rule| (rule["id"].as_str().unwrap().to_owned(), rule["value"].clone())).collect()
+    };
+    for damaged in [HALF, "", "[]"] {
+        std::fs::write(s.file("admin_policies.json"), damaged).unwrap();
+        let before = s.get("/admin/server-rules", s.owner).await.1;
+        assert_eq!(before["startAgainFiles"], json!(["admin_policies.json"]));
+        for who in [s.admin, s.anna, s.bot, s.guest] {
+            let status = s.call("POST", AGAIN, who, file.clone()).await.0;
+            assert!([StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED].contains(&status), "{status}");
+        }
+        assert_eq!(s.call("POST", AGAIN, s.owner, file.clone()).await.0, StatusCode::UNAUTHORIZED, "the password is asked again");
+        assert_eq!(std::fs::read(s.file("admin_policies.json")).unwrap(), damaged.as_bytes());
+
+        let (status, answer) = confirmed(&s, AGAIN, file.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(kept(s.dir.path(), "admin_policies.json").contains(&damaged.as_bytes().to_vec()));
+        let after = s.get("/admin/server-rules", s.owner).await.1;
+        assert_eq!(after["unreadableFiles"], json!([]));
+        for ((id, before), (_, after)) in values(&before).into_iter().zip(values(&after)) {
+            let same = match id.as_str() {
+                "join_mode" => after == "closed",
+                "guest_access" | "payments" => after == "off",
+                _ => after == before,
+            };
+            assert!(same, "{id}: {before} while it could not be read, {after} now");
+        }
+        assert!(s.state.bots_paused().await);
+        let join = json!({"username": "newcomer", "password": "a-long-made-up-password"});
+        assert!(!s.call("POST", "/auth/register", s.guest, join).await.0.is_success());
+        // Now the owner can open things again.
+        let (status, answer) = confirmed(&s, "/admin/policies/bots_paused", json!({"paused": false})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(!s.state.bots_paused().await);
+    }
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "bots.json"})).await.0, StatusCode::NOT_FOUND);
+}
+
+/// An empty list of banned people says nothing. Nobody but the owner gets in
+/// until the owner, or a comment in the file, says that nobody is banned.
+#[tokio::test]
+async fn an_empty_ban_list_lets_in_the_owner_only() {
+    let first = Server::start().await;
+    first.state.get_blacklist().await.unwrap().add_user(first.ben as i64, "spam", None).await.unwrap();
+    for empty in ["", " \n\n"] {
+        let dir = copy_of(first.dir.path());
+        std::fs::write(dir.path().join("blacklist"), empty).unwrap();
+        let s = first.on(dir).await;
+        for (who, expected) in [(s.owner, true), (s.anna, false), (s.ben, false), (s.admin, false), (s.guest, false)] {
+            assert_eq!(s.get("/channels", who).await.0.is_success(), expected, "account {who}");
+        }
+        let bans = s.state.get_blacklist().await.unwrap();
+        // A new ban must not make the list look like a known one.
+        assert!(bans.add_user(s.outsider as i64, "spam", None).await.is_err());
+        assert_eq!(std::fs::read(s.file("blacklist")).unwrap(), empty.as_bytes());
+        let rules = s.get("/admin/server-rules", s.owner).await.1;
+        assert_eq!((&rules["unreadableFiles"], &rules["startAgainFiles"]), (&json!(["blacklist.txt"]), &json!(["blacklist.txt"])));
+
+        let word = json!({"file": "blacklist.txt"});
+        assert_eq!(s.call("POST", AGAIN, s.owner, word.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(confirmed(&s, AGAIN, word.clone()).await.0, StatusCode::OK);
+        assert!(s.get("/channels", s.anna).await.0.is_success());
+        assert_eq!(confirmed(&s, AGAIN, word).await.0, StatusCode::CONFLICT);
+        let s = s.after_a_crash().await;
+        assert!(s.get("/channels", s.anna).await.0.is_success(), "it holds after a restart");
+    }
+    // The operator's own way to say it, and a list that was put back meanwhile.
+    let dir = copy_of(first.dir.path());
+    std::fs::write(dir.path().join("blacklist"), "# nobody is banned\n").unwrap();
+    let s = first.on(dir).await;
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    let dir = copy_of(first.dir.path());
+    let whole = std::fs::read(dir.path().join("blacklist")).unwrap();
+    std::fs::write(dir.path().join("blacklist"), "").unwrap();
+    let s = first.on(dir).await;
+    std::fs::write(s.file("blacklist"), whole).unwrap();
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "blacklist.txt"})).await.0, StatusCode::OK);
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    assert!(!s.get("/channels", s.ben).await.0.is_success(), "the list that was put back holds");
+}
+
+/// On a new server nobody was banned yet, and somebody has to become the owner.
+#[tokio::test]
+async fn an_empty_ban_list_does_not_stop_the_first_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("blacklist"), "").unwrap();
+    let state = start(dir.path()).await.unwrap();
+    assert!(state.get_blacklist().await.unwrap().is_user_banned(1).await.is_none());
+}
+
+/// A list in the place of the settings reads as "nothing set", which opens closed rooms.
+#[tokio::test]
+async fn a_list_in_the_place_of_the_community_rules_is_damage() {
+    let s = Server::start().await;
+    for text in ["[]", r#"{"channelMinRoles":[]}"#, r#"{"safety":[]}"#, "null"] {
+        let dir = copy_of(s.dir.path());
+        std::fs::write(dir.path().join("server_center.json"), text).unwrap();
+        assert!(start(dir.path()).await.is_err(), "{text}");
+    }
+    for file in ["voice_policies.json", "e2ee_state.json"] {
+        std::fs::write(s.file(file), "[]").unwrap();
+        assert_eq!(s.get("/admin/server-rules", s.owner).await.1["unreadableFiles"], json!([file]));
+        std::fs::remove_file(s.file(file)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_bot_whose_key_is_not_saved_leaves_no_account() {
+    let s = Server::start().await;
+    let whole = std::fs::read(s.file("bots.json")).unwrap();
+    in_the_way(&s.file("bots.json"));
+    let bot = json!({"username": "reader"});
+    let (status, answer) = confirmed(&s, "/bot/create", bot.clone()).await;
+    assert!(status.is_server_error(), "{status} {answer}");
+    assert!(s.state.wdb.get_user_by_username("reader").await.unwrap().is_none(), "the name is still taken");
+    std::fs::remove_dir(s.file("bots.json")).unwrap();
+    std::fs::write(s.file("bots.json"), whole).unwrap();
+    let (status, answer) = confirmed(&s, "/bot/create", bot).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_push_choice_that_is_not_saved_did_not_happen() {
+    let s = Server::start().await;
+    in_the_way(&s.file("web_push.json"));
+    let before = s.get("/push/preferences", s.anna).await.1;
+    let (status, _) = s.call("PUT", "/push/preferences", s.anna, json!({"directMessages": false, "calls": false})).await;
+    assert!(!status.is_success());
+    assert_eq!(s.get("/push/preferences", s.anna).await.1, before);
+}
+
+/// The bytes are here: they are kept and can be fetched, and the answer says
+/// that a restart may still forget them.
+#[tokio::test]
+async fn a_file_is_kept_when_the_list_of_files_cannot_be_saved() {
+    let s = Server::start().await;
+    let store = |bytes: &'static str| {
+        let request = Request::post("/blobs/upload?originalName=a.txt").header("authorization", format!("Bearer {}", s.token(s.anna)))
+            .body(Body::from(bytes)).unwrap();
+        let app = s.app.clone();
+        async move {
+            let answer = app.oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            serde_json::from_slice::<Value>(&to_bytes(answer.into_body(), 65536).await.unwrap()).unwrap()
+        }
+    };
+    assert_eq!(store("one").await["notSaved"], Value::Null);
+    in_the_way(&s.file("blob_registry.json"));
+    let file = store("two").await;
+    assert_eq!(file["notSaved"], true);
+    let hash = file["hash"].as_str().unwrap();
+    assert_eq!(s.get(&format!("/blobs/{hash}"), s.anna).await, (StatusCode::OK, json!("two")));
+    std::fs::remove_dir(s.file("blob_registry.json")).unwrap();
+    // The next save that works brings both into the list.
+    assert_eq!(store("three").await["notSaved"], Value::Null);
+    let s = s.after_a_crash().await;
+    assert_eq!(s.get(&format!("/blobs/{hash}"), s.anna).await.0, StatusCode::OK);
+}
+
+/// A call goes on; its answer says what a restart would forget.
+#[tokio::test]
+async fn a_call_room_that_cannot_be_saved_says_so() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    in_the_way(&s.file("media_rooms.json"));
+    let (status, room) = s.call("POST", "/media/rooms", s.anna, json!({"channelId": dm, "maxParticipants": 2})).await;
+    assert_eq!(status, StatusCode::OK, "{room}");
+    assert_eq!(room["notSaved"], true, "{room}");
+}
+
+/// Both files are written again right after the start, so what was in them is
+/// put aside first.
+#[tokio::test]
+async fn a_damaged_queue_or_push_file_is_kept_aside() {
+    let s = Server::start().await;
+    for damaged in [&b"{ half"[..], b"[]", b"\xff\xfe\x00", b""] {
+        let dir = copy_of(s.dir.path());
+        for name in ["job_queue.json", "web_push.json"] {
+            std::fs::write(dir.path().join(name), damaged).unwrap();
+        }
+        let s = s.on(dir).await;
+        for name in ["job_queue.json", "web_push.json"] {
+            assert_eq!(kept(s.dir.path(), name), [damaged], "{name}");
+        }
+        let (status, _) = s.call("PUT", "/push/preferences", s.anna, json!({"calls": false})).await;
+        assert!(status.is_success());
+    }
+    // What cannot even be put aside is never written over.
+    let dir = copy_of(s.dir.path());
+    let _ = std::fs::remove_file(dir.path().join("web_push.json"));
+    let s = s.on(dir).await;
+    assert!(s.file("web_push.json").is_file(), "a missing file is a first start");
+}
+
+/// Only the database is put back from an older copy. Numbers that the newer
+/// files beside it name are not given to other people.
+#[tokio::test]
+async fn an_account_number_that_a_file_names_is_not_given_out_again() {
+    let s = Server::start().await;
+    let old = copy_of(s.dir.path());
+    let banned = s.state.wdb.create_user("banned-later", None, "registered-test-hash").await.unwrap();
+    let bot = s.state.wdb.create_user("bot-later", None, "registered-test-hash").await.unwrap();
+    s.state.get_blacklist().await.unwrap().add_user(banned as i64, "spam", None).await.unwrap();
+    s.state.bot_registry.create(bot).await.unwrap();
+    for name in ["blacklist", "bots.json"] {
+        std::fs::copy(s.file(name), old.path().join(name)).unwrap();
+    }
+    let s = s.on(old).await;
+    assert!(s.state.wdb.get_user(banned).await.unwrap().is_none());
+    for name in ["new-one", "new-two", "new-three"] {
+        let id = s.state.wdb.create_user(name, None, "registered-test-hash").await.unwrap();
+        assert!(id > bot, "{name} got {id}; the files name accounts up to {bot}");
+    }
+    let s = s.after_a_crash().await;
+    assert!(s.state.wdb.create_user("new-four", None, "registered-test-hash").await.unwrap() > bot);
+}
+
+#[tokio::test]
+async fn readyz_does_not_tell_strangers_the_words_of_a_storage_error() {
+    let s = Server::start().await;
+    s.state.wdb.engine().projection_state().insert("users", b"junk".to_vec(), b"junk".to_vec(), 1);
+    let error = s.state.wdb.list_users().await.expect_err("the row is damaged").to_string();
+    let mut request = Request::get("/readyz").body(Body::empty()).unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001))));
+    let answer = build_app_router(s.state.clone()).oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = String::from_utf8(to_bytes(answer.into_body(), 65536).await.unwrap().to_vec()).unwrap();
+    assert!(!body.contains(&error) && !body.contains("reason"), "{body}");
+    assert!(body.contains("not_ready"));
+}
+
+/// A request of the live connection whose last byte never comes: a live backup
+/// does not wait for it, and what does come during the backup waits for its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_does_not_wait_for_an_unfinished_live_request() {
+    let s = Server::start().await;
+    let app = build_app_router(s.state.clone());
+    let send = |method: &str, path: String, body: Body| {
+        let mut request = Request::builder().method(method).uri(path).header("content-type", "text/plain;charset=UTF-8").body(body).unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001))));
+        let app = app.clone();
+        async move { String::from_utf8(to_bytes(app.oneshot(request).await.unwrap().into_body(), 1 << 20).await.unwrap().to_vec()).unwrap() }
+    };
+    let open = send("GET", "/socket.io/?EIO=4&transport=polling".into(), Body::empty()).await;
+    let sid = serde_json::from_str::<Value>(open.strip_prefix('0').unwrap()).unwrap()["sid"].as_str().unwrap().to_owned();
+    let first = format!("40{}\u{1e}42[", json!({"token": s.token(s.anna)}));
+    let (bytes, rest) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
+    let rest = futures::stream::unfold(rest, |mut rest| async move { Some((Ok::<_, std::io::Error>(rest.recv().await?.to_owned()), rest)) });
+    let body = Body::from_stream(futures::stream::once(async move { Ok(first) }).chain(rest));
+    let slow = tokio::spawn(send("POST", format!("/socket.io/?EIO=4&transport=polling&sid={sid}"), body));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let backup = tokio::time::timeout(Duration::from_secs(2), s.state.instance_operations.quiesce()).await
+        .expect("the backup waits for the request").unwrap();
+    bytes.send(r#""typing",{}]"#).unwrap();
+    drop(bytes);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!slow.is_finished(), "it went on during the backup");
+    drop(backup);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), slow).await.unwrap().unwrap(), "ok");
+}
