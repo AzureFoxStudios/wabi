@@ -735,7 +735,10 @@ Push (same branch): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
 ban, sign-everyone-out, a password change elsewhere, or the end of its sign-in) is
-deleted at the next push. `POST /api/admin/revoke/token` removes the push devices
+deleted at the next push. A client asks `POST /api/push/device-status` whether one
+push address still gets alerts for its own account: the same rule as delivery, it
+changes nothing, and an unknown address and somebody else's give the same answer.
+It cannot see a refusal by the browser's push service. `POST /api/admin/revoke/token` removes the push devices
 of the sign-in it ends, or of the one older token it revokes, at once.
 
 HTTP endpoints:
@@ -746,8 +749,14 @@ HTTP endpoints:
   push devices. A plain-`jti` token revokes only itself, as before. A valid bot key gets
   403. It does not end Lore connect tokens or bot keys. It asks the experimental
   LiveKit relay to take that sign-in's devices out of a call (never tried against a
-  real LiveKit server; `docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c). On the branch the web and desktop app do not call
-  it yet; the terminal client does.
+  real LiveKit server; `docs/deployment/SHARED_MEDIA_NODE_SETUP.md`, section 4c). 200 means the sign-in is ended, 401 that nothing
+  was. The web, desktop and terminal clients call it when a person signs out (web and
+  desktop on the audit branch only, `frontend/src/lib/endServerSignIn.ts`): the screen
+  signs out at once, the request follows after at most 5 seconds for the browser's
+  push subscription, and if the server does not confirm, the sign-in page says that the
+  sign-in may still be active there and that a password change ends it. Tabs of the
+  same browser that share the sign-in go to the sign-in page either way; a tab signed
+  in separately, as somebody else or a second time, stays.
 - `POST /api/admin/revoke/user`  `{ "userId": <id> }` (admin + step-up; only the owner may target another administrator)
 - `POST /api/admin/revoke/token` `{ "jti": "<id>" }` (owner + step-up: a `jti`
   names no account, so no rank comparison is possible). An id that carries a sign-in
@@ -823,8 +832,10 @@ overwritten. Only the owner can list the record
 whose password staff reset gets `staffPasswordReset: {"at": <ms>}` in the
 login answer until they change their password themselves; then it is null
 again, and the record stays. A reset that the password write refuses after
-the entry is written removes that entry again. Older clients ignore the field, and no screen
-shows it yet. A crash between recording and the password write leaves an entry
+the entry is written removes that entry again. The web, desktop and terminal clients show it at each
+password sign-in, the reset forms say beforehand that the member is told and that the
+owner can see it, and the owner reads the list in Admin › People (on the audit branch
+only). Older clients ignore the field. A crash between recording and the password write leaves an entry
 for a reset that did not happen. Whoever runs the machine can read and edit
 this file like any other on the server, so it is a record kept by the server,
 not tamper-proof evidence.

@@ -52,6 +52,10 @@ Order: capture the server address and the token, clear this screen, ask the brow
 
 If the server does not confirm, a message stays on the sign-in page, not a short toast: it is several sentences long and is the only place the person learns it. If they already signed in again, it is shown as a toast.
 
+The task's text said that other open tabs stay signed in. In the real browser that was not so: every tab of the browser forgets the sign-in at once. What can remain is the sign-in on the server, and notifications to this device, so the message says that.
+
+Trying it also showed two older faults, repaired here. A second tab lost its stored sign-in but kept a dead screen; it now goes to the sign-in page and says why. And the forgetting did not look at whose sign-in a tab used, so in a browser two people share, one person's sign-out broke the other's tab. It now concerns only tabs of the same sign-in.
+
 No token is kept for a later try. A stored token would be exactly what signing out should remove.
 
 ## 3 to 5. Screens
@@ -60,7 +64,7 @@ New pieces are small components in their own files. The reset notice shows after
 
 ## 6. Bots and encryption devices
 
-The refusal covers a bot key and also a bot account that signs in with a password: `is_bot` no longer waits on a lock, so the reason to leave that out is gone. Nothing about existing rooms or devices changes. A device a bot registered earlier stays stored; leaving it out of room keys is the separate task ai-4b.
+The refusal covers a bot key. A bot account that shows an account token instead is refused earlier, for every route; a test pins that. Nothing about existing rooms or devices changes. A device a bot registered earlier stays stored; leaving it out of room keys is the separate task ai-4b.
 
 `rotate_if_enabled` makes a new key only for a bot that is switched on, checked and written under one lock. Nothing calls it yet; it is for the keeper work.
 

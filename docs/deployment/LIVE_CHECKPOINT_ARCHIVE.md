@@ -90,7 +90,8 @@ publication, even when the CLI's passive flag is omitted. Main Wabi refuses
 Authority startup with either marker. The engine also refuses local commands
 with the live marker alone. The existing stopped-move activation commands
 refuse live checkpoint trees. Removing markers manually is not a promotion
-protocol. A passive engine can be inspected while keeping its write fence.
+protocol: the copy still has the checkpoint's sign-in key, so every old sign-in
+would work again. A passive engine can be inspected while keeping its write fence.
 
 ## Inactive core verification candidate
 
