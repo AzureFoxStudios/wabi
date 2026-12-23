@@ -3,7 +3,7 @@
 24 December 2026. From the version that runs on the live server (`f66c6aa`) to
 the audit branch at `50d45c96`, and back; then once more, shorter, with the newest state of that
 branch (`04f56fac`). The first rehearsal was a day earlier: [23 December](2026-12-23-update-rehearsal.md).
-What it explains in detail (missing files, keys, the first visit in a browser) is not repeated here.
+What it explains in detail (missing files, keys) is not repeated here.
 Everything was done by an AI agent with made-up people and made-up content on a test
 machine, in a network without any way out. Nothing touched the live server.
 
@@ -184,7 +184,23 @@ Each has a rule with its document in `scripts/update-rehearsal/announced.mjs`. N
 
 ## Once more with the newest state
 
-This part is still under way.
+The audit branch at `04f56fac`, with the closing of the audit list and the final review in it. The short rehearsal
+(`--messages 2000`), all parts, there and back:
+
+- **No difference that no document announces**, in any part. Everything stored was compared 40 times. 2,707 of 2,707 messages were there after the hard kills.
+- **One new meant difference:** an album of a private chat answers outsiders "not found" and no longer "access denied", so nobody can count such albums ([the closing page](../audits/2026-12-24-audit-closing.md)).
+- **All 43 kinds of damage were noticed** here too.
+- **Refused after a crash:** the old version did not start, the new one was started and stopped once, and then the old one started with everything in place.
+- **Start:** 0.12 s with 2,000 messages, 0.09 s the second time.
+- **Speed,** a shorter check with 20,000 messages and up to seven rounds: the same picture. Deleting a message with a file took 18 ms there (old: 1.8), so the time does grow with the number of messages. Memory after the start: 54 MB (old: 50).
+
+**New in this state: each account has a budget for what it sends over the live connection.** A person does not reach it.
+A program that never pauses does: after about 300 messages in one go it gets one through every 20 ms, and after about 200 pages
+of old messages one page every 30 ms. Nothing is dropped, it waits its turn.
+
+**After a restart everybody's app connects at once.** One address may open 200 connections in one go, then 20 a second. Behind a
+proxy that `WABI_TRUSTED_PROXIES` does not name, everybody together may open 2,000, then 200 a second. Apps that are
+turned away try again by themselves. This is read from the code and its tests, not tried with so many people.
 
 ## What was not rehearsed
 
@@ -198,5 +214,5 @@ This part is still under way.
 
 ## Doing it again
 
-`scripts/update-rehearsal/README.md`. It takes about ten minutes when the parts run side by side.
+`scripts/update-rehearsal/README.md`. It takes about a quarter of an hour when the parts run side by side.
 
