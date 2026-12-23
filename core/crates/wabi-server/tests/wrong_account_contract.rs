@@ -139,7 +139,7 @@ const ROUTES: &[Line] = &[
     (Admin, "GET", "/blobs", ""),
     (Owner, "GET", "/ai-connections/server", ""),
     (Owner, "POST", "/ai-connections/{id}/remove", "{}"),
-    // Last: these end the sign-ins and the ownership the rest needs.
+    // Last: this ends the ownership the rest needs.
     (Owner, "POST", "/admin/revoke/all", "{}"),
     (Owner, "POST", "/admin/transfer-ownership", r#"{"userId":HANA}"#),
 ];
@@ -274,14 +274,11 @@ async fn no_account_below_the_rank_a_route_belongs_to_gets_in() {
         Admin => person("admin", Some(Admin), w.admin),
         Owner => person("owner", Some(Owner), w.owner),
     };
-    for line in ROUTES {
+    // `revoke/all` would end the sign-ins of the rest; admin_rank_contract has the owner use it.
+    for line in ROUTES.iter().filter(|line| line.2 != "/admin/revoke/all") {
         let (status, answer) = ask(&allowed(line.0), line).await;
         if [401, 403, 405, 422].contains(&status) {
             wrong.push(format!("{} {} is listed for {:?}, who got {status} {answer}", line.1, line.2, line.0));
-        }
-        if line.2 == "/admin/revoke/all" {
-            // Sign-ins are told apart by the second they were made in.
-            tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
         }
     }
     assert!(wrong.is_empty(), "{} problems:\n{}", wrong.len(), wrong.join("\n"));
