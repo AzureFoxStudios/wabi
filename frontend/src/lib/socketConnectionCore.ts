@@ -5,6 +5,9 @@
 
 import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
+import { landingRoom } from './channelTypes';
+import { selfInRoster } from './selfInRoster';
+import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
@@ -781,8 +784,7 @@ export class SocketManager {
 				currentChannel.set(savedChannel.id);
 				joinChannel(savedChannel.id);
 			} else if (nextChannels.length > 0 && !activeChannelStillExists) {
-				const general = nextChannels.find((channel) => channel.id === 'general');
-				const newChannel = (general || nextChannels[0]).id;
+				const newChannel = landingRoom(nextChannels);
 				currentChannel.set(newChannel);
 				persistLastChannel(newChannel);
 				joinChannel(newChannel);
@@ -815,12 +817,10 @@ export class SocketManager {
 				...normalizeUserList(payload?.users),
 				...normalizeUserList(payload?.serverMembers)
 			];
-			// R8: resolve self by username; if init roster lags (common for guests),
+			// R8: resolve self by account; if init roster lags (common for guests),
 			// synthesize a provisional currentUser so BL ProfileCard never shows blank/Unknown.
 			const joinName = this.username.trim();
-			const normalizedUsername = joinName.toLowerCase();
-			let me =
-				allUsers.find((user) => user.username?.trim().toLowerCase() === normalizedUsername) || null;
+			let me = selfInRoster(allUsers, getStoredDbUserId(server), joinName);
 			if (!me && joinName) {
 				const sockId = typeof sock.id === 'string' && sock.id ? sock.id : `guest-${Date.now()}`;
 				me = {
@@ -1207,9 +1207,7 @@ export class SocketManager {
 			_updatePinnedChannels();
 			const active = get(currentChannel);
 			if (removed.has(active)) {
-				const remaining = get(channels);
-				const general = remaining.find((c) => c.id === 'general');
-				const next = (general || remaining[0])?.id || '';
+				const next = landingRoom(get(channels));
 				currentChannel.set(next);
 				if (next) joinChannel(next);
 			}
@@ -1879,10 +1877,8 @@ export class SocketManager {
 				userId: payload.userId,
 				socketId: payload.socketId,
 				username: payload.username || '',
-				profilePicture: payload.profilePicture,
-				isSpeaking: false,
-				isMuted: false,
-				isDeafened: false
+				profilePicture: payload.profilePicture
+				// Whether the mic is on came just before, with 'voice-channel-joined': a mute by staff stays shown.
 			});
 		});
 
