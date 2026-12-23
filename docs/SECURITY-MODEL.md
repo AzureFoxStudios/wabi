@@ -141,6 +141,23 @@ On the audit branch, not in `main`.
 
 Contract: `tests/rooms_and_handovers_contract.rs`.
 
+#### The order of the locks
+
+On the audit branch, not in `main`.
+
+Names (`GRANTS`) → membership gate → sign-ins (revocations) or a bot's key → owner → members' AIs → bot list. Three rules follow:
+
+- An event keeps the sign-in it checked to its end, so it never waits for the membership gate afterwards. A last step that must wait
+  uses `scoped_socket_event_then`.
+- Nothing asks for the sign-ins twice (`held_sign_ins`).
+- Everybody holds a sign-in or a key when they come to the retention lock (`retention_policy_lock`). So **whoever has that lock never waits for a sign-in or a
+  key**. A bot's chat post needs all three: it tries, and when a sign-in or a key is being changed it lets the lock go
+  and begins again (`lock_and_credential` in `api/bots.rs`).
+
+For files: `closing` → `gate` of `UploadWrites` → the messages in memory. `closing` is never held while waiting for the
+membership gate. Contracts: `an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_waiting`,
+`two_bots_and_a_new_key_do_not_stop_everybodys_messages`.
+
 #### Nobody waits for one slow person
 
 On the audit branch, not in `main`.
@@ -154,6 +171,8 @@ network or while a program runs:
 - **Lore** (reading, packing a download, changing): the same. Changes to projects take turns among themselves,
   one of each account at a time, so somebody who sends many waits behind themselves. A
   change that began before a ban is finished, because a program stopped halfway could damage the project; its answer is not given out.
+  An ordinary stop of the server waits up to 60 seconds for the change that runs, and begins no other. Whoever stops the
+  server must give it that time: `docker-compose.yml` does (`stop_grace_period`). A crash or a kill still cuts it off.
 - **A signed Lore download link** ends with the sign-in, bot key or account that asked for it, and after an hour at the latest.
 
 #### Blocked addresses
@@ -1552,7 +1571,11 @@ plain links are on or off.
 **A deleted room closes its files too** (on the audit branch only, 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
-Office documents count too: their owner still opens them. Nothing is erased by this. Private chats are not deleted this way.
+Office documents count too: their owner still opens them. Nothing is erased by this. Closing breakout rooms deletes them, so
+their files close the same way.
+
+**A private chat that everybody in it deleted** takes its files with it: they close and their bytes go, whatever the owner's rule
+below says. A file that is used outside the chat, for example forwarded to a room or shown on a page, stays, by the same rules.
 
 ### Erasing the files of a deleted message
 

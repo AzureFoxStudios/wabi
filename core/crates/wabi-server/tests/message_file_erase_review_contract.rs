@@ -247,3 +247,30 @@ async fn a_settings_file_that_was_set_aside_counts_and_a_dead_link_too() {
     deleted(&server, server.anna, &room, &message).await;
     assert_eq!(opens(&server, &name).await, StatusCode::OK);
 }
+
+/// A client can store an attachment with a whole address, or with a slash too few or
+/// too many. The app shows all of them, so each keeps the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attachment_with_an_unusual_address_keeps_the_file_after_a_restart() {
+    let mut server = Server::start().await;
+    erase_rule(&server, true);
+    let (room, other) = (community_room(&server, "from").await, community_room(&server, "to").await);
+    let mut posted = Vec::new();
+    for before in ["https://chat.example/uploads/", "uploads/", "//uploads/"] {
+        let (name, message) = post(&server, server.anna, &room).await;
+        let mut socket = server.socket(server.ben).await;
+        let file = json!({"fileUrl": format!("{before}{name}"), "fileName": "a.txt", "fileSize": BYTES.len()});
+        let (event, answer) = socket.ask("message", json!({"type": "file", "text": "", "files": [file], "channelId": other,
+            "clientMessageId": uuid::Uuid::new_v4().to_string()}), &["message-accepted", "message-error"]).await;
+        assert_eq!(event, "message-accepted", "{answer}");
+        posted.push((before, name, message));
+    }
+    // After it nothing is in memory that names the file by chance.
+    server = server.after_a_crash().await;
+    for (before, name, message) in posted {
+        deleted(&server, server.anna, &room, &message).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(on_disk(&server, &name), "{before}: another room shows it");
+        assert_eq!(opens(&server, &name).await, StatusCode::OK, "{before}");
+    }
+}

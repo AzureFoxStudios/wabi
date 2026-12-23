@@ -541,8 +541,10 @@ async fn seen_before_closing_breakouts(socket: &SocketRef, state: &SioState, io:
 
 /// Close all breakouts under a voice channel and return users to main.
 /// Payload: { parentChannelId }
+/// The rooms that are gone: their files are closed when the membership gate and
+/// the sign-in check are free (`upload_uses::close_files_of_noted_rooms`).
 #[allow(dead_code)]
-async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState, io: SocketIo, seen: Option<RoomsSeen>) {
+async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState, io: SocketIo, seen: Option<RoomsSeen>) -> Option<crate::upload_uses::RoomsClosing> {
     let payload = match serde_json::from_value::<CloseBreakoutRoomsPayload>(data) {
         Ok(p) => p,
         Err(e) => {
@@ -550,12 +552,12 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
                 "breakout-rooms-error",
                 &json!({ "error": format!("invalid payload: {e}") }),
             );
-            return;
+            return None;
         }
     };
 
     let parent_channel_id = payload.parent_channel_id;
-    let Some(identity) = breakout_moderator(&socket, &state, &parent_channel_id).await else { return; };
+    let Some(identity) = breakout_moderator(&socket, &state, &parent_channel_id).await else { return None; };
 
     let rooms = state.breakout_rooms.read().await.get(&parent_channel_id).cloned().unwrap_or_default();
     if rooms.is_empty() {
@@ -563,7 +565,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
             "breakout-rooms-error",
             &json!({ "parentChannelId": parent_channel_id, "error": "no breakout rooms exist for this channel" }),
         );
-        return;
+        return None;
     }
 
     // Closing moves every occupant and deletes rooms a staff member created,
@@ -581,14 +583,14 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
             Ok(None) => {}
             Err(_) => {
                 let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Breakout rooms could not be checked" }));
-                return;
+                return None;
             }
         }
     }
     for uid in accounts {
         if uid > 0 && uid != identity.user_id && !state.app.outranks_or_peer(crate::state::PeerAction::VoiceModeration, identity.user_id, uid).await {
             let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Only someone who outranks everyone in the breakout rooms can close them" }));
-            return;
+            return None;
         }
     }
 
@@ -607,7 +609,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     };
     if strangers {
         let _ = socket.emit("breakout-rooms-error", &json!({ "parentChannelId": parent_channel_id, "error": "Another channel is inside one of these breakout rooms. Move it out first, then close them" }));
-        return;
+        return None;
     }
 
     let rooms = state.breakout_rooms.write().await.remove(&parent_channel_id).unwrap_or_default();
@@ -616,7 +618,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
             "breakout-rooms-error",
             &json!({ "parentChannelId": parent_channel_id, "error": "no breakout rooms exist for this channel" }),
         );
-        return;
+        return None;
     }
 
     {
@@ -689,6 +691,9 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     }
     let actor = identity.user_id as u64;
     state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).remove(&parent_channel_id);
+    // Noted first, so that a stop from here on leaves no file open.
+    let closing = crate::upload_uses::RoomsClosing { rooms: rooms.iter().map(|room| room.id.clone()).collect(), deleter: identity.user_id };
+    state.app.pending_closings.note_rooms(&closing);
     for room in &rooms {
         if let Err(e) = state.app.wdb.delete_channel(&room.id, actor).await {
             warn!("[sio] close-breakout-rooms failed to delete {}: {e}", room.id);
@@ -707,6 +712,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
     emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &rooms, |room| &room.id);
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
+    Some(closing)
 }
 
 /// Move a user from main voice to a breakout room.

@@ -857,6 +857,77 @@ pub(crate) async fn close_files_of_noted_rooms(state: &AppState, noted: &RoomsCl
     result
 }
 
+/// What was found out about the files of a private chat before it is erased. While it
+/// lives, a write that names one of them is noticed.
+pub(crate) struct ChatFiles<'a> {
+    watch: Watch<'a>,
+    unused: Vec<String>,
+}
+
+/// What the look says about one open file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutsideUse {
+    Unused,
+    Used,
+    /// It came after the look.
+    Unknown,
+}
+
+impl ChatFiles<'_> {
+    pub(crate) fn about(&self, name: &str) -> OutsideUse {
+        if self.unused.iter().any(|unused| unused == name) {
+            OutsideUse::Unused
+        } else if self.watch.names.iter().any(|known| known == name) {
+            OutsideUse::Used
+        } else {
+            OutsideUse::Unknown
+        }
+    }
+
+    /// Whether every open file of the chat was there at the look.
+    pub(crate) async fn is_complete(&self, state: &AppState, chat: &str) -> bool {
+        state.upload_registry.open_files_of_rooms(&[chat.to_owned()]).await.iter().all(|name| self.about(name) != OutsideUse::Unknown)
+    }
+}
+
+/// Which open files of this private chat nothing outside it uses. It reads everything
+/// stored, so call it without the membership gate where that is possible.
+pub(crate) async fn look_for_uses_outside_chat<'a>(state: &'a AppState, chat: &str) -> ChatFiles<'a> {
+    let rooms = [chat.to_owned()];
+    let open = state.upload_registry.open_files_of_rooms(&rooms).await;
+    let watch = state.wdb.upload_writes.watch(&open).await;
+    let unused = if open.is_empty() {
+        open
+    } else {
+        let used = in_use(used_in_database(state, &open, Except { message: "", rooms: &rooms }).await, &open);
+        open.into_iter().zip(used).filter(|(_, used)| !used).map(|(name, _)| name).collect()
+    };
+    ChatFiles { watch, unused }
+}
+
+/// Close those of `names` that are still unused. The answer: which were closed.
+/// The caller may hold the membership gate; nobody who has the gate of
+/// `UploadWrites` waits for that.
+pub(crate) async fn close_unused_of_chat(state: &AppState, looked: &ChatFiles<'_>, chat: &str, names: &[String], actor: u64) -> std::io::Result<Vec<String>> {
+    let rooms = [chat.to_owned()];
+    let names: Vec<String> = names.iter().filter(|name| looked.about(name) == OutsideUse::Unused).cloned().collect();
+    if names.is_empty() {
+        return Ok(names);
+    }
+    let _decided = state.wdb.upload_writes.gate.write().await;
+    let in_memory = used_in_memory(state, &names, Except { message: "", rooms: &rooms }).await;
+    let in_settings = in_use(used_in_settings(state, &names).await, &names);
+    let in_documents = in_use(used_in_changed_documents(state, &names).await, &names);
+    let closing: Vec<String> = names.into_iter().enumerate()
+        .filter(|(at, name)| !looked.watch.used(name) && !in_memory[*at] && !in_settings[*at] && !in_documents[*at])
+        .map(|(_, name)| name)
+        .collect();
+    if !closing.is_empty() {
+        state.upload_registry.revoke_all(&closing, state.wdb.engine(), actor).await?;
+    }
+    Ok(closing)
+}
+
 /// Close what nothing else uses. With `erase` each file is also noted there as
 /// waiting to be erased, before it is closed. The caller holds `closing`.
 async fn close_unused(state: &AppState, open: Vec<String>, except: Except<'_>, deleter: i64, erase: Option<&Waiting>) -> Closed {

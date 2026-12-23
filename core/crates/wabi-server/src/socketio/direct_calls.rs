@@ -362,6 +362,7 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         // SEC-3: a ring is not signalling consent. Only the callee's answer
         // links the pair; until then nothing but the ring reaches the callee.
         dm_ring_remember(&my_stable_id, &target_id);
+        socket.extensions.insert(Ringing(target_id.clone()));
         // The same for a DM stored under its standard id. One stored under
         // another id is still covered by the minute pass.
         state.app.media_registry.note_call_entered(&dm_chat_id(&my_stable_id, &target_id));
@@ -389,6 +390,10 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         let _ = io.to(target_id).emit("call-incoming", &invite).await;
     }
 }
+
+/// Whom this device rang last.
+#[derive(Clone)]
+struct Ringing(String);
 
 /// One device of this account took or declined the call: the account's other devices stop ringing.
 /// The device that acted is left out, so its own call is never taken for a cancelled one.
@@ -508,6 +513,9 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
             return;
         }
         stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await;
+        for device in io.within(caller_id.clone()).sockets() {
+            device.extensions.remove::<Ringing>();
+        }
 
         let mut accepted = json!({
             "userId": my_stable_id,
@@ -594,7 +602,19 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         // DM call reject
         // SEC-3: the call is over — drop the ring and the signaling consent link.
         let rang = dm_ring_forget(&caller_id, &my_stable_id);
-        if !rang && !dm_link_exists(&my_stable_id, &caller_id) { return; }
+        let linked = dm_link_exists(&my_stable_id, &caller_id);
+        if !rang && !linked { return; }
+        // These two are on a call already, and another device of the caller rang. The app
+        // answers "busy" by itself: only that device hears it, and the call goes on.
+        if rang && linked && data.get("reason").and_then(Value::as_str) == Some("busy") {
+            for device in io.within(caller_id).sockets() {
+                if device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == my_stable_id) {
+                    device.extensions.remove::<Ringing>();
+                    let _ = device.emit("call-rejected", &json!({ "userId": my_stable_id, "reason": "busy" }));
+                }
+            }
+            return;
+        }
         dm_link_forget(&my_stable_id, &caller_id);
         empty_dm_media_room(&io, &my_stable_id, &caller_id);
         if rang { stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await; }

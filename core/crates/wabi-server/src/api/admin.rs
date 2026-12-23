@@ -943,10 +943,18 @@ async fn start_file_again(
         if !waits {
             return Ok(());
         }
-        state.seen_files.go_on_without(&input.file).map_err(|error| policy_unavailable(&error))?;
+        state.seen_files.go_on_without(&input.file).map_err(|error| {
+            // Put back while the server runs: the owner is told, not only the log.
+            if state.seen_files.is_put_back(&input.file) {
+                return json_error(StatusCode::SERVICE_UNAVAILABLE, "This file was put back while the server runs. Restart the server so that it is read");
+            }
+            policy_unavailable(&error)
+        })?;
         if let Some(bans) = state.get_blacklist().await {
             bans.hold(state.seen_files.is_waiting());
         }
+        // Everybody may come in again, also through private access.
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
         tracing::warn!(actor, file = %input.file, "the owner said that the server goes on without this missing file");
         Ok(())
     };
@@ -967,6 +975,7 @@ async fn start_file_again(
         if let Err(refusal) = go_on().await {
             return refusal;
         }
+        crate::api::tailcat::refresh_private_access(&state.tailcat);
         tracing::warn!(actor, "the owner said that nobody is banned; the empty blacklist.txt was replaced");
         return Json(json!({ "file": input.file, "startedAgain": true })).into_response();
     }

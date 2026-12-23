@@ -217,7 +217,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 /// Called with the membership gate held for writing. The chat that was deleted:
 /// what is left of it is erased when the gate and the sign-in check are gone.
 #[allow(dead_code)]
-async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo) -> Option<String> {
+async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo, looked: Option<&crate::upload_uses::ChatFiles<'_>>) -> Option<String> {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
         None => return None,
@@ -243,7 +243,7 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         return None;
     }
 
-    if let Err(error) = delete_dm_for(&state, &io, my_user_id, &channel_id).await {
+    if let Err(error) = delete_dm_for(&state, &io, my_user_id, &channel_id, looked).await {
         warn!("[sio] delete-dm: {}: {}", channel_id, error);
         let _ = socket.emit("dm-error", &json!({ "error": "Failed to delete DM", "channelId": channel_id }));
         return None;
@@ -257,7 +257,7 @@ async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 /// The delete itself. The caller holds the membership gate for writing, so
 /// everything that was let into the DM before has landed. An error means that
 /// nothing changed.
-async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id: &str) -> crate::error::Result<()> {
+async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id: &str, looked: Option<&crate::upload_uses::ChatFiles<'_>>) -> crate::error::Result<()> {
     let app = &state.app;
     app.wdb.require_local_room_owner(channel_id, "delete_channel")?;
     // A bot has no copy of its own to keep. It is marked in the same write, so
@@ -281,7 +281,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
     close_channel_for_user(io, app, channel_id, user_id, false, false).await;
     // The delete is done. If the erase stops halfway, the minute sweep or the
     // next start ends it, and nobody can open the chat meanwhile.
-    if let Err(error) = crate::conversation_erase::finish_part(app, channel_id).await {
+    if let Err(error) = crate::conversation_erase::finish_part(app, channel_id, looked).await {
         warn!("[sio] delete-dm: {} is not completely erased yet: {}", channel_id, error);
     }
     Ok(())

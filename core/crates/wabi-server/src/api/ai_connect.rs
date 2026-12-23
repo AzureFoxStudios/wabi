@@ -554,8 +554,19 @@ impl Member {
     }
 
     pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
-        !state.is_token_revoked("ai-session", self.id, self.approved_at).await
-            && ensure_human_principal(state, self.id).await.is_ok()
+        !state.is_token_revoked("ai-session", self.id, self.approved_at).await && self.stands(state).await
+    }
+
+    /// `require_allowed` by somebody who holds a lock that others wait for while they
+    /// hold a sign-in. `None`: somebody is signing in or out, so this would wait.
+    pub(super) async fn try_require_allowed(&self, state: &AppState) -> Option<Result<()>> {
+        let ended = state.revocations.try_read().ok()?.is_revoked("ai-session", self.id, self.approved_at);
+        Some(if !ended && self.stands(state).await { Ok(()) } else { Err(AppError::Unauthorized("This sign-in has ended".into())) })
+    }
+
+    /// Everything but the sign-in.
+    async fn stands(&self, state: &AppState) -> bool {
+        ensure_human_principal(state, self.id).await.is_ok()
             && match state.get_blacklist().await {
                 Some(list) => list.is_user_banned(self.id).await.is_none(),
                 None => false,

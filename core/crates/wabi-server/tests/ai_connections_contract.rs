@@ -1813,3 +1813,30 @@ async fn the_mark_for_who_pays_does_not_touch_an_invite() {
     r.tool("reply_in_chat", json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"})).await;
     r.tool("create_wiki", json!({"roomId": r.w.project, "title": "T", "body": "B"})).await;
 }
+
+/// Everybody's message holds the writer's sign-in and then waits for the lock that says how
+/// long messages are kept. An AI's answer takes that lock first, so it must never wait for a
+/// sign-in behind it: with somebody signing in or out in between, all three would wait for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_waiting() {
+    let r = rooms().await;
+    let args = json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"});
+    let state = r.w.state.clone();
+    // The answer is under way, up to the lock.
+    let kept = state.retention_policy_lock.lock().await;
+    let others = async {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        // Somebody's message, and somebody else who signs out.
+        let message = state.revocations.clone().read_owned().await;
+        let leaving = tokio::spawn(state.revocations.clone().write_owned());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        drop(kept);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), state.retention_policy_lock.lock()).await;
+        assert!(stored.is_ok(), "the message, the sign-out and the AI wait for each other");
+        drop((stored, message));
+        drop(leaving.await.unwrap());
+    };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), async { tokio::join!(r.tool("reply_in_chat", args), others).0 }).await;
+    assert!(answer.expect("the answer never ended")["messageId"].is_string(), "it is stored when its turn comes");
+}

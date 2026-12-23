@@ -149,3 +149,81 @@ async fn many_files_close_without_the_membership_gate() {
     assert_eq!(answer["filesStopped"], 130);
     for name in &names { assert!(server.state.upload_registry.is_revoked(name).await); }
 }
+
+/// Closing the breakout rooms of a voice room deletes them, so their files close
+/// like those of any other deleted room.
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_breakout_rooms_closes_their_files() {
+    let server = Server::start().await;
+    let voice = server.state.wdb.create_channel("stage", wabidb::domain::ChannelKind::Voice, server.owner, false).await.unwrap();
+    for user in [server.anna, server.ben] {
+        server.state.wdb.add_channel_member(&voice, user, wabidb::domain::MemberRole::Member).await.unwrap();
+    }
+    let mut owner = server.socket(server.owner).await;
+    let rooms = json!({"parentChannelId": voice, "roomCount": 2});
+    let (_, made) = owner.ask("create-breakout-rooms", rooms.clone(), &["breakout-rooms-created", "breakout-rooms-error"]).await;
+    let breakout = made["rooms"][0]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let other = community_room(&server, "staying").await;
+    let (alone, _) = post(&server, server.anna, &breakout).await;
+    let (forwarded, _) = post(&server, server.anna, &breakout).await;
+    send_files(&server, server.ben, &other, &[&forwarded]).await;
+    let parents = server.upload(&voice, server.anna, BYTES).await;
+
+    let (event, answer) = owner.ask("close-breakout-rooms", rooms, &["breakout-rooms-closed", "breakout-rooms-error"]).await;
+    assert_eq!(event, "breakout-rooms-closed", "{answer}");
+    // It is done after everybody else may go on.
+    for _ in 0..100 {
+        if opens(&server, &alone).await == StatusCode::GONE { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(opens(&server, &alone).await, StatusCode::GONE);
+    assert_eq!(opens(&server, &forwarded).await, StatusCode::OK, "another room shows it");
+    assert_eq!(opens(&server, &parents).await, StatusCode::OK, "the voice room is still there");
+    assert!(on_disk(&server, &alone), "nothing is erased by this");
+}
+
+async fn delete_chat(server: &Server, user: u64, dm: &str) {
+    let (event, answer) = server.socket(user).await.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
+    assert_eq!(event, "dm-deleted", "{answer}");
+}
+
+/// Everybody deleted their private chat. Its files go with it, except those that
+/// somebody put to use somewhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_private_chat_takes_no_file_that_is_used_elsewhere() {
+    let server = Server::start().await;
+    let dm = server.dm(server.anna, server.ben).await;
+    let room = community_room(&server, "staying").await;
+    let (alone, _) = post(&server, server.anna, &dm).await;
+    let (forwarded, _) = post(&server, server.anna, &dm).await;
+    send_files(&server, server.ben, &room, &[&forwarded]).await;
+    let (on_a_page, _) = post(&server, server.anna, &dm).await;
+    server.state.wdb.create_wiki_page(&room, "Page", &format!("![](/uploads/{on_a_page})"), server.anna, "", "page", 0).await.unwrap();
+    // What only the chat itself names is no use, whatever part of it does.
+    let (noted, _) = post(&server, server.anna, &dm).await;
+    server.say(&dm, server.ben, &format!("/uploads/{noted}")).await;
+    let album = server.state.wdb.create_album("dm", &dm, "album", server.anna).await.unwrap();
+    server.state.wdb.add_item(&album, &format!("/uploads/{noted}"), "a", None, None, None, server.anna).await.unwrap();
+    let note = json!({"content": json!({"title": "Plan", "text": format!("/uploads/{noted}")}).to_string()});
+    let (status, answer) = server.call("POST", &format!("/conversation-notes/{dm}"), server.anna, note).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    delete_chat(&server, server.anna, &dm).await;
+    for name in [&alone, &forwarded, &on_a_page, &noted] {
+        assert_eq!(opens(&server, name).await, StatusCode::OK, "one of them still has the chat");
+    }
+    delete_chat(&server, server.ben, &dm).await;
+    for _ in 0..100 {
+        if server.state.wdb.get_channel(&dm).await.unwrap().is_none() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(server.state.wdb.get_channel(&dm).await.unwrap().is_none(), "the chat is erased completely");
+    for name in [&forwarded, &on_a_page] {
+        assert_eq!(opens(&server, name).await, StatusCode::OK, "somebody else still shows it");
+        assert!(on_disk(&server, name));
+    }
+    for name in [&alone, &noted] {
+        assert_eq!(opens(&server, name).await, StatusCode::GONE);
+        assert!(!on_disk(&server, name), "the bytes of a deleted private chat go");
+    }
+}

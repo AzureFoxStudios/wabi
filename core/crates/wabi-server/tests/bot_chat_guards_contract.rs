@@ -104,3 +104,36 @@ async fn bot_post_word_filter_skips_pending_rooms() {
     assert!(!why.to_string().contains("Timed out"), "{why}");
     assert!(list.is_channel_timed_out("group-pending", bot.id as i64).await.is_none());
 }
+
+/// In a group a bot's write holds the bot's key and then waits for the lock that says how long
+/// messages are kept. A bot's chat post takes that lock first, so it must not wait for its key
+/// behind it: with a key being renewed in between, nobody could send a message any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_bots_and_a_new_key_do_not_stop_everybodys_messages() {
+    use std::time::Duration;
+    let w = std::sync::Arc::new(world().await);
+    let room = w.room("Chat", ChannelKind::Text, &[w.owner, w.milo]).await;
+    let (helper, writer, third) = (w.bot("helper", &[&room]).await, w.bot("writer", &[]).await, w.bot("third", &[]).await);
+    let group = w.room("group", ChannelKind::GroupDm, &[w.owner, w.milo, writer.id]).await;
+    let (status, answer) = w.call(Method::PUT, &format!("/conversation-bot-workspace/{group}"), &w.person(w.owner), json!({"allowed": true})).await;
+    assert_eq!(status, 200, "{answer}");
+    let call = w.state.wdb.send_message(&room, w.milo, "@helper what now?", false, &[]).await.unwrap();
+
+    let send = |path: String, key: String, body: Value| {
+        let w = w.clone();
+        tokio::spawn(async move { w.call(Method::POST, &path, &key, body).await })
+    };
+    let kept = w.state.retention_policy_lock.lock().await;
+    let post = send("/bot/send-message".into(), helper.key.clone(), json!({"channel_id": room, "content": "soup", "replyTo": call}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let thread = send(format!("/forum/{group}/threads"), writer.key.clone(), json!({"title": "t", "body": "b"}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let state = w.state.clone();
+    let renewed = tokio::spawn(async move { state.bot_registry.rotate(third.id).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(kept);
+    let done = tokio::time::timeout(Duration::from_secs(5), async { (post.await.unwrap(), thread.await.unwrap(), renewed.await.unwrap()) }).await;
+    let (post, thread, renewed) = done.expect("the two bots and the new key wait for each other");
+    assert_eq!((post.0, thread.0), (200, 200), "{} {}", post.1, thread.1);
+    assert!(renewed.is_some());
+}

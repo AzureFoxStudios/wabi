@@ -2924,6 +2924,16 @@ async fn a_group_with_an_ai_account_is_encrypted_without_it() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{path} {body}");
         assert_eq!(request(&app, Method::GET, &path, &bearer(&state, two), Value::Null).await.0, StatusCode::OK, "{path}");
     }
+    // Nor what people wrote about a picture in one, which has an address of its own.
+    let album = state.wdb.create_album("channel", ch, "older", one).await.unwrap();
+    let item = state.wdb.add_item(&album, "/uploads/x.png", "x", None, None, None, one).await.unwrap();
+    let work = format!("album-{album}-item-{item}");
+    state.wdb.add_gallery_feedback(ch, &work, "about the picture", 1.0, 1.0, two).await.unwrap();
+    let path = format!("/gallery/{ch}/works/{work}/feedback");
+    let (status, body) = request(&app, Method::GET, &path, &bearer(&state, one), Value::Null).await;
+    assert!(status == StatusCode::OK && body.to_string().contains("about the picture"), "{body}");
+    let (status, body) = request(&app, Method::GET, &path, &key, Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
 /// One person and an AI: encryption would leave them alone, so the chat waits for the

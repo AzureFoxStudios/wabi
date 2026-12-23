@@ -1043,12 +1043,44 @@ struct Admitted<'a> {
     flag: Option<SafetyRule>,
 }
 
+/// The retention lock, and behind it the member's sign-in checked and the bot's key held.
+/// See `authorize_bot_post` for why neither is waited for under the lock.
+async fn lock_and_credential<'a>(
+    state: &'a AppState,
+    auth: &AuthUser,
+    member: Option<Member>,
+) -> Result<(tokio::sync::MutexGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+    // Each turn waits for a change to end, so many are only needed while keys or
+    // sign-ins change without a pause.
+    for _ in 0..200 {
+        let retention = state.retention_policy_lock.lock().await;
+        let signed_in = match member {
+            Some(member) => member.try_require_allowed(state).await.transpose()?,
+            None => Some(()),
+        };
+        if signed_in.is_some() {
+            if let Some(credential) = auth.try_admit_current_bot(state).await.transpose()? {
+                return Ok((retention, credential));
+            }
+        }
+        drop(retention);
+        if let Some(member) = member {
+            member.require_allowed(state).await?;
+        }
+        drop(auth.admit_current(state).await?);
+    }
+    Err(AppError::ServiceUnavailable("The server is busy; try again in a moment".into()))
+}
+
 /// Every check a bot post must pass before it is stored: channel access,
 /// moderation, the current credential, encryption, retention mode, and the
 /// trigger rule. Call under the membership gate. On success the caller holds
 /// the returned credential and retention guards until the commit. Retention
 /// is taken before the credential, so a rotation or disable never waits on a
-/// post that is itself waiting for retention. Once the credential is held,
+/// post that is itself waiting for retention. Everybody else holds a sign-in or
+/// a key when they come to the retention lock. So whoever has that lock never
+/// waits for one of those: it is tried, and when somebody is changing it, the
+/// lock is let go and all of this begins again (`lock_and_credential`). Once the credential is held,
 /// nothing here may take the bot registry lock again (`admit_current`,
 /// `BotRegistry::authenticate`): that reader would wait for ever behind a
 /// rotation or disable queued on the held one. `is_bot`, and the role checks
@@ -1094,19 +1126,23 @@ async fn authorize_bot_post<'a>(
         Some(message) if !own_chat => ai_talk(state, auth.user_id as u64, &channel, message).await?,
         _ => Err(ONLY_A_PERSON),
     };
-    let retention = match answer.text {
-        Some(_) => Some(state.retention_policy_lock.lock().await),
-        None => None,
+    let (retention, credential) = match answer.text {
+        Some(_) => {
+            let (retention, credential) = lock_and_credential(state, auth, member).await?;
+            (Some(retention), credential)
+        }
+        None => {
+            if let Some(member) = member {
+                member.require_allowed(state).await?;
+            }
+            (None, auth.admit_current(state).await?)
+        }
     };
-    // After the last long wait, and before the bot's credential is held.
-    if let Some(member) = member {
-        member.require_allowed(state).await?;
-    }
+    // After the last long wait.
     if let Some(member) = person {
         crate::channel_access::require_unrestricted(state, member.id, channel_id).await?;
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
-    let credential = auth.admit_current(state).await?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
     if state
         .channel_auto_delete_label
