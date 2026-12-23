@@ -374,6 +374,7 @@ async fn upload_whiteboard_image(
             let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
             crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
 
             // Create uploads dir if needed
             let uploads_dir = &state.config.uploads_dir;
@@ -538,6 +539,7 @@ async fn upload_whiteboard_font(
             let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
             crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
 
             let uploads_dir = &state.config.uploads_dir;
             if !std::path::Path::new(uploads_dir).exists() {
@@ -933,6 +935,7 @@ async fn put_board_document(
                 ));
             }
 
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let new_version = client_version + 1;
             let mut doc = parsed;
             doc["version"] = serde_json::json!(new_version);

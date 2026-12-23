@@ -275,3 +275,126 @@ async fn writes_never_hang_behind_a_key_change() {
         w.state.bot_write_budget.pass_a_minute_for_tests();
     }
 }
+
+/// Notes, boards, albums and gallery works share the room's limit with the rest.
+#[tokio::test]
+async fn notes_boards_albums_and_gallery_works_count_too() {
+    let w = world().await;
+    let gallery = w.room("Pictures", ChannelKind::Gallery, &[w.milo]).await;
+    let bot = w.bot("ai", &[&gallery]).await;
+    let milo = w.person(w.milo);
+    // A private chat of the bot and Milo, where he let bots write.
+    let mut people = [format!("user-{}", w.milo), format!("user-{}", bot.id)];
+    people.sort();
+    let dm = format!("dm-{}", people.join("-"));
+    w.state.wdb.create_dm_channel(&dm, "a DM", Some(&people), w.milo as i64).await.unwrap();
+    assert_eq!(w.call(Method::PUT, &format!("/conversation-bot-workspace/{dm}"), &milo, json!({"allowed": true})).await.0, 200);
+
+    let work = json!({"title": "T", "caption": "C", "attachmentUrl": "/uploads/a.png", "mimeType": "image/png", "category": "x", "isWip": false});
+    let edit = json!({"title": "New", "caption": "New", "category": "x", "isWip": false});
+    let comment = json!({"comment": "Nice", "xPercent": 1.0, "yPercent": 1.0});
+    let item = json!({"attachmentUrl": "/uploads/a.png", "attachmentName": "a"});
+    let note = |text: &str, revision: Option<u64>| {
+        let mut body = json!({"content": json!({"title": "T", "text": text}).to_string()});
+        if let Some(revision) = revision { body["revision"] = json!(revision); }
+        body
+    };
+    // Something of the bot's own on every surface, made while the limit is far away.
+    w.limits(100, 600).await;
+    let made = |path: String, body: Value| { let (w, key) = (&w, bot.key.clone()); async move {
+        let (status, answer) = w.call(Method::POST, &path, &key, body).await;
+        assert_eq!(status, 200, "{path} {answer}");
+        answer
+    }};
+    let works = format!("/gallery/{gallery}/works");
+    let of_work = format!("{works}/{}", made(works.clone(), work.clone()).await["work_id"].as_str().unwrap());
+    let feedback = made(format!("{of_work}/feedback"), comment.clone()).await["feedbackId"].as_str().unwrap().to_owned();
+    let new_album = json!({"scopeType": "channel", "scopeId": gallery, "name": "A"});
+    let album = format!("/albums/{}", made("/albums".into(), new_album.clone()).await["album"]["id"].as_str().unwrap());
+    let in_album = made(format!("{album}/items"), item.clone()).await["item"]["id"].as_str().unwrap().to_owned();
+    let notes = format!("/conversation-notes/{dm}");
+    let of_note = format!("{notes}/{}", made(notes.clone(), note("Old", None)).await["id"].as_str().unwrap());
+    let board = format!("/whiteboard/boards/channel:{gallery}/document");
+    let (status, answer) = w.call(Method::PUT, &board, &bot.key, json!({"version": 0, "elements": []})).await;
+    assert_eq!(status, 200, "{answer}");
+
+    let everything = |version: u64| vec![
+        (Method::POST, works.clone(), work.clone()),
+        (Method::PUT, of_work.clone(), edit.clone()),
+        (Method::POST, format!("{of_work}/feedback"), comment.clone()),
+        (Method::DELETE, format!("{of_work}/feedback/{feedback}"), json!({})),
+        (Method::DELETE, of_work.clone(), json!({})),
+        (Method::POST, "/albums".into(), new_album.clone()),
+        (Method::POST, format!("{album}/items"), item.clone()),
+        (Method::PUT, board.clone(), json!({"version": version, "elements": []})),
+        (Method::POST, notes.clone(), note("More", None)),
+        (Method::PUT, of_note.clone(), note("New", Some(1))),
+        (Method::DELETE, of_note.clone(), json!({"revision": 1})),
+    ];
+    w.limits(100, 1).await;
+    let mut through = vec![];
+    for (method, path, body) in everything(1) {
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        // The one write of this minute, in either room.
+        w.call(Method::POST, &works, &bot.key, work.clone()).await;
+        made_note(&w, &notes, &bot.key).await;
+        let (status, why) = w.call(method.clone(), &path, &bot.key, body).await;
+        if status != 429 || !why["error"].as_str().unwrap().contains(LIMIT) { through.push(format!("{method} {path}: {status} {why}")); }
+    }
+    assert!(through.is_empty(), "not limited:\n{}", through.join("\n"));
+    assert_eq!(w.state.wdb.get_whiteboard_doc(&format!("channel:{gallery}")).await.unwrap().map(|doc| serde_json::from_str::<Value>(&doc).unwrap()["version"].clone()), Some(json!(1)));
+
+    // The same things work a minute later, each as the first of its minute.
+    for (method, path, body) in everything(1) {
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        let of_the_note = path == of_note && method == Method::DELETE;
+        let body = if of_the_note { json!({"revision": 2}) } else { body };
+        let (status, why) = w.call(method.clone(), &path, &bot.key, body).await;
+        assert!((200..300).contains(&status), "{method} {path}: {status} {why}");
+    }
+    for path in [format!("{album}/items/{in_album}"), album.clone()] {
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        w.call(Method::POST, &works, &bot.key, work.clone()).await;
+        assert_eq!(w.call(Method::DELETE, &path, &bot.key, json!({})).await.0, 429, "{path}");
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        assert_eq!(w.call(Method::DELETE, &path, &bot.key, json!({})).await.0, 204, "{path}");
+    }
+    // A person is never asked.
+    for _ in 0..5 {
+        assert_eq!(w.call(Method::POST, &works, &milo, work.clone()).await.0, 200);
+        assert_eq!(w.call(Method::POST, &notes, &milo, note("Mine", None)).await.0, 200);
+    }
+}
+async fn made_note(w: &World, notes: &str, who: &str) {
+    w.call(Method::POST, notes, who, json!({"content": json!({"title": "T", "text": "First"}).to_string()})).await;
+}
+
+/// While AIs wait for a person in a thread, none of them goes on by changing what
+/// it wrote before. It can still take something back.
+#[tokio::test]
+async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
+    let w = world().await;
+    let forum = w.room("Forum", ChannelKind::Forum, &[w.milo]).await;
+    let bot = w.bot("ai", &[&forum]).await;
+    let milo = w.person(w.milo);
+    w.limits(2, 600).await;
+    let t = id(&thread(&w, &forum, &milo).await.1);
+    let first = id(&post(&w, &forum, &t, &bot.key).await.1);
+    let at = |post: &str| format!("/forum/{forum}/threads/{t}/posts/{post}");
+    assert_eq!(w.call(Method::PUT, &at(&first), &bot.key, json!({"body": "Better"})).await.0, 200);
+    let second = id(&post(&w, &forum, &t, &bot.key).await.1);
+    for own in [&first, &second] {
+        let (status, why) = w.call(Method::PUT, &at(own), &bot.key, json!({"body": "And another thing"})).await;
+        assert_eq!(status, 403, "{why}");
+        assert!(why["error"].as_str().unwrap().starts_with(WAIT), "{why}");
+    }
+    assert_eq!(w.state.wdb.get_forum_post(&forum, &t, &first).await.unwrap().unwrap().body, "Better");
+    assert_eq!(w.call(Method::DELETE, &at(&second), &bot.key, json!({})).await.0, 200);
+    let mine = id(&post(&w, &forum, &t, &milo).await.1);
+    assert_eq!(w.call(Method::PUT, &at(&first), &bot.key, json!({"body": "Now"})).await.0, 200);
+    // People change their posts whenever they like.
+    for _ in 0..2 {
+        post(&w, &forum, &t, &bot.key).await;
+    }
+    assert_eq!(w.call(Method::PUT, &at(&mine), &milo, json!({"body": "Edited"})).await.0, 200);
+}

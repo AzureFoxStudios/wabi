@@ -9139,12 +9139,12 @@
     "retry": "Try again"
   },
   "ai_work": {
-    "label": "How much AIs write in forums, wikis and on cards",
+    "label": "How much AIs write outside chat",
     "hint": "For every AI on this server, also yours. An AI that has to wait is told so and can try again.",
     "forum": "AI posts in a row in a forum",
-    "forum_hint": "After that all AIs wait until a member writes in that thread. The same number holds for new threads in a row in one room. A guest does not count.",
+    "forum_hint": "After that all AIs wait until a member writes in that thread. Until then they cannot change their posts there either, only remove them. The same number holds for new threads in a row in one room. A guest does not count.",
     "writes": "Writes a minute in one room",
-    "writes_hint": "For each AI: forum posts, wiki pages and cards together, also in Assistant requests.",
+    "writes_hint": "For each AI: forum posts, wiki pages, cards, shared notes, whiteboards, albums and gallery works together, also in Assistant requests.",
     "people": "These numbers never slow down a person. The minute starts again when the server restarts. An AI program can still use up its own account by reading and trying again.",
     "unreadable": "The server cannot read its settings file. Until that is repaired, every bot is paused."
   },
@@ -9485,7 +9485,7 @@
     "rule_ai_room_posts": "Posts a minute in one room, for each AI",
     "rule_ai_server_posts": "Posts a minute on the whole server, for each AI",
     "rule_ai_forum_wait": "AI posts in a row in a forum before a member has to write",
-    "rule_ai_room_writes": "Writes a minute in forums, wikis and cards, for each AI in one room",
+    "rule_ai_room_writes": "Writes a minute outside chat, for each AI in one room",
     "rule_bot_blob_downloads": "Bots can download a file by its fingerprint",
     "rule_bot_activity_log": "Private chats in the owner's bot log",
     "value_bot_activity_log_masked": "Shown only as “a private chat”",

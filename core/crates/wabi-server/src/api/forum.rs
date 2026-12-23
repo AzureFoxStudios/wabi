@@ -264,7 +264,7 @@ async fn update_post(
                 ));
             }
         }
-        admit_write(&state, &auth, &channel_id).await?;
+        admit_forum_post(&state, &auth, &channel_id, Some(&thread_id)).await?;
         state
             .wdb
             .update_forum_post(

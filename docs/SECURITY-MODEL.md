@@ -399,13 +399,14 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
   until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
-  An AI that waits can still edit its own earlier posts, which counts as a write.
-- *Writes a minute* (usual 20): forum, wiki and card writes of one AI account in one room together,
-  deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
+  An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
+  ones. It can still remove them, which counts as a write.
+- *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums
+  and gallery works with their comments, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
 - An unreadable or malformed setting means 1 and 1.
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
-- Notes, whiteboards, albums, gallery works and incidents have no such limit.
+- Incidents have no such limit.
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
