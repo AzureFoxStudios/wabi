@@ -227,10 +227,15 @@
 	let waiting = 0;
 	/** What was refused since the first of the rooms that are waiting. */
 	let refusals: string[] = [];
+	/** The boxes that were clicked; they are set to what the server lists once nothing is waiting. */
+	const clicked = new Map<string, HTMLInputElement>();
 	function place(room: MyAiRoom, box: HTMLInputElement): void {
 		const work = scope(), allow = box.checked;
 		if (!waiting) refusals = [];
 		waiting += 1;
+		clicked.set(room.id, box);
+		// A list asked for before this click would undo it on screen, and turn the next click around.
+		asked.rooms += 1;
 		busy = 'rooms';
 		note = null;
 		line_up = line_up.then(async () => {
@@ -239,7 +244,6 @@
 			if (!answer) return;
 			const ok = tell('rooms', answer, say(allow ? 'room_in' : 'room_out', { room: room.name }));
 			if (!ok) {
-				box.checked = !allow;
 				refusals.push(`#${room.name}: ${note?.text ?? ''}`);
 			}
 			// One that works does not hide one that was refused before it.
@@ -247,8 +251,10 @@
 			if (waiting) return;
 			// What it says afterwards is the server's word.
 			await loadRooms();
-			const now = rooms?.open.find((entry) => entry.id === room.id);
-			if (now) box.checked = now.here;
+			// Clicked again meanwhile: that one looks after what comes next.
+			if (waiting) return;
+			for (const [id, one] of clicked) one.checked = rooms?.open.some((entry) => entry.id === id && entry.here) ?? false;
+			clicked.clear();
 			if (busy === 'rooms') busy = null;
 		});
 	}

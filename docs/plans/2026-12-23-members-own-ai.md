@@ -348,7 +348,11 @@ the owner's pause. Proved and repaired:
 
 Kept, and written down: what a member wrote just before they were banned can still be answered by a bot marked for them, for 15 minutes at most. The page reads each room one after the other; with hundreds of rooms that was not measured.
 
+Found afterwards, when this check ran on a busy machine: a room list that arrived between two quick clicks turned the next click around. Repaired, with a check that holds the list back on purpose.
+
 ## Tests of part three
 
 `tests/member_ai_page_contract.rs`, `tests/bot_wake_rules_contract.rs`, `frontend/src/lib/myAi.test.ts`, and `node frontend/scripts/my-ai-browser-smoke.mjs`: the whole way in a browser with a pretend AI app, at 1440 and 360
 pixels, light and dark, in three languages. Not tried: a real AI app or model, a real phone, a screen reader, the desktop app.
+
+Full server run on the code merged with the audit branch: 2234 passed, 13 failed, 15 ignored. The 13 are the ones that always fail in this kind of sandbox (no IPv6, root user, no built app in the server), compared by name.

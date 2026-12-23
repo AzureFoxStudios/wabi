@@ -100,6 +100,33 @@ try {
 		assert.deepEqual([await box.isChecked(), rooms.find((entry) => entry.name === 'shed').here], [!before, !before]);
 	});
 
+	await attack('a slow list between two clicks does not turn the next click around', async () => {
+		await check();
+		await page.waitForTimeout(500);
+		const box = card.getByRole('checkbox', { name: '#shed' });
+		const before = await box.isChecked();
+		await page.route(`${ROUTE}rooms?*`, async (route) => {
+			const response = await route.fetch();
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			await route.fulfill({ response });
+		});
+		await page.route(`${ROUTE}channel-access`, async (route) => {
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			await route.continue();
+		});
+		await box.click();
+		// The first is saved and its list is on its way when the second comes, and that list arrives before the third.
+		await page.waitForTimeout(700);
+		await box.click();
+		await page.waitForTimeout(350);
+		await box.click();
+		await page.waitForTimeout(2500);
+		await page.unroute(`${ROUTE}rooms?*`);
+		await page.unroute(`${ROUTE}channel-access`);
+		const { rooms } = await done(api(`/bot/member-ai/rooms?botUserId=${bot}`, { token: hana.token, method: 'GET' }), 'rooms');
+		assert.deepEqual([await box.isChecked(), rooms.find((entry) => entry.name === 'shed').here], [!before, !before]);
+	});
+
 	await attack('while it is paused, looking at another AI app keeps the choice of apps', async () => {
 		await done(api('/bot/member-ai/connect', { token: hana.token, body: { botUserId: bot, app: 'claude', origin: server.origin } }), 'address');
 		await done(api('/bot/member-ai/pause', { token: hana.token, body: { botUserId: bot, paused: true } }), 'pause');
