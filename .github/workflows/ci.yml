@@ -216,6 +216,7 @@ jobs:
             core/crates/wabi-server/tests/ai_space_lore_contract.rs \
             core/crates/wabi-server/tests/authz_default_deny_contract.rs \
             core/crates/wabi-server/tests/bots_paused_contract.rs \
+            core/crates/wabi-server/tests/server_rules_contract.rs \
             core/crates/wabi-server/tests/wabi_sync_contract.rs; do
             cargo test --locked -p wabi-server --features wabi-lore --test "$(basename "$file" .rs)"
           done

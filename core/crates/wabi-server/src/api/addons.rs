@@ -309,7 +309,12 @@ pub fn enabled_addons_with(runtime: AddonRuntimeFlags) -> Vec<AddonCapability> {
 
 /// Inventory for this process: compile-time features + live runtime state.
 async fn enabled_addons(state: &AppState) -> Vec<AddonCapability> {
-    enabled_addons_with(AddonRuntimeFlags {
+    enabled_addons_with(runtime_flags(state).await)
+}
+
+/// Which switchable add-ons this process serves right now.
+pub(crate) async fn runtime_flags(state: &AppState) -> AddonRuntimeFlags {
+    AddonRuntimeFlags {
         // Runtime truth, not compile-time optimism: an add-on is only "enabled"
         // when this process can actually serve it right now.
         tailcat_enabled: state.tailcat.status().await.enabled,
@@ -330,7 +335,7 @@ async fn enabled_addons(state: &AppState) -> Vec<AddonCapability> {
         game_sync_enabled: state
             .addon_enabled("game-sync", Some("WABI_GAME_SYNC_ENABLED"), false)
             .await,
-    })
+    }
 }
 
 async fn configured_workspace_addons(state: &AppState) -> Result<Vec<AddonCapability>> {

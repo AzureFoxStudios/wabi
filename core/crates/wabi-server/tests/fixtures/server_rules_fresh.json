@@ -1,0 +1,747 @@
+{
+  "blockedByCodes": [
+    "raid_mode",
+    "desktop_host",
+    "join_mode",
+    "server_center_unreadable",
+    "set_on_server_machine",
+    "not_in_this_build",
+    "applies_after_restart",
+    "word_filters_off",
+    "statement_only"
+  ],
+  "elsewhere": [
+    {
+      "home": "admin:branding",
+      "id": "server_identity",
+      "reason": "content"
+    },
+    {
+      "home": "settings:admin",
+      "id": "translator",
+      "reason": "content"
+    },
+    {
+      "home": "admin:moderation",
+      "id": "room_gates",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:roles",
+      "id": "community_roles",
+      "reason": "per_item"
+    },
+    {
+      "home": "none",
+      "id": "room_retention",
+      "reason": "per_item"
+    },
+    {
+      "home": "none",
+      "id": "voice_rooms",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:ai",
+      "id": "room_ai_marks",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:ai",
+      "id": "bot_rooms",
+      "reason": "per_item"
+    },
+    {
+      "home": "none",
+      "id": "bot_sponsors",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:ai",
+      "id": "ai_connections",
+      "reason": "per_item"
+    },
+    {
+      "home": "settings:admin",
+      "id": "invitations",
+      "reason": "per_item"
+    },
+    {
+      "home": "lore",
+      "id": "lore_roles",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:roles",
+      "id": "service_roles",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:infrastructure",
+      "id": "private_access_devices",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:payments",
+      "id": "payment_blocks",
+      "reason": "per_item"
+    },
+    {
+      "home": "admin:infrastructure",
+      "id": "community_entry_points",
+      "reason": "per_item"
+    },
+    {
+      "home": "none",
+      "id": "personal_choices",
+      "reason": "per_item"
+    },
+    {
+      "home": "none",
+      "id": "server_machine",
+      "reason": "server_machine"
+    },
+    {
+      "home": "none",
+      "id": "size_limits",
+      "reason": "not_enforced"
+    },
+    {
+      "home": "none",
+      "id": "community_nodes",
+      "reason": "not_enforced"
+    },
+    {
+      "home": "admin:runtime",
+      "id": "runtime_tuning",
+      "reason": "not_enforced"
+    },
+    {
+      "home": "none",
+      "id": "filter_flag_room",
+      "reason": "not_enforced"
+    },
+    {
+      "home": "none",
+      "id": "donations",
+      "reason": "not_enforced"
+    }
+  ],
+  "rules": [
+    {
+      "default": "open",
+      "group": "joining",
+      "home": "settings:admin",
+      "id": "join_mode",
+      "state": "ok",
+      "value": "open",
+      "values": [
+        "open",
+        "invite",
+        "closed",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "joining",
+      "home": "settings:admin",
+      "id": "guest_access",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "joining",
+      "home": "admin:moderation",
+      "id": "raid_mode",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "joining",
+      "home": "admin:moderation",
+      "id": "rules_acknowledgement",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off",
+        "on_without_rules_text",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "before_sign_in",
+      "group": "joining",
+      "home": "admin:branding",
+      "id": "desk_before_sign_in",
+      "state": "ok",
+      "value": "before_sign_in",
+      "values": [
+        "before_sign_in",
+        "signed_in_only"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "joining",
+      "home": "admin:users",
+      "id": "look_alike_names",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "joining",
+      "home": "settings:admin",
+      "id": "guest_profile_images",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "none",
+      "group": "joining",
+      "home": "settings:admin",
+      "id": "guest_default_media",
+      "state": "ok",
+      "value": "none",
+      "values": [
+        "none",
+        "picture",
+        "banner",
+        "both"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "staff",
+      "home": "admin:roles",
+      "id": "staff_peer_actions",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "mods_and_admins",
+      "group": "staff",
+      "home": "admin:moderation",
+      "id": "report_handling",
+      "state": "ok",
+      "value": "mods_and_admins",
+      "values": [
+        "mods_and_admins",
+        "admins_only"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "owner_only",
+      "group": "staff",
+      "home": "admin:channels",
+      "id": "channel_deletion",
+      "state": "ok",
+      "value": "owner_only",
+      "values": [
+        "owner_admins",
+        "owner_only"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "owner_admins",
+      "group": "staff",
+      "home": "admin:infrastructure",
+      "id": "call_helper_machines",
+      "state": "ok",
+      "value": "owner_admins",
+      "values": [
+        "owner_admins",
+        "owner_only"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "owner_admins",
+      "group": "staff",
+      "home": "admin:ai",
+      "id": "ai_space_marking",
+      "state": "ok",
+      "value": "owner_admins",
+      "values": [
+        "owner_admins",
+        "owner_only"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "count": 0,
+      "default": "off",
+      "group": "safety",
+      "home": "admin:safety",
+      "id": "word_filters",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "skip",
+      "group": "safety",
+      "home": "admin:safety",
+      "id": "word_filters_for_admins",
+      "state": "ok",
+      "value": "skip",
+      "values": [
+        "skip",
+        "block",
+        "full"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "safety",
+      "home": "admin:privacy",
+      "id": "private_chat_word_filters",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "until_removed",
+      "group": "safety",
+      "home": "admin:privacy",
+      "id": "report_snapshot_days",
+      "state": "ok",
+      "value": "until_removed",
+      "values": [
+        "until_removed",
+        "1",
+        "7",
+        "30",
+        "90"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "24h",
+      "group": "safety",
+      "home": "admin:privacy",
+      "id": "default_retention",
+      "state": "ok",
+      "value": "24h",
+      "values": [
+        "live",
+        "1h",
+        "24h",
+        "7d",
+        "30d",
+        "forever",
+        "other",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "blockedBy": [
+        "statement_only"
+      ],
+      "default": "off",
+      "group": "safety",
+      "home": "admin:privacy",
+      "id": "analytics",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "off",
+        "local_aggregate"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "blockedBy": [
+        "statement_only"
+      ],
+      "default": "none",
+      "group": "safety",
+      "home": "admin:privacy",
+      "id": "external_processing",
+      "state": "ok",
+      "value": "none",
+      "values": [
+        "none",
+        "declared_integrations"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "running",
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "bots_paused",
+      "state": "ok",
+      "value": "running",
+      "values": [
+        "running",
+        "paused"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "ai",
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_spaces_default",
+      "state": "ok",
+      "value": "ai",
+      "values": [
+        "ai",
+        "human"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "bot_wake",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 10,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_chain_depth",
+      "range": [
+        1,
+        100
+      ],
+      "state": "ok",
+      "value": 10,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 10,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_floor_posts",
+      "range": [
+        1,
+        100
+      ],
+      "state": "ok",
+      "value": 10,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 6,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_room_posts",
+      "range": [
+        1,
+        600
+      ],
+      "state": "ok",
+      "value": 6,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 30,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_server_posts",
+      "range": [
+        1,
+        600
+      ],
+      "state": "ok",
+      "value": 30,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 10,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_forum_wait",
+      "range": [
+        1,
+        100
+      ],
+      "state": "ok",
+      "value": 10,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": 20,
+      "group": "ai",
+      "home": "admin:ai",
+      "id": "ai_room_writes",
+      "range": [
+        1,
+        600
+      ],
+      "state": "ok",
+      "value": 20,
+      "values": [],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "ai",
+      "home": "none",
+      "id": "bot_blob_downloads",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "masked",
+      "group": "ai",
+      "home": "admin:privacy",
+      "id": "bot_activity_log",
+      "state": "ok",
+      "value": "masked",
+      "values": [
+        "masked",
+        "shown"
+      ],
+      "whoMayChange": "owner",
+      "youMayChange": true
+    },
+    {
+      "default": "on",
+      "group": "features",
+      "home": "admin:payments",
+      "id": "payments",
+      "state": "ok",
+      "value": "on",
+      "values": [
+        "on",
+        "on_with_guests",
+        "on_restricted",
+        "on_restricted_with_guests",
+        "off",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:admin",
+      "id": "office_tools",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "off",
+        "sheets",
+        "present",
+        "both",
+        "refusing"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "admin:infrastructure",
+      "id": "volunteer_boosting",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_steam",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_project_workers",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_game_sync",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_tailcat",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "settings:addons",
+      "id": "addon_lore",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "view",
+      "group": "features",
+      "home": "lore",
+      "id": "lore_default_access",
+      "state": "ok",
+      "value": "view",
+      "values": [
+        "view",
+        "open"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    },
+    {
+      "default": "off",
+      "group": "features",
+      "home": "lore",
+      "id": "lore_guest_file_changes",
+      "state": "ok",
+      "value": "off",
+      "values": [
+        "on",
+        "off"
+      ],
+      "whoMayChange": "owner_admins",
+      "youMayChange": true
+    }
+  ],
+  "unreadableFiles": []
+}

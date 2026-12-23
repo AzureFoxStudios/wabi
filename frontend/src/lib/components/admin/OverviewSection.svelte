@@ -66,6 +66,7 @@
 		channel_settings_updated: $_('overview.action_channel_settings'),
 	};
 	const destinations: Array<{ section: AdminSection; label: string; description: string }> = [
+		{ section: 'rules', label: $_('admin_nav.rules'), description: $_('admin_nav.rules_desc') },
 		{ section: 'moderation', label: $_('mod.inbox'), description: $_('overview.dest_moderation_desc') },
 		{ section: 'safety', label: $_('safety.eyebrow'), description: $_('overview.dest_safety_desc') },
 		{ section: 'privacy', label: $_('pc.eyebrow'), description: $_('overview.dest_privacy_desc') },

@@ -365,7 +365,7 @@ mod tests {
         let hash = hex::encode(Sha256::digest(token.as_bytes()));
         state
             .wdb
-            .lore_mint_token(&hash, channel_id, uid as i64, "read,write")
+            .lore_mint_token(&hash, channel_id, uid as i64, "read,write", chrono::Utc::now().timestamp_micros())
             .await
             .unwrap();
         let auth = authenticate(&state, &token, channel_id, true)
@@ -480,6 +480,54 @@ mod tests {
             .unwrap()
             .unwrap();
     }
+    /// After a restore the sign-out time can lie ahead of the clock. A connect
+    /// token made then must work at once, as a sign-in does, and still end with
+    /// the next sign-out.
+    #[tokio::test]
+    async fn a_connect_token_made_after_a_later_sign_out_time_works_at_once() {
+        use tower::ServiceExt;
+        let (_directory, state, auth, record) = fixture().await;
+        let epoch = chrono::Utc::now().timestamp() as u64 + 3600;
+        state.revocations.write().await.epoch = epoch;
+        state.claim_ownership(auth.user_id, "scoped-human").await.unwrap();
+        let sign_in = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &serde_json::json!({
+                "sub": auth.user_id.to_string(), "username": "scoped-human", "is_guest": false,
+                "iat": epoch, "exp": chrono::Utc::now().timestamp() + 600,
+                "jti": "later-sign-in", "stepup": false, "token_type": "access",
+            }),
+            &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        )
+        .unwrap();
+        let response = crate::api::lore::routes(state.clone())
+            .with_state(state.clone())
+            .oneshot(
+                axum::http::Request::post(format!("/repos/{}/connect-tokens", record.channel_id))
+                    .header("authorization", format!("Bearer {sign_in}"))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(status.is_success(), "{status} {}", String::from_utf8_lossy(&body));
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let token = body["token"].as_str().unwrap();
+        authenticate(&state, token, record.channel_id, false)
+            .await
+            .expect("a connect token made after the sign-out works");
+        let stored = state.wdb.lore_get_token(body["tokenHash"].as_str().unwrap()).await.unwrap().unwrap();
+        assert!(stored.created_at_micros / 1_000_000 >= epoch as i64);
+        state.revoke_all_tokens().await.unwrap();
+        assert!(matches!(
+            authenticate(&state, token, record.channel_id, false).await,
+            Err(AppError::Unauthorized(_))
+        ));
+    }
+
     /// Owner's answer 42: the first start after a restore signs everyone out,
     /// and a `wabi-sync` connect token made before it is part of "everyone":
     /// it is not signed with the sign-in key, so only the revocation floor the

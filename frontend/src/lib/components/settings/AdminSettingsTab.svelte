@@ -25,6 +25,7 @@
 	const dispatch = createEventDispatcher<{ openDashboard: { section: AdminSection } }>();
 	const canManageAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 	const destinations: Array<{ section: AdminSection; title: string; description: string }> = [
+		{ section: 'rules', title: $t('admin_nav.rules'), description: $t('admin_nav.rules_desc') },
 		{ section: 'users', title: $t('places.people'), description: $t('ast.dest_people_desc') },
 		{ section: 'branding', title: $t('ast.dest_identity'), description: $t('ast.dest_identity_desc') },
 		{ section: 'roles', title: $t('lore_roles.roles_eyebrow'), description: $t('ast.dest_roles_desc') },

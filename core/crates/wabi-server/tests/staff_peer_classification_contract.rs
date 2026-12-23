@@ -613,6 +613,8 @@ fn the_switch_reader_is_called_only_from_the_peer_form_and_startup() {
     }
     found.sort();
     let mut expected = vec![
+        // Admin › Rules overview shows the switch and decides nothing with it.
+        ("api/server_rules.rs".to_string(), "read_rules".to_string(), false),
         ("startup.rs".to_string(), "run_with_modules".to_string(), false),
         ("state.rs".to_string(), "admin_peer_actions_granted".to_string(), true),
         ("state.rs".to_string(), "outranks_or_peer".to_string(), false),

@@ -30,7 +30,7 @@ use wabi_server::{
 const PUBLIC_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/public/build-info", "compile-time identity only; api/public.rs module doc \"no authentication required\", routes.rs \"Public routes (no auth)\""),
     ("GET", "/public/launch-page", "pre-login branding; api/public.rs module doc \"no authentication required\""),
-    ("GET", "/public/frontend-app-metadata", "pre-login branding; api/public.rs module doc \"no authentication required\""),
+    ("GET", "/public/frontend-app-metadata", "pre-login branding; the Reference Desk fields only while it is shown before sign-in (tests/reference_desk_visibility_contract.rs)"),
     ("GET", "/public/backend-endpoints", "tells the client where the API lives; api/public.rs module doc \"no authentication required\""),
     ("GET", "/public/auth-policy", "login screen needs it before sign-in; api/public.rs module doc \"no authentication required\""),
     ("GET", "/setup/status", "first-run check on every page load (routes.rs comment); anonymous in tests/first_boot_onboarding.rs:89"),

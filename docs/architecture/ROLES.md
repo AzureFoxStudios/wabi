@@ -72,6 +72,17 @@ On the branch `claude/bold-pasteur-gfch5s` only (owner's answer 47).
 - When the owner is told it is off, no delete by an admin is still under way.
 - Closing breakout rooms is a different action. It is refused while another channel sits inside one of them, because that channel would then be closed to everyone.
 
+## Who handles reports
+
+On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet.
+
+| | Moderators handle reports (default) | Admins only |
+|---|---|---|
+| Moderator | reads reports, comments, takes, resolves, dismisses and acts | reads reports and comments |
+| Admin, owner | everything | everything |
+
+The owner chooses in Admin › Moderation. The rank rules stay as they were: nobody handles a report about somebody of their own rank or above, and nobody but the owner sees one about their own message. A moderator's comment under "admins only" leaves the case open. The choice is about reports only: what moderators do outside a report, such as in voice rooms or on messages, does not change. Admin › Rules overview lists this and every other rule of the server.
+
 ## Voice rooms
 
 On the branch `claude/bold-pasteur-gfch5s` only.
