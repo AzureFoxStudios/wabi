@@ -97,6 +97,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/resumable/complete", post(complete_upload))
         .route("/group-avatar", post(upload_group_avatar))
+        .route("/links", post(super::upload_links::sign))
         .route("/", post(upload_simple))
         .with_state(state)
 }

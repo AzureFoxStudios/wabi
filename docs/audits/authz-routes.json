@@ -2495,6 +2495,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/upload/links",
+   "handler": "super::upload_links::sign",
+   "source": "core/crates/wabi-server/src/api/upload.rs",
+   "gate": null
+  },
+  {
    "method": "PUT",
    "path": "/upload/resumable/chunk",
    "handler": "upload_chunk",

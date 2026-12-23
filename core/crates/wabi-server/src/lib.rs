@@ -64,6 +64,7 @@ pub mod socketio_impl;
 pub mod standby;
 pub mod startup;
 pub mod state;
+pub mod upload_links;
 pub mod upload_registry;
 pub mod upload_uses;
 pub mod web_push;

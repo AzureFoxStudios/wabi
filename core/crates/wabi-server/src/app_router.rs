@@ -31,33 +31,52 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use wabidb::engine::wabi_store::WabiStore;
 
+/// The request log names the path only. The query can hold a key: that of a
+/// signed file link, for one.
+fn request_span(request: &Request) -> tracing::Span {
+    tracing::debug_span!(
+        "request",
+        method = %request.method(),
+        path = %crate::upload_links::log_uri(request.uri()),
+        version = ?request.version(),
+    )
+}
+
 /// Serve a file from the uploads directory.
 async fn serve_upload(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    upload_response(filename, state, Method::GET, headers).await
+    upload_response(filename, auth, uri, state, Method::GET, headers).await
 }
 
 async fn head_upload(
-    _auth: OptionalAuthUser,
+    auth: OptionalAuthUser,
     axum::extract::Path(filename): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    upload_response(filename, state, Method::HEAD, headers).await
+    upload_response(filename, auth, uri, state, Method::HEAD, headers).await
 }
 
 async fn upload_response(
     filename: String,
+    auth: OptionalAuthUser,
+    uri: Uri,
     state: Arc<AppState>,
     method: Method,
     request_headers: HeaderMap,
 ) -> Response {
     if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
         return (StatusCode::BAD_REQUEST, "Invalid filename").into_response();
+    }
+    // First of all, so that a stranger learns nothing about the file.
+    if let Err(refusal) = crate::upload_links::admit(&state, auth.0.as_ref(), &filename, uri.query(), method == Method::GET).await {
+        return refusal;
     }
     // Denial wins even when final bytes have already been removed.
     if state.upload_registry.is_revoked(&filename).await {
@@ -1155,7 +1174,7 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
         // Compress JS/CSS/JSON/SVG responses (br preferred, gzip fallback).
         // The SPA bundle ships multi-MB chunks; this cuts them ~4-5x on the wire.
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -1186,7 +1205,7 @@ pub fn build_operator_router(state: Arc<AppState>) -> Router {
         .fallback(operator_door_fallback)
         .layer(axum::middleware::from_fn(json_body_budget_middleware))
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }

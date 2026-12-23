@@ -766,6 +766,7 @@ fn policy_default(key: &str) -> Value {
         "ai_space_marking" => json!({ "adminsMayMark": true }),
         "channel_deletion" => json!({ "adminsMayDelete": false }),
         "account_names" => json!({ "refuseLookAlikes": true }),
+        "upload_links" => super::upload_links::defaults(),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
@@ -861,6 +862,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "guest_profile_images"
             | "guest_default_media"
             | "call_helper_machines"
+            | "upload_links"
             | "report_handling"
             | "reference_desk_visibility"
     )
@@ -962,7 +964,7 @@ fn only_switch(body: &Value, field: &str) -> Option<bool> {
 
 /// Turning a sensitive owner setting on needs a password step-up the owner
 /// made in the last two minutes.
-async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState, actor: i64) -> Result<(), Response> {
+pub(super) async fn require_fresh_stepup(headers: &axum::http::HeaderMap, state: &AppState, actor: i64) -> Result<(), Response> {
     let Some(token) = headers.get(STEPUP_HEADER).and_then(|v| v.to_str().ok()) else {
         return Err(json_error(
             StatusCode::UNAUTHORIZED,
@@ -1421,6 +1423,9 @@ async fn get_policy(
             &format!("Unknown policy key: {}", key),
         );
     }
+    if key == "upload_links" {
+        return Json(super::upload_links::settings_view(&state)).into_response();
+    }
     let defaults = policy_default(&key);
     if key == "payments_access" {
         let admission = match crate::api::payments::admit_payment_admin(&headers, &state).await {
@@ -1517,7 +1522,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1534,6 +1539,9 @@ async fn save_policy(
     // Again after the body: the ownership may have moved while it arrived.
     if owner_only && !state.is_owner(actor).await {
         return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting");
+    }
+    if key == "upload_links" {
+        return super::upload_links::save(&state, &headers, actor, input.config).await;
     }
     if key == "staff_peer_actions" {
         let requested = match serde_json::from_value::<StaffPeerActionsInput>(input.config.clone()) {

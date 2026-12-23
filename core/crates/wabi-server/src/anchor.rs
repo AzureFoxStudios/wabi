@@ -260,7 +260,12 @@ async fn proxy_to_authority(
 
 fn authority_unavailable(error: anyhow::Error) -> Response {
     // Transport errors can include the private upstream origin and request
-    // URL. Keep their diagnostics in operator logs instead of public JSON.
+    // URL. Keep their diagnostics in operator logs instead of public JSON, and
+    // without the URL: the query of a signed file link is a key.
+    let error = match error.downcast::<reqwest::Error>() {
+        Ok(error) => error.without_url().into(),
+        Err(error) => error,
+    };
     tracing::warn!(%error, "Anchor Authority request failed");
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -309,7 +314,11 @@ async fn forward(
 }
 
 fn cacheable_upload_key(uri: &axum::http::Uri, headers: &HeaderMap) -> Option<String> {
-    if uri.query().is_some()
+    // The key is the file name alone. The parts of a signed link, and the mark
+    // of an updated app, only say who asks; the Authority judges them on the
+    // probe before any cached byte is given out.
+    let path = uri.path();
+    if uri.query().is_some_and(|query| crate::upload_uses::plain_upload_path(&format!("{path}?{query}")) != path)
         || [
             header::RANGE,
             header::IF_RANGE,
@@ -322,7 +331,7 @@ fn cacheable_upload_key(uri: &axum::http::Uri, headers: &HeaderMap) -> Option<St
     {
         return None;
     }
-    let filename = uri.path().strip_prefix("/uploads/")?;
+    let filename = path.strip_prefix("/uploads/")?;
     if filename.is_empty()
         || filename.len() > 255
         || filename.contains("..")
@@ -404,7 +413,8 @@ async fn cached_upload(
     let mut identity_headers = headers.clone();
     identity_headers.insert(header::ACCEPT_ENCODING, "identity".parse()?);
     // The Authority checks revocation and current availability on every
-    // probe. This route uses capability URLs, not per-member file ACLs.
+    // probe. The probe carries the caller's whole address and headers, so a link
+    // that ran out, or none, is refused there.
     // A disconnected Authority cannot authorize a cached response.
     let probe = forward(
         state,

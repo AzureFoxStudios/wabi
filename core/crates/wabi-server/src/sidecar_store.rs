@@ -61,6 +61,22 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
             .map_err(SidecarError::Unreadable)
     }
 
+    /// `update` for a file whose whole content the caller sets, so that nothing
+    /// is lost by starting over. A damaged file is put aside as
+    /// `<name>.damaged-<time>` and a new one is written.
+    pub fn update_or_replace<R>(&self, change: impl FnOnce(&mut T) -> R) -> Result<R, SidecarError> {
+        {
+            let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(reason) = read::<T>(&self.path) {
+                let mut aside = self.path.clone().into_os_string();
+                aside.push(format!(".damaged-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S%3f")));
+                std::fs::rename(&self.path, &aside).map_err(|error| SidecarError::NotSaved(error.to_string()))?;
+                tracing::warn!(%reason, kept = %Path::new(&aside).display(), "a damaged settings file was put aside to save a new one");
+            }
+        }
+        self.update(change)
+    }
+
     /// Change the content and save it. Without a difference nothing is written.
     pub fn update<R>(&self, change: impl FnOnce(&mut T) -> R) -> Result<R, SidecarError> {
         let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -162,6 +178,23 @@ mod tests {
             store.update(|sample| sample.values.push(4)).unwrap();
             assert_eq!(store.get().unwrap().values, [3, 4]);
         }
+    }
+
+    #[test]
+    fn a_damaged_file_is_put_aside_when_the_whole_content_is_set_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sample.json"), "damaged").unwrap();
+        let store = SidecarStore::<Sample>::open(dir.path().to_str().unwrap(), "sample.json");
+        store.update_or_replace(|sample| sample.values = vec![5]).unwrap();
+        assert_eq!(store.get().unwrap().values, [5]);
+        let kept: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains(".damaged-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"damaged");
+        // A good file is changed in place.
+        store.update_or_replace(|sample| sample.values.push(6)).unwrap();
+        assert_eq!(store.get().unwrap().values, [5, 6]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
