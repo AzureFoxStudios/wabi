@@ -209,6 +209,32 @@ async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value])
     (channels, hidden)
 }
 
+/// Whether every room that gets another place in the tree, and that place, are ones
+/// this person is shown. An entry that only repeats where a room stands moves nothing;
+/// neither do the parents that `with_hidden_parents` filled in.
+async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Value]) -> bool {
+    let Some(blacklist) = state.app.get_blacklist().await else { return false };
+    for entry in channels {
+        let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+        // One that is not there is for the other checks.
+        let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue };
+        let parent = entry.get("parentId").and_then(Value::as_str);
+        if parent == channel.parent_id.as_deref() {
+            continue;
+        }
+        let mut concerned = vec![channel];
+        if let Some(parent) = parent {
+            concerned.extend(state.app.wdb.get_channel(parent).await.ok().flatten());
+        }
+        for channel in &concerned {
+            if !matches!(crate::channel_access::shown_in_room_list(&state.app, &blacklist, user_id, channel).await, Ok(true)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
@@ -251,6 +277,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     };
     let seen = match seen { Some(seen) => Some(confirm_seen(seen, &state.app, &io, &rooms).await), None => None };
     let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
+    let shown = moves_only_what_is_shown(&state, asked_by, channels).await;
 
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let caller_id = identity.user_id;
@@ -272,7 +299,8 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         );
         return;
     }
-    if !shared_only {
+    // A room they are not shown is answered like one that is not there.
+    if !shared_only || !shown {
         let _ = socket.emit("reorder-channels-error", &json!({"error":"Only shared channels can be reordered"}));
         return;
     }

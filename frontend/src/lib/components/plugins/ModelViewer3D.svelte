@@ -1,5 +1,6 @@
 <script lang="ts">
   import { signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+  import { urlForWorker } from '$lib/tunnelDoor';
   import { onMount } from 'svelte';
   import ModelViewerShell from './ModelViewerShell.svelte';
   import ModelViewerSettingsMenu from './ModelViewerSettingsMenu.svelte';
@@ -825,7 +826,7 @@
               rejectWorker = (error) => finish(error);
               worker?.addEventListener('message', (ev: MessageEvent<any>) => finish(null, ev.data), { once: true });
               worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message)), { once: true });
-              worker?.postMessage({ type: 'parse-stl', src: workerSrc });
+              worker?.postMessage({ type: 'parse-stl', src: urlForWorker(workerSrc) });
             });
 
             if (disposed) return;

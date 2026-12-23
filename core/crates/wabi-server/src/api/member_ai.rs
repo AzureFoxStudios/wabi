@@ -307,6 +307,10 @@ async fn pause(State(state): State<Arc<AppState>>, auth: AuthUser, headers: Head
             Refused::Decided if by_owner => AppError::Conflict("This AI was already retired".into()),
             _ => not_yours(),
         })?;
+        // The former owner's pause is the new owner's to end, also on their own AI.
+        if !by_owner && !paused && state.is_owner(actor).await {
+            state.member_ais.pause(bot, true, false).map_err(not_changed)?.map_err(|_| not_yours())?;
+        }
         Ok((by_owner, true))
     }).await?;
     let event = if paused { "member_ai_paused" } else { "member_ai_resumed" };

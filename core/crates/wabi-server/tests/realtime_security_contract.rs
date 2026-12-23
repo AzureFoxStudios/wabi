@@ -538,10 +538,10 @@ async fn namespace_admission_rejects_anonymous_scoped_revoked_and_inactive_crede
         .get_blacklist()
         .await
         .unwrap()
-        .add_user(owner as i64, "contract ban", None)
+        .add_user(member as i64, "contract ban", None)
         .await
         .unwrap();
-    let (_, result) = SocketClient::namespace(&app, &jwt(&state, &claims(owner, false))).await;
+    let (_, result) = SocketClient::namespace(&app, &jwt(&state, &claims(member, false))).await;
     assert!(result.starts_with("44"));
     assert!(io.sockets().is_empty());
     let mut signed_guest = SocketClient::connect(&app, &jwt(&state, &claims(guest, true))).await;

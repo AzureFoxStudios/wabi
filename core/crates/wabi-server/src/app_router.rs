@@ -555,6 +555,7 @@ fn ai_app_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/mcp/{id}/revoke", post(ai::revoke))
         .layer(axum::middleware::map_response(ai::no_store))
         .layer(axum::extract::DefaultBodyLimit::max(ai::MAX_BODY))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::body_steps_aside))
         .with_state(state)
 }
 
@@ -1076,13 +1077,69 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
 }
 
 /// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
-fn api_timeout_layer() -> TimeoutLayer {
-    TimeoutLayer::new(Duration::from_secs(
+pub(crate) fn api_time_limit() -> Duration {
+    Duration::from_secs(
         std::env::var("WABI_HTTP_TIMEOUT_SECS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30),
-    ))
+    )
+}
+
+fn api_timeout_layer() -> TimeoutLayer {
+    TimeoutLayer::new(api_time_limit())
+}
+
+/// The time one `/api` request has. It moves on while a file arrives
+/// (`signed_in_body_middleware`): a large file on a slow line is no request
+/// that hangs. Everything else keeps the time it began with.
+#[derive(Clone)]
+pub(crate) struct TimeLimit {
+    pub(crate) step: Duration,
+    ends: Arc<std::sync::Mutex<tokio::time::Instant>>,
+}
+
+impl TimeLimit {
+    /// An upload has to bring this much in every `step`.
+    pub(crate) const PACE: usize = 256 * 1024;
+
+    pub(crate) fn start(step: Duration) -> Self {
+        Self { step, ends: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now() + step)) }
+    }
+    pub(crate) fn ends(&self) -> tokio::time::Instant {
+        *self.ends.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// At least this long from now.
+    pub(crate) fn give(&self, time: Duration) {
+        let mut ends = self.ends.lock().unwrap_or_else(|e| e.into_inner());
+        *ends = (*ends).max(tokio::time::Instant::now() + time);
+    }
+    async fn passed(&self) {
+        while tokio::time::Instant::now() < self.ends() {
+            tokio::time::sleep_until(self.ends()).await;
+        }
+    }
+}
+
+async fn api_time_limit_middleware(
+    State(step): State<Duration>,
+    mut request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let limit = TimeLimit::start(step);
+    request.extensions_mut().insert(limit.clone());
+    tokio::select! {
+        response = next.run(request) => response,
+        () = limit.passed() => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+/// Whether the body is a file, or a form with one.
+pub(crate) fn carries_a_file(request: &Request) -> bool {
+    let raw = request.extensions().get::<MatchedPath>()
+        .is_some_and(|path| raw_file_body_route(request.method(), path.as_str()));
+    raw || request.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 
 /// The operator door's request timeout: a fixed 30 seconds (owner's answer
@@ -1136,13 +1193,13 @@ pub fn build_app_router(state: Arc<AppState>) -> Router {
             "/metrics",
             get(metrics_handler).layer(axum::Extension(MetricsAccess::from_env())),
         )
-        // API routes — timeout + metrics scoped to /api so uploads and
-        // static SPA fallback are NOT cut by the timeout.
+        // API routes — timeout + metrics scoped to /api so downloads from
+        // /uploads and the static SPA fallback are NOT cut by the timeout.
         .nest(
             "/api",
             crate::api::routes::create_api_router(state.clone())
                 .layer(axum::middleware::from_fn(metrics_middleware))
-                .layer(api_timeout_layer()),
+                .layer(axum::middleware::from_fn_with_state(api_time_limit(), api_time_limit_middleware)),
         )
         // AI connections: 404 until the owner makes one.
         .merge(ai_app_routes(state.clone()).layer(api_timeout_layer()))

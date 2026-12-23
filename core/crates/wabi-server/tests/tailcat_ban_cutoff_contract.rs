@@ -296,7 +296,7 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
     lines.push_str(&format!("user|{owner}|hand-written|0\n"));
     std::fs::write(&state.config.blacklist_file, lines).unwrap();
     blacklist.reload().await.unwrap();
-    assert!(blacklist.is_user_banned(owner).await.is_some());
+    assert!(blacklist.active_user_ban_ids().await.contains(&owner), "the line is there");
     blacklist.add_user(a, "server ban", None).await.unwrap();
     // A channel ban and a timeout do not cut private access.
     blacklist.restrict_channel("p1-channel", c, "channel ban", None).await.unwrap();

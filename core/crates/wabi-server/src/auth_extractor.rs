@@ -7,6 +7,7 @@ use jsonwebtoken::{decode, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::app_router::TimeLimit;
 use crate::error::AppError;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
@@ -93,49 +94,137 @@ impl Drop for BotRequestLease {
 }
 
 /// Where the extractors leave a bot request's lease, so that it lasts until
-/// the handler has answered. Put there by `bot_request_middleware`.
+/// the handler has answered, and who signed in. Put there by `signed_in_body_middleware`.
 #[derive(Clone, Default)]
-struct BotRequestSlot {
-    lease: Arc<std::sync::OnceLock<(BotRequestLease, u64)>>,
-    /// Why the body ended badly, so the handler never got it: bots were paused,
-    /// or this one was stopped (`stopped_bot`).
+struct RequestSlot {
+    lease: Arc<std::sync::OnceLock<BotRequestLease>>,
+    /// Who signed in, a person or a bot, before the body arrived.
+    signed_in: Arc<std::sync::OnceLock<AuthUser>>,
+    /// Why the body ended badly, so the handler never got it: the sign-in had
+    /// ended meanwhile, bots were paused, or this one was stopped.
     refused: Arc<std::sync::Mutex<Option<AppError>>>,
+    /// The request brings a file (`FILE_SIGN_IN_SECS`).
+    file: bool,
 }
 
-/// Every request that carries a bot key passes here. It is counted
-/// (`BotRequests`) until its handler answers, and its body ends well only if
-/// this bot is not stopped (`refuse_stopped_bot`) by then: the key is checked before the body arrives, and
-/// a slow body would otherwise carry a write past the pause on every route that
-/// does not recheck. A request without a bot key goes through untouched.
-pub(crate) async fn bot_request_middleware(
+/// Every request with a body passes here. A sign-in is checked before the body
+/// arrives, so a slow body would carry a write past a ban, a sign-out, a new bot
+/// key or a pause on every route that does not check again. The body therefore
+/// ends well only if whoever signed in still may (`AuthUser::admit_current`) by
+/// then. A part of a long upload shows no sign-in here and is not concerned
+/// (owner's answer 46). A bot's request is counted (`BotRequests`) until its
+/// handler answers.
+///
+/// A file may take as long as it needs while it goes on arriving
+/// (`TimeLimit::PACE`); its sign-in is asked for again on the way, so a ban does
+/// not wait for its end.
+///
+/// A body that is not there when the request's time is up ends as well. The
+/// handler runs as a task of its own (`instance_operations`), which the time
+/// limit on the answer does not reach: it would wait for ever.
+///
+/// The check waits for the sign-ins, so no handler may read its body while it
+/// holds them.
+pub(crate) async fn signed_in_body_middleware(
     State(state): State<Arc<AppState>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let carries_bot_key = request
-        .headers()
-        .get(AUTHORIZATION)
-        .is_some_and(|value| value.as_bytes().starts_with(b"Bot "));
-    if !carries_bot_key {
-        return next.run(request).await;
-    }
-    let slot = BotRequestSlot::default();
+    let file = crate::app_router::carries_a_file(&request);
+    let slot = RequestSlot { file, ..RequestSlot::default() };
+    let limit = request.extensions().get::<TimeLimit>().cloned()
+        .unwrap_or_else(|| TimeLimit::start(crate::app_router::api_time_limit()));
     let (mut parts, body) = request.into_parts();
     parts.extensions.insert(slot.clone());
-    let end = {
-        let slot = slot.clone();
-        futures::stream::once(async move {
-            // No lease: this was not a good bot key, and nobody is told more.
-            let Some((_, bot)) = slot.lease.get() else { return Ok(axum::body::Bytes::new()) };
-            let Err(refusal) = refuse_stopped_bot(&state, *bot).await else { return Ok(axum::body::Bytes::new()) };
-            *slot.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
-            Err(axum::Error::new(std::io::Error::other("this bot was stopped")))
-        })
-    };
-    let body = axum::body::Body::from_stream(futures::StreamExt::chain(body.into_data_stream(), end));
+    if axum::body::HttpBody::is_end_stream(&body) {
+        return next.run(axum::extract::Request::from_parts(parts, body)).await;
+    }
+    let arriving = Arriving { body: body.into_data_stream(), limit, file, wait: state.instance_operations.body_wait(), since_the_step: 0, asked: tokio::time::Instant::now(), state, slot: slot.clone() };
+    let body = axum::body::Body::from_stream(futures::stream::unfold(Some(arriving), |arriving| async move { arriving?.next().await }));
+    // That wrapped an error twice, and "too large" would not be known by it any more.
+    let body = axum::body::Body::new(http_body_util::BodyExt::map_err(body, bare_error));
     let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
     let refused = slot.refused.lock().unwrap_or_else(|e| e.into_inner()).take();
     refused.map_or(response, IntoResponse::into_response)
+}
+
+/// How often the sign-in of a file on its way is asked for again.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a sign-in that was good when a file began to arrive stays good for
+/// this one request. It lasts 15 minutes, which a large file outlasts on a slow
+/// line; a ban, a sign-out and a stopped bot still end it (owner's answer 46).
+const FILE_SIGN_IN_SECS: i64 = 24 * 60 * 60;
+
+/// A request body on its way in, for `signed_in_body_middleware`.
+struct Arriving {
+    body: axum::body::BodyDataStream,
+    limit: TimeLimit,
+    file: bool,
+    wait: crate::instance_operations::BodyWait,
+    /// What a file has brought since its time was last extended.
+    since_the_step: usize,
+    /// When the sign-in was last asked for.
+    asked: tokio::time::Instant,
+    state: Arc<AppState>,
+    slot: RequestSlot,
+}
+
+impl Arriving {
+    async fn next(mut self) -> Option<(Result<axum::body::Bytes, axum::BoxError>, Option<Self>)> {
+        let next = tokio::time::timeout_at(self.limit.ends(), futures::StreamExt::next(&mut self.body));
+        // The time a checkpoint takes is not the sender's.
+        let part = match self.wait.until(next, || self.limit.give(self.limit.step * 10)).await {
+            Err(_) => return Some((Err("the request did not arrive in time".into()), None)),
+            // The error itself, not one more wrapping of it: "too large" is known by it.
+            Ok(Some(Err(error))) => return Some((Err(bare_error(error)), None)),
+            Ok(Some(Ok(part))) => part,
+            Ok(None) => {
+                // To store a large file takes its time too, and "failed" for one that
+                // arrived would be wrong.
+                if self.file { self.limit.give(self.limit.step * 10); }
+                return no_longer(&self.state, &self.slot).await.map(|refused| (Err(refused), None));
+            }
+        };
+        if self.file {
+            self.since_the_step += part.len();
+            if self.since_the_step >= TimeLimit::PACE {
+                self.since_the_step = 0;
+                self.limit.give(self.limit.step);
+            }
+            if self.asked.elapsed() >= ASK_AGAIN {
+                self.asked = tokio::time::Instant::now();
+                if let Some(refused) = no_longer(&self.state, &self.slot).await { return Some((Err(refused), None)); }
+            }
+        }
+        Some((Ok(part), Some(self)))
+    }
+}
+
+/// Set when whoever signed in may no longer. Nobody signed in, or not well: the
+/// handler says so itself.
+async fn no_longer(state: &AppState, slot: &RequestSlot) -> Option<axum::BoxError> {
+    let refusal = slot.signed_in.get()?.admit_current(state).await.err()?;
+    *slot.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
+    Some("this sign-in has ended".into())
+}
+
+/// What an axum error wraps, however often.
+fn bare_error(error: axum::Error) -> axum::BoxError {
+    let mut error = error.into_inner();
+    loop {
+        match error.downcast::<axum::Error>() {
+            Ok(inner) => error = inner.into_inner(),
+            Err(bare) => return bare,
+        }
+    }
+}
+
+/// For a sign-in that another extractor checked: it has to hold until the body is
+/// there, as any other (`signed_in_body_middleware`).
+pub(crate) fn remember_sign_in(parts: &Parts, user: &AuthUser) {
+    if let Some(slot) = parts.extensions.get::<RequestSlot>() {
+        let _ = slot.signed_in.set(user.clone());
+    }
 }
 
 /// `bot_auth_user` for a request: counted before the pause is asked, so a pause
@@ -147,8 +236,9 @@ async fn bot_request_user(
 ) -> Result<Option<AuthUser>, AppError> {
     let lease = state.bot_requests.enter();
     let user = bot_auth_user(state, token).await?;
-    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<BotRequestSlot>()) {
-        let _ = slot.lease.set((lease, user.user_id as u64));
+    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<RequestSlot>()) {
+        let _ = slot.lease.set(lease);
+        let _ = slot.signed_in.set(user.clone());
     }
     Ok(user)
 }
@@ -524,9 +614,14 @@ where
 
         // Account authentication accepts JWTs only here. Scoped external-tool
         // credentials must opt in through api::lore_auth, never this extractor.
-        authenticate_access_token(&app_state, token)
+        let mut user = authenticate_access_token(&app_state, token)
             .await
-            .map_err(IntoResponse::into_response)
+            .map_err(IntoResponse::into_response)?;
+        if parts.extensions.get::<RequestSlot>().is_some_and(|slot| slot.file) {
+            user.exp = user.exp.max(chrono::Utc::now().timestamp() + FILE_SIGN_IN_SECS);
+        }
+        remember_sign_in(parts, &user);
+        Ok(user)
     }
 }
 

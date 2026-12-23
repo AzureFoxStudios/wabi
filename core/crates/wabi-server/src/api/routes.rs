@@ -160,7 +160,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/lan", lan::routes(state.clone()))
         // Media/TURN routes
         .nest("/media-turn", media_routes(state.clone()))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth_extractor::bot_request_middleware))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth_extractor::signed_in_body_middleware))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
 }
 

@@ -83,7 +83,7 @@ version ignores them. The helper machine itself is not told.
 
 7. A call helper code made by an admin who was since banned or is no longer an admin is refused, under
    the default setting too. The answer does not say why. Codes for other kinds of helper are not
-   checked.
+   checked. (They are since [the review of the whole branch](2026-12-23-whole-branch-review.md).)
 
 ## What the independent review found
 

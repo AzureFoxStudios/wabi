@@ -203,8 +203,24 @@ impl BlacklistManager {
         Ok(())
     }
 
+    /// The owner is never kept out of their own server, also not by a ban from
+    /// before they became the owner. Asked only about somebody who has a ban.
+    /// Whoever holds the owner's lock and asks about somebody else uses
+    /// `user_ban_line`; the time limit is there so that a mistake refuses
+    /// instead of standing still.
+    async fn is_owner(&self, user_id: i64) -> bool {
+        let Some(owner) = self.owner.get() else { return false };
+        matches!(tokio::time::timeout(std::time::Duration::from_secs(1), owner.read()).await, Ok(owner) if *owner == Some(user_id))
+    }
+
     /// Check if a user ID is banned
     pub async fn is_user_banned(&self, user_id: i64) -> Option<BlacklistEntry> {
+        let ban = self.user_ban_line(user_id).await?;
+        if self.is_owner(user_id).await { None } else { Some(ban) }
+    }
+
+    /// The ban that is written down for this account, whoever it is.
+    pub(crate) async fn user_ban_line(&self, user_id: i64) -> Option<BlacklistEntry> {
         let key = format!("user:{}", user_id);
         let guard = self.entries.read().await;
 
@@ -253,12 +269,7 @@ impl BlacklistManager {
 
     pub async fn is_channel_banned(&self, channel_id: &str, user_id: i64) -> Option<BlacklistEntry> {
         let ban = self.active_restriction("channel_ban", channel_id, user_id).await?;
-        // The owner is never kept out of a room, also not by a ban from before
-        // they became the owner.
-        if let Some(owner) = self.owner.get() {
-            if *owner.read().await == Some(user_id) { return None; }
-        }
-        Some(ban)
+        if self.is_owner(user_id).await { None } else { Some(ban) }
     }
 
     pub async fn is_channel_timed_out(&self, channel_id: &str, user_id: i64) -> Option<BlacklistEntry> {

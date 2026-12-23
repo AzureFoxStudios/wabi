@@ -174,6 +174,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
     ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
     ("socketio/wiring_handlers.rs", "handle_admin_unban_user", ".outranks(", Strict),
+    // Only the switch allows it, and the target is banned: that stays with the owner.
+    ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".outranks_or_peer(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_assign_role", ".staff_rank(", Peer("DemoteAdmin")),
     ("socketio/wiring_handlers.rs", "handle_delete_emoji", ".outranks(", Strict),

@@ -197,7 +197,7 @@ Under "the owner alone":
 - admins see that such a code exists, but not its text;
 - switching to it cancels every unused call helper code, the owner's too, so the owner makes a fresh one afterwards.
 
-Under either choice, a call helper code made by an admin stops working when that admin is banned from the server or is no longer an admin.
+Under either choice, a code made by an admin stops working when that admin is banned from the server or is no longer an admin. That holds for every kind of helper.
 
 The setting does not cover other kinds of helper, machines already paired, removing a machine (any admin may) or community entry points. The built-in helper mode always asks for `media_relay`, so under "the owner alone" only the owner's code brings one online.
 

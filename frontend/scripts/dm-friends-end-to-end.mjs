@@ -557,7 +557,12 @@ try {
 	await dayRow.waitFor({ state: 'visible' });
 	assert.equal(await dayRow.locator('.deletion-timer').count(), 0, 'new 24h message never inherits the older 30s badge');
 	await visualRow.locator('.deletion-timer').getByText('30s timer').waitFor({ state: 'visible' });
-	const dayHistory = await api(`/api/messages/${dm.channelId}`, 'GET', null, alice.accessToken);
+	// The row is there as soon as it is sent; the server's history follows when it has stored it.
+	let dayHistory;
+	for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
+		dayHistory = await api(`/api/messages/${dm.channelId}`, 'GET', null, alice.accessToken);
+		if (dayHistory.messages.some((row) => row.content === 'new 24-hour retention proof')) break;
+	}
 	const timeline = await api(`/api/channels/${dm.channelId}/retention`, 'GET', null, alice.accessToken);
 	const deadlineFor = (content) => {
 		const message = dayHistory.messages.find((row) => row.content === content);

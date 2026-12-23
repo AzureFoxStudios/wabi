@@ -1558,12 +1558,14 @@
     "tool_eraser": "Borrador"
   },
   "outside_link": {
+    "save_failed": "No se pudo guardar. Inténtalo de nuevo o elige otra carpeta.",
     "failed": "No se pudo abrir el enlace en tu navegador.",
     "system_failed": "Ningún programa de este equipo abrió ese enlace.",
     "refused": "Wabi no abre este tipo de enlace.",
     "file_saved": "El archivo se guardó.",
     "file_downloads": "El archivo va camino de tu carpeta de descargas.",
-    "file_failed": "No se pudo abrir ese archivo. Puede que ya no exista o que su enlace haya caducado."
+    "file_failed": "No se pudo abrir ese archivo. Puede que ya no exista o que su enlace haya caducado.",
+    "tunnel_closed": "Tu navegador no puede usar el acceso privado. Para permitirlo, activa “Permitir que otros programas de este ordenador usen el acceso privado” en Ajustes › Privacidad y seguridad."
   },
   "embed_notice": {
     "title": "{name} no se puede mostrar dentro de la aplicación de escritorio",
@@ -3916,7 +3918,8 @@
     "revoking": "Revocando…",
     "sync_title": "Sincroniza tu editor (VS Code, Sublime, vim, …)",
     "sync_desc_1": "es un demonio de sincronización bidireccional por carpeta: funciona con cualquier editor porque",
-    "sync_desc_2": "sincroniza una carpeta normal. Ejecuta los tres comandos de abajo (pega tu token generado cuando te lo pida)."
+    "sync_desc_2": "sincroniza una carpeta normal. Ejecuta los tres comandos de abajo (pega tu token generado cuando te lo pida).",
+    "tunnel_closed": "Estás conectado por el acceso privado, y wabi-sync es un programa aparte. Para dejarlo entrar, activa “Permitir que otros programas de este ordenador usen el acceso privado” en Ajustes › Privacidad y seguridad."
   },
   "call": {
     "tool_arrow": "Flecha",
@@ -4016,7 +4019,7 @@
     "hint_connect_usual": "Conéctate de la forma habitual, con la dirección del servidor.",
     "hint_browser": "En el navegador, sigue usando la dirección habitual del servidor.",
     "hint_register": "Registrar vincula una clave de este dispositivo a tu cuenta. Un administrador puede revocarla en cualquier momento.",
-    "hint_connecting": "Conectar cambia la app a la dirección del túnel y te pide que inicies sesión allí.",
+    "hint_connecting": "Conectar cambia la app a la dirección del túnel. La primera vez, inicias sesión allí.",
     "disconnect": "Desconectar",
     "connect": "Conectar",
     "connecting": "Conectando…",
@@ -4031,7 +4034,15 @@
     "state_members_only": "El acceso privado es para miembros registrados",
     "hint_members_only": "Los invitados y los bots no pueden usarlo. Sigue usando la dirección habitual del servidor.",
     "state_unknown": "Ahora mismo no se sabe el estado del acceso privado",
-    "err_key_held": "La clave de este ordenador ya está registrada en otra cuenta de este servidor. Pide al propietario del servidor o a un administrador que olvide la clave antigua y vuelve a registrarlo."
+    "err_key_held": "La clave de este ordenador ya está registrada en otra cuenta de este servidor. Pide al propietario del servidor o a un administrador que olvide la clave antigua y vuelve a registrarlo.",
+    "access_label": "Permitir que otros programas de este ordenador usen el acceso privado",
+    "access_hint": "Desactivado: solo la app de Wabi puede usar el túnel privado. Esto es nuevo: las versiones anteriores dejaban entrar a cualquier programa, así que si tu navegador u otra herramienta dejó de funcionar a través de él, es por este interruptor. Activado: otros programas de este ordenador pueden llegar a este servidor de Wabi a través de él. Las páginas web se rechazan siempre. El cambio se aplica al momento.",
+    "access_limit": "Lo que no cubre: el programa Tailcat, que lleva el túnel, tiene un puerto propio en este ordenador, y Wabi no puede cerrarlo.",
+    "access_address": "Mientras estés conectado, otros programas usan esta dirección: {address}",
+    "err_access_open": "No se pudo guardar esta opción, así que los demás programas siguen fuera. Comprueba que Wabi puede escribir en su carpeta de ajustes e inténtalo de nuevo.",
+    "err_access_close": "Los demás programas ya no pueden entrar, pero no se pudo guardar esta opción. Volverán a entrar la próxima vez que te conectes. Comprueba que Wabi puede escribir en su carpeta de ajustes e inténtalo de nuevo.",
+    "err_no_address": "El túnel privado del servidor aún no está listo. Espera un momento e inténtalo de nuevo.",
+    "err_key": "Este ordenador no pudo crear una clave para el túnel privado, así que no se cambió nada. Sigues usando tu dirección habitual. Reinicia la app e inténtalo de nuevo."
   },
   "lmp": {
     "aria": "Vista previa de mensaje largo",
