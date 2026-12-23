@@ -431,6 +431,16 @@ fn settings_name(data_dir: &Path, names: &[String]) -> Found {
     Ok(used)
 }
 
+/// Every `/uploads/<name>` in a text, up to where the address ends.
+fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("/uploads/").map(|(at, start)| {
+        let address = &text[at..];
+        let end = address[start.len()..].find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)));
+        // A full stop after it belongs to the sentence.
+        address[..end.map_or(address.len(), |end| start.len() + end)].trim_end_matches('.')
+    })
+}
+
 /// The stored names of the files of a message, read before it is deleted.
 pub(crate) async fn files_of_message(state: &AppState, channel_id: &str, message_id: &str) -> Vec<String> {
     let mut names = Vec::new();
@@ -440,7 +450,13 @@ pub(crate) async fn files_of_message(state: &AppState, channel_id: &str, message
         }
     };
     match state.wdb.get_message_typed(message_id).await {
-        Ok(Some(message)) => message.files.iter().for_each(|file| add(&file.file_url)),
+        Ok(Some(message)) => {
+            message.files.iter().for_each(|file| add(&file.file_url));
+            // A bot's post carries no files: it can only write their address.
+            if state.bot_registry.is_bot(message.author_user_id).await {
+                addresses_in(&message.content).for_each(&mut add);
+            }
+        }
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, message_id, "the files of a message being deleted could not be read; they stay open"),
     }
@@ -529,8 +545,8 @@ pub(crate) async fn finish_closings(state: &AppState) {
 const CLOSED_AT_ONCE: usize = 16;
 
 /// Close the files of a message whose delete is saved: each answers "removed"
-/// from now on. Only files its author uploaded to this very room, and only
-/// those nothing else uses. The bytes stay on the disk. An error leaves the
+/// from now on. Only files its author uploaded to this very room (a bot also those it
+/// uploaded without a room), and only those nothing else uses. The bytes stay on the disk. An error leaves the
 /// file open and the delete as it is.
 ///
 /// It reads everything stored once, however many files there are. Call it
@@ -545,11 +561,12 @@ pub(crate) async fn close_files_of_deleted_message(state: &AppState, closing: &C
 async fn close_files(state: &AppState, closing: &Closing) -> bool {
     let Closing { channel_id, message_id, author, deleter, files } = closing;
     let (author, deleter) = (*author, *deleter);
+    let by_bot = author > 0 && state.bot_registry.is_bot(author as u64).await;
     let mut open = Vec::new();
     for name in files {
         let Some(record) = state.upload_registry.get(name).await else { continue };
         if record.kind == UploadKind::Attachment
-            && record.channel_id.as_deref() == Some(channel_id.as_str())
+            && record.channel_id.as_deref().map_or(by_bot, |room| room == channel_id)
             && record.uploader_id == Some(author)
             && !state.upload_registry.is_revoked(name).await
         {

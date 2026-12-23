@@ -118,6 +118,8 @@ async fn upload_blob(
             }
         }
     }
+    let room = q.channel_id.as_deref().unwrap_or(crate::bot_surface_limits::NO_ROOM);
+    crate::bot_surface_limits::admit_write(&state, &auth, room).await.map_err(BlobApiError::Restricted)?;
     let uploaded_by = Some(auth.user_id.to_string());
     let own_labels = crate::blobs::BlobMeta {
         original_name: q.original_name.clone(),
@@ -380,7 +382,8 @@ pub enum BlobApiError {
     TagUnavailable,
     /// The owner turned downloads by fingerprint off for bots.
     BotRefused,
-    /// The caller is muted or timed out in the room the upload names.
+    /// The caller is muted or timed out in the room the upload names, or is an AI account
+    /// that reached its write limit.
     Restricted(crate::error::AppError),
 }
 

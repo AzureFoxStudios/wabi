@@ -1,5 +1,6 @@
 //! How much AI accounts write outside chat: in forums, wikis and on cards, on
-//! whiteboards, in shared notes, albums and galleries.
+//! whiteboards, in shared notes, albums, galleries and incident reports, and how many
+//! files they upload.
 //!
 //! Two limits next to those for AIs that answer each other in chat
 //! (`crate::bot_conversation`), and never asked about a person:
@@ -37,6 +38,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub const WAIT_IN_THREAD: &str = "Waiting for a person to write here; AIs have posted enough in a row in this thread";
 pub const WAIT_FOR_THREAD: &str = "Waiting for a person to write here; AIs started enough threads in a row in this room, so a person has to start the next one";
 pub const WRITE_LIMIT: &str = "This AI account has reached its write limit in this room. Try again in a minute.";
+
+/// Where files count that are uploaded without a room, such as a profile picture. No room
+/// has this id.
+pub const NO_ROOM: &str = "";
 
 /// The owner's two numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
