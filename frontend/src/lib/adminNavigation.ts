@@ -1,5 +1,6 @@
 export type AdminSection =
 	| 'overview'
+	| 'rules'
 	| 'moderation'
 	| 'safety'
 	| 'privacy'
@@ -18,6 +19,7 @@ export type AdminSection =
 type ActiveAdminSection = Exclude<AdminSection, 'uploads' | 'settings'>;
 export const ADMIN_SECTIONS: Array<{ id: ActiveAdminSection; labelKey: string; descriptionKey: string; groupKey: string; staff?: boolean; ownerOnly?: boolean }> = [
 	{ id: 'overview', labelKey: 'admin_nav.overview', descriptionKey: 'admin_nav.overview_desc', groupKey: 'admin_nav.group_server' },
+	{ id: 'rules', labelKey: 'admin_nav.rules', descriptionKey: 'admin_nav.rules_desc', groupKey: 'admin_nav.group_server' },
 	{ id: 'moderation', labelKey: 'admin_nav.moderation', descriptionKey: 'admin_nav.moderation_desc', groupKey: 'admin_nav.group_safety', staff: true },
 	{ id: 'safety', labelKey: 'admin_nav.safety', descriptionKey: 'admin_nav.safety_desc', groupKey: 'admin_nav.group_safety' },
 	{ id: 'privacy', labelKey: 'admin_nav.privacy', descriptionKey: 'admin_nav.privacy_desc', groupKey: 'admin_nav.group_safety' },

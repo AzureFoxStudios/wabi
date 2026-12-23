@@ -87,6 +87,18 @@ file loader can fall back to default admission when the file is unreadable or
 malformed. The payment fail-closed guarantees above must not be generalized to
 every historical policy loader.
 
+## One list of every rule
+
+On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet.
+
+`GET /api/admin/server-rules` (`api/server_rules.rs`) lists every setting that decides who
+may do what, for the owner and admins, and changes none. Each value is asked from the
+function that enforces it, never from a second reading of the file. Settings that are saved
+without being enforced (the three forms above, the word filters' flag room and donations)
+are named there with that reason. A new setting has to get a row or a reason: a test reads
+the setting names out of the code and fails otherwise. How to add one:
+[the design](../plans/2026-12-22-rules-overview.md#adding-a-rule).
+
 ## Human spaces and AI spaces
 
 Built on 22 December 2026, on the branch `claude/bold-pasteur-gfch5s`: not in `main` yet. Not tried with a real AI connection.

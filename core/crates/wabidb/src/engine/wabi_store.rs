@@ -1041,13 +1041,16 @@ pub trait WabiStore: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Mint (persist) an external-tool connect token record.
+    /// Mint (persist) an external-tool connect token record. The caller gives
+    /// its creation time: a sign-out cutoff can lie ahead of the clock, and a
+    /// token made after it must not count as older than it.
     async fn lore_mint_token(
         &self,
         _token_hash: &str,
         _channel_id: i64,
         _user_id: i64,
         _scopes: &str,
+        _created_at_micros: i64,
     ) -> Result<()> {
         Ok(())
     }

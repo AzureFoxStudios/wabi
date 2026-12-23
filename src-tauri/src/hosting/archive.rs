@@ -412,20 +412,71 @@ fn replace_signing_key(tree: &Path) -> Result<()> {
 /// Lore connect tokens (`wabi-sync` logins), which are not signed with it.
 const SIGN_OUT_MARKER: &str = "signed-out-on-restore";
 
-fn write_sign_out_marker(tree: &Path) -> Result<()> {
-    let path = tree.join(SIGN_OUT_MARKER);
+/// The marker's line with the time of the restore, as `wabi-server` reads it
+/// (`RESTORE_SIGN_OUT_TIME_PREFIX`): every sign-in up to that time ends, also when
+/// the server's clock is behind. `scripts/tests/test_sign_out_marker_format.py`
+/// fails when the two drift apart.
+const SIGN_OUT_TIME_PREFIX: &str = "not-before-unix-seconds: ";
+/// 2020 to 2100, as in `wabi-server`: a time outside comes from a clock that is
+/// plainly wrong, and the server ignores it.
+const PLAUSIBLE_TIMES: std::ops::RangeInclusive<u64> = 1_577_836_800..=4_102_444_800;
+
+/// Write the marker into a restore's private staging copy. A snapshot can carry a
+/// marker that was never applied (its later time stays), or a folder or link under
+/// that name, which is replaced. Never call this on a live data folder.
+fn write_sign_out_marker(staging: &Path) -> Result<()> {
+    let path = staging.join(SIGN_OUT_MARKER);
+    let mut earlier = None;
     match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => return Ok(()),
-        Ok(_) => return Err("The restored community holds an unexpected sign-out marker".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&path),
+        Ok(metadata) => {
+            if metadata.is_file() {
+                earlier = marker_time(&path);
+            }
+            fs::remove_file(&path)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
-    write_private(&path, b"sign everyone out at the next start\n")?;
+    .map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .ok()
+        .filter(|time| PLAUSIBLE_TIMES.contains(time));
+    let mut text = String::from("sign everyone out at the next start\n");
+    if let Some(time) = now.max(earlier) {
+        text.push_str(&format!("{SIGN_OUT_TIME_PREFIX}{time}\n"));
+    }
+    write_private(&path, text.as_bytes())?;
+    // It holds no secret, and the server must be able to read it.
     #[cfg(unix)]
-    fs::File::open(tree)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| e.to_string())?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+        fs::File::open(staging)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+/// The latest plausible time a marker names; `None` when it names none or cannot
+/// be read.
+fn marker_time(path: &Path) -> Option<u64> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix(SIGN_OUT_TIME_PREFIX))
+        .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter_map(|text| text.parse().ok())
+        .filter(|time| PLAUSIBLE_TIMES.contains(time))
+        .max()
 }
 
 /// Cut off push for every device registered before the restore (owner's
@@ -959,6 +1010,61 @@ mod tests {
         assert_ne!(second_key, key);
         assert_ne!(second_key, b"jwt-identity");
         assert_eq!(second_key.len(), 64);
+    }
+    fn unix_now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+    /// A restore always ends with the two lines the server reads, whatever the
+    /// snapshot held under the marker's name.
+    #[test]
+    fn install_restore_writes_a_timed_marker_over_anything_in_its_place() {
+        let line = "sign everyone out at the next start\n";
+        let later = unix_now() + 86_400;
+        for (case, old) in [
+            ("nothing", None),
+            ("folder", None),
+            ("one line", Some(line.to_string())),
+            ("other lines", Some(format!("{line}clock-behind-starts: 2\nnot-before-unix-seconds: 1700000000\n"))),
+            ("a later time", Some(format!("{line}not-before-unix-seconds: {later}\n"))),
+            ("a wild time", Some(format!("{line}not-before-unix-seconds: 99999999999\n"))),
+        ] {
+            let t = Temporary::new();
+            let data = t.data();
+            let marker = data.join("signed-out-on-restore");
+            if case == "folder" {
+                fs::create_dir(&marker).unwrap();
+                fs::write(marker.join("inner"), "x").unwrap();
+            } else if let Some(text) = old {
+                fs::write(&marker, text).unwrap();
+            }
+            let backup = t.0.join("1");
+            snapshot(&data, &backup).unwrap();
+            let before = unix_now();
+            install_restore(&backup, &data, &t.0.join("staging"), &t.0.join("original")).unwrap();
+            let metadata = fs::symlink_metadata(&marker).unwrap();
+            assert!(metadata.is_file(), "{case}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(metadata.permissions().mode() & 0o777, 0o644, "{case}");
+            }
+            let text = fs::read_to_string(&marker).unwrap();
+            let time = text
+                .strip_prefix(line)
+                .and_then(|rest| rest.strip_prefix("not-before-unix-seconds: "))
+                .and_then(|rest| rest.strip_suffix('\n'))
+                .unwrap_or_else(|| panic!("{case}: {text:?}"))
+                .parse::<u64>()
+                .unwrap();
+            if case == "a later time" {
+                assert_eq!(time, later);
+            } else {
+                assert!((before..=unix_now()).contains(&time), "{case}: {time}");
+            }
+        }
     }
     #[test]
     fn install_restore_drops_push_devices_but_keeps_vapid_keys() {

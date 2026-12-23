@@ -68,6 +68,11 @@
       "reason": "unit-test fixtures: private addresses the Windows script must keep the relay off for"
     },
     {
+      "path": "scripts/tests/test_setup_windows_relay_rules.py",
+      "values": ["192.168.1.10"],
+      "reason": "unit-test fixtures: a private address the Windows script must not start the relay for"
+    },
+    {
       "path": "scripts/tests/desktop-host-invites.test.mjs",
       "values": ["192.168.1.2", "10.0.1.2"],
       "reason": "Unit-test fixtures: invite addresses must be private-LAN values for the code path under test."

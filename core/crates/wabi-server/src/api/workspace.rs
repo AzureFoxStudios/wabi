@@ -177,8 +177,14 @@ pub(super) async fn admit(state: &WorkspaceState, auth: &AuthUser) -> Result<()>
     Ok(())
 }
 pub(super) fn caps(state: &WorkspaceState) -> Result<Capabilities> {
-    state
-        .app
+    stored_caps(&state.app)
+}
+/// Which optional office tools the server shares: (sheets, present).
+pub(crate) fn office_tools(app: &AppState) -> Result<(bool, bool)> {
+    stored_caps(app).map(|caps| (caps.sheets, caps.present))
+}
+fn stored_caps(app: &AppState) -> Result<Capabilities> {
+    app
         .wdb
         .workspace_get("settings")?
         .map(|row| deserialize(row.value))

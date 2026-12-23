@@ -105,11 +105,13 @@ cannot be renamed by the restore helper.
 A restore signs every person out, the owner included: before publishing the
 staged tree, the restore replaces its `jwt_secret` with a new random key (64 hex
 characters, mode 0600), so access and refresh tokens issued before the restore
-get 401. It also leaves a private `signed-out-on-restore` file in the restored
+get 401. It also leaves a `signed-out-on-restore` file, with the time, in the restored
 tree; the server's first start signs every account out through its revocation
 list before it serves and removes the file, which also ends Lore connect tokens
 (`wabi-sync` logins) made before the restore; they are not signed with
-`jwt_secret`, so the new key alone would not. The snapshot and the
+`jwt_secret`, so the new key alone would not. The desktop server always signs with
+this `jwt_secret`, so the new key ends every sign-in whatever the clock says; the
+file ends the `wabi-sync` logins in the snapshot. The snapshot and the
 `before-restore-…` copy keep their own keys;
 `wabidb/root_key`, and so the community identity, is unchanged, and rolling
 back a failed restore puts the old tree back with its old key. These come back

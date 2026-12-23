@@ -189,6 +189,10 @@ Lore, optional CAD conversion helpers, future game/service integrations, and sim
 
 Runtime backend plugins are operator-installed code. Checksums, signatures, scanning, audit logs, and declared permissions reduce risk, but until the sandbox/permission boundary is independently proven, do not treat an arbitrary backend plugin as hostile code that Wabi can safely contain.
 
+## What a visitor can read before signing in
+
+The community's name, tagline, icon, banner and colour are public, because the sign-in page shows them. So is the Reference Desk: its text, posters, help link and starting room can be read by anyone while nothing is saved. On the branch `claude/rules-overview` (22 December 2026, not in `main` yet) the owner or an admin can switch that off in Admin › Branding; the server then sends the desk only to people signed in, guests included. An uploaded desk picture still opens for anyone who has its link.
+
 ## Local-first customization
 
 Wabi deliberately keeps some customization device-local. Local visual effects, imported pointer textures/shaders, and similar preferences should not require uploading personal assets to the community server merely to customize one user's client.

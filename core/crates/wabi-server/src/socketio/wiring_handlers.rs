@@ -469,7 +469,8 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
         let now = chrono::Utc::now().timestamp();
         let fresh = match (proof, identity.revocations()) {
             (Some(claims), Some(revocations)) =>
-                !revocations.is_revoked(&claims.jti, caller_id, claims.iat) && now - claims.iat <= 120,
+                !revocations.is_revoked(&claims.jti, caller_id, claims.iat)
+                    && now - crate::auth_extractor::stepup_made_at(claims.iat, claims.exp) <= 120,
             _ => false,
         };
         if !fresh {

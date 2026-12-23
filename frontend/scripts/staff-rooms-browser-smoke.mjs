@@ -1,6 +1,7 @@
-// Announcement channels, deleting channels and look-alike names, in the real app at desktop and
-// phone width: a member meets a sentence instead of the message field, an admin's Delete comes and
-// goes with the owner's switch, and only the owner sees which names look alike.
+// Announcement channels, deleting channels, look-alike names and what a role opens, in the real app
+// at desktop and phone width: a member meets a sentence instead of the message field, an admin's
+// Delete comes and goes with the owner's switch, only the owner sees which names look alike, and
+// Welcome tells a new member which rooms a role opens.
 // It starts an empty server of its own: see disposable-server.mjs. Set WABI_SMOKE_SHOTS to a
 // folder to keep pictures of each screen.
 import assert from 'node:assert/strict';
@@ -224,7 +225,44 @@ try {
 	await memberPage.setViewportSize(phone);
 	await noSideways(memberPage, 'the profile form');
 	await shot(memberPage, 'rename-refused-phone');
-	console.log('Staff rooms and names: the note, the menus, both owner switches and the look-alike list work at desktop and phone width.');
+	// ---- Welcome says which rooms a role opens --------------------------------------------
+	const maps = await room('maps-fixture', 'text'), cellar = await room('cellar-fixture', 'text');
+	const vault = await room('vault-fixture', 'text');
+	const [mapper, singer, keeper] = Array.from({ length: 3 }, () => `community-${crypto.randomUUID()}`);
+	await ok(owner.accessToken, 'PUT', '/server-center/community-roles', {
+		expectedRevision: 0,
+		roles: [
+			{ id: mapper, name: 'Mapper', description: 'Draws the maps', selfAssignable: true },
+			{ id: singer, name: 'Singer', description: '', selfAssignable: true },
+			{ id: keeper, name: 'Keeper', description: '', selfAssignable: false }
+		],
+		channelRoles: { [maps]: mapper, [cellar]: mapper, [vault]: keeper }
+	});
+	for (const [name, viewport] of [['desktop', desktop], ['phone', phone]]) {
+		const page = await open(await join_(`newcomer_${name}`), viewport);
+		const card = (role) => page.locator('.role-card', { has: page.getByText(role, { exact: true }) });
+		await card('Mapper').waitFor();
+		const words = (await card('Mapper').innerText()).split('\n').map((line) => line.trim()).filter(Boolean);
+		assert.deepEqual(words, ['Mapper', 'Draws the maps', 'Opens these rooms:', '#maps-fixture', '#cellar-fixture', 'Choose role'], name);
+		assert.ok(!(await card('Singer').innerText()).includes('Opens these rooms'), `${name}: a role without rooms promises some`);
+		// Only staff give this one, so neither it nor its room is named to a newcomer.
+		assert.equal(await card('Keeper').count(), 0);
+		assert.equal(await page.getByText('vault-fixture').count(), 0, `${name}: a room nobody here may open is named`);
+		for (const code of ['es', 'th', 'en']) {
+			await language(page, code);
+			await page.waitForTimeout(200);
+			await card('Mapper').scrollIntoViewIfNeeded();
+			await noSideways(page, `${name}: Welcome in ${code}`);
+			await shot(page, `role-card-${name}-${code}`);
+		}
+		await card('Mapper').getByRole('button', { name: 'Choose role' }).click();
+		await card('Mapper').getByRole('button', { name: 'Leave role' }).waitFor();
+		await card('Mapper').locator('.guided-room', { hasText: 'maps-fixture' }).getByRole('button', { name: 'Open room' }).click();
+		await page.locator('.composer textarea').waitFor();
+		await shot(page, `role-card-opened-${name}`);
+		await page.context().close();
+	}
+	console.log('Staff rooms and names: the note, the menus, both owner switches, the look-alike list and the rooms a role opens work at desktop and phone width.');
 } catch (error) {
 	for (const [index, page] of (browser?.contexts() ?? []).flatMap((context) => context.pages()).entries()) await shot(page, `failed-${index}`).catch(() => {});
 	throw error;
