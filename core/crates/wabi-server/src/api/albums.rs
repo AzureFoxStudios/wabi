@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::adapter::album_order::MAX_ARRANGED_ITEMS;
+use crate::adapter::album_order::{Arranged, MAX_ARRANGED_ITEMS};
 use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -411,10 +411,14 @@ async fn reorder_items(
                 return Err(AppError::BadRequest(format!("Only an album of up to {MAX_ARRANGED_ITEMS} items can be put in order")));
             }
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
-            if !state.wdb.arrange_album(&album_id, &payload.item_ids, auth.user_id as u64).await? {
-                return Err(AppError::Conflict(
+            match state.wdb.arrange_album(&album_id, &payload.item_ids, auth.user_id as u64).await? {
+                Arranged::Saved => {}
+                Arranged::NotTheAlbum => return Err(AppError::Conflict(
                     "The order was not saved: it has to name every item of the album once, and somebody may have added or removed one meanwhile".into(),
-                ));
+                )),
+                Arranged::TooMuchText => return Err(AppError::BadRequest(
+                    "The order was not saved: the names and captions in this album are too long to put it in order".into(),
+                )),
             }
             let mut items = Vec::new();
             for item in &state.wdb.list_items(&album_id).await? {

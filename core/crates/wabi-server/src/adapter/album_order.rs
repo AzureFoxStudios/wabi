@@ -13,6 +13,21 @@ use wabidb::projections::album_items::{encode_record, AlbumItemRecord, AlbumItem
 /// stays open while the server runs, which is why there are not more.
 pub const MAX_ARRANGED_ITEMS: usize = 200;
 
+/// The most that one arrangement writes. Each changed item is stored whole, and
+/// a caption can be long: without this a tiny request could keep everybody's
+/// writes waiting for very long. Usual items are far below it.
+const MAX_ARRANGED_BYTES: usize = 1024 * 1024;
+
+/// What became of an order somebody asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Arranged {
+    Saved,
+    /// It does not name exactly what the album holds.
+    NotTheAlbum,
+    /// The texts of the items are too long to store them all again at once.
+    TooMuchText,
+}
+
 const GAP: i64 = 1 << 20;
 
 /// Where a new item goes: behind the others once the album is arranged.
@@ -76,20 +91,20 @@ fn longest_in_order(wanted: &[(usize, i64)]) -> Vec<usize> {
 
 impl WdbAdapter {
     /// Arrange the items of an album in the order of `ids`, all in one command:
-    /// after a crash either the whole new order holds or the old one. `false`,
-    /// with nothing written, when `ids` is not exactly what the album holds.
-    pub async fn arrange_album(&self, album_id: &str, ids: &[String], user_id: u64) -> Result<bool> {
+    /// after a crash either the whole new order holds or the old one. Only
+    /// `Saved` wrote anything.
+    pub async fn arrange_album(&self, album_id: &str, ids: &[String], user_id: u64) -> Result<Arranged> {
         // Every write of an item stores its whole record, so none may come between.
         let _writing = self.album_item_write.lock().await;
         let room_id = self.album_parent_room_id(album_id, "arrange_album")?;
         let items = AlbumItemsProjection::list_items(self.engine.projection_state(), album_id, false)?;
         if ids.len() != items.len() || ids.len() > MAX_ARRANGED_ITEMS {
-            return Ok(false);
+            return Ok(Arranged::NotTheAlbum);
         }
         let mut places: HashMap<&str, usize> = items.iter().enumerate().map(|(at, item)| (item.item_id.as_str(), at)).collect();
         // Taken out as it is found, so an id named twice is not found again.
         let Some(order) = ids.iter().map(|id| places.remove(id.as_str())).collect::<Option<Vec<usize>>>() else {
-            return Ok(false);
+            return Ok(Arranged::NotTheAlbum);
         };
         let wanted: Vec<(usize, i64)> = order.iter().map(|&at| (at, items[at].sort_order)).collect();
         let changed: Vec<Vec<u8>> = arrange(&wanted)
@@ -99,7 +114,10 @@ impl WdbAdapter {
             .map(|(number, (at, _))| encode_record(&AlbumItemRecord { sort_order: number, ..items[*at].clone() }))
             .collect();
         if changed.is_empty() {
-            return Ok(true);
+            return Ok(Arranged::Saved);
+        }
+        if changed.iter().map(Vec::len).sum::<usize>() > MAX_ARRANGED_BYTES {
+            return Ok(Arranged::TooMuchText);
         }
         // One guard for all the files named: a second one could wait for a
         // close that waits for the first.
@@ -116,7 +134,7 @@ impl WdbAdapter {
             })
             .collect();
         self.commit_events(user_id, "arrange_album", events, Some(&room_id)).await?;
-        Ok(true)
+        Ok(Arranged::Saved)
     }
 }
 

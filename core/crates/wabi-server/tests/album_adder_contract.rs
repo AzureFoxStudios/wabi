@@ -485,3 +485,22 @@ async fn two_hundred_items_are_arranged_at_once_and_one_more_is_too_many() {
     order.push(album.added(server.ben, "anna.png").await);
     assert_eq!(album.arrange_refused(server.owner, &order).await.0, StatusCode::BAD_REQUEST);
 }
+
+/// Every changed item is stored whole, so long captions would make a tiny
+/// request write very much while everybody else waits.
+#[tokio::test]
+async fn an_album_with_very_long_captions_is_not_arranged() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let caption = "a".repeat(400_000);
+    for _ in 0..3 {
+        server.state.wdb.add_item(&album.id, "/uploads/anna.png", "x", Some(&caption), None, None, server.ben).await.unwrap();
+    }
+    let ids = album.listed().await;
+    let middle = [0, 2, 1].map(|at: usize| ids[at].clone());
+    let (status, body) = album.arrange_refused(server.owner, &middle).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("too long"), "{body}");
+    // One moved item is little enough.
+    assert_eq!(album.arrange(server.owner, &[1, 2, 0].map(|at: usize| ids[at].clone())).await.0, StatusCode::OK);
+}
