@@ -57,6 +57,32 @@ pub(crate) fn publish_operation(store: &mut RevocationStore, operation: Operatio
     }
 }
 
+/// The established account event with a new password hash and nothing else
+/// changed: a blank name, color or profile field keeps what is stored.
+pub(crate) fn password_event(current: wabidb::domain::User, password_hash: String) -> EventToWrite {
+    EventToWrite {
+        stream_id: format!("user:{}", current.user_id),
+        event_type: "user_updated".into(),
+        stream_kind: 6,
+        record_kind: RecordKind::Event,
+        plaintext: encode_record(&UserRecord {
+            user_id: current.user_id,
+            username: String::new(),
+            handle: current.handle,
+            color: String::new(),
+            password_hash,
+            is_registered: current.is_registered,
+            is_active: current.is_active,
+            created_at_micros: current.created_at_micros,
+            last_seen_micros: current.last_seen_micros,
+            profile_picture: None,
+            username_font: None,
+            bio: None,
+            status_message: None,
+        }),
+    }
+}
+
 impl AppState {
     /// Retain the current owner's account proof through a complete service
     /// credential mutation. The owned worker keeps these readers if its HTTP
@@ -558,32 +584,11 @@ impl AppState {
                     },
                     clear_legacy: admin_reset,
                 };
-                let record = UserRecord {
-                    user_id: current.user_id,
-                    username: String::new(),
-                    handle: current.handle,
-                    color: String::new(),
-                    password_hash,
-                    is_registered: current.is_registered,
-                    is_active: current.is_active,
-                    created_at_micros: current.created_at_micros,
-                    last_seen_micros: current.last_seen_micros,
-                    profile_picture: None,
-                    username_font: None,
-                    bio: None,
-                    status_message: None,
-                };
                 crate::auth_revocations::commit_with_events(
                     state.wdb.engine(),
                     false,
                     vec![operation.clone()],
-                    vec![EventToWrite {
-                        stream_id: format!("user:{target}"),
-                        event_type: "user_updated".into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: encode_record(&record),
-                    }],
+                    vec![password_event(current, password_hash)],
                 )
                 .await?;
                 state.livekit_removals().credentials_changed(&operation);

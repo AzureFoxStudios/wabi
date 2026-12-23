@@ -68,6 +68,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/keys-after-handover/known", axum::routing::post(handle_keys_known))
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
+        .route("/list", axum::routing::get(handle_list_bots))
         .route("/rooms", axum::routing::get(handle_list_own_rooms))
         .route("/send-message", axum::routing::post(handle_send_message))
         .route("/may-answer", axum::routing::get(handle_may_answer))
@@ -614,6 +615,19 @@ struct BotAuditQuery {
     bot_user_id: u64,
     #[serde(default)]
     limit: Option<usize>,
+}
+
+/// GET /api/bot/list — owner-only: every bot of the server by name, and whether it
+/// is switched off (its key opens nothing, but its account and its log stay).
+async fn handle_list_bots(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    let off = state.bot_registry.switched_off().await;
+    let mut bots = Vec::new();
+    for id in state.bot_registry.ids() {
+        let name = state.wdb.get_user(id).await?.map(|user| user.username);
+        bots.push(json!({ "botUserId": id, "username": name, "switchedOff": off.contains(&id) }));
+    }
+    Ok(Json(json!({ "bots": bots })))
 }
 
 /// GET /api/bot/audit?botUserId=&limit= — owner-only: the newest audit

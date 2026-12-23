@@ -336,6 +336,7 @@
 	.bots-paused h3,
 	.bot-rooms > details > summary strong,
 	.bot-rooms > summary strong,
+	.bot-log > summary strong,
 	.community-roles > summary strong) {
 	margin: 0;
 	color: var(--w-text);

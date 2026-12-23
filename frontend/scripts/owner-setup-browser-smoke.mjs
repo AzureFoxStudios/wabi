@@ -83,8 +83,8 @@ try {
 	await page.locator('.login-submit').click();
 	await setup(page).getByRole('heading', { name: 'First-time set-up' }).waitFor({ timeout: 90_000 });
 	await setup(page).getByRole('tab').first().waitFor();
-	assert.equal(await setup(page).getByRole('tab').count(), 6);
-	await setup(page).getByText('6 parts.', { exact: false }).waitFor();
+	assert.equal(await setup(page).getByRole('tab').count(), 7);
+	await setup(page).getByText('7 parts.', { exact: false }).waitFor();
 	await setup(page).getByText('Settings › Admin › Rules overview, then “Review set-up choices”', { exact: false }).waitFor();
 	assert.equal(await page.locator('.admin-sidebar, .chat-surface').count(), 0, 'one thing on the screen');
 	await picture(page, 'desktop-1-first-look');
@@ -98,14 +98,14 @@ try {
 		assert.match(await focused(page), stop);
 	}
 	await page.keyboard.press('ArrowUp');
-	assert.match(await focused(page), /^6\. Roles/, 'the arrows go round');
+	assert.match(await focused(page), /^7\. If you lose/, 'the arrows go round');
 	await page.keyboard.press('Home');
 	await page.keyboard.press('ArrowDown');
 	assert.match(await focused(page), /^2\. Moderators/);
 	assert.equal(await tab(page, 'admins').getAttribute('aria-selected'), 'true', 'an arrow moves, it does not open');
 	await page.keyboard.press('Enter');
-	assert.equal(await focused(page), '2 of 6: Moderators');
-	assert.equal(await tab(page, 'moderators').getAttribute('aria-label'), 'Part 2 of 6: Moderators, looked at');
+	assert.equal(await focused(page), '2 of 7: Moderators');
+	assert.equal(await tab(page, 'moderators').getAttribute('aria-label'), 'Part 2 of 7: Moderators, looked at');
 	await page.keyboard.press('Escape');
 	assert.ok(await setup(page).isVisible());
 	await page.keyboard.press('Tab'); // the choices are one stop
@@ -144,7 +144,7 @@ try {
 	assert.equal(await panel(page).locator('input[type=password]').count(), 0, 'what is left needs no password');
 	await button(page, 'Save this part').click();
 	await status(page, 'admins', 'saved');
-	assert.equal(await focused(page), '2 of 6: Moderators', 'saving goes on to the next part');
+	assert.equal(await focused(page), '2 of 7: Moderators', 'saving goes on to the next part');
 	const saved = await policies();
 	assert.deepEqual([saved.staff_peer_actions.adminsOnAdmins, saved.channel_deletion.adminsMayDelete, saved.safety_rules_for_admins.mode], [true, true, 'block']);
 
@@ -167,7 +167,7 @@ try {
 	// ---- The two editors ---------------------------------------------------------------------------
 	// What rooms are for AI accounts, and who may mark one, in the Bots part.
 	await tab(page, 'bots').click();
-	await panel(page).getByText('4 of 6: Bots and AI').waitFor();
+	await panel(page).getByText('4 of 7: Bots and AI').waitFor();
 	const rooms = rule(page, 'Rooms without their own AI setting');
 	const marking = rule(page, 'Who may mark rooms as human or AI spaces');
 	const aiSpaces = async () => { const { body } = await api('/server-center/ai-spaces', { token: owner.token }); return [body.default, body.adminsMayMark]; };
@@ -184,7 +184,7 @@ try {
 	await button(page, 'Save this part').click();
 	await status(page, 'bots', 'saved');
 	assert.deepEqual(await aiSpaces(), ['human', false]);
-	assert.equal(await focused(page), '5 of 6: Rules for members');
+	assert.equal(await focused(page), '5 of 7: Rules for members');
 	await panel(page).locator('textarea').fill('Be kind to each other.');
 	await status(page, 'rules', 'not saved yet');
 	await button(page, 'Next part').click();
@@ -204,6 +204,10 @@ try {
 	await button(page, 'Save roles').click();
 	await status(page, 'roles', 'saved');
 	assert.equal((await api('/server-center/community-roles', { token: owner.token })).body.roles[0].name, 'Fixture team');
+	// The way back in after losing the password: offered, and nothing happens when it is passed by.
+	await button(page, 'Next part').click();
+	assert.equal(await focused(page), '7 of 7: If you lose your password');
+	await panel(page).getByText('You have no recovery codes.').waitFor();
 	await button(page, 'Go to the summary').click();
 	await setup(page).getByText('Who may add a machine that carries calls: The owner and admins. Stricter: The owner alone.').waitFor();
 	assert.equal(await setup(page).getByText('Guests may use their own picture and banner:', { exact: false }).count(), 0, 'what was changed is no default any more');
@@ -216,12 +220,12 @@ try {
 		await second.setViewportSize(viewport);
 		for (const code of languages) {
 			await setLanguage(second, code);
-			for (const id of ['admins', 'moderators', 'guests', 'bots', 'rules', 'roles', 'summary']) {
+			for (const id of ['admins', 'moderators', 'guests', 'bots', 'rules', 'roles', 'recovery', 'summary']) {
 				if (id === 'summary') await setup(second).locator('.leave button').first().click(); else await tab(second, id).click();
 				const found = await setup(second).evaluate((screen) => ({
 					wide: [...screen.querySelectorAll('*')].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > screen.getBoundingClientRect().left + screen.clientWidth + 1).map((element) => `${element.tagName}.${element.className}`).slice(0, 3),
 					sideways: screen.scrollWidth > screen.clientWidth,
-					keys: screen.textContent.match(/\b(owner_setup|rules_overview|ai_space|rnp|ast|bot_blob|acn|infra|mod)\.[a-z_]+/g),
+					keys: screen.textContent.match(/\b(owner_setup|recovery_codes|rules_overview|ai_space|rnp|ast|bot_blob|acn|infra|mod)\.[a-z_]+/g),
 					small: [...screen.querySelectorAll('[role=tab]')].filter((element) => element.getBoundingClientRect().height < 44).length
 				}));
 				assert.deepEqual(found, { wide: [], sideways: false, keys: null, small: 0 }, `${name} ${code} ${id}`);

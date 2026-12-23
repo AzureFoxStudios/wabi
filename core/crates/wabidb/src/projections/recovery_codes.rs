@@ -260,7 +260,7 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Res
     if relevant.is_empty() {
         return Ok(());
     }
-    if relevant.len() != 1 || events.len() != 1 {
+    if relevant.len() != 1 {
         return Err(bad("recovery delta must be a separate command"));
     }
     let event = relevant[0];
@@ -268,8 +268,35 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Res
     {
         return Err(bad("invalid recovery stream or record kind"));
     }
-    plan(&decode(&event.plaintext)?, state)?;
+    let delta = decode(&event.plaintext)?;
+    if events.len() != 1 {
+        validate_new_password(events, &delta, state)?;
+    }
+    plan(&delta, state)?;
     Ok(())
+}
+/// The one event that may join a recovery: the new password of the account the
+/// used code belongs to. Both are written in one command, so a code is never
+/// spent without the password that came with it, and the other way round.
+fn validate_new_password(
+    events: &[EventToWrite],
+    delta: &Delta,
+    state: &ProjectionState,
+) -> Result<()> {
+    let ([password, last], [Operation::Recover { user_id, .. }]) =
+        (events, delta.operations.as_slice())
+    else {
+        return Err(bad("recovery delta must be a separate command"));
+    };
+    if last.event_type != EVENT
+        || password.event_type != "user_updated"
+        || password.stream_kind != 6
+        || password.record_kind != RecordKind::Event
+        || *user_id <= 0
+    {
+        return Err(bad("only a new password may join an account recovery"));
+    }
+    auth_revocations::validate_password_only_update(password, *user_id, state)
 }
 pub struct RecoveryCodesProjection;
 impl Projection for RecoveryCodesProjection {

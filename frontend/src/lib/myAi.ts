@@ -193,10 +193,12 @@ const LOG_WORDS: Record<string, string> = {
 	channel_granted: 'room_in', channel_revoked: 'room_out',
 	ai_connected: 'address', ai_allowed: 'signed_in', ai_disconnected: 'signed_out',
 	member_ai_approved: 'approved', member_ai_paused: 'paused', member_ai_resumed: 'resumed', member_ai_retired: 'retired', disabled: 'off',
-	wake_settings_changed: 'wake', project_run: 'assistant', workspace_write: 'wrote'
+	wake_settings_changed: 'wake', project_run: 'assistant', workspace_write: 'wrote', workspace_write_refused: 'write_refused',
+	created: 'created', token_rotated: 'new_key', unprompted_allowed: 'unprompted', unprompted_removed: 'prompted',
+	sponsor_set: 'sponsor', sponsor_cleared: 'sponsor', sponsor_shared: 'sponsor', sponsor_unshared: 'sponsor', sponsors_reset: 'sponsor'
 };
 /** Lines where it matters who did it; in the others it is the AI. */
-const BY_A_PERSON = new Set(['room_in', 'room_out', 'paused', 'resumed', 'wake', 'off', 'retired']);
+const BY_A_PERSON = new Set(['room_in', 'room_out', 'paused', 'resumed', 'wake', 'off', 'retired', 'created', 'new_key', 'unprompted', 'prompted', 'sponsor']);
 
 /** Newest first. An event without words here is shown by its own name. */
 export function readMyAiLog(data: Record<string, unknown>): MyAiLog | null {

@@ -139,3 +139,24 @@ async fn every_new_bot_has_a_line() {
     let events: Vec<_> = w.log(made["botUserId"].as_u64().unwrap()).await.iter().map(|line| line["event"].clone()).collect();
     assert_eq!(events, ["created", "channel_granted"]);
 }
+
+#[tokio::test]
+async fn the_owner_alone_lists_the_bots_and_sees_which_are_switched_off() {
+    let w = world().await;
+    let (on, off) = (w.bot("awake", &[]).await, w.bot("asleep", &[]).await);
+    let list = async |who: &str| w.call(Method::GET, "/bot/list", who, json!(null)).await;
+    let off_now = |answer: &Value, id: u64| {
+        let bots = answer["bots"].as_array().unwrap();
+        bots.iter().find(|bot| bot["botUserId"] == id).unwrap()["switchedOff"].as_bool().unwrap()
+    };
+    let (status, answer) = list(&w.person(w.owner)).await;
+    assert_eq!(status, 200);
+    assert!(!off_now(&answer, on.id) && !off_now(&answer, off.id));
+    assert_eq!(w.proven(Method::POST, "/bot/disable", json!({"botUserId": off.id})).await.0, 200);
+    let (_, answer) = list(&w.person(w.owner)).await;
+    assert!(!off_now(&answer, on.id) && off_now(&answer, off.id));
+    assert!(!answer.to_string().contains(&on.key), "never a key");
+    for who in [w.person(w.admin), w.person(w.hana), on.key.clone()] {
+        assert_eq!(list(&who).await.0, 403);
+    }
+}

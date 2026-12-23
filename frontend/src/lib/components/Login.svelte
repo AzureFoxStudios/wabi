@@ -16,6 +16,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
+	import OwnerRecovery from '$lib/components/login/OwnerRecovery.svelte';
 	import LoginConnectionPrompt from '$lib/components/login/LoginConnectionPrompt.svelte';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
@@ -33,6 +34,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	export let notice = '';
 
 	let authMode: 'login' | 'register' = 'login';
+	/** The owner uses a recovery code instead of the password. */
+	let recovering = false;
 	let guestExpanded = false;
 	let username = '';
 	let guestName = '';
@@ -153,6 +156,13 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 
 	function switchAuthMode(newMode: 'login' | 'register') {
 		authMode = newMode; error = ''; errorAt = 'form'; username = ''; guestName = ''; handle = ''; handleManuallyEdited = false; password = ''; passwordConfirm = '';
+	}
+
+	/** Both are filled in, so that one press signs in and the browser can keep the new password. */
+	function recovered(name: string, newPassword: string) {
+		recovering = false;
+		notice = $_('owner_recovery.done');
+		error = ''; username = name; password = newPassword;
 	}
 
 	async function leavePrivateTunnel(): Promise<void> {
@@ -450,6 +460,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 							<p class="wizard-note wizard-note-standalone">{$_('login.wizard.join_note')}</p>
 						</div>
 
+					{:else if recovering}
+						<OwnerRecovery server={getServerUrl()} address={serverAddress} ondone={recovered} onback={() => { recovering = false; }} />
 					{:else}
 						<header class="login-auth-heading">
 							<h2>{authMode === 'login' ? $_('login.welcome_back') : $_('login.find_place')}</h2>
@@ -485,7 +497,6 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 										<input type="checkbox" class="w-check" bind:checked={rememberMe} disabled={loading} />
 										<span>{$_('login.auth.remember_me')}</span>
 									</label>
-									<!-- Finding 13: forgot-password has no backend yet — hide until recovery exists -->
 								</div>
 								<button type="submit" class="w-btn w-btn--primary w-btn--lg login-submit" aria-busy={loading} disabled={loading}>
 									{loading ? $_('login.auth.logging_in') : $_('login.auth.login_button')}
@@ -504,6 +515,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 									{$_('login.registration_closed')}
 								{/if}
 							</p>
+							<!-- The same on every server and for everybody: it says nothing about the owner or their codes. -->
+							<p class="auth-alt-prompt owner-recovery-link"><button type="button" class="auth-link" disabled={loading} on:click={() => { recovering = true; error = ''; connectionDetails = ''; password = ''; }}>{$_('owner_recovery.link')}</button></p>
 						{:else}
 							<form class="auth-form" on:submit|preventDefault={handleRegister}>
 								<label class="field-label">

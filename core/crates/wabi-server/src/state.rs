@@ -1801,7 +1801,13 @@ impl AppState {
     /// Generate `count` one-time recovery codes for `user_id`. The plaintext
     /// codes are returned exactly once; only their hashes are persisted.
     pub async fn generate_recovery_codes(&self, user_id: i64, count: usize) -> wabidb::error::Result<Vec<String>> {
-        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone()).await
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), None).await
+    }
+
+    /// The same for a request, whose sign-in and step-up must still hold when its turn
+    /// comes. An empty list: they do not.
+    pub(crate) async fn generate_recovery_codes_for(&self, user_id: i64, count: usize, tokens: Vec<(String, i64)>) -> wabidb::error::Result<Vec<String>> {
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), Some((Arc::clone(&self.revocations), tokens))).await
     }
 
     /// Consume a recovery code. Returns true only if the code is valid and
@@ -1810,11 +1816,39 @@ impl AppState {
         crate::recovery_codes::consume(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.instance_operations.clone()).await
     }
 
+    /// The account an unused code belongs to, with the code as it was made. People copy
+    /// codes from paper, so spaces, dashes and capital letters make no difference.
+    pub(crate) async fn recovery_code_account(&self, typed: &str) -> Option<(String, i64)> {
+        let typed = typed.trim();
+        if typed.len() > 256 {
+            return None;
+        }
+        let plain: String = typed.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        let codes = self.recovery_codes.read().await;
+        [typed.to_owned(), plain].into_iter().find_map(|code| {
+            let account = *codes.get(&crate::recovery_codes::hash_code(&code))?;
+            Some((code, account))
+        })
+    }
+
+    /// How many unused codes this account holds, and how many other accounts do: those of a
+    /// former owner stay after the ownership was reset at the server machine.
+    pub(crate) async fn unused_recovery_codes(&self, user_id: i64) -> (usize, usize) {
+        let codes = self.recovery_codes.read().await;
+        let own = codes.values().filter(|holder| **holder == user_id).count();
+        (own, codes.len() - own)
+    }
+
     /// Spend a code, restore its account as owner and revoke existing sessions
     /// in one ordered event. A failed write publishes none of those changes.
     pub async fn recover_owner_with_code(&self, code: &str, user_id: i64) -> wabidb::error::Result<bool> {
+        self.recover_owner_with_code_and_password(code, user_id, None).await
+    }
+
+    /// The same, and the account gets the new password in the same write.
+    pub(crate) async fn recover_owner_with_code_and_password(&self, code: &str, user_id: i64, new_password_hash: Option<String>) -> wabidb::error::Result<bool> {
         crate::recovery_codes::recover(Arc::clone(&self.recovery_codes), Arc::clone(&self.revocations),
-            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat), Arc::clone(&self.owner_handover)).await
+            Arc::clone(&self.owner_user_id), Arc::clone(&self.wdb), crate::recovery_codes::hash_code(code), user_id, self.livekit_removals(), self.instance_operations.clone(), self.socket_io(), self.config.jwt_secret.clone(), Arc::clone(&self.tailcat), Arc::clone(&self.owner_handover), new_password_hash).await
     }
 }
 

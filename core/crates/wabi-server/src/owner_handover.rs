@@ -71,10 +71,10 @@ impl OwnerHandover {
 
     /// `begin` where the change of owner must not fail: somebody who was locked
     /// out gets back in, whatever else cannot be saved.
-    pub(crate) async fn begin_anyway(&self, grants: &MutexGuard<'_, ()>, former: i64, owner: i64) {
-        if let Err(error) = self.begin(grants, former, owner).await {
+    pub(crate) async fn begin_anyway(&self, grants: &MutexGuard<'_, ()>, former: i64, owner: i64) -> Option<Before> {
+        self.begin(grants, former, owner).await.inspect_err(|error| {
             tracing::error!(%error, "the server gets another owner, but not everything of the former one could be ended: cancel unused invitations and helper codes, and give each bot a new key");
-        }
+        }).ok()
     }
 
     pub(crate) fn undo(&self, before: Before) {
