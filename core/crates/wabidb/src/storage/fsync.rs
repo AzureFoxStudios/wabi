@@ -37,7 +37,7 @@
 //! the unit tests for invocation examples.)
 
 use crate::error::{Result, WabiError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::fs::File;
 
 /// Asynchronously fsync a directory.
@@ -104,6 +104,42 @@ pub async fn fsync_dir<P: AsRef<Path>>(path: P) -> Result<()> {
     Ok(())
 }
 
+/// Create `dir`, a folder somewhere inside `root`, so that a power cut cannot
+/// take away its name or the name of any folder between the two.
+///
+/// Fsync of a folder saves the names in it, but nothing promises to save the
+/// folder's own name. So each level's name is saved, by an fsync of the folder
+/// above it, before the next level is created. A crash can then leave at most
+/// one level unsaved, the deepest one there is, and the next call saves it.
+///
+/// `root` must exist; its own name is up to whoever created it.
+pub async fn create_dir_durable(root: &Path, dir: &Path) -> Result<()> {
+    let below = dir
+        .strip_prefix(root)
+        .map_err(|_| WabiError::InternalInvariantViolated {
+            invariant: format!("{} is not inside {}", dir.display(), root.display()),
+        })?;
+    let mut folder = root.to_path_buf();
+    // The folder that holds the name of the level before this one.
+    let mut unsaved: Option<PathBuf> = None;
+    for name in below.components() {
+        let parent = folder.clone();
+        folder.push(name);
+        if !tokio::fs::try_exists(&folder).await? {
+            if let Some(unsaved) = unsaved.take() {
+                fsync_dir(unsaved).await?;
+            }
+            // `create_dir_all` accepts a folder that someone else just made.
+            tokio::fs::create_dir_all(&folder).await?;
+        }
+        unsaved = Some(parent);
+    }
+    if let Some(unsaved) = unsaved {
+        fsync_dir(unsaved).await?;
+    }
+    Ok(())
+}
+
 /// Synchronously fsync a directory. Use this when called from sync code paths
 /// (e.g. during segment recovery on engine startup).
 pub fn fsync_dir_sync<P: AsRef<Path>>(path: P) -> Result<()> {
@@ -163,6 +199,27 @@ mod tests {
         let missing = dir.path().join("nonexistent");
         let result = fsync_dir_sync(&missing);
         assert!(result.is_err(), "expected error for missing directory");
+    }
+
+    #[tokio::test]
+    async fn create_dir_durable_saves_every_new_name_and_the_deepest_old_one() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let saved = |folder: &str| call_log::count(&root.join(folder));
+
+        create_dir_durable(root, &root.join("a/b/c")).await.unwrap();
+        assert!(root.join("a/b/c").is_dir());
+        assert_eq!([saved(""), saved("a"), saved("a/b")], [1, 1, 1]);
+
+        // All there already: only the deepest name could still be unsaved.
+        create_dir_durable(root, &root.join("a/b/c")).await.unwrap();
+        assert_eq!([saved(""), saved("a"), saved("a/b")], [1, 1, 2]);
+
+        // `b` may be unsaved, so its name is saved before `d` goes into it.
+        create_dir_durable(root, &root.join("a/b/d")).await.unwrap();
+        assert_eq!([saved(""), saved("a"), saved("a/b")], [1, 2, 3]);
+
+        assert!(create_dir_durable(&root.join("a"), root).await.is_err());
     }
 
     #[tokio::test]

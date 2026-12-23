@@ -33,6 +33,7 @@ use crate::engine::locks::{DispatchCommit, DispatchItem, ProjectionState, Sequen
 use crate::error::{Result, WabiError};
 use crate::format::record::RecordHeader;
 pub use crate::sequencer::types::ReplayEnvelope;
+use crate::storage::fsync::create_dir_durable;
 use crate::stream_log::segment_writer::SegmentWriter;
 
 pub use types::*;
@@ -878,6 +879,7 @@ async fn get_or_create_writer<'a>(
         // Resolve the directory only when opening a writer: the raw/encoded
         // choice is made once per segment, not on every append.
         let events_dir = stream_events_dir(data_dir, event.stream_kind, stream_id)?;
+        create_dir_durable(data_dir, &events_dir).await?;
         let writer = SegmentWriter::open(&events_dir, stream_id.to_string()).await?;
         writers.insert(stream_id.to_string(), WriterEntry { writer });
     }

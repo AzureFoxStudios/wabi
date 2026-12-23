@@ -12,7 +12,9 @@
 //! 2. fsync of a folder saves the names in it, but not what they lead to.
 //!
 //! So what is saved changes only when there is an fsync, and a test that cuts
-//! the power after each fsync in turn has tried every moment there is.
+//! the power after each fsync in turn has tried every moment between them.
+//! [`FakeDisk::after_power_cut_during`] cuts it in the middle of one: then any
+//! part of what that fsync was saving can be there or not.
 //!
 //! The code under test works on real files and knows nothing of this. This
 //! file defines the C function `fsync`, and the linker uses it for the whole
@@ -20,8 +22,8 @@
 //! fake disk it notes what was saved; any other file gets its real fsync.
 //! [`FakeDisk::after_power_cut`] then builds a disk with only what was saved.
 //!
-//! Limits: a real disk may also keep some of what was never fsynced, in any
-//! order; this one loses all of it. The data folder's own name is taken as
+//! Limits: a real disk may also keep some of what no fsync was asked to save;
+//! this one loses all of it. The data folder's own name is taken as
 //! saved. `File::sync_data` is not seen (WabiDB and its SQLite do not use it).
 //! Linux only, because it reads `/proc/self/fd`.
 
@@ -31,7 +33,7 @@ use std::ffi::{c_int, OsString};
 use std::fs::File;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
@@ -53,8 +55,6 @@ struct Fsync {
     path: PathBuf,
     inode: Inode,
     saved: Saved,
-    /// For a folder: each folder above it, and the name in it that leads here.
-    above: Vec<(Inode, OsString, Inode)>,
 }
 
 struct Recording {
@@ -103,7 +103,6 @@ impl Recording {
     fn note(&mut self, link: &Path, path: PathBuf) -> Option<()> {
         let inode = self.keep_open(link)?;
         let metadata = std::fs::metadata(link).ok()?;
-        let mut above = Vec::new();
         let saved = if metadata.is_dir() {
             let mut names = Names::new();
             for entry in std::fs::read_dir(link).ok()? {
@@ -112,24 +111,13 @@ impl Recording {
                     names.insert(name, inode);
                 }
             }
-            let mut folder = path.as_path();
-            while folder != self.root {
-                let parent = self.keep_open(folder.parent()?)?;
-                above.push((parent, folder.file_name()?.into(), self.keep_open(folder)?));
-                folder = folder.parent()?;
-            }
             Saved::Names(names)
         } else {
             let mut bytes = vec![0; metadata.len() as usize];
             self.open[&inode].read_exact_at(&mut bytes, 0).ok()?;
             Saved::Bytes(bytes)
         };
-        self.fsyncs.push(Fsync {
-            path,
-            inode,
-            saved,
-            above,
-        });
+        self.fsyncs.push(Fsync { path, inode, saved });
         Some(())
     }
 
@@ -142,16 +130,8 @@ impl Recording {
     }
 }
 
-/// Does fsync of a folder also save that folder's own name, and the names of
-/// the folders above it?
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum FolderNames {
-    /// No: `man 2 fsync` does not promise it.
-    AsPromised,
-    /// Yes: ext4, XFS and Btrfs do it (seen by copying a mounted disk image
-    /// right after the fsync and mounting the copy).
-    AsOnLinux,
-}
+/// A disk writes this many bytes, or a multiple of it, as a whole.
+const SECTOR: usize = 512;
 
 /// A temporary folder that stands for a disk.
 pub(crate) struct FakeDisk {
@@ -201,7 +181,7 @@ impl FakeDisk {
 
     /// A new disk with what is left if the power goes right after fsync
     /// number `n`.
-    pub(crate) fn after_power_cut(&self, n: usize, folder_names: FolderNames) -> FakeDisk {
+    pub(crate) fn after_power_cut(&self, n: usize) -> FakeDisk {
         let left = FakeDisk::new();
         let mut paths = vec![left.root.clone()];
         self.recorded(|disk| {
@@ -211,12 +191,6 @@ impl FakeDisk {
                 match &fsync.saved {
                     Saved::Bytes(bytes) => drop(files.insert(fsync.inode, bytes)),
                     Saved::Names(names) => drop(folders.insert(fsync.inode, names.clone())),
-                }
-                if folder_names == FolderNames::AsOnLinux {
-                    for (folder, name, inode) in &fsync.above {
-                        let names = folders.entry(*folder).or_default();
-                        names.insert(name.clone(), *inode);
-                    }
                 }
             }
             let root = std::fs::metadata(&disk.root).unwrap().ino();
@@ -242,6 +216,64 @@ impl FakeDisk {
         }
         left
     }
+
+    /// How many sectors fsync number `n` changed. None if it was of a folder,
+    /// or of a file whose name was not saved yet: then nothing leads to it.
+    pub(crate) fn sectors_changed(&self, n: usize) -> usize {
+        self.half_done(n, |_| true).map_or(0, |half| half.changed)
+    }
+
+    /// A new disk with what is left if the power goes during fsync number `n`,
+    /// when of the sectors it changed only those that `arrived` were written.
+    /// The others are as they were, or zeros where the file has grown.
+    pub(crate) fn after_power_cut_during(
+        &self,
+        n: usize,
+        arrived: impl Fn(usize) -> bool,
+    ) -> FakeDisk {
+        let half = self.half_done(n, arrived).expect("sectors changed");
+        std::fs::write(&half.file, half.bytes).unwrap();
+        File::open(half.file).unwrap().sync_all().unwrap();
+        half.disk
+    }
+
+    fn half_done(&self, n: usize, arrived: impl Fn(usize) -> bool) -> Option<HalfDone> {
+        let (path, new) = self.recorded(|disk| {
+            let fsync = &disk.fsyncs[n - 1];
+            let path = fsync.path.strip_prefix(&disk.root).unwrap().to_path_buf();
+            match &fsync.saved {
+                Saved::Bytes(bytes) => Some((path, bytes.clone())),
+                Saved::Names(_) => None,
+            }
+        })?;
+        let disk = self.after_power_cut(n - 1);
+        let file = disk.path().join(path);
+        let mut bytes = std::fs::read(&file).ok()?;
+        bytes.resize(new.len(), 0);
+        let mut changed = 0;
+        for (old, new) in bytes.chunks_mut(SECTOR).zip(new.chunks(SECTOR)) {
+            if old != new {
+                if arrived(changed) {
+                    old.copy_from_slice(new);
+                }
+                changed += 1;
+            }
+        }
+        Some(HalfDone {
+            disk,
+            file,
+            bytes,
+            changed,
+        })
+    }
+}
+
+/// The disk before an fsync, and what one file on it holds halfway through.
+struct HalfDone {
+    disk: FakeDisk,
+    file: PathBuf,
+    bytes: Vec<u8>,
+    changed: usize,
 }
 
 impl Drop for FakeDisk {
@@ -257,7 +289,7 @@ fn only_what_was_fsynced_survives() {
     let folder = File::open(disk.path()).unwrap();
     let note = disk.path().join("note");
     let left = |name: &str| {
-        let left = disk.after_power_cut(disk.fsyncs(), FolderNames::AsPromised);
+        let left = disk.after_power_cut(disk.fsyncs());
         std::fs::read_to_string(left.path().join(name)).ok()
     };
 
@@ -282,6 +314,27 @@ fn only_what_was_fsynced_survives() {
         left("renamed").unwrap(),
         "old",
         "the new name is saved, the new bytes are not"
+    );
+}
+
+/// The power goes while a file grows from one sector to three.
+#[test]
+fn an_unfinished_fsync_saves_any_part_of_the_file() {
+    let disk = FakeDisk::new();
+    let note = disk.path().join("note");
+    std::fs::write(&note, [1; SECTOR]).unwrap();
+    File::open(&note).unwrap().sync_all().unwrap();
+    File::open(disk.path()).unwrap().sync_all().unwrap();
+    assert_eq!(disk.sectors_changed(1), 0, "no name leads to the file yet");
+
+    let new = [[1; SECTOR], [2; SECTOR], [3; SECTOR]].concat();
+    std::fs::write(&note, &new).unwrap();
+    File::open(&note).unwrap().sync_all().unwrap();
+    assert_eq!(disk.sectors_changed(3), 2);
+    let left = disk.after_power_cut_during(3, |sector| sector == 1);
+    assert_eq!(
+        std::fs::read(left.path().join("note")).unwrap(),
+        [[1; SECTOR], [0; SECTOR], [3; SECTOR]].concat()
     );
 }
 
@@ -357,10 +410,29 @@ fn has(engine: &WabiDbEngine, n: usize) -> bool {
     })
 }
 
+/// Start WabiDB on what a power cut left. It must start, still have every
+/// message that was confirmed by then, and accept a new one.
+async fn check(left: FakeDisk, moment: &str, confirmed: impl Iterator<Item = usize>) {
+    let engine = match open(left.path()).await {
+        Ok(engine) => engine,
+        Err(error) => panic!("{moment}: WabiDB does not start: {error}"),
+    };
+    for n in confirmed {
+        assert!(
+            has(&engine, n),
+            "{moment}: message {n} was confirmed, but it is gone"
+        );
+    }
+    if let Err(error) = send(&engine, 999).await {
+        panic!("{moment}: WabiDB accepts no new message: {error}");
+    }
+    engine.close_for_tests().await.unwrap();
+}
+
 /// Run WabiDB twice, with a checkpoint in the middle of each run. Then go back
-/// and cut the power after every fsync there was. Each time WabiDB must start,
-/// still have every message it had confirmed by then, and accept a new one.
-async fn cut_the_power_everywhere(folder_names: FolderNames) {
+/// and cut the power after every fsync there was.
+#[tokio::test]
+async fn confirmed_messages_survive_a_power_cut_between_any_two_fsyncs() {
     let disk = FakeDisk::new();
     // For each message, how many fsyncs had finished when it was confirmed.
     let mut confirmed: Vec<usize> = Vec::new();
@@ -380,41 +452,44 @@ async fn cut_the_power_everywhere(folder_names: FolderNames) {
     }
 
     for cut in 0..=disk.fsyncs() {
-        let moment = disk.moment(cut);
-        let left = disk.after_power_cut(cut, folder_names);
-        let engine = match open(left.path()).await {
-            Ok(engine) => engine,
-            Err(error) => panic!("{moment}: WabiDB does not start: {error}"),
-        };
-        for (n, _) in confirmed
-            .iter()
-            .enumerate()
-            .filter(|(_, fsyncs)| **fsyncs <= cut)
-        {
-            assert!(
-                has(&engine, n),
-                "{moment}: message {n} was confirmed, but it is gone"
-            );
-        }
-        if let Err(error) = send(&engine, confirmed.len()).await {
-            panic!("{moment}: WabiDB accepts no new message: {error}");
-        }
-        engine.close_for_tests().await.unwrap();
+        let by_then = (0..confirmed.len()).filter(|n| confirmed[*n] <= cut);
+        check(disk.after_power_cut(cut), &disk.moment(cut), by_then).await;
     }
 }
 
+/// Send messages many at once, so that one fsync saves several commits, and one
+/// at a time. Then go back and cut the power during every fsync there
+/// was, each time with other parts of it saved.
 #[tokio::test]
-async fn confirmed_messages_survive_a_power_cut_at_any_moment() {
-    cut_the_power_everywhere(FolderNames::AsOnLinux).await;
-}
+async fn confirmed_messages_survive_a_power_cut_during_any_fsync() {
+    let disk = Arc::new(FakeDisk::new());
+    let engine = Arc::new(open(disk.path()).await.unwrap());
+    // Each message, and how many fsyncs had finished when it was confirmed.
+    let mut confirmed: Vec<(usize, usize)> = Vec::new();
+    for burst in [12, 1, 1, 12] {
+        let mut sending = tokio::task::JoinSet::new();
+        for n in confirmed.len()..confirmed.len() + burst {
+            let (disk, engine) = (disk.clone(), engine.clone());
+            sending.spawn(async move {
+                send(&engine, n).await.unwrap();
+                (n, disk.fsyncs())
+            });
+        }
+        confirmed.extend(sending.join_all().await);
+    }
+    let engine = Arc::into_inner(engine).unwrap();
+    engine.close_for_tests().await.unwrap();
 
-/// KNOWN GAP. WabiDB creates `global/commit-index` and
-/// `streams/<kind>/<stream>/events` and fsyncs only the innermost folder, so
-/// the names of the folders above are never promised to be saved. ext4, XFS
-/// and Btrfs save them anyway. Once WabiDB fsyncs them itself this test stops
-/// panicking: then remove the `should_panic` line.
-#[tokio::test]
-#[should_panic(expected = "was confirmed, but it is gone")]
-async fn known_gap_names_of_new_folders_are_never_fsynced() {
-    cut_the_power_everywhere(FolderNames::AsPromised).await;
+    for n in 1..=disk.fsyncs() {
+        let sectors = disk.sectors_changed(n);
+        // Every combination of the first four sectors; the others follow them.
+        // All of them saved is a finished fsync, which the test above covers.
+        for saved in 0..(1_usize << sectors.min(4)).saturating_sub(1) {
+            let left = disk.after_power_cut_during(n, |sector| saved >> (sector % 4) & 1 == 1);
+            let moment =
+                format!("{}, sectors {saved:b}", disk.moment(n)).replace("after", "during");
+            let by_then = confirmed.iter().filter(|(_, at)| *at < n).map(|(m, _)| *m);
+            check(left, &moment, by_then).await;
+        }
+    }
 }

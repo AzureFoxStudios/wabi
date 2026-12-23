@@ -556,7 +556,11 @@ impl AppState {
 
         // Open the WabiDB engine. This is the new source of truth.
         let wdb_data_dir = PathBuf::from(&config.data_dir).join("wabidb");
-        std::fs::create_dir_all(&wdb_data_dir)?;
+        wabidb::storage::fsync::create_dir_durable(
+            std::path::Path::new(&config.data_dir),
+            &wdb_data_dir,
+        )
+        .await?;
 
         // If a peer endpoint is configured, enable replication.
         let peer_endpoint = std::env::var("WABIDB_PEER_ENDPOINT")
