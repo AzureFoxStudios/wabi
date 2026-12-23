@@ -220,6 +220,8 @@ try {
 		await place.locator('.composer').getByText('kiln-plan.txt').first().waitFor();
 	};
 	await draftIn(chatDock);
+	const grounds = await chatDock.locator('.chat-container').evaluate(chat => [chat, chat.querySelector('.stream-day')].map(node => getComputedStyle(node).backgroundColor));
+	assert.equal(grounds[1], grounds[0], 'the day line has the ground of its chat');
 	await chatDock.getByRole('button', { name: 'Float over the page', exact: true }).click();
 	await draftIn(chatFloat);
 	await page.waitForTimeout(400);
