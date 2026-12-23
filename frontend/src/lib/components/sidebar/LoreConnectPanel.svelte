@@ -214,6 +214,7 @@
 		<section>
 			<h3>{$_('lpanel.sync_title')}</h3>
 			<p><code>wabi-sync</code> {$_('lpanel.sync_desc_1')} {$_('lpanel.sync_desc_2')}</p>
+			{#if turnedAway}<p class="turned-away" role="status">{$_('lpanel.tunnel_closed')}</p>{/if}
 			<ol>
 				{#each syncCommands as cmd (cmd.label)}
 					<li><span>{cmd.label}</span><div class="value"><code class="lore-connect-cmd-code">{cmd.code}</code>{@render copy(cmd.code, cmd.label, cmd.label)}</div></li>
@@ -222,7 +223,6 @@
 			<div class="facts">
 				<label for="lore-connect-server">{$_('lpanel.server_url')}</label>
 				<div class="value"><input id="lore-connect-server" type="url" placeholder="https://example.com" bind:value={serverUrl} />{@render copy(serverUrl, 'server', $_('lpanel.server_url'))}</div>
-				{#if turnedAway}<p class="wide">{$_('lpanel.tunnel_closed')}</p>{/if}
 				<label for="lore-connect-repo">{$_('server_policy.channel_id')}</label>
 				<div class="value"><input id="lore-connect-repo" type="text" placeholder={repoName ? $_('lpanel.repo_prefix', { values: { name: repoName } }) : $_('lpanel.repo_id_ph')} value={repoIdText} readonly />{@render copy(repoIdText, 'repo', $_('server_policy.channel_id'))}</div>
 			</div>
@@ -240,6 +240,7 @@
 	p { max-width: 64ch; margin: 0; color: var(--w-mute); font: var(--w-t-small); text-wrap: pretty; }
 	p strong { color: var(--w-text); font-weight: 600; }
 	.bad { color: var(--w-danger); }
+	.turned-away { color: var(--w-text); }
 	p code { color: var(--w-text); font: var(--w-t-mono); }
 	.line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 	/* A value to copy: one sunk line with its buttons inside it. */
@@ -255,5 +256,4 @@
 	li { display: grid; gap: 6px; font: var(--w-t-label); }
 	.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; align-items: center; }
 	.facts label { color: var(--w-mute); font: var(--w-t-small); }
-	.facts .wide { grid-column: 2; }
 </style>
