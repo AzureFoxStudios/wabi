@@ -328,7 +328,7 @@ pub(super) struct TakeOut {
 
 /// Staff take a member's AI out of a community room they can open themselves.
 /// Only a channel ban keeps it out: it can be let in again.
-pub(super) async fn remove_from_room(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(bot): Path<u64>, Json(input): Json<TakeOut>) -> Response {
+pub(super) async fn remove_from_room(State(state): State<Arc<AppState>>, _signed_in: AuthUser, headers: HeaderMap, Path(bot): Path<u64>, Json(input): Json<TakeOut>) -> Response {
     let (actor, _) = match super::server_center::staff_auth(&headers, &state).await {
         Ok(staff) => staff,
         Err(response) => return response,
