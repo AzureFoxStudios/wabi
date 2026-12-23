@@ -572,7 +572,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
 	const MOBILE_EDGE_SWIPE_MAX_MS = 700;
-	const SERVER_RAIL_WIDTH = 92;
+	const SERVER_RAIL_WIDTH = 84;
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&

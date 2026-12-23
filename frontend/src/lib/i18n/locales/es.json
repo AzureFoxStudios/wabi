@@ -1334,12 +1334,12 @@
     }
   },
   "rail": {
-    "servers": "Servidores",
     "add_or_switch": "Añadir o cambiar de servidor",
     "admin_dashboard": "Panel de administración",
     "saved_servers": "Servidores guardados",
     "current_server": "servidor actual",
-    "unread": "{count} sin leer"
+    "unread": "{count} sin leer",
+    "folder": "Carpeta {name}"
   },
   "voice": {
     "stop_recording": "Detener grabación",

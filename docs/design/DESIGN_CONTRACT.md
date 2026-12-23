@@ -490,7 +490,7 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 ## 8. Surfaces
 
 ### 8.1 Shell and left sidebar ([chat-desktop](reference/chat-desktop-wabi-ink.png))
-Grid `[sidebar 264 | stage 1fr | panel 304 (optional) | rail 44]` at `100dvh`; the rail and pinned panel keep the current fixed-position mechanics (`.app-container.rail-on` reserves `--w-rail-w + --w-dock-w`). The server rail (saved servers) stays left of the sidebar only when more than one server is saved.
+Grid `[sidebar 264 | stage 1fr | panel 304 (optional) | rail 44]` at `100dvh`; the rail and pinned panel keep the current fixed-position mechanics (`.app-container.rail-on` reserves `--w-rail-w + --w-dock-w`). The server rail (saved servers) stays left of the sidebar only when more than one server is saved. It is 84px and starts at the top, with no header band: 76px tiles of a 40px stamp over the server's name (`--w-t-caption`), the stamp being its icon or its serif initial in the server's own colour (`serverTint` through `inkFor`). The current server is a `--w-raise` tile with a 2px `--w-sig` ring round the stamp. A folder opens the menu (§7.4) beside its tile: the list scrolls, so nothing may be drawn over the sidebar from inside it.
 
 Sidebar, top to bottom:
 1. **Masthead row A (56):** 26px ensō in `--w-sig`, then "Common Ground" serif 18/600 (ellipsis via 'Wabi Ellipsis'). The ensō + name block is the **Server home** button (40px tall, hover `--w-raise`, `aria-current="page"` on Server home). Then a 32px "Switch server" icon button (chevrons up/down).
