@@ -9,6 +9,14 @@
 //! - POST /api/bot/member-ai/pause {botUserId, paused}   its keeper or the owner;
 //!   to resume needs step-up
 //! - POST /api/bot/member-ai/retire {botUserId}          the owner, for good
+//! - POST /api/bot/member-ai/connect, /disconnect, GET /connections: the keeper
+//!   signs it in; see `super::member_ai_connect`
+//! - POST /api/bot/member-ai/channel-access              the keeper chooses its
+//!   rooms; see `super::member_ai_rooms`
+//! - GET  /api/bot/member-ai/audit?botUserId=            its log for its keeper;
+//!   see `super::member_ai_log`
+//! - POST /api/bot/member-ai/wake                        who may call it; see
+//!   `super::member_ai_wake`
 //! - POST /api/server-center/ai-accounts/{botUserId}/remove-from-room {channelId, reason}
 //!   staff above the keeper
 //!
@@ -47,18 +55,29 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/deny", post(deny))
         .route("/pause", post(pause))
         .route("/retire", post(retire))
+        .route("/connect", post(super::member_ai_connect::connect))
+        .route("/connections", get(super::member_ai_connect::connections))
+        .route("/disconnect", post(super::member_ai_connect::disconnect))
+        .route("/channel-access", post(super::member_ai_rooms::channel_access))
+        .route("/audit", get(super::member_ai_log::audit))
+        .route("/wake", post(super::member_ai_wake::wake))
 }
 
-fn unreadable() -> AppError {
+pub(super) fn unreadable() -> AppError {
     AppError::ServiceUnavailable(UNREADABLE.into())
 }
 
-fn not_changed(error: SidecarError) -> AppError {
+pub(super) fn not_changed(error: SidecarError) -> AppError {
     tracing::error!(%error, "members' AIs");
     match error {
         SidecarError::Unreadable(_) => unreadable(),
         SidecarError::NotSaved(_) => AppError::Internal("the change could not be saved to bot_requests.json".into()),
     }
+}
+
+/// The same answer for somebody else's AI and for none.
+pub(super) fn not_yours() -> AppError {
+    AppError::NotFound("No such AI of yours".into())
 }
 
 fn all(state: &AppState) -> Result<Vec<Request>> {
@@ -67,7 +86,7 @@ fn all(state: &AppState) -> Result<Vec<Request>> {
 }
 
 /// Only a registered person has requests. Guests and bots are told so.
-async fn require_member(state: &AppState, auth: &AuthUser) -> Result<()> {
+pub(super) async fn require_member(state: &AppState, auth: &AuthUser) -> Result<()> {
     if auth.is_bot || auth.is_guest || auth.user_id <= 0 || !is_member_in_good_standing(state, auth.user_id as u64).await? {
         return Err(AppError::Forbidden("Only registered members can have an AI of their own".into()));
     }
@@ -100,7 +119,11 @@ async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
     require_member(&state, &auth).await?;
     let own: Vec<Value> = all(&state)?.iter()
         .filter(|request| request.member_user_id == auth.user_id as u64)
-        .map(view)
+        .map(|request| {
+            let mut row = view(request);
+            row["lastUsedAt"] = json!(request.bot_user_id.and_then(|bot| state.member_ai_use.last(bot)));
+            row
+        })
         .collect();
     Ok(Json(json!({ "requests": own })))
 }
@@ -117,6 +140,7 @@ fn view(request: &Request) -> Value {
         "pausedByKeeper": request.paused_by_keeper,
         "pausedByOwner": request.paused_by_owner,
         "retiredAt": request.retired_at,
+        "wake": request.wake,
     })
 }
 
@@ -231,8 +255,6 @@ async fn pause(State(state): State<Arc<AppState>>, auth: AuthUser, headers: Head
     let (by_owner, saved) = state.keeper_bot_operation(auth, stepup, move |state| async move {
         let _membership = membership;
         let _deciding = state.member_ais.deciding.lock().await;
-        // The same answer for somebody else's AI and for none.
-        let not_yours = || AppError::NotFound("No such AI of yours".into());
         state.member_ais.refresh();
         let ai = match state.member_ais.of(bot) {
             Ok(ai) => ai.ok_or_else(not_yours)?,
@@ -299,6 +321,7 @@ async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which):
         };
         // First its key, so that it has stopped whatever happens next.
         state.bot_registry.disable(bot).await?;
+        super::member_ai_connect::forget(&state, bot).await;
         let mut rooms = Vec::new();
         for channel in state.wdb.list_channels(Some(bot)).await? {
             if !crate::channel_access::is_conversation(channel.channel_kind) && take_out(&state, bot, &channel.channel_id).await? {

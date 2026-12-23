@@ -58,6 +58,8 @@ pub struct AuditEvent {
     /// `sponsor_shared`, `sponsor_unshared` (with one Project), `sponsors_reset`,
     /// `created` (a new bot),
     /// `member_ai_approved`, `member_ai_retired` (a member's own AI),
+    /// `wake_settings_changed` (who may call it, by its keeper or the owner),
+    /// `ai_connected`, `ai_disconnected` (its keeper made or ended an address for an app),
     /// `member_ai_paused`, `member_ai_resumed` (by its keeper or the owner; a
     /// `channel_revoked` can also be staff who took it out of a room),
     /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,

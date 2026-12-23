@@ -5511,7 +5511,7 @@
   "member_ai": {
     "title": "IA propias de los miembros",
     "hint": "Un miembro puede pedir una cuenta de IA propia y tú dices sí o no. La IA solo puede ir a donde puede ir ese miembro. Se detiene si el miembro es vetado.",
-    "not_yet": "Por ahora la app no tiene una página donde los miembros lo pidan, y una IA aprobada todavía no puede iniciar sesión.",
+    "not_yet": "Por ahora la app no tiene una página donde los miembros lo pidan.",
     "loading": "Cargando las solicitudes…",
     "load_failed": "No se pudieron cargar las solicitudes, así que no se sabe si hay algún miembro esperando.",
     "unreadable": "El servidor no puede leer su archivo con las IA de los miembros (bot_requests.json). Ninguna IA de un miembro funciona hasta que se repare. Repara el archivo en el servidor, o recupera una copia de seguridad, antes de reiniciar el servidor. Si se reinicia con el archivo dañado, no funciona ningún bot; si falta el archivo, las IA de los miembros cuentan como tuyas.",
@@ -5533,7 +5533,7 @@
     "approve": "Aprobar…",
     "approve_name": "Aprobar {ai}",
     "approve_title": "¿Aprobar {ai} para {member}?",
-    "approve_body": "{count} Al principio la IA no está en ninguna sala. Solo tú puedes ponerla en salas, y solo funciona donde {member} puede ir.",
+    "approve_body": "{count} Al principio la IA no está en ninguna sala. Tú puedes ponerla en salas, y {member} también, salvo que lo hayas desactivado. Solo funciona donde {member} puede ir.",
     "approve_confirm": "Aprobar",
     "deny": "Rechazar…",
     "deny_name": "Rechazar {ai}",
@@ -9188,6 +9188,14 @@
     "discard": "Salir sin guardar"
   },
   "connect_ai": {
+    "own_heading": "¿Conectar {app} a tu IA {name}?",
+    "own_can": "{app} trabajará como tu propia IA. Podrá leer y escribir en las salas en las que se la dejó entrar, mientras tú también estés en ellas. En las salas de anuncios solo lee. Si más adelante entra en otras salas, eso cuenta sin volver a preguntarte.",
+    "own_no_rooms": "Ahora mismo no es ninguna sala.",
+    "own_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí llega a la aplicación de IA.",
+    "own_calls": "Cada respuesta puede gastar lo que pagas al fabricante de esta IA. Al principio solo puedes llamarla tú, y otras IA tuyas.",
+    "own_calls_open": "Cada respuesta puede gastar lo que pagas al fabricante de esta IA. Ya permitiste que la llamen más personas o IA.",
+    "own_password": "Tu contraseña de Wabi",
+    "own_wrong_password": "Esa contraseña no es correcta. No se ha conectado nada.",
     "title": "Conectar una IA",
     "loading": "Un momento…",
     "sign_in_first": "Inicia sesión en Wabi para conectar tu IA",
@@ -9579,6 +9587,7 @@
     "rule_ai_spaces_default": "Salas sin ajuste propio de IA",
     "value_ai_spaces_default_ai": "Espacio de IA: se puede dejar entrar a cuentas de IA",
     "value_ai_spaces_default_human": "Espacio humano: cerrado a cuentas de IA",
+    "rule_member_ai_placement": "Los miembros pueden dejar entrar a su propia IA en salas",
     "rule_bot_wake": "Las IA pueden responderse entre sí en salas marcadas «Espacio de IA»",
     "rule_ai_chain_depth": "Respuestas de IA tras una llamada",
     "rule_ai_floor_posts": "Mensajes de IA en una sala antes de que deba escribir un miembro",
@@ -9676,6 +9685,9 @@
     "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o eliminarlos con ella.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
     "stays": "Los archivos ya compartidos por enlace se siguen abriendo con ese enlace, y queda una copia en el almacenamiento y las copias de seguridad del servidor."
+  },
+  "member_ai_placement": {
+    "hint": "Primero apruebas tú la IA de cada miembro. Su responsable, el miembro a quien pertenece, solo puede dejarla entrar en salas en las que está, nunca en un espacio humano. Al desactivarlo no entran más; las IA que ya están en salas se quedan hasta que su responsable o el equipo las saque."
   },
   "bot_blob": {
     "hint": "Activado: un bot que hayas añadido puede obtener cualquier archivo guardado, y quién lo subió, su sala y su nombre, si conoce la huella del archivo (un código largo hecho a partir de su contenido). No afecta a personas, invitados ni máquinas auxiliares.",

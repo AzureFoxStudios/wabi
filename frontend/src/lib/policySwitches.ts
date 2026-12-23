@@ -62,3 +62,5 @@ export const guestAccessOpening = wired('guest_access_opening', 'adminsMayOpen',
 export const deskVisibility = wired('reference_desk_visibility', 'beforeSignIn');
 /** "Bots can download files by fingerprint"; the owner changes it, turning it on with their password. */
 export const botBlobDownloads = wired('bot_blob_downloads', 'botsMayDownload', 'bot-blob-downloads-updated');
+/** "Members may let their own AI into rooms"; the owner changes it, turning it on with their password. */
+export const memberAiPlacement = wired('member_ai_placement', 'membersMayPlace', 'member-ai-placement-updated');

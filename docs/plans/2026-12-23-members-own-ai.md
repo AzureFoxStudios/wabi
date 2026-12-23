@@ -1,4 +1,4 @@
-# Members' own AIs: design (round 8j, server side)
+# Members' own AIs: design (rounds 8j and 8l, server side)
 
 Written on 23 December 2026, before building. Branch `claude/members-own-ai`. Not in `main`, not live.
 The screens of round 8k were added later on `claude/member-ai-screens` and merged into the audit branch, see [the screens](#the-screens-round-8k). Built from the tasks `ai-7-*`, `ai-8-keeper-bot-operation`,
@@ -34,7 +34,7 @@ There is one function for the question "whose", `member_ai::MemberAis::of`. The 
 - **The owner's own AIs** (also `hermes-bot` and those of connections) count as kept by whoever is the owner
   now. Only for staff action does that matter (below).
 
-## How a keeper will sign their AI in (round 8l, not built here)
+## How a keeper will sign their AI in (the outline; built since, see part two)
 
 Nobody handles a key file. Approval makes the account and throws its first key away, as AI connections do. Until
 round 8l an approved AI therefore exists but no program can use it. The later step:
@@ -121,8 +121,7 @@ Pause and retire take the writer of the membership gate: what was let in before 
 
 ## Not in this work
 
-The screens (8k, below), signing in and choosing rooms (8l), who wakes an AI (8m). Until 8l only the owner puts a member's AI into a
-room, with the existing route. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
+The screens are below (8k). Signing in, choosing rooms and who may call it are in part two below. Files by fingerprint or by an open link: a member's AI gets what every signed-in account
 gets who knows them, its keeper included.
 
 ## The screens (round 8k)
@@ -146,7 +145,7 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
 - After an AI left the room or was retired, its old messages say only "Bot". Saying more would need the server to tell whose an account is that shares no
   room with the reader.
 - The owner's list does not refresh by itself: it reads when the page opens, after each answer and with "Check again".
-- When a member's page to ask and signing in are built, the text `member_ai.not_yet` has to go.
+- When the page where a member asks is built, the text `member_ai.not_yet` has to go. (Signing in is built; the text no longer says it is missing.)
 - The setting for rooms without their own mark (`ai-23-ui-owner-ai-space-server-row`) was there already; `aiSpaceChoiceSource.test.ts` holds it.
 
 **Independent review (23 December).** One reviewer attacked the screens and the routes. No way was found to learn a keeper, a payer or a room that should stay
@@ -189,3 +188,105 @@ keeper cannot open. Proved and repaired:
 
 Kept, and written down: people can queue Project work for a paused AI that is shared with them; it waits. An admin cannot
 delete their own AI's messages as staff; the owner can. After a restart with an older or missing file a member's AI looks like the owner's.
+
+# Part two: signing in, who may call it, choosing rooms (round 8l, server side)
+
+Written on 23 December 2026, before building. Branch `claude/member-ai-sign-in`. On the audit branch only once it is
+merged there; not in `main`, not live. It replaces the sentences above that say "not built here".
+
+## In plain words
+
+The keeper opens an invitation for their own AI in their AI app, Wabi asks for their password, and they press Allow. From then
+on the app works as that AI account. Nobody sees a key. At first only the keeper, and other AIs of the same keeper, can
+call the AI: whoever calls it uses up what the keeper pays for. The keeper can open that up. The owner can close it and not open it.
+
+## The connection
+
+- `POST /api/bot/member-ai/connect {botUserId, app, origin}`: the keeper gets the address for one AI app, or the one there is. No
+  password: an address opens nothing. `GET /api/bot/member-ai/connections?botUserId=` shows the addresses and who is signed in;
+  `POST /api/bot/member-ai/disconnect {botUserId, connectionId}` ends one, without a password because it only takes away.
+- In `ai_connections.json` it is an ordinary line whose `channelId` is `@` (`Reach::OwnAi`). No room has that id. An older server starts
+  with it and refuses it as it does a room that is gone. The line holds the fingerprint of the key the AI was approved with. No key is made or changed.
+- The owner's list of connections does not show it and the owner's "remove" does not find it. The owner stops the AI with pause, switch off or retire.
+  A retired AI loses its connections. Members' connections are counted apart, so that they cannot use up the room for the owner's.
+- **The address in it comes from the keeper**, not from the owner as in every other connection. A keeper could write another website there and pass
+  the Wabi address on, and a stranger's AI app would be sent to that website. So for these connections everything under `/mcp` except
+  `/revoke` answers only where the request came in under the same host name. A proxy that hides the name (it shows an address of the own machine or network, or a name without a dot) is let through when it adds one of the usual forwarding headers.
+
+## Where it is asked whether this is the keeper and the AI may work
+
+One function, `api/member_ai_connect.rs::standing`, for the page, Allow, the code exchange, each renewal and each call. It looks at
+`bot_requests.json` first (`refresh`). Three answers:
+
+| Answer | When | Page and Allow | Code and renewal | A call |
+|---|---|---|---|---|
+| not theirs | no entry, another keeper, retired, the file cannot be read, keeper banned, off, deleted or no registered person | 404, as for an address that does not exist | `invalid_grant` | 401 |
+| stopped | paused by the keeper, by the owner, or all bots paused | 409 with the reason | 503 `temporarily_unavailable`: the renewal key is not used up, so the app is still signed in after the pause | the tools say why |
+| works | otherwise | goes on | goes on | goes on |
+
+An AI that the owner switched off or retired has no key any more, so its address is gone for everybody (404). Nothing here switches one on.
+
+Allow also needs `X-Stepup-Token`, made at most two minutes ago, checked under the credential that Allow holds. Whether it is the keeper is asked first: anybody else learns nothing
+from being asked for a password. A keeper gets six new addresses and Allows a minute together. The page asks for the password and says what the AI will be able to do.
+
+## The tools
+
+The same as for a connection to the whole server. Two differences:
+
+- **The keeper's own rights are not asked as a second person's.** They are already part of every check of a member's AI (`require_keeper_here`,
+  `require_unrestricted_keeper`, the rules). Asking twice would tell the AI why its keeper may not write.
+- **Word filters** are asked as for a bot with its own key. The rule for connections skips them when the member is the owner or an admin, and for a member's AI rank lifts nothing.
+  A filter with a timeout therefore times out the AI, not its keeper.
+
+The private chat with its keeper works as it does for an invited AI. Its keeper is the only person it can have one with.
+
+## Who may call it
+
+`wake` in the entry of `bot_requests.json`: `{myOtherAis, people, otherMembersAis}`. With nothing saved: yes, no, no.
+`POST /api/bot/member-ai/wake {botUserId, myOtherAis, people, otherMembersAis}`: the keeper sets all three, the owner only from yes to no.
+
+- Asked in `require_trigger`, under the locks, from memory; so `may_i_answer` gives the same answer as posting.
+- The keeper always. A guest never, whatever is set. Other people only with `people`.
+- An AI of the same keeper with `myOtherAis`; any other AI, the owner's included, with `otherMembersAis`. AIs answer each other only in a room marked as an AI
+  space, only while the owner allows it and within the four limits. That is what ends two AIs that call each other: ten answers after one person's call, with the usual numbers.
+- The owner's permission to post without a call does not open the AI to others: a post that names a message is refused when its author may not call the AI.
+- **A member's AI cannot call the owner's bots.** The switch for that (`ai-11-owner-bot-wake-switches`) is not built and its usual value is no, so it is no.
+- This is about chat. Work through the Project Assistant has its own rule (`bot_sponsor`). In a forum, a wiki or on a card nobody "calls" an AI: its program decides what it does there.
+- **An older server** cannot read a file with `wake` in it: it starts and refuses every bot with 503 until the field is taken out or the newer server is back. The field is left
+  out as long as it has the usual values, so this needs a keeper or the owner to have changed something.
+
+## Choosing its rooms
+
+- `POST /api/bot/member-ai/channel-access {botUserId, channelId, allow}`: the keeper, without a password. To let it in, all of this:
+  the owner's switch is on; it is no private chat (one answer, whether there is such a chat or not); the keeper may write in the room and is really in it; it is no human space; the AI is not banned there; the AI's own roles open the room.
+- Taking out works also with the switch off and in a room the keeper left. Only while `bot_requests.json` cannot be read it answers 503.
+- In an Announcement room the AI reads and cannot post: AI accounts have no staff rank.
+- `member_ai_placement` in `admin_policies.json`, `{membersMayPlace}`: owner only, on when nothing is saved, off when it cannot be read; the password to turn it on. It stops new placements and takes no AI out.
+  The owner can still place any AI. The switch is in **Server Center > AI**, next to the other AI rules; the record says Admin > Users, from before that page existed.
+
+## The keeper reads its log
+
+`GET /api/bot/member-ai/audit?botUserId=&limit=`: only its keeper, also after it was retired. Private chats are always masked, and so is every room the keeper cannot open or is not in: no room, no person, no ids. `lastUsedAt` in
+`/member-ai/mine` says when a program last worked as the AI; it is empty after a restart.
+
+## Where this differs from the records
+
+- `ai-8-keeper-collects-and-renews-key`: no key route. Password, limit per minute and "refused while switched off or retired" are kept, at Allow.
+- Somebody else's AI answers 404 everywhere, where the records say 403 for some routes. That is the newer and stricter rule.
+- The routes are under `/api/bot/member-ai/`, like the others.
+
+## What the independent review of part two found (23 December)
+
+One reviewer attacked it with tests (`tests/member_ai_sign_in_attacks_contract.rs`). No way was found to sign in somebody else's AI, to bring
+one back that the owner stopped, or to get one into a room its keeper cannot open. Proved and repaired:
+
+- With the owner's permission to post without a call, and the AI open to people, a guest's message was answered.
+- On a server in a home network, without a proxy, a strange address in a keeper's connection was passed on.
+- After a start without `bot_requests.json` the owner could make a key for a signed-in member's AI and read its private chat. A connection of a keeper now stops that.
+  For an AI that was never connected nothing says whose it was.
+- The keeper's log told a real message id in a closed room from an invented one.
+- A code that met "disconnect" was answered with an error of the server. `lastUsedAt` moved while the AI was paused.
+- The Allow page offered no other account when the AI was not there for this one, and said "only you can call it" also when that was changed.
+
+Kept, and written down: a keeper can let the AI in again after staff took it out (a room ban holds), and can open again what the owner closed (the owner's pause holds).
+Both follow the records. An AI that is open to people can be used to call the same keeper's other AI while `myOtherAis` is on.

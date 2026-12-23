@@ -274,6 +274,14 @@ impl BotRegistry {
         self.inner.read().await.bots.get(&bot_user_id).is_some_and(|record| record.enabled)
     }
 
+    /// The fingerprint a new connection for this bot is tied to; `None` while the bot
+    /// is switched off. Waits on the registry lock, as `is_enabled`.
+    pub(crate) async fn fingerprint(&self, bot_user_id: u64) -> Option<String> {
+        let guard = self.inner.read().await;
+        let record = guard.bots.get(&bot_user_id).filter(|record| record.enabled && !record.token_hash.is_empty())?;
+        self.healthy.load(Ordering::Acquire).then(|| record.token_hash.clone())
+    }
+
     /// Resolve an opaque `Bot <token>` credential to its bot user_id.
     /// Returns None for unknown, rotated-out, or disabled tokens. Waits on the
     /// registry lock: never call it under a held `BotCredentialGuard`.

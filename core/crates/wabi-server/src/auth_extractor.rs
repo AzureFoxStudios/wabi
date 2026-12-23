@@ -471,6 +471,7 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
         Err(AppError::Unauthorized(_)) => return Ok(None),
         Err(error) => return Err(error),
     }
+    app_state.member_ai_use.note(bot_user_id);
     Ok(Some(AuthUser {
         user_id: bot_user_id as i64,
         username,

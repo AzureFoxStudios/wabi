@@ -5511,7 +5511,7 @@
   "member_ai": {
     "title": "Members' own AIs",
     "hint": "A member can ask for an AI account of their own, and you say yes or no. The AI can go only where that member can go. It stops when the member is banned.",
-    "not_yet": "For now the app has no page where members ask, and an approved AI cannot sign in yet.",
+    "not_yet": "For now the app has no page where members ask.",
     "loading": "Loading the requests…",
     "load_failed": "The requests could not be loaded, so it is not known whether a member is waiting.",
     "unreadable": "The server cannot read its file with members' AIs (bot_requests.json). No member's AI works until it is repaired. Repair the file on the server, or put back a copy from a backup, before you restart the server. After a restart with a damaged file no bot works at all, and with a missing file members' AIs count as yours.",
@@ -5533,7 +5533,7 @@
     "approve": "Approve…",
     "approve_name": "Approve {ai}",
     "approve_title": "Approve {ai} for {member}?",
-    "approve_body": "{count} The AI is in no room at first. Only you can put it into rooms, and only where {member} can go does it work.",
+    "approve_body": "{count} The AI is in no room at first. You can put it into rooms, and so can {member} unless you switched that off. It works only where {member} can go.",
     "approve_confirm": "Approve",
     "deny": "Deny…",
     "deny_name": "Deny {ai}",
@@ -9188,6 +9188,14 @@
     "discard": "Leave without saving"
   },
   "connect_ai": {
+    "own_heading": "Connect {app} to your AI {name}?",
+    "own_can": "{app} will work as your own AI. It can read and write in the rooms it was let into, as long as you are in them yourself. In announcement rooms it only reads. If it is let into other rooms later, that counts without asking you again.",
+    "own_no_rooms": "Right now that is no room.",
+    "own_seen": "Other people in those rooms see what it writes, under the name {name}, not yours. What it reads there goes to the AI app.",
+    "own_calls": "Each answer can use up what you pay the maker of this AI. At first only you, and other AIs of yours, can call it.",
+    "own_calls_open": "Each answer can use up what you pay the maker of this AI. You already let more people or AIs call it.",
+    "own_password": "Your Wabi password",
+    "own_wrong_password": "That password is not right. Nothing was connected.",
     "title": "Connect an AI",
     "loading": "One moment…",
     "sign_in_first": "Sign in to Wabi to connect your AI",
@@ -9579,6 +9587,7 @@
     "rule_ai_spaces_default": "Rooms without their own AI setting",
     "value_ai_spaces_default_ai": "AI space: AI accounts can be let in",
     "value_ai_spaces_default_human": "Human space: closed to AI accounts",
+    "rule_member_ai_placement": "Members may let their own AI into rooms",
     "rule_bot_wake": "AIs may answer each other in rooms marked “AI space”",
     "rule_ai_chain_depth": "AI answers after one call",
     "rule_ai_floor_posts": "AI posts in a room before a member has to write",
@@ -9676,6 +9685,9 @@
     "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or delete them with it.",
     "folder_empty": "{name} is removed for everyone. This can’t be undone.",
     "stays": "Files already shared by link still open by that link, and a copy stays in the server’s storage and backups."
+  },
+  "member_ai_placement": {
+    "hint": "You approve each member's AI first. Its keeper, the member it belongs to, can let it only into rooms the keeper is in, never into a human space. Turning this off stops new placements; AIs already in rooms stay until their keeper or staff take them out."
   },
   "bot_blob": {
     "hint": "On: a bot you added can fetch any stored file, and its uploader, room and name, if it knows the file's fingerprint (a long code made from what is in the file). People, guests and helper machines are not affected.",
