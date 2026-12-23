@@ -1,4 +1,5 @@
 import { getApiBase, fetchWithTimeout } from './utils';
+import { uploadTimeoutMs } from '$lib/apiRequest';
 import { getSocket } from '$lib/socketConnection';
 
 export interface LoreRepo {
@@ -258,10 +259,12 @@ export async function uploadLoreFile(
 		'Content-Type': 'application/octet-stream'
 	};
 	if (ifMatch !== undefined) headers['If-Match'] = ifMatch === null ? '""' : `"${ifMatch}"`;
+	const body = typeof file === 'string' ? file : await file.arrayBuffer();
 	const res = await fetchWithTimeout(url, {
 		method: 'PUT',
 		headers,
-		body: typeof file === 'string' ? file : await file.arrayBuffer()
+		body,
+		timeoutMs: uploadTimeoutMs(typeof body === 'string' ? body.length : body.byteLength)
 	});
 	if (!res.ok) {
 		const err = await res.json().catch(() => ({}));
