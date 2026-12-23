@@ -30,10 +30,10 @@
 	tone="info"
 	class="embed-notice"
 	title={$_(file ? 'embed_notice.file_title' : 'embed_notice.title', { values: { name } })}
-	text={$_(file ? 'embed_notice.file_text' : 'embed_notice.text')}
+	text={$_(file ? 'embed_notice.file_text' : upload ? 'embed_notice.save_text' : 'embed_notice.text')}
 >
 	{#snippet actions()}
-		{#if upload}<button type="button" class="w-btn w-btn--sm" onclick={() => void openUploadAndTell(upload, { view: false, name: fileName })}>{$_('embed_notice.save')}</button>{/if}
+		{#if upload}<button type="button" class="w-btn w-btn--sm" onclick={() => void openUploadAndTell(upload, { save: true, name: fileName })}>{$_('embed_notice.save')}</button>{/if}
 		{#if upload !== href}<a class="w-btn w-btn--sm" data-opens-browser {href} target="_blank" rel="noopener noreferrer">{$_('embed_notice.open')}</a>{/if}
 	{/snippet}
 </Notice>

@@ -179,6 +179,11 @@ const sections = {
     const attach = await link('mail with a file', 'mailto:someone@mail.invalid?attach=/etc/hostname&subject=x');
     const got = await newlyOpened(() => click(attach));
     check('a mail link cannot attach a file of this computer', !got.join().includes('attach'), JSON.stringify(got));
+    const chat = await link('chat with us', 'https://page.invalid/chat');
+    await execute('const at = document.querySelector(arguments[0]); at.removeAttribute("target"); at.href = "xmpp:someone@chat.invalid"', chat);
+    check('another kind of link opens nothing', (await newlyOpened(() => click(chat))).length === 0);
+    check('and Wabi stays', (await here()).startsWith('tauri://localhost') && await seen('.composer__input'), await here());
+    await noToast();
     for (const address of ['file:///etc/hostname', 'steam://run/1', 'javascript:alert(1)', 'data:text/html,x', 'smb://host.invalid/x', '/etc/hostname', 'mailto:', 'tel:../../x']) {
       const answer = await invoke('open_external_url', { url: address });
       check(`nothing else is opened: ${address}`, 'refused' in answer, JSON.stringify(answer));

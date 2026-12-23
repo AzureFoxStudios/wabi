@@ -1559,6 +1559,7 @@
   "outside_link": {
     "failed": "That link couldn’t be opened in your browser.",
     "system_failed": "No program on this computer opened that link.",
+    "refused": "Wabi doesn’t open this kind of link.",
     "file_saved": "The file is saved.",
     "file_downloads": "The file is on its way to your downloads folder.",
     "file_failed": "That file couldn’t be opened. It may be gone, or its link may have run out."
@@ -1569,6 +1570,7 @@
     "open": "Open in browser",
     "file_title": "The desktop app can’t show {name} files",
     "file_text": "Save it, or open this community in your browser to look at it there.",
+    "save_text": "Save it to look at it on this computer.",
     "save": "Save the file"
   },
   "error_page": {

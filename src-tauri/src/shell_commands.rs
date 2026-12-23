@@ -34,7 +34,9 @@ fn mail_link(link: &url::Url) -> Result<url::Url, String> {
     let decode = |part: &str| percent_decode_str(part).decode_utf8().map(|text| text.into_owned());
     let encode = |text: &str| utf8_percent_encode(text, MAIL_TEXT).to_string();
     let unreadable = |_| "unreadable mail link".to_string();
-    let to = decode(link.path()).map_err(unreadable)?;
+    // An encoded comma belongs to one address; a written one stands between two.
+    let people = link.path().split(',').map(decode).collect::<Result<Vec<_>, _>>().map_err(unreadable)?;
+    let to = people.iter().map(|one| utf8_percent_encode(one, MAIL_ADDRESS).to_string()).collect::<Vec<_>>().join(",");
     let mut fields = Vec::new();
     for pair in link.query().unwrap_or_default().split('&') {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
@@ -49,11 +51,11 @@ fn mail_link(link: &url::Url) -> Result<url::Url, String> {
         }
         fields.push(format!("{name}={}", encode(&value)));
     }
-    if to.contains(char::is_control) || (to.is_empty() && fields.is_empty()) {
+    if people.iter().any(|one| one.contains(char::is_control)) || (to.is_empty() && fields.is_empty()) {
         return Err("a mail link needs somebody to write to".into());
     }
     let query = if fields.is_empty() { String::new() } else { format!("?{}", fields.join("&")) };
-    let link = format!("mailto:{}{query}", encode(&to));
+    let link = format!("mailto:{to}{query}");
     if link.len() > MAX_MAIL_LINK {
         return Err("the mail link is too long".into());
     }
@@ -63,16 +65,22 @@ fn mail_link(link: &url::Url) -> Result<url::Url, String> {
 /// Everything but letters, digits and what an address is made of.
 const MAIL_TEXT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'@').remove(b'.').remove(b',').remove(b'-').remove(b'_').remove(b'+');
 
+const MAIL_ADDRESS: &AsciiSet = &MAIL_TEXT.add(b',');
+
 /// A phone number: digits and the marks people write between them, nothing a
 /// program could read as something else.
 fn phone_link(link: &url::Url) -> Result<url::Url, String> {
-    let number = link.path();
+    let written = percent_decode_str(link.path()).decode_utf8().map_err(|_| "not a phone number")?;
+    // People write spaces between the digits; an extension may follow.
+    let written: String = written.chars().filter(|c| *c != ' ').collect();
+    let (number, extension) = written.split_once(";ext=").map_or((written.as_str(), None), |(number, extension)| (number, Some(extension)));
+    let extension_known = extension.is_none_or(|digits| (1..=10).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit()));
     let known = number.chars().all(|c| c.is_ascii_digit() || "+-.()*".contains(c));
     let digits = number.chars().filter(char::is_ascii_digit).count();
-    if !known || !(1..=20).contains(&digits) || number.len() > 40 || link.query().is_some() || link.fragment().is_some() {
+    if !known || !extension_known || !(1..=20).contains(&digits) || number.len() > 40 || link.query().is_some() || link.fragment().is_some() {
         return Err("not a phone number".into());
     }
-    Ok(link.clone())
+    url::Url::parse(&format!("tel:{written}")).map_err(|e| format!("invalid URL: {e}"))
 }
 
 #[tauri::command]
@@ -130,6 +138,7 @@ mod tests {
             // Mail programs have attached files of the computer for these.
             ("mailto:a@example.com?attach=/etc/passwd&subject=x", "mailto:a@example.com?subject=x"),
             ("mailto:a@example.com?Attachment=/etc/passwd&%61ttach=/etc/passwd", "mailto:a@example.com"),
+            ("mailto:a%2Cb@example.com,c@example.com", "mailto:a%2Cb@example.com,c@example.com"),
             // A second header behind a line break.
             ("mailto:a@example.com?subject=x%0Abcc:c@example.com", "mailto:a@example.com"),
             // What looks like another field or an option stays text.
@@ -150,7 +159,10 @@ mod tests {
         for number in ["tel:+15550100", "tel:555-0100", "tel:(555)0100", "tel:*100"] {
             assert_eq!(opened(number).as_deref(), Some(number));
         }
-        for other in ["tel:", "tel:+", "tel:../../x", "tel:555 --x", "tel:555?x=1", "tel:555#1", "tel:calc.exe", "tel://555", "tel:555;ext=1", "tel:%35"] {
+        for (given, wanted) in [("tel:+1 555 0100", "tel:+15550100"), ("tel:+1%20555%200100", "tel:+15550100"), ("tel:555;ext=1", "tel:555;ext=1"), ("tel:%35", "tel:5")] {
+            assert_eq!(opened(given).as_deref(), Some(wanted));
+        }
+        for other in ["tel:", "tel:+", "tel:../../x", "tel:555 --x", "tel:555?x=1", "tel:555#1", "tel:calc.exe", "tel://555", "tel:555;ext=x", "tel:555;ext=1;x=2", "tel:555%0A1", "tel:555;x"] {
             assert_eq!(opened(other), None, "{other}");
         }
     }

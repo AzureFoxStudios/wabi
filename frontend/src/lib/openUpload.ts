@@ -9,6 +9,7 @@ import { linkEnd, plainUploadUrl, uploadNameOf } from './fileLinks/uploadLinks';
 import { fetchUpload } from './fileLinks/fetchSigned';
 import { serverOf, signedUploadUrl, uploadLinks } from './fileLinks/uploadLinkStore';
 import { glanceMediaKind } from './glanceTarget';
+import { MAX_NATIVE_EXPORT_BYTES } from './workspaces/fileExportCore';
 import { modelPreviewKind } from './modelAttachmentPolicy';
 
 export type UploadViewer = 'glance' | 'model' | 'reader';
@@ -19,7 +20,7 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
 /** Whether this address is a file of a community: one this app is signed in to, or a signed link of any. */
 export function isUploadAddress(url: URL): boolean {
-	if (linkEnd(url.href) !== null) return true;
+	if (linkEnd(url.href) !== null && /(^|\/)uploads\/[^/]+$/.test(url.pathname)) return true;
 	const server = serverOf(url.href);
 	return !!server && uploadNameOf(url.href.slice(server.length)) !== null;
 }
@@ -44,15 +45,22 @@ export type OpenUploadDeps = {
 	save: (name: string, blob: Blob) => Promise<UploadOutcome>;
 };
 
-/** `view: false` for what says "open outside" or "download": a viewer would lead back to itself. */
-export async function openUpload(address: string, options: { view?: boolean; name?: string } = {}, deps: OpenUploadDeps = realDeps): Promise<UploadOutcome> {
+export type OpenUploadOptions = {
+	/** `false` for what says "open outside": a viewer would lead back to itself. */
+	view?: boolean;
+	/** Put it on this computer, wherever else it could open. */
+	save?: boolean;
+	name?: string;
+};
+
+export async function openUpload(address: string, options: OpenUploadOptions = {}, deps: OpenUploadDeps = realDeps): Promise<UploadOutcome> {
 	try {
 		const url = plainUploadUrl(address);
 		const server = deps.server(address);
 		const stored = uploadNameOf(new URL(url).pathname.replace(/^.*(?=\/uploads\/)/, '')) ?? 'file';
 		// A key of a community this app does not know works only as it is.
 		const source = server ? url : address;
-		const viewer = options.view !== false && deps.canShow() ? viewerFor(stored) : null;
+		const viewer = options.view !== false && !options.save && deps.canShow() ? viewerFor(stored) : null;
 		// Text and models of a stranger's server are saved, not opened: only what is a picture or a sound shows.
 		if (viewer && (server || viewer === 'glance')) {
 			let text = '';
@@ -66,12 +74,16 @@ export async function openUpload(address: string, options: { view?: boolean; nam
 			await deps.show(viewer, source, options.name || stored, text);
 			return 'shown';
 		}
-		if (server && !options.name && await deps.isPublic(server, url)) {
+		if (server && !options.save && await deps.isPublic(server, url)) {
 			await deps.browser(url);
 			return 'browser';
 		}
 		const response = await deps.fetch(source);
-		return response.ok ? await deps.save(options.name || stored, await response.blob()) : 'failed';
+		if (!response.ok) return 'failed';
+		const blob = await response.blob();
+		// What is too big for the save window is saved without a question: not for a stranger's server.
+		if (!server && blob.size > MAX_NATIVE_EXPORT_BYTES) return 'failed';
+		return await deps.save(options.name || stored, blob);
 	} catch {
 		// The reason can hold the address, so it is not written down.
 		return 'failed';
@@ -103,7 +115,7 @@ const realDeps: OpenUploadDeps = {
 };
 
 /** Open a file and say how it went, where the screen does not show it by itself. */
-export async function openUploadAndTell(address: string, options: { view?: boolean; name?: string } = {}): Promise<void> {
+export async function openUploadAndTell(address: string, options: OpenUploadOptions = {}): Promise<void> {
 	const outcome = await openUpload(address, options);
 	if (outcome === 'shown' || outcome === 'browser' || outcome === 'cancelled') return;
 	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);

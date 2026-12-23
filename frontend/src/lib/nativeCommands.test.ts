@@ -18,7 +18,9 @@ const PASS_ON = [
 /** What stands behind `name<…>(`: the first argument, up to a comma or the end. */
 export function firstArguments(text: string, name: string): string[] {
 	const found: string[] = [];
-	for (const match of text.matchAll(new RegExp(`(?<![\\w.$'"-])${name}(?=\\s*[<(])`, 'g'))) {
+	// `core.invoke(…)` counts; `this.native(…)` is somebody else's.
+	const before = name === 'invoke' ? `[\\w$'"-]` : `[\\w.$'"-]`;
+	for (const match of text.matchAll(new RegExp(`(?<!${before})${name}(?=\\s*[<(])`, 'g'))) {
 		if (/\bfunction\s+$/.test(text.slice(0, match.index))) continue;
 		let at = match.index + name.length;
 		while (/\s/.test(text[at])) at += 1;
@@ -47,8 +49,8 @@ async function calls(): Promise<{ path: string; argument: string }[]> {
 }
 
 test('the reader of calls sees through types and line breaks', () => {
-	const text = `await invoke<Record<string, () => number[]>>(\n\t'one', { a });\ninvoke("two");\nreturn invoke<T>(name, args);\nasync function invoke<T>(x: string) {}\nthis.native('no')`;
-	expect(firstArguments(text, 'invoke')).toEqual(["'one'", '"two"', 'name']);
+	const text = `await invoke<Record<string, () => number[]>>(\n\t'one', { a });\ninvoke("two");\nreturn invoke<T>(name, args);\nasync function invoke<T>(x: string) {}\nthis.native('no');\ncore.invoke('three')`;
+	expect(firstArguments(text, 'invoke')).toEqual(["'one'", '"two"', 'name', "'three'"]);
 	expect(firstArguments(text, 'native')).toEqual([]);
 });
 
@@ -68,4 +70,12 @@ test('the app calls no native command that does not exist', async () => {
 	expect(unknown).toEqual([]);
 	// A name in a variable cannot be checked here, so only the known go-betweens may do it.
 	expect([...new Set(all.filter(({ argument }) => !/^['"`]/.test(argument)).map(({ path }) => path))].sort()).toEqual(PASS_ON);
+});
+
+test('no window is made from the page, which has no permission for it', async () => {
+	const found: string[] = [];
+	for await (const path of new Glob('**/*.{ts,svelte,js}').scan(SRC)) {
+		if (!/\.test\.ts$/.test(path) && /@tauri-apps\/api\/webview(Window)?['"]/.test(await Bun.file(SRC + path).text())) found.push(path);
+	}
+	expect(found).toEqual([]);
 });

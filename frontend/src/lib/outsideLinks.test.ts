@@ -8,6 +8,7 @@ const SIGNED = 'https://wabi.example/uploads/a.png?lk=1&le=5000&lu=2&lsi=a-b&li=
 
 type Attributes = Record<string, string>;
 class FakeLink {
+	cancelled = false;
 	constructor(readonly attributes: Attributes, readonly tag = 'a') {}
 	matches(selector: string) { return selector.split(',').some((part) => part === `${this.tag}[href]`) && 'href' in this.attributes; }
 	hasAttribute(name: string) { return name in this.attributes; }
@@ -48,11 +49,12 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 		failures,
 		click(attributes: Attributes, { type = 'click', button = 0, handled = false, tag = 'a' } = {}) {
 			const link = new FakeLink({ ...attributes }, tag);
-			const event = { type, button, defaultPrevented: false, composedPath: () => [{}, link, {}] };
+			const event = { type, button, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, composedPath: () => [{}, link, {}] };
 			listeners.get(type)?.(event);
 			// The page's own handlers run after this one and before its answer.
-			event.defaultPrevented = handled;
+			event.defaultPrevented ||= handled;
 			for (const run of waiting.splice(0)) run();
+			link.cancelled = event.defaultPrevented;
 			return link;
 		}
 	};
@@ -63,9 +65,8 @@ describe('where an address belongs', () => {
 		const place = (address: string, own = OWN) => placeOf(new URL(address, `${own}/`), own, () => false);
 		expect(place('https://example.com/a')).toBe('browser');
 		expect(place('http://127.0.0.1:3001/invite/x')).toBe('browser');
-		for (const address of ['/privacy', '#part', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1', 'file:///etc/passwd', 'steam://run/1', 'smb://host.invalid/x', 'view-source:mailto:a@example.com']) {
-			expect(place(address)).toBe('leave');
-		}
+		for (const address of ['/privacy', '#part', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1']) expect(place(address)).toBe('leave');
+		for (const address of ['file:///etc/passwd', 'steam://run/1', 'smb://host.invalid/x', 'view-source:mailto:a@example.com', 'xmpp:a@example.com', 'tauri://elsewhere/']) expect(place(address)).toBe('refuse');
 		for (const address of ['mailto:a@example.com', 'MAILTO:a@example.com?subject=x', 'tel:123']) expect(place(address)).toBe('system');
 		// Windows, where the app's own page is a web address.
 		expect(place('http://tauri.localhost/privacy', 'http://tauri.localhost')).toBe('leave');
@@ -118,6 +119,14 @@ describe('clicks', () => {
 		expect(at.opened).toEqual([]);
 	});
 
+	test('another kind of link is cancelled, or it would replace the app with an error page', () => {
+		const at = page();
+		for (const href of ['xmpp:a@example.com', 'sms:1', 'ftp://example.com/', 'steam://run/1']) expect(at.click({ href }).cancelled).toBe(true);
+		expect(at.click({ href: '/privacy' }).cancelled).toBe(false);
+		expect(at.view.open('steam://run/1')).toBeNull();
+		expect([at.opened, at.native, at.failures.every((place) => place === 'refuse'), at.failures.length]).toEqual([[], [], true, 5]);
+	});
+
 	test('a page of ours in a new tab opens in the browser, at the server', () => {
 		const at = page({ server: 'https://home.example' });
 		at.click({ href: '/privacy?x=1#part', target: '_blank' });
@@ -138,7 +147,7 @@ describe('clicks', () => {
 		const at = page({ isFile: () => true });
 		const link = at.click({ href: SIGNED });
 		expect(at.opened).toEqual([]);
-		expect(at.files).toEqual([[SIGNED, { view: true, name: undefined }]]);
+		expect(at.files).toEqual([[SIGNED, {}]]);
 		expect(link.getAttribute('target')).toBe('_blank');
 		at.click({ href: SIGNED }, { handled: true });
 		expect(at.files.length).toBe(1);
@@ -148,7 +157,7 @@ describe('clicks', () => {
 		const at = page({ isFile: () => true });
 		at.click({ href: SIGNED, download: 'plan.png' });
 		at.click({ href: SIGNED, download: '' });
-		expect(at.files).toEqual([[SIGNED, { view: false, name: 'plan.png' }], [SIGNED, { view: false, name: undefined }]]);
+		expect(at.files).toEqual([[SIGNED, { save: true, name: 'plan.png' }], [SIGNED, { save: true, name: undefined }]]);
 	});
 
 	test('mail and phone links go to the system, and a failure says so', async () => {

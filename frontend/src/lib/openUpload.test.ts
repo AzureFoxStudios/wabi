@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
-const { openUpload, viewerFor } = await import('./openUpload');
+const { isUploadAddress, openUpload, viewerFor } = await import('./openUpload');
 type Deps = NonNullable<Parameters<typeof openUpload>[2]>;
 
 const HOME = 'https://home.invalid';
@@ -57,8 +57,9 @@ describe('a file of the community', () => {
 		const popOut = world({ canShow: false });
 		expect(await popOut.go(`${HOME}/uploads/a.png`)).toBe('saved');
 		const save = world({ open: true });
-		expect(await save.go(`${HOME}/uploads/a.png`, { view: false, name: 'plan.png' })).toBe('saved');
-		expect(save.did.at(-1)).toEqual(['save', 'plan.png', 4]);
+		expect(await save.go(`${HOME}/uploads/a.png`, { save: true, name: 'plan.png' })).toBe('saved');
+		expect(await save.go(`${HOME}/uploads/a.pdf`, { save: true })).toBe('saved');
+		expect(save.did.filter(([what]) => what === 'save')).toEqual([['save', 'plan.png', 4], ['save', 'a.pdf', 4]]);
 	});
 
 	test('a file that is gone is told, not saved', async () => {
@@ -74,6 +75,14 @@ test('a key of an unknown community never reaches the browser, and only media op
 	expect(await at.go(file('a.png'))).toBe('shown');
 	for (const name of ['a.pdf', 'a.txt', 'a.glb']) expect(await at.go(file(name))).toBe('saved');
 	expect(at.did.some(([what]) => what === 'browser')).toBe(false);
+});
+
+test('only an address of a file counts as a key, and a stranger saves nothing big without a question', async () => {
+	expect(isUploadAddress(new URL(`https://other.invalid/uploads/a.pdf${KEY}`))).toBe(true);
+	expect(isUploadAddress(new URL(`https://other.invalid/page${KEY}`))).toBe(false);
+	const at = world({ body: 'x'.repeat(33 * 1024 * 1024) });
+	expect(await at.go(`https://other.invalid/uploads/a.pdf${KEY}`)).toBe('failed');
+	expect(await at.go(`${HOME}/uploads/a.pdf`)).toBe('saved');
 });
 
 test('an error is told without its address', async () => {

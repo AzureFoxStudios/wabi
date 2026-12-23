@@ -17,19 +17,22 @@ export type LinkPlace =
 	| 'file'
 	/** `mailto:` and `tel:`: the system's own program. */
 	| 'system'
+	/** Another kind (`xmpp:`, `ftp:`, …). The window would show an error page in place of Wabi. */
+	| 'refuse'
 	/** Another site. */
 	| 'browser';
 
 export function placeOf(url: URL, ownOrigin: string, isFile: (url: URL) => boolean = isUploadAddress): LinkPlace {
 	if (url.protocol === 'mailto:' || url.protocol === 'tel:') return 'system';
-	if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin === ownOrigin) return 'leave';
+	if (url.href.startsWith(`${ownOrigin}/`) || ['blob:', 'data:', 'javascript:'].includes(url.protocol)) return 'leave';
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'refuse';
 	return isFile(url) ? 'file' : 'browser';
 }
 
 type Deps = {
 	open: (url: string) => Promise<unknown>;
 	failed: (place: LinkPlace) => void;
-	openFile: (url: string, options: { view: boolean; name?: string }) => Promise<void>;
+	openFile: (url: string, options: { view?: boolean; save?: boolean; name?: string }) => Promise<void>;
 	isFile?: (url: URL) => boolean;
 	server?: () => string;
 };
@@ -41,7 +44,7 @@ async function openNatively(url: string): Promise<void> {
 
 async function tellFailed(place: LinkPlace): Promise<void> {
 	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);
-	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : 'outside_link.failed'), { tone: 'error' });
+	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : place === 'refuse' ? 'outside_link.refused' : 'outside_link.failed'), { tone: 'error' });
 }
 
 export function installOutsideLinks(
@@ -73,6 +76,11 @@ export function installOutsideLinks(
 		const url = written && (target === '_blank' ? asOnServer(written) : written);
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return;
+		if (where === 'refuse') {
+			event.preventDefault();
+			deps.failed(where);
+			return;
+		}
 		// "Save this file": the browser part ignores that wish for a file of another
 		// address, and the community's server is one here.
 		const download = link.getAttribute('download');
@@ -85,7 +93,7 @@ export function installOutsideLinks(
 		// Every other handler goes first: what one of them cancelled is done.
 		view.setTimeout(() => {
 			if (event.defaultPrevented) return;
-			if (where === 'file') void deps.openFile(url.href, { view: download === null, name: download || undefined });
+			if (where === 'file') void deps.openFile(url.href, download === null ? {} : { save: true, name: download || undefined });
 			else send(url, where);
 		}, 0);
 	}
@@ -96,7 +104,8 @@ export function installOutsideLinks(
 		const where = url && place(url);
 		if (!url || !where || where === 'leave') return windowOpen.call(view, address, target, features);
 		// `_self` and its like would put the other site in the app's window.
-		if (where === 'file') void deps.openFile(url.href, { view: false });
+		if (where === 'refuse') deps.failed(where);
+		else if (where === 'file') void deps.openFile(url.href, { view: false });
 		else send(url, where);
 		return null;
 	};

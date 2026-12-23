@@ -1559,6 +1559,7 @@
   "outside_link": {
     "failed": "No se pudo abrir el enlace en tu navegador.",
     "system_failed": "Ningún programa de este equipo abrió ese enlace.",
+    "refused": "Wabi no abre este tipo de enlace.",
     "file_saved": "El archivo se guardó.",
     "file_downloads": "El archivo va camino de tu carpeta de descargas.",
     "file_failed": "No se pudo abrir ese archivo. Puede que ya no exista o que su enlace haya caducado."
@@ -1569,6 +1570,7 @@
     "open": "Abrir en el navegador",
     "file_title": "La aplicación de escritorio no puede mostrar archivos {name}",
     "file_text": "Guárdalo o abre esta comunidad en tu navegador para verlo allí.",
+    "save_text": "Guárdalo para verlo en este equipo.",
     "save": "Guardar el archivo"
   },
   "error_page": {

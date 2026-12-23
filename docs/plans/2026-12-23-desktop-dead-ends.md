@@ -36,8 +36,9 @@ lists and reads pictures in that folder only; and a screen in the album. `lore_l
 works that way for Lore folders and is the pattern to follow. A command that reads any path a
 page asks for must not come back.
 
-`frontend/src/lib/nativeCommands.test.ts` fails when the app calls a command that is not
-registered, or a plugin's command the page has no permission for.
+`frontend/src/lib/nativeCommands.test.ts` fails when the app calls a command by a name that is
+not registered, a plugin's command by a name the page has no permission for, or makes a window.
+It does not see what the other parts of Tauri's own library call.
 
 `frontend/src/lib/storage.ts` and what it uses have no user left after this. They call no
 command, so they stay for a later clean-up.
@@ -67,8 +68,11 @@ title said "workspace export"; it now says "Save a file from Wabi".
 `open_external_url` takes `http`, `https`, `mailto` and `tel`, nothing else. A mail link is put
 together anew from the address, `cc`, `bcc`, the subject and the text. Everything else is left
 out, because some mail programs attach a file of the computer when a link says `attach=`. A
-line break cannot start a second mail header. A phone link may hold digits and the marks
-between them.
+line break cannot start a second mail header. A phone link may hold digits, the marks and
+spaces between them and an extension.
+
+Any other kind of link (`xmpp:`, `ftp:`, …) that a message can hold is stopped, with a note.
+Before, a click on one without a target **replaced all of Wabi with an error page**.
 
 ## 4. What the content rules keep out
 
@@ -155,3 +159,18 @@ Written down, not repaired:
   chat is working in that file.
 - **The phone app** (Android) has the same content rules. The notes are for the desktop app
   only, because a link there may replace the app; nobody has looked.
+
+## 7. What the review found
+
+Another AI agent tried to open something else from a message, leak a signed link, reach a
+command from another site and find something that stopped working in the browser version. None
+of these four worked. It did find, and this branch repairs:
+
+- a message could still replace the whole app with an error page (point 3 above);
+- "Save the file" in Glance opened the browser on a server with plain links;
+- phone numbers with spaces were refused, and an encoded comma made two mail addresses of one;
+- a link that only looks like a file link made the app fetch any page, and a very big file of a
+  strange server was saved without a question;
+- two tests looked at less than they said.
+
+It read the web version's code but did not click through it; the browser checks did.

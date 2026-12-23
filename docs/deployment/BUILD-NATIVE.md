@@ -62,7 +62,7 @@ The same static frontend is installable as a PWA from an HTTPS Wabi server. A su
 - **A file of a community is not handed over while its address is a key** (`frontend/src/lib/openUpload.ts`). It opens in Wabi's own viewer, or is saved through the system's save window. A file without a viewer opens in the browser only if its server serves plain addresses. New code opens a file through `openUpload`, never through `open_external_url`.
 - **Only a new page in `main` ends a native call.** A pop-out that opens does not.
 - **The content policy lets no frame and no program of another site in.** Where the web version shows a YouTube, Spotify or Sketchfab player, a page in Glance or a STEP, IGES or 3MF model, the desktop app shows a note with a button that opens the browser (`frontend/src/lib/desktopEmbeds.ts`). It also refuses `fetch` of a `blob:` address, so code that reads a file it made itself takes the address from `fileLinks/localFiles.ts`. What allowing an address would open up is in [the dead ends of 23 December](../plans/2026-12-23-desktop-dead-ends.md).
-- **A command the app does not have fails quietly.** `frontend/src/lib/nativeCommands.test.ts` compares every call with the list in `src-tauri/src/lib.rs`.
+- **A command the app does not have fails quietly.** `frontend/src/lib/nativeCommands.test.ts` compares every call by name with the list in `src-tauri/src/lib.rs`.
 
 `scripts/desktop-own-pages-smoke.mjs` and `scripts/desktop-dead-ends-smoke.mjs` check this in a real Linux window; the first lines of the older one say how to build and run them. Windows and macOS have not been tried. They differ in the address of the app (Windows) and in what opens the browser (`ShellExecute` on Windows, `open` on macOS). To check there:
 
