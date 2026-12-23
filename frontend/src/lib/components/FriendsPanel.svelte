@@ -53,6 +53,8 @@
 		)
 	);
 	const visibleFriends = $derived($friendships.friends.filter((person) => matchesSearch(person, search)));
+	/** Who is here now, with the status they show. The member list keeps one from before. */
+	const hereNow = $derived(new Map($users.filter((person) => typeof person.dbUserId === 'number').map((person) => [person.dbUserId!, person.status])));
 	const rosterById = $derived(
 		new Map([...$serverMembers, ...$users].filter((person) => typeof person.dbUserId === 'number').map((person) => [person.dbUserId!, person] as const))
 	);
@@ -69,7 +71,7 @@
 			color: known?.color || person.color,
 			font: known?.usernameFont,
 			picture: known?.profilePicture || person.profile_picture,
-			status: known?.status || person.status || 'offline'
+			status: hereNow.get(person.user_id) ?? 'offline'
 		};
 	}
 
