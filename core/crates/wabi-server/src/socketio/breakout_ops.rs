@@ -465,8 +465,11 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         "rooms": rooms,
     });
     let _ = socket.emit("breakout-rooms-created", &payload);
-    let seen = rooms_seen(&state.app, &io, None, children).await;
-    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-created", &created);
+    // Made just now, all with the gates and people of one main room: whoever
+    // sees the first sees them all. The membership gate is held here.
+    let first = created[0].id.clone();
+    let seen = rooms_seen(&state.app, &io, None, vec![first.clone()]).await;
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-created", &created, |_| &first);
 
     if auto_assign {
         let primary_members: Vec<String> = state
@@ -671,7 +674,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         "rooms": closed,
     });
     let _ = socket.emit("breakout-rooms-closed", &payload);
-    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &rooms);
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &rooms, |room| &room.id);
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
 }

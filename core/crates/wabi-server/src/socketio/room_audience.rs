@@ -147,15 +147,17 @@ pub async fn emit_rooms_moved_out(io: &SocketIo, state: &AppState, seen: &RoomsS
 
 /// Breakout rooms were opened or closed: each account hears of those it sees.
 /// A member who sees the voice room but was not let in sees none of them.
-fn emit_breakout_rooms(
-    io: &SocketIo, seen: &RoomsSeen, skip_socket: Option<&str>, parent: &str, event: &'static str, rooms: &[BreakoutRoomState],
+/// `asked` is the room whose answer in `seen` holds for a breakout.
+fn emit_breakout_rooms<'a>(
+    io: &SocketIo, seen: &RoomsSeen, skip_socket: Option<&str>, parent: &str, event: &'static str, rooms: &'a [BreakoutRoomState],
+    asked: impl Fn(&'a BreakoutRoomState) -> &'a str,
 ) {
     for device in io.sockets() {
         if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
         let Some(user_id) = device.extensions.get::<SioIdentity>().map(|identity| identity.user_id) else { continue };
         if seen.whose.is_some_and(|only| only != user_id) { continue; }
         if !seen.is_sure_of(user_id) { emit_bare_refresh(&device); continue; }
-        let shown: Vec<Value> = rooms.iter().filter(|room| seen.sight(user_id, &room.id) == Sight::Seen).map(breakout_room_view).collect();
+        let shown: Vec<Value> = rooms.iter().filter(|room| seen.sight(user_id, asked(room)) == Sight::Seen).map(breakout_room_view).collect();
         if !shown.is_empty() { let _ = device.emit(event, &json!({ "parentChannelId": parent, "rooms": shown })); }
     }
 }
