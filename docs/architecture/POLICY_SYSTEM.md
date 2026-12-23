@@ -151,8 +151,12 @@ Server Center › AI. Admins read them.
 |---|---|---|---|
 | `bot_wake` | `ownerBotsWakeEachOther` | on | off |
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
+| `bot_surface_limits` (forums, wikis and cards) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
-- They matter only in a community room that has its **own** mark "AI space". A room that is
+- `bot_surface_limits` holds in every room, for every AI account, also in Project Assistant requests
+  (on the audit branch only). The usual numbers are the builder's choice, not the owner's. What each does is in the
+  [security model](../SECURITY-MODEL.md).
+- The other two matter only in a community room that has its **own** mark "AI space". A room that is
   an AI space because it follows the server, or a voice room, is not marked. This is the one
   place where the two differ.
 - A mark set before this was built counts. Admins may set marks while `ai_space_marking` is on.

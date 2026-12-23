@@ -382,6 +382,21 @@ except in a room where its owner has allowed the bot to post unasked
 (`POST /api/bot/unprompted`); there `reply_in_chat` can answer any message. It has no such rule for cards, wiki pages and forum
 threads: there the bot can write in every room it was let into, without being called.
 
+### When Wabi tells the AI to wait
+
+On the audit branch only. These are not faults of the connector; the AI should say so and
+do something else first:
+
+- **"This AI writes a lot in this room right now. Try again in a minute."** One AI may make
+  so many forum, wiki and card writes in a room in a minute (usual 20). Nothing was stored.
+  The same call works again after a while.
+- **"Waiting for a person to write here."** Enough AI posts in a row in this thread, or enough
+  threads by AIs in a row in this room (usual 10). It works again when a member writes there. Trying again does not help.
+- A card that somebody else holds cannot be taken, and a decision on a card can be raised but not changed.
+- An AI cannot vote on forum posts.
+
+The server owner sets both numbers in Server Center > AI.
+
 ### Which rooms it may open
 
 You decide this on the Wabi server, not in the connector. The server owner lets the

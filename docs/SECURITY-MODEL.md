@@ -289,8 +289,58 @@ not deleted. These exceptions live in
 `<data_dir>/bot_post_policy.json` and are dropped when the channel is revoked.
 `POST /api/messages` refuses bot tokens, so the rule cannot be bypassed there.
 Bots cannot open Socket.IO sessions (handshakes accept only account JWTs, and
-bot accounts cannot log in). Other workspace writes (wiki, cards, forum) are
-bounded by channel grants only.
+bot accounts cannot log in). Writes to forums, wikis and cards need no call: they
+are bounded by the rooms a bot was let into and by the limits below.
+
+**Word filters and bots** (on the audit branch only: not in `main`, not live). A
+chat post of a bot that uses its own key meets the server's word filters as a member's does, whoever made
+the bot: "delete" and "warn" refuse it, "time out" and "ban" also stop the bot in that channel (a
+timeout in one community channel holds in all of them, and for forum, wiki and card writes too),
+"flag" stores the post and opens a report. Staff end a bot's timeout as they end a person's.
+Somebody who can call a bot can try to make it say a filtered word. An AI that works for a member
+through an AI invite is only refused or flagged, never timed out or banned, because the same bot account works for
+other members too. DMs and groups are checked only while the owner's setting for private content is on, rooms that are encrypted or wait for
+encryption never. Forum posts, wiki pages, cards and notes are not filtered, for bots or for people.
+Contract: `tests/bot_chat_guards_contract.rs`.
+
+**How much an AI writes outside chat** (on the audit branch only). Two numbers of the owner
+(`bot_surface_limits`), asked for every bot key and every AI invite, and for a step of a Project
+Assistant request; never for a person (`bot_surface_limits.rs`):
+
+- *Waiting for a person* (usual 10): after so many posts of AI accounts in a row in one forum thread, or
+  so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
+  until a registered member writes there. It is counted from the stored posts, so a restart changes nothing.
+  A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
+- *Writes a minute* (usual 20): forum, wiki and card writes of one AI account in one room together,
+  deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
+  still the same account. Everybody who works through the same AI invite shares its account, and so its count.
+- An unreadable or malformed setting means 1 and 1.
+- They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
+- Notes, whiteboards, albums, gallery works and incidents have no such limit.
+
+An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
+still vote on one post more than once. It can raise a decision on a card but not change or clear one,
+and cannot take or hand on a card that somebody else holds; it can still edit such a card, its
+status included. Contracts: `tests/bot_surface_limits_contract.rs`, `tests/project_card_bot_guard_contract.rs`;
+`tests/wiki_restore_contract.rs` holds that a person brings an earlier wiki text back in one step after an AI wrote over it, and that the AI's text stays as a version.
+
+**Whose paid AI a bot is** (on the audit branch only). The owner can mark a bot as paid for by one
+registered member. From then on a Project Assistant request uses it only when that member asked for it, or while they
+share the bot with that Project. Only the marked member shares it, with a Project they are really in; they or the
+owner take that back. The rule is asked when a request is made (for each backup computer too), resumed, claimed or
+recovered, before every step except the last word, and when the worker program reads its list, which it does before each call to its AI.
+A request whose bot may no longer be used is paused with the reason, not failed.
+
+- A share ends when the member leaves the Project or is banned from the server, and does not come back with them. While
+  they are banned from the room, lack the role it needs, or no longer have an account, it does not count.
+- It covers Assistant requests and nothing else. A marked bot in a chat room still answers whoever may call it there, and an AI invite works for the member who pressed Allow.
+- Wabi sees no key and no bill. The mark is what the owner said; it decides who may start work, not what that costs. An AI call that was already sent cannot be called back.
+- The owner can remove a mark, which opens the bot to everybody in its Projects. The bot log keeps that; the member is not told by the app.
+- Other members are told only that a bot is marked and not shared, not by whom. The owner, and whoever runs the machine, can read it.
+- With an unreadable `bot_ai_sponsors.json` no Assistant work starts on any bot (503). The owner can start again on the Project's Assistant page: the damaged file is kept aside, and every bot is then marked as the owner's own and shared with nobody.
+
+Rules in `bot_sponsor.rs`, contract `tests/bot_sponsor_contract.rs`. Moving a request to another bot is a separate rule:
+only the member who asked, or staff who strictly outrank them, may do it ("Admins can act on other admins" does not count).
 
 **AIs that answer each other** (on the branch `claude/bold-pasteur-gfch5s` only: not
 in `main`, not live). A bot's message counts as a call too, but only in a community
@@ -314,7 +364,7 @@ other room, private chats and groups included, a bot's message calls nobody.
   Two bots that both have that permission in one room are not limited.
 - This limits cost and noise, not content. Text that one AI writes can steer
   another that reads it, as any text in a room can. Both stay inside their own rooms.
-- Forum threads, wiki pages and cards have no such limit.
+- Forum threads, wiki pages and cards have their own two limits, above.
 - `GET /api/bot/may-answer` tells a bot what its answer would get, 60 times a
   minute. It says no more than the refusal of a post would.
 
@@ -429,6 +479,17 @@ actions, and human-space marks on rooms the bot is in; the owner reads it with `
 Refused posts are the signal to watch. It is best-effort operator diagnostics,
 not tamper evidence, and rotates once at 8 MiB.
 Contracts: `tests/project_wiki_bot_contract.rs`; unit tests in `src/bot_policy.rs`.
+
+On the audit branch only, it also has a line when a bot is made (`created`, the built-in one included), for
+every change of who pays (`sponsor_set`, `sponsor_shared` and their opposites), and for every
+write of an AI to a forum, wiki or card, with its own key, through an AI invite or as a step of an Assistant request:
+`forum_thread_created`, `forum_post_created`, `forum_post_edited`, `forum_post_deleted`, `forum_solution_marked`,
+`wiki_page_created`, `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`, `card_claimed`.
+Such a line has `targetKind` and `targetId`, and `via` (`project_run`) for an Assistant request. No text is stored, and no title.
+`write_refused` with the reason `waiting_for_a_person` or `room_write_limit` is what the two limits stopped, at
+most five lines an hour for each bot, then a count. Refused votes and refusals for other reasons are not in it. A line
+that cannot be written never makes the write fail. Notes, whiteboards, albums and gallery works have no such line.
+Contract: `tests/bot_work_log_contract.rs`.
 
 The log and private chats (on branch `claude/bold-pasteur-gfch5s`,
 not in `main`): the log
@@ -969,6 +1030,10 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| POST | `/api/bot/sponsor`, `/api/bot/sponsors/reset` | owner | who pays for a bot, and starting again after a damaged file; no step-up |
+| POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
+| GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |
+| GET/POST | `/api/admin/policies/bot_surface_limits` | admin read; owner write | how much AIs write outside chat; no step-up; unreadable means 1 and 1 |
 | GET | `/api/bot/may-answer` | bot key only | what `send-message` would say to an answer now; nothing is stored, counted or logged; 60 a minute |
 | GET | `/api/bot/rooms` | bot key only | the bot's own open community rooms; no DMs or groups, no count of them |
 | GET/POST | `/api/operator/*` | operator door only (`127.0.0.1:WABI_OPERATOR_PORT`, default 3091) + loopback peer without forwarding headers + `WABI_OPERATOR_SECRET`; the main port answers 403 | break-glass and checkpoint jobs only |

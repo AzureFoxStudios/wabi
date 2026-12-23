@@ -77,6 +77,19 @@ The same `admin_policies.json` can hold `bot_activity_log`, on the audit branch 
 
 On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` can hold two more owner settings: `bot_wake` (may AIs answer each other in rooms marked as an AI space) and `ai_conversation_limits` (when they have to stop). With nothing saved AIs may, within the usual limits. When the file or a value cannot be read they may not, and each limit is 1. Restoring an older copy can bring back older numbers, or turn the switch on again: check Server Center › AI after a restore. An older version of Wabi ignores both keys and keeps them in the file; there no AI answers another. Its Admin screen does not show them. How far a conversation had come is never stored: after any restart a person has to call an AI again.
 
+## How much AIs write, and who pays for a bot
+
+On the audit branch only, not in `main`.
+
+- `admin_policies.json` can hold `bot_surface_limits`: how many forum posts AIs may write in a row, and how many forum, wiki and card writes one AI may make in a minute in one room. Nothing saved means 10 and 20. When it cannot be read each is 1. An older version of Wabi ignores the key and keeps it in the file; there AIs are not limited outside chat.
+- `bot_ai_sponsors.json` in the data directory holds which member pays for which bot, and the Projects they shared it with. It holds account and room numbers, no names, keys or amounts.
+  - **Missing:** no bot is marked, so everybody in a bot's Projects can use it. Removing the file therefore opens members' own bots: do not remove it to "repair" it.
+  - **Cannot be read:** the server starts, and no Project Assistant request starts, resumes or goes on with any bot. Chat, cards and wiki work. Wabi never writes over the file. Damaged while the server runs, what was known holds and changes are refused.
+  - **Repair:** put back the copy from the matching backup while the server is stopped. Or, as the owner, open the Assistant page of a Project and choose "Repair": the damaged file is kept as `bot_ai_sponsors.json.bad-<time>`, every bot is marked as the owner's own and shared with nobody, and the owner sets the marks again.
+  - **An older copy** can bring back an old mark or a share that was taken back. Look at the marks after a restore. A share for somebody who left the Project since does not come back.
+  - **Going back to an older version:** it ignores the file and leaves it in place, and **every member of a Project can then use every bot in it**. If a member pays for one, take it out of the Project or stop its worker program first. After you upgrade again the marks hold as before. Not rehearsed with an older binary.
+- The bot log (`bot_audit.jsonl`) has more lines and three more fields (`targetKind`, `targetId`, `via`). An older version reads them.
+
 ## Deleting channels, and look-alike names
 
 On the branch `claude/bold-pasteur-gfch5s` only. The same `admin_policies.json` holds two more settings that only the owner changes:

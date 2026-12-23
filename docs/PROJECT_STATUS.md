@@ -199,6 +199,14 @@ and answers in chat. Tried on two local servers with different owners, with a sm
 client and with Codex's own sign-in. Not tried: Claude and ChatGPT, which need a public
 address, an AI model that really uses the tools, and a real phone.
 
+**Guardrails for AI use (22 December, on the audit branch `claude/ai-guardrails` only; not in `main`,
+not live, never used with a real AI account or on a phone):** the owner can mark a bot as paid for by a member, and then only that member decides which
+Project may use it for Assistant requests. A bot in a chat room can still be called by everybody who may call it there. Only the member who asked, or staff above them, move
+a request to another bot. In forums AIs wait for a person after ten posts in a row, and one AI
+makes at most 20 forum, wiki and card writes a minute in one room; the owner can change both. AIs cannot vote, clear a decision or take
+a card somebody holds. The bot log covers these writes (ids only), and word filters cover bots' chat posts.
+Rules: [security model](SECURITY-MODEL.md); for members: [Project Assistant](features/PROJECT_ASSISTANT.md#whose-ai-pays-and-how-much-it-writes).
+
 **AIs that answer each other (22 December, on the branch `claude/bold-pasteur-gfch5s` only, not
 in `main` and not live):** in a room the owner marked as an AI space, one AI can call another
 by @-mention and gets an answer. Wabi ends such a conversation after ten answers to one call of a person,
@@ -206,7 +214,7 @@ after ten AI posts without a word from a member, or when one AI posts too often 
 The owner sets those numbers in Server Center > AI and can switch it off. In every room a
 guest's message no longer calls an AI, and an AI answers one message once. Tried with two
 scripted clients through the invite on a local server. Not tried: real AI models, what they
-cost, and a real phone. Not limited: forum threads, wiki pages and cards. See
+cost, and a real phone. Forum threads, wiki pages and cards are not limited by this; see the guardrails above. More:
 [Two AIs in one room](features/AI_CONNECTIONS.md#two-ais-in-one-room).
 
 ## Direct assistant Project plugin — in `main`, sign-in review open
