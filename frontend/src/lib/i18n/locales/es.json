@@ -9476,7 +9476,7 @@
     "file_gone": "El archivo estaba antes y ya no está. Ahora solo puede entrar la persona propietaria, para que no quede abierto nada que estaba cerrado. Quien administra la máquina del servidor debería restaurarlo de una copia de seguridad y reiniciar el servidor. O la persona propietaria configura primero las salas otra vez y después deja entrar a todos aquí.",
     "go_on_without": "Seguir sin él",
     "go_on_without_title": "¿Seguir sin este archivo?",
-    "go_on_without_body": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué salas están cerradas o cuánto tiempo guardan los mensajes. Configúralo de nuevo antes de seguir.",
+    "go_on_without_body": "Todo el mundo puede volver a entrar. Lo que contenía el archivo se perdió: qué salas están cerradas o cuánto tiempo guardan los mensajes. Configúralo de nuevo antes de seguir: las salas sin un tiempo propio borran para siempre los mensajes de más de 24 horas.",
     "nobody_banned": "No hay nadie vetado",
     "nobody_banned_title": "¿Decir que no hay nadie vetado?",
     "nobody_banned_body": "Todo el mundo puede volver a entrar, también alguien que estaba vetado antes. Si habías vetado a personas, es mejor restaurar una copia de seguridad.",
