@@ -33,9 +33,10 @@ pub fn run() {
 
     // Preserve the original desktop plugins without pulling desktop shell
     // behavior into mobile initialization. Register each plugin exactly once.
+    // The shell plugin is left out on purpose: its page script takes every click
+    // on a link for itself, and links are opened by `open_external_url`.
     #[cfg(not(mobile))]
     let builder = builder
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
 

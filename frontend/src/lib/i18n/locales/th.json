@@ -1556,6 +1556,9 @@
     "tool_pen": "ปากกา",
     "tool_eraser": "ยางลบ"
   },
+  "outside_link": {
+    "failed": "เปิดลิงก์นี้ในเบราว์เซอร์ของคุณไม่ได้"
+  },
   "error_page": {
     "page_not_found": "ไม่พบหน้า",
     "something_went_wrong": "เกิดข้อผิดพลาดบางอย่าง",

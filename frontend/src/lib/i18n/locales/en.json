@@ -1556,6 +1556,9 @@
     "tool_pen": "Pen",
     "tool_eraser": "Eraser"
   },
+  "outside_link": {
+    "failed": "That link couldn’t be opened in your browser."
+  },
   "error_page": {
     "page_not_found": "Page not found",
     "something_went_wrong": "Something went wrong",
