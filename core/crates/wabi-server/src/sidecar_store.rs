@@ -152,6 +152,13 @@ fn persist<T: Serialize>(path: &Path, content: &T) -> Result<(), String> {
     write_whole(path, &bytes).map_err(|error| error.to_string())
 }
 
+/// `write_whole` for a caller on the async runtime: waiting for the disk must not
+/// hold up other work.
+pub(crate) async fn write_whole_async(path: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || write_whole(&path, &bytes)).await.map_err(std::io::Error::other)?
+}
+
 /// Put a new private file in the place of `path`. A stop at any moment leaves
 /// the old file or the new one, never half of one.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

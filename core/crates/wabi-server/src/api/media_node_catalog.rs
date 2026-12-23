@@ -234,7 +234,8 @@ impl MediaNodeCatalog {
         }
         let bytes = serde_json::to_vec_pretty(data)
             .map_err(|e| format!("serialize media-node catalog: {e}"))?;
-        crate::sidecar_store::write_whole(&self.path, &bytes)
+        crate::sidecar_store::write_whole_async(&self.path, bytes)
+            .await
             .map_err(|e| format!("persist media-node catalog: {e}"))
     }
 }

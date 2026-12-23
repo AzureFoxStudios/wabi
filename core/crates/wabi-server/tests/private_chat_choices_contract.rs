@@ -893,6 +893,15 @@ async fn a_bot_uploads_and_calls_in_a_private_chat_only_while_its_people_allow_i
     assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
     assert_eq!(s.call("POST", "/upload/resumable/complete", s.bot, finish).await.0, StatusCode::OK);
 
+    // Nor may it end a call it opened while it was allowed.
+    let own = "group-own-call";
+    s.state.wdb.create_group(own, "g", s.anna, &[s.anna, s.bot]).await.unwrap();
+    let own_switch = format!("/conversation-bot-workspace/{own}");
+    assert_eq!(s.call("PUT", &own_switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", "/calls/sessions", s.bot, call(&format!("channel:{own}"), own)).await.0, StatusCode::OK);
+    assert_eq!(s.call("PUT", &own_switch, s.anna, json!({"allowed": false})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/channel:{own}/end"), s.bot, Value::Null).await.0, StatusCode::FORBIDDEN);
+
     // A community room does not ask it.
     let room = s.state.wdb.create_channel("voice", ChannelKind::Voice, s.owner, false).await.unwrap();
     s.state.wdb.add_channel_member(&room, s.bot, MemberRole::Member).await.unwrap();
@@ -1030,4 +1039,106 @@ async fn an_ended_direct_call_is_not_read_after_its_dm_was_deleted() {
     }
     assert_eq!(s.call("POST", "/calls/sessions", s.anna, start).await.0, StatusCode::OK);
     assert!(read(s.ben).await.iter().all(|answer| answer.0 == StatusCode::OK));
+}
+
+struct Direct { id: String, start: Value }
+
+fn direct(one: u64, other: u64) -> Direct {
+    let mut pair = [user(one), user(other)];
+    pair.sort();
+    let id = format!("dm:{}:{}", pair[0], pair[1]);
+    let start = json!({"session_id": id, "channel_id": "hint", "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    Direct { id, start }
+}
+
+impl Direct {
+    async fn enter(&self, s: &Server, who: u64) {
+        assert_eq!(s.call("POST", "/calls/sessions", who, self.start.clone()).await.0, StatusCode::OK);
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/join", self.id), who, json!({"stable_user_id": user(who)})).await.0, StatusCode::OK);
+    }
+    async fn leave(&self, s: &Server, who: u64) {
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/leave", self.id), who, Value::Null).await.0, StatusCode::OK);
+    }
+    async fn say(&self, s: &Server, who: u64, text: &str) {
+        let signal = json!({"signal_type": "offer", "target_user_id": null, "payload": text});
+        assert_eq!(s.call("POST", &format!("/calls/sessions/{}/signals", self.id), who, signal).await.0, StatusCode::OK);
+    }
+    async fn read(&self, s: &Server, who: u64) -> Vec<(StatusCode, Value)> {
+        let mut found = vec![];
+        for part in ["", "/participants", "/signals"] {
+            found.push(s.get(&format!("/calls/sessions/{}{part}", self.id), who).await);
+        }
+        found
+    }
+    async fn is_gone(&self, s: &Server, who: u64, when: &str) {
+        for answer in self.read(s, who).await {
+            assert_eq!(answer.0, StatusCode::NOT_FOUND, "{when}: {}", answer.1);
+        }
+    }
+}
+
+/// The app only creates, joins and leaves; it never says that a call is over.
+#[tokio::test]
+async fn a_direct_call_the_way_the_app_makes_it_leaves_no_record_behind_its_dm() {
+    use wabi_server::socketio::{dm_link_forget, dm_link_remember};
+    let s = Server::start().await;
+    let (a, b) = (user(s.anna), user(s.ben));
+    let call = direct(s.anna, s.ben);
+
+    // Without a DM: there while they talk, gone afterwards.
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    assert!(call.read(&s, s.anna).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    for who in [s.anna, s.ben] { call.leave(&s, who).await; }
+    dm_link_forget(&a, &b);
+    for who in [s.anna, s.ben] { call.is_gone(&s, who, "no DM").await; }
+
+    // Ben says something, and the app of Anna is closed without leaving. She deletes the DM.
+    let dm = s.dm(s.anna, s.ben).await;
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    call.say(&s, s.ben, "OLD-CALL").await;
+    call.leave(&s, s.ben).await;
+    dm_link_forget(&a, &b);
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    delete(&mut anna, &dm).await;
+    call.is_gone(&s, s.anna, "she deleted the DM").await;
+    assert_eq!(call.read(&s, s.ben).await[0].0, StatusCode::OK, "he keeps it");
+    // Their next call brings nothing of it back.
+    dm_link_remember(&a, &b);
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    let signals = call.read(&s, s.anna).await.pop().unwrap();
+    assert_eq!(signals, (StatusCode::OK, json!({"signals": []})));
+
+    // Both delete the DM while they talk. The call goes on, and then nothing is left.
+    open(&mut anna, s.ben).await;
+    for client in [&mut anna, &mut ben] { delete(client, &dm).await; }
+    assert!(s.state.wdb.get_channel(&dm).await.unwrap().is_none());
+    call.say(&s, s.anna, "still here").await;
+    for who in [s.anna, s.ben] { call.leave(&s, who).await; }
+    dm_link_forget(&a, &b);
+    for who in [s.anna, s.ben] { call.is_gone(&s, who, "both deleted the DM during the call").await; }
+    // A new DM and a new call: its own record, with its own beginning.
+    let before = s.state.wdb.get_call_session(&call.id).await.unwrap().unwrap().started_at_micros;
+    open(&mut anna, s.ben).await;
+    call.is_gone(&s, s.anna, "a new DM").await;
+    for who in [s.anna, s.ben] { call.enter(&s, who).await; }
+    assert!(s.state.wdb.get_call_session(&call.id).await.unwrap().unwrap().started_at_micros > before);
+}
+
+/// A guest is called by a member it shares no room with. Its app opens the record
+/// while it still rings, before it answers.
+#[tokio::test]
+async fn a_guest_can_answer_a_member_it_shares_no_room_with() {
+    let s = Server::start().await;
+    let call = direct(s.anna, s.guest);
+    assert_eq!(s.call("POST", "/calls/sessions", s.guest, call.start.clone()).await.0, StatusCode::NOT_FOUND, "nobody called");
+    let anna = s.socket(s.anna).await;
+    let mut guest = s.socket(s.guest).await;
+    anna.emit("call-initiate", json!({"targetUserId": user(s.guest)})).await;
+    guest.first(&["call-incoming"]).await;
+    call.enter(&s, s.guest).await;
+    guest.emit("call-answer", json!({"callerId": user(s.anna), "targetUserId": user(s.anna)})).await;
+    call.enter(&s, s.anna).await;
 }

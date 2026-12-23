@@ -522,15 +522,21 @@ impl AiConnections {
         .await
     }
 
-    /// Sign one app out, by either of its tokens.
+    /// Sign one app out, by either of its tokens. A used refresh token does it too,
+    /// at once: whoever sends it wants out, and somebody else may hold the newer pair.
     pub async fn close(&self, connection_id: &str, token: &str) -> Result<()> {
         let (id, wanted) = (connection_id.to_owned(), hash(token));
-        if !self.data.read().await.sessions.iter()
-            .any(|s| s.connection_id == id && (s.access_hash == wanted || s.refresh_hash == wanted))
+        let token = token.to_owned();
         {
-            return Ok(());
+            let data = self.data.read().await;
+            if data.used_of(&id, &token).is_none()
+                && !data.sessions.iter().any(|s| s.connection_id == id && (s.access_hash == wanted || s.refresh_hash == wanted))
+            {
+                return Ok(());
+            }
         }
         self.change(move |data| {
+            let wanted = data.used_of(&id, &token).map_or(wanted, |used| used.refresh_hash.clone());
             data.sessions.retain(|s| s.connection_id != id || (s.access_hash != wanted && s.refresh_hash != wanted));
             Ok(())
         })
@@ -706,6 +712,11 @@ mod tests {
         store.data.write().await.used[0].doubted_at = now() - DOUBT_SECONDS - 5;
         store.open(approval()).await.unwrap();
         assert!(store.by_access("a", &next.access).await.is_some());
+
+        // Signing out with a used token leaves nobody behind, also within the minute.
+        store.close("a", &again.refresh).await.unwrap();
+        assert!(store.by_access("a", &next.access).await.is_none());
+        assert!(store.by_access("a", &other.access).await.is_some());
     }
 
     #[tokio::test]

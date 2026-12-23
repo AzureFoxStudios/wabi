@@ -150,7 +150,7 @@ content from one room to another unasked. An AI can ignore those. The rooms are 
 | While the owner has paused all bots, every tool answers that bots are paused. The sign-in stays and works again after the resume. | `auth_extractor.rs` (`admit_current`) |
 | `<data_dir>/ai_connections.json` holds hashes of sign-in tokens, never a token. Sign-ins survive a restart. | `ai_connections.rs` |
 | Access tokens last an hour. Refresh tokens last 60 days and work once. | `ai_connections.rs` |
-| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost. (On the audit branch only.) | `refuse_used` in `ai_connections.rs` |
+| A used refresh token that comes back ends that one sign-in, because two parties hold its tokens. The member presses Allow again. The latest used one is only refused for 60 seconds, for an app whose answer got lost; the member's next sign-in within a day then ends the old one. (On the audit branch only.) | `refuse_used` in `ai_connections.rs` |
 
 Each Allow is written to the bot's audit log as `ai_allowed` with the member's id.
 

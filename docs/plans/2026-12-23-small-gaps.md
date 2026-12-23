@@ -36,6 +36,7 @@ changed nothing.
   one too.
 - Such a repeat is noted. If the same member then signs in again to the same connection
   within a day, the old sign-in ends, so a thief who was faster does not stay behind it.
+- An app that signs out with a used token ends the sign-in at once.
 - The answer is always the same `invalid_grant`. The server log names the member's number
   and the bot's, never a token.
 
@@ -50,21 +51,27 @@ A new field would have kept the version before from starting. That version start
 file, never finds the row and drops it when it expires.
 
 Tests: `a_used_refresh_token_ends_the_sign_in_it_came_from` (over HTTP) and five tests in
-`ai_connections.rs`, with restarts and both file directions. The older version itself was
-not started; the test reads the file with a copy of its exact shape.
+`ai_connections.rs`, with restarts and both file directions. The reviewer also ran the
+previous version's own code on a new file and this version on what that wrote: the sign-in
+went on both ways.
 
 What stays: two copies of one app that share a token file can end each other's sign-in
 when one of them uses an old token after more than a minute. Then Allow is pressed again.
-A token that was used before this change is not recognised later.
+The same can happen to an app that once sent one renewal twice at the same moment, when its
+member adds a second device within a day: the first is signed out. Nothing in the protocol
+tells that from a theft. A token that was used before this change is not recognised later.
 
 ## 2. Bots in private chats
 
 The switch covers uploading (asked at the start and again at the end), and starting,
-joining and signalling in a call, in a group and with one person. A bot can put no file
+joining, ending and signalling in a call, in a group and with one person. A bot can put no file
 into a chat message, and has no sound or picture in a call, so nothing it was asked for
 stops working. Leaving a call stays open. People and community rooms are not asked. An
 upload that is being finished at the moment the switch is turned off may still arrive;
 nobody sees such a file.
+
+What stays, as before: a bot can upload a file that belongs to no room, as it can for a
+community room, and could write its address in an answer when it is called.
 
 ## 3. Guests and Lore
 
@@ -101,18 +108,26 @@ the bot and the AI account are turned away, which is more than what they checked
   outside it, 401 no such account). It has one, 403.
 - Starting a direct call to a missing or switched-off account answered 401, which the app
   reads as "sign in again". It answers 404 now, like a call that is not there.
-- A guest gets that 404 also for a person it may not know about, unless that person called
-  the guest.
+- A guest gets that 404 also for a person it may not know about, unless that person is
+  calling the guest.
 
 A registered member can still tell a missing account from an existing one by starting a
 direct call: one is refused, the other works. Members see the list of members anyway.
 
 ## 6. The record of a direct call
 
-It is not shown once the reader deleted the DM, or the DM was erased, or there is none.
+The app never says that a call is over; it only leaves. So the rule asks whether the two are
+in a call, or one rings the other, right now. If not, the record, who took part and what was
+sent are not shown once the reader deleted the DM, or it was erased, or when there is none.
+Also during a call the reader gets nothing that was sent before they deleted the DM. When
+nobody is in the old record any more, the next call gets its own, with its own beginning.
 A record that nobody ended is closed when the DM is erased. A running call goes on. The
 row stays in the database until the next call of the two replaces it; nothing in the
 stored format changed.
+
+What stays: if somebody's app was closed without leaving, the old record is used again for
+the next call, and its old beginning can be read while that call runs. Leaving an old call
+answers "ok" to one of its two people, which tells them only that they once called.
 
 ## 7. Stopping and starting
 
@@ -142,7 +157,9 @@ default.
 
 Seen, not repaired: a damaged `addons.json` counts as an empty one, so an add-on that was
 switched off could come on again. It can no longer be damaged by a stop, but by a disk
-error or a hand it can.
+error or a hand it can. Damaged `media_rooms.json`, `media_nodes.json` and
+`blob_registry.json` count as empty too, without a word, and the next save replaces them.
+That opens nothing: the rooms, helpers and files in them are then unknown.
 
 ## 8. A damaged private access key file
 
@@ -184,3 +201,20 @@ The spreadsheet library in that build was an older version, because its download
 closed in the sandbox. The desktop app's own policy is as narrow as the new line, so STEP
 and IGES drawings probably do not open there; that was not tried.
 
+## The independent review
+
+An AI reviewer that had not seen the work tried to break it, mostly with tests of its own.
+It proved and this repaired:
+
+- A guest could not answer a call from a member it shares no room with. New with this work.
+- The record of a direct call stayed readable when the DM was erased during the call, when
+  there was no DM, and through what had been sent in the call.
+- Signing out with a used token left a thief signed in.
+- A bot could end a call it had opened while it was allowed.
+- Saving the media room and file lists could hold up other work on a slow disk (read, not run).
+- One wrong sentence in the security model, and limits this page did not name.
+
+It found no way for a guest around the Lore switch, none for a bot to a live connection, no
+damaged registry taken for an empty one, and no reversed order of locks. The repairs were
+checked by tests, not by a second review. It did not run a browser, a real Caddy or the port
+measurements.

@@ -190,7 +190,7 @@ async fn create_session(
                 "Session belongs to another channel".into(),
             ));
         }
-        if existing.active {
+        if existing.active && !is_left_over(&state, &existing).await? {
             return Ok(unchanged());
         }
         // Deterministic keys are reusable, but old participation is not consent
@@ -251,6 +251,7 @@ async fn join_session(
     refuse_timed_out(&state, auth.user_id, &session.channel_id).await?;
     crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&session.channel_id)?, "call_join").await?;
     if !session.active {
+        require_readable_session(&state, auth.user_id, &id).await?;
         return Err(AppError::Conflict("Call has ended".into()));
     }
     let stable = format!("user-{}", auth.user_id);
@@ -335,6 +336,7 @@ async fn end_session(
             return Err(AppError::Forbidden("Only the call host may end the session".into()));
         }
     }
+    crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&session.channel_id)?, "call_end").await?;
     if !session.active {
         return Ok(unchanged());
     }
@@ -419,15 +421,16 @@ async fn list_signals(
     Path(id): Path<String>,
     Query(q): Query<SignalListQuery>,
 ) -> Result<Json<serde_json::Value>> {
-    let session = require_session(&state, auth.user_id, &id).await?;
+    let session = require_readable_session(&state, auth.user_id, &id).await?;
     require_participant(&state, &session, auth.user_id as u64).await?;
+    let from = session.started_at_micros.max(call_cutoff(&state, auth.user_id, &id)?);
     let signals: Vec<_> = state
         .wdb
         .get_call_signals(&id, q.since.unwrap_or(0))
         .await?
         .into_iter()
         .filter(|s| {
-            s.created_at_micros >= session.started_at_micros
+            s.created_at_micros >= from
                 && signal_visible(s, auth.user_id as u64)
         })
         .collect();

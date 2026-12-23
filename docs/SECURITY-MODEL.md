@@ -100,13 +100,14 @@ in `private_chat_choices_contract.rs`.
   original records after that. An `/uploads/` address that somebody copied
   works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file).
 - **The record of a direct call** (who started it, when it began and ended) is not shown
-  any more to a person who deleted the DM, nor to anybody once it is erased. The
+  any more to a person who deleted the DM, nor to anybody once it is erased or when
+  there is no DM, unless the two are in a call right now. The
   record itself stays in the database, like the event log, and the next call of the
   two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
 - **Bots** in a DM or group cannot change notes, whiteboards, albums, forum
-  posts, wiki pages, gallery works or incidents, upload a file or start, join or
+  posts, wiki pages, gallery works or incidents, upload a file or start, join, end or
   signal in a call unless the chat's switch is on
   (`conversation_bots.rs`). It is off when nothing is saved or the file cannot
   be read. Any person in the chat who is not timed out sets it; guests, bots
@@ -560,9 +561,11 @@ Contract: `tests/ai_connections_contract.rs`.
 On the audit branch only (23 December 2026): a refresh token of an AI app that was already
 used and comes back ends the sign-in it belongs to, for whoever holds the newer tokens too.
 The latest used one is only refused for 60 seconds, because an app whose answer got lost asks
-again. What stays: somebody who stole a token, used it first, and whose victim only tries again
-within that minute and then signs in anew, keeps the old sign-in until the member signs out
-everywhere, or the owner removes the invite.
+again. Such a repeat is noted: if the same member signs in to the same connection again within
+a day, the old sign-in ends. Signing out with a used token ends it at once. What stays:
+somebody who stole a token and renewed first keeps the sign-in if the victim's app tries only
+within that minute and the member does not sign in again within a day, until the member signs
+out everywhere, or the owner removes the invite.
 
 **Bot audit log.** `<data_dir>/bot_audit.jsonl` records every bot post, every
 refused post with its reason, and owner grant/revoke/unprompted/rotate/disable

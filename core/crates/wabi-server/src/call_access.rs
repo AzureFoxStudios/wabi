@@ -127,33 +127,55 @@ pub(crate) async fn require_callable(state: &AppState, auth: &crate::auth_extrac
     {
         return Ok(());
     }
-    // The other one called the guest: the call is there, or was answered just now.
+    // The other one called the guest: it rings, was answered, or is there already.
     let id = format!("dm:user-{}:user-{}", pair[0], pair[1]);
+    let rings = crate::socketio::dm_ring_exists(&format!("user-{other}"), &format!("user-{}", auth.user_id));
     let running = state.wdb.get_call_session(&id).await?.is_some_and(|session| session.active);
-    if running || is_live(pair) { Ok(()) } else { Err(session_not_found()) }
+    if rings || running || is_live(pair) { Ok(()) } else { Err(session_not_found()) }
 }
 
-/// The two are in a direct call right now.
+/// One of the two rings the other, or they are in a direct call right now.
 fn is_live(pair: [u64; 2]) -> bool {
-    crate::socketio::dm_link_exists(&format!("user-{}", pair[0]), &format!("user-{}", pair[1]))
+    let [a, b] = pair.map(|user| format!("user-{user}"));
+    crate::socketio::dm_link_exists(&a, &b) || crate::socketio::dm_ring_exists(&a, &b) || crate::socketio::dm_ring_exists(&b, &a)
+}
+
+/// The moment before which nothing of a direct call is there for `uid`, who
+/// deleted the DM of the two; 0 in every other call.
+pub fn call_cutoff(state: &AppState, uid: i64, id: &str) -> Result<i64> {
+    if direct_pair(id)?.is_none() {
+        return Ok(0);
+    }
+    Ok(state.conversation_hidden.mark(&chat_of(id)?, uid)
+        .map_err(crate::channel_access::marks_unreadable)?
+        .map_or(0, |mark| mark.hidden_before_micros))
 }
 
 /// `require_session` for showing the record. That of a direct call belongs to
-/// the DM of the two: once the caller deleted the DM, or it was erased, an
-/// earlier call is not there any more. One that is running stays readable.
+/// the DM of the two: once the caller deleted the DM, or it was erased, or when
+/// there is none, a call that is over is not there. The app does not say that a
+/// call is over, so what counts is whether the two are in one now.
 pub async fn require_readable_session(state: &AppState, uid: i64, id: &str) -> Result<CallSession> {
     let session = require_session(state, uid, id).await?;
     let Some(pair) = direct_pair(id)? else { return Ok(session) };
-    let dm = chat_of(id)?;
-    let deleted = state.conversation_hidden.mark(&dm, uid)
-        .map_err(crate::channel_access::marks_unreadable)?
-        .is_some_and(|mark| session.started_at_micros < mark.hidden_before_micros);
-    let gone = if session.active {
-        deleted && !is_live(pair)
-    } else {
-        deleted || state.wdb.get_channel(&dm).await?.is_none_or(|dm| session.started_at_micros < dm.created_at_micros)
-    };
+    if is_live(pair) {
+        return Ok(session);
+    }
+    let gone = session.started_at_micros < call_cutoff(state, uid, id)?
+        || state.wdb.get_channel(&chat_of(id)?).await?.is_none_or(|dm| session.started_at_micros < dm.created_at_micros);
     if gone { Err(session_not_found()) } else { Ok(session) }
+}
+
+/// The record that nobody ended is from before one of the two deleted the DM, or
+/// from before this DM, and nobody is in it: the next call gets its own.
+pub(crate) async fn is_left_over(state: &AppState, session: &CallSession) -> Result<bool> {
+    let Some(pair) = direct_pair(&session.session_id)? else { return Ok(false) };
+    let mut from = state.wdb.get_channel(&chat_of(&session.session_id)?).await?.map_or(0, |dm| dm.created_at_micros);
+    for user in pair {
+        from = from.max(call_cutoff(state, user as i64, &session.session_id)?);
+    }
+    Ok(session.started_at_micros < from
+        && state.wdb.get_call_participants(&session.session_id).await?.iter().all(|person| person.left_at_micros.is_some()))
 }
 
 /// Close the record of a direct call that nobody ended, when the DM of its two
