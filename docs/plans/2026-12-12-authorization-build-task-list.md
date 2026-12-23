@@ -2,7 +2,7 @@
 
 Generated on 12 December 2026 from `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`, which stays the record to build from. Corrected by hand on 22 December 2026, because the program that made it is not in the repository. Read it with the handover document, `docs/plans/2026-12-12-authorization-build-handover.md`. Each title says the rule as it is meant to be after the task is built. Since 22 December the branch up to `f07d419` is merged into `main` (pull request 436, `cbada74`) and runs on the owner's server: build parts 8a to 8d as they were first built, and `pl-bot-status-read-never-waits-on-registry-lock`. The other tasks of 22 December, and the repairs to build parts 8c7, 8c8 and 8d, are on the branch `claude/bold-pasteur-gfch5s` only.
 
-Counts: 364 built, 23 queued, 24 held, 5 not built because another task covers them.
+Counts: 370 built, 17 queued, 24 held, 5 not built because another task covers them.
 
 "Built" means: built on the branch `claude/bold-pasteur-gfch5s` with a test that failed first, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server test suite in the sandbox. It does not mean merged, deployed or tried on a real device. The reviewers were AI agents; no human security reviewer has read any of it. Build parts 8c7, 8c8 and 8d were read only afterwards, as their headings say. For the tasks of 22 December no full run of the server tests on the finished branch is recorded yet.
 
@@ -471,6 +471,15 @@ Counts: 364 built, 23 queued, 24 held, 5 not built because another task covers t
 - `ai-20-server-ban-uses-keeper-rank`: An admin can ban or unban an AI from the server through the admin ban control only when they strictly outrank its keeper; the owner can ban any AI. *(built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live)*
 - `ai-20-staff-remove-ai-from-room`: A moderator, an admin or the owner can take a member's AI out of a community room they can open, only when they strictly outrank its keeper; only the owner can take a bot the owner made out of a room, as today; the bot log records who did it. **[screen]** *(built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live)*
 
+### Build part Members' own AIs, the first screens (6 tasks, 23 December, on the branch only)
+
+- `ai-12-server-room-ai-accounts-route`: Anyone who can open a room can read the list of AI accounts in it, each with its kind and keeper (no keeper name for guests, never a sponsor name) and whether it is shut out, and can read in one call the AI state of every community room they can open. *(built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live)*
+- `ai-12-ui-ai-label-and-notice-helpers`: Pure helpers decide the word next to an AI's name and the truthful room notice for an AI space, a human space and unreadable AI rules, and a store keyed by server, account and room holds each room's AI list. **[screen]** *(built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live)*
+- `ai-12-ui-labels-header-and-composer-notice`: In a community room, an AI's messages show whose AI it is. The room header shows 'AI space' or 'Human space' with the full notice and the list of AI accounts. The composer repeats the short words only where the header chip is not shown. **[screen]** *(built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live)*
+- `ai-20-ui-staff-remove-ai-control`: In a community room's message menu, staff see 'Remove this AI from the room' on an AI's message only when the server would allow it, and the menu shows the server's refusal in plain words. **[screen]** *(built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live)*
+- `ai-13-ui-owner-ai-requests-panel`: Only the owner sees, in Admin › Users, the list of members' AI requests and approves (with a password step), denies or retires each one. The screen shows how many AIs that member already keeps, and that each one is one more forum vote in AI spaces. **[screen]** *(built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live)*
+- `ai-23-ui-owner-ai-space-server-row`: Only the owner sets, in one row in Admin › Channels, what unmarked rooms are (AI space or human space) and whether admins may mark rooms. Only the owner can reset an unreadable AI-space file. Admins see both settings read-only. **[screen]** *(built (0ea0756, 22 December), found built and given a test in 50d87cf, merged at e33134c on 23 December; the row itself is not in `main` and live)*
+
 ## Queued, in build order
 
 A task that is only partly built stays here; its record in the build order has a note dated 22 December 2026 that says what remains.
@@ -504,14 +513,8 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 ### Round 8j: Members' own AIs: request, approval and the refusals that bound them (0 tasks)
 
 
-### Round 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel (6 tasks)
+### Round 8k: Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel (0 tasks)
 
-1. `ai-12-server-room-ai-accounts-route`: Anyone who can open a room can read the list of AI accounts in it, each with its kind and keeper (no keeper name for guests, never a sponsor name) and whether it is shut out, and can read in one call the AI state of every community room they can open.
-2. `ai-12-ui-ai-label-and-notice-helpers`: Pure helpers decide the word next to an AI's name and the truthful room notice for an AI space, a human space and unreadable AI rules, and a store keyed by server, account and room holds each room's AI list. **[screen]**
-3. `ai-12-ui-labels-header-and-composer-notice`: In a community room, an AI's messages show whose AI it is. The room header shows 'AI space' or 'Human space' with the full notice and the list of AI accounts. The composer repeats the short words only where the header chip is not shown. **[screen]**
-4. `ai-20-ui-staff-remove-ai-control`: In a community room's message menu, staff see 'Remove this AI from the room' on an AI's message only when the server would allow it, and the menu shows the server's refusal in plain words. **[screen]**
-5. `ai-23-ui-owner-ai-space-server-row`: Only the owner sets, in one row in Admin › Channels, what unmarked rooms are (AI space or human space) and whether admins may mark rooms. Only the owner can reset an unreadable AI-space file. Admins see both settings read-only. **[screen]**
-6. `ai-13-ui-owner-ai-requests-panel`: Only the owner sees, in Admin › Users, the list of members' AI requests and approves (with a password step), denies or retires each one. The screen shows how many AIs that member already keeps, and that each one is one more forum vote in AI spaces. **[screen]**
 
 ### Round 8l: Keepers get the key and choose rooms (7 tasks)
 

@@ -619,7 +619,8 @@ dialog.w-dialog::backdrop {
 /* Header row: 64px, title and scope note on one baseline, the close button centred. */
 .w-dialog__head {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
+	/* The title gives way before the close button leaves the frame (a long name without spaces). */
+	grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
 	align-content: center;
 	align-items: baseline;
 	column-gap: 14px;
@@ -633,6 +634,8 @@ dialog.w-dialog::backdrop {
 }
 .w-dialog__title {
 	grid-column: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
 	margin: 0;
 	color: var(--w-text);
 	font: var(--w-t-title);

@@ -465,12 +465,14 @@ fn json_error(status: StatusCode, message: &str) -> Response {
 
 pub(super) async fn staff_auth(headers: &HeaderMap, state: &Arc<AppState>) -> Result<(i64, String), Response> {
     let auth = crate::api::payments::authenticate_account(headers, state).await?;
-    if auth.is_guest { return Err(json_error(StatusCode::FORBIDDEN, "Staff access required")); }
-    let role = state.get_user_highest_role(auth.user_id).await.to_ascii_lowercase();
-    if !state.is_admin(auth.user_id).await && !matches!(role.as_str(), "mod" | "moderator") {
-        return Err(json_error(StatusCode::FORBIDDEN, "Staff access required"));
-    }
+    if auth.is_guest || !is_staff(state, auth.user_id).await { return Err(json_error(StatusCode::FORBIDDEN, "Staff access required")); }
     Ok((auth.user_id, auth.username))
+}
+
+/// Moderators, admins and the owner. For a registered person, not a guest or a bot.
+pub(super) async fn is_staff(state: &AppState, user_id: i64) -> bool {
+    state.is_admin(user_id).await
+        || matches!(state.get_user_highest_role(user_id).await.to_ascii_lowercase().as_str(), "mod" | "moderator")
 }
 
 async fn get_privacy(

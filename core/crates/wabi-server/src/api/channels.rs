@@ -68,6 +68,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/{id}", axum::routing::get(get_channel))
         .route("/{id}", axum::routing::patch(update_channel))
         .route("/{id}", axum::routing::delete(delete_channel))
+        .route("/ai-states", axum::routing::get(super::room_ai_accounts::states))
+        .route("/{id}/ai-accounts", axum::routing::get(super::room_ai_accounts::accounts))
         .route("/{id}/join", axum::routing::post(join_channel))
         .route("/{id}/retention", axum::routing::get(get_channel_retention_epochs).put(set_channel_retention))
         .route("/{channel_id}/reactions", axum::routing::get(list_channel_reactions))

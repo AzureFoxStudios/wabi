@@ -637,6 +637,7 @@ async fn keep_strict_sites_refuse_a_peer_admin_with_switch_on() {
     let blacklist = state.get_blacklist().await.unwrap();
     let mut observer = Client::connect(&app, &token(&state, member, "m-socket", false)).await;
     observer.emit("join-channel", json!(room)).await;
+    observer.event("channel-messages").await;
     observer.settle().await;
     observer.events.clear();
     let mut socket = Client::connect(&app, &a_bearer).await;

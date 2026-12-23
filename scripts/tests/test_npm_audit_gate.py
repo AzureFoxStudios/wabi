@@ -49,6 +49,9 @@ def audit(vulns: dict) -> dict:
 class NpmAuditGateTests(unittest.TestCase):
     def test_committed_baseline_passes_current_debt(self):
         real = json.loads((ROOT / "docs/audits/evidence/npm-audit-after.json").read_text())
+        # Repaired since then (5.24.2, 2026-12-23), so its old version is refused again.
+        self.assertEqual(run(real, "blocking")[0], 1, "the repaired map package must not come back")
+        del real["vulnerabilities"]["maplibre-gl"]
         code, _ = run(real, "blocking")
         self.assertEqual(code, 0, "the triaged 2026-11-03 debt must not fail the gate")
 

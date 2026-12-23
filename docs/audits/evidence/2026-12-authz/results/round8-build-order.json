@@ -48,14 +48,7 @@
   {
    "name": "8k",
    "title": "Who is an AI, and where: labels, human and AI space notices and controls, the owner's request panel",
-   "ids": [
-    "ai-12-server-room-ai-accounts-route",
-    "ai-12-ui-ai-label-and-notice-helpers",
-    "ai-12-ui-labels-header-and-composer-notice",
-    "ai-20-ui-staff-remove-ai-control",
-    "ai-23-ui-owner-ai-space-server-row",
-    "ai-13-ui-owner-ai-requests-panel"
-   ]
+   "ids": []
   },
   {
    "name": "8l",
@@ -474,7 +467,13 @@
   "ai-9-member-ai-key-refused-when-keeper-banned": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
   "ai-20-report-actions-use-keeper-rank": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
   "ai-20-server-ban-uses-keeper-rank": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
-  "ai-20-staff-remove-ai-from-room": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live"
+  "ai-20-staff-remove-ai-from-room": "built (917fed5, repaired in 5d8162e), merged at 48f2217 on 23 December; not in `main`, not live",
+  "ai-12-server-room-ai-accounts-route": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
+  "ai-12-ui-ai-label-and-notice-helpers": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
+  "ai-12-ui-labels-header-and-composer-notice": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
+  "ai-20-ui-staff-remove-ai-control": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
+  "ai-13-ui-owner-ai-requests-panel": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
+  "ai-23-ui-owner-ai-space-server-row": "built (0ea0756, 22 December), found built and given a test in 50d87cf, merged at e33134c on 23 December; the row itself is not in `main` and live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

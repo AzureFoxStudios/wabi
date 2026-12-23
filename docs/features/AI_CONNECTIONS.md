@@ -178,7 +178,7 @@ lasts a minute. Other sites cannot show the page in a frame.
 
 What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
 that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
-may do. There is no screen for it yet, and signing an AI app in to such an account with Allow is not built. How the two fit
+may do. The owner answers in Server Center › AI. The page where a member asks is not built yet, and signing an AI app in to such an account with Allow is not built. How the two fit
 together is in [the design](../plans/2026-12-23-members-own-ai.md).
 
 ## Limits

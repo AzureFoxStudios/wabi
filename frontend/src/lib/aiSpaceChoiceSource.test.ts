@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { RULE_CONTROLS } from './serverRulesControls';
 
 const LIB = import.meta.dir;
 const read = (path: string) => readFileSync(join(LIB, path), 'utf8');
@@ -23,6 +24,18 @@ describe('human space controls', () => {
 		expect(users('saveServerAiSpaceDefault')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
 		expect(users('resetAiSpaces')).toEqual(['components/admin/AiSpacesServerRow.svelte']);
 		expect(read('components/AdminWorkspace.svelte').match(/<AiSpacesServerRow/g)).toHaveLength(1);
+	});
+	test('the owner row changes only for the owner; an admin reads the same two settings', () => {
+		const row = read('components/admin/AiSpacesServerRow.svelte');
+		const shown = row.slice(row.indexOf("spaces?.state === 'ready'"), row.indexOf('{:else if loadFailed}'));
+		for (const control of ['<Select', '<Switch']) {
+			const before = shown.slice(0, shown.indexOf(control));
+			expect(before.lastIndexOf('{#if isOwner}'), control).toBeGreaterThan(before.lastIndexOf('{:else}'));
+		}
+		expect(shown.match(/\{:else\}<span class="ai-fact">/g)).toHaveLength(2);
+		expect(row).toContain('if (!isOwner || saving) return;');
+		expect(read('components/admin/ChannelAccessPanel.svelte')).not.toContain('AiSpacesServerRow');
+		for (const rule of ['ai_space_marking', 'ai_spaces_default']) expect(RULE_CONTROLS[rule].control).toBe('admin/AiSpacesServerRow.svelte');
 	});
 	test('the settings dialog asks before it sends anything', () => {
 		const modal = read('components/sidebar/ChannelSettingsModal.svelte');
