@@ -12,18 +12,21 @@ const FRONTEND = new URL('../../', import.meta.url).pathname;
 const text = (path: string) => Bun.file(path).text();
 
 const WAYS: { way: string; find: RegExp }[] = [
-	{ way: 'a host that hands out packages', find: /\b(?:esm\.(?:sh|run)|unpkg\.com|jsdelivr\.net|cdnjs\.|skypack\.dev|jspm\.(?:io|dev)|ga\.jspm|deno\.land|esm\.town|statically\.io|raw\.githack|rawgit)/i },
+	{ way: 'a host that hands out packages', find: /\b(?:esm\.(?:sh|run)|unpkg\.com|jsdelivr\.net|cdnjs\.|skypack\.dev|jspm\.(?:io|dev)|ga\.jspm|deno\.land|esm\.town|statically\.io|raw\.githack|rawgit)|gstatic\.com/i },
 	{ way: 'a font host', find: /fonts\.(?:googleapis|gstatic|bunny)|use\.typekit/i },
 	{ way: 'an address of code or a font', find: /(?:https?:)?\/\/[\w.-]+\.[a-z]{2,}\/[^\s"'`)<>]*\.(?:m?js|wasm|css|woff2?|ttf|otf)\b/i },
 	{ way: 'import of an address', find: /\bimport\s*(?:\(\s*)?(?:\/\*.*?\*\/\s*)?["'`](?:https?:)?\/\/|\bfrom\s*["'](?:https?:)?\/\//i },
 	{ way: 'import of something worked out', find: /\bimport\(\s*(?:\/\*.*?\*\/\s*)?(?:(?!\/\*)[^\s"'`/)]|`[^`]*\$\{)/ },
-	{ way: 'a worker or worklet by address', find: /(?:new (?:Shared)?Worker|importScripts|addModule)\(\s*["'`](?:https?:)?\/\//i },
-	{ way: 'a script element', find: /createElement\(\s*["'`]script["'`]|<script[^>]*\ssrc\s*=/i },
-	{ way: 'a style sheet by address', find: /@import\s+(?:url\()?["']?(?:https?:)?\/\/|<link[^>]*rel=["']?stylesheet[^>]*(?:https?:)?\/\//i },
+	{ way: 'a worker or worklet by address', find: /(?:new (?:Shared)?Worker|importScripts|addModule)\(\s*(?!new URL\(\s*['"]\.)[^\s)]/ },
+	{ way: 'WebAssembly by address', find: /WebAssembly\.\w+Streaming\(|\+\s*["'`][^"'`\s]*\.(?:m?js|wasm)["'`]|\$\{[^}]+\}\/[^`\s]*\.(?:m?js|wasm)`/ },
+	{ way: 'an import map', find: /type\s*=\s*["']importmap/i },
+	{ way: 'a script element', find: /createElement(?:<[^>]*>)?\(\s*["'`](?:script|link)["'`]|<script[^>]*\ssrc\s*=/i },
+	{ way: 'a style sheet by address', find: /@import\s+(?:url\()?["']?(?:https?:)?\/\/|<link(?=[^>]*rel=["']?stylesheet)(?=[^>]*href=["']?(?:https?:)?\/\/)/i },
 	{ way: 'a font by address', find: /@font-face[^}]*url\(\s*["']?(?:https?:)?\/\/|new FontFace\([^)]*(?:https?:)?\/\//i }
 ];
 const EXPLAINED: Record<string, string> = {
 	'src/lib/components/plugins/YouTubeWatchEmbed.svelte: a script element': "YouTube's own remote control for its player, when somebody opens the shared queue. Still a program of another host.",
+	'src/lib/wabidbMediaRelay.ts: a worker or worklet by address': 'The sound decoder of this build, put together as a blob: address.',
 	'src/lib/effects/importEffect.ts: import of something worked out': 'A file the person picked on this device, as a blob: address.'
 };
 
@@ -43,10 +46,20 @@ test('it knows code from another host when it sees it', () => {
 		['const m = await import(url);', WAYS[4].way],
 		['const m = await import(`${BASE}/x`);', WAYS[4].way],
 		["new Worker('https://files.example/w')", WAYS[5].way],
-		["document.createElement('script')", WAYS[6].way],
-		['<script defer src="/x.js"></script>', WAYS[6].way],
-		["@import url('https://files.example/a');", WAYS[7].way],
-		["@font-face { src: url(https://files.example/a) }", WAYS[8].way]
+		['new Worker(workerUrl)', WAYS[5].way],
+		["new Worker(new URL('https://files.example/worker'))", WAYS[5].way],
+		["fetch(CDN + '/occt.wasm')", WAYS[6].way],
+		['WebAssembly.instantiateStreaming(fetch(ADDRESS))', WAYS[6].way],
+		['workerSrc = `https://${CDN}/pdf.worker.min.js`', WAYS[6].way],
+		['<script type="importmap">', WAYS[7].way],
+		["loader.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/')", WAYS[0].way],
+		["document.createElement('script')", WAYS[8].way],
+		["document.createElement<HTMLScriptElement>('script')", WAYS[8].way],
+		["document.createElement('link')", WAYS[8].way],
+		['<script defer src="/x.js"></script>', WAYS[8].way],
+		["@import url('https://files.example/a');", WAYS[9].way],
+		['<link href="https://files.example/a" rel="stylesheet">', WAYS[9].way],
+		["@font-face { src: url(https://files.example/a) }", WAYS[10].way]
 	] as const) expect([line, foreignCode(line).includes(way)]).toEqual([line, true]);
 	for (const fine of ["await import('three')", "await import('./x.ts')", "new Worker(new URL('./w.ts', import.meta.url))", "import a from '$lib/a';", '<a href="https://example.com/page">'])
 		expect([fine, foreignCode(fine)]).toEqual([fine, []]);

@@ -845,7 +845,7 @@
               };
               rejectWorker = (error) => finish(error);
               worker?.addEventListener('message', (ev: MessageEvent<any>) => finish(null, ev.data), { once: true });
-              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message)), { once: true });
+              worker?.addEventListener('error', (ev: ErrorEvent) => finish(new Error(ev.message || $_('model_viewer.engine_missing'))), { once: true });
               worker?.postMessage({ type: 'parse-stl', bytes }, [bytes]);
             });
 

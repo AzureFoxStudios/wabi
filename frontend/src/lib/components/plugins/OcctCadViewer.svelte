@@ -119,7 +119,7 @@
 				if (event.data?.id !== id) return;
 				finish(null, event.data);
 			});
-			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || 'OpenCascade worker failed.')), { once: true });
+			worker.addEventListener('error', (event: ErrorEvent) => finish(new Error(event.message || $_('model_viewer.engine_missing'))), { once: true });
 			worker.postMessage({ id, format, buffer }, [buffer]);
 		});
 	}

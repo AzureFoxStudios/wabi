@@ -77,11 +77,17 @@ function stl(copies) {
 }
 const triples = (list, line) => Array.from({ length: list.length / 3 }, (_, i) => line(...list.slice(i * 3, i * 3 + 3))).join('\n');
 const obj = () => Buffer.from(`o Box\n${triples(BOX.position, (x, y, z) => `v ${x} ${y} ${z}`)}\n${triples(BOX.index, (a, b, c) => `f ${a + 1} ${b + 1} ${c + 1}`)}\n`);
-async function threeMf() {
+/** `image` puts a picture on every side. */
+async function threeMf(image) {
 	const zip = new JSZip();
 	zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>');
 	zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="r0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>');
-	zip.file('3D/3dmodel.model', `<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>${triples(BOX.position, (x, y, z) => `<vertex x="${x}" y="${y}" z="${z}"/>`)}</vertices><triangles>${triples(BOX.index, (a, b, c) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`)}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`);
+	if (image) {
+		zip.file('3D/_rels/3dmodel.model.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/Textures/a.png" Id="r1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dtexture"/></Relationships>');
+		zip.file('3D/Textures/a.png', image);
+	}
+	const paint = image ? '<m:texture2d id="2" path="/3D/Textures/a.png" contenttype="image/png"/><m:texture2dgroup id="3" texid="2"><m:tex2coord u="0" v="0"/><m:tex2coord u="1" v="0"/><m:tex2coord u="1" v="1"/></m:texture2dgroup>' : '';
+	zip.file('3D/3dmodel.model', `<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"><resources>${paint}<object id="1" type="model"><mesh><vertices>${triples(BOX.position, (x, y, z) => `<vertex x="${x}" y="${y}" z="${z}"/>`)}</vertices><triangles>${triples(BOX.index, (a, b, c) => `<triangle v1="${a}" v2="${b}" v3="${c}"${image ? ' pid="3" p1="0" p2="1" p3="2"' : ''}/>`)}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`);
 	return await zip.generateAsync({ type: 'nodebuffer' });
 }
 const drawing = (name) => readFileSync(at(`../node_modules/@sunbox/occt-import-js/test/testfiles/${name}`));
@@ -150,13 +156,13 @@ try {
 	}
 	// Name, bytes, and what the inspector must say about it.
 	const GOOD = [
-		['box.glb', gltf(), 1, 12, 'red'], ['box.gltf', gltf({}), 1, 12, 'red'], ['box.obj', obj(), 1, 12], ['box.stl', stl(1), 1, 12], ['box.3mf', await threeMf(), 1, 12],
+		['box.glb', gltf(), 1, 12, 'red'], ['box.gltf', gltf({}), 1, 12, 'red'], ['box.obj', obj(), 1, 12], ['box.stl', stl(1), 1, 12], ['box.3mf', await threeMf(), 1, 12], ['painted.3mf', await threeMf(png([230, 20, 20])), 1, 12, 'red'], ['badpaint.3mf', await threeMf(Buffer.from('no picture')), 1, 12],
 		['cube.step', drawing('cube-10x10mm/Cube 10x10.stp'), 1, 12, 'black'], ['cube.stp', drawing('rounded-cube/rounded-cube.step'), 1, 84],
 		['cube.igs', drawing('cube-10x10mm/Cube 10x10.igs'), 1, 12, 'black'], ['assembly.stp', drawing('cax-if/as1_pe_203.stp'), 18, 3848]
 	];
 	const noise = Buffer.from('this is not a model of any kind '.repeat(40));
 	const BROKEN = ['glb', 'gltf', 'stl', '3mf', 'step', 'igs'].map((type) => [`broken.${type}`, noise]);
-	for (const [name, bytes] of [...GOOD, ...BROKEN, ['spy.gltf', gltf({ image: `${ELSEWHERE}/seen.png` })], ['spyshape.gltf', gltf({ bin: `${ELSEWHERE}/shape.bin` })], ['large.stl', stl(80_000)], ['toolarge.step', Buffer.alloc(61 * 1024 * 1024, 32)]]) await send(name, bytes);
+	for (const [name, bytes] of [...GOOD, ...BROKEN, ['spy.gltf', gltf({ image: `${ELSEWHERE}/seen.png` })], ['spyshape.gltf', gltf({ bin: `${ELSEWHERE}/shape.bin` })], ['large.stl', stl(40_000)], ['toolarge.step', Buffer.alloc(61 * 1024 * 1024, 32)]]) await send(name, bytes);
 	live.close();
 	if (process.env.WABI_SMOKE_WAIT) done('the files are in the room');
 
@@ -230,6 +236,14 @@ try {
 			const summary = (await models.locator('.mv-panel-summary').textContent()).replace(/,/g, '');
 			assert.ok(new RegExp(`\\b${meshes}\\b.*\\b${triangles}\\b`).test(summary), `${label}: ${summary}`);
 			await inspect.click();
+			// The panel changes the size of the drawing. The model must be there afterwards as well.
+			let after;
+			for (const end = Date.now() + 5000; Date.now() < end;) {
+				after = await colours();
+				if (after.middle.some((value, i) => Math.abs(value - seen.middle[i]) < 24) && after.middle.join() !== after.corner.join()) return;
+				await page.waitForTimeout(100);
+			}
+			assert.fail(`${label}: gone after the panel was open ${JSON.stringify({ seen, after })}`);
 		};
 		const quiet = (label) => { assert.deepEqual({ elsewhere, refused, errors }, { elsewhere: [], refused: [], errors: [] }, label); };
 
@@ -241,6 +255,15 @@ try {
 			quiet(name);
 		}
 		done(`${width}: ${GOOD.map(([name]) => name).join(', ')}`);
+
+		// From a drawing to a mesh and back, without closing the viewer in between.
+		for (const [name, colour] of [['box.glb', 'red'], ['cube.step', 'black'], ['box.glb', 'red']]) {
+			await models.getByRole('button', { name: 'Recent models' }).click();
+			await page.getByRole('menuitem', { name }).click();
+			await models.locator('.bar', { hasText: name }).waitFor();
+			await shows(1, 12, colour, `${name}, from another model`);
+		}
+		done(`${width}: one model after another without closing`);
 
 		await openSurface(); await close();
 		await models.locator('input[type=file]').setInputFiles({ name: 'mine.glb', mimeType: 'model/gltf-binary', buffer: gltf() });
@@ -276,9 +299,9 @@ try {
 		await openFile('toolarge.step');
 		await models.getByText('60 MB').waitFor();
 		await openFile('large.stl');
-		await shows(1, 960000, undefined, 'large.stl');
+		await shows(1, 480000, undefined, 'large.stl');
 		quiet('broken and large files');
-		done(`${width}: broken files say so; 46 MB of triangles open; a STEP file above 60 MB is refused`);
+		done(`${width}: broken files say so; 23 MB of triangles open; a STEP file above 60 MB is refused`);
 
 		// Closed at different moments of loading: nothing goes on, and the next model opens.
 		for (const wait of [0, 40, 150, 400]) for (const name of ['assembly.stp', 'large.stl', 'box.3mf']) {

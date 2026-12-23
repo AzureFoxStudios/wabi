@@ -15,8 +15,9 @@ model is opened.
    Wabi makes use of the facilities provided by the Open CASCADE Technology
    software. The library is used as published and is not changed: its WebAssembly
    file is served as it is, and its loader is packed by Wabi's build.
-   Source code: release v0.0.28 of the repository named first; it names the
-   version of Open CASCADE Technology it is built from.
+   Source code: tag 0.0.28 of the repository named first (commit
+   2b4fe0d9ff0b2ffffb361475a869f0de51547f10); it names the version of Open
+   CASCADE Technology it is built from.
    To use a changed version, put it in place of the package in
    frontend/package.json and build Wabi again. Wabi is open source (MIT), so
    everything needed for that is in its repository. You may take the library

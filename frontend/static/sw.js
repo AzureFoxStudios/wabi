@@ -81,7 +81,7 @@ self.addEventListener('fetch', (event) => {
   // These hashed build assets are public and immutable; API and uploads keep
   // their separate network/cache policies below.
   if (request.method === 'GET' && url.origin === self.location.origin && url.pathname.startsWith('/_app/immutable/')) {
-    event.respondWith(immutableAssetHandler(request));
+    event.respondWith(immutableAssetHandler(request, event));
     return;
   }
 
@@ -110,7 +110,7 @@ self.addEventListener('fetch', (event) => {
 // Handlers
 // ---------------------------------------------------------------------------
 
-async function immutableAssetHandler(request) {
+async function immutableAssetHandler(request, event) {
   const cache = await caches.open(APP_ASSET_CACHE);
   // A tab opened before an update may still request an old hashed chunk.
   // Activation retains one prior asset cache for exactly this transition.
@@ -121,7 +121,8 @@ async function immutableAssetHandler(request) {
   if (cached) await Promise.all((await caches.keys()).map(async (key) => (await caches.open(key)).delete(request)));
   const response = await fetch(request);
   if (response.ok && response.type === 'basic' && !isPageInsteadOfAsset(response)) {
-    await cache.put(request, response.clone());
+    // Not waited for: a full disk must not keep a file from a page that has it already.
+    event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
   }
   return response;
 }

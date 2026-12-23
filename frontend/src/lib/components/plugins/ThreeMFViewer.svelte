@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { load3mfLoader, loadGltfExporter, readModel } from '$lib/threeEngine';
+	import { loadGltfExporter, read3mf, readModel } from '$lib/threeEngine';
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { _ } from '$lib/i18n';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
@@ -53,10 +53,11 @@
 	async function convert3mf(source: string, sourceName: string, requestGeneration: number, signal: AbortSignal): Promise<void> {
 		let root: any = null;
 		try {
-			const [ThreeMFLoader, GLTFExporter, bytes] = await Promise.all([load3mfLoader(), loadGltfExporter(), readModel(source, signal)]);
+			const [GLTFExporter, bytes] = await Promise.all([loadGltfExporter(), readModel(source, signal)]);
 			if (requestGeneration !== generation) return;
 
-			root = new ThreeMFLoader().parse(bytes);
+			root = await read3mf(bytes);
+			if (requestGeneration !== generation) return;
 			root.name ||= sourceName;
 			root.updateMatrixWorld?.(true);
 

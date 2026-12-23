@@ -6,13 +6,24 @@
  */
 import { fetchUpload } from './fileLinks/fetchSigned';
 import { bytesAt } from './fileLinks/localFiles';
+import { isFailedModuleLoad } from './failedScreenLoad';
+import { get } from 'svelte/store';
+import { _ } from './i18n';
 
-export const loadThree = (): Promise<any> => import('three');
-export const loadOrbitControls = async (): Promise<any> => (await import('three/examples/jsm/controls/OrbitControls.js')).OrbitControls;
-export const loadObjLoader = async (): Promise<any> => (await import('three/examples/jsm/loaders/OBJLoader.js')).OBJLoader;
-export const loadStlLoader = async (): Promise<any> => (await import('three/examples/jsm/loaders/STLLoader.js')).STLLoader;
-export const load3mfLoader = async (): Promise<any> => (await import('three/examples/jsm/loaders/3MFLoader.js')).ThreeMFLoader;
-export const loadGltfExporter = async (): Promise<any> => (await import('three/examples/jsm/exporters/GLTFExporter.js')).GLTFExporter;
+/** A page left open while the server was updated asks for files that are gone; so does one without a connection. */
+async function part(load: () => Promise<any>): Promise<any> {
+	try {
+		return await load();
+	} catch (reason) {
+		throw isFailedModuleLoad(reason) ? new Error(get(_)('model_viewer.engine_missing')) : reason;
+	}
+}
+
+export const loadThree = (): Promise<any> => part(() => import('three'));
+export const loadOrbitControls = async (): Promise<any> => (await part(() => import('three/examples/jsm/controls/OrbitControls.js'))).OrbitControls;
+export const loadObjLoader = async (): Promise<any> => (await part(() => import('three/examples/jsm/loaders/OBJLoader.js'))).OBJLoader;
+export const loadStlLoader = async (): Promise<any> => (await part(() => import('three/examples/jsm/loaders/STLLoader.js'))).STLLoader;
+export const loadGltfExporter = async (): Promise<any> => (await part(() => import('three/examples/jsm/exporters/GLTFExporter.js'))).GLTFExporter;
 
 /** The bytes of a model: a file of the community, one from this device or one Wabi converted. */
 export async function readModel(address: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -38,7 +49,7 @@ export function isOwnModelPart(part: string, model: string, page: string): boole
 
 /** `onRefused` hears about every part that was not loaded. */
 export async function readGltf(bytes: ArrayBuffer, address: string, onRefused: () => void, signal?: AbortSignal): Promise<any> {
-	const [THREE, { GLTFLoader }] = await Promise.all([loadThree(), import('three/examples/jsm/loaders/GLTFLoader.js') as Promise<any>]);
+	const [THREE, { GLTFLoader }] = await Promise.all([loadThree(), part(() => import('three/examples/jsm/loaders/GLTFLoader.js'))]);
 	const manager = new THREE.LoadingManager();
 	manager.setURLModifier((part: string) => {
 		if (isOwnModelPart(part, address, location.href)) return part;
@@ -60,4 +71,21 @@ export async function readGltf(bytes: ArrayBuffer, address: string, onRefused: (
 	});
 	const base = /^(?:blob|data):/i.test(address) ? '' : THREE.LoaderUtils.extractUrlBase(address.split(/[?#]/, 1)[0]);
 	return await loader.parseAsync(bytes, base);
+}
+
+/** A 3MF file with its pictures on it: the loader gives the model back before they are ready. */
+export async function read3mf(bytes: ArrayBuffer): Promise<any> {
+	const [THREE, { ThreeMFLoader }] = await Promise.all([loadThree(), part(() => import('three/examples/jsm/loaders/3MFLoader.js'))]);
+	const manager = new THREE.LoadingManager();
+	let waiting = false;
+	const pictures = new Promise<void>((resolve) => { manager.onStart = () => { waiting = true; }; manager.onLoad = () => resolve(); });
+	const root = new ThreeMFLoader(manager).parse(bytes);
+	if (waiting) await pictures;
+	// A picture that cannot be read is left out; the shape is still worth seeing.
+	root.traverse((child: any) => {
+		for (const material of [child.material].flat()) {
+			for (const [key, value] of Object.entries<any>(material ?? {})) if (value?.isTexture && !value.image?.width) material[key] = null;
+		}
+	});
+	return root;
 }

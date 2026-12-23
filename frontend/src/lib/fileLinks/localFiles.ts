@@ -44,7 +44,11 @@ export function bytesAt(address: string): Blob | null {
 	if (!data) return null;
 	try {
 		const text = decodeURIComponent(data[3]);
-		return new Blob([data[2] ? Uint8Array.from(atob(text), (char) => char.charCodeAt(0)) : text], { type: data[1] });
+		if (!data[2]) return new Blob([text], { type: data[1] });
+		const plain = atob(text), bytes = new Uint8Array(plain.length);
+		// Uint8Array.from with a function takes thirty times as long, seconds for a large model.
+		for (let i = 0; i < plain.length; i += 1) bytes[i] = plain.charCodeAt(i);
+		return new Blob([bytes], { type: data[1] });
 	} catch {
 		return null;
 	}

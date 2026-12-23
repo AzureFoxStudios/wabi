@@ -68,3 +68,26 @@ responseStatus = 200;
 assert.equal((await fetchThroughWorker('/api/whiteboard/boards/b/files/f')).status, 200);
 assert.equal(requests.length, 4);
 assert.ok(requests.every((request) => request.cache === 'no-store'));
+
+// A build file reaches the page although the browser has no room left to keep it.
+{
+  const own = new Map();
+  let kept;
+  vm.runInNewContext(source, {
+    self: { ...worker, addEventListener(name, handler) { own.set(name, handler); } },
+    URL, Request, Response, Headers,
+    fetch: async () => Object.defineProperty(new Response('engine'), 'type', { value: 'basic' }),
+    caches: {
+      async match() { return undefined; },
+      async open() { return { async match() { return undefined; }, async put() { throw new Error('QuotaExceededError'); } }; },
+    },
+  });
+  let answer;
+  own.get('fetch')({
+    request: new Request('https://wabi.test/_app/immutable/workers/assets/reader.wasm'),
+    respondWith(promise) { answer = promise; },
+    waitUntil(promise) { kept = promise; },
+  });
+  assert.equal(await (await answer).text(), 'engine');
+  await kept;
+}

@@ -4383,6 +4383,7 @@
     "changed_recently": "Changed recently"
   },
   "model_viewer": {
+    "engine_missing": "The 3D viewer could not be loaded. Check your connection. If Wabi was updated while this page was open, reload it.",
     "part_elsewhere": "This model keeps a part of itself in another place. Wabi does not load that part.",
     "shaded": "Shaded",
     "normals": "Normals",
@@ -4784,6 +4785,8 @@
     "save_failed": "Save failed."
   },
   "about_settings": {
+    "licences": "Licences",
+    "licences_3d": "Names and licences of what others made for the 3D viewer",
     "community": "Community",
     "default_blurb": "Self-hosted communication and collaboration.",
     "server_blurb": "The server this app is signed in to, run by its own operators.",

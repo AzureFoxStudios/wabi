@@ -2,7 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import PreviewState from '$lib/components/cad/PreviewState.svelte';
-  import { onMount, type Component } from 'svelte';
+  import { onDestroy, untrack, type Component } from 'svelte';
   import { get } from 'svelte/store';
   import { currentChannel } from '$lib/channelStore';
   import { isDesktopTauri } from '$lib/tauri-platform';
@@ -73,35 +73,38 @@
     cadPreviewActive = !lazyLoad;
   });
 
-  onMount(() => {
-    let gone = false;
-    async function resolve(): Promise<void> {
-      // CAD formats use dedicated adapters and unsupported CAD/MMD stays as an
-      // honest compatibility card; none of those paths need ModelViewer3D here.
-      if (previewKind !== 'mesh-3d') {
-        resolvingThree = false;
-        return;
-      }
-      try {
-        if (isTauriBuild) {
-          // Preserve the native-first desktop boundary. Never remote-import a server URL.
-          if (await hasAddonCapability('model-viewer')) {
-            const instance = await loadAddon('model-viewer');
-            const module = instance?.frontendModule;
-            if (!gone && module?.default) ThreeViewer = module.default as Component<any>;
-          }
-        } else {
-          const module = await import('$lib/components/plugins/ModelViewer3D.svelte');
-          if (!gone) ThreeViewer = module.default as Component<any>;
+  let gone = false;
+  onDestroy(() => { gone = true; });
+  async function resolveThree(): Promise<void> {
+    try {
+      if (isTauriBuild && desktop) {
+        // Preserve the native-first desktop boundary. Never remote-import a server URL.
+        if (await hasAddonCapability('model-viewer')) {
+          const instance = await loadAddon('model-viewer');
+          const module = instance?.frontendModule;
+          if (!gone && module?.default) ThreeViewer = module.default as Component<any>;
         }
-      } catch {
-        if (!gone) launchError = $_('model_launcher.viewer_load_failed');
-      } finally {
-        if (!gone) resolvingThree = false;
+      } else {
+        const module = await import('$lib/components/plugins/ModelViewer3D.svelte');
+        if (!gone) ThreeViewer = module.default as Component<any>;
       }
+    } catch {
+      if (!gone) launchError = $_('model_launcher.viewer_load_failed');
+    } finally {
+      if (!gone) resolvingThree = false;
     }
-    void resolve();
-    return () => { gone = true; };
+  }
+  // CAD formats use dedicated adapters and unsupported CAD/MMD stays as an
+  // honest compatibility card; none of those paths need ModelViewer3D here.
+  // The same launcher can go on from a drawing to a mesh, so this is asked for each file.
+  $effect(() => {
+    const needed = previewKind === 'mesh-3d';
+    untrack(() => {
+      if (ThreeViewer) return;
+      resolvingThree = needed;
+      launchError = '';
+      if (needed) void resolveThree();
+    });
   });
 
   async function launchNative(): Promise<void> {
