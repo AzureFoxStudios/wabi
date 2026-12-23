@@ -306,7 +306,7 @@ async fn set_channel_retention(
         crate::channel_access::require_participation(&state, auth.user_id, &id).await?;
     } else if crate::channel_access::room_is_secret(&state, auth.user_id, &channel).await? {
         return Err(AppError::NotFound(format!("Channel {id} not found")));
-    } else if !state.is_admin(auth.user_id).await {
+    } else if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
 
@@ -344,7 +344,7 @@ async fn create_channel(
     auth: AuthUser,
     Json(req): Json<CreateChannelRequest>,
 ) -> Result<Json<ChannelResponse>> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can create channels".into()));
     }
     // Which rooms an AI reaches is the owner's choice, as in `set_bot_channel_access`.
@@ -520,7 +520,7 @@ async fn update_channel(
     Path(id): Path<String>,
     Json(req): Json<UpdateChannelRequest>,
 ) -> Result<Json<ChannelResponse>> {
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("only admins can update channels".into()));
     }
     let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
@@ -547,7 +547,7 @@ async fn delete_channel(
     // and only for somebody who gets past the first check below.
     let io = state.socket_io();
     let seen = match &io {
-        Some(io) if state.is_admin(auth.user_id).await => {
+        Some(io) if !auth.is_guest && state.is_admin(auth.user_id).await => {
             let channels = state.wdb.list_channels(None).await?;
             Some(crate::socketio::rooms_seen(&state, io, None, room_and_all_inside(&channels, &id)).await)
         }
@@ -560,7 +560,7 @@ async fn delete_channel(
     admission
         .run(&operation_state, async move {
             let _membership = membership;
-            if !state.is_admin(auth.user_id).await {
+            if auth.is_guest || !state.is_admin(auth.user_id).await {
                 return Err(AppError::Unauthorized(
                     "only admins can delete channels".into(),
                 ));

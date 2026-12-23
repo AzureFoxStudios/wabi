@@ -267,7 +267,7 @@ async fn require_admin(state: &Arc<AppState>, headers: &HeaderMap) -> Result<i64
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or_else(|| AppError::Unauthorized("valid auth token required".into()))?;
     let auth = authenticate_access_token(state, token).await?;
-    if !state.is_admin(auth.user_id).await {
+    if auth.is_guest || !state.is_admin(auth.user_id).await {
         return Err(AppError::Unauthorized("admin access required".into()));
     }
     Ok(auth.user_id)
