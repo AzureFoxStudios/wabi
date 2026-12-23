@@ -2,10 +2,24 @@
 
 `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client, and panels
 that lift out and open in their own windows. `claude/bold-pasteur-gfch5s` is merged in up to
-`466b6a61f`, and this branch is meant to go into it. The small branch
+`3ebafafd7`, and this branch is meant to go into it. The small branch
 `fix/desktop-questions-and-whiteboard` is already merged there.
 
 This branch is not merged or deployed. Both need the owner's explicit go-ahead.
+
+## What is new since `22fef5de6`
+
+- The desktop app opens pop-out windows by a command of its own (`8b0f49801`, next section). Two of the six
+  sign-in files changed with it: `panelWindows.ts` (opening and focusing a window) and `windowLink.ts` (how it
+  names the window it listens for). What they send, and to whom, is the same.
+- `claude/bold-pasteur-gfch5s` is merged from `466b6a61f` to `3ebafafd7` (`63726273f`). Eleven files clashed. Lore keeps
+  both sides: a guest is offered only what the server allows, and an unsaved edit is asked about. My AI sits under
+  the community's name in Settings, between Emojis and Admin, because Storage belongs to this device here.
+- Settings › My AI is drawn in this design (`123d212fd`). The member's own AI comes first and the four facts about
+  cost and privacy after it; before there is an AI, the facts come first. "Check again" stands beside its answer, which
+  used to appear out of sight at the top. No word and no request changed.
+- Changed tests: `settingsFrame.test.ts` passes "desktop app" and "can have an AI" by name instead of as a bare
+  `true`, and `guestLoreAccess.test.ts` looks for this design's button.
 
 ## How the desktop app opens a pop-out window
 
