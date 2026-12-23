@@ -24,11 +24,7 @@
   {
    "name": "8g",
    "title": "Stored-record changes, each alone",
-   "ids": [
-    "q31-album-item-records-adder",
-    "q31-album-item-adder-may-remove",
-    "q31-album-remove-action-shows-for-adder"
-   ]
+   "ids": []
   },
   {
    "name": "8h",
@@ -470,7 +466,10 @@
   "ai-11-ai-may-wake-ai": "built in parts: the owner's bots (05bbf04 to 9cd4e6a), members' AIs (bf11c88), and a bot paid for by one member (0ee8a1b, repaired in 664510c), merged at c20beae on 23 December; not in `main`, not live",
   "ai-13-ui-owner-bot-wake-switches-row": "built (0ee8a1b), in Server Center > AI and not under Users, merged at c20beae on 23 December; not in `main`, not live",
   "ai-13-ui-member-my-ai-page": "built (0ee8a1b, repaired in 664510c and 1f7bb59); there is no key to collect, because the AI app signs in on the Allow page, merged at c20beae on 23 December; not in `main`, not live",
-  "ai-22-docs-human-spaces-and-ai-talk": "built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live"
+  "ai-22-docs-human-spaces-and-ai-talk": "built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live",
+  "q31-album-item-records-adder": "built (e099aca), merged at 1a7d000 on 23 December; not in `main`, not live",
+  "q31-album-item-adder-may-remove": "built (6cee006), merged at 1a7d000 on 23 December; not in `main`, not live",
+  "q31-album-remove-action-shows-for-adder": "built (fe441bb), merged at 1a7d000 on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

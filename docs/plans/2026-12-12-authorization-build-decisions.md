@@ -588,7 +588,7 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **Question 31.** Who may take an item out of an album?
   - Decided (your decision): Record who added each album item, so the person who added it can take it out. This is a stored-data change and goes through the versioned path.
   - Then (the agent's choice, open to your correction): People who can see an album can see who added each item.
-  - Stands: Queued: 3 tasks; 3 queued (8g). Listed under 'Left for the owner' and not built. The answers table records an answer.
+  - Stands: Built: 3 tasks (`e099aca`, `6cee006`, `fe441bb`, merged at `1a7d000`, 23 December; on the audit branch, not in `main`, not live).
 - **Question 46.** Should the resumable upload chunk route require the account that started the upload?
   - Decided (your decision): The owner put upload reliability first: require the account only if the plan shows this cannot break or interrupt an upload from any current client; otherwise leave the route as it is and say why. Outcome: left as it is. Requiring the account would stop long uploads in the middle. The per-upload token stays the only credential; it is handed only to the account that started the upload.
   - Stands: Partly built: 2 tasks; 1 built (8b2), 1 held. Settled in round 8b2 by leaving the route as it is (caa61e9).
