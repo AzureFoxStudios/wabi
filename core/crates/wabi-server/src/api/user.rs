@@ -192,9 +192,10 @@ pub(crate) fn profile_image_url(
     value: &serde_json::Value,
     field: &str,
 ) -> std::result::Result<String, String> {
-    let url = match value {
-        serde_json::Value::Null => "",
-        serde_json::Value::String(url) => url.trim(),
+    // Without the signed part: that is a key, and it runs out.
+    let url = &match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(url) => crate::upload_uses::plain_upload_path(url.trim()),
         _ => return Err(format!("{field} must be an image URL or null")),
     };
     if url.is_empty() {
@@ -210,7 +211,16 @@ pub(crate) fn profile_image_url(
             "{field} must use an uploaded image path or HTTPS URL"
         ));
     }
-    Ok(url.to_owned())
+    // The app puts it into a style. These could end the address there and add
+    // rules of somebody else's making; encoded they mean the same.
+    let mut safe = String::with_capacity(url.len());
+    for c in url.chars() {
+        match c {
+            '"' | '\'' | '(' | ')' | '\\' | ' ' => safe.push_str(&format!("%{:02X}", c as u32)),
+            c => safe.push(c),
+        }
+    }
+    Ok(safe)
 }
 
 pub(crate) fn profile_font(value: &serde_json::Value) -> std::result::Result<String, String> {

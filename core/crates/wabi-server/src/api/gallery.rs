@@ -112,7 +112,7 @@ async fn upload_work(
                     &channel_id,
                     &payload.title,
                     &payload.caption,
-                    &payload.attachment_url,
+                    &crate::upload_uses::plain_upload_path(&payload.attachment_url),
                     &payload.mime_type,
                     &payload.category,
                     payload.is_wip,

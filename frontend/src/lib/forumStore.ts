@@ -1,3 +1,4 @@
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { fetchChannel } from './api/channelAccess';
@@ -140,7 +141,7 @@ export function createForumWorkspace() {
 		if (/^(https?:|data:|blob:)/i.test(url)) return url;
 		const base = getServerUrl().replace(/\/+$/, '');
 		const path = url.startsWith('/') ? url : `/${url}`;
-		return `${base}${path}`;
+		return signUploadUrl(`${base}${path}`);
 	}
 
 	function formatForumFileSize(bytes?: number): string {

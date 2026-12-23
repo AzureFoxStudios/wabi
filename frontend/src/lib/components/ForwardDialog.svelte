@@ -1,5 +1,6 @@
 ﻿<script lang="ts">
 	import { get } from 'svelte/store';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import type { Message } from '$lib/socket';
 	import { channels, currentChannel, socket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';
@@ -17,10 +18,10 @@
 			text: message.text,
 			type: message.type,
 			gifUrl: message.gifUrl,
-			fileUrl: message.fileUrl,
+			fileUrl: message.fileUrl && plainUploadUrl(message.fileUrl),
 			fileName: message.fileName,
 			fileSize: message.fileSize,
-			files: message.files
+			files: message.files?.map((file) => ({ ...file, fileUrl: plainUploadUrl(file.fileUrl) }))
 		};
 
 		const db = getWabiDB();

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { emojis } from '$lib/socket';
 	import { brandName } from '$lib/branding';
@@ -278,7 +279,7 @@
 					{#each quickReactionCustomEmojiEntries as emoji (emoji.id)}
 						<div class="addon-item addon-item--emoji">
 							<img
-								src={emoji.url}
+								src={shownUrl(emoji.url)}
 								alt={emoji.displayName || emoji.name}
 								class="addon-item__emoji"
 								loading="lazy"

@@ -47,6 +47,7 @@ pub mod users;
 pub mod voice_restrictions;
 pub mod upload_assets;
 pub mod upload_revocations;
+pub mod upload_uses;
 pub mod webhooks;
 #[cfg(test)]
 pub(crate) mod test_poison;

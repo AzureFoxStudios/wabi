@@ -1,3 +1,4 @@
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 import { getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { downscaleImageFile } from '$lib/imageResize';
@@ -75,7 +76,7 @@ async function fetchBlobWithTimeout(
 	const controller = new AbortController();
 	const timeoutId = window.setTimeout(() => controller.abort(), PROFILE_PICTURE_FETCH_TIMEOUT_MS);
 	try {
-		return await fetch(url, {
+		return await fetchUpload(url, {
 			mode: 'cors',
 			signal: controller.signal,
 			headers

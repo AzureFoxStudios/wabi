@@ -167,7 +167,8 @@ async fn list_notes(State(state): State<Arc<AppState>>, auth: AuthUser, Path(cha
     Ok(Json(NoteList { notes }))
 }
 
-async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Json(input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
+async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(channel_id): Path<String>, Json(mut input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
+    input.content = crate::upload_uses::plain_upload_text(&input.content);
     let _membership = state.membership_gate.read().await;
     require_conversation_write(&state, auth.user_id, &channel_id, "note_create").await?;
     let _policy = state.retention_policy_lock.lock().await;
@@ -190,7 +191,8 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
     Ok(Json(note))
 }
 
-async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, note_id)): Path<(String, String)>, Json(input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
+async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((channel_id, note_id)): Path<(String, String)>, Json(mut input): Json<NoteInput>) -> Result<Json<ConversationNote>> {
+    input.content = crate::upload_uses::plain_upload_text(&input.content);
     let _membership = state.membership_gate.read().await;
     require_conversation_write(&state, auth.user_id, &channel_id, "note_update").await?;
     let since = notes_since(&state, auth.user_id, &channel_id).await?;

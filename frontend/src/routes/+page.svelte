@@ -7,11 +7,12 @@
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
-	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel } from '$lib/socket';
+	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { showToast } from '$lib/toast';
+	import { followFileRules } from '$lib/fileLinks/uploadKeeper';
 	import { layoutStore } from '$lib/layoutStore';
 		import {
 		clearAuthSession,
@@ -157,6 +158,8 @@
 	}
 
 	// --- Lifecycle ---
+	// The owner changed how files open: links in this page are asked for again.
+	onMount(() => followFileRules(socket));
 	onMount(() => {
 		let disposed = false;
 		startupMark('page:onMount:start');

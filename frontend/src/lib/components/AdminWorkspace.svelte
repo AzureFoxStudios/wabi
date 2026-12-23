@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -112,7 +113,7 @@
 		const trimmed = assetUrl.trim();
 		if (!trimmed) return null;
 		try {
-			return new URL(trimmed, getServerUrl()).toString();
+			return signUploadUrl(new URL(trimmed, getServerUrl()).toString());
 		} catch {
 			return trimmed;
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import type { RenderTile } from '$lib/callRenderModel';
@@ -62,7 +63,7 @@
 		</button>
 		<div class="bubble-avatar">
 			{#if avatarUrl}
-				<img class="bubble-avatar-image" src={avatarUrl} alt={tile.label} loading="lazy" decoding="async" />
+				<img class="bubble-avatar-image" src={shownUrl(avatarUrl)} alt={tile.label} loading="lazy" decoding="async" />
 			{:else}
 				{getInitial(tile.label)}
 			{/if}
@@ -112,7 +113,7 @@
 			<div class="tile-avatar">
 				<div class="avatar-circle">
 					{#if avatarUrl}
-						<img class="avatar-circle-image" src={avatarUrl} alt={tile.label} loading="lazy" decoding="async" />
+						<img class="avatar-circle-image" src={shownUrl(avatarUrl)} alt={tile.label} loading="lazy" decoding="async" />
 					{:else}
 						{getInitial(tile.label)}
 					{/if}

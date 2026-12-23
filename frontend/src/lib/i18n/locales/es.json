@@ -5493,7 +5493,7 @@
     "confirm_title": "¿Cambiar lo que pueden hacer las cuentas de IA?",
     "confirm_close": "Convertir en espacio humano",
     "confirm_open": "Convertir en espacio con IA",
-    "human_body": "Las cuentas de IA no pueden leer ni escribir aquí. Los archivos adjuntos siguen abriéndose para quien tenga su enlace. Las personas pueden seguir usando sus propias herramientas, como IA o traductores, con lo que leen. Quien gestiona este servidor puede leerlo.",
+    "human_body": "Las cuentas de IA no pueden leer ni escribir aquí. Los archivos adjuntos siguen abriéndose para quien tenga su enlace mientras el propietario permita los enlaces simples a archivos; si no, para quien lo tenga y haya iniciado sesión. Las personas pueden seguir usando sus propias herramientas, como IA o traductores, con lo que leen. Quien gestiona este servidor puede leerlo.",
     "ai_body": "Se puede dejar entrar a cuentas de IA en esta sala. Pueden leer lo que se escribe aquí y pasarlo al servicio que las hace funcionar. Quien gestiona este servidor también puede leerlo.",
     "unreadable": "No se pudieron leer los ajustes de IA, así que las cuentas de IA quedan fuera de todas las salas salvo la de bienvenida, los chats privados y los grupos.",
     "unreadable_owner": "No se pudieron leer los ajustes de IA, así que las cuentas de IA quedan fuera de todas las salas salvo la de bienvenida, los chats privados y los grupos. Repara el archivo en el servidor o restablece los ajustes aquí.",
@@ -7122,7 +7122,7 @@
     "desk_visibility_label": "Mostrar el Escritorio de referencia antes de iniciar sesión",
     "desk_visibility_hint": "Se guarda al momento, aparte del botón Publicar. Quien ha iniciado sesión lee el escritorio en ambos casos.",
     "desk_visibility_on": "Visible para cualquiera: quien no ha iniciado sesión puede leer el texto del escritorio, los carteles y la sala inicial.",
-    "desk_visibility_off": "El servidor envía el texto del escritorio, los carteles y la sala inicial solo a quien ha iniciado sesión en este servidor, invitados incluidos. Quien tenga el enlace de una imagen subida aún puede abrirla."
+    "desk_visibility_off": "El servidor envía el texto del escritorio, los carteles y la sala inicial solo a quien ha iniciado sesión en este servidor, invitados incluidos. Quien tenga el enlace de una imagen subida aún puede abrirla mientras el propietario permita los enlaces simples a archivos (Admin › Almacenamiento); si no, solo si ha iniciado sesión."
   },
   "rb": {
     "on_server": "Estás en {name}",
@@ -9328,7 +9328,38 @@
     "unsure": "No está claro si se guardó. El interruptor muestra lo que dice ahora el servidor.",
     "changed": "Último cambio: {name}, {when}"
   },
+  "upload_links": {
+    "title": "Cómo se abren los archivos",
+    "truth": "Cualquiera que haya iniciado sesión y tenga la dirección de un archivo puede abrirlo, y un enlace firmado abre el archivo a quien lo tenga hasta que caduque. No se comprueban las salas. Quien administra el servidor puede leer los archivos guardados.",
+    "plain_label": "Los archivos se abren con un enlace simple (aplicaciones antiguas)",
+    "plain_hint": "Activado: quien tenga la dirección de un archivo lo abre, con o sin sesión iniciada, como hasta ahora. Desactivado: hace falta iniciar sesión o un enlace firmado, que las aplicaciones actualizadas piden por sí solas.",
+    "count": "Peticiones de aplicaciones sin actualizar, o de enlaces simples pegados, desde {since}: {count}.",
+    "count_last": "La última: {when}.",
+    "count_advice": "El número orienta, no demuestra nada; vuelve a empezar con el servidor.",
+    "hours_label": "Duración máxima de un enlace a un archivo",
+    "hours_unit": "horas",
+    "hours_range": "Un enlace dura de {from} a {to} horas.",
+    "hours_hint": "De {min} a {max} horas; {default} si no lo cambias. Solo importa cuando los enlaces simples están desactivados. El enlace de un invitado dura como mucho 24 horas. Más corto: un enlace copiado deja de servir antes. Más largo: un enlace copiado o filtrado sirve durante más tiempo. Bajarlo vale al momento; subirlo pide tu contraseña.",
+    "hours_invalid": "Escribe un número entero de horas de {min} a {max}.",
+    "confirm_off": "Los archivos dejarán de abrirse para quien solo tenga un enlace simple. Las aplicaciones de escritorio sin actualizar, las pestañas sin recargar y los bots que no envían su clave no mostrarán archivos hasta que lo hagan. Puedes volver a activar los enlaces simples cuando quieras.",
+    "confirm_on": "Todos los archivos se abrirán para quien tenga su dirección, con o sin sesión iniciada.",
+    "confirm_longer": "Un enlace que alguien haya copiado o filtrado seguirá sirviendo durante más tiempo.",
+    "do_off": "Desactivar los enlaces simples",
+    "do_on": "Activar los enlaces simples",
+    "do_longer": "Dejar que duren más",
+    "password": "Tu contraseña",
+    "wrong_password": "Esa contraseña no es correcta. No se cambió nada; escríbela de nuevo.",
+    "saved": "Guardado. Las aplicaciones abiertas piden enlaces nuevos por sí solas.",
+    "unreadable": "No se puede leer el archivo de ajustes upload_links.json: se rechazan los enlaces simples y los enlaces duran como mucho 1 hora hasta que se arregle.",
+    "malformed": "No se entendió un valor guardado en upload_links.json, así que el servidor aplica su lado estricto, que se muestra aquí.",
+    "repair_owner": "Guarda aquí los ajustes otra vez para repararlo. Un archivo que no se puede leer se conserva junto al nuevo.",
+    "repair_admin": "El propietario lo repara guardando aquí los ajustes otra vez."
+  },
   "rules_overview": {
+    "home_admin_storage": "Admin › Almacenamiento",
+    "rule_plain_upload_links": "Los archivos se abren con un enlace simple, sin iniciar sesión",
+    "rule_upload_link_lifetime": "Duración máxima de un enlace firmado a un archivo, en horas",
+    "file_fix_upload_links_json": "Hasta entonces se rechazan los enlaces simples a archivos, y los enlaces duran como mucho 1 hora. El propietario lo repara guardando el ajuste otra vez en Admin › Almacenamiento.",
     "intro": "Estas reglas deciden qué puede hacer y ver la gente en la aplicación. No ocultan nada a quien administra la máquina del servidor. Esta página solo las muestra; cada una se cambia en su propia página.",
     "loading": "Leyendo las reglas…",
     "unsupported": "Este servidor tiene una versión anterior y todavía no puede mostrar sus reglas.",
@@ -9520,7 +9551,6 @@
     "value_word_filters_for_admins_full": "Igual que para los miembros",
     "home_admin_channels": "Admin › Canales",
     "home_admin_users": "Admin › Personas",
-    "home_admin_storage": "Admin › Almacenamiento",
     "rule_guest_access_opening": "Quién puede activar el acceso de invitados"
   },
   "delete_room": {

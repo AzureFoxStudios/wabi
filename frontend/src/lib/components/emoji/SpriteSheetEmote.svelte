@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
 	import {
@@ -88,7 +89,7 @@
 	aria-label={alt}
 	style:width={cssWidth}
 	style:height={cssHeight}
-	style:background-image={`url("${src.replaceAll('"', '%22')}")`}
+	style:background-image={`url("${shownUrl(src).replaceAll('"', '%22')}")`}
 	style:background-size={`${position.backgroundSizeX}% ${position.backgroundSizeY}%`}
 	style:background-position={`${position.backgroundPositionX}% ${position.backgroundPositionY}%`}
 ></div>

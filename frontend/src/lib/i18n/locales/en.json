@@ -5493,7 +5493,7 @@
     "confirm_title": "Change what AI accounts may do?",
     "confirm_close": "Make it a human space",
     "confirm_open": "Make it an AI space",
-    "human_body": "AI accounts cannot read or write here. Files attached here still open for anyone who has their link. People here can still use their own tools, such as AI tools or translators, on what they read. Whoever runs this server can read it.",
+    "human_body": "AI accounts cannot read or write here. Files attached here still open for anyone who has their link while the owner allows plain file links; otherwise for anyone signed in who has it. People here can still use their own tools, such as AI tools or translators, on what they read. Whoever runs this server can read it.",
     "ai_body": "AI accounts can be let into this room. They can read what is written here and pass it to the service that runs them. Whoever runs this server can read it too.",
     "unreadable": "The AI settings could not be read, so AI accounts are kept out of every room except the Welcome room, private chats and groups.",
     "unreadable_owner": "The AI settings could not be read, so AI accounts are kept out of every room except the Welcome room, private chats and groups. Repair the file on the server, or reset the settings here.",
@@ -7122,7 +7122,7 @@
     "desk_visibility_label": "Show the Reference Desk before sign-in",
     "desk_visibility_hint": "Saved at once, apart from the Publish button. Everybody signed in reads the desk either way.",
     "desk_visibility_on": "Visible to anyone: the desk text, posters and starting room can be read by people who are not signed in.",
-    "desk_visibility_off": "The server sends the desk text, posters and starting room only to people signed in to this server, guests included. Uploaded desk pictures can still be opened by anyone who has their link."
+    "desk_visibility_off": "The server sends the desk text, posters and starting room only to people signed in to this server, guests included. Uploaded desk pictures can still be opened by anyone who has their link while the owner allows plain file links (Admin › Storage); otherwise by anyone signed in who has it."
   },
   "rb": {
     "on_server": "You’re on {name}",
@@ -9328,7 +9328,38 @@
     "unsure": "It is not clear whether this was saved. The switch shows what the server says now.",
     "changed": "Last changed by {name}, {when}"
   },
+  "upload_links": {
+    "title": "How files open",
+    "truth": "Anyone signed in who has a file's address can open it, and a signed link opens the file for whoever holds it until it runs out. Rooms are not checked. Whoever runs the server can read stored files.",
+    "plain_label": "Files open from a plain link (older apps)",
+    "plain_hint": "On: whoever has a file's address opens it, signed in or not, as before. Off: a file needs a sign-in or a signed link, which updated apps fetch by themselves.",
+    "count": "Requests from apps that are not updated, or from pasted plain links, since {since}: {count}.",
+    "count_last": "The last one: {when}.",
+    "count_advice": "The number is advice, not proof; it starts again with the server.",
+    "hours_label": "Longest a file link lasts",
+    "hours_unit": "hours",
+    "hours_range": "A link lasts {from} to {to} hours.",
+    "hours_hint": "From {min} to {max} hours; {default} unless you change it. This matters only once plain links are off. A guest's link lasts 24 hours at most. Shorter: a copied link stops sooner. Longer: a copied or leaked link keeps working longer. Lowering takes effect at once; raising asks for your password.",
+    "hours_invalid": "Type a whole number of hours from {min} to {max}.",
+    "confirm_off": "Files will stop opening for everyone who only has a plain link. Desktop apps that are not updated, tabs that were not reloaded, and bots that do not send their key show no files until they are. You can turn plain links on again at any time.",
+    "confirm_on": "Every file will open for anyone who has its address, signed in or not.",
+    "confirm_longer": "A link that somebody copied or leaked will keep working longer.",
+    "do_off": "Turn plain links off",
+    "do_on": "Turn plain links on",
+    "do_longer": "Let links last longer",
+    "password": "Your password",
+    "wrong_password": "That password is not right. Nothing was changed; type it again.",
+    "saved": "Saved. Open apps fetch new links by themselves.",
+    "unreadable": "The settings file upload_links.json cannot be read: plain links are refused and links last at most 1 hour until it is fixed.",
+    "malformed": "A saved value in upload_links.json was not understood, so the server uses its strict side, shown here.",
+    "repair_owner": "Save the settings here again to repair it. A file that cannot be read is kept beside the new one.",
+    "repair_admin": "The owner repairs it by saving the settings here again."
+  },
   "rules_overview": {
+    "home_admin_storage": "Admin › Storage",
+    "rule_plain_upload_links": "Files open from a plain link, without a sign-in",
+    "rule_upload_link_lifetime": "Longest a signed file link lasts, in hours",
+    "file_fix_upload_links_json": "Plain file links are refused until then, and file links last at most 1 hour. The owner repairs it by saving the setting again in Admin › Storage.",
     "intro": "These rules decide what people can do and see in the app. They hide nothing from whoever runs the server machine. This page only shows them; each one is changed on its own page.",
     "loading": "Reading the rules…",
     "unsupported": "This server is an older version and cannot list its rules yet.",
@@ -9520,7 +9551,6 @@
     "value_word_filters_for_admins_full": "The same as for members",
     "home_admin_channels": "Admin › Channels",
     "home_admin_users": "Admin › People",
-    "home_admin_storage": "Admin › Storage",
     "rule_guest_access_opening": "Who may turn guest access on"
   },
   "delete_room": {

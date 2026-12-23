@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
   export let src = '';
   export let alt = $_('image_viewer.default_alt');
@@ -50,7 +51,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events: overlay closes on pointer interaction and also supports Enter/Space via handleOverlayKeydown -->
   <div class="viewer-overlay" role="button" tabindex="0" aria-label={$_('image_viewer.overlay_label')} on:click={onClose} on:keydown={handleOverlayKeydown}>
     <div class="viewer-panel" role="dialog" aria-modal="true" aria-label={alt} tabindex="-1" on:click|stopPropagation>
-      <img class="viewer-img" src={src} alt={alt} style="transform: scale({zoom});"/>
+      <img class="viewer-img" src={shownUrl(src)} alt={alt} style="transform: scale({zoom});"/>
       <div class="toolbar" aria-label={$_('image_viewer.controls_label')}>
         <button on:click={zoomOut} title={$_('image_viewer.zoom_out')}>-</button>
         <span>{$_('image_viewer.zoom_level', { values: { level: Math.round(zoom*100)/100 } })}</span>

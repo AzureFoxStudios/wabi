@@ -1,3 +1,5 @@
+import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+
 export type ThreadMode = 'auto' | 'always' | 'off';
 export type ViewMode = 'textured' | 'normal' | 'wireframe-lines';
 export type AnimationLoopMode = 'repeat' | 'once' | 'pingpong';
@@ -35,7 +37,7 @@ export function persistThreadMode(mode: ThreadMode): void {
 
 async function getRemoteFileSize(url: string): Promise<number | null> {
 	try {
-		const response = await fetch(url, { method: 'HEAD' });
+		const response = await fetchUpload(url, { method: 'HEAD' });
 		const rawLength = response.headers.get('content-length');
 		if (!rawLength) return null;
 		const parsed = Number.parseInt(rawLength, 10);

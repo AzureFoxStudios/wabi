@@ -26,6 +26,7 @@ const JOINING = { control: 'settings/AdminSettingsTab.svelte', policyKey: 'auth_
 const PRIVACY = { control: 'admin/PrivacyCenter.svelte', sends: [{ text: '/api/server-center/privacy' }] };
 const AI_LIMITS = { control: 'admin/AiTalkRow.svelte', policyKey: 'ai_conversation_limits' };
 const AI_SURFACES = { control: 'admin/BotSurfaceLimitsRow.svelte', policyKey: 'bot_surface_limits' };
+const UPLOAD_LINKS = { control: 'admin/UploadLinksRow.svelte', policyKey: 'upload_links' };
 const ADDONS: RuleControl = { control: 'settings/AddonSettingsTab.svelte', sends: [{ text: 'switchAddon(', helper: 'components/settings/addonDetection.ts' }, { text: '/switch`', method: 'POST', in: 'components/settings/addonDetection.ts' }] };
 const LORE = { control: 'lore/LoreRolesAdmin.svelte', sends: [{ text: 'setLoreDefaultPolicy(', helper: 'api/lore.ts' }, { text: 'setLoreGuestFileChanges(', helper: 'api/lore.ts' }] };
 
@@ -48,6 +49,8 @@ export const RULE_CONTROLS: Record<string, RuleControl> = {
 	ai_spaces_default: { control: 'admin/AiSpacesServerRow.svelte', sends: [{ text: '/ai-spaces-default', in: 'aiSpaceChoice.ts' }] },
 	word_filters: { control: 'admin/SafetyRulesPanel.svelte', sends: [{ text: '/api/server-center/safety' }] },
 	word_filters_for_admins: { control: 'admin/SafetyAdminsModeRow.svelte', policyKey: 'safety_rules_for_admins' },
+	plain_upload_links: UPLOAD_LINKS,
+	upload_link_lifetime: UPLOAD_LINKS,
 	private_chat_word_filters: PRIVACY,
 	report_snapshot_days: PRIVACY,
 	default_retention: PRIVACY,

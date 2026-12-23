@@ -61,13 +61,44 @@ impl<T: Default + Clone + PartialEq + Serialize + DeserializeOwned> SidecarStore
             .map_err(SidecarError::Unreadable)
     }
 
+    /// `update` for a file whose whole content the caller sets, so that nothing
+    /// is lost by starting over. A copy of a damaged file is kept as
+    /// `<name>.damaged-<time>`, and the new file takes its place in one step.
+    /// Moved away first, a save that then fails would look like "nothing was
+    /// ever saved" after a restart.
+    pub fn update_or_replace<R>(&self, change: impl FnOnce(&mut T) -> R) -> Result<R, SidecarError> {
+        let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let reason = match read(&self.path) {
+            Ok(before) => return self.save(Some(before), change),
+            Err(reason) => reason,
+        };
+        let mut aside = self.path.clone().into_os_string();
+        aside.push(format!(".damaged-{}", chrono::Utc::now().format("%Y%m%dT%H%M%S%3f")));
+        let kept = std::fs::copy(&self.path, &aside).and_then(|_| std::fs::File::open(&aside)?.sync_all());
+        let saved = match kept {
+            Ok(()) => self.save(None, change),
+            Err(error) => Err(SidecarError::NotSaved(error.to_string())),
+        };
+        if saved.is_ok() {
+            tracing::warn!(%reason, kept = %Path::new(&aside).display(), "a damaged settings file was replaced; a copy is kept");
+        } else {
+            let _ = std::fs::remove_file(&aside);
+        }
+        saved
+    }
+
     /// Change the content and save it. Without a difference nothing is written.
     pub fn update<R>(&self, change: impl FnOnce(&mut T) -> R) -> Result<R, SidecarError> {
         let _writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let before: T = read(&self.path).map_err(SidecarError::Unreadable)?;
-        let mut next = before.clone();
+        let before = read(&self.path).map_err(SidecarError::Unreadable)?;
+        self.save(Some(before), change)
+    }
+
+    /// `before` is what the file holds; `None` when it holds nothing readable.
+    fn save<R>(&self, before: Option<T>, change: impl FnOnce(&mut T) -> R) -> Result<R, SidecarError> {
+        let mut next = before.clone().unwrap_or_default();
         let answer = change(&mut next);
-        if next != before {
+        if before.as_ref() != Some(&next) {
             persist(&self.path, &next).map_err(SidecarError::NotSaved)?;
         }
         *self.current.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Ok(Arc::new(next));
@@ -200,6 +231,40 @@ mod tests {
         assert_eq!(std::fs::read(kept).unwrap(), b"damaged");
         assert!(!store.replace_unreadable(Sample::default()).unwrap());
         assert_eq!(store.get().unwrap().values, [9]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_put_aside_when_the_whole_content_is_set_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sample.json"), "damaged").unwrap();
+        let store = SidecarStore::<Sample>::open(dir.path().to_str().unwrap(), "sample.json");
+        store.update_or_replace(|sample| sample.values = vec![5]).unwrap();
+        assert_eq!(store.get().unwrap().values, [5]);
+        let kept: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains(".damaged-")).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"damaged");
+        // A good file is changed in place.
+        store.update_or_replace(|sample| sample.values.push(6)).unwrap();
+        assert_eq!(store.get().unwrap().values, [5, 6]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_repair_that_cannot_be_saved_leaves_the_damaged_file_where_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.json");
+        std::fs::write(&path, "damaged").unwrap();
+        let store = SidecarStore::<Sample>::open(dir.path().to_str().unwrap(), "sample.json");
+        // More than a settings file may hold, so the save is refused.
+        let refused = store.update_or_replace(|sample| sample.values = vec![1; MAX_BYTES as usize]);
+        assert!(matches!(refused, Err(SidecarError::NotSaved(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), b"damaged");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no half repair stays behind");
+        assert!(SidecarStore::<Sample>::open(dir.path().to_str().unwrap(), "sample.json").get().is_err());
+        // The default is written too: the file must not stay damaged.
+        store.update_or_replace(|_| ()).unwrap();
+        assert_eq!(SidecarStore::<Sample>::open(dir.path().to_str().unwrap(), "sample.json").get().unwrap().values, Vec::<u32>::new());
     }
 
     #[test]

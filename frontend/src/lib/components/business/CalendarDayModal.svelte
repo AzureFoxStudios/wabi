@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
@@ -109,7 +110,7 @@
 													<PlannerAvatar
 														name={getPlannerUserName($plannerUserById, taskAssigneeId(task))}
 														color={getPlannerUserColor($plannerUserById, taskAssigneeId(task))}
-														src={getPlannerUserAvatarUrl($plannerUserById, taskAssigneeId(task))}
+														src={shownUrl(getPlannerUserAvatarUrl($plannerUserById, taskAssigneeId(task)))}
 														size="xs"
 													/>
 													<span class="assignee-inline-name">{getPlannerUserName($plannerUserById, taskAssigneeId(task))}</span>

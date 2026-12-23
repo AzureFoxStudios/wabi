@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { onDestroy } from 'svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
 	import { _ } from '$lib/i18n';
@@ -46,8 +47,8 @@
 	async function load(key: string): Promise<void> {
 		const myGeneration = ++generation;
 		try {
-			// Same access model as a plain <img> tag would get.
-			const response = await fetch(url);
+			// `url` is the plain address, so a new link never decrypts again.
+			const response = await fetchUpload(url);
 			if (!response.ok) throw new Error(`fetch failed with ${response.status}`);
 			const plain = await decryptAttachmentBlob(channelId, await response.blob(), encryption);
 			if (disposed || myGeneration !== generation) return;

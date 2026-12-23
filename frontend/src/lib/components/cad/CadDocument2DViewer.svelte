@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
   import { onDestroy } from 'svelte';
   import Cad2DViewer from './Cad2DViewer.svelte';
@@ -86,7 +87,7 @@
 
     void (async () => {
       try {
-        const response = await fetch(source, { signal: controller.signal });
+        const response = await fetchUpload(source, { signal: controller.signal });
         if (!response.ok) throw new Error($_('cdv.load_status', { values: { status: response.status } }));
         const text = await readLimited(response, controller.signal);
         const inspected = inspectCadDocumentViews(text);

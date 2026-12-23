@@ -5,6 +5,7 @@
  * for smooth migration. Once all components use semantic tokens, legacy layer
  * can be removed.
  */
+import { shownUrl } from '../fileLinks/uploadLinkStore';
 
 import type { Theme } from './themes';
 import { applyRoles } from './roles';
@@ -34,7 +35,7 @@ export function resolveThemeBackground(
 export function applyBackgroundImageVars(backgroundImage?: BackgroundImage): void {
 	const root = document.documentElement;
 	if (backgroundImage) {
-		root.style.setProperty('--background-image-url', `url('${backgroundImage.url}')`);
+		root.style.setProperty('--background-image-url', `url('${shownUrl(backgroundImage.url)}')`);
 		root.style.setProperty('--background-image-opacity', String(backgroundImage.opacity ?? 0.3));
 		root.style.setProperty('--background-image-blur', `${backgroundImage.blur ?? 0}px`);
 		root.style.setProperty('--background-image-size', backgroundImage.size ?? 'cover');

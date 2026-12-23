@@ -215,6 +215,23 @@ Include `upload_registry.json` in the stopped data-directory backup with the mat
 
 If startup reports a missing or damaged registry, keep the Authority stopped. Preserve the current data and uploads trees for diagnosis, then restore the **matching stopped** data and uploads trees, including `upload_registry.json`, from a trusted backup. Do not create an empty registry or copy one from a different point in time to clear the error. If this is a legacy installation that never had a registry, keep its existing uploads out of the served directory while you inventory their ownership and past access policy; do not publish the old URLs as if they were fresh uploads. A valid but stale registry is repaired only for revocations already represented in the matching WabiDB history; older unimported decisions and upload ownership cannot be reconstructed from those events. See the [local persistence check](../testing/UPLOAD_REVOCATION_RECOVERY_2026-09-27.md).
 
+## How uploaded files open
+
+On the audit branch only (23 December 2026), not in `main` yet. `upload_links.json` in the data directory holds the owner's two settings from Admin › Storage: `plainLinksWork` (do files open from a plain link) and `linkHours` (how long a signed link lasts, 1 to 168), with who changed them last and when. It holds no link and no key. Keep it with the rest of the data.
+
+| | Files open from a plain link | A signed link lasts |
+|---|---|---|
+| The file is missing, or nothing was saved | yes | at most 12 hours |
+| The file cannot be read | **no**, only signed in or with a signed link | at most 1 hour |
+
+**After a restore, look at Admin › Storage.** A backup without this file, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; a copy of the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
+
+**Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
+
+`upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it.
+
+Changing the server's sign-in secret ends every signed link, like every sign-in. The app fetches new ones after people sign in again.
+
 ## Community entry-point roster
 
 The Authority imports an existing `community_roster.json` once into the WabiDB event store. Subsequent owner changes are canonical WabiDB events; the legacy file remains as it was and can be stale. Preserve the whole stopped data tree, including both WabiDB and any legacy file. A restored Authority with the same root key re-signs the database roster under the same community identity. Database catch-up can carry this roster event, and an optional narrow sidecar lane can copy selected files, but neither creates a consistent whole-instance recovery point. An older binary may use the stale file or fail to replay the new event; roll back only with a matching stopped backup or a deliberate migration.
