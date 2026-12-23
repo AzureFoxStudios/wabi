@@ -1,0 +1,11 @@
+{
+  "bot_blob_downloads": "off",
+  "call_helper_machines": "owner_only",
+  "channel_deletion": "owner_only",
+  "guest_access_opening": "owner_only",
+  "guest_profile_images": "off",
+  "look_alike_names": "on",
+  "report_handling": "admins_only",
+  "staff_peer_actions": "off",
+  "word_filters_for_admins": "block"
+}

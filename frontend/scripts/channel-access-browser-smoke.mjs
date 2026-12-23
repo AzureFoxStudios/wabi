@@ -26,7 +26,7 @@ const server = await createServer({
 		load(id) {
 			if (id === '\0channel-environment') return 'export const browser=true; export const dev=true; export const building=false;';
 			if (id === '\0channel-boundaries') return 'export const getServerUrl=()=>location.origin; export const normalizeServerUrl=value=>value; export const getAuthToken=()=>"fixture-access-token"; export const tryRefresh=async()=>false; export const setRefreshToken=()=>{}; export const authSessionGeneration=()=>0; export const onAuthSessionCleared=()=>()=>{}; export const getStoredDbUserId=()=>null; export const getStoredUsername=()=>null; export const getGuestSessionId=()=>null;';
-			if (id === '\0channel-users') return 'import { writable } from "svelte/store"; export const users=writable([]);';
+			if (id === '\0channel-users') return 'import { writable } from "svelte/store"; export const users=writable([]); export const serverMembers=writable([]);';
 			if (id === '\0channel-socket') return 'import { writable } from "svelte/store"; window.__fixtureSocket={id:"first",connected:true,emits:[],emit(...args){this.emits.push(args);},on(){return this;},off(){return this;}}; export const getSocket=()=>window.__fixtureSocket; export const socket=writable(window.__fixtureSocket); export const connected=writable(true);';
 			if (id === '\0channel-offline') return 'export const getWabiDB=()=>null;';
 			if (id === '\0channel-admin-api') return 'export const createChannelApi=()=>{throw Error("unused");}; export const deleteChannelApi=createChannelApi;';
@@ -66,7 +66,9 @@ try {
 		throw new Error(`Unexpected request: ${path}`);
 	});
 	await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__channel_access`);
-	await page.waitForFunction(() => !!window.__channelAccess);
+	// A stand-in above that lacks something the stores now import stops the page before it starts. Say so.
+	await page.waitForFunction(() => !!window.__channelAccess)
+		.catch(error => { throw new Error(`The page did not start: ${errors.join('; ') || error.message}`); });
 	const result = await page.evaluate(() => window.__channelAccess.run());
 	assert.equal(result.wiki[0].title, 'Authorized page');
 	assert.equal(result.wikiError, null);

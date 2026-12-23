@@ -5,6 +5,7 @@
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
+	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
 	import { loadServerAiSpaces, spaceWord, type ServerAiSpaces } from '$lib/aiSpaceChoice';
@@ -23,6 +24,7 @@
 	let editing = $state<Channel | null>(null);
 	let confirmDelete = $state<Channel | null>(null);
 	let deleting = $state(false);
+	const deleteCopy = $derived(confirmDelete && deleteConfirmCopy(channelNoun(confirmDelete.type), confirmDelete.name, roomsBelow($channels, confirmDelete.id), $_));
 
 	// New channel
 	let newName = $state('');
@@ -185,14 +187,14 @@
 	<ChannelSettingsModal channel={editing} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
 {/if}
 
-{#if confirmDelete}
+{#if deleteCopy}
 	<div class="cc-confirm" role="alertdialog" aria-modal="true" aria-labelledby="cc-del-title">
 		<div class="cc-confirm-card">
-			<h4 id="cc-del-title">{$_('channel_access.delete_title', { values: { name: confirmDelete.name } })}</h4>
-			<p>{$_('channel_access.delete_text')}</p>
+			<h4 id="cc-del-title">{deleteCopy.title}</h4>
+			<p>{deleteCopy.message}</p>
 			<div class="cc-confirm-actions">
 				<button type="button" class="w-btn" onclick={() => (confirmDelete = null)} disabled={deleting}>{$_('channel_access.cancel')}</button>
-				<button type="button" class="w-btn w-btn--danger" onclick={() => void confirmRemoval()} disabled={deleting}>{deleting ? $_('channel_access.deleting') : $_('channel_access.delete_channel')}</button>
+				<button type="button" class="w-btn w-btn--danger" onclick={() => void confirmRemoval()} disabled={deleting}>{deleting ? $_('channel_access.deleting') : deleteCopy.confirm}</button>
 			</div>
 		</div>
 	</div>

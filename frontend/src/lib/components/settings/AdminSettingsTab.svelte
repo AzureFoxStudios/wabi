@@ -15,11 +15,13 @@
 	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import GuestProfileImages from './GuestProfileImages.svelte';
+	import GuestAccessOpeningRow from './GuestAccessOpeningRow.svelte';
 	import GuestDepartureChoice from './GuestDepartureChoice.svelte';
 	import { DEFAULT_DEPARTURE, departureOutcome, departureQuery, type GuestDeparture } from './guestDeparture';
 	import InviteLinkRow from './InviteLinkRow.svelte';
 	import CommunityTranslatorSettings from './CommunityTranslatorSettings.svelte';
-	import { closesGuestAccess, guestSwitchAvailable, guestsAllowed, joinModeOf, needsEmailCheck, policyForJoinMode, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
+	import { closesGuestAccess, guestSwitchView, guestsAllowed, joinModeOf, policyForJoinMode, saveRefusalKey, type AuthPolicy, type JoinMode } from './adminJoinPolicy';
+	import { guestAccessOpening } from '$lib/policySwitches';
 	import { captureScope, request } from '$lib/workspaces/bridge';
 
 	const dispatch = createEventDispatcher<{ openDashboard: { section: AdminSection } }>();
@@ -46,7 +48,8 @@
 		return value && value !== key ? value : fallback;
 	};
 	const joinMode = $derived(joinModeOf(policy));
-	const canSwitchGuests = $derived(policyState === 'ready' && !policySaving && guestSwitchAvailable(policy));
+	const isOwner = $derived($currentUser?.highestRole === 'owner');
+	const guestSwitch = $derived(guestSwitchView({ owner: isOwner, policy, ready: policyState === 'ready', saving: policySaving, opening: $guestAccessOpening }));
 	const roleWord = $derived(
 		$currentUser?.highestRole ? $currentUser.highestRole.charAt(0).toUpperCase() + $currentUser.highestRole.slice(1) : $t('gallery.unknown_creator')
 	);
@@ -92,7 +95,9 @@
 		} catch (error) {
 			console.warn('[Admin] auth policy save failed:', error);
 			policy = previous;
-			policyNote = { text: $t('ast.policy_not_saved'), error: true };
+			const status = (error as { status?: unknown } | null)?.status;
+			policyNote = { text: $t(saveRefusalKey(status, !guestsAllowed(previous) && guestsAllowed(next))), error: true };
+			if (status === 403) void guestAccessOpening.refresh();
 		} finally {
 			policySaving = false;
 		}
@@ -186,13 +191,7 @@
 					<div class="w-srow__text">
 						<p class="w-srow__label" id="admin-join-guest">{label('login.wizard.join_guest_label', 'Allow guest access')}</p>
 						<p class="w-srow__hint" id="admin-join-guest-hint">
-							{#if policy && needsEmailCheck(policy)}
-								{$t('ast.guest_first')}
-							{:else if policy && !guestSwitchAvailable(policy)}
-								{joinMode === 'invite' ? $t('ast.invite_no_guests') : $t('ast.closed_no_guests')}
-							{:else}
-								{label('login.wizard.join_guest_desc', 'Let people join as temporary guests without an account.')}{#if guestsAllowed(policy)}{' '}{$t('ast.guest_off_hint')}{/if}
-							{/if}
+							{guestSwitch.hintKeys.map((key) => $t(key)).join(' ')}
 						</p>
 					</div>
 					<div class="w-srow__control">
@@ -200,7 +199,7 @@
 							labelledby="admin-join-guest"
 							describedby="admin-join-guest-hint"
 							checked={guestsAllowed(pendingClose ?? policy)}
-							disabled={!canSwitchGuests}
+							disabled={guestSwitch.disabled}
 							onchange={(on) => policy && changePolicy({ ...policy, allowGuest: on })}
 						/>
 					</div>
@@ -214,6 +213,7 @@
 						</div>
 					</div>
 				{/if}
+				<GuestAccessOpeningRow owner={isOwner} />
 				<GuestProfileImages role={$currentUser?.highestRole} />
 			</div>
 		{:else if policyState === 'loading'}

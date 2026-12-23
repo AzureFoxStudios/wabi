@@ -766,6 +766,7 @@ fn policy_default(key: &str) -> Value {
         "ai_space_marking" => json!({ "adminsMayMark": true }),
         "channel_deletion" => json!({ "adminsMayDelete": false }),
         "account_names" => json!({ "refuseLookAlikes": true }),
+        "guest_access_opening" => json!({ "adminsMayOpen": false }),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
@@ -853,6 +854,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "ai_space_marking"
             | "channel_deletion"
             | "account_names"
+            | "guest_access_opening"
             | "bot_blob_downloads"
             | "bots_paused"
             | "bot_activity_log"
@@ -1519,7 +1521,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1853,6 +1855,22 @@ async fn save_policy(
         crate::socketio::republish_guest_views(&state).await;
         return Json(json!({ "key": key, "config": value })).into_response();
     }
+    if key == "guest_access_opening" {
+        let Some(requested) = only_switch(&input.config, "adminsMayOpen") else {
+            return json_error(StatusCode::BAD_REQUEST, r#"Send {"adminsMayOpen": true|false}"#);
+        };
+        let value = json!({ "adminsMayOpen": requested, "changedBy": actor, "changedAt": chrono::Utc::now().to_rfc3339() });
+        // An admin's save of the join setting reads this under the same lock, so
+        // none lands after the owner is told it is off.
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, admins_may_open = requested, "guest_access_opening setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("guest-access-opening-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
     if key == "report_handling" || key == "reference_desk_visibility" {
         let field = if key == "report_handling" { "moderatorsHandle" } else { "beforeSignIn" };
         let Some(requested) = only_switch(&input.config, field) else {
@@ -1958,6 +1976,10 @@ async fn save_policy(
             return json_error(StatusCode::BAD_REQUEST, "Email verification is not implemented; choose open, invite, or closed admission");
         }
     }
+    // Owner's answer G1. Asked before the settings lock: no lock is taken under it.
+    let opens_guests = key == "auth_policy"
+        && crate::api::auth::saved_policy_admits_guests(Some(&merged))
+        && !state.is_owner(actor).await;
     // Note whether guest access was open before this save, so a closing is seen
     // as one, and what the admin chose for the guests inside (question 2).
     let closing = if key == "auth_policy" { Some(crate::guest_departure::before_closing(&state, departure).await) } else { None };
@@ -1975,7 +1997,21 @@ async fn save_policy(
             }
             merged["revision"] = json!(current_revision.saturating_add(1));
         }
-        guard.set(key.clone(), merged.clone()).err()
+        // Compared and written under one lock: neither the owner's "off" nor
+        // another save of this setting can slip in between.
+        let forbidden = opens_guests && match (guard.get(&key), guard.get("guest_access_opening")) {
+            (Ok(saved), Ok(switch)) => {
+                let admins_may = switch.is_some_and(|switch| switch["adminsMayOpen"] == json!(true));
+                !admins_may && !crate::api::auth::saved_policy_admits_guests(saved.as_ref())
+            }
+            // The save below meets the same file and says so.
+            _ => false,
+        };
+        if forbidden {
+            Some(json_error(StatusCode::FORBIDDEN, "Only the server owner can turn guest access on"))
+        } else {
+            guard.set(key.clone(), merged.clone()).err().map(|error| policy_unavailable(&error))
+        }
     };
     let mut answer = json!({ "config": merged });
     if let Some(closing) = closing {
@@ -1986,7 +2022,7 @@ async fn save_policy(
         }
     }
     match refused {
-        Some(error) => policy_unavailable(&error),
+        Some(refusal) => refusal,
         None => Json(answer).into_response(),
     }
 }

@@ -24,9 +24,7 @@
    "title": "Settings on the server",
    "ids": [
     "u1-upload-in-use-check",
-    "u1-message-delete-stops-its-files",
-    "g3-voice-room-delete-refuses-keeping-any-room",
-    "ob-server-owner-setup-marker"
+    "u1-message-delete-stops-its-files"
    ]
   },
   {
@@ -34,26 +32,11 @@
    "title": "Controls on the screens",
    "ids": [
     "q18-ui-own-report-view",
-    "g3-ui-delete-dialog-counts-rooms-and-says-what-stays",
-    "g3-docs-room-delete-truth",
     "q10-clients-show-staff-reset",
     "f8-web-signout-tells-server",
     "r3-ui-push-switch-asks-server",
     "f8-docs-single-signout",
-    "q15b-ui-bot-blob-download-switch",
-    "f4-storage-screen-explains-unlisted-private-files",
-    "g1-server-guest-opening-switch",
-    "g1-ui-guest-opening-switch",
-    "g1-dash-guest-opening-row",
-    "g1-docs-guest-opening",
-    "dash-one-control-per-rule",
-    "ob-server-walkthrough-recipes-contract",
-    "ob-ui-walkthrough-helper",
-    "g1-walkthrough-guest-opening-step",
-    "ob-ui-walkthrough-screen",
-    "ob-ui-walkthrough-rules-roles-tabs",
-    "ob-ui-walkthrough-entry",
-    "ob-docs-owner-setup-walkthrough"
+    "f4-storage-screen-explains-unlisted-private-files"
    ]
   },
   {
@@ -480,7 +463,24 @@
   "f9-role-catalog-hides-lore-settings-from-non-admins": "built on 23 December (7571574), reviewed by another AI agent the same day",
   "f6-staff-actions-on-named-members-skip-guests": "built on 23 December (72d7c60, repaired in ba383c4), reviewed by another AI agent the same day",
   "ai-21-admins-may-mark-rooms-switch": "built on 22 December (3b41b4e; its line in the Rules overview at 44aa1b8), live since that day; listed as queued by mistake until 23 December",
-  "ai-21-ai-space-mark-routes": "built on 22 December (3b41b4e; its line in the Rules overview at 44aa1b8), live since that day; listed as queued by mistake until 23 December"
+  "ai-21-ai-space-mark-routes": "built on 22 December (3b41b4e; its line in the Rules overview at 44aa1b8), live since that day; listed as queued by mistake until 23 December",
+  "q15b-ui-bot-blob-download-switch": "built (1dbafe1), merged at fea8973 on 23 December; not in `main`, not live",
+  "dash-one-control-per-rule": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-server-owner-setup-marker": "built (5fe41f3), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-server-walkthrough-recipes-contract": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-ui-walkthrough-helper": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-ui-walkthrough-screen": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-ui-walkthrough-entry": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-ui-walkthrough-rules-roles-tabs": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "ob-docs-owner-setup-walkthrough": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live",
+  "g1-server-guest-opening-switch": "built (5fe41f3), merged at fea8973 on 23 December; not in `main`, not live",
+  "g1-ui-guest-opening-switch": "built (1dbafe1), merged at fea8973 on 23 December; not in `main`, not live",
+  "g1-dash-guest-opening-row": "built (5fe41f3), merged at fea8973 on 23 December; not in `main`, not live",
+  "g1-walkthrough-guest-opening-step": "built (a912c9b), merged at fea8973 on 23 December; not in `main`, not live",
+  "g1-docs-guest-opening": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live",
+  "g3-voice-room-delete-refuses-keeping-any-room": "built (4edc6cf), merged at fea8973 on 23 December; not in `main`, not live",
+  "g3-ui-delete-dialog-counts-rooms-and-says-what-stays": "built (4edc6cf), merged at fea8973 on 23 December; not in `main`, not live",
+  "g3-docs-room-delete-truth": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

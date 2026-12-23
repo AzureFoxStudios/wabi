@@ -39,6 +39,8 @@ export type AdminPolicyKey =
 	| 'call_helper_machines'
 	| 'safety_rules_for_admins'
 	| 'guest_profile_images'
+	| 'guest_access_opening'
+	| 'bot_blob_downloads'
 	| 'guest_default_media'
 	| 'report_handling'
 	| 'reference_desk_visibility';

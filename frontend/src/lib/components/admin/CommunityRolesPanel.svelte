@@ -9,7 +9,13 @@
 
 	type CommunityRole = { id: string; name: string; description: string; selfAssignable: boolean };
 	/** The fixed staff ranks, shown at the top of the one list (read-only here). */
-	let { staffRanks = [] }: { staffRanks?: string[] } = $props();
+	let { staffRanks = [], showStaffPeerRow = true, ondirtychange, onsaved }: {
+		staffRanks?: string[];
+		/** Off in the owner's first-time set-up, which has that rule in its Admins part. */
+		showStaffPeerRow?: boolean;
+		ondirtychange?: (dirty: boolean) => void;
+		onsaved?: () => void;
+	} = $props();
 	let roles: CommunityRole[] = $state([]);
 	let channelRoles: Record<string, string> = $state({});
 	let revision = $state(0);
@@ -19,6 +25,7 @@
 	let saved = $state('');
 	/** Unsaved edits on this screen: a change made elsewhere must not replace them. */
 	let dirty = $state(false);
+	$effect(() => { ondirtychange?.(dirty); });
 	const rooms = $derived($channels.filter(channel => !['dm', 'group', 'category', 'reception'].includes(channel.type)));
 
 	async function request(path: string, init: RequestInit = {}, server = $activeServerUrl) {
@@ -80,6 +87,7 @@
 			revision = data.revision;
 			dirty = false;
 			saved = $_('community_roles.saved');
+			onsaved?.();
 			void refreshRoleHolders();
 		} catch (cause) {
 			if (server === $activeServerUrl) error = cause instanceof Error ? cause.message : $_('community_roles.save_failed');
@@ -109,7 +117,7 @@
 			{#each staffRanks as rank (rank)}
 				<div class="role-row role-row--fixed"><strong>{rank}</strong><span>{$_('community_roles.staff_rank_note')}</span></div>
 			{/each}
-			<StaffPeerActionsRow />
+			{#if showStaffPeerRow}<StaffPeerActionsRow />{/if}
 			{#each roles as role (role.id)}
 				<div class="role-row">
 					<label>{$_('community_roles.role_name')}<input maxlength="40" value={role.name} oninput={event => updateRole(role.id, 'name', event.currentTarget.value)} placeholder={$_('community_roles.role_name_ph')} /></label>

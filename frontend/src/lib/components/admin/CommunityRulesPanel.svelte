@@ -4,6 +4,8 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 
+	/** The owner's first-time set-up shows this editor open and asks what is not published yet. */
+	let { startOpen = false, ondirtychange, onsaved }: { startOpen?: boolean; ondirtychange?: (dirty: boolean) => void; onsaved?: () => void } = $props();
 	type Rules = { text: string; revision: number; requireAckBeforePosting: boolean };
 	let published: Rules | null = $state(null);
 	let text = $state('');
@@ -13,6 +15,9 @@
 	let saving = $state(false);
 	let error = $state('');
 	let saved = $state('');
+
+	const dirty = $derived(published !== null && (text !== published.text || requireAckBeforePosting !== published.requireAckBeforePosting));
+	$effect(() => { ondirtychange?.(dirty); });
 
 	async function request(init: RequestInit = {}) {
 		const auth = getAuthToken($activeServerUrl);
@@ -43,13 +48,14 @@
 			text = data.rules.text;
 			requireAckBeforePosting = data.rules.requireAckBeforePosting;
 			saved = $_('crp.published', { values: { revision: data.rules.revision } });
+			onsaved?.();
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('crp.publish_failed'); }
 		finally { saving = false; }
 	}
 	onMount(() => { void refresh(); });
 </script>
 
-<details class="sc-panel rules-editor">
+<details class="sc-panel rules-editor" open={startOpen}>
 	<summary><strong>{$_('crp.title')}</strong><span>{$_('crp.summary_hint')}</span></summary>
 	{#if error}<p class="sc-error" role="alert">{error}</p>{/if}
 	{#if saved}<p class="sc-note" role="status">{saved}</p>{/if}

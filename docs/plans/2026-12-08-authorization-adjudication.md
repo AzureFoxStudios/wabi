@@ -977,3 +977,13 @@ timeout from a profile is still an open question to the owner, answered with no 
 `reference_desk_visibility`, changed by the owner and admins, shown before sign-in while nothing is saved,
 hidden when it cannot be read. The overview is `GET /api/admin/server-rules` and Admin › Rules overview.
 See [the design](2026-12-22-rules-overview.md).
+
+Agent's note, 23 December: the ninth reply's W3, W4, G1 and G3 were built on the branch
+`claude/owner-walkthrough`, merged into the audit branch at `fea8973` (not in `main`, not live). W3: six numbered parts; the switch from G1 is in the
+guests part. W4: the screen marks five defaults, not four, because guests' own pictures are on by default and
+the server turns them off when it cannot read the setting; and for word filters on admins it names "a match is
+refused", which is what the server falls back to. G1: `guest_access_opening`, as planned. G3: as planned.
+Departures: other people are not told `ownerSetupPending: false`, the field is left out for them; the bot
+download switch (`q15b-ui-bot-blob-download-switch`) was built as well, because a rule needs a control outside
+the walkthrough. The screens were looked at in Chromium by an agent; the owner has not seen them. See
+[the design](2026-12-22-owner-walkthrough.md).

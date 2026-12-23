@@ -32,7 +32,7 @@ const server=await createServer({root,configFile:false,resolve:{alias:{$lib:root
  },configureServer(vite){vite.middlewares.use((req,res,next)=>{if(!req.url?.startsWith('/__worker_recovery'))return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><title>Wabi worker recovery candidate</title><style>body{margin:0;background:#13151d;font:16px system-ui}#harness{height:100vh}</style></head><body><div id="harness"></div><script type="module" src="/test/project-worker-recovery-browser-harness.ts"></script></body></html>');});}
 }]});
 let browser,page;const requests=[];const errors=[];
-let run={runId:'run_fixture',botUserId:2,createdByUserId:1,mode:'work',prompt:'Continue the saved task',reply:'',status:'running',revision:3,attempt:1,leaseUntilMicros:1,provider:'example.invalid',model:'chosen-model',checkpoint:'One step saved',workerId:ids[0],targetWorkerId:ids[0],pending:null,steps:[{operationId:'step_fixture',tool:'create_card',arguments:{title:'Saved card'},result:{taskId:'fixture_card'}}]};
+let run={runId:'run_fixture',botUserId:2,createdByUserId:1,mode:'work',prompt:'Continue the saved task',reply:'',status:'running',revision:3,attempt:1,leaseUntilMicros:1,provider:'example.invalid',model:'chosen-model',checkpoint:'One step saved',workerId:ids[0],targetWorkerId:ids[0],pending:null,viewerMayMove:true,steps:[{operationId:'step_fixture',tool:'create_card',arguments:{title:'Saved card'},result:{taskId:'fixture_card'}}]};
 try{
  await server.listen();await mkdir(out,{recursive:true});browser=await chromium.launch({headless:false,...(process.env.WABI_BROWSER_EXECUTABLE?{executablePath:process.env.WABI_BROWSER_EXECUTABLE}:{})});
  page=await browser.newPage({viewport:{width:1100,height:960}});page.on('pageerror',e=>errors.push(e.message));
@@ -41,7 +41,7 @@ try{
   if(!path.startsWith('/api/'))return route.fallback();
   const body=method==='POST'?request.postDataJSON():null;requests.push({path,method,body});
   const now=Date.now()*1000;
-  let data=path.endsWith('/workers')?{enabled:true,serverNowMicros:now,contactWindowMicros:180_000_000,workers:ids.map((workerId,i)=>({workerId,name:['Laptop','Desktop','Studio'][i],botUserId:2,harness:'api_worker',provider:'example.invalid',model:'chosen-model',lastSeenMicros:i===0?1:now,canRemove:true}))}:path.endsWith('/members')?{members:[{id:1,name:'Owner',isBot:false},{id:2,name:'Project worker',isBot:true}]}:path.endsWith('/runs')?{runs:[run]}:{};
+  let data=path.endsWith('/workers')?{enabled:true,serverNowMicros:now,contactWindowMicros:180_000_000,workers:ids.map((workerId,i)=>({workerId,name:['Laptop','Desktop','Studio'][i],botUserId:2,harness:'api_worker',provider:'example.invalid',model:'chosen-model',lastSeenMicros:i===0?1:now,canRemove:true}))}:path.endsWith('/members')?{members:[{id:1,name:'Owner',isBot:false},{id:2,name:'Project worker',isBot:true,usableByYou:true}]}:path.endsWith('/runs')?{runs:[run]}:{};
   if(path.endsWith('/control')){run={...run,status:'queued',revision:4,targetWorkerId:body.workerId};data=run;}
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
  });
