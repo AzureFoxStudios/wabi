@@ -180,6 +180,51 @@ async fn scores_of_an_older_build_are_recounted_once_without_rewriting_the_snaps
     assert_eq!(score(&engine, &post), (5, 5), "recounted twice");
 }
 
+/// What the older build made of presses that this one counts once: two up by one
+/// account, then up and down by another. After the recount, a restart, a lost
+/// snapshot and a restored copy all give the same scores and voters.
+#[tokio::test]
+async fn repeated_presses_count_once_after_the_recount_and_stay_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let post = thread(&engine).await;
+    for (voter, direction) in [(11, "up"), (11, "up"), (12, "up"), (12, "down")] {
+        vote(&engine, &post, voter, direction).await;
+    }
+    let seen = |engine: &WabiDbEngine| {
+        let votes = ForumProjection::votes_on(&engine.projection_state(), ROOM, &post, &post);
+        (score(engine, &post), votes.into_iter().map(|vote| (vote.voter_user_id, vote.direction, vote.commit_seq)).collect::<Vec<_>>())
+    };
+    let right = ((1, 1), vec![(11, "up".to_string(), 2), (12, "down".to_string(), 5)]);
+    assert_eq!(seen(&engine), right);
+    stop(engine, dir.path()).await;
+
+    as_an_older_build(dir.path(), (3, 1));
+    let engine = open(dir.path()).await;
+    assert_eq!(seen(&engine), right, "recounted");
+    stop(engine, dir.path()).await;
+    let engine = open(dir.path()).await;
+    assert_eq!(seen(&engine), right, "restarted");
+    stop(engine, dir.path()).await;
+    assert_eq!(inspect(dir.path()).await.unwrap().projections_left_out, Vec::<String>::new());
+    ProjectionState::remove_saved_projections_for_tests(dir.path());
+    let engine = open(dir.path()).await;
+    assert_eq!(seen(&engine), right, "from the log alone");
+    stop(engine, dir.path()).await;
+
+    // Back to the older build, which counts one more press its own way, drops
+    // the field and keeps the voter rows it does not know; and here again.
+    let engine = open(dir.path()).await;
+    vote(&engine, &post, 11, "up").await;
+    stop(engine, dir.path()).await;
+    change_snapshot(dir.path(), |snapshot| {
+        snapshot.as_object_mut().unwrap().remove("core_projections");
+        set_scores(snapshot, (2, 1));
+    });
+    let engine = open(dir.path()).await;
+    assert_eq!(seen(&engine), right, "after going back");
+}
+
 /// Commits after the saved watermark are in the recount as well.
 #[tokio::test]
 async fn a_recount_covers_the_commits_after_the_snapshot() {

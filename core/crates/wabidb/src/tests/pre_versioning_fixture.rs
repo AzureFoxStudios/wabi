@@ -82,6 +82,7 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "wiki_pages" => show(wiki::decode_record(value)),
         "wiki_revisions" => show(wiki::decode_revision_record(value)),
         "forum_posts" => show(forum::decode_record(value)),
+        "forum_votes" => show(forum::decode_voter(value)),
         "incidents" => show(incidents::decode_record(value)),
         "gallery_works" => show(gallery::decode_record(value)),
         "gallery_feedback" => show(gallery::decode_feedback_record(value)),
@@ -741,7 +742,9 @@ fn assert_raw_payload_events_applied(state: &ProjectionState) {
         .unwrap()
         .unwrap();
     let before = sample::forum_post();
-    assert_eq!((post.votes_up, post.votes_down), (before.votes_up + 1, before.votes_down + 1));
+    // Both votes are by one account (4_200_000_001), first up and then down, so
+    // the second moved the first. Before one vote per account, both counted.
+    assert_eq!((post.votes_up, post.votes_down), (before.votes_up, before.votes_down + 1));
     assert!(post.is_solution);
     assert!(!crate::projections::user_deletion::user_exists(state, 7));
     assert!(channel_members::ChannelMembersProjection::list_members(state, "ch_general")

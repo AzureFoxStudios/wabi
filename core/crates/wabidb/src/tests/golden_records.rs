@@ -833,6 +833,7 @@ fn every_durable_record_is_versioned() {
         ("PaymentDeleteKey", payment_delete_key().encode()),
         ("MessageRecord", messages::encode_record(&message())),
         ("UserRecord", users::encode_record(&user())),
+        ("ForumVoteRecord", forum::encode_voter(&forum_voter())),
         ("forum_post_voted", forum::encode_vote(&forum_vote())),
         ("forum_post_solution_set", forum::encode_solution(&forum_solution())),
         (
@@ -922,6 +923,21 @@ pub(crate) fn forum_vote() -> forum::VotePayload {
         direction: "up".into(),
         actor_user_id: 4_200_000_001,
     }
+}
+
+/// The voter row, new with one vote per account: header (marker, `FVTR`,
+/// version 1), then voter, direction, commit. It was never written without a
+/// version, so there are no legacy bytes.
+const FORUM_VOTER_V1: &str = "ffffffffffffffffffff465654520181d4dbd20f02757005";
+
+#[test]
+fn golden_forum_voter_row() {
+    assert_eq!(hex::encode(forum::encode_voter(&forum_voter())), FORUM_VOTER_V1);
+    assert_eq!(forum::decode_voter(&bytes(FORUM_VOTER_V1)).unwrap(), forum_voter());
+}
+
+pub(crate) fn forum_voter() -> forum::ForumVoteRecord {
+    forum::ForumVoteRecord { voter_user_id: 4_200_000_001, direction: "up".into(), commit_seq: 5 }
 }
 
 #[test]

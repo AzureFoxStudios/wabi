@@ -302,11 +302,6 @@ impl ProjectionState {
         *self.core_projections.write().unwrap() = marks;
     }
 
-    /// Drop whole in-memory indexes by name.
-    pub(crate) fn drop_indexes(&self, names: &[&str]) {
-        self.indexes.write().unwrap().retain(|name, _| !names.contains(&name.as_str()));
-    }
-
     /// Replace the named indexes by those of `other`, all of them at once.
     pub(crate) fn take_indexes_from(&self, other: &Self, names: &[&str]) {
         let mut theirs = other.indexes.write().unwrap();

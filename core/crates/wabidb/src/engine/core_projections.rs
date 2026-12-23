@@ -71,8 +71,11 @@ pub(crate) struct CoreProjection {
 /// `docs/architecture/STORAGE_FORMAT.md` §4.2.
 pub(crate) const CORE_PROJECTIONS: &[CoreProjection] = &[CoreProjection {
     name: "forum",
-    version: 1,
-    indexes: &["forum_posts"],
+    // 1: every press of a vote button counts. Never written to a snapshot by a
+    //    released build; what has no version was counted this way.
+    // 2: one vote per account and post, with a row per voter.
+    version: 2,
+    indexes: &["forum_posts", "forum_votes"],
     handler: || Arc::new(ForumProjection),
     holds_counts: ForumProjection::holds_votes,
     only_counts_differ: ForumProjection::only_votes_differ,
