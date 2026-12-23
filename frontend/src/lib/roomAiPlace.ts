@@ -1,12 +1,17 @@
 /** The lists of roomAiAccounts.ts wired to the app: which server, who is signed in, which token. */
 import { derived, get } from 'svelte/store';
+import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { activeServerUrl } from '$lib/serverUrl';
 import { currentUser, serverMembers } from '$lib/presenceIdentity';
 import { authorAccountId, dropAiLists, noteAiAuthor, placeKey, refreshRoomAiAccounts, roomAiLists, type AiListDeps, type AiPlace, type RoomAiAccounts } from './roomAiAccounts';
 
 const deps: AiListDeps = {
-	token: (server) => getAuthToken(server),
+	token: async (server) => {
+		await ensureFreshAccessToken(server).catch(() => undefined);
+		return getAuthToken(server);
+	},
+	later: (work, ms) => void setTimeout(work, ms),
 	fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20_000) })
 };
 onAuthSessionCleared((server) => dropAiLists(server));

@@ -50,7 +50,7 @@ async fn space(state: &AppState, channel: &Channel) -> (&'static str, Option<&'s
 }
 
 pub(super) async fn accounts(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>) -> Result<Json<Value>> {
-    // The only look at the file, before any lock.
+    // Look at the file before any lock.
     state.member_ais.refresh();
     let _membership = state.membership_gate.read().await;
     let _credential = auth.admit_current(&state).await?;

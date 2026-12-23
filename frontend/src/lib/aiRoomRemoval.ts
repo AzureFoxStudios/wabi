@@ -25,8 +25,10 @@ export async function removeAiFromRoom(request: Request, removal: AiRemoval, cha
 	} catch {
 		return { key: 'room_ai.remove_unsure', error: true };
 	}
-	const body = (await response.json().catch(() => null)) as { removed?: unknown; error?: unknown } | null;
+	const body = (await response.json().catch(() => null)) as { removed?: unknown; error?: unknown; type?: unknown } | null;
 	if (response.ok) return { key: body?.removed === false ? 'room_ai.remove_gone' : 'room_ai.removed', error: false };
+	// A clear "no" is a 4xx, or 503 in Wabi's own words. Anything else may have come after it was done.
+	if (response.status >= 500 && !(response.status === 503 && typeof body?.type === 'string')) return { key: 'room_ai.remove_unsure', error: true };
 	return typeof body?.error === 'string' && body.error
 		? { key: 'room_ai.remove_refused', reason: body.error, error: true }
 		: { key: 'room_ai.remove_failed', error: true };

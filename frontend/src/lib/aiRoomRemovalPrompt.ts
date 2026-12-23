@@ -20,6 +20,7 @@ export async function askAndRemoveAi(removal: AiRemoval, channelId: string): Pro
 	// Agreed on the server and by the account it was asked for.
 	if (!reason || server !== getServerUrl() || generation !== authSessionGeneration(server)) return;
 	await ensureFreshAccessToken(server).catch(() => undefined);
+	if (server !== getServerUrl() || generation !== authSessionGeneration(server)) return;
 	const token = getAuthToken(server);
 	const answer: RemovalAnswer = token ? await removeAiFromRoom({ server, token }, removal, channelId, reason) : { key: 'room_ai.remove_failed', error: true };
 	showToast(t(answer.key, { values: { name, reason: answer.reason ?? '' } }), answer.error ? 'error' : 'info');

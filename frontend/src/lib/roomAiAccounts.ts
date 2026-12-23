@@ -61,22 +61,33 @@ const lists = writable<Record<string, RoomAiAccounts>>({});
 /** Every loaded list by `placeKey`. Never shared between two servers or two accounts. */
 export const roomAiLists: Readable<Record<string, RoomAiAccounts>> = { subscribe: lists.subscribe };
 
-export type AiListDeps = { token: (server: string) => string | null; fetch: (url: string, init: RequestInit) => Promise<Response> };
+export type AiListDeps = {
+	/** A token that is still good, or null when nobody is signed in there. */
+	token: (server: string) => Promise<string | null>;
+	fetch: (url: string, init: RequestInit) => Promise<Response>;
+	later: (work: () => void, ms: number) => void;
+};
 
 const tickets = new Map<string, number>();
 /** Authors a list was already read again for, so that somebody who left does not cause it forever. */
 const asked = new Map<string, Set<number>>();
+/** An author turned up while the list was on its way: look once more when it is there. */
+const turnedUp = new Set<string>();
+const failures = new Map<string, number>();
+const RETRY_MS = 30_000, RETRIES = 5;
 let counter = 0;
 
 /** Reads the list. What was known stays on screen until the answer; a failed answer clears it. */
 export async function loadRoomAiAccounts(place: AiPlace, deps: AiListDeps): Promise<void> {
-	const key = placeKey(place), token = deps.token(place.server);
-	if (!token) return;
+	const key = placeKey(place);
 	const ticket = ++counter;
 	tickets.set(key, ticket);
 	if (!get(lists)[key]) lists.update((all) => ({ ...all, [key]: { state: 'loading', accounts: [] } }));
 	let next = NONE;
 	try {
+		const token = await deps.token(place.server);
+		if (tickets.get(key) !== ticket) return;
+		if (!token) throw new Error('signed out');
 		const response = await deps.fetch(`${place.server}/api/channels/${encodeURIComponent(place.channel)}/ai-accounts`, { headers: { Authorization: `Bearer ${token}` } });
 		if (response.ok) next = parseRoomAiAccounts(await response.json());
 		// An older server has no such route. "Channel not found" has a type, a missing route has none.
@@ -86,22 +97,37 @@ export async function loadRoomAiAccounts(place: AiPlace, deps: AiListDeps): Prom
 	}
 	// Signed out, or asked again, meanwhile.
 	if (tickets.get(key) !== ticket) return;
+	tickets.delete(key);
 	lists.update((all) => ({ ...all, [key]: next }));
+	const again = turnedUp.delete(key);
+	if (next.state !== 'unknown') {
+		failures.delete(key);
+		if (again && next.state === 'ready' && [...(asked.get(key) ?? [])].some((id) => !next.accounts.some((account) => account.id === id))) void loadRoomAiAccounts(place, deps);
+		return;
+	}
+	// Nobody else asks again for a message that is already on screen.
+	const failed = (failures.get(key) ?? 0) + 1;
+	failures.set(key, failed);
+	if (failed <= RETRIES) deps.later(() => {
+		if (failures.get(key) === failed && !tickets.has(key)) void loadRoomAiAccounts(place, deps);
+	}, RETRY_MS);
 }
 
 /** A message by an AI that the list does not have: it may have come in since. Reads once per author. */
 export function noteAiAuthor(place: AiPlace, userId: string | null | undefined, deps: AiListDeps): void {
 	const key = placeKey(place), id = authorAccountId(userId), known = get(lists)[key];
-	if (id === null || known?.state === 'loading' || known?.state === 'old' || accountOf(known, userId)) return;
+	if (id === null || known?.state === 'old' || accountOf(known, userId)) return;
 	const seen = asked.get(key) ?? new Set<number>();
 	if (seen.has(id)) return;
 	asked.set(key, seen.add(id));
-	void loadRoomAiAccounts(place, deps);
+	if (tickets.has(key)) turnedUp.add(key);
+	else void loadRoomAiAccounts(place, deps);
 }
 
 /** Read it again on purpose: the room was opened, or something changed there. */
 export function refreshRoomAiAccounts(place: AiPlace, deps: AiListDeps): Promise<void> {
 	asked.delete(placeKey(place));
+	failures.delete(placeKey(place));
 	return loadRoomAiAccounts(place, deps);
 }
 
@@ -109,6 +135,6 @@ export function refreshRoomAiAccounts(place: AiPlace, deps: AiListDeps): Promise
 export function dropAiLists(server: string): void {
 	const wanted = normalizeServerUrl(server);
 	const mine = (key: string) => normalizeServerUrl((JSON.parse(key) as string[])[0]) === wanted;
-	for (const map of [tickets, asked]) for (const key of [...map.keys()]) if (mine(key)) map.delete(key);
+	for (const map of [tickets, asked, failures, turnedUp]) for (const key of [...map.keys()]) if (mine(key)) map.delete(key);
 	lists.update((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !mine(key))));
 }

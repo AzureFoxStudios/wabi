@@ -44,15 +44,17 @@ describe('whose AI wrote it', () => {
 describe('the lists', () => {
 	const answers = new Map<string, unknown>();
 	let asked: string[] = [];
+	let later: (() => void)[] = [];
 	const deps: AiListDeps = {
-		token: (server) => `token of ${server}`,
+		token: async (server) => `token of ${server}`,
+		later: (work) => { later.push(work); },
 		fetch: async (url) => { asked.push(url); const found = answers.get(url); return found instanceof Response ? found.clone() : Response.json(found ?? { error: 'not_found' }, { status: found ? 200 : 404 }); }
 	};
 	const url = (server: string, room = 'chat') => `${server}/api/channels/${room}/ai-accounts`;
 	const [one, two] = ['http://one.example', 'http://two.example'];
 	const at = (server: string, account = '3', channel = 'chat') => ({ server, account, channel });
 	const read = (place: Parameters<typeof placeKey>[0]) => get(roomAiLists)[placeKey(place)];
-	beforeEach(() => { dropAiLists(one); dropAiLists(two); answers.clear(); asked = []; });
+	beforeEach(() => { dropAiLists(one); dropAiLists(two); answers.clear(); asked = []; later = []; });
 
 	test('two servers and two accounts never share one', async () => {
 		answers.set(url(one), answer([robin]));
@@ -79,6 +81,39 @@ describe('the lists', () => {
 		await loadRoomAiAccounts(at(one), deps);
 		await loadRoomAiAccounts(at(one), { ...deps, fetch: async () => { throw new TypeError('offline'); } });
 		expect(read(at(one))).toEqual({ state: 'unknown', accounts: [] });
+	});
+	test('a failed answer is tried again later, a few times, and not after a sign-out', async () => {
+		noteAiAuthor(at(one), 'user-7', { ...deps, fetch: async () => { throw new TypeError('offline'); } });
+		await Bun.sleep(1);
+		expect([read(at(one)).state, later.length]).toEqual(['unknown', 1]);
+		answers.set(url(one), Response.json({ error: 'x', type: 'Internal' }, { status: 500 }));
+		await loadRoomAiAccounts(at(one), deps);
+		for (let round = 0; round < 20; round++) { for (const work of later.splice(0)) work(); await Bun.sleep(1); }
+		expect(asked.length).toBeLessThanOrEqual(6);
+		await refreshRoomAiAccounts(at(one), deps);
+		answers.set(url(one), answer([robin]));
+		for (const work of later.splice(0)) work();
+		await Bun.sleep(1);
+		expect(read(at(one)).state).toBe('ready');
+		answers.delete(url(one)); answers.set(url(one), new Response('x', { status: 502 }));
+		await refreshRoomAiAccounts(at(one), deps);
+		dropAiLists(one);
+		const before = asked.length;
+		for (const work of later.splice(0)) work();
+		await Bun.sleep(1);
+		expect([asked.length, read(at(one))]).toEqual([before, undefined]);
+	});
+	test('an AI that comes in while the list is on its way is not missed, and many unknown ones cost two requests', async () => {
+		answers.set(url(one), answer([]));
+		// It is let in just after the first answer was made.
+		const loading = loadRoomAiAccounts(at(one), { ...deps, fetch: async (...call) => { const first = await deps.fetch(...call); answers.set(url(one), answer([robin])); return first; } });
+		noteAiAuthor(at(one), 'user-7', deps);
+		await loading; await Bun.sleep(1);
+		expect(accountOf(read(at(one)), 'user-7')?.name).toBe('robin');
+		asked = [];
+		for (let id = 100; id < 140; id++) noteAiAuthor(at(one), `user-${id}`, deps);
+		await Bun.sleep(2);
+		expect(asked).toHaveLength(2);
 	});
 	test('an AI the list does not have is asked for once', async () => {
 		answers.set(url(one), answer([robin]));

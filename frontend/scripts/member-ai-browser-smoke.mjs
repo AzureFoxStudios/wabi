@@ -47,6 +47,20 @@ async function everywhere(page, part, name) {
 	await page.setViewportSize(WIDE);
 }
 
+/** Nothing in the open question sticks out of it, also not its buttons, at both widths. */
+async function questionFits(page, question, name) {
+	for (const size of [PHONE, WIDE]) {
+		await page.setViewportSize(size);
+		await page.waitForTimeout(150);
+		const out = await question.evaluate((node) => {
+			const frame = node.getBoundingClientRect();
+			return [frame.right > innerWidth + 1 && 'the question itself', ...[...node.querySelectorAll('*')].filter((child) => child.getBoundingClientRect().right > frame.right + 1 || child.scrollWidth > child.clientWidth + 1 && getComputedStyle(child).display !== 'inline' && child.tagName !== 'INPUT').map((child) => child.outerHTML.slice(0, 100))].filter(Boolean);
+		});
+		assert.deepEqual(out, [], `${name} at ${size.width}px`);
+		await app.picture(page, `${name}-${size.width}`);
+	}
+}
+
 try {
 	// ── People, a room and two questions ────────────────────────────────────
 	const owner = await api.register('garden_owner'), moderator = await api.register('garden_helper');
@@ -60,6 +74,9 @@ try {
 	await done(api('/bot/member-ai/request', { token: hana.token, body: { username: 'wren_fixture', note: 'It keeps my seed list tidy.' } }), 'hana asks');
 	// The second letter is Cyrillic.
 	await done(api('/bot/member-ai/request', { token: milo.token, body: { username: 'f\u043Ex_fixture', note: '' } }), 'milo asks');
+
+	const LONG = 'WM'.repeat(16);
+	await done(api('/bot/member-ai/request', { token: moderator.token, body: { username: LONG, note: 'n'.repeat(280) } }), 'the moderator asks');
 
 	const ownerPage = await app.tab(await app.device({ viewport: WIDE }), owner);
 	const errors = [];
@@ -100,6 +117,12 @@ try {
 	await ownerPage.keyboard.press('Enter');
 	await panel.getByText('wren_fixture is approved.').waitFor();
 	assert.equal(await panel.locator('.news').evaluate((node) => node === document.activeElement), true, 'the focus is on what came of it');
+	// The longest name, of the widest letters: what may be made to look like another name is not cut off.
+	await press(`Approve ${LONG}`);
+	await questionFits(ownerPage, dialog, '2-approve-long');
+	await ownerPage.keyboard.type(app.password);
+	await ownerPage.keyboard.press('Enter');
+	await panel.getByText(`${LONG} is approved.`).waitFor();
 	await press('Deny fоx_fixture');
 	await ownerPage.keyboard.press('Escape');
 	await dialog.waitFor({ state: 'detached' });
@@ -112,7 +135,8 @@ try {
 
 	await panel.getByRole('button', { name: 'Choose the rooms of wren_fixture' }).click();
 	await ownerPage.locator('.bot-rooms[open]').getByText('#beans').first().waitFor();
-	const bot = (await done(api('/bot/member-ai/requests', { token: owner.token, method: 'GET' }), 'list')).requests[0].botUserId;
+	const requests = (await done(api('/bot/member-ai/requests', { token: owner.token, method: 'GET' }), 'list')).requests;
+	const bot = requests[0].botUserId, long = requests[2].botUserId;
 	assert.equal(await ownerPage.locator('.bot-rooms select').inputValue(), String(bot));
 	await everywhere(ownerPage, panel, '3-approved');
 	ok('its rooms open in the one place where rooms of bots are chosen');
@@ -227,8 +251,14 @@ try {
 	await panel.getByRole('button', { name: 'Pause wren_fixture', exact: true }).click();
 	await panel.getByText('wren_fixture is paused.').waitFor();
 	await done(api('/bot/member-ai/pause', { token: hana.token, body: { botUserId: bot, paused: true } }), 'its keeper pauses too');
-	await panel.getByRole('button', { name: 'Check again' }).click();
+	await done(api('/bot/disable', { token: owner.token, body: { botUserId: long } }), 'switched off elsewhere');
+	await panel.getByRole('button', { name: 'Check again' }).focus();
+	await ownerPage.keyboard.press('Enter');
 	await panel.getByText('Paused by you and by its keeper').waitFor();
+	await panel.getByText('The list is up to date.').waitFor();
+	assert.equal(await panel.getByRole('button', { name: 'Check again' }).evaluate((node) => node === document.activeElement), true, 'the button keeps the focus');
+	await panel.getByText('it cannot be switched on again').waitFor();
+	assert.equal(await panel.getByRole('button', { name: `Pause ${LONG}` }).count(), 0);
 	await press('Resume wren_fixture');
 	assert.match(await dialog.innerText(), /stays paused until they resume it/);
 	await ownerPage.keyboard.type(app.password);
@@ -243,7 +273,7 @@ try {
 	await ownerPage.setViewportSize(WIDE);
 	await dialog.getByRole('button', { name: 'Retire for good' }).click();
 	await panel.getByText('wren_fixture is retired and out of every community room.').waitFor();
-	await panel.getByText('No member has an AI of their own.').waitFor();
+	assert.equal(await panel.getByRole('button', { name: 'Pause wren_fixture', exact: true }).count(), 0);
 	await panel.getByText('Denied and retired (2)').click();
 	await everywhere(ownerPage, panel, '10-over');
 	ok('the owner’s pause and the keeper’s are kept apart, and retiring says first that it is for good');
@@ -255,6 +285,9 @@ try {
 	await panel.getByText('cannot read its file').waitFor();
 	assert.equal(await panel.getByText('No member is waiting').count(), 0);
 	await everywhere(ownerPage, panel, '11-unreadable');
+	// What the server still lets the owner do is still there.
+	await panel.getByRole('button', { name: `Pause ${LONG}` }).click();
+	await panel.getByText('the pause could not be saved').waitFor();
 	await writeFile(file, good);
 	await panel.getByRole('button', { name: 'Check again' }).click();
 	await panel.getByText('No member is waiting for an answer.').waitFor();

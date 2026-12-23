@@ -9,6 +9,8 @@ export type OwnerAiRequest = {
 	requestId: string; username: string; note: string; status: AiRequestStatus;
 	memberUserId: number; memberName: string | null; memberInGoodStanding: boolean; keptByMember: number;
 	botUserId: number | null; pausedByKeeper: boolean; pausedByOwner: boolean;
+	/** Its key was switched off elsewhere; a member's AI is given no new one. */
+	switchedOff: boolean;
 	/** Microseconds. */
 	createdAt: number;
 };
@@ -35,6 +37,7 @@ export function readOwnerAiRequests(body: unknown): OwnerAiRequest[] | null {
 			memberInGoodStanding: row.memberInGoodStanding === true, keptByMember: typeof row.keptByMember === 'number' ? row.keptByMember : 0,
 			botUserId: typeof row.botUserId === 'number' ? row.botUserId : null,
 			pausedByKeeper: row.pausedByKeeper === true, pausedByOwner: row.pausedByOwner === true,
+			switchedOff: row.switchedOff === true,
 			createdAt: typeof row.createdAt === 'number' ? row.createdAt : 0
 		});
 	}
@@ -118,7 +121,10 @@ export async function decideOwnerAi(place: Place, action: OwnerAiAction, passwor
 		} catch (error) {
 			const failure = fields(error);
 			if (failure.passwordWait === true && error instanceof Error) return { outcome: 'password', key: 'member_ai.refused', reason: error.message };
-			if (failure.status === 401) return { outcome: 'password', key: 'member_ai.password_wrong' };
+			// The server also says 401 when the sign-in has ended; then no password helps.
+			if (failure.status === 401) return error instanceof Error && /invalid password/i.test(error.message)
+				? { outcome: 'password', key: 'member_ai.password_wrong' }
+				: { outcome: 'failed', key: 'member_ai.signed_out' };
 			return { outcome: 'failed', key: 'member_ai.not_sent' };
 		}
 	}

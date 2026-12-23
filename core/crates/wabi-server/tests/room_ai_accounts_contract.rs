@@ -138,6 +138,36 @@ async fn staff_are_offered_only_what_the_server_allows() {
     assert_eq!(row(&seen, &bots[4]).get("canRemove"), None);
 }
 
+/// Out of the room although a second file could not be written: that is said, and the
+/// reason is in the log.
+#[tokio::test]
+async fn an_ai_that_was_taken_out_is_never_reported_as_still_there() {
+    let w = world().await;
+    let room = chat_room(&w, "Chat", &[w.moderator, w.hana]).await;
+    let hers = ai_of(&w, w.hana, "robin", &[&room]).await;
+    let policy = w.file("bot_post_policy.json");
+    let _ = std::fs::remove_file(&policy);
+    std::fs::create_dir_all(policy.join("in-the-way")).unwrap();
+    let path = format!("/server-center/ai-accounts/{}/remove-from-room", hers.id);
+    let (status, answer) = w.call(Method::POST, &path, &w.person(w.moderator), json!({"channelId": room, "reason": "too many beans"})).await;
+    assert_eq!((status, &answer), (200, &json!({"removed": true})));
+    assert_eq!(list(&w, &w.person(w.hana), &room).await.1["accounts"], json!([]));
+    assert!(w.log(hers.id).await.iter().any(|line| line.to_string().contains("too many beans")));
+}
+
+#[tokio::test]
+async fn the_owner_reads_which_ai_is_switched_off() {
+    let w = world().await;
+    let (hers, his) = (ai_of(&w, w.hana, "robin", &[]).await, ai_of(&w, w.milo, "wren", &[]).await);
+    let owner = w.person(w.owner);
+    assert_eq!(w.call(Method::POST, "/bot/disable", &owner, json!({"botUserId": hers.id})).await.0, 200);
+    let (_, all) = w.call(Method::GET, "/bot/member-ai/requests", &owner, Value::Null).await;
+    for (bot, off) in [(&hers, true), (&his, false)] {
+        let row = all["requests"].as_array().unwrap().iter().find(|row| row["botUserId"] == bot.id).unwrap();
+        assert_eq!(row["switchedOff"], off);
+    }
+}
+
 #[tokio::test]
 async fn one_call_says_what_every_room_i_can_open_is() {
     let w = world().await;

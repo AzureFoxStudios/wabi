@@ -51,7 +51,9 @@ describe('an answer of the owner', () => {
 	});
 	test('nothing is sent without the right password, and it is asked for again', async () => {
 		expect(await decide(approve, null, 200, {})).toEqual({ answer: { outcome: 'password', key: 'member_ai.password_needed' }, sent: [] });
-		const wrong = await decide(approve, 'x', 200, {}, async () => { throw Object.assign(new Error('no'), { stage: 'stepup', status: 401 }); });
+		const wrong = await decide(approve, 'x', 200, {}, async () => { throw Object.assign(new Error('invalid password'), { stage: 'stepup', status: 401 }); });
+		const ended = await decide(approve, 'x', 200, {}, async () => { throw Object.assign(new Error('Credential is no longer valid'), { stage: 'stepup', status: 401 }); });
+		expect(ended).toEqual({ answer: { outcome: 'failed', key: 'member_ai.signed_out' }, sent: [] });
 		expect(wrong).toEqual({ answer: { outcome: 'password', key: 'member_ai.password_wrong' }, sent: [] });
 		const wait = await decide(approve, 'x', 200, {}, async () => { throw Object.assign(new Error('Wait 30 seconds'), { stage: 'stepup', status: 429, passwordWait: true }); });
 		expect(wait.answer).toMatchObject({ outcome: 'password', reason: 'Wait 30 seconds' });

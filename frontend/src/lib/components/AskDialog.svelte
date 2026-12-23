@@ -46,7 +46,7 @@
 
 <style>
 	.ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 20px; }
-	p { margin: 0; color: var(--w-mute); font: var(--w-t-ui); text-wrap: pretty; }
+	p { margin: 0; overflow-wrap: anywhere; color: var(--w-mute); font: var(--w-t-ui); text-wrap: pretty; }
 	form { display: grid; gap: 6px; }
 	label { font: var(--w-t-label); }
 	textarea { font: var(--w-t-mono); }

@@ -149,6 +149,19 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
 - When a member's page to ask and signing in are built, the text `member_ai.not_yet` has to go.
 - The setting for rooms without their own mark (`ai-23-ui-owner-ai-space-server-row`) was there already; `aiSpaceChoiceSource.test.ts` holds it.
 
+**Independent review (23 December).** One reviewer attacked the screens and the routes. No way was found to learn a keeper, a payer or a room that should stay
+unknown, and no lock that hangs. Proved and repaired:
+
+- An AI that was taken out was reported as "not removed" when a second file could not be saved, and the reason was not logged.
+- Long names ran out of the questions, with the end of the name hidden (the shared dialog title now breaks).
+- An AI switched off with `/bot/disable` read "Not paused". The owner's list now has `switchedOff`.
+- With an unreadable file the owner's list vanished with its pause and retire, which the server still allows. The last known AIs stay. After opening the page
+  only then, there is no list to act on.
+- One failed answer left messages at "Bot"; it is asked again after 30 seconds, five times at most. An AI that came in while the list was loading was missed.
+- An ended sign-in was called a wrong password. "Check again" lost the keyboard focus.
+
+Kept: leaving the removal question with Escape does not always give the focus back to the message (as with "Report message").
+
 Checks: `tests/room_ai_accounts_contract.rs`, `frontend/scripts/member-ai-browser-smoke.mjs`.
 
 ## Where this differs from the records

@@ -28,7 +28,9 @@ describe('taking an AI out of the room', () => {
 		expect(JSON.parse(String(sent!.init.body))).toEqual({ channelId: 'chat', reason: 'noise' });
 		expect(await ask(200, { removed: false })).toEqual({ key: 'room_ai.remove_gone', error: false });
 		expect(await ask(403, { error: "Only staff above this AI's keeper can act on it" })).toEqual({ key: 'room_ai.remove_refused', reason: "Only staff above this AI's keeper can act on it", error: true });
-		expect(await ask(502, 'x')).toEqual({ key: 'room_ai.remove_failed', error: true });
+		// It may have happened: never "not removed".
+		for (const [status, body] of [[502, 'x'], [504, null], [500, { error: 'Internal server error', type: 'Internal' }]] as const) expect(await ask(status, body)).toEqual({ key: 'room_ai.remove_unsure', error: true });
+		expect(await ask(503, { error: 'cannot be read', type: 'ServiceUnavailable' })).toMatchObject({ key: 'room_ai.remove_refused' });
 		const silent = (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch;
 		expect(await removeAiFromRoom({ server: '', token: '', fetch: silent }, { botUserId: 7, name: 'robin' }, 'chat', 'x')).toEqual({ key: 'room_ai.remove_unsure', error: true });
 	});
