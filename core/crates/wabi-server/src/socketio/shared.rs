@@ -46,8 +46,39 @@ pub async fn connected_user_count() -> u64 {
 
 /// Remove an account from a channel's realtime room immediately after a
 /// persisted channel ban. Future joins still go through require_access.
+///
+/// The person is told about the room, and about its breakouts only as far as
+/// they could open them until now. The ban is already saved, so that is worked
+/// out along the way, leaving the new ban out.
 pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
-    evict_channel_user_rooms(io, state, channel_id, user_id).await;
+    evict_account(io, state, channel_id, user_id, None).await;
+}
+
+/// `evict_channel_user` after a role change: told only about rooms that are
+/// seen in `before`. Leaving and cleaning up is the same for every room.
+pub async fn evict_channel_user_seen(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, before: &RoomsSeen) {
+    evict_account(io, state, channel_id, user_id, Some(before)).await;
+}
+
+async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, before: Option<&RoomsSeen>) {
+    let mut unsure = false;
+    // Whether a room was open until now; `under` is the room it was reached
+    // through, and whether that one was.
+    let was_open = async |room: &str, under: Option<(&str, bool)>, unsure: &mut bool| {
+        let answer = match (before, under) {
+            (Some(before), _) => return before.tell_lost(user_id, room),
+            (None, Some((_, false))) => return false,
+            (None, Some((parent, true))) => crate::channel_access::breakout_link_was_open(state, user_id, parent, room).await,
+            (None, None) => crate::channel_access::was_open_before_ban(state, user_id, room).await,
+        };
+        answer.unwrap_or_else(|error| {
+            warn!("[sio] rooms of user {user_id} unreadable; it is asked to refresh: {error}");
+            *unsure = true;
+            false
+        })
+    };
+    let root_was_open = was_open(channel_id, None, &mut unsure).await;
+    evict_channel_user_rooms(io, state, channel_id, user_id, root_was_open).await;
     // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
     // so a parent ban must also revoke their receive rooms. Fail closed for
     // this account when the children cannot be listed. Voice parents can form
@@ -65,8 +96,8 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
         }
     };
     let mut evicted = HashSet::from([channel_id.to_string()]);
-    let mut pending = vec![channel_id.to_string()];
-    while let Some(parent) = pending.pop() {
+    let mut pending = vec![(channel_id.to_string(), root_was_open)];
+    while let Some((parent, parent_was_open)) = pending.pop() {
         for child in channels.iter().filter(|child|
             child.channel_kind == wabidb::domain::ChannelKind::Voice
                 && child.parent_id.as_deref() == Some(parent.as_str())) {
@@ -75,22 +106,29 @@ pub async fn evict_channel_user(io: &SocketIo, state: &AppState, channel_id: &st
             }
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
                 evicted.insert(child.channel_id.clone());
-                evict_channel_user_rooms(io, state, &child.channel_id, user_id).await;
-                pending.push(child.channel_id.clone());
+                let child_was_open = was_open(&child.channel_id, Some((&parent, parent_was_open)), &mut unsure).await;
+                evict_channel_user_rooms(io, state, &child.channel_id, user_id, child_was_open).await;
+                pending.push((child.channel_id.clone(), child_was_open));
             }
+        }
+    }
+    if unsure {
+        for device in io.sockets() {
+            if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { emit_bare_refresh(&device); }
         }
     }
     announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id));
 }
 
-/// Remove an account's sockets from one channel's realtime rooms.
-async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64) {
-    close_channel_for_user(io, state, channel_id, user_id, true).await;
+/// Remove an account's sockets from one channel's realtime rooms. The devices
+/// are told only when the person could see the room (`announce`).
+async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, announce: bool) {
+    close_channel_for_user(io, state, channel_id, user_id, true, announce).await;
 }
 
-/// `evict_channel_user_rooms`; `revoked` tells the devices that somebody took
-/// the access away, which is not so when the person deleted a DM themself.
-async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, revoked: bool) {
+/// `evict_channel_user_rooms`; `revoked` is false when the person deleted a DM
+/// themself, and nobody took the access away.
+async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, revoked: bool, announce: bool) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
@@ -107,7 +145,7 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
             evict_channel_whiteboards(&device, channel_id);
             if revoked {
                 evict_channel_games(channel_id);
-                let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+                if announce { let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id })); }
             }
         }
     }
@@ -140,8 +178,10 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
 }
 
 /// Remove only viewers who fail the newly saved role gate. Members whose role
-/// still permits access keep their voice session and media room intact.
-pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str) {
+/// still permits access keep their voice session and media room intact. Only
+/// those who saw the room before the save (`before`) are told that it is gone;
+/// the caller makes the unsure ones refresh.
+pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str, before: &RoomsSeen) {
     // Members who are not connected lose the room too, so this does not wait
     // for the devices below. It runs on its own.
     announce_hidden_after_loss(state, vec![channel_id.to_string()], None);
@@ -150,11 +190,20 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
     let mut denied: HashSet<String> = HashSet::new();
+    let mut answers: HashMap<i64, (bool, bool)> = HashMap::new();
     for device in io.sockets() {
-        let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
-        if matches!(crate::channel_access::channel_role_allows(state, identity.user_id, channel_id).await, Ok(true)) {
-            continue;
-        }
+        let Some(user_id) = device.extensions.get::<SioIdentity>().map(|identity| identity.user_id) else { continue; };
+        // Asked once for each person, not for each device.
+        let (allows, tell) = match answers.get(&user_id) {
+            Some(answer) => *answer,
+            None => {
+                let allows = matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true));
+                let answer = (allows, !allows && before.tell_lost(user_id, channel_id));
+                answers.insert(user_id, answer);
+                answer
+            }
+        };
+        if allows { continue; }
         let _ = device.leave(channel_id.to_string());
         let _ = device.leave(media_room.clone());
         let _ = device.leave(game_room.clone());
@@ -163,7 +212,9 @@ pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_i
         evict_channel_whiteboards(&device, channel_id);
             evict_channel_games(channel_id);
         denied.insert(device.id.to_string());
-        let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+        if tell {
+            let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id }));
+        }
     }
     if denied.is_empty() { return; }
     let voice_lefts = evict_voice_roster_slots(io, state, channel_id, |p| denied.contains(&p.socket_id)).await;
@@ -339,19 +390,6 @@ async fn announce_voice_roster_evictions(io: &SocketIo, state: &AppState, channe
     }
 }
 
-/// Whether an account may see a voice room's live roster: the rule of
-/// `discoverable_channels`. Ordinary rooms stay visible to every signed-in
-/// account; a role-gated room, or one the account is channel-banned from, is not.
-async fn voice_roster_visible(
-    state: &AppState,
-    blacklist: &crate::blacklist::BlacklistManager,
-    user_id: i64,
-    channel_id: &str,
-) -> bool {
-    blacklist.is_channel_banned(channel_id, user_id).await.is_none()
-        && matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true))
-}
-
 /// Send a voice roster event to each device whose account can see the roster
 /// of at least one of `channel_ids`. Fails closed when channel restrictions
 /// cannot be read. Who is in a voice room is a list of people, so a guest gets
@@ -364,7 +402,14 @@ pub async fn emit_voice_roster(
     event: &'static str,
     payload: &Value,
 ) {
-    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true).await;
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, true, |_| true).await;
+}
+
+/// `emit_voice_roster` for a staff mute or deafen, lifted or placed, of
+/// `target`: a guest hears it only about itself (`staff_action_reaches`). The
+/// list of people in the room, which a guest there gets, still shows it.
+async fn emit_voice_staff_action(io: &SocketIo, state: &AppState, channel_id: &str, target: i64, event: &'static str, payload: &Value) {
+    emit_to_viewers(io, state, &[channel_id], None, event, payload, true, |device| staff_action_reaches(device, target)).await;
 }
 
 /// Tell a room about a change to one of its messages. In a DM that somebody
@@ -424,10 +469,10 @@ pub async fn emit_to_rooms_nonempty<T: serde::Serialize + ?Sized>(
 }
 
 /// Send a channel event to each device whose account can access at least one
-/// of `channel_ids` (the rule of `discoverable_channels`): ordinary rooms reach
-/// every signed-in account; a role-gated room, or one the account is
-/// channel-banned from, does not. Fails closed when channel restrictions
-/// cannot be read.
+/// of `channel_ids`, by the rule of the room list (`shown_in_room_list`):
+/// ordinary rooms reach every signed-in account; a role-gated room, one the
+/// account is channel-banned from, or a human space for an AI account, does
+/// not. Fails closed when the check does.
 pub async fn emit_to_channel_viewers(
     io: &SocketIo,
     state: &AppState,
@@ -436,7 +481,7 @@ pub async fn emit_to_channel_viewers(
     event: &'static str,
     payload: &Value,
 ) {
-    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, false).await;
+    emit_to_viewers(io, state, channel_ids, skip_socket, event, payload, false, |_| true).await;
 }
 
 async fn emit_to_viewers(
@@ -447,11 +492,16 @@ async fn emit_to_viewers(
     event: &'static str,
     payload: &Value,
     guests_must_have_joined: bool,
+    admit: impl Fn(&SocketRef) -> bool,
 ) {
     let Some(blacklist) = state.get_blacklist().await else { return; };
+    let mut channels = Vec::with_capacity(channel_ids.len());
+    for channel_id in channel_ids {
+        if let Ok(Some(channel)) = state.wdb.get_channel(channel_id).await { channels.push(channel); }
+    }
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
-        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
+        if skip_socket.is_some_and(|skip| device.id.to_string() == skip) || !admit(&device) { continue; }
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue; };
         let user_id = identity.user_id;
         let visible = match audience.get(&user_id) {
@@ -459,12 +509,12 @@ async fn emit_to_viewers(
             None => {
                 let mut visible = false;
                 let must_have_joined = guests_must_have_joined && device.extensions.get::<GuestViewer>().is_some();
-                for channel_id in channel_ids {
+                for channel in &channels {
                     if must_have_joined
-                        && !matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
+                        && !matches!(crate::channel_access::is_member(state, user_id, &channel.channel_id).await, Ok(true)) {
                         continue;
                     }
-                    if voice_roster_visible(state, &blacklist, user_id, channel_id).await {
+                    if matches!(crate::channel_access::shown_in_room_list(state, &blacklist, user_id, channel).await, Ok(true)) {
                         visible = true;
                         break;
                     }

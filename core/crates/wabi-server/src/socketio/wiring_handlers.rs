@@ -364,13 +364,13 @@ fn parse_server_role(value: &str) -> Option<(MemberRole, &'static str)> {
 
 async fn publish_server_role(user_id: i64, state: &SioState, io: &SocketIo) {
     let role = effective_user_role(state, Some(user_id), true).await;
-    let _ = io.emit("user-role-updated", &json!({
+    emit_staff_action(io, user_id, "user-role-updated", &json!({
         "dbUserId": user_id, "highestRole": role, "roles": [role],
-    })).await;
+    }));
 }
 
 #[allow(dead_code)]
-pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
+pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo, seen: RoomsSeen) {
     let request_id = data.get("requestId").cloned().unwrap_or(Value::Null);
     let target_user_id = data.get("targetUserId").and_then(|v| v.as_i64()).unwrap_or(0);
     let role_input = data.get("roleName").and_then(|v| v.as_str()).unwrap_or("");
@@ -405,6 +405,34 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
     // role, and only to themselves or another user.
     let target_is_owner = state.app.is_owner(target_user_id).await;
     if target_is_owner && role != MemberRole::Owner {
+/// The rooms whose access can depend on this person's roles, and which of them
+/// the person sees. Made before the membership gate; `seen.confirmed` under it.
+async fn rooms_before_role_change(state: &SioState, io: &SocketIo, data: &Value) -> RoomsSeen {
+    let target = data.get("targetUserId").and_then(Value::as_i64).unwrap_or(0);
+    let rooms = crate::api::server_center::role_bound_rooms(&state.app).await;
+    rooms_seen(&state.app, io, Some(target), rooms).await
+}
+
+/// After a server role was given or taken: close what the person may no longer
+/// open. They are told only about rooms they saw.
+async fn close_rooms_after_role_change(state: &SioState, io: &SocketIo, user_id: i64, seen: &RoomsSeen) {
+    for channel_id in crate::api::server_center::gated_channel_ids(&state.app).await {
+        if !matches!(crate::channel_access::channel_role_allows(&state.app, user_id, &channel_id).await, Ok(true)) {
+            evict_channel_user_seen(io, &state.app, &channel_id, user_id, seen).await;
+        }
+    }
+    refresh_unsure(io, seen);
+    emit_staff_action(io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id }));
+}
+
+/// Every room that moving these voice rooms can close, and who sees them now.
+async fn rooms_before_relink(state: &SioState, io: &SocketIo, moved: impl IntoIterator<Item = String>) -> (Vec<String>, Option<RoomsSeen>) {
+    let mut rooms = breakout_ids(&state.app).await;
+    rooms.extend(moved);
+    let seen = rooms_seen(&state.app, io, None, rooms.clone()).await;
+    (rooms, Some(seen))
+}
+
         warn!("[sio] assign-role: refusing to demote server owner {}", target_user_id);
         let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "The server owner's role cannot be changed" }));
         return;
@@ -495,12 +523,7 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
 
     publish_server_role(target_user_id, state, io).await;
     drop(socket.emit("assign-role-success", &json!({ "requestId": request_id, "targetUserId": target_user_id, "role": role_name })));
-    for channel_id in crate::api::server_center::gated_channel_ids(&state.app).await {
-        if !matches!(crate::channel_access::channel_role_allows(&state.app, target_user_id, &channel_id).await, Ok(true)) {
-            evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
-        }
-    }
-    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    close_rooms_after_role_change(state, io, target_user_id, &seen).await;
 }
 
 /// Admin ban surface backed by the durable file-backed blacklist manager.
@@ -523,6 +546,7 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     // credential denial, so validate and retain its caller under that writer
     // instead of joining the ordinary retained-reader callback scope.
     let mut revocations = state.app.revocations.clone().write_owned().await;
+    let seen = confirm_seen(seen, &state.app, io, &[]).await;
     let Some(identity) = resolve_identity_under(&socket, state, &revocations).await else { return; };
     let caller_id = identity.user_id;
     if identity.is_guest || !state.app.is_admin(caller_id).await {
@@ -613,9 +637,10 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
     }
 
     let _ = socket.emit("admin-ban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id, "reason": reason }));
-    // Every socket (guests included) keeps its ban mirror in sync; the staff
-    // reason and acting account stay in the requester's own ack above.
-    let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
+    // Every registered account keeps its ban mirror in sync, and guests are
+    // told nothing; the staff reason and acting account stay in the
+    // requester's own ack above.
+    emit_staff_action(io, target_user_id, "user-banned", &json!({ "targetUserId": target_user_id }));
 }
 
 /// Admin unban surface: removes the target from the durable blacklist.
@@ -674,7 +699,7 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
     crate::api::tailcat::refresh_private_access(&state.app.tailcat);
 
     let _ = socket.emit("admin-unban-success", &json!({ "requestId": request_id, "targetUserId": target_user_id }));
-    let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
+    emit_staff_action(io, target_user_id, "user-unbanned", &json!({ "targetUserId": target_user_id }));
 }
 
 pub async fn handle_toggle_reception(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
@@ -691,7 +716,7 @@ pub async fn handle_toggle_reception(socket: SocketRef, data: Value, state: &Sio
 }
 
 #[allow(dead_code)]
-pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo) {
+pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState, io: &SocketIo, seen: RoomsSeen) {
     let target_user_id = data.get("targetUserId").and_then(|v| v.as_i64()).unwrap_or(0);
     let role_input = data.get("roleName").and_then(|v| v.as_str()).unwrap_or("");
     let Some((_, role_name)) = parse_server_role(role_input).filter(|_| target_user_id > 0) else {
@@ -747,12 +772,7 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
 
     publish_server_role(target_user_id, state, io).await;
     let _ = socket.emit("remove-role-success", &json!({ "targetUserId": target_user_id, "role": "Member" }));
-    for channel_id in crate::api::server_center::gated_channel_ids(&state.app).await {
-        if !matches!(crate::channel_access::channel_role_allows(&state.app, target_user_id, &channel_id).await, Ok(true)) {
-            evict_channel_user(io, &state.app, &channel_id, target_user_id).await;
-        }
-    }
-    emit_about_account(&state.app, io, target_user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": target_user_id })).await;
+    close_rooms_after_role_change(state, io, target_user_id, &seen).await;
 }
 
 #[allow(dead_code)]
@@ -778,6 +798,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         Some(handshake) if !handshake.is_guest => state.app.is_admin(handshake.user_id).await,
         _ => false,
     };
+    let seen = confirm_seen(seen, &state.app, io, &[]).await;
     let (_shared_membership, relink_membership) = if writer_wanted {
         (None, Some(state.app.membership_gate.write().await))
     } else {
@@ -821,11 +842,14 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     // channel_tree_lock); only a request that carries parentId takes it.
     let tree = match settings.get("parentId") {
         Some(_) => Some(state.app.channel_tree_lock.lock().await),
+    // Who sees the rooms until now, worked out before anybody has to wait.
+    let (rooms, seen) = if writer_wanted { rooms_before_relink(state, io, [channel_id.clone()]).await } else { (vec![], None) };
         None => None,
     };
     if let Some(parent) = settings.get("parentId").and_then(|v| v.as_str()) {
         if parent_change_creates_cycle(state, &[(channel_id.as_str(), Some(parent))]).await {
             let _ = socket.emit("channel-settings-error", &json!({
+    let seen = match seen { Some(seen) => Some(confirm_seen(seen, &state.app, io, &rooms).await), None => None };
                 "channelId": channel_id,
                 "error": "A channel cannot be placed inside itself or one of its own subchannels",
             }));
@@ -928,13 +952,13 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         warn!("[sio] update-channel settings projection merge failed: {}", e);
     }
     drop(tree);
-    if relink_membership.is_some() {
-        crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id).await;
-        crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None).await;
+    if let (true, Some(seen)) = (relink_membership.is_some(), &seen) {
+        crate::socketio::evict_channel_disallowed(io, &state.app, &channel_id, seen).await;
+        crate::api::server_center::evict_inherited_voice_policy(io, &state.app, None, seen).await;
         refresh_voice_after_relink(state, io, &channel_id).await;
     }
     drop(relink_membership);
-    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id).await;
+    crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id, seen.as_ref()).await;
 
     let mut payload = json!({
         "channelId": channel_id,
@@ -956,3 +980,4 @@ pub async fn handle_set_role_display_name(socket: SocketRef, _data: Value, _stat
         "error": "Built-in role names are fixed; renaming is not supported", "code": "unsupported",
     }));
 }
+        refresh_unsure(io, seen);

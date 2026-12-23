@@ -286,6 +286,7 @@ impl BotRegistry {
             *guard = candidate;
             let ids: HashSet<u64> = guard.bots.keys().copied().collect();
             *registry.bot_ids.write().unwrap_or_else(PoisonError::into_inner) = ids;
+            crate::room_news::changed();
             Ok(response)
         }).await.context("bot credential publication task failed")?
     }

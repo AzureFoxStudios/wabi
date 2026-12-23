@@ -477,6 +477,16 @@ async fn delete_channel(
     Path(id): Path<String>,
     Query(query): Query<DeleteChannelQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    // Who sees the rooms that may go, worked out before anybody has to wait,
+    // and only for somebody who gets past the first check below.
+    let io = state.socket_io();
+    let seen = match &io {
+        Some(io) if state.is_admin(auth.user_id).await => {
+            let channels = state.wdb.list_channels(None).await?;
+            Some(crate::socketio::rooms_seen(&state, io, None, room_and_all_inside(&channels, &id)).await)
+        }
+        _ => None,
+    };
     // Wait for admitted content operations before retiring their parent.
     let membership = state.membership_gate.clone().write_owned().await;
     let admission = auth.admit_current(&state).await?;
@@ -507,23 +517,7 @@ async fn delete_channel(
                     "Delete conversations through their dedicated flow".into(),
                 ));
             }
-            let mut deleted_ids = vec![id.clone()];
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for channel in &all_channels {
-                    if channel.is_active
-                        && channel
-                            .parent_id
-                            .as_deref()
-                            .is_some_and(|parent| deleted_ids.iter().any(|id| id == parent))
-                        && !deleted_ids.iter().any(|id| id == &channel.channel_id)
-                    {
-                        deleted_ids.push(channel.channel_id.clone());
-                        changed = true;
-                    }
-                }
-            }
+            let mut deleted_ids = room_and_all_inside(&all_channels, &id);
             for channel in all_channels
                 .iter()
                 .filter(|c| deleted_ids.contains(&c.channel_id))
@@ -556,6 +550,13 @@ async fn delete_channel(
                     "A voice room's breakout rooms cannot be kept when it is deleted. Delete them with it, or move them out first.".into(),
                 ));
             }
+            // Before the rooms inside move out: that changes nothing about who
+            // sees them, and the note then holds without being made again.
+            let seen = match (seen, &io) {
+                (Some(seen), Some(io)) => Some(crate::socketio::confirm_seen(seen, &state, io, &deleted_ids).await),
+                (None, Some(io)) => Some(crate::socketio::rooms_seen(&state, io, None, deleted_ids.clone()).await),
+                _ => None,
+            };
             if query.preserve_children {
                 // A room kept from inside a human voice room stays a human space.
                 let moves: Vec<(&str, Option<&str>)> = all_channels.iter()
@@ -574,6 +575,7 @@ async fn delete_channel(
                 // Only the deleted room's direct children lose their parent.
                 // Deeper rooms keep theirs: a breakout stays under its voice
                 // room, whose membership and bans still guard it.
+                let mut moved_out = Vec::new();
                 for channel_id in deleted_ids.iter().skip(1) {
                     let direct_child = all_channels.iter().any(|channel| {
                         channel.channel_id == *channel_id
@@ -591,17 +593,25 @@ async fn delete_channel(
                             auth.user_id as u64,
                         )
                         .await?;
+                    moved_out.push((channel_id.clone(), root_position));
                     root_position += 1;
+                }
+                // An app drops everything it still finds inside a room that goes.
+                if let (Some(io), Some(seen)) = (&io, &seen) {
+                    crate::socketio::emit_rooms_moved_out(io, &state, seen, &moved_out).await;
                 }
                 deleted_ids.truncate(1);
             }
             let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None).await;
             // Innermost first: should one fail, no room is left without its parent.
+            let mut failed = None;
+            let mut gone = std::collections::HashSet::new();
             for channel_id in deleted_ids.iter().rev() {
-                state
-                    .wdb
-                    .delete_channel(channel_id, auth.user_id as u64)
-                    .await?;
+                if let Err(error) = state.wdb.delete_channel(channel_id, auth.user_id as u64).await {
+                    failed = Some(error);
+                    break;
+                }
+                gone.insert(channel_id.clone());
                 let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
                 state
                     .channel_auto_delete_ms
@@ -619,6 +629,7 @@ async fn delete_channel(
                     .await
                     .remove(channel_id);
             }
+            deleted_ids.retain(|channel_id| gone.contains(channel_id));
             {
                 let mut session = state.session_messages.write().await;
                 for channel_id in &deleted_ids {
@@ -628,21 +639,37 @@ async fn delete_channel(
             for channel_id in &deleted_ids {
                 crate::socketio::remove_board_version(&format!("channel:{}", channel_id));
             }
-            if let Some(io) = state.socket_io() {
-                let _ = io
-                    .broadcast()
-                    .emit(
-                        "channel-deleted",
-                        &serde_json::json!({ "channelId": &id, "channelIds": &deleted_ids }),
-                    )
-                    .await;
+            // Each account hears only of the rooms it saw. When one could not
+            // be deleted, people are still told about those that are gone.
+            if let (Some(io), Some(seen)) = (&io, &seen) {
+                crate::socketio::emit_channels_deleted(io, seen, &id, &deleted_ids);
             }
             crate::socketio::announce_hidden_since(&state, guests_saw);
+            if let Some(error) = failed {
+                return Err(error.into());
+            }
             Ok(Json(
                 serde_json::json!({ "deleted": id, "deletedIds": deleted_ids }),
             ))
         })
         .await
+}
+
+/// `id` and every live room inside it, at any depth, outermost first.
+fn room_and_all_inside(channels: &[wabidb::domain::Channel], id: &str) -> Vec<String> {
+    let mut rooms = vec![id.to_string()];
+    let mut next = 0;
+    while next < rooms.len() {
+        let inside: Vec<String> = channels
+            .iter()
+            .filter(|channel| channel.is_active && channel.parent_id.as_deref() == Some(rooms[next].as_str()))
+            .map(|channel| channel.channel_id.clone())
+            .filter(|room| !rooms.contains(room))
+            .collect();
+        rooms.extend(inside);
+        next += 1;
+    }
+    rooms
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -4,6 +4,7 @@ include!("socketio/shared.rs");
 include!("socketio/call_security.rs");
 include!("socketio/voice_media_policy.rs");
 include!("socketio/guest_audience.rs");
+include!("socketio/room_audience.rs");
 include!("socketio/presence.rs");
 include!("socketio/messages.rs");
 include!("socketio/voice_channels.rs");

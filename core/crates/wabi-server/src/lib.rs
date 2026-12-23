@@ -56,6 +56,7 @@ pub(crate) mod personal_planner;
 pub mod private_file_removal;
 pub mod push_store;
 pub mod rate_limit;
+pub(crate) mod room_news;
 pub mod replication_transport;
 pub mod secrets;
 pub mod sidecar_store;

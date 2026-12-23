@@ -503,6 +503,9 @@ impl WdbAdapter {
         if roster_change {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
+        if crate::room_news::concerns(event_type) {
+            crate::room_news::changed();
+        }
         let outcome = outcome?;
         Ok(outcome.commit_seq)
     }

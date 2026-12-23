@@ -220,6 +220,8 @@ impl ServerCenterStore {
         Self { path, data }
     }
     fn persist(&self) -> anyhow::Result<()> {
+        // Readers wait for this store until the change is complete.
+        crate::room_news::changed();
         use std::io::Write;
         if let Some(parent) = self.path.parent() { std::fs::create_dir_all(parent)?; }
         let bytes = serde_json::to_vec_pretty(&self.data)?;
@@ -338,7 +340,7 @@ pub(crate) async fn inherit_channel_gates(state: &AppState, parent: &str, childr
     Ok(())
 }
 
-pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>) {
+pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, state: &AppState, user_id: Option<i64>, before: &crate::room_news::RoomsSeen) {
     // Existing breakouts dynamically inherit Voice parent policy. Revoke
     // receive rooms while the shared admission writer still fences new media.
     match state.wdb.list_channels(None).await {
@@ -346,10 +348,10 @@ pub(crate) async fn evict_inherited_voice_policy(io: &socketioxide::SocketIo, st
             child.channel_kind == wabidb::domain::ChannelKind::Voice && child.parent_id.is_some()) {
             if let Some(user_id) = user_id {
                 if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
-                    crate::socketio::evict_channel_user(io, state, &child.channel_id, user_id).await;
+                    crate::socketio::evict_channel_user_seen(io, state, &child.channel_id, user_id, before).await;
                 }
             } else {
-                crate::socketio::evict_channel_disallowed(io, state, &child.channel_id).await;
+                crate::socketio::evict_channel_disallowed(io, state, &child.channel_id, before).await;
             }
         },
         Err(_) => for socket in io.sockets() {
@@ -384,6 +386,13 @@ fn prune_reaction_roles(data: &mut ServerCenterData) {
 pub async fn gated_channel_ids(state: &AppState) -> Vec<String> {
     let guard = state.server_center.read().await;
     guard.data.channel_min_roles.keys().chain(guard.data.channel_community_roles.keys()).cloned().collect()
+}
+
+/// The rooms somebody can lose when their roles change.
+pub(crate) async fn role_bound_rooms(state: &AppState) -> Vec<String> {
+    let mut rooms = gated_channel_ids(state).await;
+    rooms.extend(crate::socketio::breakout_ids(state).await);
+    rooms
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -677,7 +686,13 @@ async fn set_channel_gate(
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "Channel not found"),
         Err(error) => { tracing::error!(%error, "channel gate lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access could not be checked"); }
     };
+    // Who sees the room until now, worked out before anybody has to wait.
+    let io = state.socket_io();
+    let mut rooms = vec![channel_id.clone()];
+    if channel.channel_kind == wabidb::domain::ChannelKind::Voice { rooms.extend(crate::socketio::breakout_ids(&state).await); }
+    let before = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     let _membership = state.membership_gate.write().await;
+    let before = crate::socketio::confirm_note(before, &state, &io, &rooms).await;
     let _message_commit = state.retention_policy_lock.lock().await;
     {
         let mut guard = store.write().await;
@@ -693,16 +708,18 @@ async fn set_channel_gate(
             return json_error(StatusCode::SERVICE_UNAVAILABLE, "Channel access policy could not be saved; reopen the channel");
         }
     }
-    if let Some(io) = state.socket_io() {
-        crate::socketio::evict_channel_disallowed(&io, &state, &channel.channel_id).await;
+    if let (Some(io), Some(before)) = (&io, &before) {
+        crate::socketio::evict_channel_disallowed(io, &state, &channel.channel_id, before).await;
         if channel.channel_kind == wabidb::domain::ChannelKind::Voice {
-            evict_inherited_voice_policy(&io, &state, None).await;
+            evict_inherited_voice_policy(io, &state, None, before).await;
         }
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() {
-        let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "channelId": channel_id })).await;
+    if let (Some(io), Some(before)) = (&io, &before) {
+        // Whoever had the room or gets it. To anybody else nothing changed.
+        crate::socketio::emit_to_viewers_of_change(io, &state, before, &channel_id, "channel-access-policy-updated",
+            &json!({ "channelId": channel_id })).await;
     }
     Json(json!({ "channelId": channel_id, "minRole": role })).into_response()
 }
@@ -858,9 +875,15 @@ async fn put_ai_space(
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "Channel not found"),
         Err(error) => { tracing::error!(%error, "AI space room lookup failed"); return json_error(StatusCode::SERVICE_UNAVAILABLE, "The room could not be checked"); }
     };
+    // The AI accounts that lose the room are told too, so note who sees it.
+    let io = state.socket_io();
+    let mut rooms = vec![channel_id.clone()];
+    rooms.extend(crate::socketio::breakout_ids(&state).await);
+    let seen = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     // Every request a bot already had let in ends before the answer, as with
     // a role gate. The rank is checked again: it may have changed meanwhile.
     let membership = state.membership_gate.write().await;
+    let seen = crate::socketio::confirm_note(seen, &state, &io, &rooms).await;
     let message_commit = state.retention_policy_lock.lock().await;
     if let Some(refusal) = ai_space_marking_refusal(&state, actor).await { return refusal; }
     let channels = match state.wdb.list_channels(None).await {
@@ -884,7 +907,7 @@ async fn put_ai_space(
     let effective = crate::ai_spaces::effective_rooms(&after, &channels).get(&channel_id)
         .map_or(crate::ai_spaces::SpaceMode::Human, |effective| effective.mode);
     tracing::info!(actor, room = %channel_id, mode = ?input.mode, effective = effective.as_str(), "room AI space mark saved");
-    let bots = announce_ai_space_change(&state, actor, &before, &after, &channels, true).await;
+    let bots = announce_ai_space_change(&state, actor, &before, &after, &channels, seen.as_ref()).await;
     Json(json!({ "channelId": channel_id, "mode": input.mode, "effective": effective, "changedBots": bots })).into_response()
 }
 
@@ -907,7 +930,7 @@ async fn put_ai_spaces_default(
     drop(message_commit);
     drop(membership);
     tracing::info!(actor, mode = input.mode.as_str(), "server-wide AI space choice saved");
-    let bots = announce_ai_space_change(&state, actor, &before, &after, &channels, false).await;
+    let bots = announce_ai_space_change(&state, actor, &before, &after, &channels, None).await;
     if let Some(io) = state.socket_io() {
         // No room is named: not everyone may know every room.
         let _ = io.broadcast().emit("ai-space-default-updated", &json!({})).await;
@@ -939,7 +962,7 @@ async fn reset_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap)
     tracing::info!(actor, "unreadable AI space file set aside and reset");
     // Until now every room was closed to AI accounts.
     if let (Ok(spaces), Ok(channels)) = (crate::ai_spaces::load(&state.config.data_dir), state.wdb.list_channels(None).await) {
-        announce_ai_spaces(&state, actor, &Default::default(), &crate::ai_spaces::effective_rooms(&spaces, &channels), false).await;
+        announce_ai_spaces(&state, actor, &Default::default(), &crate::ai_spaces::effective_rooms(&spaces, &channels), None).await;
     }
     if let Some(io) = state.socket_io() {
         let _ = io.broadcast().emit("ai-space-default-updated", &json!({})).await;
@@ -949,18 +972,19 @@ async fn reset_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap)
 
 async fn announce_ai_space_change(
     state: &Arc<AppState>, actor: i64, before: &crate::ai_spaces::AiSpaces, after: &crate::ai_spaces::AiSpaces,
-    channels: &[wabidb::domain::Channel], name_rooms: bool,
+    channels: &[wabidb::domain::Channel], seen: Option<&crate::room_news::RoomsSeen>,
 ) -> Vec<Value> {
     announce_ai_spaces(state, actor, &crate::ai_spaces::effective_rooms(before, channels),
-        &crate::ai_spaces::effective_rooms(after, channels), name_rooms).await
+        &crate::ai_spaces::effective_rooms(after, channels), seen).await
 }
 
 /// After a saved change, with no lock held: one bot log line for each bot in
-/// each room that opened or closed, and, with `name_rooms`, one signal to the
-/// people who can see that room. Returns the bots that lost or regained a room.
+/// each room that opened or closed, and, with `seen`, one signal to everybody
+/// who saw that room or sees it now. A bot's devices leave a room that closed.
+/// Returns the bots that lost or regained a room.
 pub(crate) async fn announce_ai_spaces(
     state: &AppState, actor: i64, was: &std::collections::BTreeMap<String, crate::ai_spaces::Effective>,
-    now: &std::collections::BTreeMap<String, crate::ai_spaces::Effective>, name_rooms: bool,
+    now: &std::collections::BTreeMap<String, crate::ai_spaces::Effective>, seen: Option<&crate::room_news::RoomsSeen>,
 ) -> Vec<Value> {
     let mut affected: std::collections::BTreeMap<u64, String> = Default::default();
     for (room, now) in now {
@@ -972,15 +996,16 @@ pub(crate) async fn announce_ai_spaces(
         match room_bots(state, room).await {
             Ok(bots) => for (bot, name) in bots {
                 state.bot_policy.record(crate::bot_policy::AuditEvent::new(bot, event).channel(room).actor(actor)).await;
+                if let (crate::ai_spaces::SpaceMode::Human, Some(io)) = (now.mode, state.socket_io()) {
+                    crate::socketio::evict_channel_user(&io, state, room, bot as i64).await;
+                }
                 affected.insert(bot, name);
             },
             Err(error) => tracing::warn!(%error, room, "AI space change saved, but the room's bots could not be listed for the bot log"),
         }
-        if name_rooms {
-            if let Some(io) = state.socket_io() {
-                crate::socketio::emit_to_channel_viewers(&io, state, &[room.as_str()], None, "ai-space-updated",
-                    &json!({ "channelId": room, "effective": now.mode })).await;
-            }
+        if let (Some(seen), Some(io)) = (seen, state.socket_io()) {
+            crate::socketio::emit_to_viewers_of_change(&io, state, seen, room, "ai-space-updated",
+                &json!({ "channelId": room, "effective": now.mode })).await;
         }
     }
     bots_json(&affected.into_iter().collect::<Vec<_>>())
@@ -1022,7 +1047,13 @@ async fn put_community_roles(
 ) -> Response {
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if input.channel_roles.len() > 128 { return json_error(StatusCode::BAD_REQUEST, "Too many role-gated rooms"); }
+    // Before the settings are locked for writing: the check reads them.
+    let io = state.socket_io();
+    let mut rooms: Vec<String> = store.read().await.data.channel_community_roles.keys().chain(input.channel_roles.keys()).cloned().collect();
+    rooms.extend(crate::socketio::breakout_ids(&state).await);
+    let seen = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     let _membership = state.membership_gate.write().await;
+    let seen = crate::socketio::confirm_note(seen, &state, &io, &rooms).await;
     let _message_commit = state.retention_policy_lock.lock().await;
     let mut guard = store.write().await;
     if guard.data.community_roles_revision != input.expected_revision {
@@ -1094,13 +1125,14 @@ async fn put_community_roles(
     }
     let revision = guard.data.community_roles_revision;
     drop(guard);
-    if let Some(io) = state.socket_io() {
-        for channel_id in &affected { crate::socketio::evict_channel_disallowed(&io, &state, channel_id).await; }
-        evict_inherited_voice_policy(&io, &state, None).await;
+    if let (Some(io), Some(seen)) = (&io, &seen) {
+        for channel_id in &affected { crate::socketio::evict_channel_disallowed(io, &state, channel_id, seen).await; }
+        evict_inherited_voice_policy(io, &state, None, seen).await;
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "communityRolesRevision": revision })).await; }
+    // Everybody asks again, so this also covers whoever could not be checked.
+    if let Some(io) = io { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "communityRolesRevision": revision })).await; }
     Json(json!({ "revision": revision })).into_response()
 }
 
@@ -1241,12 +1273,16 @@ async fn commit_member_roles(
     state: &AppState, user_id: i64, outranked_by: Option<i64>,
     decide: impl FnOnce(&ServerCenterData, &[String]) -> Result<Vec<String>, RoleRefusal>,
 ) -> Result<Vec<String>, RoleRefusal> {
+    let io = state.socket_io();
+    let rooms = role_bound_rooms(state).await;
+    let seen = crate::socketio::note_rooms(state, &io, Some(user_id), &rooms).await;
     let _membership = state.membership_gate.write().await;
     if let Some(actor) = outranked_by {
         if actor != user_id && !state.outranks(actor, user_id).await {
             return Err((StatusCode::FORBIDDEN, "Only the server owner can change another administrator's roles"));
         }
     }
+    let seen = crate::socketio::confirm_note(seen, state, &io, &[]).await;
     let _message_commit = state.retention_policy_lock.lock().await;
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
@@ -1262,21 +1298,29 @@ async fn commit_member_roles(
     }
     let affected: Vec<String> = guard.data.channel_community_roles.keys().cloned().collect();
     drop(guard);
-    if let Some(io) = state.socket_io() {
+    if let (Some(io), Some(seen)) = (&io, &seen) {
         for channel_id in &affected {
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, channel_id).await, Ok(true)) {
-                crate::socketio::evict_channel_user(&io, state, channel_id, user_id).await;
+                crate::socketio::evict_channel_user_seen(io, state, channel_id, user_id, seen).await;
             } else if matches!(crate::channel_access::is_member(state, user_id, channel_id).await, Ok(true)) {
                 // The new role may have opened a room this person joined before.
                 crate::socketio::announce_new_shared_members(state, channel_id, user_id);
             }
         }
-        evict_inherited_voice_policy(&io, state, Some(user_id)).await;
+        evict_inherited_voice_policy(io, state, Some(user_id), seen).await;
+        crate::socketio::refresh_unsure(io, seen);
     }
     drop(_message_commit);
     drop(_membership);
-    if let Some(io) = state.socket_io() {
-        crate::socketio::emit_about_account(state, &io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id })).await;
+    if let Some(io) = &io {
+        let payload = json!({ "roleChangedUserId": user_id });
+        // What staff did to a member is not told to guests. What a member
+        // picked is told to the guests who share a room with them.
+        if outranked_by.is_some() {
+            crate::socketio::emit_staff_action(io, user_id, "channel-access-policy-updated", &payload);
+        } else {
+            crate::socketio::emit_about_account(state, io, user_id, "channel-access-policy-updated", &payload).await;
+        }
     }
     Ok(next)
 }
@@ -1415,7 +1459,11 @@ async fn put_reaction_roles(
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "Role reactions could not be saved");
     }
     drop(guard);
-    if let Some(io) = state.socket_io() { let _ = io.broadcast().emit("channel-access-policy-updated", &json!({ "reactionRolesMessageId": message_id })).await; }
+    // Only for people who see the room: nobody else's role list names it.
+    if let Some(io) = state.socket_io() {
+        crate::socketio::emit_to_channel_viewers(&io, &state, &[input.channel_id.as_str()], None, "channel-access-policy-updated",
+            &json!({ "reactionRolesMessageId": message_id })).await;
+    }
     Json(json!({ "messageId": message_id, "rules": input.rules })).into_response()
 }
 
@@ -1945,12 +1993,12 @@ async fn apply_report_action(
         }
         if let Some(io) = state.socket_io() {
             crate::socketio::evict_server_user(&io, target_user_id);
-            let _ = io.broadcast().emit("user-banned", &json!({ "targetUserId": target_user_id })).await;
+            crate::socketio::emit_staff_action(&io, target_user_id, "user-banned", &json!({ "targetUserId": target_user_id }));
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftServerBan) {
         if let Some(io) = state.socket_io() {
-            let _ = io.broadcast().emit("user-unbanned", &json!({ "targetUserId": target_user_id })).await;
+            crate::socketio::emit_staff_action(&io, target_user_id, "user-unbanned", &json!({ "targetUserId": target_user_id }));
         }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {

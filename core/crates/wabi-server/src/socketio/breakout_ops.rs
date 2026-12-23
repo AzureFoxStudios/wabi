@@ -465,7 +465,8 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         "rooms": rooms,
     });
     let _ = socket.emit("breakout-rooms-created", &payload);
-    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-created", &payload).await;
+    let seen = rooms_seen(&state.app, &io, None, children).await;
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-created", &created);
 
     if auto_assign {
         let primary_members: Vec<String> = state
@@ -500,10 +501,19 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     }
 }
 
+/// Who sees the breakouts that are about to close, made before the membership
+/// gate and only for staff: anybody else is refused.
+async fn seen_before_closing_breakouts(socket: &SocketRef, state: &SioState, io: &SocketIo, data: &Value) -> Option<RoomsSeen> {
+    let user_id = socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest)?.user_id;
+    if !state.app.is_admin(user_id).await && !state.app.has_role(user_id, "Moderator").await { return None; }
+    let rooms = state.breakout_rooms.read().await.get(data.get("parentChannelId")?.as_str()?)?.iter().map(|room| room.id.clone()).collect();
+    Some(rooms_seen(&state.app, io, None, rooms).await)
+}
+
 /// Close all breakouts under a voice channel and return users to main.
 /// Payload: { parentChannelId }
 #[allow(dead_code)]
-async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
+async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState, io: SocketIo, seen: Option<RoomsSeen>) {
     let payload = match serde_json::from_value::<CloseBreakoutRoomsPayload>(data) {
         Ok(p) => p,
         Err(e) => {
@@ -638,8 +648,13 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         }
     }
 
-    // A deleted room has no audience left to check: send its emptied roster
-    // while the room still exists.
+    // A deleted room has no audience left to check: note who sees it, and send
+    // its emptied roster while the room still exists.
+    let ids: Vec<String> = rooms.iter().map(|room| room.id.clone()).collect();
+    let seen = match seen {
+        Some(seen) => confirm_seen(seen, &state.app, &io, &ids).await,
+        None => rooms_seen(&state.app, &io, None, ids).await,
+    };
     for room in &rooms {
         emit_voice_channel_state(&state, &io, &room.id).await;
     }
@@ -656,7 +671,7 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         "rooms": closed,
     });
     let _ = socket.emit("breakout-rooms-closed", &payload);
-    emit_voice_roster(&io, &state.app, &[parent_channel_id.as_str()], Some(&socket.id.to_string()), "breakout-rooms-closed", &payload).await;
+    emit_breakout_rooms(&io, &seen, Some(&socket.id.to_string()), &parent_channel_id, "breakout-rooms-closed", &rooms);
 
     emit_voice_channel_state(&state, &io, &parent_channel_id).await;
 }

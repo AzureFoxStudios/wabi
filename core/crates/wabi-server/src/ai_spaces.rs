@@ -442,6 +442,7 @@ fn persist(path: &Path, data: &AiSpaces) -> Result<(), String> {
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
+    crate::room_news::changed();
     result.map_err(|error| format!("save AI space file: {error}"))
 }
 
@@ -872,10 +873,16 @@ pub async fn before_moves(
 }
 
 /// Tell the bots' log and the people who see a room when a move closed it.
-pub async fn after_moves(state: &AppState, was: Option<BTreeMap<String, Effective>>, actor: i64) {
+/// `seen` is who saw the moved rooms before.
+pub async fn after_moves(
+    state: &AppState,
+    was: Option<BTreeMap<String, Effective>>,
+    actor: i64,
+    seen: Option<&crate::room_news::RoomsSeen>,
+) {
     let Some(was) = was else { return };
     let (Ok(spaces), Ok(channels)) = (load(&state.config.data_dir), state.wdb.list_channels(None).await) else { return };
-    crate::api::server_center::announce_ai_spaces(state, actor, &was, &effective_rooms(&spaces, &channels), true).await;
+    crate::api::server_center::announce_ai_spaces(state, actor, &was, &effective_rooms(&spaces, &channels), seen).await;
 }
 
 /// The owner always; an admin while the owner's setting is on.
