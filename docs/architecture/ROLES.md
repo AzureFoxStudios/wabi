@@ -73,7 +73,7 @@ On the branch `claude/bold-pasteur-gfch5s` only (owner's answer 47).
 
 ## Who handles reports
 
-On the branch `claude/rules-overview` only (22 December 2026), not in `main` yet.
+On the branch `claude/bold-pasteur-gfch5s` only (22 December 2026), not in `main` yet.
 
 | | Moderators handle reports (default) | Admins only |
 |---|---|---|
