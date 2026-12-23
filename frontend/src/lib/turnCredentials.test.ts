@@ -7,13 +7,14 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function fixture(timeoutMs = 1000) {
 	let context: TurnCredentialScope | null = { ...alpha };
 	let now = 1000;
+	let uptime = 0;
 	let send: (url: string, token: string, signal: AbortSignal) => Promise<Response> = async () => Response.json(wire());
 	const requests: { url: string; token: string; signal: AbortSignal }[] = [];
-	const source = createTurnCredentialSource({ context: () => context ? { ...context } : null, now: () => now, timeoutMs,
+	const source = createTurnCredentialSource({ context: () => context ? { ...context } : null, now: () => now, uptime: () => uptime, timeoutMs,
 		request: (url, token, signal) => { requests.push({ url, token, signal }); return send(url, token, signal); } });
 	return { source, requests, send: (next: typeof send) => { send = next; },
 		select: (next: TurnCredentialScope | null) => { context = next; source.reconcile(); },
-		time: (next: number) => { now = next; } };
+		time: (next: number) => { now = next; }, uptime: (next: number) => { uptime = next; } };
 }
 
 test('runtime endpoints generate self-hosted STUN and valid UDP/TCP TURN, including IPv6', () => {
@@ -115,4 +116,41 @@ test('the complete credential request including a stalled body has a bounded dea
 test('without an authenticated session prefetch is immediate and performs no network work', async () => {
 	const f = fixture(); f.select(null); await f.source.prefetch();
 	expect(f.requests).toHaveLength(0); expect(f.source.get()).toBeNull();
+});
+
+test('a two-hour password is reused until shortly before it runs out, then fetched again', async () => {
+	const f = fixture(); f.send(async () => Response.json(wire({ expiresAt: 1000 + 7200, expiresInSeconds: 7200 })));
+	await f.source.prefetch();
+	f.time(1000 + 7100); expect(f.source.get()).not.toBeNull(); await f.source.prefetch(); expect(f.requests).toHaveLength(1);
+	f.time(1000 + 7171); expect(f.source.get()).toBeNull(); await f.source.prefetch(); expect(f.requests).toHaveLength(2);
+});
+
+test('a computer with a wrong clock keeps a good password and drops an old one', async () => {
+	// The server's clock says 1000. This computer is five hours ahead, or behind.
+	for (const wrong of [1000 + 5 * 3600, 1000 - 5 * 3600]) {
+		const f = fixture(); f.time(wrong); f.send(async () => Response.json(wire({ expiresAt: 1000 + 7200, expiresInSeconds: 7200 })));
+		await f.source.prefetch(); expect(f.source.get()?.credential).toBe('ephemeral-canary');
+		f.time(wrong + 7100); expect(f.source.get()).not.toBeNull();
+		f.time(wrong + 7171); expect(f.source.get()).toBeNull();
+	}
+});
+
+test('a clock that is set back while the app runs does not keep an old password alive', async () => {
+	const f = fixture(); f.send(async () => Response.json(wire({ expiresAt: 1000 + 7200, expiresInSeconds: 7200 })));
+	await f.source.prefetch();
+	f.time(1000 - 3600); expect(f.source.get()).not.toBeNull();
+	f.uptime(7171); expect(f.source.get()).toBeNull();
+});
+
+test('the time the answer took counts against the password', async () => {
+	const f = fixture(); f.send(async () => { f.time(1100); return Response.json(wire({ expiresAt: 1000 + 7200, expiresInSeconds: 7200 })); });
+	await f.source.prefetch(); f.time(1000 + 7171); expect(f.source.get()).toBeNull();
+});
+
+test('an older server without the number of seconds, or with a wrong one, is read by its end time', async () => {
+	for (const expiresInSeconds of [undefined, null, 'soon', Infinity, -1]) {
+		expect(readTurnCredentials(wire({ expiresInSeconds }), 1000)?.expiresAt).toBe(4000);
+		expect(readTurnCredentials(wire({ expiresAt: 900, expiresInSeconds }), 1000)).toBeNull();
+	}
+	expect(readTurnCredentials(wire({ expiresInSeconds: 30 }), 1000)).toBeNull();
 });
