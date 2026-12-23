@@ -4,13 +4,34 @@ Date: 23 December 2026. On the audit branch's work, not in `main`, not live. Bui
 
 ## In plain words
 
-Opening Wabi for the first time was slow, mostly because the browser learned about its files bit by bit and fetched hundreds of small ones. On a middling phone line the sign-in page can now be used after about 1.2 seconds instead of 2.8, and a message can be written about 2.6 seconds after opening instead of 7.4. Later visits are not slower, and behind HTTPS on a slow line they are several times faster.
+Opening Wabi for the first time was slow, mostly because the browser learned about its files bit by bit and fetched hundreds of small ones. On a middling phone line the sign-in page can now be used after about 1.2 seconds instead of 2.7, and a message can be written about 2.5 seconds after opening instead of 7.3. Later visits are not slower, and behind HTTPS on a slow line they are several times faster.
 
 A bug came to light on the way and is repaired: **without a connection the web app did not start on a real server.**
 
 ## The numbers
 
-*The final measurement is still running; the table goes here. The times above come from single rounds on the way.*
+| Line | Screen | Visit | Time before | Time after | Files | kB |
+|---|---|---|---|---|---|---|
+| Direct, slow | sign-in page | first | 2.72 s (2.69–2.74) | **1.23 s** (1.20–1.27) | 138 → 21 | 763 → 424 |
+| Direct, slow | sign-in page | second | 0.28 s (0.26–0.31) | **0.22 s** (0.21–0.24) | 1 → 2 | 13 → 21 |
+| Direct, slow | message field | first | 7.26 s (7.20–7.30) | **2.55 s** (2.53–2.58) | 326 → 44 | 1498 → 1036 |
+| Direct, slow | message field | second | 0.64 s (0.62–0.72) | **0.59 s** (0.53–0.63) | 20 → 22 | 29 → 30 |
+| Direct, fast | sign-in page | first | 0.49 s (0.47–0.51) | **0.28 s** (0.23–0.32) | 139 → 21 | 765 → 424 |
+| Direct, fast | sign-in page | second | 0.19 s (0.19–0.28) | **0.16 s** (0.14–0.17) | 3 → 4 | 21 → 29 |
+| Direct, fast | message field | first | 1.27 s (1.26–1.34) | **0.56 s** (0.54–0.59) | 326 → 50 | 1498 → 1096 |
+| Direct, fast | message field | second | 0.40 s (0.38–0.44) | **0.34 s** (0.33–0.38) | 16 → 23 | 27 → 34 |
+| HTTPS, slow | sign-in page | first | 1.97 s (1.96–1.98) | **1.20 s** (1.18–1.25) | 137 → 18 | 696 → 394 |
+| HTTPS, slow | sign-in page | second | 1.48 s (1.47–1.50) | **0.29 s** (0.27–0.30) | 3 → 1 | 15 → 7 |
+| HTTPS, slow | message field | first | 6.04 s (5.92–6.16) | **2.92 s** (2.88–2.98) | 328 → 62 | 1356 → 1111 |
+| HTTPS, slow | message field | second | 4.87 s (4.80–4.91) | **0.81 s** (0.73–0.85) | 23 → 29 | 17 → 41 |
+| HTTPS, fast | sign-in page | first | 0.40 s (0.38–0.45) | **0.31 s** (0.25–0.37) | 138 → 21 | 703 → 420 |
+| HTTPS, fast | sign-in page | second | 0.37 s (0.34–0.51) | **0.20 s** (0.18–0.29) | 3 → 3 | 15 → 15 |
+| HTTPS, fast | message field | first | 1.02 s (1.00–1.05) | **0.60 s** (0.53–0.66) | 328 → 56 | 1356 → 1110 |
+| HTTPS, fast | message field | second | 1.10 s (1.05–1.23) | **0.45 s** (0.42–0.59) | 21 → 25 | 17 → 41 |
+
+Middle value of the rounds, with the shortest and longest. Five rounds for the sign-in page; three or four for the message field, because the made-up sign-in ran out after fifteen minutes in both versions (the script signs in anew for each round now). Files and kB are what came over the line until then. The first screen of a second visit asks for a few more kilobytes than before in some rows; that is one picture or a few answers more or less that made it in time.
+
+On the direct slow line the old version lost what was typed once on every second visit. The new one never did.
 
 "Direct" is HTTP/1.1 straight to the server. "HTTPS" is what a reverse proxy does: HTTP/2, a real host name and the service worker (the part that keeps an offline copy). On `127.0.0.1` the app switches that part off, so a measurement there cannot see it.
 
@@ -23,6 +44,8 @@ A bug came to light on the way and is repaired: **without a connection the web a
 ```bash
 node scripts/first-visit/measure.mjs --program before=OLD_SERVER --program after=NEW_SERVER --rounds 5
 ```
+
+The other work of the audit branch was merged after the measurement. With it the sign-in page needs 353 kB by the check below.
 
 - The time runs from opening the address until one can click in the field and type. The page itself notes it, in every drawn frame.
 - **Only text that stays counts.** While the rooms had not arrived, the old version showed a field that lost what was typed. The script types again then, and counts from there.
@@ -55,7 +78,7 @@ Repaired in both places: the worker ignores the header for build files, and the 
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `ci.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 344), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `ci.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - A server test for the compressed files and their headers.
 

@@ -107,7 +107,10 @@ for (const [name, program] of programs) {
 // Nothing here may leave this machine, so a proxy for the outside world is not handed on.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));
 const browser = await chromium.launch({ env, args: ['--no-proxy-server', `--host-resolver-rules=MAP ${NAME} 127.0.0.1`, '--ignore-certificate-errors'] });
-for (let round = 0; round < rounds; round++) for (const way of ways) for (const line of lines) for (const [name] of round % 2 ? [...programs].reverse() : programs) {
+for (let round = 0; round < rounds; round++) {
+	// A sign-in lasts fifteen minutes, a long measurement longer.
+	for (const { member } of Object.values(servers)) await member.signIn();
+	for (const way of ways) for (const line of lines) for (const [name] of round % 2 ? [...programs].reverse() : programs) {
 	const { server, member } = servers[name];
 	const origin = way === 'direct' ? server.origin : `https://${NAME}:${servers[name][line].port}`;
 	const times = [];
@@ -137,6 +140,7 @@ for (let round = 0; round < rounds; round++) for (const way of ways) for (const 
 		await context.close();
 	}
 	console.log(`round ${round + 1}, ${way}, ${line}, ${name}: ${times.join('; ')}`);
+}
 }
 await browser.close();
 for (const { server, proxy, slow, fast } of Object.values(servers)) { for (const one of [slow, fast, proxy]) one?.close(); await stop(server); }
