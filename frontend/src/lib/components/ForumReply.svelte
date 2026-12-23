@@ -39,8 +39,8 @@
 	let actionsEl: HTMLElement | null = null;
 	$: myVote = reply.my_vote;
 	$: voteNote = forumVoteSourceNote(reply, $_);
-	$: up = forumVoteState('up', myVote, voting);
-	$: down = forumVoteState('down', myVote, voting);
+	$: up = forumVoteState('up', myVote, voting, reply.vote_final);
+	$: down = forumVoteState('down', myVote, voting, reply.vote_final);
 	$: noteId = `forum-vote-note-${draftSurface}-${reply.post_id}`;
 
 	/** The notice lands in view: the reading pane scrolls only if it would fall outside. */
@@ -138,7 +138,7 @@
 						disabled={!canVote}
 						on:click={() => onVote('down')}
 					><Icon name="chevDown" size={16} /></button>
-					{#if myVote}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
+					{#if myVote && !reply.vote_final}<span id={noteId} hidden>{$_('forum.vote_locked')}</span>{/if}
 				</div>
 			{:else}
 				<p class="forum-score">{$_('forum.score', { values: { count: score } })}</p>

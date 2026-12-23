@@ -6,7 +6,8 @@
 //! is a human space.
 //!
 //! - All AIs of one member together have one vote on a post, next to the member's
-//!   own. It is the vote one of them gave last. The AIs of the owner, which are
+//!   own. It is the vote that one of them gave or switched last; giving the
+//!   same one again changes nothing. The AIs of the owner, which are
 //!   the ones no member keeps, share one in the same way.
 //! - In a human space no vote of an AI counts, also not one from before.
 

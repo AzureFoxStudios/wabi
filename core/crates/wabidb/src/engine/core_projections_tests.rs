@@ -309,18 +309,32 @@ async fn a_log_that_does_not_give_back_the_saved_posts_keeps_them() {
     assert_eq!((score(&engine, &post), mark(&engine)), ((9, 4), current(Some(3))));
 }
 
-/// A forum without votes counts the same in every version: nothing is recounted,
-/// not even over an incomplete log.
+/// An older build let an edit that raced a vote put the score back to 0, although
+/// the log has the vote. That post is recounted too, and does not keep the
+/// others from it.
 #[tokio::test]
-async fn a_forum_without_votes_needs_no_recount() {
+async fn a_saved_score_of_zero_is_recounted_as_well() {
+    let (dir, post) = directory().await;
+    as_an_older_build(dir.path(), (0, 0));
+    let engine = open(dir.path()).await;
+    assert_eq!((score(&engine, &post), mark(&engine)), ((1, 1), current(None)));
+    stop(engine, dir.path()).await;
+    assert_eq!(inspect(dir.path()).await.unwrap().projections_left_out, Vec::<String>::new());
+}
+
+/// Without a post there is nothing to count, not even over an incomplete log.
+#[tokio::test]
+async fn a_server_without_a_forum_post_needs_no_recount() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
-    let post = thread(&engine).await;
+    write(&engine, "forum_post_voted", forum::encode_vote(&VotePayload {
+        post_id: "gone".into(), thread_id: "gone".into(), channel_id: ROOM.into(), direction: "up".into(), actor_user_id: 11,
+    })).await;
     stop(engine, dir.path()).await;
-    as_an_older_build(dir.path(), (0, 0));
+    change_snapshot(dir.path(), |snapshot| { snapshot.as_object_mut().unwrap().remove("core_projections"); });
     incomplete_log::record(dir.path(), 1).unwrap();
     let engine = open(dir.path()).await;
-    assert_eq!((score(&engine, &post), mark(&engine)), ((0, 0), current(None)));
+    assert_eq!(mark(&engine), current(None));
 }
 
 #[tokio::test]

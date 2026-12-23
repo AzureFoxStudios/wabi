@@ -77,7 +77,7 @@ pub(crate) const CORE_PROJECTIONS: &[CoreProjection] = &[CoreProjection {
     version: 2,
     indexes: &["forum_posts", "forum_votes"],
     handler: || Arc::new(ForumProjection),
-    holds_counts: ForumProjection::holds_votes,
+    holds_counts: ForumProjection::holds_posts,
     only_counts_differ: ForumProjection::only_votes_differ,
 }];
 

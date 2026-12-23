@@ -68,7 +68,7 @@ export type ForumAction = 'vote' | 'solution' | 'delete-reply' | 'remove-thread'
 export function forumActionCopy(action: ForumAction): { title: string; text: string } {
 	switch (action) {
 		case 'vote':
-			return { title: 'Your vote was not confirmed', text: 'The score shown is the last one the server sent. You can press again: your vote counts only once.' };
+			return { title: 'Your vote was not confirmed', text: 'The score shown is the last one the server sent. Reload the thread before you vote again.' };
 		case 'solution':
 			return { title: 'Could not mark the solution', text: 'The server did not confirm it. Reload the thread to check before you try again.' };
 		case 'delete-reply':
@@ -107,10 +107,11 @@ export function forumCanMarkSolution(canPick: boolean, viewerId: number | undefi
 /**
  * A vote button's state. An account has one vote on a post: the button it was given with stays
  * pressed and does nothing more, the other one switches it. The server cannot take a vote back.
- * While the request runs both wait.
+ * While the request runs both wait. An older server adds every vote, so there one vote locks both
+ * buttons (`final`, ForumPost.vote_final).
  */
-export function forumVoteState(direction: 'up' | 'down', myVote: 'up' | 'down' | undefined, voting: boolean): { pressed: boolean; locked: boolean } {
-	return { pressed: myVote === direction, locked: voting || myVote === direction };
+export function forumVoteState(direction: 'up' | 'down', myVote: 'up' | 'down' | undefined, voting: boolean, final = false): { pressed: boolean; locked: boolean } {
+	return { pressed: myVote === direction, locked: voting || myVote === direction || (final && myVote !== undefined) };
 }
 
 /**

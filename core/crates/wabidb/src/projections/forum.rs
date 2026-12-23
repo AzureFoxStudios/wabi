@@ -197,19 +197,17 @@ impl ForumProjection {
         newest
     }
 
-    /// Whether any saved post carries a vote.
-    pub(crate) fn holds_votes(state: &ProjectionState) -> bool {
-        let mut found = false;
-        state.for_each("forum_posts", |_key, value| {
-            // A row nobody can read is no reason to skip the recount.
-            found |= decode_record(value).map_or(true, |post| post.votes_up + post.votes_down > 0);
-        });
-        found
+    /// Whether there is any post whose votes could be counted another way. A
+    /// saved score of 0 says nothing: an older build let an edit that was
+    /// written beside a vote put the score back.
+    pub(crate) fn holds_posts(state: &ProjectionState) -> bool {
+        state.index_len("forum_posts") > 0
     }
 
     /// Whether posts rebuilt from the log are the saved ones, but for their
-    /// scores. A post that has votes in one and none in the other means that
-    /// votes are missing from the log, so that counts as a difference too.
+    /// scores. A saved post with votes that has none in the log means that votes
+    /// are missing from the log, so that counts as a difference too. The other
+    /// way round the log knows more, see [`Self::holds_posts`].
     pub(crate) fn only_votes_differ(
         saved: &ProjectionState,
         rebuilt: &ProjectionState,
@@ -228,7 +226,7 @@ impl ForumProjection {
             };
             found += 1;
             let voted = |post: &ForumPostRecord| post.votes_up + post.votes_down > 0;
-            if voted(&ours) != voted(&theirs) {
+            if voted(&ours) && !voted(&theirs) {
                 problem = Some(format!("the votes on {} are not in the log", ours.post_id));
             } else if (ForumPostRecord { votes_up: ours.votes_up, votes_down: ours.votes_down, ..theirs }) != ours {
                 problem = Some(format!("{} is not the same in the log", ours.post_id));

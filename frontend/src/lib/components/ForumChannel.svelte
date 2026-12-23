@@ -370,8 +370,8 @@
 	$: starterVote = threadStarter?.my_vote;
 	$: starterVoting = threadStarter ? Boolean(votingIds[threadStarter.post_id]) : false;
 	$: starterVoteNote = threadStarter ? forumVoteSourceNote(threadStarter, $_) : '';
-	$: starterUp = forumVoteState('up', starterVote, starterVoting);
-	$: starterDown = forumVoteState('down', starterVote, starterVoting);
+	$: starterUp = forumVoteState('up', starterVote, starterVoting, threadStarter?.vote_final);
+	$: starterDown = forumVoteState('down', starterVote, starterVoting, threadStarter?.vote_final);
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread;
 
@@ -479,7 +479,7 @@
 	}
 
 	async function handleVote(post: ForumPost, direction: 'up' | 'down') {
-		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || votingIds[post.post_id] || post.my_vote === direction) return;
+		if (!votesOffered || !effectiveChannel || !canCurrentUserPost || forumVoteState(direction, post.my_vote, Boolean(votingIds[post.post_id]), post.vote_final).locked) return;
 		const channel = effectiveChannel;
 		if (postNotice?.postId === post.post_id) postNotice = null;
 		votingIds = { ...votingIds, [post.post_id]: true };
@@ -788,7 +788,7 @@
 												disabled={!canCurrentUserPost}
 												on:click={() => threadStarter && void handleVote(threadStarter, 'down')}
 											><Icon name="chevDown" size={16} /></button>
-											{#if starterVote}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
+											{#if starterVote && !threadStarter.vote_final}<span id="forum-vote-note-{draftSurface}" hidden>{$_('forum.vote_locked')}</span>{/if}
 										</div>
 									{:else}
 										<p class="forum-score">{$_('forum.score', { values: { count: starterScore } })}</p>

@@ -131,10 +131,10 @@ describe('failures are said in plain words, per action (§7.16)', () => {
 		}
 	});
 
-	test('a vote may be pressed again: the server counts an account once', () => {
+	test('a vote is not retried blindly: an older server adds every vote it receives', () => {
 		const { title, text } = forumActionCopy('vote');
 		expect(title).toBe('Your vote was not confirmed');
-		expect(text).toContain('your vote counts only once');
+		expect(text).toContain('Reload the thread before you vote again');
 	});
 
 	test('a rename that fails part-way says how far it got', () => {
@@ -172,6 +172,10 @@ describe('a vote can be switched and not taken back', () => {
 		expect(forumVoteState('up', 'up', false)).toEqual({ pressed: true, locked: true });
 		expect(forumVoteState('down', 'up', false)).toEqual({ pressed: false, locked: false });
 		expect(forumVoteState('down', 'up', true)).toEqual({ pressed: false, locked: true });
+	});
+	test('an older server cannot switch a vote, so one vote locks both keys', () => {
+		expect(forumVoteState('down', 'up', false, true)).toEqual({ pressed: false, locked: true });
+		expect(forumVoteState('down', undefined, false, true)).toEqual({ pressed: false, locked: false });
 	});
 });
 
