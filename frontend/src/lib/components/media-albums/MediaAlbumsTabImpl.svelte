@@ -17,7 +17,6 @@
 		listMediaAlbumItems,
 		listMediaAlbums,
 		reorderMediaAlbumItems,
-		setMediaAlbumFeatured,
 		type MediaAlbum,
 		type MediaAlbumItem,
 		type MediaAlbumScopeType
@@ -125,7 +124,6 @@
 	let currentItemsPage = 1;
 	let lastItemsControlKey = '';
 	let isSavingItemOrder = false;
-	let isSavingFeaturedAlbum = false;
 	let draggingItemId: number | null = null;
 	let activePrefsScopeKey = '';
 	let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -241,7 +239,7 @@
 		return canModerateAlbums();
 	}
 
-	function canFeatureAlbum(album: MediaAlbum | null): boolean {
+	function canArrangeAlbum(album: MediaAlbum | null): boolean {
 		if (!album) return false;
 		const dbUserId = currentUserDbId();
 		if (dbUserId !== null && album.createdBy === dbUserId) return true;
@@ -556,34 +554,6 @@
 		await loadAlbumItems(albumId);
 	}
 
-	async function toggleFeaturedAlbum(album: MediaAlbum): Promise<void> {
-		const token = getAuthToken();
-		if (!token || isSavingFeaturedAlbum) return;
-		if (!canFeatureAlbum(album)) {
-			errorMessage = $_('media_albums.err_feature_permission');
-			return;
-		}
-
-		isSavingFeaturedAlbum = true;
-		clearSuccess();
-		clearError();
-		try {
-			const updated = await setMediaAlbumFeatured(token, album.id, !album.isFeatured);
-			const mapped = albums.map((entry) => {
-				if (entry.scopeType !== updated.scopeType || entry.scopeId !== updated.scopeId) return entry;
-				if (updated.isFeatured) {
-					return entry.id === updated.id ? updated : { ...entry, isFeatured: false };
-				}
-				return entry.id === updated.id ? updated : entry;
-			});
-			albums = sortAlbumsForDisplay(mapped);
-		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_feature');
-		} finally {
-			isSavingFeaturedAlbum = false;
-		}
-	}
-
 	async function persistAlbumItemOrder(nextItems: MediaAlbumItem[]): Promise<void> {
 		const token = getAuthToken();
 		if (!token || !selectedAlbumId || isSavingItemOrder) return;
@@ -621,7 +591,7 @@
 			return;
 		}
 		const album = selectedAlbum();
-		if (!canFeatureAlbum(album)) {
+		if (!canArrangeAlbum(album)) {
 			errorMessage = $_('media_albums.err_reorder_permission');
 			draggingItemId = null;
 			return;
@@ -921,11 +891,6 @@
 				<button type="button" on:click={() => { closeAlbumContextMenu(); void openAlbumUpload(contextMenuAlbumValue.id); }}>
 					{$_('media_albums.add_file')}
 				</button>
-				{#if canFeatureAlbum(contextMenuAlbumValue)}
-					<button type="button" on:click={() => { closeAlbumContextMenu(); void toggleFeaturedAlbum(contextMenuAlbumValue); }}>
-						{contextMenuAlbumValue.isFeatured ? $_('media_albums.unfeature_album') : $_('media_albums.feature_album')}
-					</button>
-				{/if}
 				{#if canDeleteAlbum(contextMenuAlbumValue)}
 					<button
 						type="button"
@@ -942,12 +907,9 @@
 			<div class="items-section">
 				<AlbumItemsHeader
 					album={selectedAlbumValue}
-					canFeature={canFeatureAlbum(selectedAlbumValue)}
 					canDelete={canDeleteAlbum(selectedAlbumValue)}
 					isDeleting={isDeletingAlbum}
-					isSavingFeatured={isSavingFeaturedAlbum}
 					loadedItemCount={albumItems.length}
-					onFeature={(album) => void toggleFeaturedAlbum(album)}
 					onDelete={() => void removeSelectedAlbum()}
 					onAddMedia={() => triggerAlbumUploadPicker('instant')}
 				/>
