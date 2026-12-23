@@ -1493,6 +1493,45 @@ async fn scoped_socket_event<F>(
     .await
 }
 
+/// An event with a second part that waits for the membership gate. The first
+/// part checks the sign-in and keeps that proof to its end; a ban holds the
+/// gate and waits for the proof. So the second part starts without it.
+async fn scoped_socket_event_then<F, T, N, G>(
+    operations: crate::instance_operations::InstanceOperations,
+    socket: SocketRef,
+    event: F,
+    next: N,
+) where
+    F: std::future::Future<Output = Option<T>> + Send + 'static,
+    T: Send + 'static,
+    N: FnOnce(T) -> G + Send + 'static,
+    G: std::future::Future<Output = ()> + Send + 'static,
+{
+    // Its own task: what the first part saved is finished also when the
+    // dispatcher disappears in between.
+    let _ = tokio::spawn(async move {
+        let (found, later) = tokio::sync::oneshot::channel();
+        scoped_socket_event(operations.clone(), socket, async move {
+            if let Some(value) = event.await {
+                let _ = found.send(value);
+            }
+        })
+        .await;
+        if let Ok(value) = later.await {
+            crate::instance_operations::scoped(operations, next(value)).await;
+        }
+    })
+    .await;
+}
+
+/// The sign-ins this event already holds. Asking for them a second time would
+/// wait behind a sign-out, which waits for this event.
+pub(crate) fn held_sign_ins(app: &AppState) -> Option<Arc<tokio::sync::OwnedRwLockReadGuard<crate::state::RevocationStore>>> {
+    let context = SOCKET_EVENT_CREDENTIAL.try_with(Arc::clone).ok()?;
+    let proof = context.get()?;
+    Arc::ptr_eq(&proof.store, &app.revocations).then(|| proof.reader.clone())
+}
+
 /// Test-only stall inside the connect step: (engine sid, entered, release).
 #[cfg(test)]
 pub(crate) static CONNECT_HANDLER_TEST_HOOK: std::sync::Mutex<
@@ -2478,6 +2517,21 @@ mod socket_event_admission_tests {
         })
         .await
         .expect("connect handler did not re-check: revoked socket stayed in the namespace");
+    }
+
+    #[tokio::test]
+    async fn an_event_asks_about_another_sign_in_behind_a_queued_sign_out() {
+        let (_directory, state, socket, _io, _channel, _) = fixture().await;
+        let app = state.app.clone();
+        SOCKET_EVENT_CREDENTIAL.scope(Arc::new(tokio::sync::OnceCell::new()), async {
+            let user = resolve_sio_identity(&socket).unwrap().user_id;
+            let _held = socket_credential_reader(&app).await.unwrap();
+            let mut sign_out = Box::pin(app.revocations.clone().write_owned());
+            assert!(futures::poll!(sign_out.as_mut()).is_pending());
+            tokio::time::timeout(Duration::from_secs(3), app.is_token_revoked("ai-session", user, chrono::Utc::now().timestamp()))
+                .await
+                .expect("the event waits for a sign-out that waits for the event");
+        }).await;
     }
 
     #[tokio::test]

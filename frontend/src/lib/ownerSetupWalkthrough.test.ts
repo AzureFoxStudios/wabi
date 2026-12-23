@@ -10,7 +10,7 @@ import { parseServerRules, type ServerRules } from './serverRulesView';
 
 const fixtures = join(import.meta.dir, '../../../core/crates/wabi-server/tests/fixtures');
 const json = (name: string) => JSON.parse(readFileSync(join(fixtures, name), 'utf8'));
-const recipes = json('owner_setup_recipes.json') as { steps: Array<{ ruleId: string; policyKey: string; bodies: Record<string, unknown>; stepupFor: string[] }>; noStep: Record<string, string> };
+const recipes = json('owner_setup_recipes.json') as { steps: Array<{ ruleId: string; policyKey?: string; route?: { method: string; path: string }; bodies: Record<string, unknown>; stepupFor: string[] }>; noStep: Record<string, string> };
 
 /** The rules of a new server, with some values changed. */
 function rules(values: Record<string, string> = {}, state = 'ok'): ServerRules {
@@ -23,7 +23,7 @@ const ALL = [
 	['admins', ['staff_peer_actions', 'channel_deletion', 'word_filters_for_admins', 'call_helper_machines']],
 	['moderators', ['report_handling']],
 	['guests', ['guest_access_opening', 'look_alike_names', 'guest_profile_images']],
-	['bots', ['bot_blob_downloads']],
+	['bots', ['ai_spaces_default', 'ai_space_marking', 'bot_blob_downloads']],
 	['rules', []],
 	['roles', []]
 ];
@@ -36,7 +36,7 @@ describe('which parts there are', () => {
 
 	test('a rule this server does not offer is left out, and an empty part with it', () => {
 		const older = rules();
-		older.rules = older.rules.filter((rule) => !['bot_blob_downloads', 'guest_access_opening'].includes(rule.id));
+		older.rules = older.rules.filter((rule) => !['ai_spaces_default', 'ai_space_marking', 'bot_blob_downloads', 'guest_access_opening'].includes(rule.id));
 		const shown = setupParts(older, 'owner');
 		expect(shown.map((candidate) => candidate.id)).toEqual(['admins', 'moderators', 'guests', 'rules', 'roles']);
 		expect(shown[2].rules.map((rule) => rule.id)).toEqual(['look_alike_names', 'guest_profile_images']);
@@ -46,12 +46,16 @@ describe('which parts there are', () => {
 	});
 
 	test('the steps are those of the committed table, and every rule has a step or a reason', () => {
-		expect(Object.entries(STEPS).map(([ruleId, { policyKey, bodies, stepupFor }]) => ({ ruleId, policyKey, bodies, stepupFor })) as unknown).toEqual(recipes.steps);
+		expect(Object.entries(STEPS).map(([ruleId, { policyKey, route, bodies, stepupFor }]) => ({ ruleId, ...(policyKey ? { policyKey } : { route }), bodies, stepupFor })) as unknown).toEqual(recipes.steps);
 		const offered = setupParts(rules(), 'owner').flatMap((shown) => shown.rules.map((rule) => rule.id));
 		expect(offered.sort()).toEqual(Object.keys(STEPS).sort());
 		for (const { id } of rules().rules) expect([id, id in STEPS !== id in recipes.noStep]).toEqual([id, true]);
 		// Each has its everyday control as well, saving the same setting.
-		for (const { ruleId, policyKey } of recipes.steps) expect(RULE_CONTROLS[ruleId].policyKey).toBe(policyKey);
+		for (const { ruleId, policyKey, route } of recipes.steps) {
+			expect(RULE_CONTROLS[ruleId].policyKey).toBe(policyKey);
+			expect([ruleId, Boolean(policyKey) !== Boolean(route)]).toEqual([ruleId, true]);
+			if (route) expect([route.method, route.path.endsWith(RULE_CONTROLS[ruleId].sends![0].text)]).toEqual([RULE_CONTROLS[ruleId].sends![0].method ?? 'PUT', true]);
+		}
 	});
 });
 
@@ -61,7 +65,7 @@ describe('what each choice says', () => {
 		const noted = setupParts(rules(), 'owner').flatMap((shown) => shown.rules).filter((rule) => rule.stricter);
 		expect(noted.map((rule) => [rule.id, rule.stricter])).toEqual([
 			['word_filters_for_admins', 'block'], ['call_helper_machines', 'owner_only'], ['report_handling', 'admins_only'],
-			['guest_profile_images', 'off'], ['bot_blob_downloads', 'off']
+			['guest_profile_images', 'off'], ['ai_spaces_default', 'human'], ['ai_space_marking', 'owner_only'], ['bot_blob_downloads', 'off']
 		]);
 	});
 
@@ -116,10 +120,11 @@ describe('saving one part', () => {
 		const deps: SaveDeps = {
 			read: async () => (++reads > (options.unreadableAfter ?? Infinity) ? null : rules(values)),
 			stepup: async () => { calls.push('password'); if (options.stepup) throw options.stepup; return 'proof'; },
-			save: async (key, body, stepup) => {
+			save: async ({ policyKey, route }, body, stepup) => {
+				const key = policyKey ?? route!.path;
 				calls.push([key, body, stepup]);
 				if (options.fail?.[key]) throw options.fail[key];
-				const [rule, step] = Object.entries(STEPS).find(([, candidate]) => candidate.policyKey === key)!;
+				const [rule, step] = Object.entries(STEPS).find(([, candidate]) => (candidate.policyKey ?? candidate.route?.path) === key)!;
 				values[rule] = Object.keys(step.bodies).find((choice) => JSON.stringify(step.bodies[choice]) === JSON.stringify(body))!;
 			}
 		};
@@ -134,6 +139,15 @@ describe('saving one part', () => {
 		const plain = server();
 		await savePart(part('admins'), { channel_deletion: 'owner_admins' }, plain.deps);
 		expect(plain.calls).not.toContain('password');
+	});
+
+	test('what rooms without a mark are goes to its own route, who may mark one to the policies', async () => {
+		const { deps, calls } = server();
+		expect(await savePart(part('bots'), { ai_space_marking: 'owner_only', ai_spaces_default: 'human' }, deps)).toEqual({ kind: 'saved', saved: ['ai_spaces_default', 'ai_space_marking'] });
+		expect(calls).toEqual([['/server-center/ai-spaces-default', { mode: 'human' }, undefined], ['ai_space_marking', { adminsMayMark: false }, undefined]]);
+		// Both stay as they are unless the owner picks something else.
+		expect(part('bots').rules.map((rule) => [rule.id, rule.current, rule.default])).toEqual([['ai_spaces_default', 'ai', 'ai'], ['ai_space_marking', 'owner_admins', 'owner_admins'], ['bot_blob_downloads', 'on', 'on']]);
+		expect(changesOf(part('bots'), {})).toEqual([]);
 	});
 
 	test('a wrong password means nothing was saved', async () => {
@@ -158,7 +172,7 @@ describe('saving one part', () => {
 	test('when the answer got lost the server is asked what holds', async () => {
 		const lost = server();
 		const save = lost.deps.save;
-		lost.deps.save = async (key, body, stepup) => { await save(key, body, stepup); if (key === 'channel_deletion') throw new Error('timeout'); };
+		lost.deps.save = async (step, body, stepup) => { await save(step, body, stepup); if (step.policyKey === 'channel_deletion') throw new Error('timeout'); };
 		expect(await savePart(part('admins'), picks, lost.deps)).toMatchObject({ saved: ['staff_peer_actions', 'channel_deletion'], notSaved: ['word_filters_for_admins'], unclear: [] });
 		const dark = server({ fail: { channel_deletion: new Error('timeout') }, unreadableAfter: 1 });
 		expect(await savePart(part('admins'), picks, dark.deps)).toMatchObject({ saved: ['staff_peer_actions'], notSaved: ['word_filters_for_admins'], unclear: ['channel_deletion'] });

@@ -52,6 +52,21 @@ failure. Already-started transfers may take until the next check to end after
 remote revocation; stopping locally closes them immediately. Revocation cannot
 recall bytes someone already downloaded.
 
+### With signed file links
+
+On the audit branch only (23 December 2026), not in `main` yet: the owner can switch
+"Files open from a plain link" off, and files then need a sign-in or a signed link that
+runs out ([who can open an uploaded file](../SECURITY-MODEL.md#who-can-open-an-uploaded-file)).
+
+- Volunteers and recipients name a file to the Authority by its plain address, without
+  the signed part and without the mark `?lk=0`. The booster routes accept no other.
+- A copy from a volunteer needs no link. The Authority checks the sign-in and the
+  channel access of both people first, and refuses a file that was closed. This is
+  stricter than `/uploads/` itself, which checks no channel.
+- When the download falls back to the Authority, the app asks for a signed link if the
+  server wants one, and once more if that link is refused.
+- A link is never sent to the other person's device.
+
 ## Transport and fallback
 
 File data uses a WebRTC data channel directly between the consenting devices.

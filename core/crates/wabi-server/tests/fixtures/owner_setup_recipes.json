@@ -1,5 +1,5 @@
 {
-  "about": "Which rules the owner's first-time set-up offers, and why the others are not in it. steps: how each choice is saved (tests/owner_setup_recipes_contract.rs sends every body to the real route); stepupFor: the choices that need the owner's password when moving onto them. noStep: every other rule of the Rules overview, with the reason. frontend/src/lib/ownerSetupWalkthrough.ts has the same steps.",
+  "about": "Which rules the owner's first-time set-up offers, and why the others are not in it. steps: how each choice is saved (tests/owner_setup_recipes_contract.rs sends every body to the real route), at /admin/policies/<policyKey> or, for a rule with a route of its own, there; stepupFor: the choices that need the owner's password when moving onto them. noStep: every other rule of the Rules overview, with the reason. frontend/src/lib/ownerSetupWalkthrough.ts has the same steps.",
   "steps": [
     {
       "ruleId": "staff_peer_actions",
@@ -111,6 +111,35 @@
       "stepupFor": []
     },
     {
+      "ruleId": "ai_spaces_default",
+      "route": {
+        "method": "PUT",
+        "path": "/server-center/ai-spaces-default"
+      },
+      "bodies": {
+        "ai": {
+          "mode": "ai"
+        },
+        "human": {
+          "mode": "human"
+        }
+      },
+      "stepupFor": []
+    },
+    {
+      "ruleId": "ai_space_marking",
+      "policyKey": "ai_space_marking",
+      "bodies": {
+        "owner_admins": {
+          "adminsMayMark": true
+        },
+        "owner_only": {
+          "adminsMayMark": false
+        }
+      },
+      "stepupFor": []
+    },
+    {
       "ruleId": "bot_blob_downloads",
       "policyKey": "bot_blob_downloads",
       "bodies": {
@@ -133,7 +162,6 @@
     "rules_acknowledgement": "Part of the rules editor, which the Rules part shows as it is.",
     "desk_before_sign_in": "The desk is empty on day one. The Rules part says where the desk is; the switch is beside it.",
     "guest_default_media": "Needs a picture's address, and changes looks, not what anybody may do.",
-    "ai_space_marking": "AI spaces get their steps in a task of their own (ai-23), which is on hold.",
     "word_filters": "There are no filters on day one; switching an empty list on does nothing.",
     "plain_upload_links": "While it is off, an app that was not updated shows no files. Best tried once the community's own apps are known; it is in Admin › Storage.",
     "upload_link_lifetime": "A number that matters only once files stop opening from a plain link.",
@@ -143,7 +171,6 @@
     "analytics": "Only tells members something; the server does nothing with it.",
     "external_processing": "Only tells members something; the server does nothing with it.",
     "bots_paused": "An emergency switch, not a set-up choice.",
-    "ai_spaces_default": "AI spaces get their steps in a task of their own (ai-23), which is on hold.",
     "bot_wake": "Matters once there are two AIs in a room marked as an AI space; a new server has neither.",
     "member_ais_call_server_ais": "Off at first, which is the careful side. Matters once a member has an AI of their own.",
     "member_ai_placement": "Matters once a member has an AI of their own, and the owner approves each of those first.",

@@ -11,7 +11,10 @@ import { passwordWaitOf } from './passwordWait';
 import type { ServerRule, ServerRules } from './serverRulesView';
 
 type Step = {
-	policyKey: AdminPolicyKey;
+	/** Its key at `/api/admin/policies/<key>`. */
+	policyKey?: AdminPolicyKey;
+	/** For a rule with a route of its own instead. */
+	route?: { method: 'PUT'; path: '/server-center/ai-spaces-default' };
 	/** The exact body for each choice, in the order the choices are shown. */
 	bodies: Record<string, Record<string, unknown>>;
 	/** The choices the server takes only with the owner's password. */
@@ -57,6 +60,15 @@ export const STEPS: Record<string, Step> = {
 		policyKey: 'guest_profile_images', bodies: yesNo('guestImagesAllowed', 'on', 'off'), stepupFor: [],
 		moreKeys: ['ast.guest_images_hint']
 	},
+	ai_spaces_default: {
+		route: { method: 'PUT', path: '/server-center/ai-spaces-default' }, bodies: { ai: { mode: 'ai' }, human: { mode: 'human' } }, stepupFor: [],
+		moreKeys: ['ai_space.row_default_hint', 'owner_setup.more_ai_spaces'],
+		warnings: { human: 'owner_setup.warn_ai_spaces_human', ai: 'owner_setup.warn_ai_spaces_ai' }
+	},
+	ai_space_marking: {
+		policyKey: 'ai_space_marking', bodies: yesNo('adminsMayMark', 'owner_admins', 'owner_only'), stepupFor: [],
+		moreKeys: ['owner_setup.more_ai_marking']
+	},
 	bot_blob_downloads: {
 		policyKey: 'bot_blob_downloads', bodies: yesNo('botsMayDownload', 'on', 'off'), stepupFor: ['on'],
 		moreKeys: ['bot_blob.hint', 'bot_blob.warning']
@@ -73,6 +85,8 @@ export const STRICTER: Record<string, string> = {
 	guest_access_opening: 'owner_only',
 	look_alike_names: 'on',
 	guest_profile_images: 'off',
+	ai_spaces_default: 'human',
+	ai_space_marking: 'owner_only',
 	bot_blob_downloads: 'off'
 };
 
@@ -81,7 +95,7 @@ const PARTS: Array<{ id: string; rules?: string[] }> = [
 	{ id: 'admins', rules: ['staff_peer_actions', 'channel_deletion', 'word_filters_for_admins', 'call_helper_machines'] },
 	{ id: 'moderators', rules: ['report_handling'] },
 	{ id: 'guests', rules: ['guest_access_opening', 'look_alike_names', 'guest_profile_images'] },
-	{ id: 'bots', rules: ['bot_blob_downloads'] },
+	{ id: 'bots', rules: ['ai_spaces_default', 'ai_space_marking', 'bot_blob_downloads'] },
 	{ id: 'rules' },
 	{ id: 'roles' }
 ];
@@ -147,7 +161,7 @@ export type SaveDeps = {
 	read: () => Promise<ServerRules | null>;
 	/** Asked once for a part, before anything is saved. */
 	stepup: () => Promise<string>;
-	save: (policyKey: AdminPolicyKey, body: Record<string, unknown>, stepup?: string) => Promise<unknown>;
+	save: (step: Pick<Step, 'policyKey' | 'route'>, body: Record<string, unknown>, stepup?: string) => Promise<unknown>;
 };
 
 /**
@@ -176,7 +190,7 @@ export async function savePart(part: SetupPart, picks: Picks, deps: SaveDeps): P
 	for (const { rule, choice, needsPassword } of changes) {
 		const step = STEPS[rule];
 		try {
-			await deps.save(step.policyKey, step.bodies[choice], needsPassword ? stepup : undefined);
+			await deps.save(step, step.bodies[choice], needsPassword ? stepup : undefined);
 			accepted.push(rule);
 		} catch (error) {
 			const after = await deps.read();

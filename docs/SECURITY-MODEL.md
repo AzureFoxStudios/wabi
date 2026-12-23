@@ -285,7 +285,9 @@ chose; read vs. post scopes within a granted channel are not implemented yet.
 
 Since December 2026 (in `main` since 22 December 2026) a bot key
 is also refused, with 403, on routes that would tell it about the server's
-call infrastructure: the three TURN credential routes, the helper list and
+call infrastructure: the three TURN credential routes (a relay password people get
+lasts two hours on the audit branch and cannot be taken back,
+[details](deployment/TURN_SETUP.md#how-long-a-relay-password-lasts)), the helper list and
 LAN route token (`/api/lan/discover`, `/api/lan/route`), and the media room
 routes (`admit_media` in `api/media.rs`). `GET /api/media/runtime` gives the
 call relay's (TURN) host and port, and the LiveKit URL, only to a signed-in
@@ -1369,8 +1371,25 @@ account does not have already.
 
 What ends a link before its time: its account is banned or switched off, signs
 out (that sign-in's links), signs out everywhere, or changes its password; a
-reset or a "sign out" by staff; and the owner setting a shorter life. Making links
+reset or a "sign out" by staff; guests are signed out when guest access closes;
+everyone is signed out; an old refresh token is used a second time (that sign-in's
+links); and the owner setting a shorter life. Making links
 last longer, or turning plain links on again, asks for the owner's password.
+
+What does not end it: leaving or losing the room the file is in, and a sign-in that
+simply runs out without a sign-out. Such a link works until its own time is over.
+
+**While plain links are on, the length of a link protects nothing**, since the same
+address opens without its signed part.
+
+**Bots** get no links (403). A bot sends its key with the request for the file, like
+with every other route: `Authorization: Bot …` on `GET /uploads/<name>`. A bot that
+does not is refused as soon as the owner switches plain links off.
+
+**The number of plain requests in Admin › Storage is advice.** It counts requests that
+would have been refused, since the server started, to help the owner see whether old
+apps are still about. An updated app marks an address it uses without a link with
+`?lk=0`, and that is not counted. Anybody can write that mark, and it opens nothing.
 
 **Order of the answers while plain links are off:** 400 for a malformed name, then
 401, then 410 "removed", then 404. A stranger gets the same 401 for a file that
@@ -1404,7 +1423,9 @@ names the file. An error while looking counts as "in use". This holds whether
 plain links are on or off.
 
 - **The file is refused, not erased from the disk.** Whoever runs the machine can
-  still read it, and backups keep it.
+  still read it, and backups keep it. That holds for every stored file, whatever the
+  settings above say. In a room with the experimental encryption, which nobody
+  independent has checked, what lies on the disk is scrambled.
 - Messages that run out by retention, a cleared channel and a deleted account
   close no file. Whether running out should is an open question for the owner
   ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).

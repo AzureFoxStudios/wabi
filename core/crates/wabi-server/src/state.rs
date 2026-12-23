@@ -728,6 +728,8 @@ impl AppState {
             "Authority data directory became writer-fenced during startup"
         );
         ensure_authority_not_fenced(&config.data_dir)?;
+        // Not earlier: only now is this data directory certainly ours.
+        blob_registry.forget_unfinished().await;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
@@ -1703,7 +1705,10 @@ impl AppState {
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {
-        self.revocations.read().await.is_revoked(jti, sub, iat)
+        match crate::socketio::held_sign_ins(self) {
+            Some(held) => held.is_revoked(jti, sub, iat),
+            None => self.revocations.read().await.is_revoked(jti, sub, iat),
+        }
     }
 
     // ─── Recovery-code legacy import path ───────────────────────────────────

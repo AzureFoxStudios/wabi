@@ -116,6 +116,8 @@ export interface PeerConnectionState {
 	mediaRequestId?: string;
 	iceCandidateQueue: RTCIceCandidateInit[];
 	hasRemoteDescription: boolean;
+	/** Made to answer the other side's offer, not to make one. */
+	answersOffer?: boolean;
 }
 
 export type SenderMediaKind = 'audio' | 'video';

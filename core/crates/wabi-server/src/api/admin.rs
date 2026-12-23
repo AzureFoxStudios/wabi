@@ -1583,6 +1583,8 @@ async fn save_policy(
                 )
             }
         };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         let current = match guard.get(&key) {
             Ok(value) => value
@@ -1595,7 +1597,7 @@ async fn save_policy(
         if requested && !current {
             // Turning the switch on needs a recent password step-up; turning
             // it off never does.
-            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+            if let Err(refusal) = proof {
                 return refusal;
             }
         }
@@ -1683,6 +1685,8 @@ async fn save_policy(
             Ok(input) => input.bots_may_download,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"botsMayDownload": true|false}"#),
         };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         // A value that is missing or malformed counts as off here, so saving
         // "on" for the first time is confirmed with a password and recorded,
@@ -1696,7 +1700,7 @@ async fn save_policy(
             Err(error) => return policy_unavailable(&error),
         };
         if requested && !current {
-            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+            if let Err(refusal) = proof {
                 return refusal;
             }
         }
@@ -1720,6 +1724,8 @@ async fn save_policy(
             Ok(input) => input.members_may_place,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"membersMayPlace": true|false}"#),
         };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         // The same reading as `AppState::member_ai_placement_allowed`.
         let current = match guard.get(&key) {
@@ -1728,7 +1734,7 @@ async fn save_policy(
             Err(error) => return policy_unavailable(&error),
         };
         if requested && !current {
-            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+            if let Err(refusal) = proof {
                 return refusal;
             }
         }
@@ -1847,6 +1853,8 @@ async fn save_policy(
             Ok(input) => input.paused,
             Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"paused": true|false}"#),
         };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
         let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
         // The same reading as `AppState::bots_paused`: nothing saved means
         // running, a malformed value means paused.
@@ -1856,7 +1864,7 @@ async fn save_policy(
             Err(error) => return policy_unavailable(&error),
         };
         // Pausing never needs a password; resuming always does.
-        if !requested && current && require_fresh_stepup(&headers, &state, actor).await.is_err() {
+        if !requested && current && proof.is_err() {
             return json_error(StatusCode::UNAUTHORIZED, "Confirm your password again to resume bots");
         }
         let value = json!({

@@ -214,46 +214,44 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
 }
 
 
+/// Called with the membership gate held for writing. The chat that was deleted:
+/// what is left of it is erased when the gate and the sign-in check are gone.
 #[allow(dead_code)]
-async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo, membership: tokio::sync::OwnedRwLockWriteGuard<()>) {
+async fn on_delete_dm(socket: SocketRef, data: Value, state: SioState, io: SocketIo) -> Option<String> {
     let channel_id = match data.get("channelId").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
-        None => return,
+        None => return None,
     };
 
     // Auth check first: a missing DM id answers like someone else's DM.
-    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return; };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "dm-error").await else { return None; };
 
     if state.app.wdb.get_channel_kind(&channel_id).await.as_deref() != Some("dm") {
         let _ = socket.emit("dm-error", &json!({ "error": "Not a DM channel", "channelId": channel_id }));
-        return;
+        return None;
     }
 
     let my_user_id = identity.user_id;
     if my_user_id <= 0 || identity.is_guest {
         let _ = socket.emit("dm-error", &json!({ "error": "Guests cannot delete DMs", "channelId": channel_id }));
-        return;
+        return None;
     }
     // When both have deleted it, it is erased with its shared notes: a
     // timed-out participant cannot, as they cannot delete one note.
     if let Err(error) = crate::channel_access::require_participation(&state.app, my_user_id, &channel_id).await {
         let _ = socket.emit("dm-error", &json!({ "error": error.to_string(), "channelId": channel_id }));
-        return;
+        return None;
     }
 
     if let Err(error) = delete_dm_for(&state, &io, my_user_id, &channel_id).await {
         warn!("[sio] delete-dm: {}: {}", channel_id, error);
         let _ = socket.emit("dm-error", &json!({ "error": "Failed to delete DM", "channelId": channel_id }));
-        return;
+        return None;
     }
     // Only this person is told, on each of their devices.
     let _ = socket.emit("dm-deleted", &json!({ "channelId": channel_id }));
     let _ = io.to(format!("user-{my_user_id}")).except(socket.id.clone()).emit("dm-deleted", &json!({ "channelId": channel_id })).await;
-    // A big chat is erased in short turns, and everybody else gets on in between.
-    drop(membership);
-    if let Err(error) = crate::conversation_erase::finish_in_turns(&state.app, &channel_id).await {
-        warn!("[sio] delete-dm: {} is not completely erased yet: {}", channel_id, error);
-    }
+    Some(channel_id)
 }
 
 /// The delete itself. The caller holds the membership gate for writing, so

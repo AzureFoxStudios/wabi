@@ -79,6 +79,7 @@ export interface TurnCredentialPayload {
 	username: string;
 	credential: string;
 	expiresAt: number;
+	expiresInSeconds?: number;
 	relayId: number | null;
 	relayName: string | null;
 	source: MediaRelaySelectionSource;
