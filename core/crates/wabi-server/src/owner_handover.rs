@@ -6,16 +6,20 @@
 //!
 //! Bot keys do not end: a bot that stops by surprise helps nobody. The former
 //! owner may still have them, so the new owner is given the list of bots until
-//! each has a new key or they say that they know. The list is worked out when
-//! it is asked for; saved is only when the server changed hands.
+//! each has a new key or they say that they know. Saved is when the server changed
+//! hands and which key each bot had then (`KeyMade`: never a key or its hash). The
+//! list is worked out when it is asked for: the bots that still have that key. So a
+//! clock that was wrong hides none.
 //!
 //! `<data_dir>/owner_handover.json`. Missing: nothing to tell. Unreadable: the
 //! list cannot be given, and the next handover writes the file anew.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use tokio::sync::MutexGuard;
 
 use crate::{
+    bot_registry::{BotRegistry, KeyMade},
     error::{AppError, Result},
     nodes::NodeRegistry,
     sidecar_store::{SidecarError, SidecarStore},
@@ -36,12 +40,17 @@ struct Handover {
     /// They said that they know.
     #[serde(default)]
     known: bool,
+    /// Which key each bot had. A note from before this was kept has none, and is read by
+    /// the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keys: Option<BTreeMap<u64, KeyMade>>,
 }
 
 pub struct OwnerHandover {
     store: SidecarStore<Handover>,
     data_dir: String,
     nodes: NodeRegistry,
+    bots: BotRegistry,
 }
 
 /// What was noted before, to be put back when the server did not change hands
@@ -49,8 +58,8 @@ pub struct OwnerHandover {
 pub(crate) struct Before(Option<Handover>);
 
 impl OwnerHandover {
-    pub(crate) fn open(data_dir: &str, nodes: NodeRegistry) -> Self {
-        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), nodes }
+    pub(crate) fn open(data_dir: &str, nodes: NodeRegistry, bots: BotRegistry) -> Self {
+        Self { store: SidecarStore::open(data_dir, FILE), data_dir: data_dir.into(), nodes, bots }
     }
 
     /// Call this right before the new owner is saved. The caller holds the lock
@@ -64,7 +73,7 @@ impl OwnerHandover {
         crate::api::invites::end_all_of(&self.data_dir, former)?;
         self.nodes.expire_unused_tokens_of(former).await.map_err(|error| not_saved("The unused helper codes", error.to_string()))?;
         let before = Before(self.store.get().ok().map(|before| (*before).clone()));
-        let next = Handover { owner_user_id: owner, at_micros: chrono::Utc::now().timestamp_micros(), known: false };
+        let next = Handover { owner_user_id: owner, at_micros: chrono::Utc::now().timestamp_micros(), known: false, keys: Some(self.bots.keys_made()) };
         self.store.update_or_replace(|saved| *saved = next).map_err(|error| not_saved("The note about bot keys", error.to_string()))?;
         Ok(before)
     }
@@ -111,8 +120,12 @@ pub(crate) async fn old_keys(state: &AppState, owner: i64) -> Result<Vec<OldKey>
     if saved.known || saved.owner_user_id != owner {
         return Ok(vec![]);
     }
+    let old = match &saved.keys {
+        Some(then) => state.bot_registry.keys_still(then).await,
+        None => state.bot_registry.keys_older_than(saved.at_micros).await,
+    };
     let mut bots = vec![];
-    for (bot, key) in state.bot_registry.keys_older_than(saved.at_micros).await {
+    for (bot, key) in old {
         // Whose it is cannot be read: then it is named, to be on the safe side.
         if matches!(state.member_ais.of(bot), Ok(Some(_))) || state.ai_connections.holds_key(bot, &key).await {
             continue;

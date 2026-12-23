@@ -178,6 +178,58 @@ async fn the_new_owner_is_told_which_bot_keys_the_former_owner_may_still_have() 
     assert_eq!(keys_to_renew(&w, &w.person(w.milo)).await.len(), 2);
 }
 
+/// Which keys are old does not hang on the clock: one made while it was days ahead is
+/// told, and one made after the handover while it is behind is not.
+#[tokio::test]
+async fn a_wrong_clock_hides_no_old_bot_key_and_no_note_holds_a_key() {
+    let mut w = world().await;
+    let (ahead, right) = (w.bot("greeter", &[]).await, w.bot("weather", &[]).await);
+    let file = |w: &World, name: &str| w.dir.path().join(name);
+    let read = |w: &World, name: &str| -> Value { serde_json::from_slice(&std::fs::read(file(w, name)).unwrap()).unwrap() };
+    let mut bots = read(&w, "bots.json");
+    let three_days = 3 * 86_400_000_000_i64;
+    let made = bots["bots"][ahead.id.to_string()]["createdAtMicros"].as_i64().unwrap();
+    bots["bots"][ahead.id.to_string()]["createdAtMicros"] = json!(made + three_days);
+    std::fs::write(file(&w, "bots.json"), bots.to_string()).unwrap();
+    let hana_id = w.hana;
+    w = w.restart().await;
+    hand_over(&w, w.owner, hana_id).await;
+    let hana = w.person(hana_id);
+    let sorted = |mut ids: Vec<u64>| { ids.sort(); ids };
+    assert_eq!(sorted(keys_to_renew(&w, &hana).await), [ahead.id, right.id], "the key made while the clock was ahead");
+    assert_eq!(w.call(Method::GET, "/bot/rooms", &ahead.key, Value::Null).await.0, 200, "and it works");
+
+    // Only the file of keys knows anything about a key.
+    let note = std::fs::read_to_string(file(&w, "owner_handover.json")).unwrap();
+    for bot in [&ahead, &right] {
+        let hash = bots["bots"][bot.id.to_string()]["tokenHash"].as_str().unwrap();
+        assert!(!note.contains(hash) && !note.contains(bot.key.trim_start_matches("Bot ")));
+    }
+
+    // Renewed: gone from the list, also when the clock is far behind by then, and
+    // a bot made since is not in it.
+    w.state.bot_registry.rotate(ahead.id).await.unwrap().unwrap();
+    w.state.bot_registry.disable(right.id).await.unwrap();
+    w.state.bot_registry.rotate(right.id).await.unwrap().unwrap();
+    w.owner = hana_id;
+    let since = w.bot("newcomer", &[]).await;
+    let mut bots = read(&w, "bots.json");
+    for id in [ahead.id, right.id] { bots["bots"][id.to_string()]["rotatedAtMicros"] = json!(5); }
+    bots["bots"][since.id.to_string()]["createdAtMicros"] = json!(5);
+    std::fs::write(file(&w, "bots.json"), bots.to_string()).unwrap();
+    w = w.restart().await;
+    *w.state.owner_user_id.write().await = Some(hana_id as i64);
+    assert!(keys_to_renew(&w, &hana).await.is_empty(), "every key is new");
+
+    // A note from before this list was kept still compares times.
+    let mut old = read(&w, "owner_handover.json");
+    old.as_object_mut().unwrap().remove("keys").expect("the note lists the keys");
+    std::fs::write(file(&w, "owner_handover.json"), old.to_string()).unwrap();
+    w = w.restart().await;
+    *w.state.owner_user_id.write().await = Some(hana_id as i64);
+    assert_eq!(keys_to_renew(&w, &hana).await.len(), 3);
+}
+
 // ── A room that is hidden from the start ────────────────────────────────────
 
 async fn new_room(w: &World, who: u64, name: &str, more: Value) -> (u16, Value) {

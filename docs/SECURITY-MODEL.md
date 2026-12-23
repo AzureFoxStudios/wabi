@@ -434,9 +434,10 @@ handover, the operator's reset, a recovery code) the unused invitations of the f
 their unused pairing codes for helper machines of every kind and those of which nobody wrote
 down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an
 invitation is refused anyway unless the owner of today made it. People and machines that are in stay.
-Bot keys do not end, because a bot that stops by surprise helps nobody. The new owner gets the list of bots whose key
-is older than the handover (`GET /api/bot/keys-after-handover`), in Server Center › AI and as a message,
-until each has a new key or they say "I know". Bots that are switched off, members' own AIs and connected AI apps are not in it:
+Bot keys do not end, because a bot that stops by surprise helps nobody. The new owner gets the list of bots that still have
+the key they had at the handover (`GET /api/bot/keys-after-handover`), in Server Center › AI and as a message,
+until each has a new key or they say "I know". The handover notes which key each bot has (when it was made, never the key or
+its hash), so a clock that was wrong hides none. A note from before that is still read by its time. Bots that are switched off, members' own AIs and connected AI apps are not in it:
 nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
 **The password proof from the desktop app (same branch).** The desktop app's page is another
