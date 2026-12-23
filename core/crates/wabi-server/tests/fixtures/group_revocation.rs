@@ -780,6 +780,7 @@ async fn guest_deleted_by_idle_sweep_is_announced_like_a_group_removal() {
         group_call_sessions: Default::default(),
         breakout_rooms: Default::default(),
         roster_cache: Default::default(),
+        event_budgets: Default::default(),
     };
     sio.group_call_sessions.write().await.insert(
         f.id.into(),

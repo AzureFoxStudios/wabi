@@ -1,0 +1,1446 @@
+{
+ "about": "The end of every finding of the first sweep that was labelled confirmed, owner-question, unverified or inaccurate, of the entry points that stayed uncertain, and of what the whole-branch review left open. Written by an AI agent on 24 December 2026; no person has reviewed it. The backlog and test-gap findings are in the other chat's table. findings.json is unchanged. severity is the severity of the first sweep.",
+ "findings": [
+  {
+   "id": "albums#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Only who added an item, its uploader, the album's owner or higher staff takes it out.",
+   "test": [
+    "resource_ownership_contract.rs::another_channel_member_cannot_delete_album_items_they_did_not_add"
+   ],
+   "commit": "da74b14"
+  },
+  {
+   "id": "bot-reach#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A bot's key cannot change its display name.",
+   "test": [
+    "project_wiki_bot_contract.rs::bot_cannot_rename_itself_to_widen_its_trigger"
+   ],
+   "commit": "feb5593"
+  },
+  {
+   "id": "bot-reach#2",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A bot is refused before the room is even looked up.",
+   "test": [
+    "channel_access_contract.rs::bot_member_cannot_change_conversation_retention"
+   ],
+   "commit": "feb5593"
+  },
+  {
+   "id": "broadcast-leaks#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "News about a room goes only to accounts that may open it; new hidden rooms are hidden from the first moment.",
+   "test": [
+    "realtime_security_contract.rs::role_gated_channel_metadata_reaches_only_accounts_that_can_access_the_room"
+   ],
+   "commit": "7275e13"
+  },
+  {
+   "id": "dm-privacy#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Staff rank edits and renames nothing in a DM or group. Pinning there is for everybody in the chat (owner, answer 23).",
+   "test": [
+    "realtime_security_contract.rs::staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation",
+    "private_chat_choices_contract.rs::everyone_in_a_dm_or_group_pins_and_server_rank_adds_nothing"
+   ],
+   "commit": "0e7ed40"
+  },
+  {
+   "id": "execution-proxy#2",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Bringing back an unlinked project needs Lore admin rights, by any spelling and by any of the four ways (owner, answer 35).",
+   "test": [
+    "lore_capability_enforcement_contract.rs::linking_a_detached_repo_of_another_channel_is_refused",
+    "lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin"
+   ],
+   "commit": "636f95a, adba6ca"
+  },
+  {
+   "id": "execution-proxy#5",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The bundled relay refuses private, loopback and Docker addresses, also in their IPv6 spellings. The test reads the relay's settings; the refusal was not tried against a running relay.",
+   "test": [
+    "turn_configuration_contract.rs::coturn_relay_refuses_private_and_internal_peers_unless_listed"
+   ],
+   "commit": "c117b1e"
+  },
+  {
+   "id": "gap-guard-to-commit-atomicity#1",
+   "severity": "medium",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "Lore, office conversion and services ask for the rights, let go while the slow part runs, and ask again afterwards.",
+   "test": [
+    "lore_waiting_contract.rs::no_lore_request_lets_others_wait_for_the_lore_program",
+    "lore_waiting_contract.rs::packing_a_big_project_holds_nobody_up_and_gives_a_banned_person_nothing"
+   ],
+   "commit": "820ac47"
+  },
+  {
+   "id": "gap-name-canonicalisation#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A handle must be well formed and unused at sign-up. Accounts that shared one before keep it; the owner sees them in a list.",
+   "test": [
+    "first_boot_onboarding.rs::registration_refuses_duplicate_or_malformed_handles"
+   ],
+   "commit": "4ae8e4e"
+  },
+  {
+   "id": "gap-socketio-outside-rate-limit#1",
+   "severity": "medium",
+   "was": "unverified",
+   "end": "repaired",
+   "proof": "Each account has one budget for all its live connections. Too fast means waiting, far too fast means dropped and told.",
+   "test": [
+    "audit_closing_contract.rs::a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not",
+    "event_budget.rs::connecting_again_brings_no_full_bucket_and_others_have_their_own"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "guest-reach#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Guests are refused before the file is read.",
+   "test": [
+    "whiteboard_policy_security_contract.rs::guest_cannot_publish_whiteboard_image_or_font"
+   ],
+   "commit": "ef0a9c7"
+  },
+  {
+   "id": "lore-1#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Linking a name another room holds needs membership of that room, in every spelling.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::linking_another_channels_repo_requires_membership_of_that_channel",
+    "lore_capability_enforcement_contract.rs::linking_another_channels_repo_by_an_equivalent_spelling_is_refused"
+   ],
+   "commit": "c590da0, 636f95a"
+  },
+  {
+   "id": "lore-3#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Lore writes ask for timeout, mute and rules like every other write.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read"
+   ],
+   "commit": "b5639fb"
+  },
+  {
+   "id": "node-secrets#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Requests with a private-access mark are no console, and the commands are served only on a separate local port.",
+   "test": [
+    "checkpoint_operator_contract.rs::tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator"
+   ],
+   "commit": "d99f319, 88d8118"
+  },
+  {
+   "id": "push-messages#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The web route asks for the mute too.",
+   "test": [
+    "message_delivery_contract.rs::http_send_refuses_a_channel_muted_member_without_writing"
+   ],
+   "commit": "1c9922a"
+  },
+  {
+   "id": "push-messages#2",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A device belongs to the sign-in that registered it and ends with it. Not tried on a real phone.",
+   "test": [
+    "push_revocation_contract.rs::real_server_ban_stops_push",
+    "push_revocation_contract.rs::staff_reset_stops_push"
+   ],
+   "commit": "f5bc91d"
+  },
+  {
+   "id": "rest-socket-parity#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "An edit passes the same mute and word filters as a message.",
+   "test": [
+    "message_delivery_contract.rs::edit_holds_to_the_send_paths_mute_and_safety_rules"
+   ],
+   "commit": "0e7ed40"
+  },
+  {
+   "id": "rest-socket-parity#8",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Somebody timed out is not in a voice room at all; somebody muted or listening cannot start a share. The report of the first audit still calls this open; it was built on 22 December.",
+   "test": [
+    "realtime_security_contract.rs::a_listener_or_timed_out_person_cannot_start_a_peer_screen_share",
+    "realtime_security_contract.rs::server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room",
+    "channel_access_contract.rs::community_voice_never_relays_p2p_call_signaling"
+   ],
+   "commit": "0b8f9bc, 0264cef"
+  },
+  {
+   "id": "revocation-lifecycle#4",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A ban or a raised role removes the seat in the voice room, and both sides of a share must have access.",
+   "test": [
+    "realtime_security_contract.rs::channel_ban_drops_voice_roster_consent_for_screen_share_and_recording",
+    "realtime_security_contract.rs::raised_gate_drops_voice_roster_slot"
+   ],
+   "commit": "fc8fed3"
+  },
+  {
+   "id": "role-ladder#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Moving somebody else needs a higher rank than theirs.",
+   "test": [
+    "realtime_security_contract.rs::voice_relocation_refuses_targets_of_equal_or_higher_rank"
+   ],
+   "commit": "389018a"
+  },
+  {
+   "id": "role-ladder#2",
+   "severity": "medium",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Nobody edits another person's message unless they stand above them, the owner excepted (rank rule).",
+   "test": [
+    "realtime_security_contract.rs::staff_edit_reaches_only_authors_of_lower_rank"
+   ],
+   "commit": "44079512"
+  },
+  {
+   "id": "role-ladder#7",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Forum, gallery and incidents compare the rank with the author's.",
+   "test": [
+    "resource_ownership_contract.rs::forum_staff_reach_only_posts_by_lower_rank",
+    "resource_ownership_contract.rs::gallery_staff_reach_only_works_and_feedback_by_lower_rank",
+    "resource_ownership_contract.rs::incident_staff_edits_reach_only_reports_by_lower_rank"
+   ],
+   "commit": "7b8dcc0"
+  },
+  {
+   "id": "role-ladder#8",
+   "severity": "medium",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Making a bot, renewing its key and opening rooms to it ask for the password again (owner, answer 11).",
+   "test": [
+    "project_wiki_bot_contract.rs::bot_keys_and_grants_need_the_owner_password_step_up"
+   ],
+   "commit": "3b6b648"
+  },
+  {
+   "id": "sio-groups#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Who wrote a message is decided by the account number, not the name.",
+   "test": [
+    "realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message"
+   ],
+   "commit": "4922788"
+  },
+  {
+   "id": "sio-messages#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "As sio-groups#1.",
+   "test": [
+    "realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message"
+   ],
+   "commit": "4922788"
+  },
+  {
+   "id": "sio-voice-channels#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Both ways into a voice room keep the listen-only rule.",
+   "test": [
+    "channel_access_contract.rs::policy_listener_admitted_by_subscribe_cannot_publish_microphone_via_all_listening"
+   ],
+   "commit": "d762a7f"
+  },
+  {
+   "id": "sio-voice-moderation-breakout#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Moving oneself follows the rules of the room one goes to.",
+   "test": [
+    "realtime_security_contract.rs::self_move_cannot_bypass_destination_listen_only_policy",
+    "realtime_security_contract.rs::self_move_respects_destination_capacity_but_moderators_may_still_move_members"
+   ],
+   "commit": "a9e3af1"
+  },
+  {
+   "id": "sio-wiring-handlers-1#1",
+   "severity": "medium",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Only the owner changes the role of an admin, or an admin once the owner has switched that on.",
+   "test": [
+    "admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin"
+   ],
+   "commit": "6ee22b3"
+  },
+  {
+   "id": "wiki-gallery#1",
+   "severity": "medium",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "A wiki page is deleted by its author or higher staff (owner, answer 30).",
+   "test": [
+    "resource_ownership_contract.rs::wiki_page_deletion_is_left_to_its_author_or_higher_staff"
+   ],
+   "commit": "fd06cd6"
+  },
+  {
+   "id": "admin-2#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only the owner signs everybody out (rank rule 5).",
+   "test": [
+    "admin_rank_contract.rs::only_the_owner_signs_out_every_account"
+   ],
+   "commit": "0c7e2194"
+  },
+  {
+   "id": "albums#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Staff rank deletes no album in a private chat, and a timeout stops deleting.",
+   "test": [
+    "resource_ownership_contract.rs::album_delete_needs_write_access_and_staff_cannot_moderate_private_albums"
+   ],
+   "commit": "da74b14"
+  },
+  {
+   "id": "albums#4",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The name at an item comes from the server's own list of uploads, only for its own addresses.",
+   "test": [
+    "gallery_feedback_contract.rs::an_item_address_from_elsewhere_cannot_borrow_a_members_name"
+   ],
+   "commit": "da74b14"
+  },
+  {
+   "id": "bot-reach#4",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Off in every chat until its people switch it on, and each write is a line in the bot log (owner, answer 26).",
+   "test": [
+    "private_chat_choices_contract.rs::bots_work_in_a_private_chat_only_while_its_people_allow_it",
+    "bot_work_log_contract.rs::a_write_in_a_private_chat_has_one_line_and_names_no_chat"
+   ],
+   "commit": "b8d9316"
+  },
+  {
+   "id": "bot-reach#8",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "repaired",
+   "proof": "Newer private chats cannot be named to Lore at all. Older ones (made before 8 September 2026) now take in nothing while they are encrypted or waiting for it, and nothing of a bot that may not write there.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::a_private_chat_that_waits_for_encryption_takes_no_lore_files"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "bot-reach#9",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, answer 37: a bot that was given the right may approve, reject and merge.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "broadcast-leaks#4",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Whoever is invisible looks absent from the first moment.",
+   "test": [
+    "channel_access_contract.rs::invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave"
+   ],
+   "commit": "3c628a6"
+  },
+  {
+   "id": "channels#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Only the two people hear it.",
+   "test": [
+    "channel_access_contract.rs::dm_retention_change_reaches_only_the_participants"
+   ],
+   "commit": "85fbf4a"
+  },
+  {
+   "id": "channels#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The same answer for a DM of others and for none.",
+   "test": [
+    "channel_access_contract.rs::outsiders_cannot_tell_an_existing_dm_from_a_missing_one"
+   ],
+   "commit": "0ecee62"
+  },
+  {
+   "id": "channels#3",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "It asks for the right to write.",
+   "test": [
+    "channel_access_contract.rs::timed_out_member_cannot_change_conversation_retention"
+   ],
+   "commit": "0ecee62"
+  },
+  {
+   "id": "dm-privacy#4",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Private calls are left out of the staff list and closed only from inside (owner, answer 28).",
+   "test": [
+    "helper_resource_security_contract.rs::private_chat_media_rooms_are_left_out_of_the_room_list",
+    "helper_resource_security_contract.rs::private_chat_media_rooms_are_closed_from_inside_the_chat_only"
+   ],
+   "commit": "c07043d, 5978a50"
+  },
+  {
+   "id": "dm-privacy#8",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "repaired",
+   "proof": "The server owner could lock the others out of the board of a chat they share. In a private chat everybody in it draws now, whatever rule a board carries (rank rule 6).",
+   "test": [
+    "audit_closing_contract.rs::the_owners_rank_locks_nobody_out_of_a_private_chats_board"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "e2ee#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Only a person makes that choice.",
+   "test": [
+    "dm_encryption_contract.rs::a_bot_member_cannot_choose_server_readable_for_a_new_room"
+   ],
+   "commit": "e57bfb4"
+  },
+  {
+   "id": "forum-incidents#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Whoever asked, or a moderator, picks the answer, and nobody their own.",
+   "test": [
+    "resource_ownership_contract.rs::only_thread_author_or_moderator_can_choose_a_solution"
+   ],
+   "commit": "bda341b"
+  },
+  {
+   "id": "friends-privacy-community-lan#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Registered members only (owner, answer 8).",
+   "test": [
+    "lan_access_contract.rs::lan_helper_list_and_route_are_for_registered_members_only"
+   ],
+   "commit": "c977ad1"
+  },
+  {
+   "id": "gap-archive-export-restore-content#1",
+   "severity": "low",
+   "was": "unverified",
+   "end": "rule",
+   "proof": "The receipt guards the order of the steps and says nothing about where an archive comes from: docs/deployment/BACKUP_AND_RECOVERY.md. Whoever runs the command chooses the archive.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "gap-archive-export-restore-content#2",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "A restore writes a new sign-in key and signs everybody out at the first start (owner, answer 42). Bans made after the backup have to be set again; the guide says so.",
+   "test": [
+    "restore_sign_out_contract.rs::a_plain_restore_signs_everyone_out_with_an_unchanged_environment_key"
+   ],
+   "commit": "e9c6e71, 9a5e52f"
+  },
+  {
+   "id": "gap-archive-export-restore-content#3",
+   "severity": "low",
+   "was": "unverified",
+   "end": "rule",
+   "proof": "Without a profile there is no community to protect: this is the first restore on a new computer. Placing a foreign backup there takes the rights of the person at that computer.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "gap-consensus-recovery-transport#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Strangers no longer hold the places of real partners. A flood at the moment of publishing can still stop publishing until a restart, which is the safe side on purpose. Experimental, off by default.",
+   "test": [
+    "tests.rs::actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer"
+   ],
+   "commit": "3835e8d, add4812"
+  },
+  {
+   "id": "gap-consensus-recovery-transport#2",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "A passing error is waited out.",
+   "test": [
+    "tests.rs::transient_accept_errors_are_not_fatal"
+   ],
+   "commit": "3835e8d"
+  },
+  {
+   "id": "gap-guard-to-commit-atomicity#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Rights are asked again after each wait; nothing is announced for somebody banned meanwhile.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::a_promote_in_flight_when_the_author_is_banned_posts_no_announcement",
+    "lore_waiting_contract.rs::a_change_that_waited_for_another_one_is_asked_again"
+   ],
+   "commit": "fb05935, 820ac47"
+  },
+  {
+   "id": "gap-guard-to-commit-atomicity#3",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Asked again when the file has arrived, on every route.",
+   "test": [
+    "emoji_upload_contract.rs::ban_during_body_wait_refuses_emote_publication",
+    "whole_branch_review_contract.rs::a_request_begun_before_a_ban_or_a_new_key_does_not_end_after_it"
+   ],
+   "commit": "c20c75e, 408e7ee"
+  },
+  {
+   "id": "gap-guard-to-commit-atomicity#4",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "The key is held until the message is stored.",
+   "test": [
+    "project_wiki_bot_contract.rs::a_bot_post_admitted_before_disable_does_not_land_after_disable_returns"
+   ],
+   "commit": "f40b859"
+  },
+  {
+   "id": "gap-name-canonicalisation#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Names that only look like another are refused; invisible characters too (owner, answer 9).",
+   "test": [
+    "first_boot_onboarding.rs::profile_rename_refuses_newlines_and_invisible_characters",
+    "users.rs::preflight_refuses_a_lookalike_but_replays_stored_lookalikes"
+   ],
+   "commit": "4ae8e4e, 9363348"
+  },
+  {
+   "id": "gap-name-canonicalisation#3",
+   "severity": "low",
+   "was": "unverified",
+   "end": "waits-for-owner",
+   "proof": "No route of the product makes such a webhook, so nothing is sent today. Names are unique and look-alikes refused, so the name is no longer a disguise.",
+   "test": [],
+   "commit": "",
+   "question": "If Wabi ever offers outgoing webhooks, should they carry the number of the account that wrote?",
+   "recommended": "No: a mark that says \"written by a bot\", and no number, because the message goes to a stranger's server."
+  },
+  {
+   "id": "gap-name-canonicalisation#4",
+   "severity": "low",
+   "was": "unverified",
+   "end": "repaired",
+   "proof": "What a person writes carries the name they have now, not the one in a sign-in up to 15 minutes old.",
+   "test": [
+    "audit_closing_contract.rs::an_old_sign_in_writes_under_the_name_of_now"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "gap-socketio-outside-rate-limit#2",
+   "severity": "low",
+   "was": "unverified",
+   "end": "repaired",
+   "proof": "New live connections are limited for each address, and one that does not sign in is closed after 20 seconds instead of 45.",
+   "test": [
+    "rate_limit.rs::opening_live_connections_is_limited_and_open_ones_go_on"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "gap-socketio-outside-rate-limit#4",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "Membership is asked before the wait.",
+   "test": [
+    "realtime_security_contract.rs::non_member_whiteboard_join_does_not_wait_on_the_channel_gate"
+   ],
+   "commit": "eb013de"
+  },
+  {
+   "id": "gap-tauri-ipc-boundary#1",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "The tunnel asks for a key that only the app has, new for each connection. Tried in a window on Linux, not on Windows or macOS.",
+   "test": [
+    "tailcat_proxy.rs::a_closed_door_needs_the_key"
+   ],
+   "commit": "98d6861"
+  },
+  {
+   "id": "gap-tauri-ipc-boundary#2",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "One gate in front of every native command lets only the app's own page in the main window through.",
+   "test": [
+    "own_page.rs::an_outside_page_gets_nothing_in_any_window"
+   ],
+   "commit": "e0700be1"
+  },
+  {
+   "id": "gap-tauri-ipc-boundary#3",
+   "severity": "low",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "Release builds do not name the developer address. Not checked with a release build.",
+   "test": [
+    "mod.rs::release_host_cors_excludes_the_dev_origin"
+   ],
+   "commit": "15f5852"
+  },
+  {
+   "id": "guest-reach#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A guest is no \"member\" there.",
+   "test": [
+    "whiteboard_policy_security_contract.rs::custom_member_draw_role_excludes_guest_accounts"
+   ],
+   "commit": "ef0a9c7"
+  },
+  {
+   "id": "guest-reach#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Guests do not vote (owner, answer 6).",
+   "test": [
+    "forum_guest_vote_contract.rs::guest_forum_vote_is_refused_and_not_counted"
+   ],
+   "commit": "e99b284"
+  },
+  {
+   "id": "guest-reach#4",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, answer 7: guests may link a picture; it goes when they leave, and the owner can switch it off.",
+   "test": [
+    "guest_profile_images_contract.rs::guests_may_link_a_picture_until_the_owner_says_no"
+   ],
+   "commit": "241cd51"
+  },
+  {
+   "id": "guest-reach#5",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Registered members only (owner, answer 4).",
+   "test": [
+    "project_assistant_contract.rs::guests_cannot_request_or_control_assistant_runs"
+   ],
+   "commit": "b5a01bb"
+  },
+  {
+   "id": "guest-reach#6",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Closing guest access signs guests out (owner, answer 2).",
+   "test": [
+    "guest_admission_shutoff_contract.rs::closing_guest_access_signs_out_guests_with_or_without_a_socket"
+   ],
+   "commit": "eafd701"
+  },
+  {
+   "id": "guest-reach#7",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "As guest-reach#5.",
+   "test": [
+    "project_assistant_contract.rs::guests_cannot_request_or_control_assistant_runs"
+   ],
+   "commit": "b5a01bb"
+  },
+  {
+   "id": "identity-fields#4",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The name comes from the account.",
+   "test": [
+    "helper_resource_security_contract.rs::livekit_token_name_is_the_callers_username_not_the_body"
+   ],
+   "commit": "911c408"
+  },
+  {
+   "id": "lore-1#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Needs Lore admin rights (owner, answer 35).",
+   "test": [
+    "lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin"
+   ],
+   "commit": "adba6ca"
+  },
+  {
+   "id": "lore-2#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "As lore-3#1.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read"
+   ],
+   "commit": "b5639fb"
+  },
+  {
+   "id": "lore-2#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Guests change no Lore files unless a setting allows it (owner, answer 5). Bots go by the right they were given.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::guests_cannot_change_lore_files_unless_the_setting_allows_it"
+   ],
+   "commit": "302313d"
+  },
+  {
+   "id": "lore-3#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, answer 34: whoever has the lock right may break a lock.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "lore-4#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Both rooms are asked for timeout and rules.",
+   "test": [
+    "lore_capability_enforcement_contract.rs::a_member_timed_out_in_either_channel_cannot_promote"
+   ],
+   "commit": "b5639fb"
+  },
+  {
+   "id": "lore-4#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A deleted message is not found.",
+   "test": [
+    "lore_promote_membership_contract.rs::promote_refuses_an_attachment_of_a_deleted_message"
+   ],
+   "commit": "c590da0"
+  },
+  {
+   "id": "media#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Bots get none, and a relay password lasts two hours (owner, answer 22). Until then it goes on working after a ban.",
+   "test": [
+    "turn_configuration_contract.rs::bot_accounts_receive_no_turn_credentials_on_any_route"
+   ],
+   "commit": "8c51bb5, f513010"
+  },
+  {
+   "id": "nested-ids#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A withdrawn upload is refused.",
+   "test": [
+    "lore_promote_membership_contract.rs::promote_refuses_a_revoked_upload"
+   ],
+   "commit": "2749b23"
+  },
+  {
+   "id": "payments-1#1",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only the owner blocks an admin, nobody the owner.",
+   "test": [
+    "payments_projection_contract.rs::payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner"
+   ],
+   "commit": "88c7fb16"
+  },
+  {
+   "id": "payments-2#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "As payments-1#1, for lifting.",
+   "test": [
+    "payments_projection_contract.rs::payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner"
+   ],
+   "commit": "88c7fb16"
+  },
+  {
+   "id": "policy-bypass#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "A mute stops every kind of writing in its room (owner, answer 13).",
+   "test": [
+    "timeout_everywhere_contract.rs::a_mute_stops_every_write_in_its_channel_and_only_there"
+   ],
+   "commit": "5afd356"
+  },
+  {
+   "id": "policy-bypass#5",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Mute and deafen by staff hold in the breakout rooms (owner, answer 19).",
+   "test": [
+    "realtime_security_contract.rs::staff_voice_mute_and_deafen_in_a_main_room_hold_in_its_breakout_rooms"
+   ],
+   "commit": "9f77283"
+  },
+  {
+   "id": "policy-bypass#7",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "A deleted DM stays gone for who deleted it, and expired messages do not come back (owner, answer 24).",
+   "test": [
+    "channel_access_contract.rs::expired_messages_do_not_return_when_a_deleted_dm_is_reopened",
+    "private_chat_choices_contract.rs::a_reopened_dm_holds_nothing_from_before_the_delete_on_any_way_in"
+   ],
+   "commit": "d96d3e2, 3a3e82e"
+  },
+  {
+   "id": "project-runs#1",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only who asked, or higher staff, moves a request to another bot (owner, answer 32).",
+   "test": [
+    "project_assistant_contract.rs::only_the_requester_or_higher_staff_moves_a_run_to_another_bot"
+   ],
+   "commit": "b7e3841"
+  },
+  {
+   "id": "revocation-lifecycle#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Whoever is banned from the chat gets neither messages nor calls.",
+   "test": [
+    "message_delivery_contract.rs::a_channel_banned_dm_participant_receives_no_new_dm_messages",
+    "message_delivery_contract.rs::a_channel_banned_group_member_is_not_rung_for_a_group_call"
+   ],
+   "commit": "bca6844"
+  },
+  {
+   "id": "revocation-lifecycle#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Whoever loses access by the move is put out at once.",
+   "test": [
+    "realtime_security_contract.rs::attaching_a_voice_room_under_a_voice_parent_evicts_receivers_who_lose_access"
+   ],
+   "commit": "d9750d0"
+  },
+  {
+   "id": "revocation-lifecycle#3",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The game is left together with the group.",
+   "test": [
+    "realtime_security_contract.rs::group_kick_removes_the_removed_socket_from_the_group_game_room"
+   ],
+   "commit": "1f286d2"
+  },
+  {
+   "id": "revocation-lifecycle#7",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Ban, timeout, kick, sign-out and closing guest access ask the LiveKit helper to remove the person. Tried with a stand-in, never with a real LiveKit; experimental and off by default.",
+   "test": [
+    "livekit_removal_contract.rs::a_channel_ban_covers_the_room_and_its_breakouts",
+    "livekit_removal_contract.rs::a_voice_kick_asks_for_that_one_room_only"
+   ],
+   "commit": "5d1896b, 4b9f5f4"
+  },
+  {
+   "id": "revocation-lifecycle#8",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "A timeout closes every voice room of the community.",
+   "test": [
+    "realtime_security_contract.rs::a_timed_out_member_is_refused_by_a_voice_room_and_hears_nothing"
+   ],
+   "commit": "0264cef"
+  },
+  {
+   "id": "role-ladder#4",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Lifting needs a higher rank than the person's own.",
+   "test": [
+    "realtime_security_contract.rs::voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others"
+   ],
+   "commit": "9a238d8"
+  },
+  {
+   "id": "role-ladder#6",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only the owner makes an admin, with the password asked again (owner, answer 11).",
+   "test": [
+    "admin_role_contract.rs::making_an_admin_needs_a_recent_owner_step_up"
+   ],
+   "commit": "f85e8ff"
+  },
+  {
+   "id": "server-center-1#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "A report about oneself is not shown and cannot be closed (owner, answer 18).",
+   "test": [
+    "server_center_rank_contract.rs::a_reported_staff_member_cannot_open_the_report_about_them"
+   ],
+   "commit": "b11b269"
+  },
+  {
+   "id": "server-center-1#4",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, answer 17: moderators go on seeing every report. The question named messages from admin-only rooms.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "sio-calls#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Guests ring nobody (owner, answer 3). A member may ring a member; that alone opens no connection.",
+   "test": [
+    "message_delivery_contract.rs::a_guest_rings_nobody_but_may_join_a_running_group_call"
+   ],
+   "commit": "73cd684, fc67fb2"
+  },
+  {
+   "id": "sio-channel-ops#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Linking and unlinking voice rooms is for admins.",
+   "test": [
+    "realtime_security_contract.rs::moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories"
+   ],
+   "commit": "fd32a86"
+  },
+  {
+   "id": "sio-dm-moderation-badges#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "It asks for the right to write, and deletes only one's own side.",
+   "test": [
+    "channel_access_contract.rs::timed_out_dm_participant_cannot_delete_the_dm"
+   ],
+   "commit": "0ecee62"
+  },
+  {
+   "id": "sio-game#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "As revocation-lifecycle#3, for a room.",
+   "test": [
+    "realtime_security_contract.rs::channel_eviction_removes_the_evicted_socket_from_the_channel_game_room"
+   ],
+   "commit": "7fd5a10"
+  },
+  {
+   "id": "sio-game#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Game moves ask for timeout and rules. Giving up stays allowed.",
+   "test": [
+    "realtime_security_contract.rs::timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game",
+    "realtime_security_contract.rs::unacknowledged_rules_block_game_create_and_claim"
+   ],
+   "commit": "659a456"
+  },
+  {
+   "id": "sio-media-reactions-signaling-2#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "Only the people of that call hear it.",
+   "test": [
+    "realtime_security_contract.rs::recorder_disconnect_tells_only_the_call_audience_and_own_devices"
+   ],
+   "commit": "4a62ae7"
+  },
+  {
+   "id": "sio-media-reactions-signaling-2#3",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Each person chooses who may offer files, accepted friends at first (owner, answer 25). Answers count only for an offer that was made.",
+   "test": [
+    "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
+   ],
+   "commit": "6d174d8"
+  },
+  {
+   "id": "sio-messages#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Deleting needs a higher rank than the author's.",
+   "test": [
+    "staff_peer_actions_contract.rs::peer_sites_unchanged_when_off_missing_or_corrupt"
+   ],
+   "commit": "44079512"
+  },
+  {
+   "id": "sio-presence-inline#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "As broadcast-leaks#4, for the first list.",
+   "test": [
+    "channel_access_contract.rs::invisible_account_is_absent_from_other_rosters_but_sees_itself"
+   ],
+   "commit": "e10318d"
+  },
+  {
+   "id": "sio-wiring-handlers-1#2",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only the owner lifts a ban on an admin.",
+   "test": [
+    "realtime_security_contract.rs::unbanning_an_administrator_is_for_the_owner"
+   ],
+   "commit": "6ee22b36"
+  },
+  {
+   "id": "unauthenticated#6",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Guest access is off until it is switched on (owner, answer 1).",
+   "test": [
+    "first_boot_onboarding.rs::guest_login_is_refused_until_the_owner_turns_guest_access_on"
+   ],
+   "commit": "2601bda"
+  },
+  {
+   "id": "unauthenticated#7",
+   "severity": "low",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, answer 40: readable before sign-in and labelled so; a switch hides it.",
+   "test": [
+    "reference_desk_visibility_contract.rs::visitors_read_the_desk_until_it_is_switched_off_and_people_signed_in_always_do"
+   ],
+   "commit": "2ccf710"
+  },
+  {
+   "id": "workspace-present-conversion-notes#1",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "It asks for the right to write.",
+   "test": [
+    "resource_ownership_contract.rs::timed_out_member_cannot_write_conversation_notes_but_can_read"
+   ],
+   "commit": "c5d99dc"
+  },
+  {
+   "id": "workspace-present-conversion-notes#2",
+   "severity": "low",
+   "was": "confirmed",
+   "end": "closed",
+   "proof": "The room is asked before the owner of the presentation.",
+   "test": [
+    "workspace_contract.rs::presentation_owner_banned_from_channel_cannot_read_new_questions"
+   ],
+   "commit": "89240d9"
+  },
+  {
+   "id": "checkpoint-jobs#1",
+   "severity": "info",
+   "was": "inaccurate",
+   "end": "never-true",
+   "proof": "The first sweep missed a test that was there: it asks as nobody and from outside and gets 403.",
+   "test": [
+    "checkpoint_jobs.rs::full_router_publication_denials_precede_body_and_job_admission_during_pause"
+   ],
+   "commit": ""
+  },
+  {
+   "id": "dm-privacy#6",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "The list gives private chats as a number only (owner, answer 29).",
+   "test": [
+    "project_wiki_bot_contract.rs::bot_channel_list_counts_private_chats_without_naming_them"
+   ],
+   "commit": "3f0a147"
+  },
+  {
+   "id": "dm-privacy#9",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "The reset stays the way back in; it is written down and the member is told (owner, answer 10). Whoever resets could still sign in as them.",
+   "test": [
+    "account_credential_contract.rs::staff_reset_is_recorded_and_announced_until_the_member_sets_a_password"
+   ],
+   "commit": "269aa26"
+  },
+  {
+   "id": "field#1",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "repaired",
+   "proof": "Somebody who is no admin any more sees no positions. They may still end the session. Off by default.",
+   "test": [
+    "audit_closing_contract.rs::a_demoted_leader_no_longer_sees_where_people_are"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "gap-archive-export-restore-content#4",
+   "severity": "info",
+   "was": "unverified",
+   "end": "closed",
+   "proof": "The copy never gets the sign-in key (owner, answer 43). It still gets other secrets, as the guide says; experimental.",
+   "test": [
+    "instance_sidecars.rs::signing_key_is_never_a_sidecar"
+   ],
+   "commit": "2caa109"
+  },
+  {
+   "id": "gap-consensus-recovery-transport#3",
+   "severity": "info",
+   "was": "unverified",
+   "end": "rule",
+   "proof": "The design trusts enrolled partners, who may fail but do not cheat: docs/architecture/CHECKPOINT_AVAILABILITY_PROPOSAL.md. Experimental, off by default.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "gap-socketio-outside-rate-limit#3",
+   "severity": "info",
+   "was": "unverified",
+   "end": "rule",
+   "proof": "Blocked addresses are read from a file at the start, so no connection is open yet when a block begins. Nothing in the app writes one.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "gap-tauri-ipc-boundary#4",
+   "severity": "info",
+   "was": "unverified",
+   "end": "rule",
+   "proof": "Inside its own window the app is one program. What keeps foreign script out is the content policy, now held by a test.",
+   "test": [
+    "test_desktop_content_policy.py::test_no_foreign_script"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "nodes#3",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "Owner, 9 December: setting up helper machines stays with the owner and admins. A code of a banned or former admin lets nobody in.",
+   "test": [
+    "whole_branch_review_contract.rs::a_pairing_code_is_worth_what_its_maker_is_worth_now"
+   ],
+   "commit": "408e7ee"
+  },
+  {
+   "id": "policy-bypass#4",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Only moderators and above write in Announcement rooms (owner, answer 14).",
+   "test": [
+    "announcement_posting_contract.rs::a_member_cannot_post_edit_or_start_threads_in_an_announcement_channel",
+    "announcement_posting_contract.rs::only_staff_add_or_change_content_in_an_announcement_channel_by_rest"
+   ],
+   "commit": "2d6d247, 1736cd5"
+  },
+  {
+   "id": "public-invites-addons#3",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "Signed-in people only (owner, answer 39).",
+   "test": [
+    "workspace_contract.rs::addon_inventory_is_read_only_with_an_account_credential"
+   ],
+   "commit": "9f574d5"
+  },
+  {
+   "id": "rest-socket-parity#9",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "A muted person sends nothing, on both relays (owner, answer 20).",
+   "test": [
+    "realtime_security_contract.rs::live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recovers"
+   ],
+   "commit": "0b8f9bc"
+  },
+  {
+   "id": "server-center-2#2",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "closed",
+   "proof": "The list shows a room only to people who can open it or pick its role themselves (owner, answer 41).",
+   "test": [
+    "channel_access_contract.rs::welcome_lists_a_role_room_only_to_people_who_can_open_it_or_pick_its_role"
+   ],
+   "commit": "4e3067a"
+  },
+  {
+   "id": "sio-whiteboard#2",
+   "severity": "info",
+   "was": "owner-question",
+   "end": "rule",
+   "proof": "\"Desktop only\" is a hint for the app, not a lock; now said in docs/SECURITY-MODEL.md. Whoever pretends gains nothing they did not have.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "uncertain:GET /api/blobs/{hash}",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "Signed-in people and paired helper machines only (owner, answer 38). Any signed-in account that knows the fingerprint still gets the file; said in the plan.",
+   "test": [
+    "blobs.rs::blob_bytes_and_meta_refuse_a_caller_with_no_credential"
+   ],
+   "commit": "bf11fda"
+  },
+  {
+   "id": "uncertain:GET /api/blobs/{hash}/meta",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "As the download.",
+   "test": [
+    "blobs.rs::blob_bytes_and_meta_refuse_a_caller_with_no_credential"
+   ],
+   "commit": "bf11fda"
+  },
+  {
+   "id": "uncertain:GET /api/lan/discover",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "Registered members only (owner, answer 8).",
+   "test": [
+    "lan_access_contract.rs::lan_helper_list_and_route_are_for_registered_members_only"
+   ],
+   "commit": "c977ad1"
+  },
+  {
+   "id": "uncertain:socket:p2p-offer",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "The person offered to chooses who may (owner, answer 25).",
+   "test": [
+    "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
+   ],
+   "commit": "6d174d8"
+  },
+  {
+   "id": "uncertain:socket:p2p-answer",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "Passed on only between the two people of an offer that was made.",
+   "test": [
+    "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
+   ],
+   "commit": "6d174d8"
+  },
+  {
+   "id": "uncertain:socket:p2p-ice-candidate",
+   "severity": "-",
+   "was": "uncertain",
+   "end": "closed",
+   "proof": "As the answer.",
+   "test": [
+    "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
+   ],
+   "commit": "6d174d8"
+  },
+  {
+   "id": "whole-branch-review:reports-of-admin-rooms",
+   "severity": "medium",
+   "was": "open",
+   "end": "rule",
+   "proof": "Owner, answer 17: moderators go on seeing every report. The question named messages from admin-only rooms, so the two were decided together.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "whole-branch-review:word-filter-in-private-chats",
+   "severity": "low",
+   "was": "open",
+   "end": "waits-for-owner",
+   "proof": "Off until the owner switches word filters on for private chats. Staff can lift what a filter did there.",
+   "test": [],
+   "commit": "",
+   "question": "Should a word filter in a private chat only stop the message, and never shut somebody out of their own chat?",
+   "recommended": "Yes."
+  },
+  {
+   "id": "whole-branch-review:who-receives-donations",
+   "severity": "low",
+   "was": "open",
+   "end": "waits-for-owner",
+   "proof": "Any admin can today, which is not the careful side. It was left, because the change would take something away from admins. It matters only where payments or services are switched on.",
+   "test": [],
+   "commit": "",
+   "question": "Should only the owner change who receives donations, and give services to accounts?",
+   "recommended": "Yes for donations; services stay with admins."
+  },
+  {
+   "id": "whole-branch-review:albums-of-private-chats-counted",
+   "severity": "low",
+   "was": "open",
+   "end": "repaired",
+   "proof": "An album of a private chat answers an outsider like one that is not there.",
+   "test": [
+    "audit_closing_contract.rs::an_album_of_a_private_chat_answers_outsiders_like_a_missing_one"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "whole-branch-review:payer-banned",
+   "severity": "-",
+   "was": "suspected",
+   "end": "rule",
+   "proof": "Meant so: whoever is banned pays for nobody, and their shares end (docs/plans/2026-12-22-ai-guardrails.md). The owner can take the mark off.",
+   "test": [],
+   "commit": ""
+  },
+  {
+   "id": "whole-branch-review:stored-call-list",
+   "severity": "-",
+   "was": "suspected",
+   "end": "repaired",
+   "proof": "It was so: somebody banned from the room was shown as present and kept a place. They count as gone now.",
+   "test": [
+    "audit_closing_contract.rs::the_stored_call_list_shows_nobody_who_was_put_out"
+   ],
+   "commit": "ba8468ce"
+  },
+  {
+   "id": "whole-branch-review:crash-while-a-hidden-room-is-made",
+   "severity": "low",
+   "was": "suspected",
+   "end": "rule",
+   "proof": "Known and said in docs/SECURITY-MODEL.md: after a crash in that moment, look at the new room. Read, not tried.",
+   "test": [],
+   "commit": ""
+  }
+ ]
+}

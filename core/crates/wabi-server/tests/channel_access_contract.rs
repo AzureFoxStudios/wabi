@@ -783,6 +783,9 @@ async fn album_ids_resolve_to_their_persisted_channel_before_access() {
             ),
             (Method::DELETE, format!("/albums/{album}"), json!(null)),
         ] {
+            // Asked by its number, an album of a private chat answers an outsider like
+            // one that is not there, so nobody counts them.
+            let expected = if expected == StatusCode::FORBIDDEN && path.starts_with(&format!("/albums/{album}")) { StatusCode::NOT_FOUND } else { expected };
             let (status, body) = request(&app, method, &path, &token, payload).await;
             assert_eq!(status, expected, "{path}: {body}");
         }
@@ -829,6 +832,7 @@ async fn socket_policy_denies_removed_or_fabricated_membership_and_group_admin_o
         group_call_sessions: Default::default(),
         breakout_rooms: Default::default(),
         roster_cache: Default::default(),
+        event_budgets: Default::default(),
     };
     let group = channel(&state, member, ChannelKind::GroupDm).await;
     for uid in [outsider, owner] {
@@ -4950,7 +4954,8 @@ async fn outsider_typing_is_refused_and_never_broadcast() {
     // must be the member's.
     let seen = observer.event("typing").await;
     assert_eq!(seen["channelId"], group);
-    assert_eq!(seen["usernames"], json!([format!("user-{member}")]), "{seen}");
+    // The account's name of now; the sign-in of this fixture says `user-<id>`.
+    assert_eq!(seen["usernames"], json!(["member"]), "{seen}");
 }
 
 #[tokio::test]

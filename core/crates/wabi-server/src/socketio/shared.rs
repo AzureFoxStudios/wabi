@@ -2410,13 +2410,22 @@ mod socket_event_admission_tests {
         assert!(chunks.len() - 1 >= 98, "expected every handler, found {}", chunks.len() - 1);
         for chunk in &chunks[1..] {
             assert!(
-                chunk.contains("scoped_socket_event(") || chunk.contains("scoped_socket_event_then(") || chunk.contains("connect_gate_open("),
+                ["scoped_socket_event(", "scoped_socket_event_at(", "scoped_socket_event_then("].iter().any(|call| chunk.contains(call)) || chunk.contains("connect_gate_open("),
                 "handler body does not wait for the connect gate: {}",
                 chunk.lines().next().unwrap_or_default()
             );
         }
-        // The one with a second part runs its first part through the other.
+        // Only the sound and picture of calls go past the budget of the account; they have their own.
+        let free: Vec<&str> = chunks[1..].iter().filter(|chunk| chunk.contains("scoped_socket_event_at(0.0")).filter_map(|chunk| chunk.split('"').nth(1)).collect();
+        assert_eq!(free, ["wabidb-media"]);
+        // One place waits for the gate and takes the turn, before the event runs.
         let shared = include_str!("shared.rs");
+        let body = shared.split("async fn scoped_socket_event<").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(body.contains("scoped_socket_event_at(crate::event_budget::ORDINARY, operations, socket, future).await"), "{body}");
+        let body = shared.split("async fn scoped_socket_event_at<").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let place = |what: &str| body.find(what).unwrap_or_else(|| panic!("no {what} in {body}"));
+        assert!(place("connect_gate_open(&socket)") < place("budget.turn(cost)") && place("budget.turn(cost)") < place("instance_operations::scoped("), "{body}");
+        // The one with a second part runs its first part through the other.
         let body = shared.split("async fn scoped_socket_event_then<").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(body.contains("scoped_socket_event(operations.clone(), socket, async move {"), "{body}");
     }

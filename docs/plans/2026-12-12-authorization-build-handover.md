@@ -140,15 +140,11 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **password re-check for admin actions.** Which admin actions should need the password again?
   - Today: In place today, from these lines: an admin's password reset of an ordinary member needs the extra check (decision of 8 December). Which other admin actions need it is an open choice beyond the numbered questions.
   - Recommended: none is recorded.
-- **socket rate limits.** Two real findings about rate limits on the live connection: fix them, and how?
-  - Today: In place today: not fixed. They are among the 10 real findings still open after the second readings of 10 December, and they wait for the owner.
-  - Recommended: none is recorded.
-- **webhook author ids.** A real finding about webhook author ids: fix it, and how?
-  - Today: In place today: not fixed. It is among the 10 real findings still open after the second readings of 10 December, and it waits for the owner.
-  - Recommended: none is recorded.
-- **uncertain entry points.** Six entry points the unit review could not judge: are they acceptable as they are?
-  - Today: In place today: unchanged. Of 9 entry points judged 'uncertain', 3 were later judged sufficient and 6 wait for the owner. They are listed in results/uncertain.json.
-  - Recommended: none is recorded.
+- **socket rate limits.** Built on 24 December on the audit branch, with numbers the agent chose: see the [closing page](../audits/2026-12-24-audit-closing.md).
+- **webhook author ids.** If Wabi ever offers outgoing webhooks, should they carry the number of the account that wrote?
+  - Today: no route makes a webhook, so nothing is sent.
+  - Recommended: no number, only a mark that says "written by a bot".
+- **uncertain entry points.** All six are settled by your answers 8, 25 and 38: see the [closing page](../audits/2026-12-24-audit-closing.md).
 - **Merging the branch.** Should the newer part of the branch be merged?
   - Today: You merged the branch up to `f07d419` into `main` on 22 December (pull request 436), and it is live since that day. What was built after it is on the branch only.
   - Recommended: The file's order: owner answers built, real-device checks, CI, a human security review, then decide about merging. No alternative is given.

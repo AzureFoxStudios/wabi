@@ -645,6 +645,7 @@ async fn a_guest_who_is_away_during_a_notice_can_come_back() {
         group_call_sessions: Default::default(),
         breakout_rooms: Default::default(),
         roster_cache: Default::default(),
+        event_budgets: Default::default(),
     };
     let later = now_micros() + 10 * 60_000_000;
     assert_eq!(wabi_server::socketio::reap_disconnected_guests_at(&state, later).await, 0, "the sweep keeps it too");
