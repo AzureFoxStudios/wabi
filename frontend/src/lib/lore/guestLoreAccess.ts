@@ -10,3 +10,12 @@ export function guestMayChangeLoreFiles(
 ): boolean {
 	return !isGuestAccount(viewer) || allowed === true;
 }
+
+/** What the project page offers: the settings and the danger zone, branches and reviews, and files. */
+export function loreOffers(roleName: string, open: { preview: boolean; mirror: boolean; mayChange: boolean }) {
+	const role = roleName.toLowerCase();
+	const free = !open.preview && open.mayChange;
+	const canManage = free && ['owner', 'admin'].includes(role);
+	const canEdit = free && (canManage || role === 'developer');
+	return { canManage, canEdit, canWrite: free && !open.mirror && (canEdit || role === 'artist') };
+}

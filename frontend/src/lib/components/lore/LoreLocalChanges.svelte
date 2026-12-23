@@ -9,7 +9,7 @@
 	import { type Change, type Stage } from '$lib/loreLocalChanges';
 	import { LocalDetection, type DetectionStatus } from '$lib/loreLocalDetection';
 
-	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false }: { channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
+	let { channelId, projectName, serverUrl, accountId, onCounts, pullRequest = 0, onView, canCommit = false, mayPublish = true }: { mayPublish?: boolean; channelId: string; projectName: string; serverUrl: string; accountId: string; onCounts?: (value: { outgoing: number; incoming: number; conflicts: number }) => void; pullRequest?: number; onView?: (path: string) => void; canCommit?: boolean } = $props();
 	let workspace = $state<LocalWorkspace | null>(null);
 	let snapshot = $state<LocalSnapshot | null>(null);
 	let staged = $state<Record<string, Stage>>({});
@@ -51,8 +51,8 @@
 	let chosen = $derived((snapshot?.changes ?? []).filter((c) => ['added', 'modified', 'deleted'].includes(c.kind) && !held[c.path]));
 	let stagedCount = $derived(chosen.length);
 	$effect(() => { onCounts?.({ outgoing: outgoing.length, incoming: incoming.length, conflicts: conflicts.length }); });
-	let canPublish = $derived(!!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
-	let canStage = $derived(!busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
+	let canPublish = $derived(mayPublish && !!snapshot?.online && !snapshot.readOnly && !snapshot.reviewRequired && stagedCount > 0 && !!summary.trim());
+	let canStage = $derived(mayPublish && !busy && !snapshot?.readOnly && !snapshot?.reviewRequired);
 	// A folder that has never matched the server and only has files to receive: the first download.
 	let firstDownload = $derived(!!workspace && incoming.length > 0 && outgoing.length === 0 && conflicts.length === 0
 		&& Object.keys(workspace.state.baselines).length === 0);
