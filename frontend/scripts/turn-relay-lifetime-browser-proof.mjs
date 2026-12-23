@@ -79,7 +79,13 @@ try {
 	};
 	const sound = async (id, step) => {
 		const before = await Promise.all(people.map(page => page.evaluate(id => stats(id), id)));
-		await Promise.all(people.map((page, at) => page.waitForFunction(async ([id, count]) => (await stats(id)).audio > count + 20, [id, before[at].audio], { timeout: 30_000, polling: 500 }).catch(() => { throw new Error(`${step}: sound stopped at ${age()}`); })));
+		// Asked again and again from here: waitForFunction takes the promise of an async check for a yes.
+		await Promise.all(people.map(async (page, at) => {
+			for (const end = Date.now() + 30_000; (await page.evaluate(id => stats(id), id)).audio <= before[at].audio + 20;) {
+				if (Date.now() > end) throw new Error(`${step}: sound stopped at ${age()}`);
+				await pause(300);
+			}
+		}));
 	};
 	const viaRelay = async id => { for (const page of people) check((await page.evaluate(id => stats(id), id)).kinds.join() === 'relay,relay', 'the call does not run through the relay, so this proves nothing'); };
 
@@ -111,7 +117,7 @@ try {
 	check(late.found === 0 && late.errors.includes(401), `a new connection with the expired password found ${late.found} relay addresses (errors ${late.errors})`);
 	console.log(`  ${age()}: a new connection with the expired password is refused (401)`);
 
-	// What Wabi does when someone switches a camera on inside a call: the caller
+	// What Wabi does when the caller switches a camera on inside a call: the caller
 	// offers again on the open connection, the other side answers with a new
 	// connection and a fresh password.
 	await make(b, 'again', passwordFor(2, 600), false);

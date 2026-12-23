@@ -3223,9 +3223,14 @@ export async function handleCallOffer(
 	if (!wanted()) return;
 	const existing = peerConnections.get(getConnectionKey(senderId, 'call'));
 	if (existing && existing.channelId !== channelId && existing.pc.connectionState !== 'closed') return;
+	// In a direct call only the side that answered takes another offer. The side that made the
+	// connection keeps it: when both switch a camera on at once, giving way on both sides would leave
+	// no connection, and an older app does not accept the answer it would get.
+	if (!channelId && existing && !existing.answersOffer && existing.pc.connectionState !== 'closed') return;
 	const pc = createPeerConnection(senderId, username, 'call', socket, { channelId });
 	const key = getConnectionKey(senderId, 'call');
 	const offerState = peerConnections.get(key);
+	if (offerState) offerState.answersOffer = true;
 	if (offerState && channelId) {
 		offerState.channelId = channelId;
 	}

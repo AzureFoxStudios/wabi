@@ -13,6 +13,10 @@ test('the answering side keeps the caller\'s network addresses in a direct call'
 	expect(made).toBeGreaterThan(0);
 	expect(made).toBeLessThan(answer.indexOf('captureGroupAccess('));
 	expect(made).toBeLessThan(answer.indexOf('createPeerConnection('));
+	// Only the side that answered gives its connection up for another offer. What the two apps do
+	// when both switch a camera on is tried by the same script.
+	expect(answer).toContain('if (!channelId && existing && !existing.answersOffer &&');
+	expect(answer).toContain('offerState.answersOffer = true;');
 
 	const kept: unknown[] = [];
 	const state = { channelId: undefined, hasRemoteDescription: true, pc: { addIceCandidate: async (candidate: unknown) => { kept.push(candidate); } } } as unknown as PeerConnectionState;
