@@ -25,6 +25,10 @@ This branch is not merged or deployed. Both need the owner's explicit go-ahead.
 Known and left as it is:
 
 - Section tabs are not in this branch. They exist only in a mockup.
+- Over private access no pop-out window is offered: the tunnel's address is known to one window only
+  (`canOpenDetachedPanel`). Panels still float and dock. The tunnel check's pop-out is the test build's own window,
+  not one from `open_panel_window`.
+- The note about one paused AI and the hint about a closed tunnel in Lore's connect window were not looked at in a picture.
 - A save button inside a pop-out says that the file could not be saved. The app takes files only from the main
   window (`own_page.rs`). Read from the code, not tried.
 
@@ -100,7 +104,7 @@ there.
 | Desktop app, its Rust tests | 115 pass, 200 times in a row |
 | Desktop app, `desktop-panel-windows-smoke` (new) | passes |
 | Desktop app, `desktop-dead-ends-smoke` | 43 steps pass; the system's save window (4 steps) does not |
-| Desktop app, `desktop-tunnel-door-smoke` | 48 steps pass, a pop-out through a real tunnel among them; stops at the save window |
+| Desktop app, `desktop-tunnel-door-smoke` | the first 48 steps pass; stops at the save window, so the steps after it did not run: a dead tunnel, "every request had a key", "no log has the key" |
 | Desktop app, `desktop-own-pages-smoke` | all but a mouse click in a second window (1 step) |
 | Desktop app, `desktop-shell-native-smoke` | menu, server list, rail and Settings pass; stops at "Maximize window" |
 
