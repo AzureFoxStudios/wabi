@@ -16,12 +16,13 @@ class FakeLink {
 }
 
 /** A window with just what the module uses; `later` runs what waits for the end of an event. */
-function page(options: { frames?: string[]; origin?: string; open?: () => Promise<unknown>; guarded?: (url: URL) => boolean } = {}) {
+function page(options: { frames?: string[]; origin?: string; open?: () => Promise<unknown>; isFile?: (url: URL) => boolean } = {}) {
 	const listeners = new Map<string, (event: unknown) => void>();
 	const waiting: (() => void)[] = [];
 	const opened: string[] = [];
 	const native: unknown[][] = [];
-	let failures = 0;
+	const files: unknown[][] = [];
+	const failures: string[] = [];
 	const origin = options.origin ?? OWN;
 	const originalOpen = (...args: unknown[]) => { native.push(args); return 'window' as unknown as Window; };
 	const view = {
@@ -37,12 +38,13 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 	};
 	const stop = installOutsideLinks(view as unknown as Window & typeof globalThis, {
 		open: async (url) => { opened.push(url); await options.open?.(); },
-		failed: () => { failures += 1; },
-		guarded: options.guarded ?? (() => false)
+		failed: (place) => { failures.push(place); },
+		openFile: async (url, how) => { files.push([url, how]); },
+		isFile: options.isFile ?? (() => false)
 	});
 	return {
-		view, opened, native, listeners, stop, originalOpen,
-		failures: () => failures,
+		view, opened, files, native, listeners, stop, originalOpen,
+		failures,
 		click(attributes: Attributes, { type = 'click', button = 0, handled = false, tag = 'a' } = {}) {
 			const link = new FakeLink({ ...attributes }, tag);
 			const event = { type, button, defaultPrevented: false, composedPath: () => [{}, link, {}] };
@@ -56,20 +58,21 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 }
 
 describe('where an address belongs', () => {
-	test('only web addresses of another site leave the app', () => {
+	test('each kind of address has its place', () => {
 		const place = (address: string, own = OWN) => placeOf(new URL(address, `${own}/`), own, () => false);
 		expect(place('https://example.com/a')).toBe('browser');
 		expect(place('http://127.0.0.1:3001/invite/x')).toBe('browser');
-		for (const address of ['/privacy', '#part', 'mailto:a@example.com', 'tel:123', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1', 'file:///etc/passwd', 'steam://run/1']) {
+		for (const address of ['/privacy', '#part', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1', 'file:///etc/passwd', 'steam://run/1', 'smb://host.invalid/x', 'view-source:mailto:a@example.com']) {
 			expect(place(address)).toBe('leave');
 		}
+		for (const address of ['mailto:a@example.com', 'MAILTO:a@example.com?subject=x', 'tel:123']) expect(place(address)).toBe('system');
 		// Windows, where the app's own page is a web address.
 		expect(place('http://tauri.localhost/privacy', 'http://tauri.localhost')).toBe('leave');
 		expect(place('http://localhost:5173/privacy', 'http://localhost:5173')).toBe('leave');
 	});
 
-	test('a signed file link is a key and stays, whoever the server is', () => {
-		expect(placeOf(new URL(SIGNED), OWN)).toBe('keep');
+	test('a signed file link is a key and opens as a file, whoever the server is', () => {
+		expect(placeOf(new URL(SIGNED), OWN)).toBe('file');
 		expect(placeOf(new URL('https://wabi.example/uploads/a.png'), OWN)).toBe('browser');
 	});
 });
@@ -104,7 +107,7 @@ describe('clicks', () => {
 	test('our own pages, anchors, downloads and other schemes are left as they are', () => {
 		const at = page();
 		for (const attributes of [
-			{ href: '/privacy' }, { href: '#part' }, { href: 'mailto:a@example.com' }, { href: 'javascript:void 0' },
+			{ href: '/privacy' }, { href: '#part' }, { href: 'javascript:void 0' },
 			{ href: 'blob:tauri://localhost/1', download: 'a.txt' }, { href: 'data:text/plain,x' },
 			{ href: 'https://example.com/file.zip', download: '' }, { href: 'https://[broken' }
 		] as Attributes[]) {
@@ -121,18 +124,37 @@ describe('clicks', () => {
 		expect(at.opened).toEqual(['https://example.com/other']);
 	});
 
-	test('a guarded file is neither handed over nor loaded over the app', () => {
-		const at = page({ guarded: () => true });
+	test('a file is neither handed over nor loaded over the app, and opens in Wabi', () => {
+		const at = page({ isFile: () => true });
 		const link = at.click({ href: SIGNED });
 		expect(at.opened).toEqual([]);
+		expect(at.files).toEqual([[SIGNED, { view: true, name: undefined }]]);
 		expect(link.getAttribute('target')).toBe('_blank');
+		at.click({ href: SIGNED }, { handled: true });
+		expect(at.files.length).toBe(1);
+	});
+
+	test('"save this file" saves it instead of showing it', () => {
+		const at = page({ isFile: () => true });
+		at.click({ href: SIGNED, download: 'plan.png' });
+		at.click({ href: SIGNED, download: '' });
+		expect(at.files).toEqual([[SIGNED, { view: false, name: 'plan.png' }], [SIGNED, { view: false, name: undefined }]]);
+	});
+
+	test('mail and phone links go to the system, and a failure says so', async () => {
+		const at = page({ open: () => Promise.reject(new Error('no program')) });
+		expect(at.click({ href: 'mailto:a@example.com' }).getAttribute('target')).toBe('_blank');
+		at.click({ href: 'tel:+15550100' });
+		await Bun.sleep(0);
+		expect(at.opened).toEqual(['mailto:a@example.com', 'tel:+15550100']);
+		expect(at.failures).toEqual(['system', 'system']);
 	});
 
 	test('a browser that did not open is told to the person', async () => {
 		const at = page({ open: () => Promise.reject(new Error('no browser')) });
 		at.click({ href: 'https://example.com/' });
 		await Bun.sleep(0);
-		expect(at.failures()).toBe(1);
+		expect(at.failures).toEqual(['browser']);
 	});
 });
 
@@ -153,9 +175,10 @@ describe('window.open', () => {
 		expect(at.opened).toEqual([]);
 	});
 
-	test('a guarded file is not handed over', () => {
-		const at = page({ guarded: () => true });
+	test('a file is not handed over, and no viewer opens that could ask for this again', () => {
+		const at = page({ isFile: () => true });
 		expect(at.view.open(SIGNED, '_blank')).toBeNull();
+		expect(at.files).toEqual([[SIGNED, { view: false }]]);
 		expect([at.opened, at.native]).toEqual([[], []]);
 	});
 });
