@@ -284,3 +284,204 @@ async fn taking_an_item_out_leaves_the_file_open_everywhere_else() {
     assert_eq!(opens().await, StatusCode::OK);
     assert_eq!(std::fs::read(server.file("uploads").join(&name)).unwrap(), b"made-up picture bytes");
 }
+
+impl Album {
+    async fn arrange(&self, who: u64, ids: &[String]) -> (StatusCode, Value) {
+        self.server.call("PUT", &format!("{}/reorder", self.items()), who, json!({"itemIds": ids})).await
+    }
+
+    async fn arrange_refused(&self, who: u64, ids: &[String]) -> (StatusCode, Value) {
+        let seq = || self.server.state.wdb.engine().projection_state().applied_commit_seq();
+        let (before, listed) = (seq(), self.listed().await);
+        let answer = self.arrange(who, ids).await;
+        assert!(answer.0.is_client_error(), "{answer:?}");
+        assert_eq!((seq(), self.listed().await), (before, listed), "a refusal wrote something");
+        answer
+    }
+
+    /// The stored item as it was before the adder was recorded.
+    fn make_old(&self, item: &str) {
+        let state = self.server.state.wdb.engine().projection_state();
+        let mut old = AlbumItemsProjection::get_item(state, &self.id, item).unwrap().unwrap();
+        old.added_by_user_id = None;
+        state.insert("album_items", encode_key(&self.id, item), encode_record(&old), state.applied_commit_seq());
+    }
+}
+
+#[tokio::test]
+async fn the_order_of_an_album_is_saved_for_everybody() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(album.added(server.ben, "anna.png").await);
+    }
+    album.make_old(&ids[1]);
+    assert_eq!(album.listed().await, ids, "by age until somebody arranges it");
+    assert!(server.state.wdb.list_items(&album.id).await.unwrap().iter().all(|item| item.sort_order == 0));
+
+    let order: Vec<String> = [2, 1, 3, 0].map(|at: usize| ids[at].clone()).to_vec();
+    let (status, answer) = album.arrange(server.owner, &order).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, seen) = server.get(&album.items(), server.outsider).await;
+    assert_eq!(answer["items"], seen["items"], "the answer is what everybody gets");
+    assert_eq!(seen["items"].as_array().unwrap().iter().map(|item| item["id"].as_str().unwrap()).collect::<Vec<_>>(), order);
+    // Only the place changed: who added it stays, and an old item names nobody.
+    assert_eq!(seen["items"][0]["added_by"], server.ben);
+    assert!(seen["items"][1].get("added_by").is_none());
+    let state = server.state.wdb.engine().projection_state();
+    let version = |id: &str| state.get("album_items", &encode_key(&album.id, id)).unwrap()[14];
+    assert_eq!((version(&ids[1]), version(&ids[2])), (1, 2));
+
+    // The same order again writes nothing; one move writes one commit.
+    let seq = state.applied_commit_seq();
+    assert_eq!(album.arrange(server.owner, &order).await.0, StatusCode::OK);
+    assert_eq!(state.applied_commit_seq(), seq);
+    let back: Vec<String> = [0, 2, 1, 3].map(|at: usize| ids[at].clone()).to_vec();
+    assert_eq!(album.arrange(server.owner, &back).await.0, StatusCode::OK);
+    assert_eq!(state.applied_commit_seq(), seq + 1);
+    // As if the machine stopped now: the log alone has it.
+    let again = server.after_a_crash().await;
+    let listed: Vec<String> = again.state.wdb.list_items(&album.id).await.unwrap().into_iter().map(|item| item.item_id).collect();
+    assert_eq!(listed, back);
+}
+
+#[tokio::test]
+async fn a_new_item_goes_to_the_end_of_an_arranged_album() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let (a, b, c) = (album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await);
+    assert_eq!(album.arrange(server.owner, &[c.clone(), a.clone(), b.clone()]).await.0, StatusCode::OK);
+    let (d, e) = (album.added(server.outsider, "anna.png").await, album.added(server.ben, "anna.png").await);
+    assert_eq!(album.listed().await, [&c, &a, &b, &d, &e].map(String::clone));
+    // Also after the last one was taken out.
+    assert_eq!(album.take_out(server.owner, &e).await.0, StatusCode::NO_CONTENT);
+    let f = album.added(server.ben, "anna.png").await;
+    assert_eq!(album.listed().await, [c, a, b, d, f]);
+}
+
+#[tokio::test]
+async fn an_order_that_is_not_the_album_is_refused() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let (a, b, gone) = (album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await);
+    assert_eq!(album.take_out(server.owner, &gone).await.0, StatusCode::NO_CONTENT);
+    let other = server.state.wdb.create_album("channel", &album.room, "other", server.owner).await.unwrap();
+    let theirs = server.state.wdb.add_item(&other, "/uploads/anna.png", "x", None, None, None, server.owner).await.unwrap();
+    for ids in [
+        vec![], vec![&b], vec![&b, &b], vec![&b, &a, &a], vec![&b, &a, &gone], vec![&b, &gone], vec![&b, &theirs], vec![&b, &a, &theirs],
+    ] {
+        let ids: Vec<String> = ids.into_iter().cloned().collect();
+        let (status, body) = album.arrange_refused(server.owner, &ids).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{ids:?}: {body}");
+    }
+    let (status, body) = album.arrange_refused(server.owner, &vec![a.clone(); 201]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("200"), "{body}");
+}
+
+#[tokio::test]
+async fn only_the_albums_owner_and_staff_above_them_arrange_it() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let own = server.state.wdb.create_album("channel", &album.room, "of Anna", server.anna).await.unwrap();
+    let owners = album;
+    let annas = Album { server: Server { dir: tempfile::tempdir().unwrap(), state: owners.server.state.clone(), app: owners.server.app.clone(), bot_key: owners.server.bot_key.clone(), ..owners.server }, room: owners.room.clone(), id: own };
+    let server = &annas.server;
+    for album in [&owners, &annas] {
+        let (a, b) = (album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await);
+        let turned = [b, a];
+        // Not who added the items either.
+        for who in [server.ben, server.outsider, server.guest, server.bot] {
+            assert_eq!(album.arrange_refused(who, &turned).await.0, StatusCode::FORBIDDEN, "user {who}");
+        }
+    }
+    let turn = |album: &Album| { let state = server.state.clone(); let id = album.id.clone(); async move {
+        let mut ids: Vec<String> = state.wdb.list_items(&id).await.unwrap().into_iter().map(|item| item.item_id).collect();
+        ids.reverse();
+        ids
+    }};
+    assert_eq!(owners.arrange_refused(server.admin, &turn(&owners).await).await.0, StatusCode::FORBIDDEN, "the server owner's album");
+    for who in [server.anna, server.admin, server.owner] {
+        assert_eq!(annas.arrange(who, &turn(&annas).await).await.0, StatusCode::OK, "user {who}");
+    }
+}
+
+#[tokio::test]
+async fn an_album_owner_who_may_not_write_here_does_not_arrange_it() {
+    for reason in ["left", "timeout", "channel ban", "server ban", "mute", "announcements"] {
+        let mut album = Album::start(if reason == "announcements" { ChannelKind::Announcement } else { ChannelKind::Gallery }).await;
+        album.id = album.server.state.wdb.create_album("channel", &album.room, "of Anna", album.server.anna).await.unwrap();
+        let server = &album.server;
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            ids.insert(0, album.added(server.owner, "anna.png").await);
+        }
+        let lists = server.state.get_blacklist().await.unwrap();
+        match reason {
+            "left" => server.state.wdb.remove_channel_member(&album.room, server.anna).await.unwrap(),
+            "timeout" => server.restrict(&album.room, server.anna).await,
+            "channel ban" => lists.restrict_channel(&album.room, server.anna as i64, "ban", None).await.unwrap(),
+            "server ban" => lists.add_user(server.anna as i64, "test", None).await.unwrap(),
+            "mute" => server.state.wdb.mute_user(&album.room, server.owner, server.anna, chrono::Utc::now().timestamp_micros() + 600_000_000).await.unwrap(),
+            _ => {}
+        }
+        let (status, body) = album.arrange_refused(server.anna, &ids).await;
+        assert!([StatusCode::FORBIDDEN, StatusCode::NOT_FOUND, StatusCode::UNAUTHORIZED].contains(&status), "{reason}: {status} {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_bot_arranges_its_own_album_inside_its_limits() {
+    let mut album = Album::start(ChannelKind::Gallery).await;
+    album.id = album.server.state.wdb.create_album("channel", &album.room, "of the bot", album.server.bot).await.unwrap();
+    let server = &album.server;
+    let (a, b) = (album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await);
+    let policy = json!({"auth_policy": {"mode": "open", "allowGuest": true}, "bot_surface_limits": {"forumWaitAfter": 10, "writesPerMinutePerRoom": 1}});
+    std::fs::write(server.file("admin_policies.json"), policy.to_string()).unwrap();
+    assert_eq!(album.arrange(server.bot, &[b.clone(), a.clone()]).await.0, StatusCode::OK);
+    assert_eq!(album.arrange_refused(server.bot, &[a, b]).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// Each of these stores whole records. None may undo another.
+#[tokio::test(flavor = "multi_thread")]
+async fn arranging_adding_and_removing_at_once_loses_nothing() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    for _ in 0..15 {
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(album.added(server.owner, "anna.png").await);
+        }
+        let mut order = album.listed().await;
+        order.reverse();
+        let (arranged, removed, added) = tokio::join!(
+            album.arrange(server.owner, &order), album.take_out(server.owner, &ids[1]), album.added(server.ben, "anna.png"));
+        assert!([StatusCode::OK, StatusCode::CONFLICT].contains(&arranged.0), "{arranged:?}");
+        assert_eq!(removed.0, StatusCode::NO_CONTENT);
+        let listed = album.listed().await;
+        assert!(!listed.contains(&ids[1]), "a removed item came back");
+        assert!(listed.contains(&added));
+    }
+}
+
+/// The largest album that can be arranged, in one command.
+#[tokio::test]
+async fn two_hundred_items_are_arranged_at_once_and_one_more_is_too_many() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    for _ in 0..200 {
+        server.state.wdb.add_item(&album.id, "/uploads/anna.png", "x", None, None, None, server.ben).await.unwrap();
+    }
+    let mut order = album.listed().await;
+    order[1..].reverse();
+    let started = std::time::Instant::now();
+    assert_eq!(album.arrange(server.owner, &order).await.0, StatusCode::OK);
+    println!("200 items: {:?}", started.elapsed());
+    assert_eq!(album.listed().await, order);
+    let again = server.after_a_crash().await;
+    let listed: Vec<String> = again.state.wdb.list_items(&album.id).await.unwrap().into_iter().map(|item| item.item_id).collect();
+    assert_eq!(listed, order, "all or nothing, from the log");
+    order.push(album.added(server.ben, "anna.png").await);
+    assert_eq!(album.arrange_refused(server.owner, &order).await.0, StatusCode::BAD_REQUEST);
+}
