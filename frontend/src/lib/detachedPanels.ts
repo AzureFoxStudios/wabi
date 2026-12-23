@@ -7,7 +7,8 @@ import { _ } from '$lib/i18n';
 import { brandName } from '$lib/branding';
 import { channelIdOfPanel, channelPanelManifest } from './channelDockPanelIds';
 import { liftPanel } from './layoutStoreRightPanel';
-import { getServerUrl } from './serverUrl';
+import { getServerUrl, serverIsThisWindowsOnly } from './serverUrl';
+import { isDesktopTauri } from './tauri-platform';
 import type { Channel } from './socket-types';
 import { windowsEnabled } from './motion/animationQuality';
 import { toast } from './toast';
@@ -20,9 +21,15 @@ const STANDALONE: ReadonlySet<string> = new Set(['users', 'dms', 'notes', 'scrat
 type PanelKind = Pick<WorkspacePanelManifest, 'component' | 'source'>;
 const standsAlone = (panel: PanelKind): boolean => panel.source === 'core' && STANDALONE.has(panel.component);
 
-/** Settings › Layout & panels "Keep panels inline" (on by itself on weak devices) rules windows out. */
+/**
+ * Whether a window of its own would work, so that no menu offers one that does not. Settings › Layout
+ * & panels "Keep panels inline" (on by itself on weak devices) rules them out, and so does a server
+ * address that a new desktop window would not know.
+ */
+export const canOpenDetachedPanel = (): boolean => get(windowsEnabled) && !(isDesktopTauri() && serverIsThisWindowsOnly());
+
 export function canOpenInWindow(panel: PanelKind): boolean {
-	return standsAlone(panel) && get(windowsEnabled);
+	return standsAlone(panel) && canOpenDetachedPanel();
 }
 
 async function open(panel: WorkspacePanelManifest): Promise<boolean> {

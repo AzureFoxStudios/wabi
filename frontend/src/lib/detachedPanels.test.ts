@@ -1,9 +1,23 @@
-import { expect, mock, test } from 'bun:test';
+import { afterEach, expect, mock, test } from 'bun:test';
 import { readable } from 'svelte/store';
 
-mock.module('$app/environment', () => ({ browser: false, building: false, dev: false }));
+class Storage {
+	private items = new Map<string, string>();
+	getItem = (key: string) => this.items.get(key) ?? null;
+	setItem = (key: string, value: string) => { this.items.set(key, value); };
+	removeItem = (key: string) => { this.items.delete(key); };
+}
+const location = { origin: 'https://app.example', hostname: 'app.example', protocol: 'https:', port: '', pathname: '/', href: 'https://app.example/' };
+const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
+Object.assign(globalThis, { window: win, location, localStorage: new Storage(), sessionStorage: new Storage(), document: { visibilityState: 'visible', addEventListener() {}, documentElement: { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, style: { setProperty() {} } }, querySelector: () => null } });
+let desktop = false;
+mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
+mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isTauriRuntime: () => desktop }));
+mock.module('$lib/motion/animationQuality', () => ({ windowsEnabled: readable(true) }));
 mock.module('$lib/i18n', () => ({ _: readable((key: string) => key) }));
-const { readDetachedPanel } = await import('./detachedPanels');
+const { canOpenInWindow, readDetachedPanel } = await import('./detachedPanels');
+const { setConfiguredServerUrl } = await import('./serverUrl');
+const { channelPanelManifest } = await import('./channelDockPanelIds');
 
 // Regression: /detached?panel=channel:x&name=anything showed "anything" as the channel's name.
 test('the address says which channel, never what it is called', () => {
@@ -14,3 +28,16 @@ test('the address says which channel, never what it is called', () => {
 	expect(readDetachedPanel(new URL('https://app.example/detached?panel=users'))?.panel.label).toBe('People');
 	expect(readDetachedPanel(new URL('https://app.example/detached?panel=calls'))).toBeNull();
 });
+
+// Regression: such a window stopped at once and said that the main window had moved to another server.
+test('the desktop app offers no window while only this one knows the server; a pop-up takes the address along', () => {
+	const chat = channelPanelManifest({ id: 'c1', name: 'general' })!;
+	for (const [where, remembered, unremembered] of [[true, true, false], [false, true, true]] as const) {
+		desktop = where;
+		setConfiguredServerUrl('https://a.example', true);
+		expect(canOpenInWindow(chat)).toBe(remembered);
+		setConfiguredServerUrl('https://a.example', false);
+		expect(canOpenInWindow(chat)).toBe(unremembered);
+	}
+});
+afterEach(() => { desktop = false; });
