@@ -219,7 +219,7 @@ fn a_pause_or_a_new_day_starts_a_new_block() {
         message(2, "theo", "b", now),
         message(3, "theo", "c", now + GROUP_MS + 1),
     ];
-    let lines = stream_lines(&list, 60, 50, None);
+    let (lines, _) = stream_lines(&list, (60, 50), 0, None);
     let drawn: Vec<String> = lines
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -313,6 +313,14 @@ screen_test!(control_codes_in_a_message_never_reach_the_terminal, |app| {
 screen_test!(scrolled_up_says_how_many_are_below, |app| {
     app.focus = FocusPane::Center;
     app.msg_scroll = 1;
+    let screen = text(&app, 100, 30);
+    assert!(
+        screen.contains("On my way.") && !screen.contains("below"),
+        "all of it fits: {screen}"
+    );
+    let now = Local::now().timestamp_millis();
+    let list = app.messages.get_mut("ch_1").expect("channel");
+    list.splice(0..0, (10..50).map(|n| message(n, "theo", "Earlier.", now - 70_000)));
     let screen = text(&app, 100, 30);
     assert!(screen.contains("1 newer message below"), "{screen}");
     assert!(!screen.contains("On my way."));
@@ -552,3 +560,72 @@ screen_test!(a_file_preview_scrolls_and_closes, |app| {
     app.handle_key(KeyCode::Esc).expect("key");
     assert!(app.lore_preview.is_none());
 });
+
+// ── Reading back, and what is said about who can read along ─────────────────
+
+screen_test!(paging_back_shows_every_message_and_the_start_of_a_tall_one, |app| {
+    let now = Local::now().timestamp_millis();
+    let tall = (0..60).map(|n| format!("step-{n}.")).collect::<Vec<_>>().join("\n");
+    let mut list: Vec<Message> = (1..=40)
+        .map(|n| {
+            let sender = if n % 2 == 0 { "theo" } else { "nora" };
+            message(n, sender, &format!("line-{n}."), now - 60_000 + n)
+        })
+        .collect();
+    list.insert(20, message(99, "mira", &tall, now - 60_000 + 20));
+    app.messages.insert("ch_1".into(), list);
+    app.focus = FocusPane::Center;
+    let wanted: Vec<String> = (1..=40)
+        .map(|n| format!("line-{n}."))
+        .chain((0..60).map(|n| format!("step-{n}.")))
+        .collect();
+    for (w, h) in [(80, 24), (60, 16), (140, 40)] {
+        for (key, end) in [(KeyCode::PageUp, "line-1."), (KeyCode::PageDown, "line-40.")] {
+            let mut seen = text(&app, w, h);
+            for _ in 0..60 {
+                app.handle_key(key).expect("key");
+                seen.push_str(&text(&app, w, h));
+            }
+            let missed: Vec<_> = wanted.iter().filter(|m| !seen.contains(*m)).collect();
+            assert!(missed.is_empty(), "{w}×{h} {key:?} never shows {missed:?}");
+            assert!(text(&app, w, h).contains(end), "{w}×{h} {key:?} stops before {end}");
+        }
+        assert_eq!(app.msg_scroll, 0);
+    }
+});
+
+screen_test!(a_chat_the_server_can_read_says_so_at_every_width, |app| {
+    app.focus = FocusPane::Center;
+    let facts = |confidentiality: &str, e2ee: bool| ChannelPrivacy {
+        retention: "30d".into(),
+        confidentiality: confidentiality.into(),
+        e2ee,
+        private_conversation: true,
+    };
+    app.channels.push(channel("dm_1", "a-friend-with-a-long-name-and-then-some-more-of-it", ChannelKind::Dm));
+    app.active_channel = Some("dm_1".into());
+    for w in [60, 80, 119, 120, 140] {
+        app.channel_privacy = Some(facts("server_readable", false));
+        let screen = text(&app, w, 24);
+        assert!(screen.contains("server-readable") && !screen.contains("E2EE"), "{w}: {screen}");
+        // An older server names no policy; without encryption it can read along.
+        app.channel_privacy = Some(facts("", false));
+        assert!(text(&app, w, 24).contains("server-readable"), "{w}");
+        app.channel_privacy = None;
+        assert!(text(&app, w, 24).contains("privacy unknown"), "{w}");
+        app.channel_privacy = Some(facts("operator_blind_e2ee", true));
+        let screen = text(&app, w, 24);
+        assert!(screen.contains("experimental E2EE") && !screen.contains("server-readable"), "{w}: {screen}");
+        assert!(!screen.contains("operator-blind"), "{w}: that is not verified");
+    }
+});
+
+#[test]
+fn a_control_code_between_two_stars_is_harmless() {
+    for source in ["*\u{7}*", "a *\u{1b}* b `\u{7}` c", "**one*\u{7}* two", "*\t*"] {
+        for cells in [1, 2, 60] {
+            let lines = body_lines(source, cells, fg(p().text), None);
+            assert!(lines.iter().flat_map(|l| &l.spans).all(|s| !s.content.chars().any(char::is_control)));
+        }
+    }
+}

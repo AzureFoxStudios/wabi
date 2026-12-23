@@ -64,7 +64,8 @@ pub enum BgMsg {
         message: String,
     },
     /// The account behind a sign-in remembered from an earlier run.
-    WhoAmI(crate::api::WhoAmI),
+    /// `token`: the sign-in it was asked for. Another one may have taken its place since.
+    WhoAmI { token: String, me: crate::api::WhoAmI },
     ActionOk(String),
     Error(String),
     Info(String),
@@ -202,7 +203,10 @@ pub struct App {
     pub pending_server_logout: Option<ApiClient>,
     pub server_input: String,
     pub login_request_id: u64,
+    /// Lines the conversation is moved back from its newest one.
     pub msg_scroll: usize,
+    /// Width and height the conversation was last drawn in: what a page is.
+    pub stream_size: std::cell::Cell<(usize, usize)>,
     pub show_help: bool,
     /// Rows scrolled in a help page taller than the terminal.
     pub help_scroll: usize,
@@ -407,6 +411,7 @@ impl App {
             server_input: String::new(),
             login_request_id: 0,
             msg_scroll: 0,
+            stream_size: std::cell::Cell::new((0, 0)),
             show_help: false,
             help_scroll: 0,
             logs: VecDeque::with_capacity(LOG_CAP),
@@ -505,11 +510,14 @@ impl App {
 
     /// Failure changes nothing: the name stays, the role stays unknown.
     fn spawn_who_am_i(&self) {
+        let Some(token) = self.config.token.clone() else {
+            return;
+        };
         let api = self.api.clone();
         let tx = self.bg_tx.clone();
         tokio::spawn(async move {
             if let Ok(me) = api.who_am_i().await {
-                let _ = tx.send(BgMsg::WhoAmI(me)).await;
+                let _ = tx.send(BgMsg::WhoAmI { token, me }).await;
             }
         });
     }
@@ -1240,8 +1248,9 @@ impl App {
                         self.set_error(message);
                     }
                 }
-                BgMsg::WhoAmI(me) => {
-                    if let (Some(user), true) = (&mut self.user, self.config.token.is_some()) {
+                BgMsg::WhoAmI { token, me } => {
+                    let current = self.config.token.as_ref() == Some(&token);
+                    if let (Some(user), true) = (&mut self.user, current) {
                         user.id = me.user_id;
                         user.username = me.username;
                         if me.is_owner {
@@ -1592,8 +1601,8 @@ impl App {
             }
             KeyCode::Char('j') | KeyCode::Down => self.nav_channels(1),
             KeyCode::Char('k') | KeyCode::Up => self.nav_channels(-1),
-            KeyCode::PageUp => self.scroll_messages(8),
-            KeyCode::PageDown => self.scroll_messages(-8),
+            KeyCode::PageUp => self.scroll_messages(self.page()),
+            KeyCode::PageDown => self.scroll_messages(-self.page()),
             KeyCode::End => self.msg_scroll = 0,
             KeyCode::Enter => {
                 self.focus = FocusPane::Center;
@@ -1612,17 +1621,18 @@ impl App {
         self.mode = AppMode::Input;
     }
 
-    /// Positive goes back in time.
+    /// A page is what was on screen, less two lines to keep your place by.
+    fn page(&self) -> i32 {
+        self.stream_size.get().1.saturating_sub(2).max(1) as i32
+    }
+
+    /// In lines, so that nothing is skipped and a message taller than the screen can be read from
+    /// its start. Positive goes back in time.
     fn scroll_messages(&mut self, by: i32) {
-        let count = self
-            .active_channel
-            .as_ref()
-            .and_then(|id| self.messages.get(id))
-            .map_or(0, Vec::len);
         self.msg_scroll = self
             .msg_scroll
             .saturating_add_signed(by as isize)
-            .min(count.saturating_sub(1));
+            .min(crate::ui::last_scroll(self));
     }
 
     fn scroll_preview(&mut self, by: i32) {
@@ -1671,7 +1681,7 @@ impl App {
             _ => return,
         };
         match self.screen {
-            Screen::Chat => self.scroll_messages(wheel * 2),
+            Screen::Chat => self.scroll_messages(wheel * 3),
             Screen::Users => {
                 let last = self.filtered_users().len().saturating_sub(1);
                 self.selected_user = self.selected_user.saturating_add_signed(-wheel as isize).min(last);
@@ -2756,7 +2766,10 @@ pub(crate) mod tests {
         let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let me = || {
             let body = r#"{"userId":7,"username":"avery","email":null,"isGuest":false,"isBot":false,"createdAt":0,"isOwner":true}"#;
-            BgMsg::WhoAmI(serde_json::from_str(body).expect("the server's answer"))
+            BgMsg::WhoAmI {
+                token: "OLD-TOKEN".into(),
+                me: serde_json::from_str(body).expect("the server's answer"),
+            }
         };
         let (mut app, _) = signed_in_app("who").await;
         app.user = Some(User { id: 0, username: "avery".into(), handle: None, highest_role: None });
@@ -2769,6 +2782,14 @@ pub(crate) mod tests {
         app.bg_tx.try_send(me()).expect("queue");
         app.poll_bg();
         assert!(app.user.is_none());
+
+        // The answer about the account before this one comes after somebody else signed in.
+        app.config.token = Some("another-sign-in".into());
+        app.user = Some(User { id: 9, username: "nora".into(), handle: None, highest_role: None });
+        app.bg_tx.try_send(me()).expect("queue");
+        app.poll_bg();
+        assert!(!app.is_adminish());
+        assert_eq!(app.user.as_ref().map(|u| (u.id, u.username.as_str())), Some((9, "nora")));
     }
 
     #[tokio::test]

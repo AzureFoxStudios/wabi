@@ -15,6 +15,13 @@ fn clean(c: char) -> Option<char> {
     }
 }
 
+/// `s` without control characters; its line ends stay.
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| if c == '\n' { Some(c) } else { clean(c) })
+        .collect()
+}
+
 /// `s` in at most `max` cells, ending in `…` when something was cut.
 pub fn cut(s: &str, max: usize) -> String {
     let s: String = s.chars().filter_map(clean).collect();

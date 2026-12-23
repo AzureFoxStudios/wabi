@@ -777,8 +777,12 @@ fn render_messages(frame: &mut Frame, app: &App, main: Rect) {
         ));
     }
     let right = match &app.channel_privacy {
-        Some(privacy) if privacy.e2ee => vec![span("  E2EE", fg(p().seal))],
-        _ => Vec::new(),
+        Some(privacy) => {
+            let (words, color) = confidentiality(privacy);
+            vec![span(format!("  {words}"), fg(color))]
+        }
+        None if channel.kind == ChannelKind::Dm => vec![span("  privacy unknown", fg(p().mute))],
+        None => Vec::new(),
     };
     put(frame, row(inner, 0), vec![ends(left, right, cells)]);
     rule(frame, row(main, 1));
@@ -808,9 +812,10 @@ fn render_messages(frame: &mut Frame, app: &App, main: Rect) {
         .get(&channel.id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let shown = &messages[..messages.len().saturating_sub(app.msg_scroll)];
     let me = app.user.as_ref().map(|u| u.username.as_str());
-    let lines = stream_lines(shown, cells.min(MEASURE), stream.height as usize, me);
+    let size = (cells.min(MEASURE), stream.height as usize);
+    app.stream_size.set(size);
+    let (lines, below) = stream_lines(messages, size, app.msg_scroll, me);
     if lines.is_empty() {
         let text = if app.messages.contains_key(&channel.id) {
             "Nothing here yet. Press i to write the first message."
@@ -835,9 +840,9 @@ fn render_messages(frame: &mut Frame, app: &App, main: Rect) {
     let typing = app.typing_at_ms > 0
         && now_ms().saturating_sub(app.typing_at_ms) < 3_000
         && app.typing_channel.as_ref() == Some(&channel.id);
-    let news = if app.msg_scroll > 0 {
+    let news = if below > 0 {
         Some((
-            format!(" {} below · PgDn ", plural(app.msg_scroll, "newer message")),
+            format!(" {} below · PgDn ", plural(below, "newer message")),
             p().accent,
         ))
     } else if typing {
@@ -913,18 +918,30 @@ fn day_label(day: NaiveDate) -> String {
     }
 }
 
-/// The last `height` lines of a conversation. Built from the newest message up, so a long message
-/// can push older ones off the top but never the newest off the bottom.
+/// How far back the open conversation goes: with this many lines below, its first line is on top.
+pub fn last_scroll(app: &App) -> usize {
+    let Some(messages) = app.active_channel.as_ref().and_then(|id| app.messages.get(id)) else {
+        return 0;
+    };
+    let (cells, height) = app.stream_size.get();
+    let me = app.user.as_ref().map(|u| u.username.as_str());
+    let (lines, _) = stream_lines(messages, (cells, usize::MAX), 0, me);
+    lines.len().saturating_sub(height)
+}
+
+/// The last `height` lines of a conversation with `scroll` lines left below them, and how many
+/// messages are not on screen to their end for it. Built from the newest message up, so a long
+/// message can push older ones off the top but never the newest off the bottom.
 fn stream_lines(
     messages: &[Message],
-    cells: usize,
-    height: usize,
+    (cells, height): (usize, usize),
+    scroll: usize,
     me: Option<&str>,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, usize) {
     let mut blocks: Vec<Vec<Line<'static>>> = Vec::new();
     let mut total = 0;
     for (i, message) in messages.iter().enumerate().rev() {
-        if total >= height {
+        if total >= height.saturating_add(scroll) {
             break;
         }
         let before = i.checked_sub(1).map(|j| &messages[j]);
@@ -979,14 +996,27 @@ fn stream_lines(
         total += block.len();
         blocks.push(block);
     }
+    // A window that grew, or a list that got shorter: never past the first line.
+    let scroll = scroll.min(total.saturating_sub(height));
+    let mut under = 0;
+    let below = blocks
+        .iter()
+        .take_while(|block| {
+            under += block.len();
+            under - block.len() < scroll
+        })
+        .count();
     let mut lines: Vec<Line<'static>> = blocks.into_iter().rev().flatten().collect();
+    lines.truncate(total - scroll);
     lines.drain(..lines.len().saturating_sub(height));
-    lines
+    (lines, below)
 }
 
 /// A message's words as lines of at most `cells`. Bold and code look like it instead of showing
 /// their marks, links and your own name stand out, quotes step back. A mark with no partner is text.
 fn body_lines(text: &str, cells: usize, style: Style, me: Option<&str>) -> Vec<Line<'static>> {
+    // Before counting: a control code between two stars would leave a pair nobody counted.
+    let text = crate::text::plain(text);
     let mut lines = Vec::new();
     let (mut strong, mut code) = (false, false);
     let mut marks = (text.matches("**").count(), text.matches('`').count());
@@ -1066,12 +1096,13 @@ fn word_spans(text: &str, style: Style, me: Option<&str>) -> Vec<Span<'static>> 
         .collect()
 }
 
-/// The server's own wording for who can read a channel. Labels, not promises made here.
+/// Who can read a channel, from the server's policy for it. Its encryption is not independently
+/// verified, so it is never called more than experimental.
 fn confidentiality(privacy: &crate::api::ChannelPrivacy) -> (String, Color) {
     let words = match privacy.confidentiality.as_str() {
-        "operator_blind_e2ee" => "operator-blind E2EE room".to_string(),
+        "operator_blind_e2ee" => "experimental E2EE".to_string(),
         "server_readable" => "server-readable".to_string(),
-        "" if privacy.e2ee => "operator-blind E2EE room".to_string(),
+        "" if privacy.e2ee => "experimental E2EE".to_string(),
         "" => "server-readable".to_string(),
         other => other.to_string(),
     };
