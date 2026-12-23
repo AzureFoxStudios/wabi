@@ -46,7 +46,7 @@ const STORED_USERNAME_KEY_PREFIX = 'wabi_username:';
 const STORED_DB_USER_ID_KEY_PREFIX = 'wabi_db_user_id:';
 
 const hydratedServerScopes = new Set<string>();
-const sessionClearListeners = new Set<(server: string) => void>();
+const sessionClearListeners = new Set<(server: string, signIn: string | null) => void>();
 const sessionGenerations = new Map<string, number>();
 
 /** Distinguish logout/re-login to the same account from the previous session. */
@@ -54,8 +54,37 @@ export function authSessionGeneration(serverUrl?: string | null): number {
 	return sessionGenerations.get(resolveServerScope(serverUrl)) ?? 0;
 }
 
-/** Explicit session boundaries also retire memory owned by unmounted surfaces. */
-export function onAuthSessionCleared(listener: (server: string) => void): () => void {
+/** What this app may read of its own access token. It proves nothing; only the server checks it. */
+function tokenClaims(token: string | null): { jti?: unknown; username?: unknown } | null {
+	try {
+		const body = token!.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+		const bytes = Uint8Array.from(atob(body + '='.repeat((4 - (body.length % 4)) % 4)), (char) => char.charCodeAt(0));
+		return JSON.parse(new TextDecoder().decode(bytes));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Which sign-in this tab uses: the same after a renewal, another one for another person or a second
+ * sign-in. Null without a token, or with one from a server that does not name its sign-ins.
+ */
+export function currentSignInId(serverUrl?: string | null): string | null {
+	const jti = tokenClaims(getAuthToken(serverUrl))?.jti;
+	return typeof jti === 'string' && jti.includes('.') ? jti.slice(0, jti.indexOf('.')) : null;
+}
+
+/** The name in this tab's own token: the stored one is shared by all tabs, whoever is signed in there. */
+export function signedInUsername(serverUrl?: string | null): string | null {
+	const name = tokenClaims(getAuthToken(serverUrl))?.username;
+	return typeof name === 'string' ? normalizeSecret(name) : null;
+}
+
+/**
+ * Explicit session boundaries also retire memory owned by unmounted surfaces. `signIn` is the
+ * sign-in that was cleared, as `currentSignInId` names it.
+ */
+export function onAuthSessionCleared(listener: (server: string, signIn: string | null) => void): () => void {
 	sessionClearListeners.add(listener);
 	return () => { sessionClearListeners.delete(listener); };
 }
@@ -353,6 +382,7 @@ export function clearStoredIdentity(serverUrl?: string | null): void {
 
 export function clearAuthSession(serverUrl?: string | null): void {
 	const server = resolveServerScope(serverUrl);
+	const signIn = currentSignInId(serverUrl);
 	sessionGenerations.set(server, authSessionGeneration(server) + 1);
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
@@ -368,7 +398,7 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	// or a 30-day refresh token survives in sessionStorage after "logout".
 	clearRefreshToken(serverUrl);
 	for (const listener of sessionClearListeners) {
-		try { listener(server); }
+		try { listener(server, signIn); }
 		catch { console.error('Session memory cleanup failed'); }
 	}
 }

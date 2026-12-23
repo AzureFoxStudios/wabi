@@ -2746,7 +2746,7 @@
     "confirm_private_chat": "“{name}” is a private chat you are not in. Remove this file for everyone in it? This removal is logged on the server.",
     "err_delete": "Could not delete file.",
     "hero_title": "Know what is actually on the server.",
-    "hero_body": "Uploads are grouped by purpose, with their original name, owner/channel metadata, revocation state, and whether bytes still exist on disk.",
+    "hero_body": "Uploads are grouped by purpose, with revocation state and whether bytes still exist on disk. Admins are not shown files that others put in private chats the admin is not in; whoever runs the server can still read them on disk.",
     "scanning": "Scanning…",
     "refresh": "Refresh",
     "recorded": "Recorded uploads",
@@ -2767,7 +2767,10 @@
     "bytes_missing": "Bytes missing",
     "revoked": "Revoked",
     "revoke": "Revoke",
-    "delete_bytes": "Delete bytes"
+    "delete_bytes": "Delete bytes",
+    "private_hidden": "Not listed: {count}. These files are in private chats you are not in or have deleted. The totals above count them, for all types. Only the server owner sees them here.",
+    "private_hidden_only": "Every recorded file is in a private chat you are not in or have deleted. The totals above count them, but they are not listed here.",
+    "empty": "No uploads recorded yet."
   },
   "storage_settings": {
     "not_ready": "Not ready yet. Check again once {brand} has connected.",
@@ -3256,7 +3259,8 @@
     "resetting_status": "Resetting password…",
     "resetting": "Resetting…",
     "reset": "Reset password",
-    "your_password": "Your own password (confirms this action)"
+    "your_password": "Your own password (confirms this action)",
+    "recorded": "They are told at their next sign-in that staff reset their password, and the server owner can see that you did it."
   },
   "cal": {
     "edit_series": "Edit recurring series",
@@ -3759,7 +3763,10 @@
     "reset_shape": "Reset shape",
     "import_preset": "Import preset…",
     "export_preset": "Export preset",
-    "ringtone_volume": "Ringtone volume"
+    "ringtone_volume": "Ringtone volume",
+    "server_dropped_installed": "The server is not sending alerts to this device while {brand} is closed. Switch it on to get them.",
+    "server_dropped_tab": "The server is not sending alerts to this browser while {brand} is closed. Turn Notifications off and on again to get them.",
+    "server_unchecked": "The server could not be asked whether alerts reach this device while {brand} is closed. Open this page again later."
   },
   "cch": {
     "ai": "AI can use this channel ({names})",
@@ -6069,7 +6076,7 @@
     "modal_restore": "Restore this snapshot?",
     "modal_pause": "Pause community connections?",
     "confirm_lan": "This opens an unencrypted HTTP listener on this computer. Only continue on a trusted private network. People on that network can reach the login page; they still need an account or invitation. Router forwarding, HTTPS and calls are separate.",
-    "confirm_restore": "Current members will disconnect. The selected snapshot becomes the active community; the previous data is kept for recovery. Changes made after the snapshot remain only in that preserved copy. Everyone, including you, is signed out and must sign in again with the password they had when the snapshot was taken. Lore connect tokens (wabi-sync logins) made before the restore stop working too; run wabi-sync login again. These come back as they were in the snapshot: bans, role and password changes, bot keys revoked since (they work again), invites revoked since, and recovery codes used since. Repeat those changes after restoring: ban again, revoke the bot keys again and give out new recovery codes. Notifications stop on every device; each person turns them on again after signing in.",
+    "confirm_restore": "Current members will disconnect. The selected snapshot becomes the active community; the previous data is kept for recovery. Changes made after the snapshot remain only in that preserved copy. Everyone, including you, is signed out and must sign in again with the password they had when the snapshot was taken. Lore connect tokens (wabi-sync logins) made before the restore stop working too; run wabi-sync login again. These come back as they were in the snapshot: bans, role and password changes, bot keys revoked since (they work again), invites revoked since, and recovery codes used since. Repeat those changes after restoring: ban again, revoke the bot keys again and give out new recovery codes. No device gets notifications until its person signs in again on it. Alerts while the app is closed (background push) then usually come back by themselves on a device that still allows notifications; if they do not, turn Notifications off and on again in Settings › Notifications.",
     "confirm_backup": "Members will briefly disconnect while a complete backup is copied and verified. Hosting resumes afterward if it was running.",
     "confirm_stop": "Members will disconnect until you start hosting again. Your saved community stays on this computer.",
     "confirm_restart": "Members will briefly disconnect while the server restarts. Saved data stays in place.",
@@ -6092,7 +6099,7 @@
     "err_clipboard": "Clipboard access was refused. Select and copy the invitation below.",
     "busy_updating": "Updating your community",
     "msg_snapshot_saved": "Snapshot saved. To protect against drive failure, stop hosting and copy the entire hosting folder to another drive.",
-    "msg_snapshot_restored": "Snapshot restored. Every person has been signed out; sign in again with your password. Notifications are off on every device until each person turns them on again. Bot keys work as they did in the snapshot. Previous data was preserved in the recovery folder.",
+    "msg_snapshot_restored": "Snapshot restored. Every person has been signed out; sign in again with your password. Notifications reach a device again once its person signs in on it; if alerts while the app is closed do not return, turn Notifications off and on again in Settings › Notifications. Bot keys work as they did in the snapshot. Previous data was preserved in the recovery folder.",
     "community_ph": "Our little corner"
   },
   "msg_item": {
@@ -7656,7 +7663,8 @@
     "timeouts_lifted_none": "No timeout was active. Nothing changed.",
     "handling_label": "Moderators can handle reports",
     "handling_desc": "On: moderators and admins take, resolve, dismiss and act on reports. Off: only admins and the owner do. Moderators always see every report except one about their own message, and can add staff comments.",
-    "admins_handle_note": "On this server, admins handle reports. You can read reports and add staff comments."
+    "admins_handle_note": "On this server, admins handle reports. You can read reports and add staff comments.",
+    "own_case_note": "This report is about your message. Another staff member handles it, and its details are not shown to you."
   },
   "privacy_page": {
     "meta_description": "Privacy information for the Wabi open-source communication project and the default Wabi distribution.",
@@ -8014,7 +8022,12 @@
     "change_password": "Change Password",
     "later": "Later",
     "import_title": "Import Profile",
-    "import": "Import"
+    "import": "Import",
+    "signout_not_confirmed": "Signed out in this browser or app. The server did not confirm it: there, this sign-in may still be active, and notifications may still reach this device. To end it for certain, change your password once you can reach the server; that also signs out your other devices.",
+    "signout_not_confirmed_guest": "You left in this browser or app. The server did not confirm it, so your guest visit may stay open there for a while.",
+    "staff_reset_title": "A staff member reset your password",
+    "staff_reset_message": "Your password on this server was reset by a staff member on {date}. If you did not ask for this, tell the server owner and choose a new password. You see this at each sign-in until you choose a password of your own.",
+    "signed_out_in_another_tab": "You signed out in another tab."
   },
   "switcher": {
     "remove_title": "Remove {name} from saved servers?",
@@ -9502,5 +9515,17 @@
     "value_word_filters_for_admins_full": "The same as for members",
     "home_admin_channels": "Admin › Channels",
     "home_admin_users": "Admin › People"
+  },
+  "staff_resets": {
+    "title": "Password resets by staff",
+    "hint": "Only you, the owner, see this list. It never contains a password.",
+    "loading": "Loading password resets…",
+    "none": "No staff member has reset a password.",
+    "load_failed": "The list could not be loaded.",
+    "row": "{actor} reset the password of {target}",
+    "open": "they still use the password staff set",
+    "closed": "they have chosen their own password since",
+    "show_all": "Show all {count}",
+    "show_fewer": "Show fewer"
   }
 }

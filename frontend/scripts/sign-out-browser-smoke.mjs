@@ -1,0 +1,192 @@
+// Signing out in the web app ends that sign-in on the server, with its other tabs, and nothing else:
+// other devices, other people in the same browser and other saved servers stay signed in. When the
+// server cannot be reached the screen signs out all the same and says what is still signed in.
+// WABI_SMOKE_SCREENSHOTS names a folder for pictures.
+import assert from 'node:assert/strict';
+import { emptyServer } from './disposable-server.mjs';
+import { apiOf, startApp } from './signed-in-page.mjs';
+import { openSettings } from './smoke-shell.mjs';
+
+const app = await startApp();
+const { api } = app;
+const other = await emptyServer();
+const loginPage = (page) => page.locator('.login-container');
+const warning = (page) => page.locator('.login-notice');
+
+async function signOut(page) {
+	const settings = await openSettings(page, 'Notifications');
+	await settings.locator('.settings-signout').click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out' }).click();
+}
+/** The steps share the server and the browser, and nothing else: they run three at a time. */
+const steps = [];
+const step = (name, run) => steps.push([name, run]);
+
+try {
+	const owner = await api.register('owner_fixture');
+	assert.equal((await api('/admin/policies/auth_policy', { token: owner.token, body: { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false } })).status, 200);
+	await api.register('member_fixture');
+	await api.register('second_fixture');
+
+	step('two tabs of one sign-in, and another device', async () => {
+		const here = await api.signIn('member_fixture'), phone = await api.signIn('member_fixture');
+		const context = await app.device(), elsewhere = await app.device();
+		const one = await app.tab(context, here, { remember: true });
+		const two = await app.tab(context, here, { remember: true });
+		const far = await app.tab(elsewhere, phone);
+		const sent = [];
+		context.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/api/auth/logout')) sent.push([request.url(), request.headers().authorization]); });
+		await signOut(one);
+		await loginPage(one).waitFor();
+		await loginPage(two).waitFor();
+		assert.equal(sent.length, 1, 'one request ends the sign-in');
+		assert.equal(sent[0][0], `${app.server.origin}/api/auth/logout`);
+		assert.equal(await api.signedIn(here), false, 'the server still accepts the signed-out sign-in');
+		assert.equal(await api.canRenew(here), false, 'the signed-out sign-in can still be renewed');
+		await one.waitForTimeout(500);
+		assert.equal(await warning(one).count(), 0, 'a confirmed sign-out warns about nothing');
+		await app.picture(two, 'other-tab');
+		assert.equal(await api.signedIn(phone), true, 'another device was signed out');
+		assert.equal(await loginPage(far).count(), 0);
+		await one.reload();
+		await loginPage(one).waitFor();
+		await context.close(); await elsewhere.close();
+	});
+
+	step('the server cannot be reached', async () => {
+		const here = await api.signIn('member_fixture');
+		const context = await app.device();
+		const one = await app.tab(context, here, { remember: true });
+		const two = await app.tab(context, here, { remember: true });
+		await context.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'));
+		await signOut(one);
+		await loginPage(one).waitFor({ timeout: 2000 });
+		await warning(one).getByText('The server did not confirm it').waitFor();
+		assert.equal(await api.signedIn(here), true, 'fixture: the sign-in must still be alive here');
+		// This browser forgets the sign-in in all its tabs, whatever the server says.
+		await loginPage(two).waitFor();
+		await warning(two).getByText('You signed out in another tab.').waitFor();
+		await context.close();
+	});
+
+	step('the server answers slowly, or with an error', async () => {
+		const here = await api.signIn('member_fixture');
+		const context = await app.device();
+		const page = await app.tab(context, here, { remember: true });
+		await context.route('**/api/auth/logout', async (route) => { await new Promise((resolve) => setTimeout(resolve, 2500)); await route.continue(); });
+		const started = Date.now();
+		await signOut(page);
+		await loginPage(page).waitFor();
+		assert.ok(await api.signedIn(here), 'the screen waited for the server');
+		assert.equal(await warning(page).count(), 0);
+		console.log(`  the sign-in page shows after ${Date.now() - started} ms`);
+		await page.waitForTimeout(3500);
+		assert.equal(await api.signedIn(here), false);
+		assert.equal(await warning(page).count(), 0);
+		await context.close();
+
+		const again = await app.device();
+		const failing = await app.tab(again, await api.signIn('member_fixture'));
+		await again.route('**/api/auth/logout', (route) => route.fulfill({ status: 503, json: {} }));
+		// The keyboard shortcut signs out as well.
+		await failing.keyboard.press('Control+Shift+O');
+		await warning(failing).waitFor();
+		const languages = await app.languages(failing), said = new Set();
+		for (const [width, height] of [[1280, 900], [390, 844], [320, 740]]) {
+			await failing.setViewportSize({ width, height });
+			for (const language of languages) {
+				await failing.evaluate(async (code) => (await import('/src/lib/i18n/index.ts')).setAppLocale(code), language);
+				await failing.waitForTimeout(150);
+				said.add(await warning(failing).innerText());
+				assert.equal(await failing.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1), true, `too wide at ${width}px in ${language}`);
+				await app.picture(failing, `signed-out-${width}-${language}`);
+			}
+		}
+		assert.equal(said.size, languages.length, 'the warning follows the language');
+		await again.close();
+	});
+
+	step('the tab is closed right after signing out', async () => {
+		const here = await api.signIn('member_fixture');
+		const context = await app.device();
+		const page = await app.tab(context, here);
+		const stays = await context.newPage(); // the browser itself stays open
+		await page.keyboard.press('Control+Shift+O');
+		await page.close({ runBeforeUnload: true });
+		for (let tries = 0; tries < 40 && await api.signedIn(here); tries++) await stays.waitForTimeout(100);
+		assert.equal(await api.signedIn(here), false, 'closing the tab kept the sign-in alive');
+		await context.close();
+	});
+
+	step('two people in one browser', async () => {
+		const a = await api.signIn('member_fixture'), b = await api.signIn('second_fixture');
+		const context = await app.device();
+		const mine = await app.tab(context, a);
+		const theirs = await app.tab(context, b);
+		await signOut(mine);
+		await loginPage(mine).waitFor();
+		await mine.waitForTimeout(1000);
+		assert.equal(await api.signedIn(a), false);
+		assert.equal(await api.signedIn(b), true, 'somebody else was signed out');
+		assert.equal(await loginPage(theirs).count(), 0);
+		await theirs.reload();
+		await theirs.waitForTimeout(1500);
+		assert.equal(await loginPage(theirs).count(), 0, 'the other person lost their sign-in in this browser');
+		await context.close();
+	});
+
+	step('two saved servers', async () => {
+		const elsewhere = apiOf(other.origin);
+		const there = await elsewhere.register('member_fixture');
+		const here = await api.signIn('member_fixture');
+		const context = await app.device();
+		await context.addInitScript(({ there }) => {
+			const scope = encodeURIComponent(there.origin);
+			localStorage.setItem(`wabi_persisted_auth_token:${scope}`, there.token);
+			localStorage.setItem(`wabi_persisted_refresh_token:${scope}`, there.refresh);
+		}, { there });
+		const page = await app.tab(context, here, { remember: true });
+		const reached = [];
+		context.on('request', (request) => { if (request.url().startsWith(other.origin)) reached.push(request.url()); });
+		await signOut(page);
+		await loginPage(page).waitFor();
+		await page.waitForTimeout(500);
+		assert.equal(await api.signedIn(here), false);
+		assert.deepEqual(reached.filter((url) => url.includes('/auth/')), [], 'the other server was contacted');
+		assert.equal(await elsewhere.signedIn(there), true, 'the sign-in on the other server ended');
+		assert.equal(await page.evaluate((origin) => localStorage.getItem(`wabi_persisted_auth_token:${encodeURIComponent(origin)}`), other.origin), there.token);
+		await context.close();
+	});
+
+	for (const reachable of [true, false]) step(`a guest, server ${reachable ? 'reachable' : 'not reachable'}`, async () => {
+		const { status, body } = await api('/auth/guest', { body: { username: `guest_${reachable}` } });
+		assert.equal(status, 200);
+		const guest = { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: app.server.origin };
+		const context = await app.device();
+		const page = await app.tab(context, guest, { guest: true });
+		if (!reachable) await context.route('**/api/auth/logout', (route) => route.abort());
+		await page.keyboard.press('Control+Shift+O');
+		await loginPage(page).waitFor();
+		await page.waitForTimeout(800);
+		if (reachable) assert.equal(await warning(page).count(), 0);
+		else {
+			const text = await warning(page).innerText();
+			assert.match(text, /guest visit/);
+			assert.doesNotMatch(text, /password/, 'a guest has no password');
+		}
+		await context.close();
+	});
+	await Promise.all([0, 1, 2].map(async () => {
+		for (let next = steps.shift(); next; next = steps.shift()) {
+			await next[1]();
+			console.log(`- ${next[0]}`);
+		}
+	}));
+	console.log('sign-out browser smoke passed');
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+	await other.stop();
+}

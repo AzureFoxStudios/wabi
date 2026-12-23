@@ -2746,7 +2746,7 @@
     "confirm_private_chat": "“{name}” es un chat privado en el que no estás. ¿Quitar este archivo para todos en él? Esta eliminación queda registrada en el servidor.",
     "err_delete": "No se pudo eliminar el archivo.",
     "hero_title": "Sepa qué hay realmente en el servidor.",
-    "hero_body": "Las subidas se agrupan por finalidad, con su nombre original, metadatos de propietario o canal, estado de revocación y si los bytes siguen existiendo en el disco.",
+    "hero_body": "Las subidas se agrupan por finalidad, con su estado de revocación y si los bytes siguen existiendo en el disco. A un administrador no se le muestran los archivos que otras personas pusieron en chats privados en los que no está; quien administra el servidor puede leerlos en el disco.",
     "scanning": "Analizando…",
     "refresh": "Actualizar",
     "recorded": "Cargas registradas",
@@ -2767,7 +2767,10 @@
     "bytes_missing": "Bytes ausentes",
     "revoked": "Revocado",
     "revoke": "Revocar",
-    "delete_bytes": "Eliminar bytes"
+    "delete_bytes": "Eliminar bytes",
+    "private_hidden": "Sin mostrar: {count}. Estos archivos están en chats privados en los que no estás o que has eliminado. Los totales de arriba los cuentan, para todos los tipos. Aquí solo los ve el propietario del servidor.",
+    "private_hidden_only": "Todos los archivos registrados están en chats privados en los que no estás o que has eliminado. Los totales de arriba los cuentan, pero aquí no se muestran.",
+    "empty": "Todavía no hay subidas registradas."
   },
   "storage_settings": {
     "not_ready": "Aún no está listo. Vuelva a comprobar cuando {brand} se haya conectado.",
@@ -3256,7 +3259,8 @@
     "resetting_status": "Restableciendo contraseña…",
     "resetting": "Restableciendo…",
     "reset": "Restablecer contraseña",
-    "your_password": "Tu propia contraseña (confirma esta acción)"
+    "your_password": "Tu propia contraseña (confirma esta acción)",
+    "recorded": "En su próximo inicio de sesión se le dirá que el equipo restableció su contraseña, y el propietario del servidor puede ver que lo hiciste tú."
   },
   "cal": {
     "edit_series": "Editar serie recurrente",
@@ -3759,7 +3763,10 @@
     "reset_shape": "Restablecer forma",
     "import_preset": "Importar preajuste…",
     "export_preset": "Exportar preajuste",
-    "ringtone_volume": "Volumen del tono de llamada"
+    "ringtone_volume": "Volumen del tono de llamada",
+    "server_dropped_installed": "El servidor no está enviando avisos a este dispositivo mientras {brand} está cerrado. Actívalo para recibirlos.",
+    "server_dropped_tab": "El servidor no está enviando avisos a este navegador mientras {brand} está cerrado. Desactiva y vuelve a activar Notificaciones para recibirlos.",
+    "server_unchecked": "No se pudo preguntar al servidor si los avisos llegan a este dispositivo mientras {brand} está cerrado. Vuelve a abrir esta página más tarde."
   },
   "cch": {
     "ai": "La IA puede usar este canal ({names})",
@@ -6069,7 +6076,7 @@
     "modal_restore": "¿Restaurar esta copia?",
     "modal_pause": "¿Pausar las conexiones de la comunidad?",
     "confirm_lan": "Esto abre un receptor HTTP sin cifrar en este ordenador. Continúa solo en una red privada de confianza. Las personas de esa red pueden llegar a la página de inicio de sesión; aun así necesitan una cuenta o una invitación. El reenvío del router, HTTPS y las llamadas son aparte.",
-    "confirm_restore": "Los miembros actuales se desconectarán. La copia seleccionada pasa a ser la comunidad activa; los datos anteriores se conservan para recuperación. Los cambios hechos después de la copia solo permanecen en esa copia conservada. Todas las personas, incluido tú, cierran sesión y deben volver a iniciarla con la contraseña que tenían cuando se hizo la copia. Los tokens de conexión de Lore (inicios de sesión de wabi-sync) creados antes de restaurar también dejan de funcionar; vuelve a ejecutar wabi-sync login. Esto vuelve tal como estaba en la copia: expulsiones, cambios de rol y de contraseña, claves de bot revocadas desde entonces (vuelven a funcionar), invitaciones revocadas desde entonces y códigos de recuperación usados desde entonces. Repite esos cambios después de restaurar: expulsa de nuevo, vuelve a revocar las claves de bot y entrega nuevos códigos de recuperación. Las notificaciones se detienen en todos los dispositivos; cada persona vuelve a activarlas después de iniciar sesión.",
+    "confirm_restore": "Los miembros actuales se desconectarán. La copia seleccionada pasa a ser la comunidad activa; los datos anteriores se conservan para recuperación. Los cambios hechos después de la copia solo permanecen en esa copia conservada. Todas las personas, incluido tú, cierran sesión y deben volver a iniciarla con la contraseña que tenían cuando se hizo la copia. Los tokens de conexión de Lore (inicios de sesión de wabi-sync) creados antes de restaurar también dejan de funcionar; vuelve a ejecutar wabi-sync login. Esto vuelve tal como estaba en la copia: expulsiones, cambios de rol y de contraseña, claves de bot revocadas desde entonces (vuelven a funcionar), invitaciones revocadas desde entonces y códigos de recuperación usados desde entonces. Repite esos cambios después de restaurar: expulsa de nuevo, vuelve a revocar las claves de bot y entrega nuevos códigos de recuperación. Ningún dispositivo recibe notificaciones hasta que la persona vuelva a iniciar sesión en él. Después, los avisos con la app cerrada (notificaciones push en segundo plano) suelen volver solos en un dispositivo que todavía permite notificaciones; si no vuelven, desactiva y vuelve a activar Notificaciones en Ajustes › Notificaciones.",
     "confirm_backup": "Los miembros se desconectarán brevemente mientras se copia y verifica una copia de seguridad completa. El alojamiento se reanuda después si estaba en marcha.",
     "confirm_stop": "Los miembros se desconectarán hasta que vuelvas a iniciar el alojamiento. Tu comunidad guardada permanece en este ordenador.",
     "confirm_restart": "Los miembros se desconectarán brevemente mientras el servidor se reinicia. Los datos guardados permanecen en su sitio.",
@@ -6092,7 +6099,7 @@
     "err_clipboard": "Se denegó el acceso al portapapeles. Selecciona y copia la invitación de abajo.",
     "busy_updating": "Actualizando tu comunidad",
     "msg_snapshot_saved": "Copia guardada. Para protegerte de un fallo del disco, detén el alojamiento y copia toda la carpeta de alojamiento a otra unidad.",
-    "msg_snapshot_restored": "Copia restaurada. Se cerró la sesión de todas las personas; vuelve a iniciar sesión con tu contraseña. Las notificaciones quedan desactivadas en todos los dispositivos hasta que cada persona vuelva a activarlas. Las claves de bot funcionan como en la copia. Los datos anteriores se conservaron en la carpeta de recuperación.",
+    "msg_snapshot_restored": "Copia restaurada. Se cerró la sesión de todas las personas; vuelve a iniciar sesión con tu contraseña. Las notificaciones vuelven a un dispositivo cuando la persona inicia sesión de nuevo en él; si los avisos con la app cerrada no vuelven, desactiva y vuelve a activar Notificaciones en Ajustes › Notificaciones. Las claves de bot funcionan como en la copia. Los datos anteriores se conservaron en la carpeta de recuperación.",
     "community_ph": "Nuestro rinconcito"
   },
   "msg_item": {
@@ -7656,7 +7663,8 @@
     "timeouts_lifted_none": "No había ninguna suspensión activa. No cambió nada.",
     "handling_label": "Los moderadores pueden atender reportes",
     "handling_desc": "Activado: moderadores y administradores toman, resuelven, descartan y actúan sobre los reportes. Desactivado: solo los administradores y el propietario. Los moderadores siempre ven todos los reportes, menos uno sobre su propio mensaje, y pueden añadir comentarios del equipo.",
-    "admins_handle_note": "En este servidor, los administradores atienden los reportes. Puedes leer los reportes y añadir comentarios del equipo."
+    "admins_handle_note": "En este servidor, los administradores atienden los reportes. Puedes leer los reportes y añadir comentarios del equipo.",
+    "own_case_note": "Este reporte trata sobre tu mensaje. Lo gestiona otra persona del equipo y no se te muestran los detalles."
   },
   "privacy_page": {
     "meta_description": "Información de privacidad del proyecto de comunicación de código abierto Wabi y de la distribución predeterminada de Wabi.",
@@ -8014,7 +8022,12 @@
     "change_password": "Cambiar contraseña",
     "later": "Más tarde",
     "import_title": "Importar perfil",
-    "import": "Importar"
+    "import": "Importar",
+    "signout_not_confirmed": "Has cerrado la sesión en este navegador o aplicación. El servidor no lo confirmó: allí este inicio de sesión puede seguir activo y las notificaciones pueden seguir llegando a este dispositivo. Para terminarlo con seguridad, cambia tu contraseña cuando puedas conectar con el servidor; eso también cierra la sesión en tus otros dispositivos.",
+    "signout_not_confirmed_guest": "Has salido en este navegador o aplicación. El servidor no lo confirmó, así que tu visita de invitado puede seguir abierta allí un tiempo.",
+    "staff_reset_title": "Un miembro del equipo restableció tu contraseña",
+    "staff_reset_message": "Un miembro del equipo restableció tu contraseña en este servidor el {date}. Si no lo pediste, avisa al propietario del servidor y elige una contraseña nueva. Verás este aviso cada vez que inicies sesión hasta que elijas tu propia contraseña.",
+    "signed_out_in_another_tab": "Cerraste la sesión en otra pestaña."
   },
   "switcher": {
     "remove_title": "¿Quitar {name} de los servidores guardados?",
@@ -9502,5 +9515,17 @@
     "value_word_filters_for_admins_full": "Igual que para los miembros",
     "home_admin_channels": "Admin › Canales",
     "home_admin_users": "Admin › Personas"
+  },
+  "staff_resets": {
+    "title": "Contraseñas restablecidas por el equipo",
+    "hint": "Solo tú, como propietario, ves esta lista. Nunca contiene una contraseña.",
+    "loading": "Cargando contraseñas restablecidas…",
+    "none": "Ningún miembro del equipo ha restablecido una contraseña.",
+    "load_failed": "No se pudo cargar la lista.",
+    "row": "{actor} restableció la contraseña de {target}",
+    "open": "todavía usa la contraseña que puso el equipo",
+    "closed": "desde entonces eligió su propia contraseña",
+    "show_all": "Mostrar las {count}",
+    "show_fewer": "Mostrar menos"
   }
 }

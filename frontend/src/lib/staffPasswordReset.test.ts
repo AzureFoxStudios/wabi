@@ -1,0 +1,29 @@
+import { afterEach, expect, test } from 'bun:test';
+import { listStaffPasswordResets, staffPasswordResetAt } from './staffPasswordReset';
+
+const real = globalThis.fetch;
+afterEach(() => { globalThis.fetch = real; });
+
+test('a sign-in answer says when staff reset the password, or nothing', () => {
+	expect(staffPasswordResetAt({ staffPasswordReset: { at: 1_766_000_000_000 } })).toBe(1_766_000_000_000);
+	for (const answer of [{ staffPasswordReset: null }, {}, null, { staffPasswordReset: {} }, { staffPasswordReset: { at: '5' } }, { staffPasswordReset: { at: NaN } }, { staffPasswordReset: { at: 0 } }]) {
+		expect(staffPasswordResetAt(answer)).toBeUndefined();
+	}
+});
+
+test('the owner reads the record with the token, and a refusal is an error, never an empty list', async () => {
+	const seen: [string, RequestInit][] = [];
+	const answer = (status: number, body: unknown) => {
+		globalThis.fetch = (async (url: unknown, init: RequestInit) => { seen.push([String(url), init]); return new Response(JSON.stringify(body), { status }); }) as typeof fetch;
+	};
+	const resets = [{ id: 'x', targetUserId: 2, targetUsername: 'member', actorUserId: 1, actorUsername: null, atMs: 5, noticeOpen: true }];
+	answer(200, { resets });
+	expect(await listStaffPasswordResets('token')).toEqual(resets);
+	expect(seen[0][0]).toEndWith('/api/admin/users/password-resets');
+	expect(seen[0][1].method).toBe('GET');
+	expect(new Headers(seen[0][1].headers).get('authorization')).toBe('Bearer token');
+	answer(403, { error: 'Only the server owner can see password resets by staff' });
+	await expect(listStaffPasswordResets('token')).rejects.toThrow('Only the server owner');
+	answer(200, {});
+	await expect(listStaffPasswordResets('token')).rejects.toThrow();
+});

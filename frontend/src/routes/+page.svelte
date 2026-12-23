@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
 	import { shouldOpenHosting } from '$lib/desktopHostFlow';
-	import { getConfiguredServerUrl } from '$lib/serverUrl';
+	import { getConfiguredServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { recoverStoppedTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { fade } from 'svelte/transition';
@@ -24,15 +24,18 @@
 		getStoredDbUserId,
 		getStoredUsername,
 		setAuthToken,
-		setStoredUsername
+		setStoredUsername,
+		onAuthSessionCleared,
+		signedInUsername
 	} from '$lib/authSession';
+	import { endSignInOnServer, signOutWarningKey } from '$lib/endServerSignIn';
 	import { authStore } from '$lib/authStore';
 	import { getSetupStatus, getApiBase } from '$lib/api';
 	import { initializeAccessibilitySettings } from '$lib/accessibility';
 	import { initializeAnimationPassSettings } from '$lib/animationPass';
 	import { refreshCommunityRoster } from '$lib/communityRoster';
 	import { startupMark, startupMeasure, startupScheduleReport } from '$lib/startupProfiler';
-	import { _ } from '$lib/i18n';
+	import { _, currentLocale } from '$lib/i18n';
 	import { brandName } from '$lib/branding';
 	import { startDesktopHelperLifecycle, stopDesktopHelperService } from '$lib/desktopHelper';
 	import { startFollowNotificationPoller } from '$lib/followNotifier';
@@ -59,7 +62,7 @@
 	}
 
 	let loggedIn = false;
-	/** Why the person is on the sign-in page, when it was not their choice. */
+	/** Why the person is on the sign-in page when it was not their choice, or what their sign-out could not do: a text key. */
 	let loginNotice = '';
 	let isInitialLoad = true;
 	let isBootstrapping = true;
@@ -74,6 +77,8 @@
 	let stopDesktopHelperLifecycle: (() => void) | null = null;
 	let stopFollowNotificationPoller: (() => void) | null = null;
 	let showTempPasswordPrompt = false;
+	/** When staff reset this member's password; told at each sign-in until they choose their own. */
+	let staffResetAt: number | null = null;
 	let accountSecurityOpenRequest = 0;
 	let newlyRegistered = false;
 	let pendingPostLoginProfileImportCheck = false;
@@ -223,7 +228,7 @@
 				clearStoredIdentity();
 				if (errorType === 'guest_ended') {
 					localStorage.removeItem('wabi_has_logged_in');
-					loginNotice = $_('login.guest_visit_ended');
+					loginNotice = 'login.guest_visit_ended';
 				}
 
 				pendingPostLoginProfileImportCheck = false;
@@ -243,7 +248,7 @@
 				clearStoredIdentity();
 				localStorage.removeItem('wabi_has_logged_in');
 			}
-			const savedUsername = getStoredUsername();
+			const savedUsername = getStoredUsername() ?? signedInUsername();
 			const savedToken = getAuthToken();
 			const savedGuestSessionId = getGuestSessionId();
 			const hasSession = Boolean(savedToken || savedGuestSessionId);
@@ -419,9 +424,17 @@
 		})();
 
 		window.addEventListener('keydown', handleKeyDown);
+		// Another tab signed this sign-in out: what is stored is gone, so this screen must go too.
+		// Every sign-out of this tab's own sets loggedIn first.
+		const stopWatchingSignOut = onAuthSessionCleared((server) => {
+			if (!loggedIn || server !== normalizeServerUrl(getApiBase())) return;
+			leaveApp();
+			loginNotice = 'app_page.signed_out_in_another_tab';
+		});
 
 		return () => {
 			disposed = true;
+			stopWatchingSignOut();
 			window.removeEventListener('keydown', handleKeyDown);
 				unsubscribeThemeWatcher?.();
 				unsubscribeLocalStorageSync?.();
@@ -469,11 +482,12 @@
 		}
 	}
 
-	async function handleLogin(event: CustomEvent<{ username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean }>) {
+	async function handleLogin(event: CustomEvent<{ username: string; token?: string; authMethod: 'guest' | 'registered'; newlyRegistered?: boolean; mustChangePassword?: boolean; staffPasswordResetAt?: number }>) {
 		// Start the app-bundle download immediately — it overlaps socket
 		// connect + theme init while Login stays visible and interactive.
 		void ensureLayoutRouter();
 		const { username, token, authMethod, mustChangePassword } = event.detail;
+		staffResetAt = event.detail.staffPasswordResetAt ?? null;
 		newlyRegistered = event.detail.newlyRegistered === true;
 		loginNotice = '';
 		setTemporaryGuestSession(authMethod === 'guest');
@@ -502,7 +516,8 @@
 			unsubscribeLocalStorageSync = syncThemeToLocalStorage();
 		}
 
-		showTempPasswordPrompt = mustChangePassword === true;
+		// The notice about a staff reset says more, and leads to the same place.
+		showTempPasswordPrompt = mustChangePassword === true && staffResetAt === null;
 		pendingPostLoginProfileImportCheck = isRegistered;
 
 		// Auto-subscribe to push notifications after login (best-effort)
@@ -513,29 +528,39 @@
 
 	function openAccountSecurityFromTempPasswordPrompt() {
 		showTempPasswordPrompt = false;
+		staffResetAt = null;
 		accountSecurityOpenRequest += 1;
 	}
 
-	function handleLogout() {
+	/** Back to the sign-in page. The caller has dealt with what is stored. */
+	function leaveApp() {
 		disconnect();
 		syncFollowNotificationPoller(false);
 		void stopDesktopHelperService(true);
-		// Push subscriptions are account-scoped: capture the bearer while the
-		// session is still alive and tear the server binding down, or the
-		// signed-out browser keeps receiving this account's notifications.
-		// (The next login re-creates the browser subscription.)
-		const pushBearer = getAuthToken();
-		void import('$lib/pwa/pushClient')
-			.then((m) => m.unsubscribeWebPush(pushBearer))
-			.catch(() => undefined);
-		
 		loggedIn = false;
 		showTempPasswordPrompt = false;
+		staffResetAt = null;
 		pendingPostLoginProfileImportCheck = false;
 		showProfileImportPrompt = false;
 		profileImportPromptSourceKey = '';
 		profileImportPromptTargetKey = '';
 		profileImportPromptMessage = '';
+	}
+
+	function handleLogout() {
+		// End the sign-in on the server too, with its other tabs and its push
+		// devices. Server and token are captured before this browser forgets them;
+		// the screen signs out at once and never waits for the answer.
+		const guest = isTemporaryGuestSession();
+		loginNotice = '';
+		void endSignInOnServer(getApiBase(), getAuthToken()).then((result) => {
+			const warning = signOutWarningKey(result, guest);
+			if (!warning) return;
+			if (loggedIn) showToast($_(warning), 'warning', 15_000);
+			else loginNotice = warning;
+		});
+
+		leaveApp();
 		localStorage.removeItem('wabi_has_logged_in');
 		clearStoredIdentity();
 		clearAuthSession();
@@ -592,10 +617,10 @@
 	{#if !loggedIn || !LayoutRouterCmp}
 		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
 		{#if isInitialLoad}
-			<Login on:login={handleLogin} notice={loginNotice} />
+			<Login on:login={handleLogin} notice={loginNotice ? $_(loginNotice) : ''} />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
-				<Login on:login={handleLogin} notice={loginNotice} />
+				<Login on:login={handleLogin} notice={loginNotice ? $_(loginNotice) : ''} />
 			</div>
 		{/if}
 	{:else}
@@ -617,6 +642,16 @@
 			variant="warning"
 			onConfirm={openAccountSecurityFromTempPasswordPrompt}
 			onCancel={() => showTempPasswordPrompt = false}
+		/>
+		<ConfirmDialog
+			isOpen={staffResetAt !== null}
+			title={$_('app_page.staff_reset_title')}
+			message={$_('app_page.staff_reset_message', { values: { date: new Date(staffResetAt ?? 0).toLocaleString($currentLocale ?? undefined, { dateStyle: 'long', timeStyle: 'short' }) } })}
+			confirmText={$_('app_page.change_password')}
+			cancelText={$_('app_page.later')}
+			variant="warning"
+			onConfirm={openAccountSecurityFromTempPasswordPrompt}
+			onCancel={() => staffResetAt = null}
 		/>
 		<ConfirmDialog
 			isOpen={showProfileImportPrompt}

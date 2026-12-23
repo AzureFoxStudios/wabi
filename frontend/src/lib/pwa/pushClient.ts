@@ -8,6 +8,7 @@ import { browser } from '$app/environment';
 import { getApiBase } from '$lib/api/utils';
 import { getAuthToken } from '$lib/authSession';
 import { fetchVapidKeyResult } from './pushDiagnostics';
+import { NO_PUSH_ANSWER, readPushDeviceAnswer, type PushDeviceAnswer } from './pushSwitch';
 
 const DEVICE_ID_KEY = 'wabi.deviceId';
 // Explicit per-device push opt-out. Distinct from the desktop-notification
@@ -161,8 +162,11 @@ export async function subscribeWebPush(): Promise<PushSubscribeResult> {
 	return { ok: true, endpoint: json.endpoint || sub.endpoint };
 }
 
-export async function unsubscribeWebPush(explicitToken?: string | null): Promise<void> {
+export async function unsubscribeWebPush(explicitToken?: string | null, explicitBase?: string): Promise<void> {
 	if (!browser || !('serviceWorker' in navigator)) return;
+	// The token goes only to the server it belongs to, also when the person
+	// switches servers while the service worker is awaited.
+	const apiBase = explicitBase ?? getApiBase();
 	// Logout captures the bearer before clearing the session: by the time this
 	// dynamic import resolves, getAuthToken() would already be null and the
 	// server binding would survive the logout it is supposed to remove.
@@ -175,7 +179,7 @@ export async function unsubscribeWebPush(explicitToken?: string | null): Promise
 			if (token) {
 				// Tell the server first. If the account does not own this endpoint,
 				// do not silently erase the local subscription and hide the mismatch.
-				const res = await fetch(`${getApiBase()}/api/push/subscribe`, {
+				const res = await fetch(`${apiBase}/api/push/subscribe`, {
 					method: 'DELETE',
 					credentials: 'same-origin',
 					headers: {
@@ -217,22 +221,56 @@ export async function sendTestPush(): Promise<{ ok: boolean; reason?: string }> 
 	}
 }
 
+/**
+ * Asks the server whether this browser's push address is on the signed-in account's list and still
+ * gets alerts. Asking changes nothing on either side. The address is a secret of this browser, so
+ * it goes in the body, never in the URL.
+ */
+export async function fetchPushDeviceState(endpoint: string): Promise<PushDeviceAnswer> {
+	const token = getAuthToken();
+	if (!token) return NO_PUSH_ANSWER;
+	const apiBase = getApiBase();
+	const post = (bearer: string) => fetch(`${apiBase}/api/push/device-status`, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+		body: JSON.stringify({ endpoint }),
+		signal: AbortSignal.timeout(10_000)
+	});
+	let usedToken = token;
+	try {
+		let res = await post(token);
+		if (res.status === 401) {
+			const { tryRefresh } = await import('$lib/api/authRefresh');
+			const renewed = (await tryRefresh(apiBase)) ? getAuthToken() : null;
+			if (renewed && getApiBase() === apiBase) { usedToken = renewed; res = await post(renewed); }
+		}
+		const body = await res.json().catch(() => null);
+		// Another account or server is on screen by now: this answer is not theirs.
+		if (getAuthToken() !== usedToken || getApiBase() !== apiBase) return NO_PUSH_ANSWER;
+		return readPushDeviceAnswer(res.status, body);
+	} catch {
+		return NO_PUSH_ANSWER;
+	}
+}
+
 export async function getPushSubscriptionState(): Promise<{
 	permission: NotificationPermission | 'unsupported';
+	/** The browser holds a subscription. Whether alerts arrive is the server's answer below. */
 	subscribed: boolean;
-}> {
+} & PushDeviceAnswer> {
 	if (!browser || !('Notification' in window)) {
-		return { permission: 'unsupported', subscribed: false };
+		return { permission: 'unsupported', subscribed: false, ...NO_PUSH_ANSWER };
 	}
-	if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-		return { permission: Notification.permission, subscribed: false };
-	}
+	const none = () => ({ permission: Notification.permission, subscribed: false, ...NO_PUSH_ANSWER });
+	if (!('serviceWorker' in navigator) || !('PushManager' in window)) return none();
 	try {
 		const reg = await navigator.serviceWorker.ready;
 		const sub = await reg.pushManager.getSubscription();
-		return { permission: Notification.permission, subscribed: Boolean(sub) };
+		if (!sub) return none();
+		return { permission: Notification.permission, subscribed: true, ...(await fetchPushDeviceState(sub.endpoint)) };
 	} catch {
-		return { permission: Notification.permission, subscribed: false };
+		return none();
 	}
 }
 

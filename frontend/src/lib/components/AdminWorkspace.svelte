@@ -63,6 +63,7 @@
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
+	import AdminStaffResets from './admin/AdminStaffResets.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
 	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
@@ -911,6 +912,7 @@
 		onUserRoleChange={setUserRoleLevel}
 		onTogglePaymentBlock={toggleUserPaymentBlock}
 	/>
+	<AdminStaffResets />
 {:else if section === 'roles'}
 	{#if canManageRoles}
 		<RoleNamesPanel

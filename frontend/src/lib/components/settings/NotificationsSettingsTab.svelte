@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { pushFailureMessage } from '$lib/pwa/pushDiagnostics';
+	import { backgroundPushView } from '$lib/pwa/pushSwitch';
 	import { onDestroy, onMount } from 'svelte';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { areBackgroundFollowAlertsEnabled } from '$lib/notificationSettings';
@@ -88,7 +89,11 @@
 	let callRingtonePreviewTimeout: number | null = null;
 	let callRingtoneSynthEditorExpanded = false;
 	let pushPermission: NotificationPermission | 'unsupported' = 'default';
+	/** Alerts reach this device while the app is closed: the browser and the server both say so. */
 	let pushSubscribed = false;
+	let pushHeldByBrowser = false;
+	let pushServerDropped = false;
+	let pushUnchecked = false;
 	let pushBusy = false;
 	let pushStatus = '';
 	// Per-channel message push: opt-in, so every channel row starts off until
@@ -128,8 +133,12 @@
 
 	async function refreshPushState(): Promise<void> {
 		const state = await getPushSubscriptionState();
+		const view = backgroundPushView({ ...state, browserSubscribed: state.subscribed && state.permission === 'granted' });
 		pushPermission = state.permission;
-		pushSubscribed = state.subscribed;
+		pushHeldByBrowser = state.subscribed;
+		pushSubscribed = view.on;
+		pushServerDropped = view.serverDropped;
+		pushUnchecked = view.unchecked;
 		pushPreferences = await getPushPreferences();
 		const enabled = await getPushChannelPrefs();
 		pushChannelsError = enabled === null;
@@ -444,6 +453,8 @@
 		return notificationsEnabled && (isTauriRuntime() || pushPermission === 'granted');
 	}
 
+	$: desktopOn = notificationsEnabled && (isTauriRuntime() || pushPermission === 'granted');
+
 	async function toggleDesktopNotifications(): Promise<void> {
 		if (pushBusy) return;
 		pushBusy = true;
@@ -456,7 +467,7 @@
 				// server stops delivering to this device.
 				if (!isTauriRuntime()) {
 					setPushOptOut(true);
-					if (pushSubscribed) await unsubscribeWebPush();
+					if (pushHeldByBrowser) await unsubscribeWebPush();
 				}
 				await refreshPushState();
 				pushStatus = $_('notif.off_device');
@@ -598,7 +609,7 @@
 				</p>
 			</div>
 			<div class="w-srow__control">
-				<button type="button" class="w-switch" role="switch" aria-labelledby="notif-desktop-label" aria-describedby="notif-desktop-hint" aria-checked={desktopNotificationsOn()} disabled={pushBusy || (!isTauriRuntime() && pushPermission === 'unsupported')} on:click={toggleDesktopNotifications}></button>
+				<button type="button" class="w-switch" role="switch" aria-labelledby="notif-desktop-label" aria-describedby="notif-desktop-hint" aria-checked={desktopOn} disabled={pushBusy || (!isTauriRuntime() && pushPermission === 'unsupported')} on:click={toggleDesktopNotifications}></button>
 			</div>
 		</div>
 
@@ -662,6 +673,9 @@
 				{/if}
 			</div>
 		{/if}
+	{/if}
+	{#if !isTauriRuntime() && desktopOn && (pushServerDropped || pushUnchecked)}
+		<p class="notif-note" role="status" data-note="push-server">{$_(pushUnchecked ? 'notif.server_unchecked' : isPwaStandalone ? 'notif.server_dropped_installed' : 'notif.server_dropped_tab', { values: { brand: brandName } })}</p>
 	{/if}
 	{#if pushStatus}<p class="notif-note notif-status" role="status">{pushStatus}</p>{/if}
 </section>
