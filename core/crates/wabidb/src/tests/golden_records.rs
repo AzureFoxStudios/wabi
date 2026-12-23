@@ -192,7 +192,12 @@ pub(crate) fn album_item() -> AlbumItemRecord {
         sort_order: -3,
         created_at_micros: 1_730_000_000_000_013,
         is_deleted: true,
+        added_by_user_id: None,
     }
+}
+
+pub(crate) fn album_item_with_adder() -> AlbumItemRecord {
+    AlbumItemRecord { added_by_user_id: Some(4_200_000_001), ..album_item() }
 }
 
 pub(crate) fn wiki_page() -> WikiPageRecord {
@@ -534,6 +539,12 @@ const ALBUM_LEGACY: &str =
     "05616c625f31076368616e6e656c0a63685f67656e6572616c04547269700b537072696e67207472697007122f75706c6f6164732f636f7665722e6a70679680b1b7a0db92069880b1b7a0db920600";
 const ALBUM_ITEM_LEGACY: &str =
     "05616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db920601";
+/// `AlbumItemRecord` as version 1, before the adder was recorded: the header
+/// and the ten fields above. Written out by hand, as is version 2, not taken
+/// from the encoder that has to match them.
+const ALBUM_ITEM_V1: &str = "ffffffffffffffffffff414c49540105616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db920601";
+/// Version 2: who added the item after the fields of version 1.
+const ALBUM_ITEM_V2: &str = "ffffffffffffffffffff414c49540205616c695f3105616c625f310e2f75706c6f6164732f612e6a706705612e6a70670180890f010a696d6167652f6a70656700059a80b1b7a0db9206010181d4dbd20f";
 const WIKI_PAGE_LEGACY: &str =
     "06706167655f310a63685f67656e6572616c0552756c657310232052756c65730a4265206b696e642e079c80b1b7a0db92069e80b1b7a0db92060006706167655f300572756c657304";
 const WIKI_REVISION_LEGACY: &str =
@@ -643,6 +654,23 @@ fn golden_album_record() {
 #[test]
 fn golden_album_item_record() {
     converted(ALBUM_ITEM_LEGACY, b"ALIT", &album_item(), album_items::encode_record, album_items::decode_record);
+}
+
+#[test]
+fn golden_album_item_record_v2() {
+    let encoded = album_items::encode_record(&album_item_with_adder());
+    assert_eq!(hex::encode(&encoded), ALBUM_ITEM_V2);
+    assert_eq!(album_items::decode_record(&bytes(ALBUM_ITEM_V2)).unwrap(), album_item_with_adder());
+    let v1_payload = &ALBUM_ITEM_V1[crate::format::versioned::HEADER_LEN * 2..];
+    assert!(ALBUM_ITEM_V2[crate::format::versioned::HEADER_LEN * 2..].starts_with(v1_payload));
+}
+
+/// An item without a recorded adder is read, and still written, as version 1.
+#[test]
+fn golden_album_item_record_v1() {
+    assert!(ALBUM_ITEM_V1.ends_with(ALBUM_ITEM_LEGACY));
+    assert_eq!(album_items::decode_record(&bytes(ALBUM_ITEM_V1)).unwrap(), album_item());
+    assert_eq!(hex::encode(album_items::encode_record(&album_item())), ALBUM_ITEM_V1);
 }
 
 #[test]
@@ -785,6 +813,7 @@ fn every_durable_record_is_versioned() {
         ("WhiteboardDoc", whiteboard_docs::encode_record(&whiteboard_doc())),
         ("AlbumRecord", albums::encode_record(&album())),
         ("AlbumItemRecord", album_items::encode_record(&album_item())),
+        ("AlbumItemRecord with adder", album_items::encode_record(&album_item_with_adder())),
         ("WikiPageRecord", wiki::encode_record(&wiki_page())),
         ("WikiRevisionRecord", wiki::encode_revision_record(&wiki_revision())),
         ("ForumPostRecord", forum::encode_record(&forum_post())),
@@ -1035,6 +1064,7 @@ fn record_codec_never_writes_unversioned_bytes() {
     check("WhiteboardDoc", whiteboard_doc(), &mut failed);
     check("AlbumRecord", album(), &mut failed);
     check("AlbumItemRecord", album_item(), &mut failed);
+    check("AlbumItemRecord with adder", album_item_with_adder(), &mut failed);
     check("WikiPageRecord", wiki_page(), &mut failed);
     check("WikiRevisionRecord", wiki_revision(), &mut failed);
     check("ForumPostRecord", forum_post(), &mut failed);

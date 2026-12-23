@@ -46,7 +46,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "add_item", Contribution, "adds or changes something others in the room see"),
     ("api/albums.rs", "create_album", Contribution, "adds or changes something others in the room see"),
     ("api/albums.rs", "delete_album", Removal, "an album's owner or higher staff deletes it"),
-    ("api/albums.rs", "delete_item", Removal, "the uploader or higher staff deletes an album item"),
+    ("api/albums.rs", "delete_item", Removal, "who added it, its uploader or higher staff takes an item out of an album"),
     ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_announcement_poster follows in the same fn"),
     ("api/channels.rs", "set_channel_retention", PrivateChatOnly, "called only for a DM or group; community rooms need an admin"),
     ("api/conversation_bots.rs", "change", PrivateChatOnly, "refuses anything but a DM or group right after"),

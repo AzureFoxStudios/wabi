@@ -547,6 +547,8 @@ pub struct AlbumItem {
     pub sort_order: i64,
     pub created_at_micros: i64,
     pub is_deleted: bool,
+    /// Who added the item; `None` for one stored before this was recorded.
+    pub added_by_user_id: Option<u64>,
 }
 
 impl From<crate::projections::album_items::AlbumItemRecord> for AlbumItem {
@@ -562,6 +564,7 @@ impl From<crate::projections::album_items::AlbumItemRecord> for AlbumItem {
             sort_order: r.sort_order,
             created_at_micros: r.created_at_micros,
             is_deleted: r.is_deleted,
+            added_by_user_id: r.added_by_user_id,
         }
     }
 }

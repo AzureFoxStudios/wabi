@@ -251,6 +251,7 @@ fn populate(state: &ProjectionState) {
                 sort_order: i as i64,
                 created_at_micros: (g * per_group + i) as i64 * 1000,
                 is_deleted: i % 10 == 0,
+                added_by_user_id: None,
             };
             let key = ai::encode_key(&album_id, &item_id);
             let val = ai::encode_record(&r);

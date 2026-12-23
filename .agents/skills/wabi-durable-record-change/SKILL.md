@@ -56,16 +56,25 @@ before treating it as transient.
    with a match on the version (`1 => payload::<FooV1>(…).map(Foo::from)`,
    `2 => payload::<Foo>(…)`) plus the legacy raw-postcard fallback. Pattern:
    `format::versioned::tests::older_version_dispatches_to_its_own_decoder`.
-6. **Read model**: a new record version changes stored rows, so bump
-   `READ_MODEL_GENERATION` in `projections/read_model/schema.rs` in the same
-   change (see the `wabi-read-model-projection` skill).
+6. **Read model**: when the record's rows are stored in the read model
+   (messages, channels, channel members), bump `READ_MODEL_GENERATION` in
+   `projections/read_model/schema.rs` in the same change (see the
+   `wabi-read-model-projection` skill). A record that is only in
+   `snapshot.json` (album items, wiki pages, …) needs no bump: a rebuild does
+   not touch its rows, and it would make a directory with an incomplete log
+   refuse to start.
 7. **Offline inspection** treats legacy and version-1 bytes as equal only for
    version 1. After a bump, a projection saved before it will not match a
    replay; rebuilding saved projections on a version change is *planned*, not
    done (§7.1). Say so in the PR.
-8. **Docs**: update STORAGE_FORMAT.md §7.1 (it states "No record type has a
-   version 2 yet"; change that when it stops being true) and the relevant
-   engine doc in the same PR.
+   Writing the new version only for records that use the new field keeps old
+   rows byte-identical, so they still match (`MESG` and `ALIT` do this).
+8. **Docs**: update STORAGE_FORMAT.md §7.1 (it lists the record types with a
+   version 2) and the relevant engine doc in the same PR.
+9. **Going back**: let the build that is live now open a directory with the new
+   record and write in `BACKUP_AND_RECOVERY.md` what it does. A record in the
+   read model stops its start; one in the snapshot can also go missing without
+   a word (rehearsal: `scripts/authority-album-adder-restart-smoke.mjs`).
 
 The change is one-way: a build from before a version cannot read records
 written with it. Roll back only with a matching stopped backup
