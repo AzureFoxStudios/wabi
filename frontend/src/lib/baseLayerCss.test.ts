@@ -212,11 +212,11 @@ describe('no leaking global form or modal rules', () => {
 		}
 	});
 
-	test('todo-list.css keeps its form rule inside :where(.todo-container, .todo-task-modal)', () => {
+	test('todo-list.css keeps its form rule inside :where(.todo-task-modal)', () => {
 		const formRules = find(plannerSheets['todo-list.css'], (r) => r.selectors.some((s) => /\bform$/.test(s)));
 		expect(formRules.length).toBeGreaterThan(0);
 		for (const rule of formRules) {
-			for (const selector of rule.selectors) expect(selector).toMatch(/^:where\(\.todo-container, \.todo-task-modal\)/);
+			for (const selector of rule.selectors) expect(selector).toMatch(/^:where\(\.todo-task-modal\)/);
 		}
 	});
 

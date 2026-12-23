@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '../ui/Icon.svelte';
 	import { ensureCommunityTranslatorConfig, TRANSLATOR_SETTINGS_CHANGED_EVENT } from '$lib/components/message/messageTranslator';
 	/**
 	 * Settings › Admin: the community translator this server recommends to Translator Assist.
@@ -82,8 +83,11 @@
 	{:else if loadState === 'loading'}
 		<p class="admin-translator__note" role="status">{$t('common.loading')}</p>
 	{:else}
-		<p class="admin-translator__note is-error" role="alert">{$t('server_policy.err_load_translator')}</p>
-		<button type="button" class="w-btn w-btn--sm" onclick={load}>{$t('common.retry')}</button>
+		<div class="w-notice admin-join__notice" role="alert">
+			<Icon name="alert" />
+			<p class="w-notice__title">{$t('server_policy.err_load_translator')}</p>
+			<button type="button" class="w-btn w-btn--sm" onclick={load}>{$t('common.retry')}</button>
+		</div>
 	{/if}
 	{#if note}
 		<p class="admin-translator__note" class:is-error={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>
@@ -95,14 +99,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		margin-bottom: 10px;
+		margin-bottom: 12px;
 	}
 	.admin-translator__note {
 		margin: 8px 0 0;
-		font-size: 0.85rem;
-		color: var(--text-secondary, inherit);
+		font: var(--w-t-small);
+		color: var(--w-mute);
 	}
 	.admin-translator__note.is-error {
-		color: var(--danger, #e5484d);
+		color: var(--w-danger);
 	}
 </style>

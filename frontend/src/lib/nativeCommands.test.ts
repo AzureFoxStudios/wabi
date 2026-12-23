@@ -75,7 +75,23 @@ test('the app calls no native command that does not exist', async () => {
 test('no window is made from the page, which has no permission for it', async () => {
 	const found: string[] = [];
 	for await (const path of new Glob('**/*.{ts,svelte,js}').scan(SRC)) {
-		if (!/\.test\.ts$/.test(path) && /@tauri-apps\/api\/webview(Window)?['"]/.test(await Bun.file(SRC + path).text())) found.push(path);
+		if (/\.test\.ts$/.test(path)) continue;
+		const text = await Bun.file(SRC + path).text();
+		if (/@tauri-apps\/api\/webview(Window)?['"]/.test(text) || /\bnew\s+(Webview|Window|WebviewWindow)\s*\(/.test(text)) found.push(path);
 	}
 	expect(found).toEqual([]);
+	const granted: string[] = [];
+	for await (const name of new Glob('*.json').scan(`${NATIVE}capabilities`)) {
+		const { permissions } = JSON.parse(await Bun.file(`${NATIVE}capabilities/${name}`).text()) as { permissions: (string | { identifier: string })[] };
+		granted.push(...permissions.map((one) => (typeof one === 'string' ? one : one.identifier)));
+	}
+	expect(granted).toContain('core:default');
+	expect(granted.filter((permission) => /create/.test(permission))).toEqual([]);
+});
+
+test('a window the app makes for a panel can talk to the main one and close itself, and that is all', async () => {
+	const detached = JSON.parse(await Bun.file(`${NATIVE}capabilities/detached.json`).text());
+	expect(detached.windows).toEqual(['detached-*']);
+	expect(detached.permissions).toEqual(['core:event:default', 'core:window:allow-close']);
+	expect(JSON.parse(await Bun.file(`${NATIVE}capabilities/default.json`).text()).windows).toEqual(['main']);
 });

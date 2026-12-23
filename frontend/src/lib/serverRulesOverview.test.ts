@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveSettingsRequest } from './components/settings/settingsFrame';
 import { fileFixKeys, parseServerRules, ruleWordKeys } from './serverRulesView';
 
 const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
@@ -51,5 +52,7 @@ test('the page is in the Admin area, and two doors lead to it', () => {
 	expect(stage).toContain('<ServerRulesOverview');
 	expect(read('components/admin/OverviewSection.svelte')).toContain("section: 'rules'");
 	expect(read('components/settings/AdminSettingsTab.svelte')).toContain("section: 'rules'");
-	expect(read('components/MainLayout.svelte')).toMatch(/tab === 'addons' \|\| tab === 'admin'/);
+	// Any page can be asked for by name; Settings decides which names it knows.
+	expect(read('components/MainLayout.svelte')).toContain('if (tab) requestedSettingsTab = tab;');
+	for (const tab of ['admin', 'addons'] as const) expect(resolveSettingsRequest(tab)).toBe(tab);
 });

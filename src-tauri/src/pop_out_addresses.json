@@ -1,0 +1,9 @@
+[
+  {"panel": "channel:general-1", "server": "https://a.example", "address": "/detached?panel=channel%3Ageneral%2D1&server=https%3A%2F%2Fa%2Eexample"},
+  {"panel": "users", "server": "http://192.0.2.7:3000/wabi", "address": "/detached?panel=users&server=http%3A%2F%2F192%2E0%2E2%2E7%3A3000%2Fwabi"},
+  {"panel": "users", "server": "https://a.example/?x=1&panel=map#top", "address": "/detached?panel=users&server=https%3A%2F%2Fa%2Eexample%2F%3Fx%3D1%26panel%3Dmap%23top"},
+  {"panel": "users&server=https://evil.example", "server": "https://a.example", "address": "/detached?panel=users%26server%3Dhttps%3A%2F%2Fevil%2Eexample&server=https%3A%2F%2Fa%2Eexample"},
+  {"panel": "users#", "server": "https://a.example", "address": "/detached?panel=users%23&server=https%3A%2F%2Fa%2Eexample"},
+  {"panel": "../../settings", "server": "https://a.example", "address": "/detached?panel=%2E%2E%2F%2E%2E%2Fsettings&server=https%3A%2F%2Fa%2Eexample"},
+  {"panel": "a+b %26 ห้อง", "server": "https://münchen.example", "address": "/detached?panel=a%2Bb%20%2526%20%E0%B8%AB%E0%B9%89%E0%B8%AD%E0%B8%87&server=https%3A%2F%2Fm%C3%BCnchen%2Eexample"}
+]

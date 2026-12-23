@@ -2,7 +2,10 @@
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
-	import SurfaceHeader from '../SurfaceHeader.svelte';
+	import EmptyState from '../ui/EmptyState.svelte';
+	import Notice from '../ui/Notice.svelte';
+	import Segmented from '../ui/Segmented.svelte';
+	import Select from '../ui/Select.svelte';
 	import { mayOfferItemRemoval } from './albumItemRemoval';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
@@ -28,7 +31,6 @@
 		isImageAlbumItem,
 		isVideoAlbumItem,
 		readScopeViewPreferences,
-		resolveAlbumAssetUrl,
 		sanitizeAlbumSortMode,
 		sanitizeAlbumViewMode,
 		sortAlbumsForDisplay,
@@ -255,7 +257,6 @@
 		$: contextMenuAlbumValue = albumContextMenu
 			? albums.find((album) => album.id === albumContextMenu?.albumId) || null
 			: null;
-		$: albumPreviewItems = albumItems.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 4);
 	$: albumViewerCurrentItem =
 		albumViewerOpen && albumViewerItems.length > 0
 			? albumViewerItems[Math.max(0, Math.min(albumViewerIndex, albumViewerItems.length - 1))] || null
@@ -791,34 +792,29 @@
 			closeAlbumContextMenu();
 		}
 	}
+
+	$: sortOptions = [
+		{ value: 'manual', label: $_('media_albums.sort_manual') },
+		{ value: 'newest', label: $_('media_albums.sort_newest') },
+		{ value: 'oldest', label: $_('media_albums.sort_oldest') },
+		{ value: 'name', label: $_('messages.zip_preview.sort.name_asc') }
+	];
+	$: viewOptions = [
+		{ value: 'grid' as const, label: $_('wb.pattern_grid') },
+		{ value: 'list' as const, label: $_('media_albums.list') }
+	];
 </script>
 
 <div class="media-albums-tab" class:media-albums-full={variant === 'full'}>
-	{#if variant === 'full'}
-		<SurfaceHeader title={$_('places.media')} description={scopeLabel} />
-	{:else}
-	<div class="section-header">
-		<h3>{$_('places.media')}</h3>
-	</div>
-	<p class="scope-label">{scopeLabel} {$_('media_albums.scope_hint')}</p>
-	{/if}
+	<p class="scope-label">{scopeLabel}{#if variant !== 'full'} {$_('media_albums.scope_hint')}{/if}</p>
 
 	{#if !getAuthToken()}
-		<div class="empty-state">
-			{$_('media_albums.sign_in')}
-		</div>
+		<EmptyState icon="lock" title={$_('media_albums.sign_in')} as="p" />
 	{:else if albumsAskAgreement}
 		<AlbumsAgreement channelId={scopeId} variant="panel" />
 	{:else if albumsOff}
-		<div class="album-list is-empty">
-			<div class="empty-state" role={albumsKeepReason === 'checking' ? 'status' : undefined}>
-				{#if variant === 'full'}
-					<h3>{albumsOff.title}</h3>
-					<p>{albumsOff.text}</p>
-				{:else}
-					<strong>{albumsOff.title}.</strong> {albumsOff.text}
-				{/if}
-			</div>
+		<div role={albumsKeepReason === 'checking' ? 'status' : undefined}>
+			<EmptyState icon="image" title={albumsOff.title} text={albumsOff.text} />
 		</div>
 	{:else}
 		{#if albumsAgreedHere}
@@ -826,6 +822,7 @@
 		{/if}
 		<div class="create-row">
 			<input
+				class="w-field"
 				type="text"
 				bind:value={newAlbumName}
 				placeholder={$_('media_albums.new_album_name')}
@@ -839,6 +836,8 @@
 				}}
 			/>
 			<button
+				type="button"
+				class="w-btn"
 				on:click={() => void createAlbumFromInput()}
 				disabled={!scopeId || !newAlbumName.trim() || isCreatingAlbum}
 			>
@@ -847,25 +846,17 @@
 		</div>
 
 		{#if errorMessage}
-			<div class="error-banner" role="alert">{errorMessage}</div>
+			<Notice title={errorMessage} />
 		{/if}
 		{#if successMessage}
-			<div class="success-banner" role="status">{successMessage}</div>
+			<p class="album-note" role="status">{successMessage}</p>
 		{/if}
 
 		<div class="album-list" class:is-empty={albums.length === 0}>
 		{#if isLoadingAlbums}
-				<div class="empty-state" role="status">{$_('media_albums.loading_albums')}</div>
+				<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_albums')}></span>
 			{:else if albums.length === 0}
-				<div class="empty-state">
-					{#if variant === 'full'}
-						<svg class="media-empty-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-						<h3>{scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')}</h3>
-						<p>{$_('media_albums.create_hint')}</p>
-					{:else}
-						{scopeType === 'dm' ? $_('media_albums.no_albums_dm_full') : $_('media_albums.no_albums_channel_full')}
-					{/if}
-				</div>
+				<EmptyState icon="image" title={scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')} text={$_('media_albums.create_hint')} />
 			{:else}
 				{#each albums as album}
 					{@const previewItems = getAlbumPreviewItems(album.id)}
@@ -888,23 +879,24 @@
 
 		{#if albumContextMenu && contextMenuAlbumValue}
 			<div
-				class="album-context-menu"
+				class="album-context-menu w-menu"
 				role="menu"
 				aria-label={$_('media_albums.album_actions')}
 				tabindex="-1"
 				style={`left: ${albumContextMenu.x}px; top: ${albumContextMenu.y}px;`}
 				on:pointerdown|stopPropagation
 			>
-				<button type="button" on:click={() => { closeAlbumContextMenu(); void openAlbum(contextMenuAlbumValue.id); }}>
+				<button type="button" role="menuitem" class="w-menu__item" on:click={() => { closeAlbumContextMenu(); void openAlbum(contextMenuAlbumValue.id); }}>
 					{$_('media_albums.open_album')}
 				</button>
-				<button type="button" on:click={() => { closeAlbumContextMenu(); void openAlbumUpload(contextMenuAlbumValue.id); }}>
+				<button type="button" role="menuitem" class="w-menu__item" on:click={() => { closeAlbumContextMenu(); void openAlbumUpload(contextMenuAlbumValue.id); }}>
 					{$_('media_albums.add_file')}
 				</button>
 				{#if canDeleteAlbum(contextMenuAlbumValue)}
 					<button
 						type="button"
-						class="danger"
+						role="menuitem"
+						class="w-menu__item w-menu__item--danger"
 						on:click={() => { closeAlbumContextMenu(); void removeAlbum(contextMenuAlbumValue.id); }}
 					>
 						{$_('media_albums.delete_album')}
@@ -923,35 +915,6 @@
 					onDelete={() => void removeSelectedAlbum()}
 					onAddMedia={() => triggerAlbumUploadPicker('instant')}
 				/>
-				{#if albumPreviewItems.length > 0}
-					<div class="album-preview-strip">
-						{#each albumPreviewItems as previewItem, previewIndex}
-							<button
-								type="button"
-								class="album-preview-chip"
-								title={previewItem.attachmentName}
-								aria-label={$_('shell.open_group', { values: { name: previewItem.attachmentName } })}
-								on:click={() => void openSelectedAlbumViewerAtItem(previewItem)}
-							>
-								{#if isVideoAlbumItem(previewItem)}
-									<video muted playsinline preload="metadata">
-										<source
-											src={resolveAlbumAssetUrl(previewItem.attachmentUrl)}
-											type={previewItem.attachmentMime || undefined}
-										/>
-									</video>
-								{:else}
-									<img
-										src={resolveAlbumAssetUrl(previewItem.attachmentUrl)}
-										alt={previewItem.attachmentName}
-										loading="lazy"
-										decoding="async"
-									/>
-								{/if}
-							</button>
-						{/each}
-					</div>
-				{/if}
 				{#if !canDeleteAlbum(selectedAlbumValue)}
 					<div class="permission-hint">{$_('media_albums.permission_hint')}</div>
 				{/if}
@@ -971,11 +934,13 @@
 				<details class="debug-add-item">
 					<summary>{$_('media_albums.advanced')}</summary>
 					<div class="debug-form">
-						<input type="text" bind:value={draftAttachmentUrl} placeholder={$_('media_albums.attachment_url')} />
-						<input type="text" bind:value={draftAttachmentName} placeholder={$_('media_albums.attachment_name')} />
-						<input type="text" bind:value={draftAttachmentMime} placeholder={$_('media_albums.mime_optional')} />
-						<input type="text" bind:value={draftCaption} placeholder={$_('media_albums.caption_optional')} />
+						<input class="w-field" type="text" bind:value={draftAttachmentUrl} placeholder={$_('media_albums.attachment_url')} />
+						<input class="w-field" type="text" bind:value={draftAttachmentName} placeholder={$_('media_albums.attachment_name')} />
+						<input class="w-field" type="text" bind:value={draftAttachmentMime} placeholder={$_('media_albums.mime_optional')} />
+						<input class="w-field" type="text" bind:value={draftCaption} placeholder={$_('media_albums.caption_optional')} />
 						<button
+							type="button"
+							class="w-btn"
 							on:click={() => void addDebugItem()}
 							disabled={isAddingItem || !draftAttachmentUrl.trim() || !draftAttachmentName.trim()}
 						>
@@ -986,25 +951,9 @@
 				{/if}
 
 				<div class="item-toolbar">
-					<div class="item-toolbar-left">
-						<input
-							type="search"
-							bind:value={itemSearchQuery}
-							placeholder={$_('media_albums.search_items')}
-						/>
-					</div>
-					<div class="item-toolbar-right">
-						<select bind:value={itemSortMode}>
-							<option value="manual">{$_('media_albums.sort_manual')}</option>
-							<option value="newest">{$_('media_albums.sort_newest')}</option>
-							<option value="oldest">{$_('media_albums.sort_oldest')}</option>
-							<option value="name">{$_('messages.zip_preview.sort.name_asc')}</option>
-						</select>
-						<div class="view-toggle">
-							<button class:active={itemViewMode === 'grid'} on:click={() => (itemViewMode = 'grid')}>{$_('wb.pattern_grid')}</button>
-							<button class:active={itemViewMode === 'list'} on:click={() => (itemViewMode = 'list')}>{$_('media_albums.list')}</button>
-						</div>
-					</div>
+					<input class="w-field" type="search" bind:value={itemSearchQuery} placeholder={$_('media_albums.search_items')} aria-label={$_('media_albums.search_items')} />
+					<Select ariaLabel={$_('media_albums.sort')} options={sortOptions} value={itemSortMode} onchange={(value) => (itemSortMode = value as typeof itemSortMode)} />
+					<Segmented label={$_('media_albums.view')} options={viewOptions} bind:value={itemViewMode} />
 				</div>
 
 				<div class="item-toolbar-summary">
@@ -1023,11 +972,11 @@
 
 				<div class="item-list" class:grid-view={itemViewMode === 'grid'}>
 					{#if isLoadingItems}
-						<div class="empty-state">{$_('media_albums.loading_items')}</div>
+						<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_items')}></span>
 					{:else if albumItems.length === 0}
-						<div class="empty-state">{$_('media_albums.no_items')}</div>
+						<p class="album-note">{$_('media_albums.no_items')}</p>
 					{:else if filteredAlbumItems.length === 0}
-						<div class="empty-state">{$_('media_albums.no_items_match')}</div>
+						<p class="album-note">{$_('media_albums.no_items_match')}</p>
 					{:else}
 							{#each pagedAlbumItems as item}
 								<AlbumItemRow
@@ -1048,11 +997,11 @@
 				</div>
 				{#if !isLoadingItems && !isManualSortMode && filteredAlbumItems.length > ITEMS_PER_PAGE}
 					<div class="pagination-row">
-						<button on:click={() => currentItemsPage = Math.max(1, currentItemsPage - 1)} disabled={currentItemsPage <= 1}>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => currentItemsPage = Math.max(1, currentItemsPage - 1)} disabled={currentItemsPage <= 1}>
 							{$_('messages.viewer.previous')}
 						</button>
 						<span>{$_('media_albums.page_of', { values: { current: currentItemsPage, total: totalItemPages } })}</span>
-						<button on:click={() => currentItemsPage = Math.min(totalItemPages, currentItemsPage + 1)} disabled={currentItemsPage >= totalItemPages}>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => currentItemsPage = Math.min(totalItemPages, currentItemsPage + 1)} disabled={currentItemsPage >= totalItemPages}>
 							{$_('messages.viewer.next')}
 						</button>
 					</div>

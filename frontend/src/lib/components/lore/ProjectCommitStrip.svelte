@@ -53,13 +53,14 @@
 {/if}
 
 <style>
-	.strip { flex: none; padding: 4px 16px; border-bottom: 1px solid var(--w-line); }
-	ol { list-style: none; margin: 0; padding: 0; }
+	.strip { flex: none; padding: 6px calc(var(--w-gutter) - 6px); border-bottom: var(--w-bw) solid var(--w-line); }
+	ol { margin: 0; padding: 0; list-style: none; }
 	li { position: relative; }
-	li:not(:last-child)::before { content: ''; position: absolute; left: 9px; top: 16px; bottom: -8px; width: 1px; background: var(--w-line-strong); }
-	button { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; width: 100%; height: 24px; padding: 0 6px; border: 0; background: none; color: var(--w-text); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+	li:not(:last-child)::before { content: ''; position: absolute; left: 9px; top: 17px; bottom: -9px; width: 1px; background: var(--w-line-strong); }
+	button { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; width: 100%; height: 26px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--w-text); font: var(--w-t-small); text-align: start; cursor: pointer; }
 	button:hover { background: var(--w-raise); }
-	.dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--w-text); background: var(--w-bg2); position: relative; z-index: 1; box-sizing: border-box; }
+	button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	.dot { position: relative; z-index: 1; box-sizing: border-box; width: 7px; height: 7px; border: 1px solid var(--w-mute); border-radius: var(--w-avr); background: var(--w-bg); }
 	.message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	small, .meta { color: var(--w-mute); font-size: .74rem; }
+	small, .meta { color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
 </style>

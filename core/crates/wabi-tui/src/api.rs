@@ -54,26 +54,25 @@ impl ChannelKind {
         }
     }
 
-    /// Short, subtle badge rendered before the channel name in the list.
-    pub fn badge(&self) -> &'static str {
+    /// One cell that says what kind of channel this is.
+    pub fn glyph(&self) -> &'static str {
         match self {
-            ChannelKind::Text => "#",
+            ChannelKind::Text | ChannelKind::Other => "#",
             ChannelKind::Dm => "@",
-            ChannelKind::Group => "G:",
-            ChannelKind::Voice => "mic:",
-            ChannelKind::Stage => "stg:",
-            ChannelKind::Lore => "book:",
-            ChannelKind::Whiteboard => "wb:",
-            ChannelKind::Announcement => "ann:",
-            ChannelKind::Planning => "plan:",
-            ChannelKind::Wiki => "wiki:",
-            ChannelKind::Forum => "forum:",
-            ChannelKind::Gallery => "gal:",
-            ChannelKind::Incident => "inc:",
-            ChannelKind::Reception => "desk:",
+            ChannelKind::Group => "&",
+            ChannelKind::Voice => "♪",
+            ChannelKind::Stage => "◉",
+            ChannelKind::Lore => "◇",
+            ChannelKind::Whiteboard => "~",
+            ChannelKind::Announcement => "!",
+            ChannelKind::Planning => "≡",
+            ChannelKind::Wiki => "¶",
+            ChannelKind::Forum => "»",
+            ChannelKind::Gallery => "▣",
+            ChannelKind::Incident => "▲",
+            ChannelKind::Reception => "⌂",
             // Categories are containers, not surfaces; hidden from the list.
-            ChannelKind::Category => "",
-            ChannelKind::Other => "#",
+            ChannelKind::Category => " ",
         }
     }
 
@@ -219,6 +218,16 @@ struct UserResponse {
     highest_role: Option<String>,
     #[serde(default, rename = "highestRole")]
     highest_role_camel: Option<String>,
+}
+
+/// `/api/user/me`: who a remembered token belongs to.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoAmI {
+    pub user_id: i64,
+    pub username: String,
+    #[serde(default)]
+    pub is_owner: bool,
 }
 
 #[derive(Debug)]
@@ -530,6 +539,15 @@ impl ApiClient {
             device_proof: data.device_proof,
             staff_reset_at_ms: data.staff_password_reset.map(|reset| reset.at),
         })
+    }
+
+    pub async fn who_am_i(&self) -> Result<WhoAmI> {
+        let url = format!("{}/api/user/me", self.base_url);
+        let resp = self.auth(self.client.get(&url)).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Server returned {}", resp.status());
+        }
+        resp.json().await.context("Failed to parse the current user")
     }
 
     pub async fn get_channels(&self) -> Result<Vec<Channel>> {
@@ -1208,11 +1226,18 @@ mod tests {
     }
 
     #[test]
-    fn channel_kind_badges_and_text_like() {
-        assert_eq!(ChannelKind::Text.badge(), "#");
-        assert_eq!(ChannelKind::Dm.badge(), "@");
-        assert_eq!(ChannelKind::Stage.badge(), "stg:");
-        assert_eq!(ChannelKind::Category.badge(), "");
+    fn channel_kind_glyphs_and_text_like() {
+        assert_eq!(ChannelKind::Text.glyph(), "#");
+        assert_eq!(ChannelKind::Dm.glyph(), "@");
+        for kind in [
+            ChannelKind::Stage,
+            ChannelKind::Planning,
+            ChannelKind::Reception,
+            ChannelKind::Category,
+        ] {
+            // The list lines names up behind it.
+            assert_eq!(crate::text::width(kind.glyph()), 1);
+        }
 
         for text_like in [ChannelKind::Text, ChannelKind::Dm, ChannelKind::Group] {
             assert!(text_like.is_text_like());

@@ -32,22 +32,6 @@
 	overflow-wrap: break-word;
 }
 
-/* Image lightbox (ImageLightbox.svelte) */
-.toolbar-icon {
-	width: 16px;
-	height: 16px;
-	pointer-events: none;
-}
-.toolbar-more-wrap {
-	position: relative;
-}
-.nav-prev {
-	left: 2rem;
-}
-.nav-next {
-	right: 2rem;
-}
-
 .album-announcement-upload-input {
 	display: none;
 }

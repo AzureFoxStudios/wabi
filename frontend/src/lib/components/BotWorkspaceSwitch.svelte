@@ -33,10 +33,10 @@
 </div>
 
 <style>
-	.bot-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
-	.bot-switch__text { min-width: 0; }
+	.bot-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+	.bot-switch__text { display: grid; gap: 2px; min-width: 0; }
 	.bot-switch p { margin: 0; overflow-wrap: anywhere; }
-	.bot-switch__label { color: var(--text-primary); font-size: 0.85rem; font-weight: 600; }
-	.bot-switch__hint { margin-top: 0.25rem !important; color: var(--text-secondary); font-size: 0.8rem; line-height: 1.45; }
-	.bot-switch__error { margin-top: 0.25rem !important; color: var(--color-danger); font-size: 0.8rem; }
+	.bot-switch__label { color: var(--w-text); font: var(--w-t-label); }
+	.bot-switch__hint { color: var(--w-mute); font: var(--w-t-small); }
+	.bot-switch__error { color: var(--w-danger); font: var(--w-t-small); }
 </style>

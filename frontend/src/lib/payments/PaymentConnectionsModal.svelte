@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './payments.css';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '../components/BaseModal.svelte';
 	import { brandName } from '$lib/branding';
@@ -278,6 +279,7 @@
 </script>
 
 <BaseModal
+	padded
 	{isOpen}
 	onClose={onClose}
 	width="760px"
@@ -285,9 +287,9 @@
 	title={$_('pay_conn.title')}
 	subtitle={$_('pay_conn.subtitle', { values: { brand: brandName } })}
 >
-	<div class="sheet-body">
+	<div class="pay">
 		{#if !getAuthToken()}
-			<p class="error">{$_('pay_conn.sign_in_needed')}</p>
+			<p class="error" role="alert">{$_('pay_conn.sign_in_needed')}</p>
 		{/if}
 
 		{#if loadingProviders || loadingLinks}
@@ -295,19 +297,19 @@
 		{/if}
 
 		{#if providersError}
-			<p class="error">{providersError}</p>
+			<p class="error" role="alert">{providersError}</p>
 		{/if}
 
 		{#if linksError}
-			<p class="error">{linksError}</p>
+			<p class="error" role="alert">{linksError}</p>
 		{/if}
 
 		{#if actionInfo}
-			<p class="info">{actionInfo}</p>
+			<p class="info" role="status">{actionInfo}</p>
 		{/if}
 
 		{#if actionError}
-			<p class="error">{actionError}</p>
+			<p class="error" role="alert">{actionError}</p>
 		{/if}
 
 		{#if !loadingProviders && providers.length === 0}
@@ -316,16 +318,15 @@
 			</p>
 		{/if}
 
-		<div class="provider-list">
 			{#each providers as provider (provider.pluginId)}
 				{@const linkedAccount = getLinkedAccount(provider.pluginId)}
-				<div class="provider-card">
-					<div class="provider-header">
-						<div class="provider-copy">
+				<div class="block">
+					<div class="head">
+						<div>
 							<h3>{provider.providerName}</h3>
-							<p class="provider-meta">{provider.pluginId} · {formatMarkets(provider)}</p>
+							<p class="meta">{provider.pluginId} · {formatMarkets(provider)}</p>
 						</div>
-						<span class:linked={Boolean(linkedAccount)} class="status-pill">
+						<span class="state" class:state-saved={Boolean(linkedAccount)}>
 							{linkedAccount ? $_('pay_conn.saved') : $_('pay_conn.not_saved')}
 						</span>
 					</div>
@@ -340,7 +341,7 @@
 					<div class="grid">
 						<label>
 							<span>{getReferenceFieldLabel(provider)}</span>
-							<input
+							<input class="w-field"
 								type="text"
 								value={editorRefs[provider.pluginId] || ''}
 								maxlength="240"
@@ -351,7 +352,7 @@
 
 						<label>
 							<span>{$_('pay_conn.display_label')}</span>
-							<input
+							<input class="w-field"
 								type="text"
 								value={editorLabels[provider.pluginId] || ''}
 								maxlength="160"
@@ -361,9 +362,9 @@
 						</label>
 					</div>
 
-					<div class="actions">
+					<div class="buttons">
 						<button
-							class="action primary"
+							class="w-btn"
 							onclick={() => void handleSave(provider.pluginId)}
 							disabled={!getAuthToken() || savingPluginId === provider.pluginId}
 						>
@@ -374,7 +375,7 @@
 									: $_('pay_conn.save_ref')}
 						</button>
 						<button
-							class="action"
+							class="w-btn w-btn--quiet"
 							onclick={() => void handleClear(provider.pluginId)}
 							disabled={!getAuthToken() || !linkedAccount || savingPluginId === provider.pluginId}
 						>
@@ -383,183 +384,13 @@
 					</div>
 
 					{#if linkedAccount}
-						<p class="linked-copy">
+						<p class="hint">
 							{$_('pay_conn.saved_as')}
 							<code>{linkedAccount.displayLabel || linkedAccount.providerAccountRef}</code>
 						</p>
 					{/if}
 				</div>
 			{/each}
-		</div>
 	</div>
 </BaseModal>
 
-<style>
-	.sheet-body {
-		padding: 0.75rem 1.5rem 1.5rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-	}
-
-	.provider-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-	}
-
-	.provider-card {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.13));
-		border-radius: var(--radius-lg, 0.75rem);
-		padding: 0.9rem;
-		background: var(--surface-raised, rgba(255, 255, 255, 0.03));
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.provider-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 1rem;
-	}
-
-	.provider-copy h3 {
-		margin: 0;
-		font-size: 1rem;
-	}
-
-	.provider-meta {
-		margin: 0.2rem 0 0;
-		font-size: 0.82rem;
-		color: var(--text-secondary);
-	}
-
-	.status-pill {
-		font-size: 0.78rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		padding: 0.22rem 0.46rem;
-		border-radius: 999px;
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.2));
-		color: var(--text-secondary);
-	}
-
-	.status-pill.linked {
-		color: var(--color-success, #00ff7f);
-		border-color: rgba(105, 224, 147, 0.45);
-	}
-
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0.75rem;
-	}
-
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		font-size: 0.82rem;
-		color: var(--text-secondary);
-	}
-
-	input {
-		background: var(--surface-input, rgba(255, 255, 255, 0.05));
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.12));
-		border-radius: var(--radius-md, 0.55rem);
-		padding: 0.55rem 0.65rem;
-		color: var(--text-heading);
-		font-size: 0.9rem;
-		transition: border-color var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	input:focus-visible {
-		outline: none;
-		border-color: var(--pay-accent, rgba(0, 210, 255, 0.55));
-		box-shadow: 0 0 0 2px rgba(0, 210, 255, 0.18);
-	}
-
-	.actions {
-		display: flex;
-		gap: 0.6rem;
-		flex-wrap: wrap;
-	}
-
-	.action {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.18));
-		border-radius: var(--radius-md, 0.55rem);
-		background: var(--surface-button, rgba(255, 255, 255, 0.04));
-		color: var(--text-heading);
-		padding: 0.5rem 0.8rem;
-		cursor: pointer;
-		font-size: 0.86rem;
-		transition: background var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			border-color var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			transform var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	.action:hover:not(:disabled) {
-		background: var(--surface-hover, rgba(255, 255, 255, 0.08));
-		border-color: rgba(255, 255, 255, 0.3);
-	}
-
-	.action:active:not(:disabled) {
-		transform: scale(0.98);
-	}
-
-	.action:focus-visible {
-		outline: 2px solid rgba(0, 210, 255, 0.55);
-		outline-offset: 2px;
-	}
-
-	.action.primary {
-		background: rgba(0, 210, 255, 0.18);
-		border-color: rgba(0, 210, 255, 0.45);
-	}
-
-	.action.primary:hover:not(:disabled) {
-		background: rgba(0, 210, 255, 0.28);
-	}
-
-	.action:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
-
-	.hint {
-		margin: 0;
-		font-size: 0.84rem;
-		color: var(--text-secondary);
-	}
-
-	.info {
-		margin: 0;
-		color: var(--color-info, #00bfff);
-		font-size: 0.84rem;
-	}
-
-	.error {
-		margin: 0;
-		color: var(--color-danger, #ef4444);
-		font-size: 0.84rem;
-	}
-
-	.linked-copy {
-		margin: 0;
-		font-size: 0.82rem;
-		color: var(--text-secondary);
-	}
-
-	@media (max-width: 760px) {
-		.grid {
-			grid-template-columns: 1fr;
-		}
-
-		.provider-header {
-			flex-direction: column;
-			align-items: flex-start;
-		}
-	}
-</style>

@@ -73,13 +73,13 @@
 </section>
 
 <style>
-	.names { display: grid; gap: 14px; margin-bottom: 16px; }
-	.names__list { display: grid; gap: 8px; }
-	.names__list h3 { margin: 0; font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
-	.names__list p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	.names { display: grid; gap: 12px; margin-bottom: 16px; }
+	.names__list { display: grid; gap: 4px; }
+	.names__list h3 { margin: 0; color: var(--w-text); font: var(--w-t-label); }
+	.names__list p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.names__list p.is-error { color: var(--w-danger); }
-	.names__list ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-	.names__list li { display: flex; flex-wrap: wrap; gap: 4px 18px; min-width: 0; padding: 10px 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); }
-	.names__account { min-width: 0; overflow-wrap: anywhere; color: var(--w-text); font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); }
-	.names__account small { color: var(--w-mute); font: 400 calc(12px * var(--w-fs, 1)) var(--w-sans); }
+	.names__list ul { margin: 4px 0 0; padding: 0; border-top: var(--w-bw) solid var(--w-line); list-style: none; }
+	.names__list li { display: flex; flex-wrap: wrap; gap: 4px 20px; min-width: 0; padding: 8px 0; border-bottom: var(--w-bw) solid var(--w-line); }
+	.names__account { min-width: 0; color: var(--w-text); font: var(--w-t-label); overflow-wrap: anywhere; }
+	.names__account small { color: var(--w-mute); font: var(--w-t-caption); }
 </style>

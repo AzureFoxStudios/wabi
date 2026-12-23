@@ -95,6 +95,15 @@ const pick = async (page, control, option) => {
 	await control.click();
 	await page.locator('[role=menuitemradio], [role=option]').filter({ hasText: new RegExp(`^\\s*${option}\\s*$`) }).click();
 };
+/** The choices behind a menu button, read with the menu open: `look` must find what it is about. */
+const choices = async (page, control, look) => {
+	await control.click();
+	const items = page.getByRole('menuitemradio');
+	await items.first().waitFor();
+	await look(items);
+	await page.keyboard.press('Escape');
+	await items.first().waitFor({ state: 'hidden' });
+};
 /** The part on a phone. Takes the picture with the page tall enough to show all of it. */
 async function onPhone(page, part, name) {
 	const before = page.viewportSize();
@@ -134,10 +143,12 @@ try {
 
 	const miloPage = current = await openTab(await open(w.base, 'milo'), 'Assistant');
 	const service = miloPage.getByLabel('Worker service');
-	await service.locator('option', { hasText: 'hana-bot' }).waitFor({ state: 'attached' });
+	await service.waitFor();
 	assert.equal(await miloPage.locator('.sponsors').count(), 0);
-	assert.equal(await service.locator('option', { hasText: 'hana-bot' }).evaluate((option) => option.disabled), true);
-	assert.equal(await service.locator('option', { hasText: 'club-bot' }).evaluate((option) => option.disabled), false);
+	await choices(miloPage, service, async (items) => {
+		assert.equal(await items.filter({ hasText: 'hana-bot' }).isDisabled(), true);
+		assert.equal(await items.filter({ hasText: 'club-bot' }).isDisabled(), false);
+	});
 	await miloPage.locator('.assistant form').screenshot({ path: `${shots}/2-other-member.png` });
 	await onPhone(miloPage, miloPage.locator('.assistant form'), '2-other-member');
 	assert.equal((await request(milo, paid)).status, 403);
@@ -192,7 +203,11 @@ try {
 	const theirs = hanaPage.locator('.run').filter({ hasText: 'Only the person who asked, or staff above them' }).filter({ hasText: 'club-bot' });
 	await theirs.waitFor();
 	await theirs.screenshot({ path: `${shots}/5-move.png` });
-	assert.equal(await theirs.locator('option', { hasText: 'Porch' }).count(), 0);
+	const theirMenus = await theirs.locator('[aria-haspopup=menu]').all();
+	assert.ok(theirMenus.length, 'the request has a menu to look in');
+	for (const menu of theirMenus) {
+		await choices(hanaPage, menu, async (items) => assert.equal(await items.filter({ hasText: 'Porch' }).count(), 0));
+	}
 	assert.equal((await move(milo)).status, 200);
 	ok('somebody else is not offered another bot for the request and is refused; the person who asked may');
 

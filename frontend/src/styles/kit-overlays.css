@@ -476,8 +476,8 @@
 	height: 48px;
 	margin-bottom: 20px;
 	background: var(--w-deco);
-	-webkit-mask: url('/wabi-logo-small.webp') center / contain no-repeat;
-	mask: url('/wabi-logo-small.webp') center / contain no-repeat;
+	-webkit-mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
+	mask: url('/wabi-mark-lg.webp') center / contain no-repeat;
 }
 .w-empty__title {
 	margin: 0;

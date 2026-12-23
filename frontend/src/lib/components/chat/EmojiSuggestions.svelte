@@ -18,36 +18,26 @@
 </div>
 
 <style>
-	.emoji-suggestions {
-		position: absolute;
-		left: 0.5rem;
-		bottom: calc(100% + 0.35rem);
-		z-index: 110;
-		min-width: 220px;
-		max-width: min(360px, calc(100vw - 1rem));
-		max-height: 230px;
-		overflow-y: auto;
-		padding: 0.3rem;
-		border: 1px solid var(--border-subtle, rgba(255,255,255,.14));
-		border-radius: 10px;
-		background: var(--surface-modal, var(--surface-raised));
-		box-shadow: 0 12px 30px rgba(0,0,0,.22);
-	}
+	/* The frame, rows and hover are in surfaces/composer.css, shared with the @ suggestions. */
 	.emoji-suggestion {
 		display: flex;
 		align-items: center;
-		gap: 0.55rem;
+		gap: 10px;
 		width: 100%;
-		padding: 0.4rem 0.5rem;
 		border: 0;
-		border-radius: 7px;
-		background: transparent;
-		color: var(--text-primary, inherit);
-		text-align: left;
+		background: none;
+		text-align: start;
 		cursor: pointer;
 	}
-	.emoji-suggestion.selected,
-	.emoji-suggestion:hover { background: var(--surface-hover, var(--surface-raised)); }
-	.emoji-suggestion img { width: 24px; height: 24px; object-fit: contain; flex: 0 0 24px; }
-	.emoji-suggestion span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	img {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		object-fit: contain;
+	}
+	span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 </style>

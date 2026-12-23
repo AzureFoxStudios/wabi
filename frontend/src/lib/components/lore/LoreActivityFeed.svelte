@@ -1,109 +1,36 @@
 <script lang="ts">
-	interface Props {
-		activity: Array<{
-			type: 'commit' | 'review' | 'merge' | 'lock' | 'release';
-			author_id: string;
-			message: string;
-			timestamp: number;
-			metadata?: Record<string, any>;
-		}>;
-	}
+	import { _ } from '$lib/i18n';
+	import type { LoreRevision } from '$lib/api/lore';
+	import { revisionAuthor } from '$lib/lore/revisionAuthor';
+	import { revisionDays } from '$lib/lore/revisionDays';
+	import { revisionSummary } from '$lib/lore/workspacePresentation';
 
-	let { activity }: Props = $props();
+	let { revisions }: { revisions: LoreRevision[] } = $props();
 
-	function timeAgo(ts: number): string {
-		const diff = Date.now() / 1000 - ts;
-		if (diff < 60) return `${Math.floor(diff)}s ago`;
-		if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-		if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-		return `${Math.floor(diff / 86400)}d ago`;
-	}
-
-	function iconFor(type: string): string {
-		switch (type) {
-			case 'commit': return '📝';
-			case 'review': return '🔍';
-			case 'merge': return '🔀';
-			case 'lock': return '🔒';
-			case 'release': return '🚀';
-			default: return '📌';
-		}
-	}
+	const days = $derived(revisionDays(revisions));
 </script>
 
-<div class="activity-feed">
-	{#if activity.length === 0}
-		<div class="feed-empty">No activity yet</div>
-	{:else}
-		{#each activity as event}
-			<div class="feed-item">
-				<span class="feed-icon">{iconFor(event.type)}</span>
-				<div class="feed-content">
-					<span class="feed-author">@{event.author_id}</span>
-					<span class="feed-message">{event.message}</span>
-				</div>
-				<span class="feed-time">{timeAgo(event.timestamp)}</span>
-			</div>
-		{/each}
-	{/if}
-</div>
+{#each days as day (day.key)}
+	<section>
+		<h3 class="w-kicker">{day.label}</h3>
+		<ol>
+			{#each day.rows as { revision, time } (revision.hash)}
+				<li><time>{time}</time><span class="what">{revisionSummary(revision.message).title}</span><span class="who">{$revisionAuthor(revision)}</span></li>
+			{/each}
+		</ol>
+	</section>
+{:else}<p>{$_('lore_history.no_revisions')}</p>{/each}
 
 <style>
-	.activity-feed {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-	}
-
-	.feed-empty {
-		color: var(--text-muted);
-		text-align: center;
-		padding: var(--space-3);
-	}
-
-	.feed-item {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-1) var(--space-2);
-		border-radius: var(--radius-sm);
-		transition: background var(--duration-fast);
-	}
-
-	.feed-item:hover {
-		background: var(--surface-raised);
-	}
-
-	.feed-icon {
-		font-size: 16px;
-		flex-shrink: 0;
-	}
-
-	.feed-content {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-		min-width: 0;
-	}
-
-	.feed-author {
-		font-size: var(--font-size-xs);
-		color: var(--accent-primary);
-		font-weight: 600;
-	}
-
-	.feed-message {
-		font-size: var(--font-size-sm);
-		color: var(--text-secondary);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.feed-time {
-		font-size: var(--font-size-xs);
-		color: var(--text-muted);
-		flex-shrink: 0;
+	section { margin-top: 24px; }
+	h3 { margin: 0 0 6px; }
+	ol { margin: 0; padding: 0; list-style: none; }
+	li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 8px 0; border-top: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); }
+	time { color: var(--w-faint); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
+	.what { overflow-wrap: anywhere; }
+	.who, p { color: var(--w-mute); font: var(--w-t-small); }
+	@container (max-width: 560px) {
+		li { grid-template-columns: minmax(0, 1fr) auto; }
+		.what { grid-column: 1 / -1; grid-row: 1; }
 	}
 </style>

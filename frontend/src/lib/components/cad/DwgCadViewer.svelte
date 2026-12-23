@@ -2,6 +2,7 @@
 	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
+	import PreviewState from '$lib/components/cad/PreviewState.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { getApiBase, fetchWithTimeout, parseApiJson } from '$lib/api/utils';
 	import { getAuthToken } from '$lib/authSession';
@@ -158,44 +159,53 @@
 	});
 </script>
 
-<div class="dwg-adapter" class:full-bleed={fullBleed} style={`--viewer-height:${Math.max(220, height)}px`}>
+<div class="adapter" class:full-bleed={fullBleed} style={`--viewer-height:${Math.max(220, height)}px`}>
 	{#if !started}
-		<button class="activate" type="button" onclick={start}>
-			<strong>{$_('cad.activate')}</strong>
-			<span>{fileName} · {$_('cad.activate_hint')}</span>
-		</button>
+		<PreviewState mode="start" title={$_('cad.activate')} detail={`${fileName} · ${$_('cad.activate_hint')}`} onstart={start} />
 	{:else if previewSrc}
-		<CadDocument2DViewer
-			src={previewSrc}
-			{fileName}
-			{height}
-			compact={!fullBleed}
-			{channelId}
-			sourceIdentity={src}
-		/>
-		{#if fullBleed}<span class="source-badge" title={fileName}>{$_('cad.source_badge')}</span>{/if}
+		<CadDocument2DViewer src={previewSrc} {fileName} {height} compact={!fullBleed} {channelId} sourceIdentity={src} />
+		{#if fullBleed}<span class="source" title={fileName}>{$_('cad.source_badge')}</span>{/if}
+	{:else if error}
+		<PreviewState mode="error" title={$_('cad.unavailable')} detail={error} onretry={retry} retryLabel={$_('cad.retry')} />
 	{:else}
-		<div class="status" class:error={!!error} role={error ? 'alert' : 'status'}>
-			{#if error}
-				<strong>{$_('cad.unavailable')}</strong>
-				<span>{error}</span>
-				<button type="button" onclick={retry}>{$_('cad.retry')}</button>
-			{:else}
-				<strong>{$_('cad.preparing')}</strong>
-				<span>{converting ? $_('cad.checking') : $_('cad.starting')}</span>
-			{/if}
-		</div>
+		<PreviewState mode="busy" title={$_('cad.preparing')} detail={converting ? $_('cad.checking') : $_('cad.starting')} />
 	{/if}
 </div>
 
 <style>
-	.dwg-adapter { position:relative;min-width:0;height:var(--viewer-height);min-height:220px;background:#10191d;color:var(--text-heading,#e7efef);overflow:hidden; }
-	.dwg-adapter.full-bleed { flex:1;height:auto;min-height:0;display:flex;flex-direction:column; }
-	.dwg-adapter.full-bleed > :global(*) { flex:1;min-height:0; }
-	.activate,.status { width:100%;height:100%;min-height:220px;border:0;background:radial-gradient(circle at 25% 20%,rgba(98,168,156,.16),transparent 45%),#10191d;color:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:20px;text-align:center; }
-	.activate { cursor:pointer; }.activate strong,.status strong { font-size:13px; }.activate span,.status span { color:var(--text-muted,#a9b9bc);font-size:10px;line-height:1.45;max-width:520px; }
-	.status.error { color:var(--text-danger,#e5b589); }.status.error strong { color:var(--text-heading,#e7efef); }
-	.status button { margin-top:4px;border:1px solid var(--border-subtle,#43535a);border-radius:6px;background:var(--surface-raised,#26343a);color:var(--text-heading,#e7efef);font:inherit;font-size:10px;padding:6px 10px;cursor:pointer; }
-	.source-badge { position:absolute;right:10px;bottom:10px;z-index:12;max-width:min(360px,calc(100% - 20px));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 7px;border:1px solid rgba(130,155,160,.25);border-radius:6px;background:rgba(10,17,22,.82);color:var(--text-muted,#a9b9bc);font-size:9px;pointer-events:none; }
-	button:focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:2px; }
+	.adapter {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		height: var(--viewer-height);
+		min-height: 220px;
+		overflow: hidden;
+	}
+	.adapter.full-bleed {
+		flex: 1;
+		height: auto;
+		min-height: 0;
+	}
+	.adapter > :global(*) {
+		flex: 1;
+		min-height: 0;
+	}
+	.adapter > .source {
+		position: absolute;
+		z-index: 5;
+		right: 12px;
+		bottom: 12px;
+		overflow: hidden;
+		max-width: min(360px, calc(100% - 24px));
+		padding: 4px 8px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-sm);
+		background: var(--w-bg2);
+		color: var(--w-mute);
+		font: var(--w-t-mono);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		pointer-events: none;
+	}
 </style>

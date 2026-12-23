@@ -132,11 +132,11 @@ try {
 			await centre.locator('[data-note=private-hidden]').getByText('Not listed: 3').waitFor();
 			await centre.locator('.summary button').first().click();
 			storage = { ...storage, fileCount: 4, files: [{ filename: 'f.png', originalName: 'plan.png', channelId: null, uploaderId: 1, kind: 'attachment', size: 10, createdAt: '2026-12-01T10:00:00Z', revoked: false, onDisk: true }] };
-			await centre.locator('.hero button').click();
+			await centre.locator('.sc-hero button').click();
 			await centre.getByText('plan.png').waitFor();
 			await centre.locator('[data-note=private-hidden]').waitFor();
 			storage = { totalBytes: 0, fileCount: 0, summary: [], files: [] }; // an older server, nothing uploaded
-			await centre.locator('.hero button').click();
+			await centre.locator('.sc-hero button').click();
 			await centre.locator('[data-note=empty]').waitFor();
 			assert.equal(await centre.locator('[data-note=private-hidden]').count(), 0);
 

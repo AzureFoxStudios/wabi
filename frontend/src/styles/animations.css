@@ -36,10 +36,8 @@
 /* --- Animation pass: balanced --- */
 :root[data-animation-pass='balanced'] .context-menu,
 :root[data-animation-pass='balanced'] .tab-context-menu,
-:root[data-animation-pass='balanced'] .settings-menu,
 :root[data-animation-pass='balanced'] .mention-suggestions,
 :root[data-animation-pass='balanced'] .emoji-picker-container,
-:root[data-animation-pass='balanced'] .media-menu,
 :root[data-animation-pass='balanced'] .user-popout,
 :root[data-animation-pass='balanced'] .modal,
 :root[data-animation-pass='balanced'] .modal-content {
@@ -49,10 +47,8 @@
 /* --- Animation pass: full (more micro-interactions) --- */
 :root[data-animation-pass='full'] .context-menu,
 :root[data-animation-pass='full'] .tab-context-menu,
-:root[data-animation-pass='full'] .settings-menu,
 :root[data-animation-pass='full'] .mention-suggestions,
 :root[data-animation-pass='full'] .emoji-picker-container,
-:root[data-animation-pass='full'] .media-menu,
 :root[data-animation-pass='full'] .user-popout,
 :root[data-animation-pass='full'] .modal,
 :root[data-animation-pass='full'] .modal-content {
@@ -60,7 +56,6 @@
 }
 
 :root[data-animation-pass='full'] .channel-item:hover,
-:root[data-animation-pass='full'] .conversation-item:hover,
 :root[data-animation-pass='full'] .user-item:hover,
 :root[data-animation-pass='full'] .tab-btn:hover {
 	transform: translateX(2px);

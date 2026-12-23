@@ -6,6 +6,9 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { socket, currentUser } from '$lib/socket';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
+	import BaseModal from './BaseModal.svelte';
+	import LoadLine from './ui/LoadLine.svelte';
+	import Notice from './ui/Notice.svelte';
 	import { renderReaderHtml } from './readerTabHelpers';
 
 	type Rules = { text: string; revision: number; requireAckBeforePosting: boolean };
@@ -15,7 +18,8 @@
 	let saving = $state(false);
 	let error = $state('');
 	let lastScope = $state('');
-	let rulesFontSize = $state(16);
+	let textSize = $state(16);
+	const unread = $derived(Boolean(rules?.text?.trim()) && (rules?.revision ?? 0) > acknowledgedRevision);
 	const renderedRules = $derived(rules?.text ? renderReaderHtml(rules.text, 'markdown') : '');
 
 	async function refresh(server = $activeServerUrl): Promise<void> {
@@ -83,18 +87,50 @@
 	});
 </script>
 
-{#if $communityRulesOpen && (rules?.text?.trim() || loading || error)}
-	<div class="rules-backdrop">
-		<section class="rules-reader" role="dialog" aria-modal="true" aria-labelledby="community-rules-title">
-			<header><div><span>{$_('community_rules.welcome')}</span><h2 id="community-rules-title">{$_('community_rules.title')}</h2></div><div class="rules-controls"><button type="button" aria-label={$_('community_rules.smaller_aria')} disabled={rulesFontSize <= 14} onclick={() => rulesFontSize = Math.max(14, rulesFontSize - 2)}>A−</button><button type="button" aria-label={$_('community_rules.larger_aria')} disabled={rulesFontSize >= 24} onclick={() => rulesFontSize = Math.min(24, rulesFontSize + 2)}>A+</button><button type="button" onclick={() => communityRulesOpen.set(false)} aria-label={$_('community_rules.close_aria')}>×</button></div></header>
-			{#if loading && !rules}<p>{$_('community_rules.loading')}</p>{/if}
-			{#if rules?.text?.trim()}<article style:font-size={`${rulesFontSize}px`}>{@html renderedRules}</article>{/if}
-			{#if error}<p class="rules-error" role="alert">{error}</p>{/if}
-			<footer><p>{rules?.requireAckBeforePosting && rules.revision > acknowledgedRevision ? $_('community_rules.look_around') : ""}{$_('community_rules.footer')}</p>{#if rules?.text?.trim() && rules.revision > acknowledgedRevision}<button type="button" class="rules-primary" onclick={acknowledge} disabled={saving}>{saving ? $_('community_rules.saving') : $_('community_rules.read_ack')}</button>{:else}<button type="button" onclick={() => communityRulesOpen.set(false)}>{$_('login.wizard.step_done')}</button>{/if}</footer>
-		</section>
+<BaseModal
+	isOpen={$communityRulesOpen && Boolean(rules?.text?.trim() || loading || error)}
+	onClose={() => communityRulesOpen.set(false)}
+	size="lg"
+	padded
+	closeOnScrim={false}
+	overlayZIndex={10015}
+	title={$_('community_rules.title')}
+	note={$_('community_rules.welcome')}
+	closeLabel={$_('community_rules.close_aria')}
+>
+	<div class="rules">
+		{#if loading && !rules}<LoadLine active label={$_('community_rules.loading')} />{/if}
+		{#if rules?.text?.trim()}<article class="w-prose" style:zoom={textSize / 16}>{@html renderedRules}</article>{/if}
+		{#if error}<Notice title={error} />{/if}
+		<p class="after">{rules?.requireAckBeforePosting && unread ? $_('community_rules.look_around') : ''}{$_('community_rules.footer')}</p>
 	</div>
-{/if}
+	<div slot="footer" class="w-dialog__foot w-dialog__foot--rule">
+		<div class="w-dialog__foot-start sizes">
+		<button type="button" class="w-ibtn size" aria-label={$_('community_rules.smaller_aria')} title={$_('community_rules.smaller_aria')} disabled={textSize <= 14} onclick={() => (textSize = Math.max(14, textSize - 2))}>A−</button>
+		<button type="button" class="w-ibtn size" aria-label={$_('community_rules.larger_aria')} title={$_('community_rules.larger_aria')} disabled={textSize >= 24} onclick={() => (textSize = Math.min(24, textSize + 2))}>A+</button>
+		</div>
+		{#if unread}<button type="button" class="w-btn w-btn--primary" onclick={acknowledge} disabled={saving} aria-busy={saving}>{saving ? $_('community_rules.saving') : $_('community_rules.read_ack')}</button>
+		{:else}<button type="button" class="w-btn" onclick={() => communityRulesOpen.set(false)}>{$_('login.wizard.step_done')}</button>{/if}
+	</div>
+</BaseModal>
 
 <style>
-	.rules-backdrop{position:fixed;inset:0;z-index:10015;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55);animation:rules-in .18s ease-out}.rules-reader{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:14px;width:min(650px,100%);max-height:min(800px,calc(100dvh - 32px));padding:22px;border:1px solid var(--border-default);border-radius:18px;background:var(--surface-raised);box-shadow:0 25px 90px rgba(0,0,0,.35);color:var(--text-primary)}header{display:flex;justify-content:space-between;gap:20px;align-items:start}header span{font-size:.76rem;text-transform:uppercase;color:var(--text-secondary)}h2{margin:4px 0 0;font-size:1.45rem}button{border:1px solid var(--border-default);border-radius:9px;background:var(--surface-base);color:var(--text-primary);font:inherit;padding:8px 12px;cursor:pointer}.rules-controls{display:flex;gap:5px;align-items:center}.rules-controls button:last-child{font-size:1.4rem;line-height:1}article{overflow:auto;white-space:pre-wrap;line-height:1.6;padding:18px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-base)}article :global(h1),article :global(h2),article :global(h3){margin:1em 0 .4em;line-height:1.25}article :global(a){color:var(--accent-primary);text-decoration:underline}footer{display:flex;align-items:center;justify-content:space-between;gap:14px}footer p{margin:0;color:var(--text-secondary);font-size:.82rem;max-width:400px}.rules-primary{background:var(--accent-primary);color:white;border-color:transparent}.rules-error{color:var(--danger)}@keyframes rules-in{from{opacity:0}to{opacity:1}}@media(max-width:600px){.rules-reader{padding:16px}footer{display:grid;justify-items:start}}@media(prefers-reduced-motion:reduce){.rules-backdrop{animation:none}}
+	.rules {
+		display: grid;
+		gap: 20px;
+	}
+	.after {
+		margin: 0;
+		padding-top: 12px;
+		border-top: var(--w-bw) solid var(--w-line);
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.sizes {
+		display: flex;
+		gap: 4px;
+	}
+	.size {
+		font: var(--w-t-label);
+	}
 </style>

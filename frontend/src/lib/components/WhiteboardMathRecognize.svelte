@@ -82,7 +82,7 @@
 
 		<textarea
 			bind:this={inputEl}
-			class="wr-input"
+			class="w-field wr-input"
 			bind:value={edited}
 			rows="2"
 			spellcheck="false"
@@ -91,10 +91,10 @@
 		></textarea>
 
 		<footer class="wr-footer">
-			<button type="button" class="wr-btn wr-btn-ghost" onclick={onDismiss}>{$_('common.dismiss')}</button>
+			<button type="button" class="w-btn" onclick={onDismiss}>{$_('common.dismiss')}</button>
 			<button
 				type="button"
-				class="wr-btn wr-btn-primary"
+				class="w-btn w-btn--primary"
 				disabled={!edited.trim()}
 				onclick={() => onAccept(edited.trim())}
 			>
@@ -109,166 +109,70 @@
 		position: absolute;
 		inset: 0;
 		z-index: 40;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 1.25rem;
-		background: color-mix(in srgb, var(--surface-sunken, #0f0c29) 55%, transparent);
-		backdrop-filter: blur(4px);
+		display: grid;
+		place-items: center;
+		padding: 20px;
+		background: var(--w-scrim);
 	}
-
 	.wr-panel {
+		display: grid;
+		gap: 14px;
+		box-sizing: border-box;
 		width: min(440px, 100%);
 		max-height: 100%;
+		padding: 20px;
 		overflow: auto;
-		display: flex;
-		flex-direction: column;
-		gap: 0.85rem;
-		padding: 1.25rem 1.3rem;
-		border-radius: var(--radius-lg, 12px);
-		border: 1px solid color-mix(in srgb, var(--accent-primary, #6366f1) 30%, transparent);
-		background: color-mix(in srgb, var(--surface-raised, #302b63) 82%, transparent);
-		backdrop-filter: blur(14px);
-		box-shadow: 0 18px 44px rgba(var(--surface-app-rgb, 15, 23, 42), 0.35);
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: var(--w-bg);
+		box-shadow: var(--w-shadow);
 	}
-
 	.wr-header {
 		display: flex;
-		align-items: center;
+		align-items: baseline;
 		justify-content: space-between;
-		gap: 0.6rem;
+		gap: 12px;
 	}
-
 	.wr-title {
 		margin: 0;
-		font-size: 1rem;
-		font-weight: 700;
-		color: var(--text-heading, #e0e0ff);
+		font: var(--w-t-subhead);
 	}
-
 	.wr-badge {
-		flex-shrink: 0;
-		padding: 0.18rem 0.6rem;
-		border-radius: 999px;
-		font-size: 0.68rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		border: 1px solid color-mix(in srgb, var(--text-muted, #9999ff) 22%, transparent);
+		color: var(--w-mute);
+		font: var(--w-t-small);
 	}
-
 	.wr-badge-high {
-		background: color-mix(in srgb, var(--color-success, #22c55e) 16%, transparent);
-		border-color: color-mix(in srgb, var(--color-success, #22c55e) 34%, transparent);
-		color: var(--color-success, #22c55e);
+		color: var(--w-ok);
 	}
-
-	.wr-badge-medium {
-		background: color-mix(in srgb, var(--color-warning, #f59e0b) 16%, transparent);
-		border-color: color-mix(in srgb, var(--color-warning, #f59e0b) 34%, transparent);
-		color: var(--color-warning, #f59e0b);
+	.wr-badge-medium,
+	.wr-note {
+		color: var(--w-warn);
 	}
-
 	.wr-badge-low {
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 16%, transparent);
-		border-color: color-mix(in srgb, var(--color-danger, #ef4444) 34%, transparent);
-		color: var(--color-danger, #ef4444);
+		color: var(--w-danger);
 	}
-
 	.wr-note {
 		margin: 0;
-		font-size: 0.78rem;
-		line-height: 1.4;
-		color: var(--color-warning, #f59e0b);
-		background: color-mix(in srgb, var(--color-warning, #f59e0b) 12%, transparent);
-		border: 1px solid color-mix(in srgb, var(--color-warning, #f59e0b) 24%, transparent);
-		border-radius: var(--radius-sm, 4px);
-		padding: 0.45rem 0.6rem;
+		font: var(--w-t-small);
 	}
-
 	.wr-preview {
-		min-height: 4.5rem;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 0.9rem 1rem;
-		border-radius: var(--radius-md, 8px);
-		border: 1px solid color-mix(in srgb, var(--text-muted, #9999ff) 18%, transparent);
-		background: color-mix(in srgb, var(--surface-base, #24243e) 60%, transparent);
-		color: var(--text-heading, #e0e0ff);
+		display: grid;
+		place-items: center;
+		min-height: 72px;
+		padding: 12px;
 		overflow-x: auto;
+		border-block: var(--w-bw) solid var(--w-line);
 	}
-
 	.wr-preview :global(.katex) {
 		font-size: 1.35rem;
 	}
-
 	.wr-input {
-		width: 100%;
+		font: var(--w-t-mono);
 		resize: vertical;
-		padding: 0.6rem 0.7rem;
-		border-radius: var(--radius-md, 8px);
-		border: 1px solid color-mix(in srgb, var(--accent-primary, #6366f1) 34%, transparent);
-		background: color-mix(in srgb, var(--surface-sunken, #0f0c29) 60%, transparent);
-		color: var(--text-heading, #e0e0ff);
-		font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-		font-size: 0.86rem;
-		line-height: 1.45;
-		box-sizing: border-box;
 	}
-
-	.wr-input:focus {
-		outline: none;
-		border-color: var(--accent-primary, #6366f1);
-		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary, #6366f1) 26%, transparent);
-	}
-
 	.wr-footer {
 		display: flex;
 		justify-content: flex-end;
-		gap: 0.5rem;
-	}
-
-	.wr-btn {
-		padding: 0.42rem 0.95rem;
-		border-radius: var(--radius-md, 8px);
-		border: 1px solid transparent;
-		font-size: 0.82rem;
-		font-weight: 700;
-		letter-spacing: 0.02em;
-		cursor: pointer;
-		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-	}
-
-	.wr-btn:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-
-	.wr-btn-primary {
-		background: var(--accent-primary, #6366f1);
-		border-color: var(--accent-primary, #6366f1);
-		color: #ffffff;
-	}
-
-	.wr-btn-primary:hover:not(:disabled) {
-		background: var(--accent-secondary, #818cf8);
-	}
-
-	.wr-btn-ghost {
-		background: transparent;
-		border-color: color-mix(in srgb, var(--text-muted, #9999ff) 26%, transparent);
-		color: var(--text-secondary, #b3b3ff);
-	}
-
-	.wr-btn-ghost:hover {
-		border-color: color-mix(in srgb, var(--text-muted, #9999ff) 44%, transparent);
-		color: var(--text-heading, #e0e0ff);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.wr-btn {
-			transition: none;
-		}
+		gap: 8px;
 	}
 </style>

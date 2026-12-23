@@ -5,6 +5,7 @@
 	import { openCommunity, useCommunityAccount, type HostAccount } from '$lib/desktopHosting';
 	import { checkCommunityForJoin } from '$lib/desktopHostFlow';
 	import { initializeTheme } from '$lib/theme/initTheme';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import '../../styles/components/desktop-hosting.css';
 	let invitation = $state<JoinInvitation | null>(null);
 	let error = $state('');
@@ -52,20 +53,20 @@
 
 <svelte:head><title>{$_('join_page.title')}</title><meta name="referrer" content="no-referrer" /><meta name="robots" content="noindex" /></svelte:head>
 <main class="desktop-communities">
-	<header><p class="eyebrow">{$_('join_page.eyebrow')}</p><h1>{$_('join_page.heading')}</h1></header>
-	{#if error}<p class="notice error" role="alert">{error}</p>{/if}
+	<header><p class="w-kicker">{$_('join_page.eyebrow')}</p><h1>{$_('join_page.heading')}</h1></header>
+	{#if error}<div class="w-notice" role="alert"><Icon name="alert" /><p class="w-notice__text">{error}</p></div>{/if}
 	{#if invitation}
-		<section class="community-card" aria-labelledby="join-title"><h2 id="join-title">{$_('join_page.create_account')}</h2>
+		<section class="community-section" aria-labelledby="join-title"><h2 id="join-title">{$_('join_page.create_account')}</h2>
 			<p>{$_('join_page.belongs_to')} <strong>{invitation.server}</strong>. {$_('join_page.confirm_community')}</p>
-			{#if invitation.server.startsWith('http:')}<p class="notice warning" role="note">{$_('join_page.unencrypted')}</p>{/if}
+			{#if invitation.server.startsWith('http:')}<div class="w-notice w-notice--warn" role="note"><Icon name="alert" /><p class="w-notice__text">{$_('join_page.unencrypted')}</p></div>{/if}
 			<form onsubmit={(event) => { event.preventDefault(); void accept(); }}>
-				<label for="new-name">{$_('join_page.username')}</label><input id="new-name" bind:value={username} required minlength="2" maxlength="64" autocomplete="username" autocapitalize="none" />
-				<label for="new-password">{$_('login.auth.password_placeholder')}</label><input id="new-password" type="password" bind:value={password} required minlength="8" autocomplete="new-password" />
-				<label for="repeat-password">{$_('join_page.repeat_password')}</label><input id="repeat-password" type="password" bind:value={repeated} required minlength="8" autocomplete="new-password" />
-				<div class="actions"><button disabled={busy}>{busy ? $_('login.guest.joining') : $_('join_page.accept')}</button></div>
+				<label class="w-label" for="new-name">{$_('join_page.username')}</label><input class="w-field" id="new-name" bind:value={username} required minlength="2" maxlength="64" autocomplete="username" autocapitalize="none" />
+				<label class="w-label" for="new-password">{$_('login.auth.password_placeholder')}</label><input class="w-field" id="new-password" type="password" bind:value={password} required minlength="8" autocomplete="new-password" />
+				<label class="w-label" for="repeat-password">{$_('join_page.repeat_password')}</label><input class="w-field" id="repeat-password" type="password" bind:value={repeated} required minlength="8" autocomplete="new-password" />
+				<div class="actions"><button class="w-btn w-btn--primary" disabled={busy}>{busy ? $_('login.guest.joining') : $_('join_page.accept')}</button></div>
 			</form>
 			<p class="small">{$_('join_page.one_member')}</p>
-			<button class="secondary" disabled={busy} onclick={signIn}>{$_('join_page.already_member')}</button>
+			<button class="w-btn" disabled={busy} onclick={signIn}>{$_('join_page.already_member')}</button>
 		</section>
 	{/if}
 	<footer><a href="/host">{$_('join_page.my_communities')}</a></footer>

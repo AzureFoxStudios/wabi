@@ -135,13 +135,14 @@
 {/if}
 
 <style>
-	.timeout-card { display: grid; gap: 6px; min-width: 0; margin-top: 10px; padding: 10px 12px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg2); font: 400 calc(13px * var(--w-fs, 1))/1.45 var(--w-sans); color: var(--w-text); }
-	.timeout-card.is-quiet { padding: 0; border: 0; background: none; }
+	/* A remark on the person: a rule at its edge, not another box in the card. */
+	.timeout-card { display: grid; gap: 4px; min-width: 0; margin-top: 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--w-warn); color: var(--w-text); font: var(--w-t-small); }
+	.timeout-card.is-quiet { padding: 0; border: 0; }
 	h4, p { margin: 0; overflow-wrap: anywhere; }
-	h4 { font: 600 calc(13px * var(--w-fs, 1)) var(--w-sans); }
-	.quiet { color: var(--w-mute); font-size: calc(12px * var(--w-fs, 1)); }
+	h4 { font: var(--w-t-label); }
+	.quiet { color: var(--w-mute); font: var(--w-t-caption); }
 	.reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 	.is-error { color: var(--w-danger); }
-	button { justify-self: start; }
+	button { justify-self: start; margin-top: 4px; }
 	@media (max-width: 640px) { button { justify-self: stretch; min-height: 44px; } }
 </style>

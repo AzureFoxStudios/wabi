@@ -85,7 +85,7 @@
 	{:else if view.showLoadError}
 		<p class="is-error" role="alert">
 			{$_('infra.call_helper_load_failed')}
-			<button type="button" onclick={() => void callHelperPolicy.refresh()}>{$_('infra.call_helper_retry')}</button>
+			<button type="button" class="w-btn w-btn--sm" onclick={() => void callHelperPolicy.refresh()}>{$_('infra.call_helper_retry')}</button>
 		</p>
 	{:else if changedByName || changedAtText}
 		<p>{$_('infra.call_helper_changed', { values: { name: changedByName || '?', date: changedAtText || '?' } })}</p>
@@ -98,11 +98,9 @@
 </div>
 
 <style>
-	.call-helper { display: grid; gap: 8px; padding: 12px; margin-bottom: var(--space-3); border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
-	.call-helper > p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	.call-helper { display: grid; gap: 4px; padding: 12px 0; border-bottom: var(--w-bw) solid var(--w-line); }
+	.call-helper > .w-srow { min-height: 0; padding: 0; border: 0; }
+	.call-helper > p { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.call-helper > .warning { color: var(--w-text); }
 	.call-helper > .is-error { color: var(--w-danger); }
-	button { min-height: 34px; padding: 6px 13px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: transparent; color: var(--w-text); font: 600 calc(13px * var(--w-fs, 1)) var(--w-sans); cursor: pointer; }
-	button:hover { background: var(--w-raise); border-color: var(--w-accent); }
-	button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 </style>

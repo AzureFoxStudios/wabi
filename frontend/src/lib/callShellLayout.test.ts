@@ -226,15 +226,15 @@ describe('the connection badge keeps clear of the call foot and the dock', () =>
 		expect(get(callCornerClearance)).toBe(0);
 	});
 
-	test('the foot and the dock publish themselves; the badge yields when Online and rises otherwise', () => {
+	test('the foot and the dock publish themselves; the badge says nothing when Online and rises otherwise', () => {
 		expect(openingTag(callModal, '<div\n\t\tclass="docked-bar"')).toContain('use:cornerBar');
 		expect(openingTag(callControls, '<div class="call-dock call-controls"')).toContain('use:cornerBar');
 		expect(badge).toContain("import { callCornerClearance } from '$lib/callShell';");
-		expect(badge).toContain("$: yieldToCall = callBarRise > 0 && status === 'online';");
-		expect(badge).toContain('class:badge--yield={yieldToCall}');
+		expect(badge).toContain("$: trouble = status === 'idle' || status === 'online' ? null : status;");
+		expect(badge).toMatch(/\{#if trouble\}\s*<span class="badge"/);
+		expect(badge.match(/class="badge"/g)).toHaveLength(1);
 		expect(badge).toContain('style:bottom={callBarRise > 0 ? `${callBarRise + 8}px` : undefined}');
-		expect(block(badge, '.badge--yield {')).toContain('visibility: hidden;');
-		// Lifted by the foot's 60px, the 18px badge ends above the foot (and its Leave) with 8px to spare.
+		// Lifted by the foot's 60px, the badge ends above the foot (and its Leave) with 8px to spare.
 		const rise = cornerClearance(box(0, 784, 390, 60), phone);
 		expect(phone.height - (rise + 8)).toBeLessThanOrEqual(784 - 8);
 	});
@@ -264,6 +264,7 @@ describe('the dock More menu (kit)', () => {
 		const compiled = compileTo('ContextMenu.svelte', './components/context-menu/ContextMenu.svelte', [
 			[/from ['"]\$lib\/components\/ui\/icons['"]/g, icons],
 			[/from ['"]\$lib\/actions\/portal['"]/g, fileUrl('./actions/portal.ts')],
+			[/from ['"]\$lib\/pageTop['"]/g, fileUrl('./pageTop.ts')],
 			[/from ['"]\$lib\/components\/ui\/Icon\.svelte['"]/g, icon]
 		]);
 		({ anchorGap } = await import(compiled));

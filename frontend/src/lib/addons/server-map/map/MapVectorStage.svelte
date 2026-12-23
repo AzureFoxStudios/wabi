@@ -8,6 +8,7 @@
  import { onMount } from 'svelte';
  import type { Map as VectorMap } from 'maplibre-gl';
  import 'maplibre-gl/dist/maplibre-gl.css';
+ import Select from '$lib/components/ui/Select.svelte';
  let { latitude = 22.2975, longitude = 114.1723 }: { latitude?: number; longitude?: number } = $props();
  let host: HTMLDivElement;
  let map: VectorMap | undefined;
@@ -15,6 +16,7 @@
  let error = $state('');
  let palette = $state('atlas');
  let tilted = $state(false);
+ const styles = $derived(['atlas', 'parchment', 'moonlight', 'sakura'].map((value) => ({ value, label: $_(`map_stage.style_${value}`) })));
  let pins = $state<MapWaypoint[]>([]);
  let placingPin = $state(false);
  let selectedPin = $state('');
@@ -130,36 +132,170 @@
 <div class="vector-stage">
  <div bind:this={host} class="map-host" tabindex="0" role="application" onkeydown={navigate} aria-label={$_('map_stage.label')} aria-describedby={tilted ? 'map-navigation-help' : undefined}></div>
  <div class="map-style-controls">
-  <label>{$_('map_stage.style')} <select aria-label={$_('map_stage.style')} bind:value={palette} onchange={recolor}><option value="atlas">{$_('map_stage.style_atlas')}</option><option value="parchment">{$_('map_stage.style_parchment')}</option><option value="moonlight">{$_('map_stage.style_moonlight')}</option><option value="sakura">{$_('map_stage.style_sakura')}</option></select></label>
-  <button type="button" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
-  {#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
-  <details class="waypoints"><summary>{$_('map_stage.waypoints')} · {pins.length}</summary><div class="waypoint-menu">
+  <Select label={$_('map_stage.style')} options={styles} bind:value={palette} onchange={recolor} />
+  <button type="button" class="w-btn w-btn--quiet" aria-pressed={tilted} onclick={() => setView(!tilted)}>{tilted ? $_('map_stage.return_2d') : $_('map_stage.explore_3d')}</button>
+  {#if tilted}<label class="building-control">{$_('map_stage.buildings')} <input class="w-range" aria-label={$_('map_stage.building_opacity')} type="range" min="0" max="1" step="0.05" bind:value={buildingOpacity} oninput={updateBuildingOpacity} /><output>{Math.round(buildingOpacity * 100)}%</output></label>{/if}
+  <details class="waypoints"><summary class="w-btn w-btn--quiet">{$_('map_stage.waypoints')}<span class="w-count">{pins.length}</span></summary><div class="waypoint-menu">
    <p>{$_('map_stage.personal_waypoints')}</p>
-   <button type="button" disabled={!ready || pins.length >= 100} aria-pressed={placingPin} onclick={() => placingPin = !placingPin}>{placingPin ? $_('map_stage.cancel_placement') : $_('map_stage.place_on_map')}</button>
+   <button type="button" class="w-btn w-btn--sm" disabled={!ready || pins.length >= 100} aria-pressed={placingPin} onclick={() => placingPin = !placingPin}>{placingPin ? $_('map_stage.cancel_placement') : $_('map_stage.place_on_map')}</button>
    {#if placingPin}<p>{$_('map_stage.click_location')}</p>{/if}
-   {#each pins as pin (pin.id)}<button type="button" onclick={() => { selectedPin = pin.id; pinName = pin.name; pinHeight = pin.height; map?.easeTo({center:[pin.longitude,pin.latitude]}); }}>{pin.name} · {pin.height} m</button>{/each}
-   {#if selectedPin}<label>{$_('messages.viewer.details_name')} <input aria-label={$_('map_stage.waypoint_name')} maxlength="80" bind:value={pinName} /></label><label>{$_('map_stage.height')} <input aria-label={$_('map_stage.waypoint_height')} type="number" min="0" max="500" bind:value={pinHeight}/></label><button type="button" onclick={editPin}>{$_('map_stage.save_waypoint')}</button><button type="button" onclick={() => {pins = pins.filter(pin => pin.id !== selectedPin); selectedPin = ''; savePins();}}>{$_('map_stage.remove_waypoint')}</button>{/if}
+   {#each pins as pin (pin.id)}<button type="button" class="w-btn w-btn--sm" onclick={() => { selectedPin = pin.id; pinName = pin.name; pinHeight = pin.height; map?.easeTo({center:[pin.longitude,pin.latitude]}); }}>{pin.name} · {pin.height} m</button>{/each}
+   {#if selectedPin}<label>{$_('messages.viewer.details_name')} <input class="w-field" aria-label={$_('map_stage.waypoint_name')} maxlength="80" bind:value={pinName} /></label><label>{$_('map_stage.height')} <input class="w-field" aria-label={$_('map_stage.waypoint_height')} type="number" min="0" max="500" bind:value={pinHeight}/></label><button type="button" class="w-btn w-btn--sm" onclick={editPin}>{$_('map_stage.save_waypoint')}</button><button type="button" class="w-btn w-btn--sm" onclick={() => {pins = pins.filter(pin => pin.id !== selectedPin); selectedPin = ''; savePins();}}>{$_('map_stage.remove_waypoint')}</button>{/if}
   </div></details>
  </div>
  {#if tilted}<div id="map-navigation-help" class="navigation-help">{$_('map_stage.nav_help')}</div>{/if}
  {#if !ready}<div class="map-status" role="status">{error || $_('map_stage.loading_street')}{#if error}<a href={`https://www.openstreetmap.org/#map=15/${latitude}/${longitude}`} target="_blank" rel="noopener noreferrer">{$_('map_stage.open_standard')} ↗</a>{/if}</div>{/if}
 </div>
 <style>
- .vector-stage { position: relative; height: 100%; min-height: 400px; flex: 1; }
- .map-host { position: absolute; inset: 0; }
- .map-style-controls { position: absolute; top: 16px; right: 16px; z-index: 2; display: flex; flex-wrap: wrap; max-width: calc(100% - 32px); gap: 8px; align-items: center; padding: 8px; border-radius: 12px; background: var(--bg-primary); color: var(--text-heading); box-shadow: 0 4px 20px #0003; }
- .waypoints { position: relative; font-size: 12px; }
- summary { cursor: pointer; padding: 8px; }
- .waypoint-menu { position: absolute; top: 36px; right: 0; width: min(260px,70vw); max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-subtle); border-radius: 10px; box-shadow: 0 6px 24px #0004; }
- .waypoint-menu label { flex-wrap: wrap; }
- .waypoint-menu input { width: 100%; box-sizing: border-box; color: var(--text-heading); background: var(--bg-secondary); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 8px; }
- .building-control input { width: 90px; accent-color: var(--accent-primary); }
- output { min-width: 32px; font-variant-numeric: tabular-nums; }
- label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
- select, button { min-height: 36px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-secondary); color: var(--text-heading); padding: 6px 10px; }
- .navigation-help { position: absolute; bottom: 12px; left: 12px; right: 64px; pointer-events: none; padding: 8px 12px; border-radius: 8px; background: var(--bg-primary); color: var(--text-secondary); font-size: 12px; }
- .map-host:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -3px; }
- .map-status { position: absolute; top: 80px; left: 16px; right: 16px; padding: 12px; background: var(--bg-primary); color: var(--text-heading); border-radius: 10px; }
- a { display: block; margin-top: 8px; }
- @media(max-width: 480px) { .map-style-controls { top: 64px; } .map-status { top: 120px; } }
+	.vector-stage {
+		position: relative;
+		flex: 1;
+		height: 100%;
+		min-height: 400px;
+		background: var(--w-sink);
+	}
+	.map-host {
+		position: absolute;
+		inset: 0;
+	}
+	.map-host:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
+	}
+	/* One quiet bar over the map; everything else on it is a control of the kit. */
+	.map-style-controls {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-end: 12px;
+		z-index: 2;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		max-width: calc(100% - 150px);
+		padding: 3px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: calc(var(--radius-md) + 3px);
+		background: var(--w-bg);
+	}
+	.building-control {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-inline: 8px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.building-control input {
+		width: 90px;
+	}
+	output {
+		min-width: 36px;
+		font: var(--w-t-mono);
+		text-align: end;
+	}
+	.waypoints {
+		position: relative;
+	}
+	summary {
+		list-style: none;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	.waypoint-menu {
+		position: absolute;
+		inset-block-start: calc(100% + 8px);
+		inset-inline-end: -4px;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		box-sizing: border-box;
+		width: min(280px, 70vw);
+		max-height: 55vh;
+		padding: 14px;
+		overflow: auto;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: var(--w-lift);
+		box-shadow: var(--w-shadow);
+	}
+	.waypoint-menu p {
+		margin: 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.waypoint-menu label {
+		display: grid;
+		gap: 6px;
+		font: var(--w-t-label);
+	}
+	.navigation-help,
+	.map-status {
+		position: absolute;
+		inset-inline-start: 12px;
+		padding: 8px 12px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: var(--w-bg);
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.navigation-help {
+		inset-block-end: 64px;
+		pointer-events: none;
+	}
+	.map-status {
+		inset-block-start: 60px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 12px;
+		max-width: calc(100% - 24px);
+	}
+	.map-status a {
+		color: var(--w-text);
+		text-underline-offset: 3px;
+	}
+
+	/* MapLibre's own zoom, compass and fullscreen buttons, in the app's skin. */
+	.vector-stage :global(.maplibregl-ctrl-group) {
+		overflow: hidden;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-md);
+		background: var(--w-bg);
+		box-shadow: none;
+	}
+	.vector-stage :global(.maplibregl-ctrl-group button) {
+		width: 32px;
+		height: 32px;
+	}
+	.vector-stage :global(.maplibregl-ctrl-group button + button) {
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.vector-stage :global(.maplibregl-ctrl-group button:not(:disabled):hover) {
+		background: var(--w-raise);
+	}
+	:global(:root:not([data-mode='light'])) .vector-stage :global(.maplibregl-ctrl-icon) {
+		filter: invert(1);
+	}
+	.vector-stage :global(.maplibregl-ctrl-attrib) {
+		border-radius: var(--radius-sm);
+		background: var(--w-bg);
+		color: var(--w-mute);
+		font: var(--w-t-micro);
+	}
+	.vector-stage :global(.maplibregl-ctrl-attrib a) {
+		color: var(--w-mute);
+	}
+
+	@media (max-width: 480px) {
+		.map-style-controls {
+			inset-block-start: 56px;
+			max-width: calc(100% - 24px);
+		}
+		.map-status {
+			inset-block-start: 108px;
+		}
+	}
 </style>

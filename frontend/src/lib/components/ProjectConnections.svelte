@@ -4,6 +4,11 @@
  import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
  import { getServerUrl } from '$lib/serverUrl';
  import { fetchChannel } from '$lib/api/channelAccess';
+ import Icon from './ui/Icon.svelte';
+ import LoadLine from './ui/LoadLine.svelte';
+ import Notice from './ui/Notice.svelte';
+ import EmptyState from './ui/EmptyState.svelte';
+ import Tooltip from './ui/Tooltip.svelte';
  let { channelId }: {channelId:string}=$props();
  type Worker={workerId:string;botUserId:number;name:string;harness:string;provider:string;model:string;lastSeenMicros:number;canRemove:boolean};
  type Run={runId:string;workerId?:string;targetWorkerId?:string;status:string;checkpoint:string;recoveryPolicy?:{automatic:boolean;backupWorkerIds:string[]}};
@@ -41,20 +46,48 @@
  });
 </script>
 <section class="connections" aria-label={$_('pjc.aria')}>
- <header><div><p class="eyebrow">{$_('pjc.eyebrow')}</p><h2>{$_('user.popout.connections')}</h2><p>{$_('pjc.subtitle')}</p></div><button type="button" onclick={()=>void load()} disabled={busy}>{$_('pjc.refresh')}</button></header>
- <div class="scope"><strong>{$_('pjc.workers_only')}</strong><p>{$_('pjc.scope_desc')}</p></div>
- {#if error}<p class="error" role="alert">{error}</p>{/if}
- {#if loading}<p role="status">{$_('pjc.loading')}</p>{:else if !enabled}<div class="empty"><h3>{$_('pjc.off_title')}</h3><p>{$_('pjc.off_desc')}</p></div>{:else}
-  {#if !workers.length}<div class="empty"><h3>{$_('pjc.first_title')}</h3><p>{$_('pjc.first_desc')}</p><p>{$_('pjc.no_network')}</p><details><summary>{$_('pjc.setup_details')}</summary><p>{$_('pjc.setup_text')}</p></details></div>{/if}
-  <div class="grid">{#each workers as worker (worker.workerId)}{@const run=current(worker)}<article>
-   <div class="identity"><span class="contact" class:recent={ready(worker)} aria-hidden="true"></span><div><h3>{worker.name}</h3><p>{ready(worker)?$_('pjc.contact_recent'):$_('pjc.contact_lost')}</p></div></div>
-   <dl><div><dt>{$_('pjc.ai_connection')}</dt><dd>{worker.harness.replaceAll('_',' ')}</dd></div><div><dt>{$_('pjc.provider_model')}</dt><dd>{worker.provider} / {worker.model}</dd></div><div><dt>{$_('project_assistant.worker_service')}</dt><dd>{owner(worker.botUserId)}</dd></div><div><dt>{$_('pjc.last_work')}</dt><dd>{run?run.checkpoint:$_('pjc.no_attempt')}</dd></div><div><dt>{$_('wb.export_backup')}</dt><dd>{!ready(worker)?$_('pjc.unavail_contact'):standby(worker)?$_('pjc.selected_recovery'):$_('pjc.available_manual')}</dd></div></dl>
-   <p class="boundary">{$_('pjc.boundary')}</p>
-   {#if worker.canRemove}<button type="button" class="remove" disabled={busy} onclick={()=>void remove(worker)}>{$_('pjc.remove')}</button>{/if}
-  </article>{/each}</div>
-  <p class="footnote">{$_('pjc.footnote')}</p>
- {/if}
+ <LoadLine active={loading} label={$_('pjc.loading')} class="connections-load" />
+ <div class="page">
+  <header>
+   <div><h2>{$_('user.popout.connections')}</h2><p>{$_('pjc.subtitle')}</p></div>
+   <Tooltip text={$_('pjc.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('pjc.refresh')} onclick={()=>void load()} disabled={busy}><Icon name="refresh" /></button></Tooltip>
+  </header>
+  <p class="note scope"><strong>{$_('pjc.workers_only')}</strong> {$_('pjc.scope_desc')}</p>
+  {#if error}<Notice title={error} />{/if}
+  {#if !loading && !enabled}<EmptyState icon="monitor" as="h3" title={$_('pjc.off_title')} text={$_('pjc.off_desc')} />{:else if !loading}
+   {#if !workers.length}<EmptyState icon="monitor" as="h3" title={$_('pjc.first_title')}>{$_('pjc.first_desc')} {$_('pjc.no_network')}</EmptyState><details><summary>{$_('pjc.setup_details')}</summary><p class="note">{$_('pjc.setup_text')}</p></details>{/if}
+   {#each workers as worker (worker.workerId)}{@const run=current(worker)}<article>
+    <div class="identity"><h3><span class="w-dot {ready(worker)?'w-dot--online':'w-dot--off'}" aria-hidden="true"></span>{worker.name}</h3><span>{ready(worker)?$_('pjc.contact_recent'):$_('pjc.contact_lost')}</span>{#if worker.canRemove}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={busy} onclick={()=>void remove(worker)}>{$_('pjc.remove')}</button>{/if}</div>
+    <dl><div><dt>{$_('pjc.ai_connection')}</dt><dd>{worker.harness.replaceAll('_',' ')}</dd></div><div><dt>{$_('pjc.provider_model')}</dt><dd>{worker.provider} / {worker.model}</dd></div><div><dt>{$_('project_assistant.worker_service')}</dt><dd>{owner(worker.botUserId)}</dd></div><div><dt>{$_('pjc.last_work')}</dt><dd>{run?run.checkpoint:$_('pjc.no_attempt')}</dd></div><div><dt>{$_('wb.export_backup')}</dt><dd>{!ready(worker)?$_('pjc.unavail_contact'):standby(worker)?$_('pjc.selected_recovery'):$_('pjc.available_manual')}</dd></div></dl>
+    <p class="note">{$_('pjc.boundary')}</p>
+   </article>{/each}
+   <p class="note">{$_('pjc.footnote')}</p>
+  {/if}
+ </div>
 </section>
+
 <style>
- .connections{height:100%;overflow:auto;box-sizing:border-box;padding:1.4rem clamp(1rem,3vw,2.25rem) 2rem;color:var(--w-text);background:var(--w-bg2);}header{display:flex;justify-content:space-between;align-items:center;gap:1rem;}h2{font-size:1.65rem;letter-spacing:-.03em;margin:0;}header p{font-size:.82rem;color:var(--w-mute);}.eyebrow{font-size:.65rem;letter-spacing:.12em;color:var(--w-accent);font-weight:700;}button{font:inherit;font-size:.75rem;cursor:pointer;border:1px solid var(--w-line-strong);background:var(--w-raise);color:var(--w-text);border-radius:calc(10px * var(--w-rs, 1));padding:.6rem .8rem;}button:disabled{opacity:.5;cursor:default;}.scope{max-width:62rem;background:color-mix(in srgb,var(--w-accent) 7%,var(--w-raise));border:1px solid var(--w-line);padding:.9rem 1rem;border-radius:calc(14px * var(--w-rs, 1));font-size:.78rem;}.scope p{margin:.4rem 0 0;color:var(--w-mute);line-height:1.6;}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));max-width:62rem;gap:1rem;margin-top:1.25rem;}article{background:var(--w-raise);border:1px solid var(--w-line);border-radius:calc(14px * var(--w-rs, 1));padding:1.1rem;min-width:0;}.identity{display:flex;gap:.7rem;align-items:center;}.identity h3{margin:0;font-size:1rem;}.identity p{margin:.25rem 0;font-size:.75rem;color:var(--w-mute);}.contact{width:.6rem;height:.6rem;border-radius:50%;background:var(--w-mute);}.contact.recent{background:var(--w-accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--w-accent) 12%,transparent);}dl{margin:1rem 0;}dl div{padding:.55rem 0;border-top:1px solid var(--w-line);display:grid;grid-template-columns:7rem 1fr;gap:.8rem;}dt{color:var(--w-mute);font-size:.7rem;}dd{margin:0;font-size:.76rem;overflow-wrap:anywhere;}.boundary,.footnote{font-size:.75rem;color:var(--w-mute);line-height:1.6;}.footnote{max-width:62rem;}.remove{margin-top:.3rem;}.empty{max-width:42rem;margin:2rem 0;padding:1rem;border:1px dashed var(--w-line-strong);border-radius:calc(14px * var(--w-rs, 1));}.empty p,.empty details{font-size:.8rem;color:var(--w-mute);line-height:1.6;}.empty h3{font-size:1rem;}.error{color:var(--w-danger);font-size:.8rem;}@media(max-width:700px){header{align-items:flex-start;}dl div{grid-template-columns:1fr;gap:.2rem;}}
+ .connections { position: relative; min-width: 0; overflow-y: auto; background: var(--w-bg); color: var(--w-text); }
+ .connections > :global(.connections-load) { position: absolute; inset: 0 0 auto; }
+ .page { display: grid; gap: 16px; box-sizing: border-box; max-width: calc(48rem + 2 * var(--w-gutter)); padding: 24px var(--w-gutter) 40px; }
+ header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+ h2 { margin: 0; font: var(--w-t-title); letter-spacing: 0.005em; }
+ header p { margin: 4px 0 0; color: var(--w-mute); font: var(--w-t-ui); }
+ .note { max-width: 68ch; margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+ .note strong { color: var(--w-text); font-weight: 500; }
+ .scope { padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+ article { display: grid; gap: 10px; min-width: 0; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }
+ .identity { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 32px; }
+ .identity h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--w-t-heading); }
+ .identity > span { color: var(--w-mute); font: var(--w-t-small); }
+ .identity button { margin-inline-start: auto; }
+ dl { margin: 0; }
+ dl div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 12px; padding: 6px 0; border-top: var(--w-bw) solid var(--w-line); }
+ dt { color: var(--w-mute); font: var(--w-t-small); }
+ dd { margin: 0; font: var(--w-t-ui); overflow-wrap: anywhere; }
+ details p { margin-top: 6px; }
+ summary { width: fit-content; color: var(--w-mute); font: var(--w-t-small); cursor: pointer; }
+ summary:hover { color: var(--w-text); }
+ summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+ @container stage (max-width: 599.98px) { dl div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 </style>

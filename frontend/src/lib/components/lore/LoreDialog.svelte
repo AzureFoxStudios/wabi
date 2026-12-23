@@ -1,11 +1,22 @@
+<!-- One small form over the code workspace: the shared dialog, with the fields laid out for it. -->
 <script lang="ts">
-	import { onMount, onDestroy, type Snippet } from 'svelte';
-	let { title, onClose, busy = false, children }: { title: string; onClose: () => void; busy?: boolean; children: Snippet } = $props();
-	let dialog: HTMLDialogElement;
-	onMount(() => dialog.showModal());
-	onDestroy(() => { if (dialog?.open) dialog.close(); });
+	import type { Snippet } from 'svelte';
+	import BaseModal from '../BaseModal.svelte';
+	let { title, onClose, busy = false, children, footer }: { title: string; onClose: () => void; busy?: boolean; children: Snippet; footer: Snippet } = $props();
 </script>
-<dialog bind:this={dialog} class="lw-dialog" aria-label={title} oncancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
-	<header class="lw-dialog-head"><h2>{title}</h2><button class="lw-icon-button" disabled={busy} onclick={onClose} aria-label={`Close ${title}`}>×</button></header>
-	{@render children()}
-</dialog>
+
+<BaseModal isOpen {title} size="sm" padded onClose={() => { if (!busy) onClose(); }} closeOnScrim={!busy}>
+	<div class="lore-form">{@render children()}</div>
+	<footer class="w-dialog__foot" slot="footer">{@render footer()}</footer>
+</BaseModal>
+
+<style>
+	.lore-form { display: grid; gap: 16px; padding-bottom: 20px; }
+	.lore-form :global(> p) { margin: 0; color: var(--w-mute); font: var(--w-t-ui); overflow-wrap: anywhere; }
+	.lore-form :global(> p strong) { color: var(--w-text); }
+	.lore-form :global(> form) { display: grid; gap: 16px; }
+	.lore-form :global(> label), .lore-form :global(> form > label) { display: grid; gap: 6px; font: var(--w-t-label); }
+	.lore-form :global(> label .w-select) { justify-content: space-between; height: 40px; }
+	.lore-form :global(> .w-seg) { justify-self: start; }
+	.lore-form :global(textarea.w-field) { min-height: 140px; font: var(--w-t-mono); }
+</style>

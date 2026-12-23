@@ -79,10 +79,10 @@
 		forward: 'forward',
 		edit: 'pencil',
 		copy: 'copy',
-		'credit-card': null,
+		'credit-card': 'card',
 		archive: 'box',
 		'archive-restore': 'undo',
-		banknote: null,
+		banknote: 'card',
 		'log-out': 'logout',
 		languages: 'globe',
 		'external-window': 'externalLink'
@@ -256,6 +256,7 @@
 	import { createEventDispatcher, flushSync, onDestroy, tick } from 'svelte';
 	import { portal } from '$lib/actions/portal';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { pageTop } from '$lib/pageTop';
 
 	export let open = false;
 	export let x = 0;
@@ -364,7 +365,8 @@
 		if (!open || sheetMode || !menuElement) return;
 		const vw = window.innerWidth;
 		const vh = window.innerHeight;
-		const room = Math.max(0, vh - MARGIN * 2);
+		const ceiling = pageTop() + MARGIN;
+		const room = Math.max(0, vh - MARGIN - ceiling);
 		const width = menuElement.offsetWidth;
 		const natural = Math.min(menuElement.scrollHeight + 2, room);
 		let left: number;
@@ -374,7 +376,7 @@
 			const space = anchorGap(gap);
 			left = align === 'end' ? anchor.right - width : anchor.left;
 			const below = vh - MARGIN - (anchor.bottom + space);
-			const above = anchor.top - space - MARGIN;
+			const above = anchor.top - space - ceiling;
 			if (natural <= below || below >= above) {
 				top = anchor.bottom + space;
 				maxHeight = Math.max(below, 120);
@@ -387,7 +389,7 @@
 			top = y + natural > vh - MARGIN ? y - natural : y;
 		}
 		left = Math.max(MARGIN, Math.min(left, vw - MARGIN - width));
-		top = Math.max(MARGIN, Math.min(top, vh - MARGIN - Math.min(natural, maxHeight)));
+		top = Math.max(ceiling, Math.min(top, vh - MARGIN - Math.min(natural, maxHeight)));
 		position = { left: Math.round(left), top: Math.round(top), maxHeight: Math.floor(maxHeight) };
 		placed = true;
 	}

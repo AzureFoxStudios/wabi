@@ -875,10 +875,10 @@
 	/* ---------- notices and states: where the action was ---------- */
 	.files-notices {
 		flex: none;
-		padding: 12px 16px 0;
+		padding: 12px var(--w-gutter) 0;
 	}
 	.files-pad {
-		padding: 16px;
+		padding: 16px var(--w-gutter);
 	}
 	.files-notices :global(.w-notice) {
 		margin: 0;

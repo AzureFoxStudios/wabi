@@ -30,7 +30,7 @@ describe('guests and Lore files', () => {
 		const page = source('components/lore/LoreProjectWorkspace.svelte');
 		expect(page).toContain('loreOffers(roleName, { preview, mirror: readOnly, mayChange })');
 		expect(page).toContain('mayPublish={mayChange}');
-		expect(page).toContain("{#if !isGuestAccount($currentUser)}<button class=\"lw-side-item\" disabled={!repo} onclick={() => showTokens = true}>");
+		expect(page).toContain("{#if !isGuestAccount($currentUser)}<button type=\"button\" class=\"lw-side-item\" onclick={() => showTokens = true}>");
 		expect(source('components/lore/LoreCodePanel.svelte')).toContain('canEdit={guestMayChangeLoreFiles($currentUser, guestFiles)}');
 	});
 

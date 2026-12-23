@@ -14,7 +14,7 @@
 	 * Svelte 4 (`export let`) — matches the business tree.
 	 */
 	import { tick } from 'svelte';
-	import ImageViewer from '$lib/components/ImageViewer.svelte';
+	import ImageLightbox from '$lib/components/ImageLightbox.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
@@ -580,4 +580,4 @@
 	{/if}
 </div>
 
-<ImageViewer src={viewingImage || ''} alt={$_('diary.journal_picture')} onClose={() => (viewingImage = null)} />
+<ImageLightbox imageUrl={viewingImage} nameOf={() => $_('diary.journal_picture')} onClose={() => (viewingImage = null)} />

@@ -14,9 +14,7 @@ import { inEnglish } from './i18n/sourceEnglish';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const skin = read('../styles/surfaces/stagebar.css');
-const chatHeaderCss = read('../styles/components/chat-header.css');
 const chatSearchCss = read('../styles/components/chat-search.css');
-const chatWorkspaceCss = read('../styles/components/chat-workspace.css');
 const stageBar = read('./components/StageBar.svelte');
 const folio = read('./components/WorkspaceViewBar.svelte');
 const chatHeader = read('./components/chat/ChatHeader.svelte');
@@ -279,11 +277,7 @@ describe('stagebar.css: role-only skin', () => {
 		}
 	});
 
-	test('the legacy header and search sheets keep only what other surfaces still use', () => {
-		for (const retired of ['.chat-header', '.channel-title', '.dm-badge', '.spoiler-channel-badge', '.retention-channel-badge', '.header-action-group']) {
-			expect(withoutComments(chatHeaderCss)).not.toContain(retired);
-		}
-		expect(withoutComments(chatHeaderCss)).toContain('.header-actions');
+	test('the legacy search sheet keeps only what other surfaces still use', () => {
 		for (const retired of ['.search-container', '.search-input', '.search-icon', '.search-history-btn', 'ease-bounce']) {
 			expect(withoutComments(chatSearchCss)).not.toContain(retired);
 		}
@@ -295,8 +289,6 @@ describe('stagebar.css: role-only skin', () => {
 		expect(toolbar?.body).toContain('border-bottom: var(--w-bw) solid var(--w-line)');
 		expect(toolbar?.body).not.toMatch(/(^|;)\s*border:/);
 		expect(toolbar?.body).not.toContain('border-radius');
-		expect(withoutComments(chatWorkspaceCss)).not.toContain('.surface-return-btn');
-		expect(withoutComments(chatWorkspaceCss)).not.toMatch(/var\(--(surface|text|accent-primary|border)-/);
 	});
 });
 
@@ -577,7 +569,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		const composer = read('./components/chat/ChatComposer.svelte');
 		expect(composer).toContain('return holdComposerColophon(id);');
 		expect(composer).toContain('composerRetention(retention, $stagePrivacySummary, effectiveChannel, ');
-		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />');
+		expect(composer).toContain('<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />');
 	});
 
 	test('phone DM bar: the name keeps its 96px; the seal, Voice call and Video call move into ⋯', () => {

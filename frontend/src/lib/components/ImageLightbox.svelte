@@ -3,285 +3,240 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
-	import { buildReverseImageSearchUrl, getReverseImageSearchProvider } from '$lib/imageUtilities';
+	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
+	import MediaViewer from './message/MediaViewer.svelte';
+	import Icon from './ui/Icon.svelte';
+	import Menu from './ui/Menu.svelte';
 
-	export let imageUrl: string | null = null;
-	export let gallery: string[] = [];
-	export let onClose: () => void = () => {};
+	interface Props {
+		imageUrl?: string | null;
+		gallery?: string[];
+		/** The name a picture was shared under; its address only holds a storage id. */
+		nameOf?: (url: string) => string | null | undefined;
+		onClose?: () => void;
+	}
+	let { imageUrl = null, gallery = [], nameOf, onClose = () => {} }: Props = $props();
 
-	let currentIndex: number = 0;
-	let imageZoom = 1;
-	let imageMenuOpen = false;
-	let imageMeta: { name: string; width: number | null; height: number | null; sizeBytes: number | null } = {
-		name: '',
-		width: null,
-		height: null,
-		sizeBytes: null
-	};
+	const MIN_ZOOM = 0.25;
+	const MAX_ZOOM = 5;
 
-	$: currentImageUrl = imageUrl;
+	const set = $derived(imageUrl ? (gallery.length > 0 ? gallery : [imageUrl]) : []);
+	/** The picture on screen: the one that was opened, until the person moves along the set. Without a signed link, so it can be copied and shared. */
+	let index = $derived(imageUrl ? Math.max(0, set.indexOf(imageUrl)) : 0);
+	const shown = $derived(set[index] ? plainUploadUrl(set[index]) : null);
 
-	function getFileNameFromUrl(url: string): string {
+	let zoom = $state(1);
+	let pan = $state({ x: 0, y: 0 });
+	let dragging = $state(false);
+	let size = $state<{ width: number; height: number } | null>(null);
+	let bytes = $state<number | null>(null);
+
+	const name = $derived(shown ? nameOf?.(shown) || fileName(shown) : '');
+	const facts = $derived([
+		...(set.length > 1 ? [`${index + 1} / ${set.length}`] : []),
+		...(size ? [`${size.width} × ${size.height}`] : []),
+		...(bytes === null ? [] : [formatBytes(bytes)])
+	]);
+
+	$effect(() => {
+		const url = shown;
+		zoom = 1;
+		pan = { x: 0, y: 0 };
+		size = null;
+		bytes = null;
+		if (!url) return;
+		const stop = new AbortController();
+		// Already in the browser's cache; pictures from elsewhere may refuse, and then have no size.
+		fetchUpload(url, { signal: stop.signal })
+			.then(async (response) => { if (response.ok) bytes = (await response.blob()).size; })
+			.catch(() => {});
+		return () => stop.abort();
+	});
+
+	function fileName(url: string): string {
 		try {
-			const pathname = new URL(url, window.location.origin).pathname;
-			const lastSegment = pathname.split('/').pop() || 'image';
-			return decodeURIComponent(lastSegment);
+			return decodeURIComponent(new URL(url, window.location.origin).pathname.split('/').pop() || 'image');
 		} catch {
 			return 'image';
 		}
 	}
-
-	function formatBytes(bytes: number | null): string {
-		if (bytes === null || Number.isNaN(bytes)) return 'Unknown';
-		if (bytes < 1024) return `${bytes} B`;
-		const kb = bytes / 1024;
-		if (kb < 1024) return `${kb.toFixed(1)} KB`;
-		const mb = kb / 1024;
-		if (mb < 1024) return `${mb.toFixed(1)} MB`;
-		const gb = mb / 1024;
-		return `${gb.toFixed(2)} GB`;
+	function formatBytes(value: number): string {
+		if (value < 1024) return `${value} B`;
+		if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+		return value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(1)} MB` : `${(value / 1024 ** 3).toFixed(2)} GB`;
 	}
 
-	function resetImageOverlayState(url: string) {
-		imageZoom = 1;
-		imageMenuOpen = false;
-		imageMeta = {
-			name: getFileNameFromUrl(url),
-			width: null,
-			height: null,
-			sizeBytes: null
+	function zoomTo(next: number): void {
+		zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
+		if (zoom <= 1) pan = { x: 0, y: 0 };
+	}
+	function move(step: 1 | -1): void {
+		if (set.length > 1) index = (index + step + set.length) % set.length;
+	}
+	function drag(event: PointerEvent): void {
+		if (event.button !== 0 || zoom <= 1) return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLElement;
+		const from = { x: event.clientX - pan.x, y: event.clientY - pan.y };
+		target.setPointerCapture(event.pointerId);
+		dragging = true;
+		const follow = (next: PointerEvent) => { pan = { x: next.clientX - from.x, y: next.clientY - from.y }; };
+		const stop = () => {
+			dragging = false;
+			target.removeEventListener('pointermove', follow);
+			target.removeEventListener('pointerup', stop);
+			target.removeEventListener('pointercancel', stop);
 		};
-		void resolveImageSize(url);
+		target.addEventListener('pointermove', follow);
+		target.addEventListener('pointerup', stop);
+		target.addEventListener('pointercancel', stop);
 	}
 
-	async function resolveImageSize(url: string) {
+	/** Esc belongs to the viewer itself (modalFocus). */
+	const KEYS: Record<string, () => void> = {
+		ArrowLeft: () => move(-1),
+		ArrowRight: () => move(1),
+		'+': () => zoomTo(zoom + 0.25),
+		'=': () => zoomTo(zoom + 0.25),
+		'-': () => zoomTo(zoom - 0.25),
+		'0': () => zoomTo(1)
+	};
+	function onkeydown(event: KeyboardEvent): void {
+		// An open menu has the keyboard, and browser shortcuts stay the browser's.
+		if (!shown || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target as Element | null)?.closest?.('[role="menu"]')) return;
+		const run = Object.prototype.hasOwnProperty.call(KEYS, event.key) ? KEYS[event.key] : null;
+		if (!run) return;
+		event.preventDefault();
+		run();
+	}
+
+	const local = $derived(!shown || staysOnDevice(shown));
+	async function copyLink(): Promise<void> {
+		if (!shown || local || !navigator.clipboard) return;
+		await navigator.clipboard.writeText(shown).catch((error) => console.warn('Failed to copy image link:', error));
+	}
+	async function copyImage(): Promise<void> {
+		if (!shown || !navigator.clipboard || typeof ClipboardItem === 'undefined') return copyLink();
 		try {
-			const response = await fetchUpload(url);
-			if (!response.ok) return;
-			const blob = await response.blob();
-			imageMeta = { ...imageMeta, sizeBytes: blob.size };
-		} catch {
-			// Ignore metadata failures for external/CORS-protected URLs.
-		}
-	}
-
-	function setImageZoom(nextZoom: number) {
-		imageZoom = Math.max(0.25, Math.min(5, nextZoom));
-	}
-
-	function zoomIn() {
-		setImageZoom(imageZoom + 0.25);
-	}
-
-	function zoomOut() {
-		setImageZoom(imageZoom - 0.25);
-	}
-
-	function resetZoom() {
-		imageZoom = 1;
-	}
-
-	function toggleImageMenu() {
-		imageMenuOpen = !imageMenuOpen;
-	}
-
-	function onEnlargedImageLoad(event: Event) {
-		const imageEl = event.currentTarget as HTMLImageElement;
-		imageMeta = {
-			...imageMeta,
-			width: imageEl.naturalWidth || null,
-			height: imageEl.naturalHeight || null
-		};
-	}
-
-	async function copyCurrentImageLink() {
-		if (!currentImageUrl || !navigator.clipboard) return;
-		try {
-			await navigator.clipboard.writeText(plainUploadUrl(currentImageUrl));
-		} catch (error) {
-			console.warn('Failed to copy image link:', error);
-		}
-		imageMenuOpen = false;
-	}
-
-	async function copyCurrentImage() {
-		if (!currentImageUrl || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
-			await copyCurrentImageLink();
-			return;
-		}
-		try {
-			const response = await fetchUpload(currentImageUrl);
+			const response = await fetchUpload(shown);
 			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
 			const blob = await response.blob();
 			await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
 		} catch (error) {
 			console.warn('Failed to copy image, falling back to link copy:', error);
-			await copyCurrentImageLink();
+			await copyLink();
 		}
-		imageMenuOpen = false;
 	}
-
-	function openReverseImageSearch(): void {
-		if (!currentImageUrl) return;
-		const provider = getReverseImageSearchProvider();
-		const searchUrl = buildReverseImageSearchUrl(plainUploadUrl(currentImageUrl), provider);
-		window.open(searchUrl, '_blank', 'noopener,noreferrer');
-		imageMenuOpen = false;
+	function reverseSearch(): void {
+		if (shown && !local) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
 	}
-
-	async function forwardCurrentImage() {
-		if (!currentImageUrl) return;
-		const nav = navigator as Navigator & { share?: (data: ShareData) => Promise<void> };
-		if (nav.share) {
-			try {
-				await nav.share({ url: plainUploadUrl(currentImageUrl), title: imageMeta.name });
-				return;
-			} catch {
-				// Share dialog dismissed or unavailable for this payload.
-			}
+	async function share(): Promise<void> {
+		if (!shown || local) return;
+		try {
+			if (navigator.share) return await navigator.share({ url: shown, title: name });
+		} catch {
+			// Dismissed, or this link cannot be shared: the link is copied instead.
 		}
-		await copyCurrentImageLink();
-	}
-
-	function navigateImage(direction: 'prev' | 'next') {
-		const effectiveGallery = gallery.length > 0 ? gallery : [currentImageUrl];
-		if (effectiveGallery.length === 0) return;
-		if (direction === 'prev') {
-			currentIndex = (currentIndex - 1 + effectiveGallery.length) % effectiveGallery.length;
-		} else {
-			currentIndex = (currentIndex + 1) % effectiveGallery.length;
-		}
-		const nextUrl = effectiveGallery[currentIndex];
-		if (nextUrl) resetImageOverlayState(nextUrl);
-	}
-
-	$: if (imageUrl) {
-		const effectiveGallery = gallery.length > 0 ? gallery : [imageUrl];
-		currentIndex = effectiveGallery.indexOf(imageUrl);
-		if (currentIndex < 0) currentIndex = 0;
-		resetImageOverlayState(imageUrl);
+		await copyLink();
 	}
 </script>
 
-<svelte:window
-	on:keydown={(e) => {
-		if (!imageUrl) return;
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			onClose();
-		} else if (e.key === 'ArrowLeft') {
-			e.preventDefault();
-			navigateImage('prev');
-		} else if (e.key === 'ArrowRight') {
-			e.preventDefault();
-			navigateImage('next');
-		} else if (e.key === '+' || e.key === '=') {
-			e.preventDefault();
-			zoomIn();
-		} else if (e.key === '-') {
-			e.preventDefault();
-			zoomOut();
-		} else if (e.key === '0') {
-			e.preventDefault();
-			resetZoom();
-		}
-	}}
-/>
+<svelte:window {onkeydown} />
 
-{#if imageUrl}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
-	<div
-		class="image-modal"
-		role="button"
-		tabindex="0"
-		on:click={onClose}
-		on:keydown={(event) => {
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-				onClose();
-			}
-		}}
-	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+{#snippet tool(label: string, icon: 'minus' | 'plus' | 'share', run: () => void)}
+	<button type="button" class="w-ibtn" aria-label={label} title={label} onclick={run}><Icon name={icon} /></button>
+{/snippet}
+
+{#if shown}
+	<MediaViewer {name} {facts} onclose={onClose}>
+		{#snippet actions()}
+			{@render tool($_('messages.viewer.zoom_out'), 'minus', () => zoomTo(zoom - 0.25))}
+			<button type="button" class="w-btn w-btn--quiet zoom" aria-label={$_('messages.viewer.reset_zoom')} title={$_('messages.viewer.reset_zoom')} onclick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
+			<span class="part" aria-hidden="true"></span>
+			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
+			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
+			<Menu
+				label={$_('messages.viewer.more_actions')}
+				triggerLabel={$_('messages.viewer.more_actions')}
+				align="end"
+				items={[
+					...(local ? [] : [{ id: 'link', label: $_('messages.viewer.copy_image_link'), icon: 'link', onSelect: () => void copyLink() }] as const),
+					{ id: 'image', label: $_('messages.viewer.copy_image'), icon: 'copy', onSelect: () => void copyImage() },
+					...(local ? [] : [{ id: 'search', label: $_('messages.viewer.reverse_search'), icon: 'search', onSelect: reverseSearch }] as const)
+				]}
+			>
+				<Icon name="more" />
+			</Menu>
+		{/snippet}
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (keys + - 0 and the bar do the same) -->
 		<img
-			src={shownUrl(imageUrl)}
-			alt={$_('messages.viewer.enlarged_alt')}
-			class="enlarged-image"
-			on:click|stopPropagation
-			on:load={onEnlargedImageLoad}
-			style={`transform: scale(${imageZoom});`}
+			src={shownUrl(shown)}
+			alt={name}
+			draggable="false"
+			class:zoomed={zoom > 1}
+			class:dragging
+			style:transform="translate({pan.x}px, {pan.y}px) scale({zoom})"
+			onload={(event) => { const image = event.currentTarget as HTMLImageElement; size = image.naturalWidth ? { width: image.naturalWidth, height: image.naturalHeight } : null; }}
+			onpointerdown={drag}
+			ondblclick={() => zoomTo(zoom > 1 ? 1 : 2)}
+			onwheel={(event) => { event.preventDefault(); zoomTo(zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)); }}
 		/>
-
-		<!-- Navigation arrows (only show if multiple images) -->
-		{#if gallery.length > 1}
-			<button class="nav-arrow nav-prev" on:click|stopPropagation={() => navigateImage('prev')} title={$_('messages.viewer.previous')}>
-				&lt;
-			</button>
-			<button class="nav-arrow nav-next" on:click|stopPropagation={() => navigateImage('next')} title={$_('messages.viewer.next')}>
-				&gt;
-			</button>
-			<div class="image-counter">
-				{currentIndex + 1} / {gallery.length}
-			</div>
+		{#if set.length > 1}
+			<button type="button" class="w-ibtn step step--back" aria-label={$_('messages.viewer.previous')} title={$_('messages.viewer.previous')} onclick={() => move(-1)}><Icon name="chevLeft" /></button>
+			<button type="button" class="w-ibtn step step--on" aria-label={$_('messages.viewer.next')} title={$_('messages.viewer.next')} onclick={() => move(1)}><Icon name="chevRight" /></button>
 		{/if}
-
-		<div class="lightbox-toolbar-wrap" on:click|stopPropagation>
-			<div class="lightbox-toolbar">
-				<a
-					href={shownUrl(imageUrl)}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="toolbar-btn"
-					title={$_('messages.viewer.open_new_tab')}
-					aria-label={$_('messages.viewer.open_new_tab')}
-				>
-					<svg class="toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<path d="M14 3h7v7" />
-						<path d="M10 14 21 3" />
-						<path d="M21 14v7h-7" />
-						<path d="M3 10V3h7" />
-						<path d="M3 21h7v-7" />
-					</svg>
-				</a>
-				<button class="toolbar-btn" on:click={forwardCurrentImage} title={$_('messages.viewer.forward_share')} aria-label={$_('messages.viewer.forward_share')}>
-					<svg class="toolbar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<path d="M5 12h14" />
-						<path d="m13 5 7 7-7 7" />
-					</svg>
-				</button>
-				<button class="toolbar-btn" on:click={zoomOut} title={$_('messages.viewer.zoom_out')} aria-label={$_('messages.viewer.zoom_out')}>
-					-
-				</button>
-				<button class="toolbar-btn zoom-level" on:click={resetZoom} title={$_('messages.viewer.reset_zoom')} aria-label={$_('messages.viewer.reset_zoom')}>
-					{Math.round(imageZoom * 100)}%
-				</button>
-				<button class="toolbar-btn" on:click={zoomIn} title={$_('messages.viewer.zoom_in')} aria-label={$_('messages.viewer.zoom_in')}>
-					+
-				</button>
-				<div class="toolbar-more-wrap">
-					<button class="toolbar-btn" on:click={toggleImageMenu} title={$_('messages.viewer.more')} aria-label={$_('messages.viewer.more_actions')}>
-						...
-					</button>
-					{#if imageMenuOpen}
-						<div class="toolbar-menu" role="menu">
-							<button class="toolbar-menu-item" on:click={copyCurrentImageLink}>{$_('messages.viewer.copy_image_link')}</button>
-							<button class="toolbar-menu-item" on:click={copyCurrentImage}>{$_('messages.viewer.copy_image')}</button>
-							<button class="toolbar-menu-item" on:click={openReverseImageSearch}>{$_('messages.viewer.reverse_search')}</button>
-							<div class="toolbar-menu-item details-hover-row">
-								{$_('messages.viewer.image_details')}
-								<div class="image-details-popout" role="note">
-									<div><strong>{$_('messages.viewer.details_name')}:</strong> {imageMeta.name}</div>
-									<div><strong>{$_('messages.viewer.details_dimensions')}:</strong> {imageMeta.width ?? '?'} x {imageMeta.height ?? '?'}</div>
-									<div><strong>{$_('messages.viewer.details_size')}:</strong> {formatBytes(imageMeta.sizeBytes)}</div>
-								</div>
-							</div>
-						</div>
-					{/if}
-				</div>
-			</div>
-			<button class="close-modal" on:click={onClose} aria-label={$_('messages.viewer.close')}>X</button>
-		</div>
-	</div>
+	</MediaViewer>
 {/if}
+
+<style>
+	img {
+		display: block;
+		max-width: 100%;
+		max-height: 100%;
+		min-height: 0;
+		object-fit: contain;
+		transition: transform var(--w-dur-1) var(--w-ease);
+		user-select: none;
+	}
+	img.zoomed {
+		cursor: grab;
+		touch-action: none;
+	}
+	img.dragging {
+		cursor: grabbing;
+		transition: none;
+	}
+	.zoom {
+		min-width: 56px;
+		padding-inline: 4px;
+		font: var(--w-t-mono);
+		font-variant-numeric: tabular-nums;
+	}
+	.part {
+		width: var(--w-bw);
+		height: 20px;
+		margin-inline: 8px;
+		background: var(--w-line);
+	}
+	.step {
+		position: absolute;
+		top: 50%;
+		width: 44px;
+		height: 44px;
+		border: var(--w-bw) solid var(--w-line-strong);
+		background: var(--w-bg);
+		translate: 0 -50%;
+	}
+	.step--back {
+		left: 16px;
+	}
+	.step--on {
+		right: 16px;
+	}
+	@media (max-width: 640px) {
+		.part {
+			display: none;
+		}
+	}
+</style>

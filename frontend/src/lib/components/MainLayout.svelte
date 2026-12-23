@@ -11,8 +11,9 @@
 	import { get } from 'svelte/store';
 	import { centerPanelView, centerDmOtherUser, centerGroupChannel, compactSidebarOpen, focusMode, isCompactShell, isNavRail } from '$lib/layoutStoreStates';
 	import { armPeekDismiss, cancelPeekDismiss, peekAnimationGate, setPeekPointerInside } from '$lib/rightPeekGestures';
-	import { dockCanPin, endPeek, peekHeld, peekRequested } from '$lib/layoutStoreRightPanel';
+	import { dockCanPin, dockPanel, endPeek, peekHeld, peekRequested, restoreFloatingPanels } from '$lib/layoutStoreRightPanel';
 	import { startChannelDockSync } from '$lib/channelDockPanels';
+	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
 	import { registerPluginWorkspacePanels } from '$lib/workspacePanels';
 	import { fetchPluginInventory } from '$lib/addonInventory';
@@ -28,6 +29,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import GuestClosingNotice from '$lib/components/GuestClosingNotice.svelte';
 	import { getOpeningSurface } from '$lib/openingSurface';
 	import { getAuthToken } from '$lib/authSession';
+	import { accountTokenSubject } from '$lib/apiRequest';
 	import FollowingFeed from '$lib/components/FollowingFeed.svelte';
 	import NotificationsCenter from '$lib/components/NotificationsCenter.svelte';
 	import { friendships, startFriendshipSync } from '$lib/friendships';
@@ -57,7 +59,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
 	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
-	import { NOTES_ADDON_ID } from '$lib/notesWorkspace';
+	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
 	import {
 		getServerScopedUserKey,
@@ -69,9 +71,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { savedServerRailItems } from '$lib/savedServers';
 	import { desktopServerRailPinned } from '$lib/serverNavigationPreference';
 	import { isDesktopTauri } from '$lib/tauri-platform';
-	// N1: floating QuickScratchpad
-	import { quickScratchpadOpen, closeQuickScratchpad } from '$lib/notesStore';
-	import QuickScratchpad from '$lib/components/QuickScratchpad.svelte';
+	import { toggleScratchpad } from '$lib/scratchpadPanel';
 	import InstallAppBanner from '$lib/components/pwa/InstallAppBanner.svelte';
 	import {
 		formatMobileUnreadBadge,
@@ -122,7 +122,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let requestedSettingsPasswordChangeRequest = 0;
 	let lastHandledAccountSecurityOpenRequest = 0;
 	// N1: overlay reactive
-	$: showQuickScratchpad = $quickScratchpadOpen;
 
 	$: totalUnreadDMs = sumUnreadConversationCount($channelUnreadCounts, $channels);
 	$: communityUnread = sumUnreadCommunityCount($channelUnreadCounts, $channels);
@@ -153,6 +152,15 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// behind a reveal gesture. The keyboard (CSS, data-keyboard-open) and a call are the only
 	// takeovers. Under 600px it is the bottom nav; from 600 to 768px a 72px left rail.
 	$: mobileNavShown = shouldRenderMobileNavigation({ isMobile: $layoutStore.isMobile });
+	// The Channels drawer slides only once the phone shell has settled. Without this, narrowing a
+	// window turns the sidebar into a closed drawer that sweeps across the page on its way out.
+	let drawerReady = false;
+	$: phoneShell = $layoutStore.isMobile;
+	$: settleDrawer(phoneShell); // the flag alone: any other layout change must leave the slide on
+	function settleDrawer(mobile: boolean): void {
+		drawerReady = false;
+		if (mobile && typeof window !== 'undefined') requestAnimationFrame(() => requestAnimationFrame(() => (drawerReady = $layoutStore.isMobile)));
+	}
 	$: bottomNavShown = mobileNavShown && !$isNavRail;
 	$: navRailShown = mobileNavShown && $isNavRail;
 	// The You page (§8.12): a page in the phone stage; the nav stays.
@@ -461,7 +469,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let friendPresenceObserverServerUrl = '';
 	let unsubscribeFriendPresence: (() => void) | null = null;
 	
-	const { activeTabId } = mobileTabQueue;
+	const { activeTabId, addonAsked } = mobileTabQueue;
 	const MODEL_VIEWPORT_TAB_TOKEN = mobileTabQueue.toAddonTabId(MODEL_VIEWPORT_ADDON_ID);
 	const READER_TAB_TOKEN = mobileTabQueue.toAddonTabId(READER_ADDON_ID);
 	const MAP_TAB_TOKEN = mobileTabQueue.toAddonTabId(MAP_ADDON_ID);
@@ -549,7 +557,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
 	const MOBILE_EDGE_SWIPE_MAX_MS = 700;
-	const SERVER_RAIL_WIDTH = 92;
+	const SERVER_RAIL_WIDTH = 84;
 	$: desktopServerRailVisible =
 		!$layoutStore.isMobile &&
 		$layoutStore.channelSidebarWidth > 0 &&
@@ -575,8 +583,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(() => {
 		const openDesktopSettings = (event: Event) => {
 			openSettings();
-			const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab;
-			if (tab === 'profile' || tab === 'audio' || tab === 'addons' || tab === 'admin') requestedSettingsTab = tab;
+			const tab = (event as CustomEvent<{ tab?: typeof requestedSettingsTab }>).detail?.tab;
+			// Settings itself drops names it does not know (resolveSettingsRequest).
+			if (tab) requestedSettingsTab = tab;
 		};
 		// preventDefault() tells the titlebar this list is being shown here. Server Center replaces the
 		// whole shell (the overlay below is not rendered then), so it is left to the titlebar's own list.
@@ -596,6 +605,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startRemoteFriendRequestPoller);
 	// Docked channels (`channel:<id>` panels) come back with the saved rail after a reload.
 	onMount(startChannelDockSync);
+	// Floating panels come back where they were left, each account with its own.
+	onMount(() => restoreFloatingPanels(getServerUrl(), accountTokenSubject(getAuthToken())));
+	onMount(() => startPanelWindows(dockPanel, openNotesSurface));
 	onMount(() => {
 		const target = sessionStorage.getItem('wabi.pendingActivityServer');
 		if (!target || target !== (normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url)) return;
@@ -967,6 +979,17 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		}).catch(() => showToast($_('main_layout.welcome_save_failed'), 'error'));
 	}
 
+	// Server home covers the stage: asking for Notes, Planner or the Reader from a panel, a window or
+	// the palette puts it away. Otherwise the workspace opens behind it and nothing seems to happen.
+	let addonSeen = $addonAsked;
+	$: if ($addonAsked !== addonSeen) {
+		addonSeen = $addonAsked;
+		if (activeView === 'server') {
+			serverHubWelcome = false;
+			activeView = 'chat';
+		}
+	}
+
 	function closeServerSwitcher(): void {
 		showServerSwitcher = false;
 	}
@@ -1172,11 +1195,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		return true;
 	}
 
-	// N1: global hotkey Ctrl/Cmd+Shift+N toggles floating QuickScratchpad
+	// Ctrl/Cmd+Shift+N: the Scratchpad comes and goes over the page.
 	function handleQuickScratchpadKeydown(event: KeyboardEvent): void {
 		if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'n') {
 			event.preventDefault();
-			quickScratchpadOpen.update((v) => !v);
+			toggleScratchpad();
 		}
 	}
 
@@ -1511,6 +1534,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class="channel-sidebar-container"
 		bind:this={sidebarContainer}
 		style:width={$layoutStore.isMobile ? null : `${sidebarColumnWidth}px`}
+		class:drawer-ready={drawerReady}
 		class:mobile-visible={$layoutStore.showMobileChannels}
 		class:compact-drawer={compactDrawerOpen}
 		class:preview-visible={$layoutStore.isMobile && swipePreviewActive && swipePreviewTarget === 'channels'}
@@ -1729,7 +1753,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/if}
 				{:else if $activeWorkspaceView === 'lore'}
 					{#await import('./ProjectWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_project')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_project')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}
@@ -1737,7 +1761,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/await}
 				{:else if $activeWorkspaceView === 'files'}
 					{#await import('./FilesWorkspace.svelte')}
-						<div class="lazy-panel-placeholder" role="status">{$_('main_layout.loading_files')}</div>
+						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('main_layout.loading_files')}></span></div>
 					{:then module}
 						<svelte:component this={module.default} />
 					{:catch}
@@ -1793,8 +1817,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		</div>
 	</div>
 
-	<!-- Floating sub-window layer inside the app webview. This is the Odysseus-style panel system for Tauri/browser. -->
-	<FloatingPanelHost />
+	<!-- Companion panels lifted out of the dock into windows of their own over the page. -->
+	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
 	<GuestClosingNotice onregister={signOutFromYou} />
 
@@ -1878,23 +1902,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 <InstallAppBanner />
 
-<!-- N1: floating QuickScratchpad overlay -->
-{#if showQuickScratchpad}
-	<div
-		class="quick-scratchpad-overlay"
-		on:click|self={closeQuickScratchpad}
-		on:keydown|self={(e) => {
-			if ((e as KeyboardEvent).key === 'Escape') closeQuickScratchpad();
-		}}
-		role="dialog"
-		aria-modal="true"
-		aria-label={$_('shell.scratchpad')}
-		tabindex="-1"
-	>
-		<QuickScratchpad />
-	</div>
-{/if}
-
 <GamesHost />
 
 <style>
@@ -1914,16 +1921,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		min-height: 0;
 		overflow: hidden;
 	}
-	.center-dm-layout.friends-directory {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.center-dm-layout.friends-directory .center-dm-thread {
 		display: none;
 	}
-	.center-dm-layout.friends-directory .center-dm-list {
-		border-right: 0;
-	}
-
 	.center-dm-list {
 		flex: 0 0 300px;
 		min-width: 0;
@@ -1931,6 +1931,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		display: flex;
 		flex-direction: column;
 		border-right: var(--w-bw) solid var(--w-line);
+	}
+	/* The people directory has no conversation beside it, so it takes the stage. */
+	.center-dm-layout.friends-directory .center-dm-list {
+		flex: 1;
+		border-right: 0;
 	}
 
 	.center-dm-thread {
@@ -1962,26 +1967,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		.center-dm-thread:not(:has(:global(.dm-conversation))) {
 			display: none;
 		}
-	}
-
-	/* N1: floating QuickScratchpad overlay */
-	.quick-scratchpad-overlay {
-		position: fixed;
-		inset: 0;
-		z-index: var(--z-modal, 1500);
-		display: flex;
-		align-items: flex-end;
-		justify-content: flex-end;
-		padding: 16px;
-		background: var(--w-scrim);
-	}
-
-	.quick-scratchpad-overlay > :global(*) {
-		width: min(420px, 92vw);
-		max-height: min(380px, 72dvh);
-		border-radius: var(--radius-lg);
-		overflow: hidden;
-		box-shadow: var(--w-shadow);
 	}
 
 	/* Dev-only calling-diagnostics overlay (callDebugPanelEnabled = import.meta.env.DEV). */

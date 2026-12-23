@@ -1,0 +1,52 @@
+/**
+ * The theme record. The server keeps one per account and replaces it whole, so every save sends all
+ * of it: a save that named only the theme used to drop the shared name font and the moving background.
+ */
+import { get } from 'svelte/store';
+import type { ThemePreferences } from '../../types/theme';
+import { getAuthToken } from '../authSession';
+import { saveThemePreferences } from './themeApi';
+import { saveThemeToLocalStorage } from './themeManager';
+import { backgroundImageSetting, themeStore, type ThemeState } from './themeStore';
+
+export function themeRecord(state: ThemeState): ThemePreferences {
+	return {
+		theme_id: state.themeId,
+		custom_theme: state.customTheme,
+		uniform_font_enabled: state.uniformFontEnabled ? 1 : 0,
+		uniform_font_family: state.uniformFontFamily,
+		uniform_font_size: state.uniformFontSize,
+		uniform_font_weight: state.uniformFontWeight,
+		uniform_font_style: state.uniformFontStyle,
+		theme_ambient: state.themeAmbient
+	};
+}
+
+/** Saves what is on screen now: to the account when signed in, else to this browser. */
+export async function saveThemeRecord(): Promise<void> {
+	const state = get(themeStore);
+	const record = themeRecord(state);
+	saveThemeToLocalStorage(state.themeId, state.customTheme, get(backgroundImageSetting), record);
+	if (getAuthToken()) await saveThemePreferences(record);
+}
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+let failed: ((error: unknown) => void) | undefined;
+
+function flush(): void {
+	timer = null;
+	saveThemeRecord().catch((error) => failed?.(error));
+}
+
+/** Saves once the slider has rested. Leaving the page sends a waiting save at once (`saveThemeNow`). */
+export function saveThemeSoon(onFailed?: (error: unknown) => void): void {
+	failed = onFailed;
+	if (timer) clearTimeout(timer);
+	timer = setTimeout(flush, 500);
+}
+
+export function saveThemeNow(): void {
+	if (!timer) return;
+	clearTimeout(timer);
+	flush();
+}
