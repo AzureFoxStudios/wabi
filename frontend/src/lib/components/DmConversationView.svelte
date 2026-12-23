@@ -21,6 +21,8 @@
   import { get, writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
+  import { followGrowth } from '$lib/actions/followGrowth';
+  import { isOwnMessage } from '$lib/messageDelivery';
   import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
   import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
   import { brandName } from '$lib/branding';
@@ -421,6 +423,8 @@
   afterUpdate(() => {
     const newest = messages.at(-1);
     const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+    // What this person sends is shown to them, also from further up.
+    if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && newest?.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
     // Also when nothing was added: an encrypted message gets its height when it is opened.
     if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && chatContainer) chatContainer.scrollTop = chatContainer.scrollHeight; });
     lastMessages = messages;
@@ -751,6 +755,7 @@
       class="dm-messages"
       bind:this={chatContainer}
       on:scroll={handleScroll}
+      use:followGrowth={() => followLatest}
     >
       <ChatMessagesPane
         currentChannel={channelId || ''}
@@ -771,6 +776,7 @@
         emptyStateIcon={isGroup ? '◎' : '@'}
         emptyStateSubtitle={isGroup ? $_('dmconv.group_empty', { values: { names: groupParticipants || $_('dm.this_group') } }) : $_('dmconv.messaging', { values: { name: channelDisplayName } })}
         emptyStateActionLabel={$_('dmconv.send_message')}
+        canWrite={!sendGate}
         {channelPaneInTransition}
         {channelPaneOutTransition}
         formatTypingUsers={(users: string[]) => formatTypingUsers(users)}

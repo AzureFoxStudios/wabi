@@ -14,6 +14,7 @@
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { showToast } from '$lib/toast';
+	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { getMatchingCommands, type Command } from '$lib/commands';
@@ -345,6 +346,19 @@ import type { MediaAlbum } from '$lib/api';
 	}
 
 	export function focus(): void { textareaElement?.focus(); }
+	// "Discuss in chat" of a document: its reference goes into the box of that room, and is not sent.
+	$effect(() => {
+		const waiting = $composerHandoff;
+		if (!waiting || waiting.channelId !== effectiveChannel || postingBlocked || editingMessage) return;
+		untrack(() => {
+			const next = appendHandoffText(messageInput, waiting.text, composerInputMaxLength ?? 0);
+			if (next === null) { dismissComposerHandoff(waiting.id); showToast($_('chat_composer.reference_too_long'), 'error'); return; }
+			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
+			composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+			messageInput = next; previousComposerInput = next;
+			textareaElement?.focus();
+		});
+	});
 	export function handleCommandPaletteKeyDown(key: string): boolean { return commandPalette?.handleKeyDown(key) || false; }
 	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (operationCurrent() && prepared.length > 0) applySelectedFiles(prepared, mode); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; showMentionSuggestions = false; textareaElement?.focus(); }

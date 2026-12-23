@@ -5,11 +5,17 @@
 	let {
 		ownMessage,
 		deliveryState,
-		deliveryError
+		deliveryError,
+		onTakeBack,
+		onRemove
 	}: {
 		ownMessage: boolean;
 		deliveryState?: Message['deliveryState'];
 		deliveryError?: string;
+		/** The server does not have it: its text can go back into the message box … */
+		onTakeBack?: () => void;
+		/** … or the row can go, here only. */
+		onRemove?: () => void;
 	} = $props();
 
 	let statusText = $derived(
@@ -35,6 +41,12 @@
 	>
 		{statusText}
 	</div>
+	{#if deliveryState === 'failed' && onRemove}
+		<div class="message-delivery-acts">
+			{#if onTakeBack}<button type="button" class="w-btn w-btn--sm" onclick={onTakeBack}>{$_('delivery.take_back')}</button>{/if}
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={onRemove}>{$_('delivery.remove')}</button>
+		</div>
+	{/if}
 {/if}
 
 <style>
@@ -45,6 +57,12 @@
 		font: var(--w-t-small);
 		overflow-wrap: anywhere;
 		text-wrap: pretty;
+	}
+	.message-delivery-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-block: 4px 6px;
 	}
 	.message-delivery-row.is-failed {
 		color: var(--w-danger);

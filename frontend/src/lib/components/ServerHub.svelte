@@ -149,6 +149,8 @@
 	}
 	@media (max-width: 600px) {
 		.server-hub-mast {
+			/* The buttons wrap under the title: the tabs go below them, never over them. */
+			grid-template-rows: auto auto;
 			height: auto;
 			min-height: var(--w-mast);
 			padding: env(safe-area-inset-top, 0px) 16px 0;
@@ -156,6 +158,9 @@
 		.server-hub-top {
 			flex-wrap: wrap;
 			padding-block: 8px;
+		}
+		.hub-tab {
+			min-height: 44px;
 		}
 		.server-hub-content {
 			padding: 16px;

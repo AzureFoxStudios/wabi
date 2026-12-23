@@ -557,7 +557,7 @@ describe('row A for channels and DMs (chat/ChatHeader.svelte)', () => {
 		expect(chatHeader).toContain("import { composerColophons } from './composerPrivacy';");
 		expect(chatHeader).toContain('const colophonCarriesRetention = $derived(($composerColophons[channelId] ?? 0) > 0);');
 		expect(chatHeader).toContain('!colophonCarriesRetention && retentionChipVisible(privacySummary)');
-		expect(chatHeader).toContain('{ label: retentionLabel(privacySummary), title: retentionTitle(privacySummary) }');
+		expect(chatHeader).toContain('{ label: retentionLabel(privacySummary, $_), title: retentionTitle(privacySummary, $_) }');
 		const chip = between(chatHeader, '{#if retention}', '{/if}');
 		expect(chip).toContain('<Icon name="clock" size={12} />');
 		expect(chip).toContain('title={retention.title}');

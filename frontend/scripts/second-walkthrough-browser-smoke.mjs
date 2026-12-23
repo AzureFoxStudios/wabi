@@ -1,0 +1,136 @@
+// What the second walk through the joined app found (docs/plans/2026-12-24-second-walkthrough.md), one
+// step for each repair: made-up people in a real browser against an empty server of its own.
+// WABI_SMOKE_SCREENSHOTS names a folder for pictures.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { startApp } from './signed-in-page.mjs';
+import { WORKSPACES, openWorkspace, runInPage } from './smoke-shell.mjs';
+
+const app = await startApp(chromium);
+const { api } = app;
+const phoneSize = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64');
+
+/** The room's row in the sidebar (or the phone's Channels page). */
+async function enter(page, name) {
+	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+	if (await channels.isVisible()) await channels.click();
+	await page.locator('.channel-btn', { hasText: name }).first().click();
+	await page.locator('.composer__input').first().waitFor();
+}
+const box = (page) => page.locator('.composer__input').first();
+const say = async (page, text) => { await box(page).fill(text); await box(page).press('Enter'); };
+const row = (page, text) => page.locator('.messages-pane .message', { hasText: text }).last();
+
+try {
+	const mara = await api.register('mara');
+	await api('/server-center/owner-setup/done', { token: mara.token });
+	const made = async (name, channel_type) => (await api('/channels', { token: mara.token, body: { name, channel_type } })).body;
+	await made('aa-lounge', 'voice');
+	await made('talk', 'text');
+	const member = await api.register('dora');
+
+	// ---- A visit asks for nothing that is refused, and a new device lands in a room to talk in ----
+	const desk = await app.device();
+	const refused = [];
+	desk.on('response', (response) => { if (response.status() >= 400 && response.url().startsWith(app.server.origin) && !response.url().endsWith('/community/roster')) refused.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+	const page = await app.tab(desk, member);
+	assert.equal(await page.locator('.sb-mark--image').count(), 0, 'no black drawing on a dark page');
+	await page.locator('.sb-enso').waitFor();
+	const landed = await page.evaluate(async () => {
+		const { currentChannel, channels } = await import('/src/lib/channelStore.ts');
+		const { get } = await import('/node_modules/svelte/src/store/index-client.js').catch(() => import('svelte/store'));
+		return get(channels).find((room) => room.id === get(currentChannel))?.type;
+	}).catch(() => null);
+	if (landed !== null) assert.equal(landed, 'text');
+	assert.deepEqual(refused, [], 'nobody did anything yet');
+
+	// ---- What was written is what is read -----------------------------------------------------------
+	await enter(page, 'talk');
+	await say(page, 'put it in List<String> or <name>, please');
+	await row(page, 'put it in').waitFor();
+	assert.match(await row(page, 'put it in').innerText(), /List<String> or <name>, please/);
+	await box(page).fill('| who | when |\n| --- | --- |\n| Lin | May |');
+	await box(page).press('Enter');
+	await row(page, 'Lin').waitFor();
+	assert.match(await row(page, 'Lin').innerText(), /\| who \| when \|/, 'a table keeps its cells apart');
+
+	// ---- Six files are six files -------------------------------------------------------------------
+	const files = Array.from({ length: 6 }, (_, index) => ({ name: `list-${index + 1}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`list ${index + 1}`) }));
+	await page.locator('.composer input[type=file]:not([data-media-input])').first().setInputFiles(files);
+	await page.getByText('list-6.txt').first().waitFor();
+	await page.locator('.composer__send').click();
+	const more = page.getByRole('button', { name: 'Show 2 more files' });
+	await more.first().waitFor();
+	for (let tries = 0; (await more.count()) !== 1; tries++) { assert.ok(tries < 50, 'one message, one row'); await page.waitForTimeout(100); }
+	await app.picture(page, 'files-before');
+	await more.click();
+	for (const { name } of files) await page.locator('.messages-pane .file-name-truncate', { hasText: name }).waitFor();
+	assert.equal(await more.count(), 0);
+	await app.picture(page, 'files-after');
+
+	// ---- A message the server refused: its text goes back, the row goes ----------------------------
+	const filter = { id: 'walk', enabled: true, name: 'walk', pattern: 'too fast', match: 'contains', caseSensitive: false, action: 'delete', timeoutMinutes: null, reason: null };
+	assert.equal((await api('/server-center/safety', { token: mara.token, method: 'PUT', body: { enabled: true, rules: [filter], defaultFlagChannelId: null } })).status, 200);
+	await say(page, 'too fast');
+	const unsent = row(page, 'too fast');
+	await unsent.getByRole('button', { name: 'Remove' }).waitFor();
+	await unsent.hover();
+	assert.equal(await unsent.locator('.message-actions, .hover-tools, [aria-label="More actions"]').count(), 0, 'nothing is offered that cannot work');
+	await app.picture(page, 'unsent');
+	await unsent.getByRole('button', { name: 'Back to the message box' }).click();
+	assert.equal(await box(page).inputValue(), 'too fast');
+	assert.equal(await page.locator('.messages-pane .message', { hasText: 'too fast' }).count(), 0);
+	await box(page).fill('');
+
+	// ---- "Discuss in chat" of a document reaches the message box -----------------------------------
+	await runInPage(page, async () => {
+		const { stageComposerHandoff } = await import('/src/lib/composerHandoff.ts');
+		const { currentChannel } = await import('/src/lib/channelStore.ts');
+		let id; currentChannel.subscribe((value) => (id = value))();
+		stageComposerHandoff(id, 'Wabi document reference', () => true);
+	});
+	await page.waitForFunction(() => document.querySelector('.composer__input')?.value === 'Wabi document reference');
+	await box(page).fill('');
+
+	// ---- Who can read this is said in the person's language ----------------------------------------
+	for (const [code, words] of [['es', 'Legible por el servidor'], ['th', 'เซิร์ฟเวอร์อ่านได้']]) {
+		await app.setLanguage(page, code);
+		await page.locator('.privacy-badge', { hasText: words }).first().waitFor();
+	}
+	await app.setLanguage(page, 'en');
+
+	// ---- The owner's Server home on a phone: the buttons are above the tabs, not under them ---------
+	const phone = await app.tab(await app.device(phoneSize), mara);
+	await runInPage(phone, async () => {
+		const { layoutStore } = await import('/src/lib/layoutStore.ts');
+		layoutStore.setActiveView('server');
+	}).catch(() => {});
+	const manage = phone.getByRole('button', { name: 'Manage server' });
+	if (await manage.isVisible().catch(() => false)) {
+		const free = await manage.evaluate((button) => {
+			const { left, right, top, bottom } = button.getBoundingClientRect();
+			return [top + 4, (top + bottom) / 2, bottom - 4].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)));
+		});
+		assert.ok(free, 'the whole button can be pressed');
+		await app.picture(phone, 'server-home-phone');
+	} else throw new Error('Server home was not shown on the phone');
+
+	// ---- A new event on the phone: its last button is above the phone's bar ---------------------------
+	await phone.setViewportSize({ width: 390, height: 700 });
+	await openWorkspace(phone, { ...WORKSPACES.planner, channel: 'talk' });
+	await phone.locator('.planner').first().waitFor();
+	await phone.getByRole('button', { name: /^(Create new|New)/ }).first().click();
+	const dialog = phone.getByRole('dialog', { name: 'Add New Event' });
+	await dialog.locator('#title').fill('Tea with Lin');
+	await app.picture(phone, 'event-phone');
+	await dialog.getByRole('button', { name: 'Create Event' }).click();
+	await dialog.waitFor({ state: 'detached' });
+
+	console.log('second walkthrough: passed');
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+}

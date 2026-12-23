@@ -72,8 +72,26 @@ const languageAliases: Record<string, string> = {
   'rs': 'rust',
 };
 
+/** Every element name of HTML. A person who writes <name> or List<String> means the words. */
+const HTML_ELEMENTS = new Set(('a abbr address area article aside audio b base bdi bdo big blockquote body br button canvas caption center cite code col colgroup '
+	+ 'data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html '
+	+ 'i iframe img input ins kbd label legend li link main map mark math menu meta meter nav noscript object ol optgroup option output p param picture pre progress '
+	+ 'q rp rt ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead '
+	+ 'time title tr track tt u ul var video wbr').split(' '));
+
+/** Set for one parse: whether this surface draws tables, or shows them as they were written. */
+let drawsTables = false;
+
 // Custom renderer for code blocks with syntax highlighting
 const renderer = {
+  /** The sanitizer drops a tag it does not know and says nothing: what is no HTML stays readable. */
+  html(token: any) {
+    return String(token.text).replace(/<\/?([a-z][\w-]*)[^>]*>/gi, (tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
+  },
+  /** Without this the sanitizer takes the table away and runs its cells together. */
+  table(token: any) {
+    return drawsTables ? (false as unknown as string) : `<pre><code>${escapeHtml(String(token.raw).trimEnd())}</code></pre>`;
+  },
   code(token: any) {
     const code = token.text;
     let lang = token.lang;
@@ -368,6 +386,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	// First, parse markdown - use parseInline for single-line or parse for multi-line
 	let html: string;
 	try {
+		drawsTables = options.allowTables === true;
 		const result = marked.parse(text, { async: false });
 		html = typeof result === 'string' ? result : String(result);
 	} catch (e) {

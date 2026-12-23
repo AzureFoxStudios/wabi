@@ -36,6 +36,8 @@
 		type Channel
 	} from '$lib/socket';
 	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { followGrowth } from '$lib/actions/followGrowth';
+	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
 	import { todos, projects, calendarEvents, diaryEntries } from '$lib/business/store';
 	import { layoutStore } from '$lib/layoutStore';
@@ -286,6 +288,16 @@
 		followLatestMessages = true;
 		void scrollToBottom(true);
 	}
+	// What this person sends is shown to them, also from further up.
+	let lastSeenNewest = '';
+	$: {
+		const newest = messages.at(-1), key = `${historyKey}|${newest?.clientMessageId ?? newest?.id ?? ''}`;
+		if (key !== lastSeenNewest) {
+			const sameRoom = lastSeenNewest.startsWith(`${historyKey}|`);
+			lastSeenNewest = key;
+			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
+		}
+	}
 	$: if (messages.length || pinnedMessages.length) void scrollToBottom();
 
 	async function runFullHistorySearchBackfill(): Promise<void> {
@@ -460,6 +472,7 @@
 	<div
 		class="messages"
 		bind:this={chatContainer}
+		use:followGrowth={() => followLatestMessages}
 		class:surface-hidden={chatSurface !== 'messages' || (!companion && (currentChannelType === 'lore' || currentChannelType === 'planning') && $activeWorkspaceView === 'messages' && projectChannelMode === 'files')}
 		on:scroll={(e) => handleConversationScroll(e.currentTarget)}
 	>
