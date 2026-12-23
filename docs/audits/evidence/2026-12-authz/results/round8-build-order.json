@@ -4,40 +4,22 @@
   {
    "name": "8c",
    "title": "Accounts, guests and hosting behaviour",
-   "ids": [
-    "ai-4-bots-get-no-encryption-keys"
-   ]
+   "ids": []
   },
   {
    "name": "8d",
    "title": "Staff, voice and private-chat behaviour",
-   "ids": [
-    "q42-live-checkpoint-activation-writes-new-key",
-    "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept",
-    "r3-push-device-status-route",
-    "r3-docs-restore-push-words",
-    "ai-8-registry-rotate-only-if-enabled"
-   ]
+   "ids": []
   },
   {
    "name": "8e",
    "title": "Settings on the server",
-   "ids": [
-    "u1-upload-in-use-check",
-    "u1-message-delete-stops-its-files"
-   ]
+   "ids": []
   },
   {
    "name": "8f",
    "title": "Controls on the screens",
-   "ids": [
-    "q18-ui-own-report-view",
-    "q10-clients-show-staff-reset",
-    "f8-web-signout-tells-server",
-    "r3-ui-push-switch-asks-server",
-    "f8-docs-single-signout",
-    "f4-storage-screen-explains-unlisted-private-files"
-   ]
+   "ids": []
   },
   {
    "name": "8g",
@@ -56,20 +38,7 @@
   {
    "name": "8i",
    "title": "Signed file links (W1)",
-   "ids": [
-    "u1-plain-upload-links-setting-server",
-    "u1-dash-upload-links-rows",
-    "u1-signed-addresses-are-never-stored",
-    "u1-upload-link-signing-route",
-    "u1-uploads-need-sign-in-or-signed-link",
-    "u1-anchor-caches-signed-links",
-    "u1-app-upload-link-store",
-    "u1-app-resolvers-sign-upload-addresses",
-    "u1-app-fetch-callers-use-signed-links",
-    "u1-app-markdown-css-and-copy-use-signed-links",
-    "u1-media-sinks-source-guard",
-    "u1-plain-upload-links-setting-ui"
-   ]
+   "ids": []
   },
   {
    "name": "8j",
@@ -480,7 +449,33 @@
   "g1-docs-guest-opening": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live",
   "g3-voice-room-delete-refuses-keeping-any-room": "built (4edc6cf), merged at fea8973 on 23 December; not in `main`, not live",
   "g3-ui-delete-dialog-counts-rooms-and-says-what-stays": "built (4edc6cf), merged at fea8973 on 23 December; not in `main`, not live",
-  "g3-docs-room-delete-truth": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live"
+  "g3-docs-room-delete-truth": "built (6b4540c), merged at fea8973 on 23 December; not in `main`, not live",
+  "ai-4-bots-get-no-encryption-keys": "built (337238b), merged at 50820de on 23 December; not in `main`, not live",
+  "ai-8-registry-rotate-only-if-enabled": "built (337238b), merged at 50820de on 23 December; not in `main`, not live",
+  "q42-live-checkpoint-activation-writes-new-key": "built (337238b), merged at 50820de on 23 December; not in `main`, not live",
+  "q42-restore-push-cut-off-pinned-and-desktop-key-error-kept": "built (c37593c), merged at 50820de on 23 December; not in `main`, not live",
+  "r3-push-device-status-route": "built (c37593c), merged at 50820de on 23 December; not in `main`, not live",
+  "r3-docs-restore-push-words": "built (13919ea), merged at 50820de on 23 December; not in `main`, not live",
+  "q18-ui-own-report-view": "built (5d02800), merged at 50820de on 23 December; not in `main`, not live",
+  "q10-clients-show-staff-reset": "built (b4f1b55, 5d02800), merged at 50820de on 23 December; not in `main`, not live",
+  "f8-web-signout-tells-server": "built (5d02800), merged at 50820de on 23 December; not in `main`, not live",
+  "r3-ui-push-switch-asks-server": "built (5d02800), merged at 50820de on 23 December; not in `main`, not live",
+  "f8-docs-single-signout": "built (765ce0d), merged at 50820de on 23 December; not in `main`, not live",
+  "f4-storage-screen-explains-unlisted-private-files": "built (5d02800), merged at 50820de on 23 December; not in `main`, not live",
+  "u1-upload-in-use-check": "built (60c5c83), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-message-delete-stops-its-files": "built (60c5c83), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-signed-addresses-are-never-stored": "built (60c5c83), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-plain-upload-links-setting-server": "built (857bff8), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-upload-link-signing-route": "built (857bff8), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-uploads-need-sign-in-or-signed-link": "built (857bff8), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-anchor-caches-signed-links": "built (857bff8), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-app-upload-link-store": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-app-resolvers-sign-upload-addresses": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-app-fetch-callers-use-signed-links": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-app-markdown-css-and-copy-use-signed-links": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-media-sinks-source-guard": "built (368009f), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-plain-upload-links-setting-ui": "built (931f2f7), merged at 67227e6 on 23 December; not in `main`, not live",
+  "u1-dash-upload-links-rows": "built (931f2f7), merged at 67227e6 on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {

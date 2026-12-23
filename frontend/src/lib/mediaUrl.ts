@@ -1,4 +1,5 @@
 import { getServerUrl } from './serverUrl';
+import { signUploadUrl } from './fileLinks/uploadLinkStore';
 
 /**
  * Resolve server-relative media URLs (e.g. `/uploads/<uuid>.png`) against the
@@ -12,10 +13,15 @@ import { getServerUrl } from './serverUrl';
  * at render time (MessageList/MessageFileContent `getFileUrl`); this helper
  * gives profile media the same treatment.
  *
- * Absolute (http/https), data:, blob:, and tauri: URLs pass through unchanged.
+ * Other sites, data:, blob:, and tauri: URLs pass through unchanged.
+ *
+ * A file of the server comes back with a signed link when the server wants one
+ * (`fileLinks/uploadLinks.ts`). The result is for showing only: never store it,
+ * send it, or use it as a key.
  */
 export function mediaUrl(url: string | null | undefined): string {
 	if (!url) return '';
-	if (/^(https?:|data:|blob:|tauri:)/i.test(url)) return url;
-	return `${getServerUrl()}${url.startsWith('/') ? '' : '/'}${url}`;
+	if (/^https?:/i.test(url)) return signUploadUrl(url);
+	if (/^(data:|blob:|tauri:)/i.test(url)) return url;
+	return signUploadUrl(`${getServerUrl()}${url.startsWith('/') ? '' : '/'}${url}`);
 }

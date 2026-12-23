@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onMount } from 'svelte';
 	import { currentUser, serverMembers } from '$lib/socket';
@@ -421,7 +422,7 @@
 		<div class="field-grid">
 			<section class="map-card" aria-label={$_('field.schematic_label')}>
 				<div class="schematic">
-					{#if mapImage}<img src={mapImage} alt="" class="map-art" />{/if}
+					{#if mapImage}<img src={shownUrl(mapImage)} alt="" class="map-art" />{/if}
 					<div class="grid-overlay"></div>
 					<button type="button" class="map-hit" aria-label={$_('field.choose_point')} title={$_('field.tap_set')} onclick={chooseMapPoint} disabled={busy || !ownParticipant?.consented}></button>
 					{#each positioned as person (person.userId)}

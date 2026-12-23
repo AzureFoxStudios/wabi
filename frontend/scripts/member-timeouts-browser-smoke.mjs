@@ -186,8 +186,26 @@ try {
 	await until(listed, 'the member could not join again');
 	await post('beans it is');
 
+	// Timed out while the app is still connecting them: here the relay's details are slow to come.
+	// The next click has to ask the server again and say why not, without waiting for the old try.
+	let answerRelay, relayAsked = false;
+	const relayAnswered = new Promise((resolve) => { answerRelay = resolve; });
+	await guest.route('**/api/media/turn-credentials*', async (route) => { relayAsked = true; await relayAnswered; await route.continue(); });
+	await guest.reload({ waitUntil: 'networkidle' });
+	await waitForAppShell(guest);
+	await until(async () => !(await listed()), 'the member stayed in the voice room after a reload');
+	await room.click();
+	await until(listed, 'the member did not get into the voice room before the relay details');
+	await until(() => relayAsked, 'the app never asked for the relay details');
+
 	// A plain member sees no card.
 	await api(owner, 'POST', `/server-center/reports/${first}/action`, { kind: 'channel_timeout', minutes: 5, reason: 'again' });
+	await removed.waitFor();
+	await room.click();
+	await guest.getByText(/You are timed out, so you can't join voice rooms until /).first().waitFor();
+	assert.equal(await guest.getByText(/aborted|cancelled/i).count(), 0, 'the earlier attempt was reported as an error');
+	assert.equal(await listed(), false);
+	answerRelay();
 	assert.equal((await fetch(`${backend}/api/server-center/members/${member.user.id}/timeouts`, { headers: { Authorization: `Bearer ${member.accessToken}` } })).status, 403);
 
 	// The owner ends it from the report and reads how many ended.

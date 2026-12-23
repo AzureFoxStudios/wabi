@@ -1,3 +1,4 @@
+import { shownUrl } from './fileLinks/uploadLinkStore';
 import { marked } from 'marked';
 // Prism grammar components are loaded by $lib/prism (see that module for why
 // they must not be statically imported here).
@@ -379,12 +380,12 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	html = html.replace(/:([a-zA-Z0-9_+-]+):/g, (match, emoteName) => {
 		const emote = emotes.get(emoteName);
 		if (emote && isSafeUrl(emote.url)) {
-			return `<img src="${escapeHtml(emote.url)}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
+			return `<img src="${escapeHtml(shownUrl(emote.url))}" alt=":${escapeHtml(emoteName)}:" class="emote ${emote.type === 'animated' ? 'emote-animated' : ''}" title=":${escapeHtml(emoteName)}:">`;
 		}
 		// If not an emote, check if it's an emoji (O(1) Map lookup)
 		const emoji = emojiByName.get(emoteName);
 		if (emoji && isSafeUrl(emoji.url)) {
-			return `<img src="${escapeHtml(emoji.url)}" alt=":${escapeHtml(emoji.name)}:" class="emoji-inline" title=":${escapeHtml(emoji.name)}:">`;
+			return `<img src="${escapeHtml(shownUrl(emoji.url))}" alt=":${escapeHtml(emoji.name)}:" class="emoji-inline" title=":${escapeHtml(emoji.name)}:">`;
 		}
 		return match; // Return original if neither emote nor emoji found
 	});

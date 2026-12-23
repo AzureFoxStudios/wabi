@@ -1,3 +1,4 @@
+import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 import { getServerUrl } from '$lib/serverUrl';
 import { MediaAlbumApiError, type MediaAlbum, type MediaAlbumItem } from '$lib/api/albums';
 
@@ -106,7 +107,7 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 					/^\/api\/whiteboard\/boards\/[^/]+\/files\//.test(absoluteUrl.pathname)
 				);
 			if (isLocalAsset) {
-				return `${getServerUrl()}${absoluteUrl.pathname}${absoluteUrl.search}${absoluteUrl.hash}`;
+				return signUploadUrl(`${getServerUrl()}${absoluteUrl.pathname}${absoluteUrl.search}${absoluteUrl.hash}`);
 			}
 		} catch {
 			// fall through to original URL
@@ -114,7 +115,7 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 		return attachmentUrl;
 	}
 	const normalizedPath = attachmentUrl.startsWith('/') ? attachmentUrl : `/${attachmentUrl}`;
-	return `${getServerUrl()}${normalizedPath}`;
+	return signUploadUrl(`${getServerUrl()}${normalizedPath}`);
 }
 
 export function isImageAlbumItem(item: MediaAlbumItem): boolean {

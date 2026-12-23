@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { albumsHint, type KeepReason } from '$lib/privacy/contentEgress';
 	import type { Message, FileAttachment } from '$lib/socket';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
@@ -70,6 +71,11 @@
 	/** The one attachment URL builder (privacy/remoteMedia.ts): what is rendered is what is gated. */
 	function getFileUrl(fileUrl?: string): string {
 		return resolveAttachmentUrl(fileUrl).url;
+	}
+
+	/** The same address without a link: for a list, a key, or another surface that shows it. */
+	function plainFileUrl(fileUrl?: string): string {
+		return plainUploadUrl(getFileUrl(fileUrl));
 	}
 
 	/** One metadata format for every attachment: "PDF · 277.6 KB" (or "name · PNG · 890.6 KB"). */
@@ -207,8 +213,8 @@
 												if (e.button === 0) {
 													const imageGallery = message.files
 														.filter(f => isImage(f.fileName))
-														.map(f => getFileUrl(f.fileUrl));
-													onEnlargeImage(getFileUrl(fileAttachment.fileUrl), imageGallery);
+														.map(f => plainFileUrl(f.fileUrl));
+													onEnlargeImage(plainFileUrl(fileAttachment.fileUrl), imageGallery);
 												}
 											}}
 											title={$_('messages.media.click_enlarge')}
@@ -223,7 +229,7 @@
 									<div class="gallery-file-item" class:last-item={index === 3 && message.files.length > 4}>
 										<E2eeImage
 											channelId={currentChannel}
-											url={getFileUrl(fileAttachment.fileUrl)}
+											url={plainFileUrl(fileAttachment.fileUrl)}
 											encryption={fileAttachment.attachmentEncryption}
 											alt={fileAttachment.fileName}
 											label={fileAttachment.fileName}
@@ -249,7 +255,7 @@
 											on:click={(e) => {
 												if (e.button !== 0) return;
 												if (mediaIsSpoiled) { spoilerRevealed = true; return; }
-												onEnlargeVideo(getFileUrl(fileAttachment.fileUrl));
+												onEnlargeVideo(plainFileUrl(fileAttachment.fileUrl));
 											}}
 											title={$_('messages.media.click_enlarge')}
 											preload="metadata"
@@ -284,10 +290,10 @@
 									</div>
 								{:else if isModelFile(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
 									<div class="gallery-file-item model-item" class:last-item={index === 3 && message.files.length > 4}>
-										<ModelViewerLauncher src={getFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
+										<ModelViewerLauncher src={plainFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
 										<button
 											class="open-viewport-btn"
-											on:click={() => onOpenModelInDedicatedTab(getFileUrl(fileAttachment.fileUrl), fileAttachment.fileName || $_('messages.media.model_fallback_name'))}
+											on:click={() => onOpenModelInDedicatedTab(plainFileUrl(fileAttachment.fileUrl), fileAttachment.fileName || $_('messages.media.model_fallback_name'))}
 										>
 											{$_('messages.media.open_3d_tab')}
 										</button>
@@ -344,7 +350,7 @@
 							<div class="multi-zip-previews">
 								{#each zipFiles as zipFile}
 									<ZipPreviewPanel
-										fileUrl={getFileUrl(zipFile.fileUrl)}
+										fileUrl={plainFileUrl(zipFile.fileUrl)}
 										fileName={zipFile.fileName || 'archive.zip'}
 										fileSize={zipFile.fileSize}
 										encrypted={isEncryptedAttachment(zipFile)}
@@ -365,10 +371,10 @@
 						{/if}
 						{#if isModelFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						<div class="model-container">
-							<ModelViewerLauncher src={getFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
+							<ModelViewerLauncher src={plainFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
 							<button
 								class="open-viewport-btn"
-								on:click={() => message.fileUrl && onOpenModelInDedicatedTab(getFileUrl(message.fileUrl), message.fileName || $_('messages.media.model_fallback_name'))}
+								on:click={() => message.fileUrl && onOpenModelInDedicatedTab(plainFileUrl(message.fileUrl), message.fileName || $_('messages.media.model_fallback_name'))}
 							>
 								{$_('messages.media.open_3d_tab')}
 							</button>
@@ -389,7 +395,7 @@
 								on:click={(e) => {
 									if (e.button !== 0 || !message.fileUrl) return;
 									if (mediaIsSpoiled) { spoilerRevealed = true; return; }
-									onEnlargeImage(getFileUrl(message.fileUrl));
+									onEnlargeImage(plainFileUrl(message.fileUrl));
 								}}
 								on:contextmenu={(e) => onImageContextMenu(e, message)}
 								title={$_('messages.media.click_enlarge_with_options')}
@@ -404,7 +410,7 @@
 						<div class="image-container">
 							<E2eeImage
 								channelId={currentChannel}
-								url={getFileUrl(message.fileUrl)}
+								url={plainFileUrl(message.fileUrl)}
 								encryption={message.attachmentEncryption}
 								alt={message.fileName}
 								label={message.fileName}
@@ -442,7 +448,7 @@
 								on:click={(e) => {
 									if (e.button === 0 && message.fileUrl) {
 										if (mediaIsSpoiled) { spoilerRevealed = true; return; }
-										onEnlargeVideo(getFileUrl(message.fileUrl));
+										onEnlargeVideo(plainFileUrl(message.fileUrl));
 									}
 								}}
 								on:contextmenu={(e) => onImageContextMenu(e, message)}
@@ -515,7 +521,7 @@
 						</div>
 						{#if isZipFile(message.fileName)}
 							<ZipPreviewPanel
-								fileUrl={getFileUrl(message.fileUrl)}
+								fileUrl={plainFileUrl(message.fileUrl)}
 								fileName={message.fileName || 'archive.zip'}
 								fileSize={message.fileSize}
 								encrypted={isEncryptedAttachment(message)}

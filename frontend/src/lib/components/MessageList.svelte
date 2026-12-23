@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import { onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
@@ -1684,7 +1685,8 @@
 	}
 	/** The one attachment URL builder (privacy/remoteMedia.ts): what is rendered is what is gated. */
 	function getFileUrl(fileUrl?: string): string {
-		return resolveAttachmentUrl(fileUrl).url;
+		// Plain: it is handed to other surfaces, which sign it where they show it.
+		return plainUploadUrl(resolveAttachmentUrl(fileUrl).url);
 	}
 
 	function isEncryptedAttachment(attachment: { attachmentEncryption?: { scheme: 'dm-e2ee-v1'; iv: string } }): boolean {

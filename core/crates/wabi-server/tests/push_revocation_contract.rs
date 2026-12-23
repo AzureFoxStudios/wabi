@@ -42,42 +42,48 @@ struct Fixture {
     b: u64,
 }
 
+fn server_config(path: &std::path::Path) -> ServerConfig {
+    ServerConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        data_dir: path.to_string_lossy().into_owned(),
+        uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
+        jwt_secret: "push-revocation-fixture-only".into(),
+        turn_enabled: false,
+        turn_uri: None,
+        turn_secret: None,
+        node_id: "fixture".into(),
+        is_primary: true,
+        server_role: ServerRole::Authority,
+        authority_url: None,
+        admin_user_ids: vec![],
+        blacklist_file: path.join("blacklist.txt").to_string_lossy().into_owned(),
+        max_body_size: None,
+        mesh_enabled: false,
+        mesh_peers: vec![],
+        lore: LoreAddonConfig::default(),
+    }
+}
+
 async fn fixture() -> Fixture {
+    let (directory, state, owner, a, b) = community().await;
+    let app = api(&state).layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    Fixture { _directory: directory, state, app, owner, a, b }
+}
+
+fn api(state: &Arc<AppState>) -> Router {
+    wabi_server::api::routes::create_api_router(state.clone()).with_state(state.clone())
+}
+
+async fn community() -> (tempfile::TempDir, Arc<AppState>, u64, u64, u64) {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
-    let state = Arc::new(
-        AppState::new(ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
-            data_dir: path.to_string_lossy().into_owned(),
-            uploads_dir: path.join("uploads").to_string_lossy().into_owned(),
-            jwt_secret: "push-revocation-fixture-only".into(),
-            turn_enabled: false,
-            turn_uri: None,
-            turn_secret: None,
-            node_id: "fixture".into(),
-            is_primary: true,
-            server_role: ServerRole::Authority,
-            authority_url: None,
-            admin_user_ids: vec![],
-            blacklist_file: path.join("blacklist.txt").to_string_lossy().into_owned(),
-            max_body_size: None,
-            mesh_enabled: false,
-            mesh_peers: vec![],
-            lore: LoreAddonConfig::default(),
-        })
-        .await
-        .unwrap(),
-    );
+    let state = Arc::new(AppState::new(server_config(directory.path())).await.unwrap());
     let hash = bcrypt::hash(PASSWORD, 4).unwrap();
     let owner = state.wdb.create_user("push-owner", None, &hash).await.unwrap();
     state.claim_ownership(owner as i64, "push-owner").await.unwrap();
     let a = state.wdb.create_user("push-member-a", None, &hash).await.unwrap();
     let b = state.wdb.create_user("push-member-b", None, &hash).await.unwrap();
-    let app = wabi_server::api::routes::create_api_router(state.clone())
-        .with_state(state.clone())
-        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
-    Fixture { _directory: directory, state, app, owner, a, b }
+    (directory, state, owner, a, b)
 }
 
 fn token(state: &AppState, uid: u64, jti: &str, iat: i64, stepup: bool) -> String {
@@ -491,4 +497,200 @@ async fn sending_to_a_signed_out_account_attempts_no_delivery() {
     let sent = send_push_to_user(&f.state, f.b as i64, &json!({}), Urgency::Normal, 60, None).await;
     assert_eq!(sent, (0, 0), "a delivery was attempted to an ended sign-in");
     assert!(stored(&f.state, f.b).await.is_empty(), "the ended sign-in's device is deleted");
+}
+
+/// Asks the server about one push address, as the settings screen does.
+async fn device_status(app: &Router, bearer: Option<&str>, endpoint: &str) -> (StatusCode, Value) {
+    request(app, Method::POST, "/push/device-status", bearer, None, json!({ "endpoint": endpoint })).await
+}
+
+/// The settings screen asks whether this device really gets notifications.
+/// The answer is about the caller's own account only, follows the same rule
+/// as delivery, and asking changes nothing.
+#[tokio::test]
+async fn device_status_answers_only_for_the_callers_own_deliverable_device() {
+    let f = fixture().await;
+    let endpoint = "https://push.invalid/http/a-dev";
+    let a = sign_in(&f.app, "push-member-a").await;
+    let b = sign_in(&f.app, "push-member-b").await;
+    let (status, body) = subscribe(&f.app, &a, "a-dev").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed = json!({ "registered": true, "eligible": true });
+    let not_listed = json!({ "registered": false, "eligible": true });
+    assert_eq!(device_status(&f.app, Some(&a), endpoint).await, (StatusCode::OK, listed.clone()));
+    assert_eq!(device_status(&f.app, Some(&a), &format!("  {endpoint} ")).await, (StatusCode::OK, listed.clone()));
+
+    // Somebody else's address and an unknown one: the same answer, and A keeps the device.
+    let foreign = device_status(&f.app, Some(&b), endpoint).await;
+    assert_eq!(foreign, (StatusCode::OK, not_listed.clone()));
+    assert_eq!(device_status(&f.app, Some(&b), "https://push.invalid/http/nobody").await, foreign);
+    assert_eq!(deliverable(&f.state, f.a).await, ["a-dev"]);
+
+    // A sign-out of the account cuts the device off. Asking says so and deletes nothing.
+    f.state.revoke_user(f.a as i64).await.unwrap();
+    let a = sign_in(&f.app, "push-member-a").await;
+    assert_eq!(device_status(&f.app, Some(&a), endpoint).await, (StatusCode::OK, not_listed.clone()));
+    assert_eq!(stored(&f.state, f.a).await, ["a-dev"], "asking must not delete the record");
+    let (status, body) = subscribe(&f.app, &a, "a-dev").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(device_status(&f.app, Some(&a), endpoint).await, (StatusCode::OK, listed));
+
+    assert_eq!(request(&f.app, Method::POST, "/push/device-status", None, None, json!({})).await.0, StatusCode::UNAUTHORIZED);
+    for bad in ["", "   ", &"x".repeat(2049)] {
+        assert_eq!(device_status(&f.app, Some(&a), bad).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+/// Every way to cut a device off, asked about with a sign-in that still works
+/// or a new one: the answer turns to "no".
+#[tokio::test]
+async fn device_status_says_no_after_every_cut_off() {
+    let f = fixture().await;
+    let issued = now();
+    let endpoint = format!("https://push.invalid/{}/phone", f.a);
+    let ask = || async {
+        let fresh = sign_in(&f.app, "push-member-a").await;
+        device_status(&f.app, Some(&fresh), &endpoint).await.1["registered"].clone()
+    };
+    let owner = token(&f.state, f.owner, "owner-session", issued, false);
+    let stepup = token(&f.state, f.owner, "owner-stepup", issued, true);
+
+    // This sign-in was signed out on its own.
+    register(&f.state, record(f.a, "phone", "0123abcd-0e0d.token-one", issued)).await;
+    assert_eq!(ask().await, true);
+    f.state.end_sign_in("0123abcd-0e0d".into()).await.unwrap();
+    assert_eq!(ask().await, false, "after signing that device out");
+
+    // The owner signs everyone out.
+    register(&f.state, record(f.a, "phone", "a-session", issued)).await;
+    assert_eq!(ask().await, true);
+    let (status, body) =
+        request(&f.app, Method::POST, "/admin/revoke/all", Some(&owner), Some(&stepup), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ask().await, false, "after sign everyone out");
+}
+
+/// A staff password reset cuts the device off. The member signs in with the
+/// new password and is told the truth about it.
+#[tokio::test]
+async fn device_status_says_no_after_a_staff_password_reset() {
+    let f = fixture().await;
+    let issued = now();
+    register(&f.state, record(f.a, "phone", "a-session", issued)).await;
+    let (status, body) = request(
+        &f.app,
+        Method::POST,
+        "/admin/users/reset-password",
+        Some(&token(&f.state, f.owner, "owner-session", issued, false)),
+        Some(&token(&f.state, f.owner, "owner-stepup", issued, true)),
+        json!({ "targetUserId": f.a, "newPassword": PASSWORD }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let fresh = sign_in(&f.app, "push-member-a").await;
+    let endpoint = format!("https://push.invalid/{}/phone", f.a);
+    let (status, body) = device_status(&f.app, Some(&fresh), &endpoint).await;
+    assert_eq!((status, &body["registered"]), (StatusCode::OK, &json!(false)), "{body}");
+}
+
+/// A guest and a bot key have no devices: they get a plain "no". A banned
+/// person is refused before the question is looked at.
+#[tokio::test]
+async fn device_status_for_a_guest_a_bot_and_a_banned_person() {
+    let f = fixture().await;
+    let endpoint = "https://push.invalid/http/a-dev";
+    let no = json!({ "registered": false, "eligible": false });
+
+    let guest = f.state.wdb.create_user("push-guest", None, "!guest").await.unwrap();
+    let guest_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &JwtClaims {
+            sub: guest.to_string(),
+            username: "push-guest".into(),
+            is_guest: true,
+            iat: now(),
+            exp: now() + 600,
+            jti: "guest-session".into(),
+            stepup: false,
+            token_type: "access".into(),
+        },
+        &jsonwebtoken::EncodingKey::from_secret(f.state.config.jwt_secret.as_bytes()),
+    )
+    .unwrap();
+    assert_eq!(device_status(&f.app, Some(&guest_token), endpoint).await, (StatusCode::OK, no.clone()));
+
+    let bot = f.state.wdb.create_user("push-bot", None, "x").await.unwrap();
+    let (key, _) = f.state.bot_registry.create(bot).await.unwrap();
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/push/device-status")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bot {key}"))
+                .body(Body::from(json!({ "endpoint": endpoint }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), no);
+
+    let a = sign_in(&f.app, "push-member-a").await;
+    assert_eq!(subscribe(&f.app, &a, "a-dev").await.0, StatusCode::OK);
+    f.state.get_blacklist().await.unwrap().add_user(f.a as i64, "test", None).await.unwrap();
+    let (status, body) = device_status(&f.app, Some(&a), endpoint).await;
+    assert!(status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN, "{status} {body}");
+    assert!(body.get("registered").is_none(), "{body}");
+}
+
+/// A restore on the command line leaves the sign-out marker beside the data,
+/// and the restored `web_push.json` still lists the devices of the backup.
+/// The first start signs everyone out; from then on no listed device gets
+/// push, and one registered after a new sign-in does.
+#[tokio::test]
+async fn a_restored_backup_sends_nothing_to_the_devices_it_lists() {
+    // Without the socket layer: it would keep the first server alive.
+    let (directory, state, _, a, b) = community().await;
+    let app = api(&state);
+    let old = sign_in(&app, "push-member-a").await;
+    assert_eq!(subscribe(&app, &old, "a-phone").await.0, StatusCode::OK);
+    register(&state, record(b, "b-legacy", "", now())).await;
+    assert_eq!(deliverable(&state, a).await, ["a-phone"]);
+    assert_eq!(deliverable(&state, b).await, ["b-legacy"]);
+    drop(app);
+    drop(state);
+
+    // As the restore command writes it, one second later so that the devices
+    // are clearly older than the restore.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    std::fs::write(
+        directory.path().join(wabi_server::instance_archive::RESTORE_SIGN_OUT_MARKER),
+        format!("sign everyone out at the next start\nnot-before-unix-seconds: {}\n", now()),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let state = loop {
+        match AppState::new(server_config(directory.path())).await {
+            Ok(state) => break Arc::new(state),
+            // The first server's disk workers may hold the lock a moment longer.
+            Err(error) if error.to_string().contains("already running") && started.elapsed().as_secs() < 10 => {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("the restored data did not open: {error:#}"),
+        }
+    };
+    let app = api(&state);
+    assert_eq!(stored(&state, a).await, ["a-phone"], "the backup's list is what is judged here");
+
+    let fresh = sign_in(&app, "push-member-a").await;
+    let (status, body) = device_status(&app, Some(&fresh), "https://push.invalid/http/a-phone").await;
+    assert_eq!((status, &body["registered"]), (StatusCode::OK, &json!(false)), "{body}");
+    assert!(deliverable(&state, a).await.is_empty(), "a device from before the restore still gets push");
+    assert!(deliverable(&state, b).await.is_empty(), "an older device record without a sign-in still gets push");
+    assert_eq!(subscribe(&app, &fresh, "a-phone-again").await.0, StatusCode::OK);
+    assert_eq!(deliverable(&state, a).await, ["a-phone-again"]);
 }

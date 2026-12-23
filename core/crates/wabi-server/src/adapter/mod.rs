@@ -62,6 +62,7 @@ pub struct WdbAdapter {
     payment_write: tokio::sync::Mutex<()>,
     /// Per room, the earliest date something new may get (`now_in`).
     clock_floor: std::sync::OnceLock<ClockFloor>,
+    pub(crate) upload_writes: crate::upload_uses::UploadWrites,
 }
 
 type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
@@ -197,6 +198,7 @@ impl WdbAdapter {
             message_rewrite: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
             clock_floor: std::sync::OnceLock::new(),
+            upload_writes: Default::default(),
         })
     }
 
@@ -473,6 +475,9 @@ impl WdbAdapter {
         let event_type_owned = event_type.to_string();
         let stream_id_for_cmd = stream_id.clone();
         let plaintext_for_cmd = plaintext;
+        // Held until the write is saved, so a delete that is closing one of the
+        // files named here sees this use.
+        let _names_upload = self.upload_writes.begin(event_type, &plaintext_for_cmd).await;
         // Ensure the stream has an encryption key (derived from bootstrap key).
         self.engine
             .get_or_create_stream_key(&stream_id_for_cmd)
@@ -654,7 +659,9 @@ impl WabiStore for WdbAdapter {
             payload.insert("name".to_string(), name.clone());
         }
         if let Some(desc) = patch.get("description") {
-            payload.insert("description".to_string(), desc.clone());
+            let mut desc = desc.clone();
+            crate::upload_uses::plain_message_addresses(&mut desc);
+            payload.insert("description".to_string(), desc);
         }
         if let Some(force) = patch.get("force_spoiler") {
             payload.insert("force_spoiler".to_string(), force.clone());
@@ -2305,6 +2312,7 @@ impl WabiStore for WdbAdapter {
         name: &str,
         user_id: u64,
     ) -> Result<String> {
+        let name = &crate::upload_uses::plain_upload_text(name);
         use wabidb::projections::albums::{encode_record, AlbumRecord};
         if !matches!(scope_type, "channel" | "dm") {
             return Err(WabiError::Validation {
@@ -2399,6 +2407,9 @@ impl WabiStore for WdbAdapter {
         mime: Option<&str>,
         user_id: u64,
     ) -> Result<String> {
+        let name = &crate::upload_uses::plain_upload_text(name);
+        let caption = caption.map(crate::upload_uses::plain_upload_text);
+        let caption = caption.as_deref();
         use wabidb::projections::album_items::{encode_record, AlbumItemRecord};
         let room_id = self.album_parent_room_id(album_id, "add_item")?;
         let now = now_micros();
@@ -2493,6 +2504,8 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{encode_record, WikiPageRecord};
         let now = self.now_in(channel_id);
         let slug = if slug.is_empty() {
@@ -2540,6 +2553,8 @@ impl WabiStore for WdbAdapter {
         slug: &str,
         order_index: i64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::wiki::{
             self, encode_record, encode_revision_record, WikiPageRecord, WikiRevisionRecord,
         };
@@ -2736,6 +2751,9 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<String> {
+        let title = title.map(crate::upload_uses::plain_upload_text);
+        let title = title.as_deref();
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
         let now = self.now_in(channel_id);
         let record = ForumPostRecord {
@@ -2779,6 +2797,7 @@ impl WabiStore for WdbAdapter {
         author_user_id: u64,
         tags: Option<&[String]>,
     ) -> Result<String> {
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{encode_record, ForumPostRecord};
         let now = self.now_in(channel_id);
         let record = ForumPostRecord {
@@ -2825,6 +2844,9 @@ impl WabiStore for WdbAdapter {
         tags: Option<&[String]>,
         category: Option<&str>,
     ) -> Result<()> {
+        let title = title.map(crate::upload_uses::plain_upload_text);
+        let title = title.as_deref();
+        let body = &crate::upload_uses::plain_upload_text(body);
         use wabidb::projections::forum::{self, encode_record, ForumPostRecord};
         let state = self.engine.projection_state();
         let existing = forum::ForumProjection::get_post(&state, channel_id, thread_id, post_id)?;
@@ -3031,6 +3053,8 @@ impl WabiStore for WdbAdapter {
         severity: &str,
         reporter_user_id: u64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let description = &crate::upload_uses::plain_upload_text(description);
         use wabidb::projections::incidents::{encode_record, IncidentRecord};
         let now = self.now_in(channel_id);
         let record = IncidentRecord {
@@ -3074,6 +3098,8 @@ impl WabiStore for WdbAdapter {
         assigned_user_id: Option<u64>,
         _actor_user_id: u64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let description = &crate::upload_uses::plain_upload_text(description);
         use wabidb::projections::incidents::{self, encode_record, IncidentRecord};
         let state = self.engine.projection_state();
         let existing =
@@ -3817,6 +3843,8 @@ impl WabiStore for WdbAdapter {
         is_wip: bool,
         author_user_id: u64,
     ) -> Result<String> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let caption = &crate::upload_uses::plain_upload_text(caption);
         use wabidb::projections::gallery::{encode_record, GalleryWorkRecord};
         let now = self.now_in(channel_id);
         let record = GalleryWorkRecord {
@@ -3859,6 +3887,8 @@ impl WabiStore for WdbAdapter {
         is_wip: bool,
         actor_user_id: u64,
     ) -> Result<()> {
+        let title = &crate::upload_uses::plain_upload_text(title);
+        let caption = &crate::upload_uses::plain_upload_text(caption);
         use wabidb::projections::gallery::{self, encode_record, GalleryWorkRecord};
         let state = self.engine.projection_state();
         let existing = gallery::GalleryWorkProjection::get_work(&state, channel_id, work_id)?;

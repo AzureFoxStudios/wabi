@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
 	import { emojis, ensureEmojisLoaded } from '$lib/emoji-store';
@@ -76,7 +77,7 @@
 	<button bind:this={trigger} type="button" class="reaction-emoji-trigger" {disabled}
 		aria-labelledby={`${id}-label ${id}-value`} aria-expanded={open} aria-controls={`${id}-options`}
 		onclick={toggle} onkeydown={handleKeydown}>
-		{#if selected}<img src={selected.url} alt="" width="24" height="24" />{/if}
+		{#if selected}<img src={shownUrl(selected.url)} alt="" width="24" height="24" />{/if}
 		<span id={`${id}-value`}>{selected ? getReactionEmojiLabel(selected) : value ? $_('reaction_emoji.unavailable') : $_('reaction_emoji.choose')}</span>
 		<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
 	</button>
@@ -97,7 +98,7 @@
 			<div class="reaction-emoji-results" bind:this={results} role="group" aria-label={$_('reaction_emoji.matches_aria')}>
 				{#each visible as emoji (emoji.id)}
 					<button type="button" data-emoji-option aria-pressed={value === emoji.id} onclick={() => select(emoji.id)} onkeydown={handleKeydown}>
-						<img src={emoji.url} alt="" width="24" height="24" loading="lazy" decoding="async" />
+						<img src={shownUrl(emoji.url)} alt="" width="24" height="24" loading="lazy" decoding="async" />
 						<span>{getReactionEmojiLabel(emoji)}</span>
 					</button>
 				{:else}

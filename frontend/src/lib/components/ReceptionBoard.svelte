@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { layoutStore } from '$lib/layoutStore';
@@ -176,7 +177,7 @@
 
 <div class="reception-board" class:desk={mode === 'desk'}>
 	<div class="reception-header" class:with-artwork={Boolean(displayBackground || posterBlocks.length)}>
-		{#if displayBackground}<img class="server-banner" src={displayBackground} alt="" onerror={() => { if (displayBackground === movingBackground) movingImageFailed = true; }} />{/if}
+		{#if displayBackground}<img class="server-banner" src={shownUrl(displayBackground)} alt="" onerror={() => { if (displayBackground === movingBackground) movingImageFailed = true; }} />{/if}
 		{#if movingBackground && motionAllowed}<button type="button" class="motion-button" onclick={toggleMotion} disabled={movingImageFailed}>{movingImageFailed ? $_('rb.moving_unavailable') : motionPaused ? $_('rb.play_bg') : $_('rb.pause_bg')}</button>{/if}
 		{#if serverIcon && !serverIconFailed}<img class="server-icon" src={serverIcon} alt="" onerror={() => serverIconFailed = true} />{:else}<span class="server-icon server-icon-fallback" aria-hidden="true">{serverName.charAt(0).toUpperCase()}</span>{/if}
 		<h1>{mode === 'desk' ? $_('rb.on_server', { values: { name: serverName } }) : $_('rb.welcome', { values: { name: serverName } })}</h1>

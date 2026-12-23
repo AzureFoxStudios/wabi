@@ -59,6 +59,7 @@ pub mod steam;
 pub mod sync;
 pub mod tailcat;
 pub mod upload;
+pub mod upload_links;
 pub mod user;
 pub mod whiteboard;
 pub mod wiki;

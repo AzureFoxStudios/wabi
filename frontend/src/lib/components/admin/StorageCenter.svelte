@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import UploadLinksRow from './UploadLinksRow.svelte';
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { currentUser, serverMembers } from '$lib/socket';
+	import { storageListNote } from '$lib/storageListNote';
 	import { canOfferUploadRevoke, removeWithPrivateChatConfirm } from '$lib/adminRankAffordances';
 
 	type StorageFile = { filename:string; originalName:string; channelId:string|null; uploaderId:number|null; kind:string; size:number; createdAt:string; revoked:boolean; onDisk:boolean };
@@ -12,6 +14,7 @@
 	let summary: StorageSummary[] = $state([]);
 	let totalBytes = $state(0);
 	let fileCount = $state(0);
+	let hiddenPrivateFiles = $state<unknown>(0);
 	let loading = $state(true);
 	let busy = $state<string | null>(null);
 	let error = $state('');
@@ -22,6 +25,8 @@
 	const offerRevoke = (file: StorageFile) => canOfferUploadRevoke($currentUser, file, $serverMembers.find(member => member.dbUserId === file.uploaderId)?.highestRole);
 	const visibleFiles = $derived(files.filter(file => (kind === 'all' || file.kind === kind) && (!query.trim() || `${file.originalName} ${file.filename} ${file.channelId ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))));
 
+	const listNote = $derived(storageListNote({ isOwner, hiddenPrivateFiles, listed: files.length, visible: visibleFiles.length, query, kind }));
+
 	function formatBytes(bytes:number){ if(bytes < 1024) return `${bytes} ${$_('storage_center.unit_b')}`; const units=[$_('storage_center.unit_kb'),$_('storage_center.unit_mb'),$_('storage_center.unit_gb'),$_('storage_center.unit_tb')]; let n=bytes/1024,i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n >= 10 ? n.toFixed(1) : n.toFixed(2)} ${units[i]}`; }
 	function token(){ return getAuthToken($activeServerUrl); }
 	async function call(path:string, init:RequestInit={}){ const auth=token(); if(!auth) throw new Error($_('storage_center.sign_in')); const res=await fetch(`${$activeServerUrl}${path}`,{...init,credentials:'include',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json',...(init.headers??{})}}); const body=await res.json().catch(()=>({})); return { status: res.status, body }; }
@@ -29,20 +34,22 @@
 	async function api(path:string, init:RequestInit={}){ const answer=await call(path,init); if(answer.status<200||answer.status>=300) throw failure(answer); return answer.body as any; }
 	// A file in a private chat the owner is not in is removed only after a confirm naming that chat.
 	const askPrivateChat = (name:string) => confirm($_('storage_center.confirm_private_chat', { values: { name } }));
-	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
+	async function refresh(){ loading=true; error=''; try{const data=await api('/api/server-center/storage');files=data.files??[];summary=data.summary??[];totalBytes=data.totalBytes??0;fileCount=data.fileCount??0;hiddenPrivateFiles=data.hiddenPrivateFiles;}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_read');}finally{loading=false;} }
 	async function revoke(file:StorageFile){ busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call('/api/admin/uploads/revoke',{method:'POST',body:JSON.stringify(confirmId?{filename:file.filename,confirmConversationId:confirmId}:{filename:file.filename})}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,revoked:true}:item);}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_revoke');}finally{busy=null;} }
 	async function deleteBytes(file:StorageFile){ if(!isOwner) return; if(!confirm($_('storage_center.confirm_delete', { values: { name: file.originalName } }))) return; busy=file.filename; error=''; try{const result=await removeWithPrivateChatConfirm(confirmId=>call(`/api/server-center/storage/${encodeURIComponent(file.filename)}${confirmId?`?confirmConversationId=${encodeURIComponent(confirmId)}`:''}`,{method:'DELETE'}),askPrivateChat); if(result==='declined') return; if(result!=='done') throw failure(result); files=files.map(item=>item.filename===file.filename?{...item,onDisk:false,revoked:true}:item);await refresh();}catch(cause){error=cause instanceof Error?cause.message:$_('storage_center.err_delete');}finally{busy=null;} }
 	onMount(()=>{void refresh();});
 </script>
 
 <div class="storage-center">
+	<UploadLinksRow />
 	<section class="hero"><div><span class="eyebrow">{$_('settings.tabs.storage')}</span><h2>{$_('storage_center.hero_title')}</h2><p>{$_('storage_center.hero_body')}</p></div><button onclick={refresh} disabled={loading}>{loading?$_('storage_center.scanning'):$_('storage_center.refresh')}</button></section>
 	<div class="meter-card"><div><span>{$_('storage_center.recorded')}</span><strong>{formatBytes(totalBytes)}</strong><small>{$_('storage_center.files_in_registry', { values: { count: fileCount.toLocaleString() } })}</small></div><div class="bar"><span style={`width:${Math.min(100, Math.max(2, fileCount ? 100 : 0))}%`}></span></div><p>{$_('storage_center.meter_note')}</p></div>
 	<div class="summary">{#each [...summary].sort((a,b)=>b.bytes-a.bytes) as row (row.kind)}<button class:active={kind===row.kind} onclick={()=>kind=kind===row.kind?'all':row.kind}><span>{row.kind}</span><strong>{formatBytes(row.bytes)}</strong><small>{$_('storage_center.files_count', { values: { count: row.count } })}</small></button>{/each}</div>
 	{#if error}<div class="error" role="alert">{error}</div>{/if}
 	<section class="explorer">
 		<header><div><h3>{$_('storage_center.explorer_title')}</h3><p>{$_('storage_center.explorer_help')}</p></div><div class="filters"><input bind:value={query} aria-label={$_('storage_center.search_aria')} placeholder={$_('storage_center.search_placeholder')}/><select bind:value={kind} aria-label={$_('storage_center.type_aria')}><option value="all">{$_('storage_center.all_types')}</option>{#each summary as row}<option value={row.kind}>{row.kind}</option>{/each}</select></div></header>
-		{#if loading}<p class="empty">{$_('storage_center.reading')}</p>{:else if visibleFiles.length===0}<p class="empty">{$_('storage_center.no_match')}</p>{:else}
+		{#if !loading && !error && listNote.count > 0 && listNote.key !== 'hidden_only'}<p class="empty" data-note="private-hidden">{$_('storage_center.private_hidden', { values: { count: listNote.count } })}</p>{/if}
+		{#if loading}<p class="empty">{$_('storage_center.reading')}</p>{:else if error && files.length===0}{:else if listNote.key !== 'none'}<p class="empty" data-note={listNote.key}>{$_({ hidden_only: 'storage_center.private_hidden_only', no_match: 'storage_center.no_match', empty: 'storage_center.empty' }[listNote.key])}</p>{:else}
 			<div class="files">{#each visibleFiles as file (file.filename)}<article>
 				<div class="file-main"><div class="icon">{file.kind.slice(0,1).toUpperCase()}</div><div><strong>{file.originalName}</strong><span>{file.filename}</span><small>{file.channelId ? $_('storage_center.channel_label', { values: { id: file.channelId } }) : $_('storage_center.no_channel')} · {new Date(file.createdAt).toLocaleString()}</small></div></div>
 				<div class="file-size"><strong>{formatBytes(file.size)}</strong><span>{file.kind}</span></div>

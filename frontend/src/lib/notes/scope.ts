@@ -1,7 +1,7 @@
 import { get, readable } from 'svelte/store';
 import { activeServerUrl, normalizeServerUrl } from '../serverUrl';
 import { currentUser } from '../presenceIdentity';
-import { authSessionGeneration, clearAuthSession, getAuthToken, getGuestSessionId, getStoredDbUserId, onAuthSessionCleared } from '../authSession';
+import { authSessionGeneration, clearAuthSession, currentSignInId, getAuthToken, getGuestSessionId, getStoredDbUserId, onAuthSessionCleared } from '../authSession';
 import { NotebookError, type NotebookOwner } from './types';
 
 export interface NotebookOwnerState {
@@ -92,10 +92,12 @@ if (typeof window !== 'undefined') {
 	const received = new Set<string>();
 	const receiveLogout = (message: unknown) => {
 		if (!message || typeof message !== 'object') return;
-		const { endpoint, nonce } = message as { endpoint?: unknown; nonce?: unknown };
+		const { endpoint, nonce, signIn } = message as { endpoint?: unknown; nonce?: unknown; signIn?: unknown };
 		if (typeof endpoint !== 'string' || normalizeServerUrl(endpoint) !== endpoint || typeof nonce !== 'string' || received.has(nonce)) return;
 		received.add(nonce);
 		if (received.size > 100) received.delete(received.values().next().value!);
+		// Another person, or a second sign-in, in this browser: their sign-out is not this tab's.
+		if (signIn !== undefined && getAuthToken(endpoint) && signIn !== currentSignInId(endpoint)) return;
 		receivingLogout = true;
 		try { clearAuthSession(endpoint); } finally { receivingLogout = false; }
 	};
@@ -106,13 +108,14 @@ if (typeof window !== 'undefined') {
 	});
 	activeServerUrl.subscribe(observeBoundary);
 	currentUser.subscribe(observeBoundary);
-	onAuthSessionCleared((endpoint) => {
+	onAuthSessionCleared((endpoint, signIn) => {
 		temporaryGuests.delete(endpoint);
 		if (offlineServer === endpoint) offlineServer = null;
 		observeBoundary();
 		for (const refresh of refreshListeners) refresh();
-		if (!receivingLogout) {
-			const notice = { endpoint, nonce: crypto.randomUUID() };
+		if (!receivingLogout && signIn !== undefined) {
+			// Browsers offer randomUUID only over https; the nonce just tells notices apart.
+			const notice = { endpoint, nonce: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, signIn };
 			received.add(notice.nonce);
 			channel?.postMessage(notice);
 			try { window.localStorage.setItem(logoutKey, JSON.stringify(notice)); } catch { /* BroadcastChannel remains available when localStorage is full. */ }

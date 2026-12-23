@@ -10,6 +10,7 @@ import { directCallName } from './callSessionTypes';
 import { OutgoingRingDeadline, noAnswerNotice } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
+import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
@@ -1632,7 +1633,8 @@ export function joinVoiceChannel(socket: Socket, channelId: string, options: { l
 		voiceRecoveries.delete(channelId);
 	}
 	const pending = pendingVoiceJoins.get(channelId);
-	if (pending?.socket === socket) return pending.promise;
+	// A cancelled attempt never gets anybody in: after it, this click asks the server again.
+	if (pending?.socket === socket && !pending.controller.signal.aborted) return pending.promise;
 	if (pending) {
 		pending.controller.abort();
 		// Let old-attempt cleanup finish before a replacement can own media.
@@ -1701,11 +1703,12 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// routes. Socket.IO handlers are async: emit order is not completion.
 		await requestVoiceAdmission(socket, channelId, alreadyInCall || hasPrimaryVoiceChannel, ensureChannelMembership, signal);
 		voiceSocketOwners.set(channelId, socket);
-		await prefetchTurnCredentials().catch((err) => {
+		// Leaving, or being taken out, ends the attempt at once, not when a slow answer comes.
+		await untilAborted(prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
-		});
+		}), signal);
 		signal.throwIfAborted();
-		const activeTransport = await resolveActiveTransport(channelId, 'channel', wanted);
+		const activeTransport = await untilAborted(resolveActiveTransport(channelId, 'channel', wanted), signal);
 		signal.throwIfAborted();
 		// Refuse an impossible chain (P2P-only on community voice) before the
 		// microphone prompt and before the session is registered.

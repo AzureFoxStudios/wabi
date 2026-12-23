@@ -33,6 +33,7 @@ import { joinRelayRoom } from './relayRoom';
 import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
+import { untilAborted } from './apiRequest';
 
 // WO-1/WO-2 smoke remediation: diagnostics for CallModal's Diag overlay.
 // The relay Map is double-indexed (channel key AND graph id) — dedupe by
@@ -534,7 +535,8 @@ async function doConnectWabidbCall(
 				check();
 				try {
 					console.log(`[Wabidb] handshake ${runId} attempt ${attempt + 1}/2`);
-					await stateClient.requestConnect(10000);
+					const connecting = stateClient.requestConnect(10000);
+					await (signal ? untilAborted(connecting, signal) : connecting);
 					check();
 					console.log('[Wabidb] Connected');
 					lastError = null;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { signUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onMount, untrack } from 'svelte';
 	import { channels, currentUser, badgeCatalog, type User, connected } from '$lib/socket';
 	import { assignRole } from '$lib/presenceStore';
@@ -63,6 +64,7 @@
 	import FrontendMetadataPanel from './admin/FrontendMetadataPanel.svelte';
 	import AdminUserList from './admin/AdminUserList.svelte';
 	import AdminPasswordReset from './admin/AdminPasswordReset.svelte';
+	import AdminStaffResets from './admin/AdminStaffResets.svelte';
 	import TailcatCallout from './admin/TailcatCallout.svelte';
 
 	let { section = 'all' }: { section?: 'all' | 'users' | 'roles' | 'channels' | 'ai' | 'gates' | 'payments' | 'runtime' | 'branding' | 'settings' } = $props();
@@ -111,7 +113,7 @@
 		const trimmed = assetUrl.trim();
 		if (!trimmed) return null;
 		try {
-			return new URL(trimmed, getServerUrl()).toString();
+			return signUploadUrl(new URL(trimmed, getServerUrl()).toString());
 		} catch {
 			return trimmed;
 		}
@@ -119,6 +121,7 @@
 
 	let searchQuery = $state('');
 	let passwordResetTarget: User | null = $state(null);
+	let passwordResets = $state(0);
 	let messagePendingUserId: string | null = $state(null);
 	let messageActionError = $state('');
 	const userMessaging = createAdminUserMessaging({
@@ -911,6 +914,7 @@
 		onUserRoleChange={setUserRoleLevel}
 		onTogglePaymentBlock={toggleUserPaymentBlock}
 	/>
+	<AdminStaffResets revision={passwordResets} />
 {:else if section === 'roles'}
 	{#if canManageRoles}
 		<RoleNamesPanel
@@ -1012,5 +1016,5 @@
 {/if}
 
 {#if passwordResetTarget && canResetTargetPassword(passwordResetTarget)}
-	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => passwordResetTarget = null} />
+	<AdminPasswordReset user={passwordResetTarget} canManageTargetUser={canResetTargetPassword} onClose={() => { passwordResetTarget = null; passwordResets += 1; }} />
 {/if}

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { onDestroy } from 'svelte';
 	import { currentChannel, channels, serverMembers, users } from '$lib/socket';
 	import {
@@ -260,16 +263,16 @@
 		const picked = items[index];
 		const kind = picked ? guessGalleryMediaKind(picked.attachmentMime, picked.attachmentName) : 'image';
 		// Relative /uploads paths must resolve against the Wabi server, not the page origin (desktop shell, multi-server).
-		const resolvedUrl = picked ? mediaUrl(picked.attachmentUrl) : '';
+		const resolvedUrl = picked ? plainUploadUrl(mediaUrl(picked.attachmentUrl)) : '';
 		if (picked && kind === 'model') {
 			try { openModelAssetAt({ src: resolvedUrl, fileName: picked.attachmentName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
 			return;
 		}
 		if (picked && kind === 'document') {
 			if (/\.(md|txt)$/i.test(picked.attachmentName)) {
-				void fetch(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
+				void fetchUpload(resolvedUrl).then((response) => response.text()).then((text) => openReaderDocument(picked.attachmentName, text, /\.md$/i.test(picked.attachmentName) ? 'markdown' : 'text', 'generated')).catch(() => window.open(resolvedUrl, '_blank', 'noopener'));
 			} else {
-				window.open(resolvedUrl, '_blank', 'noopener');
+				void signedUploadUrl(resolvedUrl).then((url) => window.open(url, '_blank', 'noopener'));
 			}
 			return;
 		}
@@ -521,7 +524,7 @@
 								<div class="recent-card-cover">
 									{#if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video'}
 										<video
-											src={item.attachmentUrl}
+											src={shownUrl(item.attachmentUrl)}
 											muted
 											preload="metadata"
 											class="recent-media"
@@ -541,7 +544,7 @@
 											<span class="doc-kind">{guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model' ? '3D model · opens in the viewer' : 'Document · opens in a new tab'}</span>
 										</div>
 									{:else}
-										<img src={item.attachmentUrl} alt={item.attachmentName} class="recent-media" loading="lazy" decoding="async" />
+										<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} class="recent-media" loading="lazy" decoding="async" />
 									{/if}
 									<div class="recent-gloss"></div>
 									<div class="recent-card-info">
@@ -575,7 +578,7 @@
 			{#if activeCreatorFilter && creatorHeader}
 				<div class="creator-banner">
 					{#if creatorHeader.bannerUrl}
-						<img class="creator-banner-image" src={creatorHeader.bannerUrl} alt="" />
+						<img class="creator-banner-image" src={shownUrl(creatorHeader.bannerUrl)} alt="" />
 					{/if}
 					<div class="creator-banner-overlay"></div>
 					<div class="creator-banner-content">
@@ -623,7 +626,7 @@
 								<div class="card-cover">
 									{#if guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'video'}
 										<video
-											src={item.attachmentUrl}
+											src={shownUrl(item.attachmentUrl)}
 											muted
 											preload="metadata"
 											class="card-media"
@@ -643,7 +646,7 @@
 											<span class="doc-kind">{guessGalleryMediaKind(item.attachmentMime, item.attachmentName) === 'model' ? '3D model · opens in the viewer' : 'Document · opens in a new tab'}</span>
 										</div>
 									{:else}
-										<img src={item.attachmentUrl} alt={item.attachmentName} class="card-media" loading="lazy" decoding="async" />
+										<img src={shownUrl(item.attachmentUrl)} alt={item.attachmentName} class="card-media" loading="lazy" decoding="async" />
 									{/if}
 									<div class="card-gloss"></div>
 									<div class="card-overlay">
