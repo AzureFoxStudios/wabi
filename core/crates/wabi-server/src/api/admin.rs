@@ -772,6 +772,7 @@ fn policy_default(key: &str) -> Value {
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
         "bot_wake" => json!({ "ownerBotsWakeEachOther": true }),
+        "member_ai_placement" => json!({ "membersMayPlace": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
         "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
         "safety_rules_for_admins" => json!({ "mode": "skip" }),
@@ -860,6 +861,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "bots_paused"
             | "bot_activity_log"
             | "bot_wake"
+            | "member_ai_placement"
             | "ai_conversation_limits"
             | "bot_surface_limits"
             | "safety_rules_for_admins"
@@ -927,6 +929,13 @@ struct BotActivityLogInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotWakeInput {
     owner_bots_wake_each_other: bool,
+}
+
+/// The only body the owner may send for `member_ai_placement`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MemberAiPlacementInput {
+    members_may_place: bool,
 }
 
 /// The only body the owner may send for `call_helper_machines`.
@@ -1526,7 +1535,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1686,6 +1695,38 @@ async fn save_policy(
         tracing::info!(actor, bots_may_download = requested, "bot_blob_downloads setting saved");
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "member_ai_placement" {
+        let requested = match serde_json::from_value::<MemberAiPlacementInput>(input.config.clone()) {
+            Ok(input) => input.members_may_place,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"membersMayPlace": true|false}"#),
+        };
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // The same reading as `AppState::member_ai_placement_allowed`.
+        let current = match guard.get(&key) {
+            Ok(None) => true,
+            Ok(Some(value)) => value.get("membersMayPlace").and_then(Value::as_bool).unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = require_fresh_stepup(&headers, &state, actor).await {
+                return refusal;
+            }
+        }
+        let value = json!({
+            "membersMayPlace": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        tracing::info!(actor, members_may_place = requested, "member_ai_placement setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("member-ai-placement-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }

@@ -1,0 +1,62 @@
+//! What the server remembers about the use of members' AIs. Memory only.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+const MINUTE: Duration = Duration::from_secs(60);
+/// New addresses and Allows of one keeper in a minute, together.
+pub const SIGN_INS_PER_MINUTE: usize = 6;
+pub const TOO_MANY: &str = "Too many sign-ins for your AIs at once. Wait a minute and try again";
+
+#[derive(Default)]
+pub struct MemberAiUse {
+    sign_ins: Mutex<HashMap<i64, VecDeque<Instant>>>,
+    /// Bot -> when a program last worked as it, in microseconds.
+    last_used: Mutex<HashMap<u64, i64>>,
+}
+
+impl MemberAiUse {
+    /// Take one of the keeper's places for this minute.
+    pub fn may_sign_in(&self, keeper: i64) -> bool {
+        self.take(keeper, Instant::now())
+    }
+
+    fn take(&self, keeper: i64, now: Instant) -> bool {
+        let mut all = self.sign_ins.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, times| {
+            times.retain(|at| now.saturating_duration_since(*at) < MINUTE);
+            !times.is_empty()
+        });
+        let times = all.entry(keeper).or_default();
+        if times.len() >= SIGN_INS_PER_MINUTE {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+
+    pub fn note(&self, bot: u64) {
+        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).insert(bot, chrono::Utc::now().timestamp_micros());
+    }
+
+    /// `None`: not since this server started.
+    pub fn last(&self, bot: u64) -> Option<i64> {
+        self.last_used.lock().unwrap_or_else(PoisonError::into_inner).get(&bot).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keeper_has_so_many_sign_ins_a_minute() {
+        let (used, start) = (MemberAiUse::default(), Instant::now());
+        assert!((0..SIGN_INS_PER_MINUTE).all(|_| used.take(1, start)));
+        assert!(!used.take(1, start) && used.take(2, start));
+        assert!(used.take(1, start + MINUTE));
+    }
+}

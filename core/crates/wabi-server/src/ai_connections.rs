@@ -64,19 +64,27 @@ impl AiApp {
 /// In the file this is `channelId`, with `*` for the whole server. No room has
 /// that id, so a server from before this existed starts with the file and
 /// refuses the connection, as it does for a room that is gone. A new field or
-/// version would keep that server from starting at all.
+/// version would keep that server from starting at all. `@` is the same for
+/// a member's own AI, whose keeper alone may sign it in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum Reach {
     Project(String),
     WholeServer,
+    /// The member's AI that `bot_user_id` is; see `api/member_ai_connect.rs`.
+    OwnAi,
 }
 
 const WHOLE_SERVER: &str = "*";
+const OWN_AI: &str = "@";
 
 impl From<String> for Reach {
     fn from(stored: String) -> Self {
-        if stored == WHOLE_SERVER { Self::WholeServer } else { Self::Project(stored) }
+        match stored.as_str() {
+            WHOLE_SERVER => Self::WholeServer,
+            OWN_AI => Self::OwnAi,
+            _ => Self::Project(stored),
+        }
     }
 }
 
@@ -85,6 +93,7 @@ impl From<Reach> for String {
         match reach {
             Reach::Project(channel) => channel,
             Reach::WholeServer => WHOLE_SERVER.into(),
+            Reach::OwnAi => OWN_AI.into(),
         }
     }
 }
@@ -254,7 +263,9 @@ impl AiConnections {
 
     pub async fn insert(&self, connection: Connection) -> Result<()> {
         self.change(move |data| {
-            if data.connections.len() >= MAX_CONNECTIONS {
+            // Members cannot use up the room for the owner's.
+            let own = connection.reach == Reach::OwnAi;
+            if data.connections.iter().filter(|c| (c.reach == Reach::OwnAi) == own).count() >= MAX_CONNECTIONS {
                 bail!("too many AI connections");
             }
             data.connections.push(connection);
@@ -474,6 +485,8 @@ mod tests {
         let connection: Connection = serde_json::from_value(entry("a", "*")).unwrap();
         assert_eq!(connection.reach, Reach::WholeServer);
         assert_eq!(serde_json::to_value(&connection).unwrap(), entry("a", "*"));
+        let own: Connection = serde_json::from_value(entry("a", "@")).unwrap();
+        assert_eq!((&own.reach, serde_json::to_value(&own).unwrap()), (&Reach::OwnAi, entry("a", "@")));
         assert_eq!(serde_json::to_value(Data::default()).unwrap()["version"], 1);
     }
 

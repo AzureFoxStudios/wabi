@@ -11,7 +11,7 @@
 //! and only two kinds of return exist: a program on that person's own
 //! computer, or one of the fixed `WEB_RETURNS`.
 
-use super::ai_tools;
+use super::{ai_tools, member_ai_connect::{asked_elsewhere, confirm, standing, Standing}};
 use crate::{
     ai_connections::{now, AiApp, AiConnections, Approval, Connection, Reach, Session, Tokens, ACCESS_SECONDS},
     auth_extractor::{ensure_human_principal, AuthUser, STEPUP_HEADER},
@@ -40,7 +40,7 @@ use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 fn scope(connection: &Connection) -> &'static str {
     match connection.reach {
         Reach::Project(_) => "project:read project:write",
-        Reach::WholeServer => "rooms:read rooms:write",
+        Reach::WholeServer | Reach::OwnAi => "rooms:read rooms:write",
     }
 }
 /// Web apps an invitation can be opened in. Exact addresses, no patterns.
@@ -69,13 +69,13 @@ pub(crate) async fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn internal(error: anyhow::Error) -> AppError {
+pub(super) fn internal(error: anyhow::Error) -> AppError {
     AppError::Internal(format!("AI connection: {error}"))
 }
 
 /// The address the owner's browser is using. HTTPS, or plain HTTP only where
 /// it stays on this machine or a private network, as sign-in itself does.
-fn checked_origin(raw: &str) -> Result<String> {
+pub(super) fn checked_origin(raw: &str) -> Result<String> {
     let bad = || AppError::BadRequest("Open Wabi at its own https address, then connect the AI".into());
     let url = reqwest::Url::parse(raw).map_err(|_| bad())?;
     let host = url.host_str().ok_or_else(bad)?;
@@ -167,7 +167,7 @@ struct CreateServerRequest {
     origin: String,
 }
 
-fn view(connection: &Connection) -> Value {
+pub(super) fn view(connection: &Connection) -> Value {
     json!({
         "id": connection.id,
         "app": connection.app,
@@ -250,7 +250,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                 }
                 let in_place = match &old.reach {
                     Reach::Project(channel) => crate::channel_access::is_member(&state, old.bot_user_id as i64, channel).await?,
-                    Reach::WholeServer => true,
+                    Reach::WholeServer | Reach::OwnAi => true,
                 };
                 if old.origin == origin && bot_works(&state, &old).await? && in_place {
                     return Ok((old, false));
@@ -312,7 +312,7 @@ fn about(connection: &Connection, event: &'static str, actor: i64) -> AuditEvent
     let entry = AuditEvent::new(connection.bot_user_id, event).actor(actor);
     match &connection.reach {
         Reach::Project(channel) => entry.channel(channel),
-        Reach::WholeServer => entry,
+        Reach::WholeServer | Reach::OwnAi => entry,
     }
 }
 
@@ -377,6 +377,7 @@ async fn remove(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
     let actor = auth.user_id;
     let removed = state.owner_bot_operation(auth, move |state| async move {
         let connection = state.ai_connections.connection(&id).await
+            .filter(|connection| connection.reach != Reach::OwnAi)
             .ok_or_else(|| AppError::NotFound("AI connection not found".into()))?;
         // The bot first: if the second write fails, access has still ended.
         state.bot_registry.disable(connection.bot_user_id).await?;
@@ -418,8 +419,15 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
     if auth.is_bot || auth.is_guest {
         return Err(AppError::Forbidden("Sign in with your member account to connect an AI".into()));
     }
-    let connection = live_connection(state, id).await?
-        .ok_or_else(|| AppError::NotFound("This AI connection was removed. Ask for a new invitation".into()))?;
+    let gone = || AppError::NotFound("This AI connection was removed. Ask for a new invitation".into());
+    let connection = live_connection(state, id).await?.ok_or_else(gone)?;
+    if connection.reach == Reach::OwnAi {
+        match standing(state, connection.bot_user_id, auth.user_id).await? {
+            Standing::Works => {}
+            Standing::Stopped(why) => return Err(AppError::Conflict(why)),
+            Standing::NotTheirs => return Err(gone()),
+        }
+    }
     let stale = || AppError::BadRequest("This sign-in is not complete. Start it again in your AI app".into());
     let (client, uris) = open_client(state, id, &request.client_id).ok_or_else(stale)?;
     let place = place_for(connection.app, &request.redirect_uri).ok_or_else(stale)?;
@@ -443,7 +451,7 @@ async fn check(state: &AppState, auth: &AuthUser, id: &str, request: &SignIn) ->
             Some(channel.name)
         }
         // Any member may: the AI gets no room they cannot open themselves.
-        Reach::WholeServer => None,
+        Reach::WholeServer | Reach::OwnAi => None,
     };
     Ok(Checked { connection, client, place, project })
 }
@@ -458,17 +466,20 @@ fn back(request: &SignIn, issuer: &str, answer: (&str, &str)) -> String {
 }
 
 async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    state.member_ais.refresh();
     let checked = check(&state, &auth, &id, &request).await?;
     // What the AI would reach with this member today, by name: rooms they can
     // open. Not asked in `allow`, which already holds the member's credential.
     let rooms = match checked.connection.reach {
         Reach::Project(_) => Value::Null,
-        Reach::WholeServer => super::bots::rooms_shared_by(&state, checked.connection.bot_user_id as i64, auth.user_id).await?
+        Reach::WholeServer | Reach::OwnAi => super::bots::rooms_shared_by(&state, checked.connection.bot_user_id as i64, auth.user_id).await?
             .into_iter().map(|room| room["name"].clone()).collect(),
     };
     Ok(Json(json!({
         "project": checked.project,
         "wholeServer": checked.connection.reach == Reach::WholeServer,
+        // For one's own AI Allow also needs `X-Stepup-Token`.
+        "ownAi": checked.connection.reach == Reach::OwnAi,
         "rooms": rooms,
         "botName": bot_username(&state, &checked.connection).await?,
         "app": checked.connection.app,
@@ -479,12 +490,16 @@ async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
     })))
 }
 
-async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Path<String>, headers: HeaderMap, Json(request): Json<SignIn>) -> Result<Json<Value>> {
+    state.member_ais.refresh();
     // The sign-in was checked before the body arrived. Check it again and hold it
     // until the approval has its time, or a sign-out in between would look older
     // than the approval and leave it alive.
-    let _credential = auth.admit_current(&state).await?;
+    let credential = auth.admit_current(&state).await?;
     let checked = check(&state, &auth, &id, &request).await?;
+    if checked.connection.reach == Reach::OwnAi {
+        confirm(&state, &credential, auth.user_id, &headers).await?;
+    }
     let code = state.ai_connections.approve(Approval {
         connection_id: id,
         user_id: auth.user_id,
@@ -493,6 +508,8 @@ async fn allow(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pat
         challenge: request.code_challenge.clone(),
         approved_at: now(),
     }).map_err(|_| AppError::TooManyRequests("Too many sign-ins are waiting. Try again in a minute".into()))?;
+    // The log may be busy, and a sign-out waits for the credential.
+    drop(credential);
     state.bot_policy.record_repeatable(about(&checked.connection, "ai_allowed", auth.user_id)).await;
     Ok(Json(json!({ "returnUrl": back(&request, &checked.connection.issuer(), ("code", &code)) })))
 }
@@ -511,16 +528,24 @@ async fn live_connection(state: &AppState, id: &str) -> Result<Option<Connection
     }
 }
 
+/// `live_connection` for the AI app.
+async fn served_connection(state: &AppState, id: &str, headers: &HeaderMap) -> Result<Option<Connection>> {
+    Ok(live_connection(state, id).await?.filter(|connection| !asked_elsewhere(connection, headers)))
+}
+
 /// The person an AI works for in one call, and when they pressed Allow.
 #[derive(Clone, Copy)]
 pub(super) struct Member {
     pub(super) id: i64,
     approved_at: i64,
+    /// The AI account, when it is their own.
+    pub(super) keeps: Option<u64>,
 }
 
 impl Member {
-    pub(super) fn of(session: &Session) -> Self {
-        Self { id: session.user_id, approved_at: session.approved_at }
+    pub(super) fn of(connection: &Connection, session: &Session) -> Self {
+        let keeps = (connection.reach == Reach::OwnAi).then_some(connection.bot_user_id);
+        Self { id: session.user_id, approved_at: session.approved_at, keeps }
     }
 
     pub(super) async fn is_allowed(&self, state: &AppState) -> bool {
@@ -529,6 +554,11 @@ impl Member {
             && match state.get_blacklist().await {
                 Some(list) => list.is_user_banned(self.id).await.is_none(),
                 None => false,
+            }
+            // A pause is no reason to end the sign-in: the tools say so instead.
+            && match self.keeps {
+                Some(bot) => matches!(standing(state, bot, self.id).await, Ok(Standing::Works | Standing::Stopped(_))),
+                None => true,
             }
     }
 
@@ -547,11 +577,23 @@ impl Member {
 /// A session reaches no further than the member who allowed it does now. For the
 /// whole server the rooms are asked at each tool call instead (`ai_tools`).
 async fn member_still_allowed(state: &AppState, connection: &Connection, session: &Session) -> bool {
-    Member::of(session).is_allowed(state).await
+    Member::of(connection, session).is_allowed(state).await
         && match &connection.reach {
             Reach::Project(channel) => crate::channel_access::require_access(state, session.user_id, channel).await.is_ok(),
-            Reach::WholeServer => true,
+            Reach::WholeServer | Reach::OwnAi => true,
         }
+}
+
+/// The answer to an app that asks for tokens while its AI is paused. Not
+/// `invalid_grant`: the app would throw its sign-in away.
+async fn stopped_reply(state: &AppState, connection: &Connection, session: &Session) -> Result<Option<Response>> {
+    if connection.reach != Reach::OwnAi {
+        return Ok(None);
+    }
+    Ok(match standing(state, connection.bot_user_id, session.user_id).await? {
+        Standing::Stopped(why) => Some(oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", &why)),
+        _ => None,
+    })
 }
 
 fn oauth_error(status: StatusCode, error: &str, words: &str) -> Response {
@@ -562,8 +604,8 @@ fn gone() -> Response {
     oauth_error(StatusCode::NOT_FOUND, "not_found", "This AI connection does not exist")
 }
 
-pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
         "resource": issuer,
@@ -574,8 +616,8 @@ pub(crate) async fn resource_metadata(State(state): State<Arc<AppState>>, Path(i
     })).into_response())
 }
 
-pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let issuer = connection.issuer();
     Ok(Json(json!({
         "issuer": issuer,
@@ -593,8 +635,8 @@ pub(crate) async fn server_metadata(State(state): State<Arc<AppState>>, Path(id)
     })).into_response())
 }
 
-pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(request): Json<Value>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn register(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, Json(request): Json<Value>) -> Result<Response> {
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let uris: Vec<String> = request["redirect_uris"].as_array().into_iter().flatten()
         .filter_map(|v| v.as_str().map(str::to_owned)).collect();
     let all_known = request["redirect_uris"].as_array().is_some_and(|given| given.len() == uris.len());
@@ -630,8 +672,9 @@ fn token_reply(connection: &Connection, tokens: Tokens) -> Response {
     })).into_response()
 }
 
-pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Result<Response> {
+    state.member_ais.refresh();
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or("");
     let refused = || oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "Sign in again");
     if form.get("resource").is_some_and(|r| *r != connection.issuer()) {
@@ -658,6 +701,9 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
             if !member_still_allowed(&state, &connection, &probe).await {
                 return Ok(refused());
             }
+            if let Some(reply) = stopped_reply(&state, &connection, &probe).await? {
+                return Ok(reply);
+            }
             Ok(token_reply(&connection, state.ai_connections.open(approval).await.map_err(internal)?))
         }
         "refresh_token" => {
@@ -665,6 +711,9 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
             let Some(session) = state.ai_connections.by_refresh(&id, old).await else { return Ok(refused()) };
             if !member_still_allowed(&state, &connection, &session).await {
                 return Ok(refused());
+            }
+            if let Some(reply) = stopped_reply(&state, &connection, &session).await? {
+                return Ok(reply);
             }
             Ok(match state.ai_connections.renew(&id, old).await.map_err(internal)? {
                 Some(tokens) => token_reply(&connection, tokens),
@@ -683,14 +732,15 @@ pub(crate) async fn revoke(State(state): State<Arc<AppState>>, Path(id): Path<St
 }
 
 pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Result<Response> {
-    let Some(connection) = live_connection(&state, &id).await? else { return Ok(gone()) };
+    state.member_ais.refresh();
+    let Some(connection) = served_connection(&state, &id, &headers).await? else { return Ok(gone()) };
     let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
     let session = match token {
         Some(token) => state.ai_connections.by_access(&id, token).await,
         None => None,
     };
     let member = match &session {
-        Some(session) if member_still_allowed(&state, &connection, session).await => Some(Member::of(session)),
+        Some(session) if member_still_allowed(&state, &connection, session).await => Some(Member::of(&connection, session)),
         _ => None,
     };
     let Some(member) = member else {
@@ -705,6 +755,7 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     // Counted before a tool asks about the pause: a pause either refuses the
     // tool or waits for this answer.
     let _running = state.bot_requests.enter();
+    state.member_ai_use.note(connection.bot_user_id);
     // The tools act as the connection's bot, never as the member.
     let bot = AuthUser {
         user_id: connection.bot_user_id as i64,
