@@ -1196,9 +1196,10 @@ async fn require_trigger<'a>(
         return refuse("The trigger message is not in this channel");
     };
     let by_bot = credential.is_bot_user(state, trigger.author_user_id).await;
+    let by_invite = by_bot && state.ai_connections.speaks_as(trigger.author_user_id as i64).await;
     // Also with the exception: it is for posts that nobody called for, not for
     // answers that somebody else's AI would pay for.
-    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, matches!(ai_talk, Ok((.., true))), invited);
+    let not_theirs = crate::member_ai_wake::refusal(state, bot_user_id, trigger.author_user_id, by_bot, by_invite, matches!(ai_talk, Ok((.., true))), invited);
     if unprompted {
         if let Some(why) = not_theirs {
             // Where AIs do not answer each other at all, that is the reason, not a switch.

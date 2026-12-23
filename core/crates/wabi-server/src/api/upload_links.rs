@@ -40,10 +40,13 @@ pub async fn sign(auth: AuthUser, State(state): State<Arc<AppState>>, Json(input
     if input.names.is_empty() || input.names.len() > MAX_NAMES || !input.names.iter().all(|name| is_file_name(name)) {
         return Err(AppError::BadRequest(format!("Send 1 to {MAX_NAMES} file names, each as it stands after /uploads/")));
     }
+    // A link carries the time of the latest sign-out as its own. Made for a sign-in
+    // that this very sign-out ended, it would open files for hours after it.
+    let credential = auth.admit_current(&state).await?;
     let policy = state.upload_links.policy();
     let life = life_seconds(&policy, auth.is_guest);
     let now = chrono::Utc::now().timestamp();
-    let link = link_for(&state, &auth, life, now).await;
+    let link = link_for(&auth, credential.sign_out_cutoff(auth.user_id), life, now);
     let links: Map<String, Value> = link.iter().flat_map(|link| {
         let state = &state;
         input.names.iter().map(move |name| {

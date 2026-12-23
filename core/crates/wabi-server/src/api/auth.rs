@@ -403,6 +403,14 @@ async fn handle_register(
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
     if let Some(token) = req.invite_token.as_deref() {
+        // Not one that somebody made who has been banned since: they could let
+        // themselves in again with it.
+        if let Some(maker) = super::invites::maker(&state.config.data_dir, token)? {
+            let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
+            if bans.is_user_banned(maker).await.is_some() {
+                return Err(super::invites::not_usable());
+            }
+        }
         super::invites::consume(&state.config.data_dir, token)?;
     }
 
@@ -962,7 +970,13 @@ async fn handle_recover(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<RecoverRequest>,
 ) -> Result<Json<Value>> {
-    if !state
+    // A former owner's code outlives an operator reset. Whoever was banned since does
+    // not take the server back with it. The answer is that of a wrong code.
+    let banned = match state.get_blacklist().await {
+        Some(bans) => bans.is_user_banned(payload.user_id).await.is_some(),
+        None => return Err(AppError::Internal("Ban enforcement unavailable".into())),
+    };
+    if banned || !state
         .recover_owner_with_code(&payload.code, payload.user_id)
         .await?
     {

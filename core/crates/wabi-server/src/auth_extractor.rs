@@ -93,49 +93,78 @@ impl Drop for BotRequestLease {
 }
 
 /// Where the extractors leave a bot request's lease, so that it lasts until
-/// the handler has answered. Put there by `bot_request_middleware`.
+/// the handler has answered, and who signed in. Put there by `signed_in_body_middleware`.
 #[derive(Clone, Default)]
-struct BotRequestSlot {
-    lease: Arc<std::sync::OnceLock<(BotRequestLease, u64)>>,
-    /// Why the body ended badly, so the handler never got it: bots were paused,
-    /// or this one was stopped (`stopped_bot`).
+struct RequestSlot {
+    lease: Arc<std::sync::OnceLock<BotRequestLease>>,
+    /// Who signed in, a person or a bot, before the body arrived.
+    signed_in: Arc<std::sync::OnceLock<AuthUser>>,
+    /// Why the body ended badly, so the handler never got it: the sign-in had
+    /// ended meanwhile, bots were paused, or this one was stopped.
     refused: Arc<std::sync::Mutex<Option<AppError>>>,
 }
 
-/// Every request that carries a bot key passes here. It is counted
-/// (`BotRequests`) until its handler answers, and its body ends well only if
-/// this bot is not stopped (`refuse_stopped_bot`) by then: the key is checked before the body arrives, and
-/// a slow body would otherwise carry a write past the pause on every route that
-/// does not recheck. A request without a bot key goes through untouched.
-pub(crate) async fn bot_request_middleware(
+/// Every request with a body passes here. A sign-in is checked before the body
+/// arrives, so a slow body would carry a write past a ban, a sign-out, a new bot
+/// key or a pause on every route that does not check again. The body therefore
+/// ends well only if whoever signed in still may (`AuthUser::admit_current`) by
+/// then. A part of a long upload shows no sign-in here and is not concerned
+/// (owner's answer 46). A bot's request is counted (`BotRequests`) until its
+/// handler answers.
+///
+/// A body that is not there when the request's time is up ends as well. The
+/// handler runs as a task of its own (`instance_operations`), which the time
+/// limit on the answer does not reach: it would wait for ever.
+///
+/// The check waits for the sign-ins, so no handler may read its body while it
+/// holds them.
+pub(crate) async fn signed_in_body_middleware(
     State(state): State<Arc<AppState>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let carries_bot_key = request
-        .headers()
-        .get(AUTHORIZATION)
-        .is_some_and(|value| value.as_bytes().starts_with(b"Bot "));
-    if !carries_bot_key {
-        return next.run(request).await;
-    }
-    let slot = BotRequestSlot::default();
+    let slot = RequestSlot::default();
     let (mut parts, body) = request.into_parts();
     parts.extensions.insert(slot.clone());
+    if axum::body::HttpBody::is_end_stream(&body) {
+        return next.run(axum::extract::Request::from_parts(parts, body)).await;
+    }
     let end = {
         let slot = slot.clone();
         futures::stream::once(async move {
-            // No lease: this was not a good bot key, and nobody is told more.
-            let Some((_, bot)) = slot.lease.get() else { return Ok(axum::body::Bytes::new()) };
-            let Err(refusal) = refuse_stopped_bot(&state, *bot).await else { return Ok(axum::body::Bytes::new()) };
+            // Nobody signed in, or not well: the handler says so itself.
+            let Some(who) = slot.signed_in.get() else { return Ok(axum::body::Bytes::new()) };
+            let Err(refusal) = who.admit_current(&state).await else { return Ok(axum::body::Bytes::new()) };
             *slot.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
-            Err(axum::Error::new(std::io::Error::other("this bot was stopped")))
+            Err(axum::BoxError::from("this sign-in has ended"))
         })
     };
-    let body = axum::body::Body::from_stream(futures::StreamExt::chain(body.into_data_stream(), end));
+    let until = tokio::time::Instant::now() + crate::app_router::api_time_limit();
+    let in_time = futures::stream::unfold(Some(body.into_data_stream()), move |body| async move {
+        let mut body = body?;
+        match tokio::time::timeout_at(until, futures::StreamExt::next(&mut body)).await {
+            // The error itself, not one more wrapping of it: "too large" is known by it.
+            Ok(part) => part.map(|part| (part.map_err(bare_error), Some(body))),
+            Err(_) => Some((Err(axum::BoxError::from("the request did not arrive in time")), None)),
+        }
+    });
+    let body = axum::body::Body::from_stream(futures::StreamExt::chain(in_time, end));
+    // That wrapped an error twice, and "too large" would not be known by it any more.
+    let body = axum::body::Body::new(http_body_util::BodyExt::map_err(body, bare_error));
     let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
     let refused = slot.refused.lock().unwrap_or_else(|e| e.into_inner()).take();
     refused.map_or(response, IntoResponse::into_response)
+}
+
+/// What an axum error wraps, however often.
+fn bare_error(error: axum::Error) -> axum::BoxError {
+    let mut error = error.into_inner();
+    loop {
+        match error.downcast::<axum::Error>() {
+            Ok(inner) => error = inner.into_inner(),
+            Err(bare) => return bare,
+        }
+    }
 }
 
 /// `bot_auth_user` for a request: counted before the pause is asked, so a pause
@@ -147,8 +176,9 @@ async fn bot_request_user(
 ) -> Result<Option<AuthUser>, AppError> {
     let lease = state.bot_requests.enter();
     let user = bot_auth_user(state, token).await?;
-    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<BotRequestSlot>()) {
-        let _ = slot.lease.set((lease, user.user_id as u64));
+    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<RequestSlot>()) {
+        let _ = slot.lease.set(lease);
+        let _ = slot.signed_in.set(user.clone());
     }
     Ok(user)
 }
@@ -524,9 +554,13 @@ where
 
         // Account authentication accepts JWTs only here. Scoped external-tool
         // credentials must opt in through api::lore_auth, never this extractor.
-        authenticate_access_token(&app_state, token)
+        let user = authenticate_access_token(&app_state, token)
             .await
-            .map_err(IntoResponse::into_response)
+            .map_err(IntoResponse::into_response)?;
+        if let Some(slot) = parts.extensions.get::<RequestSlot>() {
+            let _ = slot.signed_in.set(user.clone());
+        }
+        Ok(user)
     }
 }
 

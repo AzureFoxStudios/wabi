@@ -146,14 +146,14 @@ async fn join_node(
         .await
         .into_iter()
         .find(|code| code.token == req.token);
-    if let Some(code) = code.filter(|code| code.grants_call_relay()) {
+    if let Some(code) = code {
         // The owner's own code never depends on the settings file. Codes with
         // no recorded maker, or made by a former owner, are not the owner's.
         let made_by_owner = match code.created_by {
             Some(maker) => state.is_owner(maker).await,
             None => false,
         };
-        if !made_by_owner && !state.admins_may_add_call_helpers().await {
+        if code.grants_call_relay() && !made_by_owner && !state.admins_may_add_call_helpers().await {
             return Err(AppError::Forbidden(
                 "This server accepts call helper machines only from a pairing code its owner made"
                     .into(),

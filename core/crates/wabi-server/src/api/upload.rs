@@ -372,11 +372,19 @@ async fn upload_chunk(
     // The upload token alone gets this far, so the pause is asked here: a
     // paused bot cannot go on with an upload it opened earlier. Asked again
     // under the gate, which another chunk may hold for a while.
-    let paused_bot = || state.refuse_paused_bot_account(session.uploader_id.unwrap_or(0));
-    paused_bot().await?;
+    // A ban of whoever began it ends it too; a sign-in that merely ran out does not.
+    let stopped_uploader = || async {
+        let uploader = session.uploader_id.unwrap_or(0);
+        let bans = state.get_blacklist().await.ok_or_else(|| crate::error::AppError::Internal("Ban enforcement unavailable".into()))?;
+        if bans.is_user_banned(uploader).await.is_some() {
+            return Err(crate::error::AppError::Unauthorized("Credential is no longer valid".into()));
+        }
+        state.refuse_paused_bot_account(uploader).await
+    };
+    stopped_uploader().await?;
 
     let _gate = session.write_gate.lock().await;
-    paused_bot().await?;
+    stopped_uploader().await?;
     let uploaded_so_far = state
         .upload_state
         .sessions

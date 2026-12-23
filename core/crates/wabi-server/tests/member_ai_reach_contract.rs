@@ -203,7 +203,7 @@ async fn a_bot_the_owner_made_is_not_affected() {
     w.leave(&room, w.hana).await;
     assert_eq!(can(&w, &plain, &plain, &room).await[0][..2], [true, true]);
     assert_eq!(answers(&w, &plain, "helper", w.admin, &room).await.0, 200);
-    assert_eq!(w.proven(Method::POST, "/bot/disable", json!({"botUserId": plain.id})).await.0, 401, "the banned owner; as before");
+    assert_eq!(w.proven(Method::POST, "/bot/disable", json!({"botUserId": plain.id})).await.0, 200, "no ban keeps the owner out");
 }
 
 /// A request for a paused AI is taken and waits. Whoever asks reads that before and after

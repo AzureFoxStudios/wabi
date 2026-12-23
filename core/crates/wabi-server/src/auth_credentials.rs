@@ -226,8 +226,12 @@ impl AppState {
                     .get_blacklist()
                     .await
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
-                if blacklist.is_user_banned(actor.user_id).await.is_some() {
-                    return Err(denied());
+                // The actor is the owner, whom no ban stops. The owner's lock is held
+                // here, so the line is read as it stands.
+                if blacklist.user_ban_line(target).await.is_some() {
+                    return Err(AppError::BadRequest(
+                        "This account is banned from the server. Lift the ban first".into(),
+                    ));
                 }
                 let stepup = crate::auth_extractor::decode_token(&stepup_token, &secret).await?;
                 crate::auth_extractor::validate_stepup_claims(&stepup, actor.user_id)?;

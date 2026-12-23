@@ -1076,13 +1076,17 @@ fn rate_limit_state_from_env() -> crate::rate_limit::RateLimitState {
 }
 
 /// The `/api` request timeout (`WABI_HTTP_TIMEOUT_SECS`, default 30).
-fn api_timeout_layer() -> TimeoutLayer {
-    TimeoutLayer::new(Duration::from_secs(
+pub(crate) fn api_time_limit() -> Duration {
+    Duration::from_secs(
         std::env::var("WABI_HTTP_TIMEOUT_SECS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30),
-    ))
+    )
+}
+
+fn api_timeout_layer() -> TimeoutLayer {
+    TimeoutLayer::new(api_time_limit())
 }
 
 /// The operator door's request timeout: a fixed 30 seconds (owner's answer
