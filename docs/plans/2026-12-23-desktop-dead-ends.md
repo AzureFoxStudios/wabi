@@ -1,7 +1,7 @@
 # Desktop app: things that did nothing when you clicked them
 
-Status: built on `claude/desktop-dead-ends`, 23 December 2026. On the audit branch only once
-it is merged: not in `main`, not in any released app. Built by an AI agent; an AI reviewer
+Status: built on 23 December 2026 and merged into the audit branch at `a92bdc1`. On the audit
+branch only: not in `main`, not in any released app. Built by an AI agent; an AI reviewer
 tried to break it (last section). No person has reviewed it. Tried in a real window on Linux
 only, **not on Windows or macOS**.
 
