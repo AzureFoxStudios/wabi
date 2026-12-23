@@ -29,12 +29,23 @@ export function doorMessages(): Plugin {
  * - `door`:  what the page at `/` needs on top, with the sign-in form;
  * - `app`:   what opens after signing in, with the panels that are open then.
  *
+ * A page of its own (the Allow page, the invitation, hosting, a window beside the app) shares a few
+ * parts with the door or the app and must not fetch all of them for that, so those parts are taken
+ * out first: `small` from the door, `pages` and `window` from the app.
+ *
  * Everything that is loaded later on demand keeps its own files.
  */
-const GROUPS: [name: string, roots: RegExp[]][] = [
-	['frame', [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/src\/routes\/\+layout\.(svelte|ts)$/, /\/src\/routes\/\+error\.svelte$/]],
-	['door', [/\/src\/routes\/\+page\.svelte$/]],
-	['app', [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/]]
+interface Group { name: string; roots: RegExp[]; sharedWith?: RegExp[] }
+const DOOR = [/\/src\/routes\/\+page\.svelte$/];
+const APP = [/\/src\/lib\/components\/(LayoutRouter|RightPanel|QuickScratchpad|JumpPalette)\.svelte$/];
+const OWN_PAGES = [/\/src\/routes\/(?!detached\/|showcase\/|personal\/|__)[^/]+\/.*\+page\.svelte$/, /\/src\/lib\/effects\/(MouseFeeler|AmbientBackground)\.svelte$/];
+const GROUPS: Group[] = [
+	{ name: 'frame', roots: [/\/generated\/client-optimized\/app\.js$/, /\/kit\/src\/runtime\/client\/entry\.js$/, /\/src\/routes\/\+layout\.(svelte|ts)$/, /\/src\/routes\/\+error\.svelte$/] },
+	{ name: 'small', roots: DOOR, sharedWith: OWN_PAGES },
+	{ name: 'door', roots: DOOR },
+	{ name: 'pages', roots: APP, sharedWith: OWN_PAGES },
+	{ name: 'window', roots: APP, sharedWith: [/\/src\/routes\/detached\/\+page\.svelte$/] },
+	{ name: 'app', roots: APP }
 ];
 
 /** Files the first page can ask for before the scripts that would ask for them have arrived. */
@@ -48,13 +59,20 @@ export function firstVisitChunks(): Plugin {
 		buildEnd() {
 			groupOf.clear();
 			const ids = [...this.getModuleIds()];
-			for (const [name, roots] of GROUPS) {
+			/** The modules these roots cannot do without, themselves included. */
+			const neededBy = (roots: RegExp[]) => {
+				const needed = new Set<string>();
 				const waiting = ids.filter((id) => roots.some((root) => root.test(id.replaceAll('\\', '/'))));
 				for (let id; (id = waiting.pop()); ) {
-					if (groupOf.has(id)) continue;
-					groupOf.set(id, name);
+					if (needed.has(id)) continue;
+					needed.add(id);
 					waiting.push(...(this.getModuleInfo(id)?.importedIds ?? []));
 				}
+				return needed;
+			};
+			for (const { name, roots, sharedWith } of GROUPS) {
+				const shared = sharedWith && neededBy(sharedWith);
+				for (const id of neededBy(roots)) if (!groupOf.has(id) && (!shared || shared.has(id))) groupOf.set(id, name);
 			}
 		},
 		// scripts/build.mjs writes this list into index.html and does not publish the file itself.
@@ -88,7 +106,7 @@ export function firstVisitChunks(): Plugin {
 		},
 		outputOptions(options) {
 			if (this.environment.name !== 'client') return null;
-			return { ...options, codeSplitting: { groups: GROUPS.map(([name], at) => ({ name, priority: GROUPS.length - at, test: (id: string) => groupOf.get(id) === name })) } };
+			return { ...options, codeSplitting: { groups: GROUPS.map(({ name }, at) => ({ name, priority: GROUPS.length - at, test: (id: string) => groupOf.get(id) === name })) } };
 		}
 	};
 }

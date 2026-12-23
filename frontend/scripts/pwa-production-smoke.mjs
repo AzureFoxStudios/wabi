@@ -10,6 +10,8 @@ import { chromium } from 'playwright';
 
 const build = resolve(fileURLToPath(new URL('../build/', import.meta.url)));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+// `vary` as the real server (and many a proxy) sends it: without it this check once passed while
+// every start without a connection failed.
 const server = createServer(async (request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, 'http://wabi.test').pathname);
   const candidate = resolve(build, `.${pathname}`);
@@ -20,7 +22,7 @@ const server = createServer(async (request, response) => {
   try {
     const body = await readFile(candidate === build ? join(build, 'index.html') : candidate);
     const contentType = candidate === build ? 'text/html' : types[extname(candidate)] || 'application/octet-stream';
-    response.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store' }).end(body);
+    response.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', vary: 'origin, accept-encoding' }).end(body);
   } catch {
     if (request.headers.accept?.includes('text/html')) {
       response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }).end(await readFile(join(build, 'index.html')));

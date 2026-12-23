@@ -296,8 +296,25 @@ pub(crate) fn embedded_immutable_sample_path() -> Option<String> {
 
 #[cfg(test)]
 mod embedded_immutable_tests {
-    use super::embedded_immutable_asset;
-    use axum::http::{Method, Uri};
+    use super::{embedded_immutable_asset, takes_brotli};
+    use axum::http::{header, HeaderMap, Method, Uri};
+
+    #[test]
+    fn brotli_goes_only_to_a_browser_that_takes_it() {
+        for (sent, takes) in [
+            ("gzip, deflate, br, zstd", true),
+            ("BR;q=0.5", true),
+            ("br;q=0", false),
+            ("br; q=0.000, gzip", false),
+            ("gzip, brotli-like", false),
+            ("identity", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, sent.parse().unwrap());
+            assert_eq!(takes_brotli(&headers), takes, "{sent}");
+        }
+        assert!(!takes_brotli(&HeaderMap::new()));
+    }
 
     #[test]
     fn only_exact_public_immutable_paths_are_local() {
