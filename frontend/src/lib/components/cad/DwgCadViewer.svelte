@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { _ } from '$lib/i18n';
 	import { onDestroy, untrack } from 'svelte';
@@ -38,7 +39,7 @@
 
 	function revokePreview(): void {
 		if (!previewSrc) return;
-		URL.revokeObjectURL(previewSrc);
+		revokeLocalFileUrl(previewSrc);
 		previewSrc = '';
 	}
 
@@ -117,7 +118,7 @@
 			if (requestGeneration !== generation || controller.signal.aborted) return;
 
 			revokePreview();
-			previewSrc = URL.createObjectURL(new Blob([dxf], { type: 'text/plain;charset=utf-8' }));
+			previewSrc = localFileUrl(new Blob([dxf], { type: 'text/plain;charset=utf-8' }));
 		} catch (reason) {
 			if (requestGeneration === generation && !controller.signal.aborted) {
 				error = reason instanceof Error ? reason.message : $_('cad.err_generic');

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { localFileUrl, revokeLocalFileUrl } from '$lib/fileLinks/localFiles';
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { onDestroy } from 'svelte';
 	import { decryptAttachmentBlob } from '$lib/e2ee';
@@ -32,7 +33,7 @@
 	onDestroy(() => {
 		disposed = true;
 		generation += 1;
-		if (objectUrl) URL.revokeObjectURL(objectUrl);
+		if (objectUrl) revokeLocalFileUrl(objectUrl);
 	});
 
 	// Key on primitive fields only: message updates (edits, reactions) replace
@@ -54,7 +55,7 @@
 			if (disposed || myGeneration !== generation) return;
 			loadedKey = key;
 			failed = false;
-			objectUrl = URL.createObjectURL(plain);
+			objectUrl = localFileUrl(plain);
 		} catch (error) {
 			if (disposed || myGeneration !== generation) return;
 			loadedKey = key; // Cache the failure so we never spin on retries.

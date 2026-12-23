@@ -44,6 +44,7 @@ async fn member_ai_goes_only_where_its_keeper_is_and_may_write() {
     let w = world().await;
     let room = chat_room(&w, "Chat", &[w.hana, w.owner]).await;
     let (hers, plain) = (ai_of(&w, w.hana, "robin", &[]).await, w.bot("helper", &[]).await);
+    open_to_people(&w, w.hana, &hers).await;
     for bot in [&hers, &plain] {
         assert_eq!(grant(&w, bot, &room).await.0, 200);
     }
@@ -152,6 +153,7 @@ async fn the_keepers_rank_lifts_no_rule_for_ais() {
     let room = chat_room(&w, "Chat", &[w.owner, w.hana]).await;
     let news = w.room("News", ChannelKind::Announcement, &[w.owner, w.hana]).await;
     let theirs = ai_of(&w, w.owner, "robin", &[&room, &news]).await;
+    open_to_people(&w, w.owner, &theirs).await;
     assert_eq!(answers(&w, &theirs, "robin", w.hana, &room).await.0, 200);
     let (status, why) = answers(&w, &theirs, "robin", w.hana, &news).await;
     assert!(status == 403 && why.to_string().contains("announcement"), "{why}");

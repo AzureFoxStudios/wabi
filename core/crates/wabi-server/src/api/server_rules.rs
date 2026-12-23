@@ -403,6 +403,10 @@ async fn read_rules(state: &AppState) -> (Vec<Rule>, Vec<&'static str>) {
         .on_off(true, may_talk)
         .read_as(policies.switch("bot_wake", "ownerBotsWakeEachOther"))
         .owner_only());
+    rows.push(Rule::new("ai", "member_ai_placement", "admin_policies.json#member_ai_placement", "admin:ai")
+        .on_off(true, state.member_ai_placement_allowed().await)
+        .read_as(policies.switch("member_ai_placement", "membersMayPlace"))
+        .owner_only());
     use crate::bot_conversation::{Limits, MAX_IN_A_ROW, MAX_PER_MINUTE};
     let limits_reading = policies.reading("ai_conversation_limits", |saved| Limits::read(saved).is_some());
     for (id, default, now, most) in [

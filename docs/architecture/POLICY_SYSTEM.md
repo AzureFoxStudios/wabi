@@ -146,6 +146,7 @@ in `blockedByCodes`:
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
 | `ai_spaces_default` | `ai` | `ai_spaces.json#default` | `load` | the owner | `admin:ai` |
 | `bot_wake` | `on` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
+| `member_ai_placement` | `on` | `admin_policies.json#member_ai_placement` | `member_ai_placement_allowed` | the owner | `admin:ai` |
 | `ai_chain_depth` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_floor_posts` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_room_posts` | `6` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
@@ -310,6 +311,9 @@ Server Center › AI. Admins read them.
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
 | `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
+- `member_ai_placement` (`membersMayPlace`: on when nothing is saved, off when unreadable or malformed; on the audit branch only) says whether
+  members may let their own AI into rooms. Turning it on needs the owner's password. It takes no AI out. Who may *call* a member's AI is no server-wide rule:
+  its keeper decides that for each AI.
 - `bot_surface_limits` holds in every room, for every AI account, also in Project Assistant requests
   (on the audit branch only). The usual numbers are the builder's choice, not the owner's. What each does is in the
   [security model](../SECURITY-MODEL.md).

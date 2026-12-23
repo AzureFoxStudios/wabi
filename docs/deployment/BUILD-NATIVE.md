@@ -58,18 +58,22 @@ The same static frontend is installable as a PWA from an HTTPS Wabi server. A su
 
 - **Native commands answer to Wabi's own page only.** One gate (`src-tauri/src/own_page.rs`) stands in front of every command in `src-tauri/src/lib.rs`. The window `main` gets all of them while it shows the bundled app (`tauri://localhost`, on Windows and Android `http(s)://tauri.localhost`; in debug builds also `http://localhost:5173`). A pop-out window (`detached-…`) on Wabi's page gets `open_external_url` and `get_platform`. Everything else is refused, also to a frame of another site inside Wabi's page: on Windows a frame is given the means to call, so the gate reads the origin the webview writes into the call. The content policy (`csp` in `tauri.conf.json`) lets no outside frame load today; the gate does not rely on that. A command's own check stays as a second lock. Plugin commands go through Tauri's permission files in `src-tauri/capabilities/` instead.
 - **A new command needs nothing extra for the main window.** To let a pop-out use one, add it to `POP_OUT_COMMANDS`. `workspace_export_file` has a check of its own that would accept a pop-out, but the gate does not let one reach it.
-- **Links to other sites open in the person's own browser** (`frontend/src/lib/outsideLinks.ts`), with or without a target, by middle click and by `window.open`. `open_external_url` takes `http` and `https` only; `mailto:` and `tel:` links do nothing, as before. The shell plugin is not used: its page script would take the clicks for itself.
-- **A file of a community is not handed over while its address is a key.** A signed file link, or a file of a server that asks for one, stays in the app: such a link does nothing in the desktop app, and the download buttons save the file. A file of a server that serves plain addresses opens in the browser.
+- **Links to other sites open in the person's own browser** (`frontend/src/lib/outsideLinks.ts`), with or without a target, by middle click and by `window.open`. `open_external_url` takes `http`, `https`, `mailto` and `tel` and nothing else; a mail link is put together anew from the address, the subject and the text, and a phone link holds a number. The shell plugin is not used: its page script would take the clicks for itself.
+- **A file of a community is not handed over while its address is a key** (`frontend/src/lib/openUpload.ts`). It opens in Wabi's own viewer, or is saved through the system's save window. A file without a viewer opens in the browser only if its server serves plain addresses. New code opens a file through `openUpload`, never through `open_external_url`.
 - **Only a new page in `main` ends a native call.** A pop-out that opens does not.
-- Frames inside the page (video players, maps, Glance) are not touched. The content policy names no outside frame, so in the packaged app they probably stay empty; nobody has looked yet. A link inside a frame that asks for a new window does nothing.
+- **The content policy lets no frame and no program of another site in.** Where the web version shows a YouTube, Spotify or Sketchfab player, a page in Glance or a STEP, IGES or 3MF model, the desktop app shows a note with a button that opens the browser (`frontend/src/lib/desktopEmbeds.ts`). It also refuses `fetch` of a `blob:` address, so code that reads a file it made itself takes the address from `fileLinks/localFiles.ts`. What allowing an address would open up is in [the dead ends of 23 December](../plans/2026-12-23-desktop-dead-ends.md).
+- **A command the app does not have fails quietly.** `frontend/src/lib/nativeCommands.test.ts` compares every call by name with the list in `src-tauri/src/lib.rs`.
 
-`scripts/desktop-own-pages-smoke.mjs` checks this in a real Linux window; its first lines say how to build and run it. Windows and macOS have not been tried. They differ in the address of the app (Windows) and in what opens the browser (`ShellExecute` on Windows, `open` on macOS). To check there:
+`scripts/desktop-own-pages-smoke.mjs` and `scripts/desktop-dead-ends-smoke.mjs` check this in a real Linux window; the first lines of the older one say how to build and run them. Windows and macOS have not been tried. They differ in the address of the app (Windows) and in what opens the browser (`ShellExecute` on Windows, `open` on macOS). To check there:
 
 1. Open the privacy page and click **Source code**: the browser opens, Wabi stays where it is.
 2. Click a link in a message, once with the left and once with the middle button: one browser tab each time.
 3. Close the browser completely, click a link again, and use Wabi while the browser starts: Wabi does not freeze.
-4. Play a YouTube video in a message and open a link with Alt+click (Glance): write down whether each one shows inside Wabi or stays empty.
+4. Look at a YouTube link in a message and open a link with Alt+click (Glance): each shows a note, and its button opens the browser.
 5. Join a call, change the microphone in the settings, sign out and in again with "remember me": native functions still answer.
+6. Click a mail link and a phone link: the mail and phone programs open. Without such a program nothing may happen.
+7. Switch "Files open from a plain link" off in Admin › Storage and click a link to a PDF of the community: the save window opens, and the browser does not.
+8. Save a file with a download button, drop a file on a room, and drag a room to another place in the list: write down which of these do nothing.
 
 ## Desktop resource measurements
 

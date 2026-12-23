@@ -40,15 +40,18 @@ pub(crate) fn chat_id(one: i64, other: i64) -> String {
     format!("dm-{}", ids.join("-"))
 }
 
-/// True when `member` signed an AI in that works as `bot` on the whole server,
+/// True when `member` signed an AI in that works as `bot` on the whole server, or
+/// the AI they keep,
 /// and that sign-in still holds.
 pub(crate) async fn is_own_ai(state: &AppState, member: i64, bot: i64) -> bool {
-    for (connection, sessions) in state.ai_connections.reaching(&Reach::WholeServer).await {
+    let mut all = state.ai_connections.reaching(&Reach::WholeServer).await;
+    all.extend(state.ai_connections.reaching(&Reach::OwnAi).await);
+    for (connection, sessions) in all {
         if connection.bot_user_id as i64 != bot || !matches!(bot_works(state, &connection).await, Ok(true)) {
             continue;
         }
         for session in sessions.iter().filter(|session| session.user_id == member) {
-            if Member::of(session).is_allowed(state).await {
+            if Member::of(&connection, session).is_allowed(state).await {
                 return true;
             }
         }

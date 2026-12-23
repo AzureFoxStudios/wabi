@@ -6,28 +6,31 @@
 	import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 	import { keepDeviceProof, signInRequest } from '$lib/deviceProof';
 	import { passwordWaitText } from '$lib/passwordWait';
+	import { requestStepupToken } from '$lib/api/stepup';
 	import { aiAppName } from '$lib/aiConnections';
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import '../../../styles/components/desktop-hosting.css';
 
-	type Review = { project: string | null; wholeServer?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
+	type Review = { project: string | null; wholeServer?: boolean; ownAi?: boolean; openToOthers?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
 	let step: 'loading' | 'sign-in' | 'review' | 'done' | 'stopped' = $state('loading');
 	let review: Review | null = $state(null);
-	let username = $state(''), password = $state(''), error = $state(''), busy = $state(false);
+	let username = $state(''), password = $state(''), error = $state(''), ownPassword = $state(''), busy = $state(false);
 	const name = $derived(aiAppName(review?.app ?? ''));
 	// This page belongs to the server that opened it, whatever server the app last used.
-	let server = '';
+	let server = $state('');
 	// Signing in here is for this one Allow. Kept off the browser's storage, it cannot change
 	// or mix with the account the app itself is using.
 	let signedInHere: string | null = null;
 	let request: Record<string, string> = {};
 
-	async function call(action: 'review' | 'allow') {
+	/** Allowing one's own AI (`ownAi`) needs the password again; the server refuses it otherwise. */
+	async function call(action: 'review' | 'allow', withPassword?: string) {
 		if (!signedInHere) await ensureFreshAccessToken(server);
 		const token = signedInHere ?? getAuthToken(server);
 		if (!token) return null;
+		const proof: Record<string, string> = withPassword ? { 'X-Stepup-Token': await requestStepupToken(server, token, withPassword) } : {};
 		const response = await fetch(`${server}/api/ai-connections/${encodeURIComponent($page.params.id ?? '')}/${action}`, {
-			method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(request)
+			method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...proof }, body: JSON.stringify(request)
 		});
 		if (response.status === 401) { signedInHere = null; return null; }
 		const data = await response.json().catch(() => null);
@@ -69,11 +72,15 @@
 		if (busy) return;
 		busy = true; error = '';
 		try {
-			const answer = await call('allow');
+			const answer = await call('allow', review?.ownAi ? ownPassword : undefined);
 			if (!answer) { step = 'sign-in'; return; }
 			step = 'done'; location.assign(answer.returnUrl);
-		} catch (cause) { failed(cause); }
-		finally { busy = false; }
+		} catch (cause) {
+			// A wrong password, or too many: the page stays, to try again.
+			const refused = cause as { stage?: string; status?: number; passwordWait?: boolean };
+			if (refused?.stage !== 'stepup') return failed(cause);
+			error = refused.status === 401 ? $_('connect_ai.own_wrong_password') : refused.passwordWait ? (cause as Error).message : $_('connect_ai.failed');
+		} finally { ownPassword = ''; busy = false; }
 	}
 </script>
 
@@ -88,7 +95,17 @@
 			<div class="actions"><button disabled={busy}>{$_('connect_ai.sign_in')}</button></div>
 		</form>
 	{:else if step === 'review' && review}
-		{#if review.wholeServer}
+		{#if review.ownAi}
+			<h1>{$_('connect_ai.own_heading', { values: { app: name, name: `@${review.botName}` } })}</h1>
+			<p>{$_('connect_ai.own_can', { values: { app: name } })}</p>
+			{#if review.rooms?.length}
+				<p>{$_('connect_ai.server_rooms')}</p>
+				<ul class="rooms">{#each review.rooms as room}<li>#{room}</li>{/each}</ul>
+			{:else}<p>{$_('connect_ai.own_no_rooms')}</p>{/if}
+			<p>{$_('connect_ai.server_never')}</p>
+			<p>{$_('connect_ai.own_seen', { values: { name: `@${review.botName}` } })}</p>
+			<p>{$_(review.openToOthers ? 'connect_ai.own_calls_open' : 'connect_ai.own_calls')}</p>
+		{:else if review.wholeServer}
 			<h1>{$_('connect_ai.server_heading', { values: { app: name, server: location.host } })}</h1>
 			<p>{$_('connect_ai.server_can', { values: { app: name } })}</p>
 			{#if review.rooms?.length}
@@ -102,17 +119,24 @@
 			<p>{$_('connect_ai.can', { values: { app: name } })}</p>
 		{/if}
 		<p class="notice warning"><strong>{review.place === 'this_computer' ? $_('connect_ai.only_here') : $_('connect_ai.only_site', { values: { site: review.place } })}</strong></p>
-		<div class="row actions"><button disabled={busy} onclick={allow}>{$_('connect_ai.allow')}</button><button class="secondary" disabled={busy} onclick={() => { step = 'done'; location.assign(review!.refuseUrl); }}>{$_('connect_ai.refuse')}</button></div>
-		<p class="small">{$_('connect_ai.signed_in_as', { values: { name: review.account } })} <button class="link" onclick={() => { review = null; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>
+		<form onsubmit={(event) => { event.preventDefault(); void allow(); }}>
+			{#if review.ownAi}<label for="own-password">{$_('connect_ai.own_password')}</label><input id="own-password" type="password" bind:value={ownPassword} required autocomplete="current-password" />{/if}
+			<div class="row actions"><button disabled={busy}>{$_('connect_ai.allow')}</button><button type="button" class="secondary" disabled={busy} onclick={() => { step = 'done'; location.assign(review!.refuseUrl); }}>{$_('connect_ai.refuse')}</button></div>
+		</form>
+		<p class="small">{$_('connect_ai.signed_in_as', { values: { name: review.account } })} <button class="link" onclick={() => { review = null; ownPassword = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>
 		<p class="small muted">{$_('connect_ai.returns_to')} <code>{review.returnAddress}</code></p>
 	{:else if step === 'done'}<p role="status">{$_('connect_ai.back')}</p>
-	{:else}<h1>{$_('connect_ai.stopped')}</h1>{/if}
+	{:else}
+		<h1>{$_('connect_ai.stopped')}</h1>
+		<!-- Somebody's own AI is not there for their other account. -->
+		{#if server}<p class="small"><button class="link" onclick={() => { error = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>{/if}
+	{/if}
 	{#if error}<p class="notice error" role="alert">{error}</p>{/if}
 </main>
 
 <style>
 	.connect-ai { max-width: 560px; }
-	.connect-ai .actions + p { margin-top: var(--space-5); }
+	.connect-ai form + p { margin-top: var(--space-5); }
 	.connect-ai h1, .connect-ai .rooms { overflow-wrap: anywhere; }
 	.connect-ai .rooms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-height: 11rem; overflow-y: auto; margin: 0 0 var(--space-4); padding: 0; list-style: none; color: var(--text-heading); font-weight: 600; }
 	.connect-ai button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-secondary); font-weight: 400; text-decoration: underline; }

@@ -892,9 +892,44 @@
    "gate": null
   },
   {
+   "method": "GET",
+   "path": "/bot/member-ai/audit",
+   "handler": "super::member_ai_log::audit",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/channel-access",
+   "handler": "super::member_ai_rooms::channel_access",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/connect",
+   "handler": "super::member_ai_connect::connect",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "GET",
+   "path": "/bot/member-ai/connections",
+   "handler": "super::member_ai_connect::connections",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/bot/member-ai/deny",
    "handler": "deny",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/disconnect",
+   "handler": "super::member_ai_connect::disconnect",
    "source": "core/crates/wabi-server/src/api/member_ai.rs",
    "gate": null
   },
@@ -930,6 +965,13 @@
    "method": "POST",
    "path": "/bot/member-ai/retire",
    "handler": "retire",
+   "source": "core/crates/wabi-server/src/api/member_ai.rs",
+   "gate": null
+  },
+  {
+   "method": "POST",
+   "path": "/bot/member-ai/wake",
+   "handler": "super::member_ai_wake::wake",
    "source": "core/crates/wabi-server/src/api/member_ai.rs",
    "gate": null
   },

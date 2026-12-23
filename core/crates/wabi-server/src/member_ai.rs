@@ -34,6 +34,7 @@ use wabidb::{domain::Channel, engine::wabi_store::WabiStore};
 use crate::{
     bot_sponsor::is_member_in_good_standing,
     error::{AppError, Result},
+    member_ai_wake::Wake,
     sidecar_store::{SidecarError, SidecarStore},
     state::AppState,
 };
@@ -87,6 +88,8 @@ pub struct Request {
     pub paused_by_owner: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Wake::is_usual")]
+    pub wake: Wake,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +139,7 @@ impl TryFrom<Stored> for Requests {
 pub struct MemberAi {
     pub keeper: u64,
     pub retired: bool,
+    pub wake: Wake,
     paused_by_keeper: bool,
     paused_by_owner: bool,
 }
@@ -257,6 +261,7 @@ impl MemberAis {
         let found = self.store.get().map_err(|_| Unknown)?.0.iter().find(|request| request.bot_user_id == Some(bot)).map(|request| MemberAi {
             keeper: request.member_user_id,
             retired: request.status == Status::Retired,
+            wake: request.wake,
             paused_by_keeper: request.paused_by_keeper,
             paused_by_owner: request.paused_by_owner || locked(&self.held).contains(&bot),
         });
@@ -308,6 +313,7 @@ impl MemberAis {
                 paused_by_keeper: false,
                 paused_by_owner: false,
                 retired_at: None,
+                wake: Wake::default(),
             });
             Ok(request_id)
         })
@@ -332,6 +338,13 @@ impl MemberAis {
         self.change(|requests| {
             let request = working(requests, bot)?;
             *(if by_owner { &mut request.paused_by_owner } else { &mut request.paused_by_keeper }) = paused;
+            Ok(())
+        })
+    }
+
+    pub fn set_wake(&self, bot: u64, wake: Wake) -> Changed<()> {
+        self.change(|requests| {
+            working(requests, bot)?.wake = wake;
             Ok(())
         })
     }
