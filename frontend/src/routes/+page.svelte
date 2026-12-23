@@ -108,6 +108,18 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
+	let appTries = 0;
+
+	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */
+	function tryAppAgainLater() {
+		const again = () => {
+			clearTimeout(timer);
+			window.removeEventListener('online', again);
+			void ensureLayoutRouter();
+		};
+		const timer = setTimeout(again, Math.min(60_000, 5000 * 2 ** appTries++));
+		window.addEventListener('online', again);
+	}
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
@@ -120,16 +132,18 @@
 			])
 				.then(([m]) => {
 					LayoutRouterCmp = m.default;
+					if (loginNoticeKey === 'app_page.bundle_failed') loginNoticeKey = '';
 					return m;
 				})
 				.catch((err) => {
 					// A module-eval crash anywhere in the app bundle used to
 					// reject this promise silently — auth/socket had already
 					// succeeded, so it masqueraded as "login broken" (Tim
-					// 2026-09-02). Surface it and allow a retry.
+					// 2026-09-02). Say so on the form and go on trying.
 					console.error('[App] App bundle failed to load:', err);
-					showToast($_('app_page.bundle_failed'), 'error');
+					loginNoticeKey = 'app_page.bundle_failed';
 					layoutRouterPromise = null;
+					tryAppAgainLater();
 				});
 		}
 		return layoutRouterPromise;

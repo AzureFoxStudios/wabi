@@ -134,12 +134,14 @@ try {
 		await page.waitForTimeout(500);
 		lose = false;
 		await page.locator(WRITE).waitFor();
-		// When it stays away, the page says so.
+		// When it stays away, the page says so for as long as that lasts, and opens by itself once the line is back.
 		lose = true;
 		await page.reload();
-		await page.getByText(words.app_page.bundle_failed).first().waitFor();
+		const notice = page.locator('.login-auth-panel').getByText(words.app_page.bundle_failed);
+		await notice.waitFor();
+		await page.waitForTimeout(6000);
+		assert.ok(await notice.isVisible(), 'the page still says why it does not open');
 		lose = false;
-		await page.reload();
 		await page.locator(WRITE).waitFor();
 		await context.close();
 	}
