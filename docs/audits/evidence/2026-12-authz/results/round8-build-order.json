@@ -53,21 +53,12 @@
   {
    "name": "8l",
    "title": "Keepers get the key and choose rooms",
-   "ids": [
-    "ai-8-keeper-reads-ai-log",
-    "ai-8-keeper-collects-and-renews-key",
-    "ai-8-docs-member-ai-requests-keys-and-pause",
-    "ai-10-member-ai-placement-setting-server",
-    "ai-10-keeper-places-ai-in-rooms",
-    "ai-10-ui-member-ai-placement-switch",
-    "ai-20-docs-ai-reach-and-keeper-rank"
-   ]
+   "ids": []
   },
   {
    "name": "8m",
    "title": "AIs talk to each other",
    "ids": [
-    "ai-11-member-ai-wake-switches",
     "ai-11-owner-bot-wake-switches",
     "ai-11-ai-may-wake-ai",
     "ai-13-ui-owner-bot-wake-switches-row",
@@ -473,7 +464,15 @@
   "ai-12-ui-labels-header-and-composer-notice": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
   "ai-20-ui-staff-remove-ai-control": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
   "ai-13-ui-owner-ai-requests-panel": "built (50d87cf, repaired in aa7f970), merged at e33134c on 23 December; not in `main`, not live",
-  "ai-23-ui-owner-ai-space-server-row": "built (0ea0756, 22 December), found built and given a test in 50d87cf, merged at e33134c on 23 December; the row itself is not in `main` and live"
+  "ai-23-ui-owner-ai-space-server-row": "built (0ea0756, 22 December), found built and given a test in 50d87cf, merged at e33134c on 23 December; the row itself is not in `main` and live",
+  "ai-8-keeper-reads-ai-log": "built (bf11c88, repaired in 3d2a75e), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-8-keeper-collects-and-renews-key": "built differently (bf11c88, bbd9f87): nobody is given a key; the keeper signs an AI app in on the Allow page with their password, merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-8-docs-member-ai-requests-keys-and-pause": "built (69cebf9), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-10-member-ai-placement-setting-server": "built (bf11c88), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-10-keeper-places-ai-in-rooms": "built (bf11c88), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-10-ui-member-ai-placement-switch": "built (bbd9f87), in Server Center > AI and not under Users, merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-20-docs-ai-reach-and-keeper-rank": "built (69cebf9), merged at 894f08a on 23 December; not in `main`, not live",
+  "ai-11-member-ai-wake-switches": "built (bf11c88, repaired in 3d2a75e), merged at 894f08a on 23 December; not in `main`, not live"
  },
  "tasks": {
   "q28-media-room-assign-refuses-staff-outside-private-chats": {
