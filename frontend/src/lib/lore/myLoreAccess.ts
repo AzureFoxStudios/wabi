@@ -23,11 +23,14 @@ export type LoreAccessDeps = {
 	changes?: (onChange: () => void, scope: () => LoreAccessScope | null) => () => void;
 	/** Several signals in a row make one question. */
 	waitMs?: number;
+	/** How long until it is tried again when there is no token yet. */
+	lateMs?: number;
 };
 
 export function createMyLoreAccess(deps: LoreAccessDeps) {
 	let scope: LoreAccessScope | null = null;
 	let account = '';
+	let role: string | null = null;
 	let request = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -37,23 +40,30 @@ export function createMyLoreAccess(deps: LoreAccessDeps) {
 			// Another server or account never keeps the previous answer. A new role of the same
 			// person keeps it until the new one is there.
 			if (key !== account) store.set({ state: 'loading' });
+			// A new status, picture or badge of this person changes no right.
+			const same = key === account && next.role === role && scope !== null;
 			account = key;
+			role = next.role;
 			scope = next;
+			if (same) return;
 			void load();
 		});
-		const stopChanges = deps.changes?.(refresh, () => scope);
+		const stopChanges = deps.changes?.(() => refresh(), () => scope);
 		return () => {
 			stop();
 			stopChanges?.();
 			clearTimeout(timer);
 			request += 1;
+			scope = null; // whoever looks next asks again: news was missed meanwhile
 		};
 	});
 
 	async function load(): Promise<void> {
 		const ticket = ++request;
-		const token = scope?.server && scope.accountId != null ? deps.token(scope.server) : null;
-		if (!token) return;
+		if (!scope?.server || scope.accountId == null) return;
+		const token = deps.token(scope.server);
+		// Signed in, but the key is not there yet, as while it is renewed.
+		if (!token) return refresh(deps.lateMs ?? 1000);
 		let answer: MyLoreAccess;
 		try {
 			const rights = await deps.load(token);
@@ -68,12 +78,12 @@ export function createMyLoreAccess(deps: LoreAccessDeps) {
 	}
 
 	/** Ask again soon. */
-	function refresh(): void {
+	function refresh(wait = deps.waitMs ?? 300): void {
 		clearTimeout(timer);
-		timer = setTimeout(() => void load(), deps.waitMs ?? 300);
+		timer = setTimeout(() => void load(), wait);
 	}
 
-	return { subscribe: store.subscribe, refresh };
+	return { subscribe: store.subscribe, refresh: () => refresh() };
 }
 
 type NewsSocket = { on: (event: string, fn: (payload?: unknown) => void) => void; off: (event: string, fn: (payload?: unknown) => void) => void };

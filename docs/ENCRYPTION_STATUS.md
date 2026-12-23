@@ -75,9 +75,9 @@ Proof:
 On the audit branch only. That such a group can be encrypted at all was chosen by the agent, the owner can change it.
 
 - The AI stays in the member list, gets no key, and can neither read encrypted messages nor post. It still sees what any member's app gets from the server: who wrote when, and the envelopes.
-- The app never turns encryption on by itself there. It says what happens to the AI, and a person presses the button. The server turns it on only when the request names exactly the AI accounts that are there; an older app keeps waiting and shuts nobody out unasked.
+- The app never turns encryption on by itself there. It says what happens to the AI, and a person presses the button. The server turns it on only when the request names exactly the AI accounts that are there; an older app keeps waiting and shuts nobody out unasked. This is about turning it on: an AI that is added to a conversation that is encrypted already gets no key either, and nobody is asked again; the line that says so is there afterwards (older apps do not have it).
 - What was server-readable before stays readable to the AI. If the account had a key from a time when it was a person's, it keeps what it had for that key period, until the next key.
-- Albums stay closed in an encrypted or pending conversation while an AI account is in it, because albums are server-readable.
+- Albums stay closed in an encrypted or pending conversation while an AI account is in it, because albums are server-readable; the server also refuses the AI the albums that were there before it came. A link to a picture that the AI already has is a file link like any other.
 - One person alone with an AI: nothing is encrypted. That chat waits for the person's own server-readable choice, as before.
 
 Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No outside review.

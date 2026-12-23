@@ -2874,7 +2874,17 @@ async fn a_group_with_an_ai_account_is_encrypted_without_it() {
     assert!(status == StatusCode::FORBIDDEN && body.to_string().contains("AI account"), "{body}");
     assert_eq!(room_status(&app, &state, one, ch).await.1["albumsAgreed"], false);
     state.wdb.remove_channel_member(ch, ai).await.unwrap();
-    assert_eq!(album().await.0, StatusCode::OK);
+    let (status, made) = album().await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+
+    // An AI that comes in later does not read the albums that are there already.
+    state.wdb.add_channel_member(ch, ai, MemberRole::Member).await.unwrap();
+    let id = made["album"]["id"].as_str().unwrap();
+    for path in [format!("/albums?scopeType=dm&scopeId={ch}"), format!("/albums/{id}"), format!("/albums/{id}/items")] {
+        let (status, body) = request(&app, Method::GET, &path, &key, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} {body}");
+        assert_eq!(request(&app, Method::GET, &path, &bearer(&state, two), Value::Null).await.0, StatusCode::OK, "{path}");
+    }
 }
 
 /// One person and an AI: encryption would leave them alone, so the chat waits for the

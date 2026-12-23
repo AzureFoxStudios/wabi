@@ -90,6 +90,22 @@ describe('the rights are asked again when they may have changed', () => {
 		one.stop();
 	});
 
+	test('news about the person that changes no right asks nothing, and a late token is waited for', async () => {
+		let token: string | null = null, asked = 0;
+		const scope = writable({ server: 'https://one.example', accountId: 7, role: 'member', guest: false });
+		const access = createMyLoreAccess({ scope, token: () => token, waitMs: 0, lateMs: 1, load: async () => { asked += 1; return ['lore.lock']; } });
+		const stop = access.subscribe(() => {});
+		await settled();
+		expect([asked, get(access).state]).toEqual([0, 'loading']);
+		token = 'here';
+		await settled();
+		expect([asked, get(access)]).toEqual([1, known('lore.lock')]);
+		for (let i = 0; i < 20; i += 1) scope.update((held) => ({ ...held }));
+		await settled();
+		expect(asked).toBe(1);
+		stop();
+	});
+
 	test('another account or server never keeps the answer of the one before', async () => {
 		let answer: () => Promise<string[] | null> = async () => ['lore.admin'];
 		const one = setup(() => answer());
