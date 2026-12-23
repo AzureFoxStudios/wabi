@@ -91,7 +91,7 @@ pub(super) async fn accounts(State(state): State<Arc<AppState>>, auth: AuthUser,
         }
         if staff {
             // What `remove-from-room` would answer this person now.
-            row["canRemove"] = json!(member_ai::staff_refusal(&state, auth.user_id, user.user_id as i64).await.is_none());
+            row["canRemove"] = json!(member_ai::staff_refusal_or_peer(&state, auth.user_id, user.user_id as i64, Some(crate::state::PeerAction::RemoveAiFromRoom)).await.is_none());
         }
         accounts.push(row);
     }

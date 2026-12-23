@@ -14,6 +14,8 @@ export async function waitForState(page, predicate, arg, { timeout = 30000, inte
     const late = new AbortController();
     const end = delay(timeout, 'no answer', { signal: late.signal }).catch(() => undefined);
     let value;
+    // A question asked just before the end has no answer either, so the last real one is told too.
+    let answer = 'none', answeredAt = performance.now();
     try {
         do {
             // page.evaluate explicitly awaits a returned Promise before serializing.
@@ -26,11 +28,12 @@ export async function waitForState(page, predicate, arg, { timeout = 30000, inte
                 throw error;
             });
             if (value === true) return;
+            if (value !== 'no answer') { answer = JSON.stringify(value) ?? String(value); answeredAt = performance.now(); }
             if (performance.now() >= deadline) break;
             await delay(Math.min(interval, deadline - performance.now()));
         } while (performance.now() < deadline);
     } finally { late.abort(); }
-    assert.fail(`Asynchronous condition did not become true within ${timeout} ms; last value: ${JSON.stringify(value)}; predicate: ${String(predicate)}`);
+    assert.fail(`Asynchronous condition did not become true within ${timeout} ms; last value: ${JSON.stringify(value)}; last answer of the page: ${answer}, ${Math.max(0, Math.round(deadline - answeredAt))} ms before the end; predicate: ${String(predicate)}`);
 }
 
 /** Run before browser acceptance so a broken wait cannot create false passes. */

@@ -33,7 +33,7 @@
 {#if chosen}
 	{#key context}
 		<LoreProjectWorkspace {compactHeader} channelKey={chosen.id} projectName={chosen.name} serverUrl={server} accountId={account}
-			roleName={$currentUser?.highestRole ?? ''} projects={projectPicker ? projects : []}
+			projects={projectPicker ? projects : []}
 			onSelectProject={projectPicker ? select : undefined} />
 	{/key}
 {:else}

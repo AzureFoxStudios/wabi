@@ -513,6 +513,8 @@ pub enum PeerAction {
     /// report, or end either. Not what the owner placed, nor what has no
     /// record of who placed it.
     ChannelRestriction,
+    /// Take another admin's own AI out of a community room both can open.
+    RemoveAiFromRoom,
 }
 
 /// How word filters (safety rules) treat an admin's own message: the owner's
@@ -1271,6 +1273,8 @@ impl AppState {
     /// refuses, it allows `actor` on `target` only if both rank exactly admin
     /// (2), they are different accounts, neither is the owner, and the owner's
     /// `staff_peer_actions` switch reads on (`admin_peer_actions_granted`).
+    /// A member's AI counts as its keeper here too, so the switch reaches the AI
+    /// of another admin, never the actor's own and never one of the owner's.
     ///
     /// It reads `owner_user_id`, so it must never be called from a fn that
     /// runs the payments admission (`PaymentAdmission` / `may_act_on` /
@@ -1282,6 +1286,10 @@ impl AppState {
         if self.outranks_with_owner(owner, actor, target).await {
             return true;
         }
+        let target = match crate::member_ai::behind(self, target).await {
+            Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+            Err(crate::member_ai::Unknown) => return false,
+        };
         if actor == target || owner == Some(target) || owner == Some(actor) {
             return false;
         }
@@ -1384,6 +1392,23 @@ impl AppState {
     /// fingerprint").
     pub async fn bot_blob_downloads_allowed(&self) -> bool {
         self.owner_switch_on_when_unset("bot_blob_downloads", "botsMayDownload").await
+    }
+
+    /// The owner's `erase_deleted_message_files` setting: whether the files of a
+    /// deleted message are also erased from the disk. Off when nothing is saved.
+    /// `None` when it cannot be read: nothing is erased then.
+    pub async fn deleted_message_files_are_erased(&self) -> Option<bool> {
+        let path = PathBuf::from(&self.config.data_dir).join("admin_policies.json");
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        let saved = crate::sidecar_store::from_object::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()?;
+        match saved.get("erase_deleted_message_files") {
+            None => Some(false),
+            Some(value) => value.get("eraseFromDisk").and_then(serde_json::Value::as_bool),
+        }
     }
 
     /// The owner's `member_ai_placement` setting ("Members may let their AI into

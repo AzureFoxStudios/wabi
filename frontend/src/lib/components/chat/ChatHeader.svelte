@@ -453,8 +453,8 @@
 		const target = document.getElementById(`message-${messageId}`);
 		closePop(false);
 		const still = document.documentElement.dataset.motion === 'reduce' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-		// Further back than the rows on screen: load it. A private chat has only what it has loaded.
-		if (!target && channelId && !conversation) { showMessage(channelId, messageId); return; }
+		// Further back than the rows on screen: load it.
+		if (!target && channelId) { showMessage(channelId, messageId); return; }
 		target?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
 	}
 

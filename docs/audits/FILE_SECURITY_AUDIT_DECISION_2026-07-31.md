@@ -203,5 +203,27 @@ stops its files being served. Built on that branch, not in `main`, not live:
 signed links that run out (the signed-URL project section 5 names), an owner
 switch that is on (as before) until the owner changes it, and a deleted message
 that closes its files. Room membership is still not checked when a file is read.
-A closed file is refused, not erased. What holds now is in
+A closed file is refused, not erased (see the next addendum). What holds now is in
 [the security model](../SECURITY-MODEL.md#who-can-open-an-uploaded-file).
+
+---
+
+## Addendum (2026-12-23): when bytes are erased, on the audit branch only
+
+About pictures that staff remove the owner wrote on 11 December 2026: "W2 I lean
+towards b. let's argue it's an nsfw image in sfw. why do you want the image? for
+security auditing? on paper you want to throw out the image asap right?" Two
+questions that followed were not answered: whether a file under an open report is
+erased at once, and whether the files of a deleted room stop opening. An agent
+chose, and the owner can change it:
+
+1. The files of a deleted room answer 410, except what something outside the
+   deleted rooms still uses. Nothing is erased by that.
+2. Erasing the files of a deleted message is a rule the owner switches on. It is
+   off everywhere until then. While it is on, a member's open report keeps the
+   file on the disk, closed, until the report is closed or its evidence ends.
+
+An erase takes the bytes out of this server's uploads folder and is written down
+with who caused it. Backups, other machines and people's own copies keep theirs.
+What exactly holds is in
+[the security model](../SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message).

@@ -161,7 +161,9 @@ export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStat
 /**
  * Encrypt future messages when every participant has an updated device.
  * Existing server-readable history remains readable; an explicit readable
- * choice on a new room is respected.
+ * choice on a new room is respected. With an AI account in the conversation the
+ * server keeps naming it as missing, so nothing is turned on here: it would shut the
+ * AI out for good, and a person decides that (`dm/aiAccountsInEncryption.ts`).
  */
 export async function prepareNewConversationEncryption(channelId: string): Promise<E2eeRoomStatus> {
 	await ensureE2eeDeviceRegistered();
@@ -223,8 +225,8 @@ export async function probeE2eeOnce(): Promise<void> {
  * Turn on E2EE for a conversation. Rekeys when the participant set changed.
  * Returns the fresh status. Callers show the actual setup failure to the user.
  */
-export async function turnOnE2ee(channelId: string): Promise<E2eeRoomStatus> {
-	return remember(channelId, await enableE2eeRoom(channelId));
+export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
+	return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts));
 }
 
 /** Rekey after membership changes (or when the server reports needsRekey). */

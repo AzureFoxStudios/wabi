@@ -367,7 +367,7 @@ describe('composer CSS (roles only, no override layers)', () => {
 
 describe('ChatMessagesPane: real states, one announcement each', () => {
 	test('a channel still fetching its history shows skeleton rows, not "No messages yet"', () => {
-		expect(pane).toContain('$: historyLoading = Boolean(currentChannel && $channelHistoryLoading[currentChannel]);');
+		expect(pane).toContain('$: historyLoading = Boolean($channelHistoryLoading[historyKey || currentChannel]);');
 		const loading = pane.indexOf('{#if roomEmpty && historyLoading}');
 		const empty = pane.indexOf('{:else if roomEmpty}');
 		expect(loading).toBeGreaterThan(-1);

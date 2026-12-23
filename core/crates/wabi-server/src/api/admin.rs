@@ -769,6 +769,7 @@ fn policy_default(key: &str) -> Value {
         "guest_access_opening" => json!({ "adminsMayOpen": false }),
         "upload_links" => super::upload_links::defaults(),
         "bot_blob_downloads" => json!({ "botsMayDownload": true }),
+        "erase_deleted_message_files" => json!({ "eraseFromDisk": false }),
         "bots_paused" => json!({ "paused": false }),
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
         "bot_wake" => json!({ "ownerBotsWakeEachOther": true, "memberAisWakeOwnerBots": false }),
@@ -854,6 +855,7 @@ fn strict_policies(actor: i64, at: &str) -> serde_json::Map<String, Value> {
         ("account_names", json!({ "refuseLookAlikes": true })),
         ("guest_access_opening", json!({ "adminsMayOpen": false })),
         ("bot_blob_downloads", json!({ "botsMayDownload": false })),
+        ("erase_deleted_message_files", json!({ "eraseFromDisk": false })),
         ("bots_paused", json!({ "paused": true })),
         ("bot_activity_log", json!({ "keepPrivateChatIds": false })),
         ("bot_wake", json!({ "ownerBotsWakeEachOther": false, "memberAisWakeOwnerBots": false })),
@@ -1022,6 +1024,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "account_names"
             | "guest_access_opening"
             | "bot_blob_downloads"
+            | "erase_deleted_message_files"
             | "bots_paused"
             | "bot_activity_log"
             | "bot_wake"
@@ -1072,6 +1075,13 @@ struct AccountNamesInput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct BotBlobDownloadsInput {
     bots_may_download: bool,
+}
+
+/// The only body the owner may send for `erase_deleted_message_files`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct EraseDeletedMessageFilesInput {
+    erase_from_disk: bool,
 }
 
 /// The only body the owner may send for `bots_paused`.
@@ -1717,7 +1727,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "erase_deleted_message_files" | "bots_paused" | "bot_activity_log" | "bot_wake" | "member_ai_placement" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling" | "guest_access_opening" | "upload_links");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1881,6 +1891,46 @@ async fn save_policy(
         tracing::info!(actor, bots_may_download = requested, "bot_blob_downloads setting saved");
         if let Some(io) = state.socket_io() {
             let _ = io.broadcast().emit("bot-blob-downloads-updated", &json!({})).await;
+        }
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "erase_deleted_message_files" {
+        let requested = match serde_json::from_value::<EraseDeletedMessageFilesInput>(input.config.clone()) {
+            Ok(input) => input.erase_from_disk,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, r#"Send {"eraseFromDisk": true|false}"#),
+        };
+        // Asked before the settings are locked: a sign-out may be waiting for them.
+        let proof = require_fresh_stepup(&headers, &state, actor).await;
+        let mut guard: tokio::sync::RwLockWriteGuard<'_, PolicyStore> = store.write().await;
+        // A value that is missing or malformed counts as off, as it does when a file would go.
+        let current = match guard.get(&key) {
+            Ok(value) => value.as_ref().and_then(|value| value.get("eraseFromDisk")).and_then(Value::as_bool).unwrap_or(false),
+            Err(error) => return policy_unavailable(&error),
+        };
+        if requested && !current {
+            if let Err(refusal) = proof {
+                return refusal;
+            }
+            // Files that waited when it was last on stay where they are.
+            if !state.pending_closings.forget_waiting() {
+                return policy_unavailable(&anyhow::anyhow!("the list of files that wait to be erased could not be saved"));
+            }
+        }
+        let value = json!({
+            "eraseFromDisk": requested,
+            "changedBy": actor,
+            "changedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Err(error) = guard.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        drop(guard);
+        if !requested {
+            state.pending_closings.forget_waiting();
+        }
+        tracing::warn!(actor, erase_from_disk = requested, "erase_deleted_message_files setting saved");
+        if let Some(io) = state.socket_io() {
+            let _ = io.broadcast().emit("erase-deleted-files-updated", &json!({})).await;
         }
         return Json(json!({ "key": key, "config": value })).into_response();
     }

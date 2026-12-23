@@ -3,7 +3,9 @@
 	Picking a row only selects it; nothing is sent until the button is pressed.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { channels } from '$lib/socket';
+	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
 	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
 	import BaseModal from './BaseModal.svelte';
@@ -19,10 +21,19 @@
 		/** Offers a line of the sender's own to go with it. */
 		note?: boolean;
 		overlayZIndex?: string;
+		/** What is being sent, when one line does not say it. */
+		preview?: Snippet;
+		/** False while there is nothing to send. */
+		ready?: boolean;
+		/** Off where the search field would raise a phone's keyboard over the preview. */
+		focusSearch?: boolean;
+		/** Leaves out channels this cannot go to. */
+		fits?: (channel: Channel) => boolean;
+		nameOf?: (channel: Channel) => string;
 		onpick: (channelId: string, note: string) => void | Promise<void>;
 		onclose: () => void;
 	}
-	let { title, what = '', action, except = null, note = false, overlayZIndex, onpick, onclose }: Props = $props();
+	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
 
 	let query = $state('');
 	let words = $state('');
@@ -30,7 +41,7 @@
 	let busy = $state(false);
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type) && channel.name.toLowerCase().includes(wanted));
+		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 
@@ -38,15 +49,16 @@
 		event.preventDefault();
 		// Enter in the search box takes the only match.
 		const id = target?.id ?? (rows.length === 1 ? rows[0].id : null);
-		if (!id || busy) return;
+		if (!id || busy || !ready) return;
 		busy = true;
 		try { await onpick(id, words.trim()); } finally { busy = false; }
 	}
 </script>
 
-<BaseModal isOpen onClose={onclose} size="sm" padded {title} {overlayZIndex} initialFocus="#channel-picker-search">
+<BaseModal isOpen onClose={onclose} size="sm" padded {title} {overlayZIndex} initialFocus={focusSearch ? '#channel-picker-search' : null}>
 	<form id="channel-picker" onsubmit={send}>
 		{#if what}<p class="what">{what}</p>{/if}
+		{@render preview?.()}
 		<label class="w-field"><Icon name="search" /><input id="channel-picker-search" type="search" placeholder={$_('channel_picker.search')} aria-label={$_('channel_picker.search')} bind:value={query} /></label>
 		<div class="rows" role="radiogroup" aria-label={$_('channel_picker.channels')}>
 			{#each rows as channel (channel.id)}
@@ -54,7 +66,7 @@
 				<label class="row" class:on={chosen === channel.id}>
 					<input class="sr-only" type="radio" name="channel" value={channel.id} bind:group={chosen} />
 					<span class="row__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>
-					<span class="row__name">{channel.name}</span>
+					<span class="row__name">{nameOf(channel)}</span>
 					{#if chosen === channel.id}<Icon name="check" size={16} />{/if}
 				</label>
 			{:else}<p class="none">{$_('channel_picker.none')}</p>{/each}
@@ -63,7 +75,7 @@
 	</form>
 	<footer class="w-dialog__foot" slot="footer">
 		<button type="button" class="w-btn w-btn--quiet" onclick={onclose}>{$_('common.cancel')}</button>
-		<button type="submit" form="channel-picker" class="w-btn w-btn--primary" disabled={busy || !target}>{action}</button>
+		<button type="submit" form="channel-picker" class="w-btn w-btn--primary" disabled={busy || !ready || !target}>{action}</button>
 	</footer>
 </BaseModal>
 

@@ -70,6 +70,13 @@ pub struct InspectionReceipt {
     pub read_model_compared: bool,
     /// Why the read model was not compared, when it was not.
     pub read_model_note: Option<String>,
+    /// Core projections that were NOT compared, one sentence each. Empty when
+    /// every one was. A projection is left out when the snapshot was saved by a
+    /// build that counted it another way, or when its saved counts were kept
+    /// because the log no longer holds the whole history
+    /// (`engine::core_projections`): a replay then differs for a known reason,
+    /// and this inspection says nothing about those rows.
+    pub projections_left_out: Vec<String>,
 }
 
 /// Rebuilt view for typed read assertions. It has no durable mutation handle.
@@ -111,6 +118,8 @@ struct SavedView {
     #[serde(default)]
     #[allow(dead_code)]
     incomplete_log_below: Option<u64>,
+    #[serde(default)]
+    core_projections: super::core_projections::CoreMarks,
     indexes: Vec<(String, Vec<SavedEntry>)>,
 }
 #[derive(Deserialize)]
@@ -165,6 +174,7 @@ fn read_saved_view(root: &Path, limits: &InspectionLimits) -> Result<ProjectionS
         }
     }
     state.set_applied_commit_seq(saved.watermark);
+    state.set_core_marks(saved.core_projections);
     Ok(state)
 }
 
@@ -491,10 +501,18 @@ pub async fn inspect_frozen_locked(
         }
     };
     let read_model_compared = read_model_present && read_model_note.is_none();
+    let left_out = super::core_projections::not_comparable(&saved.core_marks());
+    let left_out_indexes: Vec<&str> =
+        left_out.iter().flat_map(|(projection, _)| projection.indexes).copied().collect();
+    let projections_left_out: Vec<String> = left_out.into_iter().map(|(_, note)| note).collect();
+    for note in &projections_left_out {
+        tracing::warn!("offline inspection leaves out a projection: {note}");
+    }
     let saved_fingerprint = saved.content_fingerprint_of(
         limits.max_entries,
         limits.max_file_bytes,
         read_model_compared,
+        &left_out_indexes,
     )?;
     let state = Arc::new(ProjectionState::new());
     let barrier = LinearizabilityBarrier::new(state.clone());
@@ -516,10 +534,15 @@ pub async fn inspect_frozen_locked(
     .await
     .map_err(|_| refused("inspection replay deadline elapsed"))??;
     let rebuilt = state.content_fingerprint(limits.max_entries, limits.max_file_bytes)?;
-    let comparable = if read_model_compared {
+    let comparable = if read_model_compared && left_out_indexes.is_empty() {
         rebuilt.clone()
     } else {
-        state.content_fingerprint_of(limits.max_entries, limits.max_file_bytes, false)?
+        state.content_fingerprint_of(
+            limits.max_entries,
+            limits.max_file_bytes,
+            read_model_compared,
+            &left_out_indexes,
+        )?
     };
     if comparable != saved_fingerprint || barrier.current() != expected_seq {
         return Err(refused(
@@ -551,6 +574,7 @@ pub async fn inspect_frozen_locked(
             read_model_present,
             read_model_compared,
             read_model_note,
+            projections_left_out,
         },
     })
 }

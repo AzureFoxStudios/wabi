@@ -8,6 +8,7 @@ use crate::auth_extractor::AuthUser;
 use crate::bot_surface_limits::{admit_forum_post, admit_write};
 use crate::bot_work_log::{self, Target};
 use crate::error::AppError;
+use crate::forum_votes;
 use crate::state::AppState;
 use wabidb::engine::wabi_store::WabiStore;
 
@@ -101,6 +102,7 @@ pub(super) async fn list_threads(
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(&state, auth.user_id, threads.iter().map(|thread| thread.author_user_id as i64)).await;
     }
+    let threads = forum_votes::views(&state, &auth, &channel_id, threads).await?;
     Ok(Json(json!({ "threads": threads })))
 }
 
@@ -148,7 +150,7 @@ pub(super) async fn create_thread(
             .ok_or_else(|| {
                 AppError::Internal("thread created but not found in projection".into())
             })?;
-        Ok(Json(json!(post)))
+        Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }
 
@@ -163,6 +165,7 @@ pub(super) async fn list_posts(
     if auth.is_guest {
         crate::socketio::name_authors_for_guest(&state, auth.user_id, posts.iter().map(|post| post.author_user_id as i64)).await;
     }
+    let posts = forum_votes::views(&state, &auth, &channel_id, posts).await?;
     Ok(Json(json!({ "posts": posts })))
 }
 
@@ -216,7 +219,7 @@ pub(super) async fn create_post(
             .ok_or_else(|| {
                 AppError::Internal("post created but not found in projection".into())
             })?;
-        Ok(Json(json!(post)))
+        Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }
 
@@ -291,7 +294,7 @@ async fn update_post(
             .get_forum_post(&channel_id, &thread_id, &post_id)
             .await?
             .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
-        Ok(Json(json!(post)))
+        Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }
 
@@ -348,43 +351,42 @@ async fn vote_post(
     if auth.is_guest {
         return Err(AppError::Forbidden("Guests cannot vote on forum posts".into()));
     }
-    // Owner's answer K4: votes of AIs wait until an account's vote counts once.
-    // Not in the bot log: nothing was asked about the room yet.
-    if auth.is_bot {
-        return Err(AppError::Forbidden("AI accounts cannot vote on forum posts yet".into()));
-    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
-    let operation_state = state.clone();
-    admission
-        .run(&operation_state, async move {
-            crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_vote").await?;
-            let _thread = thread_locks()
-                .lock(&format!("{channel_id}:{thread_id}"))
-                .await;
-            live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
-            if !matches!(payload.direction.as_str(), "up" | "down") {
-                return Err(AppError::BadRequest(
-                    "Vote direction must be up or down".into(),
-                ));
-            }
-            state
-                .wdb
-                .vote_forum_post(
-                    &channel_id,
-                    &thread_id,
-                    &post_id,
-                    &payload.direction,
-                    auth.user_id as u64,
-                )
-                .await?;
-            let post = state
-                .wdb
-                .get_forum_post(&channel_id, &thread_id, &post_id)
-                .await?
-                .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
-            Ok(Json(json!(post)))
-        })
-        .await
+    let (log_state, caller, room) = (state.clone(), auth.clone(), channel_id.clone());
+    let target = Target::Known("forum_post", post_id.clone());
+    bot_work_log::run(&log_state, &caller, admission, &room, "forum_post_voted", target, async move {
+        crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "forum_vote").await?;
+        let _thread = thread_locks()
+            .lock(&format!("{channel_id}:{thread_id}"))
+            .await;
+        let existing = live_post(&state, &auth, &channel_id, &thread_id, &post_id).await?;
+        if !matches!(payload.direction.as_str(), "up" | "down") {
+            return Err(AppError::BadRequest(
+                "Vote direction must be up or down".into(),
+            ));
+        }
+        admit_write(&state, &auth, &channel_id).await?;
+        // The same vote again changes nothing, so nothing is written.
+        if forum_votes::vote_of(&state, &existing, auth.user_id as u64).as_deref() == Some(payload.direction.as_str()) {
+            return Ok(Json(forum_votes::view(&state, &auth, existing).await?));
+        }
+        state
+            .wdb
+            .vote_forum_post(
+                &channel_id,
+                &thread_id,
+                &post_id,
+                &payload.direction,
+                auth.user_id as u64,
+            )
+            .await?;
+        let post = state
+            .wdb
+            .get_forum_post(&channel_id, &thread_id, &post_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
+        Ok(Json(forum_votes::view(&state, &auth, post).await?))
+    }).await
 }
 
 async fn mark_solution(
@@ -423,7 +425,7 @@ async fn mark_solution(
             .get_forum_post(&channel_id, &thread_id, &post_id)
             .await?
             .ok_or_else(|| AppError::NotFound("forum post not found".into()))?;
-        Ok(Json(json!(post)))
+        Ok(Json(forum_votes::view(&state, &auth, post).await?))
     }).await
 }
 

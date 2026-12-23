@@ -2,7 +2,7 @@
 // difference no rule here covers is a finding. Keep the rules narrow: name the
 // door, the place in the answer, and where it can be told the new value.
 // Before the next update, empty `update`, `back` and `restore`, run, and fill
-// them again from the documents: these are the differences of f66c6aa -> d892d7b.
+// them again from the documents: these are the differences of f66c6aa -> 97b0fa6.
 
 /** A rule by door and place; `now`/`was` are what the values must look like. */
 const rule = (text, doc, door, where, { now, was, who, room, shows } = {}) => ({
@@ -50,6 +50,8 @@ const update = [
 	rule('a timeout counts in every community room, so also on the Assistant page of a project', 'docs/PROJECT_STATUS.md, mutes and timeouts', /^\/api\/projects\/<room>\/(runs|workers)$/, /./, { who: /^member_05$/, now: value => value === undefined || value === 403 || value === 'timed_out' || value === 'Forbidden' || /^You are timed out|^\d{4}-\d\d-\d\dT/.test(value) }),
 	rule('a room that somebody may not see because of its role answers like one that is not there', 'docs/SECURITY-MODEL.md, hidden rooms', /^\/api\/.*<room>/, /^(status|body\.(error|type))$/, { room: R => [R.members_only, R.mods_only, R.admins_only], ...LIKE_MISSING }),
 	rule('a room with a role people pick for themselves is known to members only', 'docs/SECURITY-MODEL.md, hidden rooms', /^\/api\/.*<room>/, /^(status|body\.(error|type))$/, { who: /^(guest|bot_)/, room: R => [R.role_room], ...LIKE_MISSING }),
+	rule('a forum post says whose votes its score holds, and which is yours', 'docs/SECURITY-MODEL.md, forum votes', /^\/api\/forum\/<room>\/threads/, /\.(ai_votes_(up|down|left_out)|unattributed_(up|down)|my_vote)$/, { was: nothing }),
+	rule('repeated presses by one account count once', 'docs/deployment/BACKUP_AND_RECOVERY.md, forum scores across the update', /^\/api\/forum\/<room>\/threads/, /\.votes_(up|down)$/, { was: many => many === 5, now: many => many === 1 }),
 	{ text: 'a door that only the new version has', doc: 'docs/audits/authz-routes.json', applies: newDoor }
 ];
 
@@ -68,14 +70,18 @@ const back = [
 	rule('anybody can read the Reference Desk without signing in', 'docs/deployment/BACKUP_AND_RECOVERY.md, who handles reports', /^\/api\/public\/frontend-app-metadata$/, /^body\.desk/, { who: /^(member_08|bot_off|nobody)$/, was: nothing })
 ];
 
-export const announced = { bySelf, update, back, usedMeanwhile: [], restore: [...bySelf, rule('the restore signed the guests out, so nobody is online yet', 'docs/deployment/BACKUP_AND_RECOVERY.md, restore', /^\/api\/admin\/stats$/, /^body\.(overview\.onlineUsers|statusDistribution\.)/)] };
+/** Back before anybody used the new version: the old one shows what it did, but for the scores that were counted once more. */
+const backAtOnce = [...bySelf, rule('the old version shows the newer forum scores', 'docs/deployment/BACKUP_AND_RECOVERY.md, forum scores across the update', /^\/api\/forum\/<room>\/threads/, /\.votes_(up|down)$/, { was: many => many === 5, now: many => many === 1 })];
+
+export const announced = { bySelf, update, back, backAtOnce, usedMeanwhile: [], restore: [...bySelf, rule('the restore signed the guests out, so nobody is online yet', 'docs/deployment/BACKUP_AND_RECOVERY.md, restore', /^\/api\/admin\/stats$/, /^body\.(overview\.onlineUsers|statusDistribution\.)/)] };
 
 /** Rows of the database that may differ, as `table gone|changed|added`. */
-export const announcedRows = { update: {}, used: {
+const VOTES = 'one vote per account: a row for each voter, and the score that held repeats';
+export const announcedRows = { update: { 'forum_votes added': { count: 6, text: VOTES }, 'forum_posts changed': { count: 1, text: VOTES } }, used: {
 	// What stillWorks() in rehearse.mjs writes, to the number.
 	'messages added': { count: 4, text: 'people wrote' }, 'message_versions added': { count: 4, text: 'people wrote' }, 'forum_posts added': { count: 1, text: 'people wrote' }, 'wiki_pages added': { count: 1, text: 'people wrote' },
 	'project_tasks added': { count: 1, text: 'people wrote' }, 'project_task_history added': { count: 1, text: 'people wrote' }, 'auth_revocations_v1 added': { count: 1, text: 'a sign-in was renewed' }
 }, restore: { 'auth_revocations_v1 changed': { count: 1, text: 'the restore signs everybody out' } } };
 
 /** Side files that may differ, as a pattern of the line stored.mjs writes. */
-export const announcedFiles = { update: [], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };
+export const announcedFiles = { update: [{ line: /^seen_files\.json is new$/ }], used: [{ line: /^bot_audit\.jsonl has more lines$/ }], restore: [{ line: /^jwt_secret lost or changed a line$/ }] };

@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
-import { channelMessages } from '$lib/socket';
+import { _removeOptimisticMessage, addOwnRow } from '$lib/messageStore';
 import {
 	buildPlaceDirectionsLabel,
 	buildPlaceMessageEntity,
@@ -142,37 +142,31 @@ export async function pushLocalDirectionsCard(
 				]
 			: [];
 
-	channelMessages.update((state) => ({
-		...state,
-		[targetChannelId]: [
-			...(state[targetChannelId] || []),
-			{
-				id: messageId,
-				user: 'Directions',
-				userId: 'local-directions',
-				text,
-				timestamp: Date.now(),
-				type: 'text',
-				entities,
-				localCard: {
-					kind: 'directions',
-					placeId: resolved.place.id,
-					placeLabel: directionLabel,
-					poiId: resolved.poi?.id,
-					poiLabel: resolved.poi?.name,
-					layerId: resolved.poi?.layerId,
-					layerLabel: resolvedLayerLabel || undefined,
-					building: resolved.place.building || undefined,
-					floor: resolved.place.floor || undefined,
-					coordinates: coordinates || undefined,
-					externalUrl: external?.url,
-					externalLabel: external?.label,
-					originCoordinates: origin ? `${origin.lat.toFixed(5)}, ${origin.lon.toFixed(5)}` : undefined,
-					expiresAt
-				}
-			}
-		]
-	}));
+	addOwnRow(targetChannelId, {
+		id: messageId,
+		user: 'Directions',
+		userId: 'local-directions',
+		text,
+		timestamp: Date.now(),
+		type: 'text',
+		entities,
+		localCard: {
+			kind: 'directions',
+			placeId: resolved.place.id,
+			placeLabel: directionLabel,
+			poiId: resolved.poi?.id,
+			poiLabel: resolved.poi?.name,
+			layerId: resolved.poi?.layerId,
+			layerLabel: resolvedLayerLabel || undefined,
+			building: resolved.place.building || undefined,
+			floor: resolved.place.floor || undefined,
+			coordinates: coordinates || undefined,
+			externalUrl: external?.url,
+			externalLabel: external?.label,
+			originCoordinates: origin ? `${origin.lat.toFixed(5)}, ${origin.lon.toFixed(5)}` : undefined,
+			expiresAt
+		}
+	});
 
 	void openPreferredMapSurface(resolved.place.id, {
 		layerId: resolved.poi?.layerId || null,
@@ -180,10 +174,7 @@ export async function pushLocalDirectionsCard(
 	});
 
 	const timeoutHandle = window.setTimeout(() => {
-		channelMessages.update((state) => ({
-			...state,
-			[targetChannelId]: (state[targetChannelId] || []).filter((message) => message.id !== messageId)
-		}));
+		_removeOptimisticMessage(targetChannelId, messageId);
 		localDirectionsTimeouts.delete(messageId);
 	}, LOCAL_DIRECTIONS_TTL_MS);
 	localDirectionsTimeouts.set(messageId, timeoutHandle);

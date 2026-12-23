@@ -9,7 +9,7 @@ import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 import { accountTokenSubject } from '$lib/apiRequest';
 import { ensureFreshAccessToken, tryRefresh } from '$lib/api/authRefresh';
 import { getAuthToken, isTemporaryGuestSession, onAuthSessionCleared } from '$lib/authSession';
-import { listenAsMain, tokenMark, type Reply } from './windowLink';
+import { listenAsMain, tokenMark, type Reply, type ToMain } from './windowLink';
 
 interface PanelWindow {
 	id: string;
@@ -71,6 +71,23 @@ async function lend(server: string, refused: string): Promise<{ token: string | 
 	return { token: token && tokenMark(token) !== refused ? token : null, ended: !token || (guest && wasCurrent && !renewed), guest };
 }
 
+/** The save window for a file of a listed window. It belongs to this window, so this one comes forward for it. */
+async function saveFor(message: Extract<ToMain, { type: 'save' }>, reply: Reply): Promise<void> {
+	const entry = get(windows).find((candidate) => candidate.id === message.id);
+	if (!entry || !isDesktopTauri()) return reply({ type: 'saved', request: message.request, result: null });
+	reply({ type: 'saving', request: message.request });
+	let result: unknown = null;
+	try {
+		await showMain();
+		const { invoke } = await import('@tauri-apps/api/core');
+		result = await invoke('workspace_export_file', { input: message.input });
+	} catch {
+		// The reason can hold a path, so it is not written down.
+	}
+	reply({ type: 'saved', request: message.request, result });
+	focusPanelWindow(entry.panelId);
+}
+
 /**
  * Answer the windows opened from here for as long as the app runs. `dock` puts a panel back beside
  * the page; `openNotes` shows the notes page, at one note when it is named.
@@ -90,6 +107,10 @@ export function startPanelWindows(dock: (panelId: string) => void, openNotes?: (
 			const held = base ? getAuthToken(base) : null;
 			if (message.account !== undefined && held && accountTokenSubject(held) !== message.account) return reply({ type: 'ended', server: message.server });
 			windows.update((all) => [...all.filter((entry) => entry.id !== message.id), { id: message.id, panelId: message.panelId, server: message.server, reply, source }]);
+			return;
+		}
+		if (message.type === 'save') {
+			void saveFor(message, reply);
 			return;
 		}
 		if (message.type === 'navigate') {

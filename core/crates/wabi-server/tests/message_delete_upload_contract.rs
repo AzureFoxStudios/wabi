@@ -1,7 +1,8 @@
 //! Deleting a message closes its files: each answers 410 "removed" from then
 //! on. Only files its author uploaded into that very room, and only those that
-//! nothing else uses. The bytes stay on the disk. All accounts, rooms and files
-//! are made up.
+//! nothing else uses. The bytes stay on the disk unless the owner's rule says to
+//! erase them (`message_file_erase_contract`). All accounts, rooms and files are
+//! made up.
 #[path = "fixtures/private_chat_server.rs"]
 mod private_chat_server;
 #[path = "fixtures/socket_connect.rs"]

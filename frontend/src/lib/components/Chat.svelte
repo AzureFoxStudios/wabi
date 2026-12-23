@@ -26,7 +26,6 @@
 		channelHistoryLoading,
 		channelHasNewerHistory,
 		channelHistoryFailed,
-		loadNewerHistory,
 		loadLatestHistory,
 		loadOlderMessages,
 		channelLoadingOlder,
@@ -69,8 +68,8 @@
 	import { formatTypingUsers, getVisibleTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
 	import { isNearMessageBottom } from '$lib/messageViewport';
-	import { keepAround, registerHistoryView, showMessage } from '$lib/messagePagination';
-	import { createHistoryView } from '$lib/historyView';
+	import { keepAround, showMessage } from '$lib/messagePagination';
+	import { createHistoryReader } from '$lib/historyView';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 
 	const dispatch = createEventDispatcher();
@@ -111,10 +110,25 @@
 		projectChannelMode = mode;
 	}
 
+	// Reading back: this view of the room has rows of its own and says where its reader is.
+	$: channelPages = channelUsesChatStream && !isLiveChannel;
+	const historyReader = createHistoryReader({
+		center: surface !== 'companion',
+		container: () => chatContainer,
+		following: () => followLatestMessages,
+		follow: (latest) => { followLatestMessages = latest; },
+		gathers: () => Boolean(searchInput.trim()),
+		endSearch
+	});
+	/** Whose rows are shown: this view's own, or the latest end of a room that has no pages. */
+	let historyKey = '';
+	$: historyKey = historyReader.read(channelPages ? viewChannelId : '') || viewChannelId;
+	onDestroy(() => historyReader.stop());
+
 	// Scoped per-channel store: re-emits only when THIS channel's array
 	// changes (god-store fix) — other channels' traffic no longer recomputes
 	// the message list / pinned filter chain below.
-	$: messagesForChannel = channelMessagesStore(viewChannelId);
+	$: messagesForChannel = channelMessagesStore(historyKey);
 	$: messages = $messagesForChannel || [];
 	$: pinnedMessages = pinnedIn(messages, $channelPins[viewChannelId]);
 	$: currentChannelData = $channels.find(ch => ch.id === viewChannelId);
@@ -215,20 +229,20 @@
 	}
 
 	// The search is over: what it gathered is let go again before the whole stream is drawn.
-	let searchedChannelId = '';
-	$: if (searchInput.trim()) searchedChannelId = viewChannelId;
-	else if (searchedChannelId) {
-		const channelId = searchedChannelId;
-		searchedChannelId = '';
-		keepAround(channelId, null);
+	let searchedKey = '';
+	$: if (searchInput.trim()) searchedKey = historyKey;
+	else if (searchedKey) {
+		const key = searchedKey;
+		searchedKey = '';
+		keepAround(key, null);
 		// The results stood elsewhere in the room; the stream goes on at its end.
-		if (channelId === viewChannelId) { followLatestMessages = true; void scrollToBottom(true); }
+		if (key === historyKey) { followLatestMessages = true; void scrollToBottom(true); }
 	}
 	/** A result, shown among the messages it stands in. */
-	const showResult = (messageId: string): void => showMessage(viewChannelId, messageId);
+	const showResult = (messageId: string): void => showMessage(historyKey, messageId);
 	function endSearch(): void {
 		if (companion) return;
-		searchedChannelId = '';
+		searchedKey = '';
 		setChatSearchQuery('');
 	}
 
@@ -237,13 +251,13 @@
 	$: if (!searchInput.trim()) fullHistorySearchStatus = '';
 	$: searchBackfillBusy =
 		Boolean(searchInput.trim()) && Boolean(currentChannelData?.persistMessages) &&
-		(($channelHistoryLoading[viewChannelId] || false) || ($channelLoadingOlder[viewChannelId] || false));
+		(($channelHistoryLoading[historyKey] || false) || ($channelLoadingOlder[viewChannelId] || false));
 	$: {
 		if (searchInput.trim() && currentChannelData?.persistMessages && viewChannelId && !isFullHistorySearchRunning) {
 			const now = Date.now();
 			if (now - lastSearchBackfillAt >= SEARCH_BACKFILL_THROTTLE_MS) {
-				const { hasMoreServer, serverLoading, hasMoreArchive, archiveLoading } = getChannelHistoryFlags(viewChannelId);
-				if (hasMoreServer && !serverLoading) { lastSearchBackfillAt = now; loadOlderHistory(viewChannelId); }
+				const { hasMoreServer, serverLoading, hasMoreArchive, archiveLoading } = getChannelHistoryFlags(historyKey);
+				if (hasMoreServer && !serverLoading) { lastSearchBackfillAt = now; loadOlderHistory(historyKey); }
 				else if (hasMoreArchive && !archiveLoading) { lastSearchBackfillAt = now; void loadOlderMessages(viewChannelId); }
 			}
 		}
@@ -258,42 +272,9 @@
 		followLatestMessages = true;
 	}
 
-	// Reading back: this view of the room says where its reader is (messagePagination.ts).
-	$: channelPages = channelUsesChatStream && !isLiveChannel;
-	const historyView = createHistoryView({
-		container: () => chatContainer,
-		following: () => followLatestMessages,
-		follow: (latest) => { followLatestMessages = latest; },
-		gathers: () => Boolean(searchInput.trim()),
-		endSearch
-	});
-	let leaveHistory = () => {};
-	let historyChannelId = '';
-	$: if ((channelPages ? viewChannelId : '') !== historyChannelId) {
-		historyChannelId = channelPages ? viewChannelId : '';
-		leaveHistory();
-		// The room before this one may have been read far back; this one starts at its end.
-		if (historyChannelId) followLatestMessages = true;
-		leaveHistory = historyChannelId ? registerHistoryView(historyChannelId, historyView) : () => {};
-	}
-	onDestroy(() => leaveHistory());
-
-	let lastScrollTop = 0;
-	/** Load on before the reader meets the end of the rows, in the direction they are going. */
-	function loadAtEdges(target: HTMLElement): void {
-		const up = target.scrollTop < lastScrollTop;
-		const down = target.scrollTop > lastScrollTop;
-		lastScrollTop = target.scrollTop;
-		if (!channelPages || chatSurface !== 'messages' || searchInput.trim()) return;
-		if ($channelHistoryLoading[viewChannelId] || $channelHistoryFailed[viewChannelId]) return;
-		const near = Math.max(400, target.clientHeight);
-		if (up && target.scrollTop < near && $channelHasMoreHistory[viewChannelId]) loadOlderHistory(viewChannelId);
-		else if (down && target.scrollHeight - target.scrollTop - target.clientHeight < near && $channelHasNewerHistory[viewChannelId]) loadNewerHistory(viewChannelId);
-	}
-
 	function handleConversationScroll(target: HTMLElement): void {
-		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[viewChannelId];
-		loadAtEdges(target);
+		followLatestMessages = isNearMessageBottom(target) && !$channelHasNewerHistory[historyKey];
+		if (chatSurface === 'messages' && !searchInput.trim()) historyReader.scrolled(target);
 		// The composer is structural phone UI. Reading/scrolling messages must
 		// never make the user hunt for the input box again.
 		if ($isMobile) composerVisible = true;
@@ -310,6 +291,7 @@
 		if (!searchInput.trim() || !canGatherHistory || !viewChannelId) return;
 		if (isFullHistorySearchRunning) return;
 		const channelId = viewChannelId;
+		const key = historyKey;
 		const querySnapshot = searchInput.trim();
 		isFullHistorySearchRunning = true;
 		fullHistorySearchAbortRequested = false;
@@ -317,17 +299,17 @@
 		fullHistorySearchStatus = get(_)('chat.search.status.scanning');
 		try {
 			// Somebody far back holds a part from the middle: a search begins at the latest message.
-			if ($channelHasNewerHistory[channelId]) { loadLatestHistory(channelId); await waitForHistoryIdle(channelId); }
+			if ($channelHasNewerHistory[key]) { loadLatestHistory(key); await waitForHistoryIdle(key); }
 			for (let i = 0; i < MAX_FULL_HISTORY_SEARCH_PAGES; i += 1) {
 				if (fullHistorySearchAbortRequested) { fullHistorySearchStatus = get(_)('chat.search.status.stopped'); return; }
-				if (viewChannelId !== channelId || searchInput.trim() !== querySnapshot) { fullHistorySearchStatus = get(_)('chat.search.status.changed'); return; }
-				const flags = getChannelHistoryFlags(channelId);
-				if (flags.serverLoading || flags.archiveLoading) { await waitForHistoryIdle(channelId); continue; }
-				if ($channelHistoryFailed[channelId] && fullHistorySearchPagesLoaded > 0) { fullHistorySearchStatus = get(_)('messages.pagination.failed_older'); return; }
-				if (flags.hasMoreServer) { loadOlderHistory(channelId); fullHistorySearchPagesLoaded += 1; }
+				if (historyKey !== key || searchInput.trim() !== querySnapshot) { fullHistorySearchStatus = get(_)('chat.search.status.changed'); return; }
+				const flags = getChannelHistoryFlags(key);
+				if (flags.serverLoading || flags.archiveLoading) { await waitForHistoryIdle(key); continue; }
+				if ($channelHistoryFailed[key] && fullHistorySearchPagesLoaded > 0) { fullHistorySearchStatus = get(_)('messages.pagination.failed_older'); return; }
+				if (flags.hasMoreServer) { loadOlderHistory(key); fullHistorySearchPagesLoaded += 1; }
 				else if (flags.hasMoreArchive) { await loadOlderMessages(channelId); fullHistorySearchPagesLoaded += 1; }
 				else { fullHistorySearchStatus = get(_)('chat.search.status.loaded'); return; }
-				await waitForHistoryIdle(channelId);
+				await waitForHistoryIdle(key);
 				await tick();
 			}
 			fullHistorySearchStatus = get(_)('chat.search.status.limit');
@@ -335,7 +317,7 @@
 	}
 
 	/** There is more of this room to search than what is loaded. */
-	$: canGatherHistory = Boolean(currentChannelData?.persistMessages) || isFullHistorySearchRunning || ($channelHasMoreHistory[viewChannelId] ?? false);
+	$: canGatherHistory = Boolean(currentChannelData?.persistMessages) || isFullHistorySearchRunning || ($channelHasMoreHistory[historyKey] ?? false);
 
 	function toggleFullHistorySearchBackfill(): void {
 		if (isFullHistorySearchRunning) { fullHistorySearchAbortRequested = true; return; }
@@ -385,7 +367,7 @@
 	$: if (companion && viewChannelId && viewChannelId !== companionJoinedId) {
 		companionJoinedId = viewChannelId;
 		joinChannel(viewChannelId);
-		loadHistory(viewChannelId, { limit: 50 });
+		loadHistory(historyKey, { limit: 50 });
 	}
 	// Unread counts skip only the stage's channel, so a companion that is on screen and following
 	// the newest message marks its own channel read.
@@ -517,7 +499,7 @@
 				{channelPaneAnimation}
 				{searchBackfillBusy}
 				currentChannelPersistMessages={canGatherHistory}
-				windowed
+				historyKey={channelPages ? historyKey : ''}
 				onShowResult={searchInput.trim() ? showResult : null}
 				{isFullHistorySearchRunning}
 				{fullHistorySearchPagesLoaded}
@@ -540,7 +522,7 @@
 				type="button"
 				class="mobile-jump-latest"
 				on:click={() => {
-					if ($channelHasNewerHistory[viewChannelId]) { loadLatestHistory(viewChannelId); return; }
+					if ($channelHasNewerHistory[historyKey]) { loadLatestHistory(historyKey); return; }
 					followLatestMessages = true;
 					void scrollToBottom(true);
 				}}

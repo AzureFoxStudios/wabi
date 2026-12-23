@@ -43,6 +43,7 @@ export type AdminPolicyKey =
 	| 'guest_profile_images'
 	| 'guest_access_opening'
 	| 'bot_blob_downloads'
+	| 'erase_deleted_message_files'
 	| 'guest_default_media'
 	| 'report_handling'
 	| 'reference_desk_visibility';

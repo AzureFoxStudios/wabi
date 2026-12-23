@@ -713,6 +713,17 @@ impl MessagesProjection {
         names: &crate::projections::upload_uses::Names,
         except_message_id: &str,
     ) -> Result<Vec<bool>> {
+        Self::live_messages_naming_uploads_outside(state, names, except_message_id, &[])
+    }
+
+    /// The same, and a message in one of `except_rooms` does not count either:
+    /// deleting a room takes it off the list and leaves its messages stored.
+    pub fn live_messages_naming_uploads_outside(
+        state: &ProjectionState,
+        names: &crate::projections::upload_uses::Names,
+        except_message_id: &str,
+        except_rooms: &[String],
+    ) -> Result<Vec<bool>> {
         let mut used = vec![false; names.all().len()];
         state.read_model().read(|conn| {
             read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
@@ -723,7 +734,7 @@ impl MessagesProjection {
                     return Ok(true);
                 }
                 let record = decode_record(value)?;
-                if record.is_deleted || record.message_id == except_message_id {
+                if record.is_deleted || record.message_id == except_message_id || except_rooms.contains(&record.channel_id) {
                     return Ok(true);
                 }
                 for at in found {
@@ -2285,6 +2296,24 @@ mod tests {
         assert!(uses("a.png", ""));
         apply(7, "message_created", &named("near", "room-b", &["/uploads/extra-b.png"], ""));
         assert!(!uses("b.png", ""));
+    }
+
+    #[test]
+    fn a_message_in_a_left_out_room_is_no_use_and_one_elsewhere_is() {
+        let state = ProjectionState::new();
+        for (seq, room, name) in [(1, "room-r", "a.png"), (2, "room-s", "b.png"), (3, "room-r", "b.png")] {
+            let mut record = base_record(&format!("m{seq}"), room, 1_000);
+            record.encrypted_body_ref = format!("/uploads/{name}");
+            MessagesProjection.apply(&make_event(seq, "message_created", &record), &state).unwrap();
+        }
+        let used = |name: &str, rooms: &[&str]| {
+            let rooms: Vec<String> = rooms.iter().map(|room| room.to_string()).collect();
+            MessagesProjection::live_messages_naming_uploads_outside(&state, &names(name), "", &rooms).unwrap()[0]
+        };
+        assert!(!used("a.png", &["room-r"]));
+        assert!(used("b.png", &["room-r"]), "a second room has it too");
+        assert!(!used("b.png", &["room-r", "room-s"]));
+        assert!(used("a.png", &[]));
     }
 
     fn names(name: &str) -> crate::projections::upload_uses::Names {

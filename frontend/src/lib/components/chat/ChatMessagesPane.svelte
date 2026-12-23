@@ -17,8 +17,8 @@
 
 	export let currentChannel = '';
 	export let messageDomScope = '';
-	/** The host registers a history view (messagePagination.ts): the rows are a bounded part of the room. */
-	export let windowed = false;
+	/** Whose rows these are, when the host reads back page by page (historyView.ts); empty for a room without pages. */
+	export let historyKey = '';
 	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let searchInput = '';
 	export let channelDisplayName = '';
@@ -66,9 +66,9 @@
 	$: roomName = channelDisplayName || roomChannel?.name || currentChannel;
 	$: roomTopic = roomIsConversation ? '' : (roomChannel?.description || '').trim();
 	// The first history fetch is not an empty room: skeleton rows until it answers (§7.16).
-	$: historyLoading = Boolean(currentChannel && $channelHistoryLoading[currentChannel]);
+	$: historyLoading = Boolean($channelHistoryLoading[historyKey || currentChannel]);
 	// Nor is one whose latest messages are gone while older ones are there.
-	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(windowed && ($channelHasMoreHistory[currentChannel] || $channelHasNewerHistory[currentChannel]));
+	$: roomEmpty = filteredMessages.length === 0 && pinnedMessages.length === 0 && !searchInput && !(historyKey && ($channelHasMoreHistory[historyKey] || $channelHasNewerHistory[historyKey]));
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -132,7 +132,7 @@
 		out:channelPaneOutTransition={channelPaneAnimation}
 	>
 		{#if !searchInput}
-			<PinnedMessages {pinnedMessages} />
+			<PinnedMessages {pinnedMessages} channelId={currentChannel} />
 		{/if}
 		{#if roomEmpty && historyLoading}
 			<div class="stream-older stream-older--first">
@@ -172,7 +172,7 @@
 			messages={filteredMessages}
 			channelId={currentChannel}
 			{messageDomScope}
-			{windowed}
+			{historyKey}
 			{onShowResult}
 			{onReply}
 			{onQuickMention}

@@ -22,6 +22,13 @@ if (!existsSync(activity)) {
   process.exit(1);
 }
 
+// The init keeps files that exist. A project made anew has no "share to Wabi" and no code for it.
+const manifest = resolve(root, 'src-tauri/gen/android/app/src/main/AndroidManifest.xml');
+if (!readFileSync(manifest, 'utf8').includes('android.intent.action.SEND') || !existsSync(resolve(activity, '../PhoneSharePlugin.kt'))) {
+  console.error('[android:init] sharing is missing from the Android project; restore AndroidManifest.xml and PhoneSharePlugin.kt from git');
+  process.exit(1);
+}
+
 const current = readFileSync(activity, 'utf8');
 if (current.includes('initNdkContext(this.applicationContext)')) {
   console.log('[android:init] secure credential-store context already wired');
