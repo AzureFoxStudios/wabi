@@ -13,7 +13,7 @@ use anyhow::{bail, Context, Result};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{
@@ -42,6 +42,35 @@ pub(crate) struct BotRegistryData {
     bots: HashMap<u64, BotRecord>,
 }
 
+/// Which key a bot has: what the registry notes when it makes one. It tells one key of a
+/// bot from the next and says nothing about the key itself. Never compare it with a clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct KeyMade {
+    created_at_micros: i64,
+    rotated_at_micros: Option<i64>,
+}
+
+impl BotRecord {
+    fn key_made(&self) -> Option<KeyMade> {
+        (self.enabled && !self.token_hash.is_empty())
+            .then_some(KeyMade { created_at_micros: self.created_at_micros, rotated_at_micros: self.rotated_at_micros })
+    }
+
+    fn renew(&mut self, hash: String) {
+        self.token_hash = hash;
+        let now = now_micros();
+        // Two keys of a bot never look like one, whatever the clock says.
+        self.rotated_at_micros = Some(if self.rotated_at_micros == Some(now) { now + 1 } else { now });
+    }
+}
+
+impl BotRegistryData {
+    fn keys_made(&self) -> BTreeMap<u64, KeyMade> {
+        self.bots.values().filter_map(|bot| Some((bot.bot_user_id, bot.key_made()?))).collect()
+    }
+}
+
 #[derive(Clone)]
 pub struct BotRegistry {
     data_path: PathBuf,
@@ -52,6 +81,9 @@ pub struct BotRegistry {
     /// its bot credential can classify accounts while a credential change
     /// waits. Never hold this lock across an await.
     bot_ids: Arc<std::sync::RwLock<HashSet<u64>>>,
+    /// Which key each bot that is switched on has. Kept like `bot_ids`, for a change of
+    /// owner: it holds the sign-ins and the owner, so it may not wait for this registry.
+    keys_made: Arc<std::sync::RwLock<BTreeMap<u64, KeyMade>>>,
     healthy: Arc<AtomicBool>,
     operations: crate::instance_operations::InstanceOperations,
 }
@@ -117,7 +149,9 @@ impl BotRegistry {
         let data_path = directory.join("bots.json");
         let data = read_file(&data_path)?;
         let bot_ids: HashSet<u64> = data.bots.keys().copied().collect();
+        let keys_made = Arc::new(std::sync::RwLock::new(data.keys_made()));
         Ok(Self {
+            keys_made,
             data_path,
             inner: Arc::new(RwLock::new(data)),
             bot_ids: Arc::new(std::sync::RwLock::new(bot_ids)),
@@ -172,8 +206,7 @@ impl BotRegistry {
             let Some(record) = data.bots.get_mut(&bot_user_id) else {
                 return Ok(None);
             };
-            record.token_hash = hash;
-            record.rotated_at_micros = Some(now_micros());
+            record.renew(hash);
             record.enabled = true;
             Ok(Some(token))
         })
@@ -193,8 +226,7 @@ impl BotRegistry {
             if !record.enabled || record.token_hash.is_empty() {
                 return Ok(RotateIfEnabled::SwitchedOff);
             }
-            record.token_hash = hash;
-            record.rotated_at_micros = Some(now_micros());
+            record.renew(hash);
             Ok(RotateIfEnabled::Rotated(token))
         })
         .await
@@ -228,11 +260,23 @@ impl BotRegistry {
         self.inner.read().await.bots.get(&bot_user_id).filter(|bot| bot.rotated_at_micros.is_none()).map(|bot| bot.token_hash.clone())
     }
 
-    /// Every bot that is switched on with a key made before this time, and the
+    /// Which key each bot that is switched on has now. Never waits, as `is_bot`.
+    pub(crate) fn keys_made(&self) -> BTreeMap<u64, KeyMade> {
+        self.keys_made.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Every bot that is switched on and still has the key it had then, and the
     /// fingerprint of that key. Waits for the registry, as `switched_off`.
+    pub(crate) async fn keys_still(&self, then: &BTreeMap<u64, KeyMade>) -> Vec<(u64, String)> {
+        self.inner.read().await.bots.values()
+            .filter(|bot| bot.key_made().is_some_and(|made| then.get(&bot.bot_user_id) == Some(&made)))
+            .map(|bot| (bot.bot_user_id, bot.token_hash.clone())).collect()
+    }
+
+    /// The same for a note that lists no keys: those made before this time, by the clock.
     pub(crate) async fn keys_older_than(&self, micros: i64) -> Vec<(u64, String)> {
         self.inner.read().await.bots.values()
-            .filter(|bot| bot.enabled && !bot.token_hash.is_empty() && bot.rotated_at_micros.unwrap_or(bot.created_at_micros) < micros)
+            .filter(|bot| bot.key_made().is_some_and(|made| made.rotated_at_micros.unwrap_or(made.created_at_micros) < micros))
             .map(|bot| (bot.bot_user_id, bot.token_hash.clone())).collect()
     }
 
@@ -343,6 +387,7 @@ impl BotRegistry {
             *guard = candidate;
             let ids: HashSet<u64> = guard.bots.keys().copied().collect();
             *registry.bot_ids.write().unwrap_or_else(PoisonError::into_inner) = ids;
+            *registry.keys_made.write().unwrap_or_else(PoisonError::into_inner) = guard.keys_made();
             crate::room_news::changed();
             Ok(response)
         }).await.context("bot credential publication task failed")?

@@ -16,6 +16,15 @@
 		draft = editText;
 	}
 
+	/** The key or menu that opened this has the focus, and the row may stand half under the message box. */
+	function begin(field: HTMLTextAreaElement) {
+		requestAnimationFrame(() => {
+			field.focus({ preventScroll: true });
+			field.setSelectionRange(field.value.length, field.value.length);
+			field.closest('.edit-mode')?.scrollIntoView({ block: 'nearest' });
+		});
+	}
+
 	function commit() {
 		const next = draft.trim();
 		if (!next) return;
@@ -29,7 +38,7 @@
 		bind:value={draft}
 		class="edit-textarea"
 		rows="3"
-		autofocus
+		use:begin
 		on:keydown={(e) => {
 			if (e.key === 'Enter' && !e.shiftKey) {
 				e.preventDefault();

@@ -77,6 +77,15 @@ export class SocketReconnectionManager {
 		return baseWait + jitter;
 	}
 
+	getMaxDelay(): number {
+		return this.maxDelay;
+	}
+
+	/** A next try is set. */
+	isWaiting(): boolean {
+		return this.reconnectTimer !== null;
+	}
+
 	setReconnectTimer(timer: ReturnType<typeof setTimeout> | null): void {
 		this.reconnectTimer = timer;
 	}

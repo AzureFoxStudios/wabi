@@ -39,6 +39,8 @@ export interface WorkspacePanelDockV1 {
 	orientation: WorkspacePanelDockOrientation;
 	stacks: WorkspacePanelStackV1[];
 	overflowThreshold: number;
+	/** Every panel pinned side by side, in pin order; absent in layouts saved before it was kept. */
+	docked?: WorkspacePanelId[];
 	updatedAt: number;
 }
 

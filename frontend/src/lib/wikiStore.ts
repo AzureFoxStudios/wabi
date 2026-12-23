@@ -31,6 +31,13 @@ export interface WikiRevision {
 }
 
 // Each mounted Wiki owns its page selection, revisions and request lifetime.
+/** Why the server did not take a page: the status, and its reason in words when it gave one. */
+export type WikiRefusal = { status: number; reason: string };
+async function refusalOf(res: Response): Promise<WikiRefusal> {
+	const answer = await res.json().catch(() => null) as { error?: unknown } | null;
+	return { status: res.status, reason: typeof answer?.error === 'string' ? answer.error : '' };
+}
+
 export function createWikiWorkspace() {
 	const wikiPages = writable<WikiPage[]>([]);
 	const wikiRevisions = writable<WikiRevision[]>([]);
@@ -105,8 +112,9 @@ export function createWikiWorkspace() {
 		};
 	}
 
-	async function loadWiki(channelId: string): Promise<void> {
-		if (disposed) return;
+	/** `quiet`: looking again while the pages are shown. It says nothing, and a failure leaves what is there. */
+	async function loadWiki(channelId: string, quiet = false): Promise<void> {
+		if (disposed || (quiet && get(wikiChannelId) !== channelId)) return;
 	 groupMembership.realm();
 	 if (get(wikiChannelId) !== channelId) clear();
 	 const requestId = ++loadRequestId;
@@ -120,8 +128,10 @@ export function createWikiWorkspace() {
 
 		wikiChannelId.set(channelId);
 	 const isCurrent = capture(channelId);
-		wikiLoading.set(true);
-		wikiError.set(null);
+		if (!quiet) {
+			wikiLoading.set(true);
+			wikiError.set(null);
+		}
 
 		try {
 			const res = await fetchChannel(channelId,
@@ -134,7 +144,7 @@ export function createWikiWorkspace() {
 			const pages: WikiPage[] = (data.pages || []).map((p: Record<string, unknown>) => normalizeWikiPage(p));
 			wikiPages.set(pages);
 		} catch (err) {
-			if (requestId !== loadRequestId || !isCurrent()) return;
+			if (requestId !== loadRequestId || !isCurrent() || quiet) return;
 			wikiError.set(err instanceof Error ? err.message : 'Failed to load wiki pages');
 			wikiPages.set([]);
 		} finally {
@@ -166,7 +176,8 @@ export function createWikiWorkspace() {
 
 	async function createWikiPage(
 		channelId: string,
-		data: { title: string; body: string; parentPageId?: string; slug?: string; orderIndex?: number }
+		data: { title: string; body: string; parentPageId?: string; slug?: string; orderIndex?: number },
+		refused?: (refusal: WikiRefusal) => void
 	): Promise<WikiPage | null> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return null;
@@ -179,7 +190,10 @@ export function createWikiWorkspace() {
 					body: JSON.stringify(data),
 				}
 			);
-			if (!res.ok) throw new Error(`Failed to create page: ${res.statusText}`);
+			if (!res.ok) {
+				refused?.(await refusalOf(res));
+				throw new Error(`Failed to create page: ${res.statusText}`);
+			}
 			const page: WikiPage = normalizeWikiPage(await res.json());
 			// Preserve the acknowledgement for a draft transaction without mutating a retired view.
 			if (!isCurrent()) return page;
@@ -196,7 +210,8 @@ export function createWikiWorkspace() {
 	async function updateWikiPage(
 		channelId: string,
 		pageId: string,
-		data: { expectedUpdatedAtMicros: number; title?: string; body?: string; parentPageId?: string; slug?: string; orderIndex?: number }
+		data: { expectedUpdatedAtMicros: number; title?: string; body?: string; parentPageId?: string; slug?: string; orderIndex?: number },
+		refused?: (refusal: WikiRefusal) => void
 	): Promise<WikiPage | null> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return null;
@@ -209,9 +224,12 @@ export function createWikiWorkspace() {
 					body: JSON.stringify(data),
 				}
 			);
-			if (!res.ok) throw new Error(res.status === 409
-				? 'This wiki page changed. Your draft is still here; reload the page before saving.'
-				: `Failed to update page: ${res.statusText}`);
+			if (!res.ok) {
+				refused?.(await refusalOf(res));
+				throw new Error(res.status === 409
+					? 'This wiki page changed. Your draft is still here; reload the page before saving.'
+					: `Failed to update page: ${res.statusText}`);
+			}
 			const page: WikiPage = normalizeWikiPage(await res.json());
 			// Preserve the acknowledgement for a draft transaction without mutating a retired view.
 			if (!isCurrent()) return page;

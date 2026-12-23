@@ -539,6 +539,8 @@ export function _incrementUnreadCount(channelId: string, messageId: string): voi
 	if (!get(channelFirstUnread)[channelId]) channelFirstUnread.update((marks) => ({ ...marks, [channelId]: messageId }));
 }
 export function _appendOptimisticMessage(channelId: string, message: Message): void { addOwnRow(channelId, message); }
+/** A row the server has given no id yet, or refused: no edit, reaction, reply or delete can reach it. */
+export const isUnsentRow = (message: { id?: string }): boolean => String(message.id ?? '').startsWith('optimistic:');
 export function _removeOptimisticMessage(channelId: string, messageId: string): void { removeOptimisticMessage(channelId, messageId); }
 export function _updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {
 	updateOptimisticMessage(channelId, matcher, patch);

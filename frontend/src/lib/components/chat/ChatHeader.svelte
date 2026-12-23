@@ -129,6 +129,7 @@
 		userLookup,
 		type Message
 	} from '$lib/socket';
+	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -212,7 +213,8 @@
 	}
 
 	function requestPrivacySummary(force = false): void {
-		if (!channelId) {
+		// Before the list of rooms arrives there is only the stand-in, which the server does not know.
+		if (!channelId || (channelId === NO_ROOM_YET && !channel)) {
 			privacyRequestKey = '';
 			privacySummary = null;
 			return;
@@ -316,7 +318,7 @@
 	const colophonCarriesRetention = $derived(($composerColophons[channelId] ?? 0) > 0);
 	const retention = $derived(
 		!conversation && view === 'messages' && !RETENTION_ELSEWHERE.has(kind) && !colophonCarriesRetention && retentionChipVisible(privacySummary)
-			? { label: retentionLabel(privacySummary), title: retentionTitle(privacySummary) }
+			? { label: retentionLabel(privacySummary, $_), title: retentionTitle(privacySummary, $_) }
 			: null
 	);
 	// At most two chips in the row (one beside retention); the rest are named in one "+N" tag so
@@ -608,8 +610,8 @@
 		const items: MenuEntry[] = [];
 		if (conversation && phone && privacy) {
 			// The phone bar has no room for the seal chip: the state is the first row (§9.2 words).
-			const words = privacyWords(privacy, { conversation: true });
-			const short = privacyWords(privacy, { surface: 'phone', conversation: true });
+			const words = privacyWords(privacy, { conversation: true, t: $_ });
+			const short = privacyWords(privacy, { surface: 'phone', conversation: true, t: $_ });
 			items.push({ id: 'privacy', label: words.word, icon: words.glyph, seal: true, keepCase: true, hint: short.sentence || undefined, onSelect: () => void tick().then(openPrivacy) });
 			if (isDM && peer && mayRing) {
 				const user = peer.username;
@@ -639,7 +641,7 @@
 	});
 	const kindWord = $derived(KIND_WORDS[kind] ?? $_('chat_header.channel_word'));
 	// About states how long messages are kept too, so the phone bar (no chip room) can reach it.
-	const keptFact = $derived(!conversation && !RETENTION_ELSEWHERE.has(kind) ? retentionFact(privacySummary) : null);
+	const keptFact = $derived(!conversation && !RETENTION_ELSEWHERE.has(kind) ? retentionFact(privacySummary, $_) : null);
 </script>
 
 {#snippet searchControl()}

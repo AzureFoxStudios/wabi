@@ -86,6 +86,10 @@ Repaired in both places: the worker ignores the header for build files, and the 
 
 - One lost stylesheet opened the app without its styles, until a reload. Files of the app are asked for again twice now, styles included.
 - One lost language file left text keys on `/privacy`, `/terms` and other pages opened directly. Asked for again now.
+- A script lost once stayed lost in Chrome 151, however often it was asked for again: the browser remembers a failed import, and
+  also a failed preload, until the page is reloaded. Chrome 158 forgets a failed import. So `src/app.html` gets the app's files with plain
+  requests, which leave no such mark, and `+page.svelte` imports them only when all are there. Measured again on a slow line: the
+  same time and the same amount, and no file comes twice. Screens that are opened later still ask for a reload when their file is lost.
 - With session storage blocked, no rooms appeared. An older fault that only showed with the new order; repaired.
 
 It confirmed that an open page goes on when the server is replaced, old to new and new to old. Notes, opened for the first time in a page of the old version, says that it could not be loaded, as before.

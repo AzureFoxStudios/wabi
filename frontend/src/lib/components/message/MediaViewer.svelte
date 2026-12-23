@@ -8,6 +8,7 @@
 	import { _ } from '$lib/i18n';
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { portal } from '$lib/actions/portal';
+	import { closeOnBack } from '$lib/actions/closeOnBack';
 	import Icon from '../ui/Icon.svelte';
 
 	interface Props {
@@ -26,7 +27,7 @@
 	let pressedGround = false;
 </script>
 
-<div class="viewer" class:viewer--aside={aside} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose}>
+<div class="viewer" class:viewer--aside={aside} role="dialog" aria-modal="true" aria-label={name} tabindex="-1" use:portal use:modalFocus={onclose} use:closeOnBack={onclose}>
 	<header class="viewer__bar">
 		<div class="viewer__what">
 			<span class="viewer__name" title={name}>{name}</span>

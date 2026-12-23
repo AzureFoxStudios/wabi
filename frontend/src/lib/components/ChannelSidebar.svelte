@@ -762,7 +762,7 @@
 					(c) =>
 						(c.parentId ?? null) === sourceParentId &&
 						c.id !== channelId &&
-						(c.type as string | undefined) !== 'category'
+						(sourceParentId === null || (c.type as string | undefined) !== 'category')
 				)
 				.sort((a, b) => (a.position ?? 999) - (b.position ?? 999))
 				.forEach((c, i) => orders.push({ id: c.id, position: i, parentId: sourceParentId }));
@@ -889,7 +889,7 @@
 					(c) =>
 						(c.parentId ?? null) === sourceParentId &&
 						c.id !== dragged.id &&
-						(c.type as string | undefined) !== 'category'
+						(sourceParentId === null || (c.type as string | undefined) !== 'category')
 				)
 				.sort((a, b) => (a.position ?? 999) - (b.position ?? 999));
 			sourceList.forEach((ch, i) => orders.push({ id: ch.id, position: i, parentId: sourceParentId }));

@@ -12,9 +12,7 @@
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { confirmAction } from '$lib/confirm';
 	import {
-		PRIVACY_EXPLANATION,
 		PRIVACY_LINK_HREF,
-		PRIVACY_LINK_LABEL,
 		privacyPopoverBody,
 		privacyWords,
 		type PrivacyState
@@ -131,7 +129,7 @@
 	$: activePage = SETTINGS_PAGES[activeSettingsTab];
 	// Signed in, the theme and an uploaded background image are saved to the account.
 	$: signedIn = Boolean($currentUser) && Boolean(getAuthToken());
-	$: scopeNote = settingsScopeNote(activeSettingsTab, communityName, signedIn);
+	$: scopeNote = settingsScopeNote(activeSettingsTab, communityName, signedIn, $t);
 	$: if ((!canManageAdmin && activeSettingsTab === 'admin') || (!canKeepAi && activeSettingsTab === 'my_ai')) {
 		activeSettingsTab = 'profile';
 	}
@@ -461,7 +459,7 @@
 		<div class="settings-main">
 			<header class="settings-head">
 				{#if $isMobile}
-					<button type="button" class="w-ibtn settings-back" bind:this={backButton} on:click={backToList} aria-label="All settings">
+					<button type="button" class="w-ibtn settings-back" bind:this={backButton} on:click={backToList} aria-label={$t('settings.all_settings')}>
 						<Icon name="chevLeft" size={18} />
 					</button>
 				{/if}
@@ -504,16 +502,16 @@
 					/>
 				{:else if activeSettingsTab === 'privacy'}
 					<section class="settings-block" aria-labelledby="privacy-who-reads">
-						<h3 class="settings-block__title" id="privacy-who-reads">Who can read your messages</h3>
-						<p class="settings-block__hint">{PRIVACY_EXPLANATION}</p>
+						<h3 class="settings-block__title" id="privacy-who-reads">{$t('settings.privacy_who_reads')}</h3>
+						<p class="settings-block__hint">{$t('privacy.explanation')}</p>
 						<div class="w-srows settings-privacy-states">
 							{#each PRIVACY_STATE_ROWS as state (state)}
-								{@const words = privacyWords(state)}
+								{@const words = privacyWords(state, { t: $t })}
 								<div class="w-srow w-srow--seal">
 									<div class="w-srow__text">
 										<p class="w-srow__label"><Icon name={words.glyph} size={14} />{words.word}</p>
 										<p class="w-srow__hint">
-											{privacyPopoverBody(state, { conversation: state !== 'server-readable' })}
+											{privacyPopoverBody(state, { conversation: state !== 'server-readable', t: $t })}
 											{#if state === 'experimental-encryption'}{words.sentence}{/if}
 										</p>
 									</div>
@@ -521,7 +519,7 @@
 							{/each}
 						</div>
 						<p class="settings-block__more">
-							<a href={PRIVACY_LINK_HREF} target="_blank" rel="noopener noreferrer">{PRIVACY_LINK_LABEL}</a>
+							<a href={PRIVACY_LINK_HREF} target="_blank" rel="noopener noreferrer">{$t('privacy.link')}</a>
 						</p>
 					</section>
 					<section class="settings-block" aria-labelledby="privacy-gallery-copy">
@@ -539,12 +537,12 @@
 						</div>
 					</section>
 					<section class="settings-block" aria-labelledby="privacy-dm-sending">
-						<h3 class="settings-block__title" id="privacy-dm-sending">Sending in DMs and groups</h3>
+						<h3 class="settings-block__title" id="privacy-dm-sending">{$t('settings.dm_sending')}</h3>
 						<div class="w-srows">
 							<div class="w-srow">
 								<div class="w-srow__text">
-									<p class="w-srow__label" id="privacy-auto-keys-label">Update encryption keys automatically</p>
-									<p class="w-srow__hint" id="privacy-auto-keys-hint">When someone's devices change, a conversation with experimental encryption needs a new key. On: Wabi accepts the devices the server lists and updates the key without asking. Off: sending pauses until you choose "Trust devices and update keys".</p>
+									<p class="w-srow__label" id="privacy-auto-keys-label">{$t('settings.auto_keys')}</p>
+									<p class="w-srow__hint" id="privacy-auto-keys-hint">{$t('settings.auto_keys_hint')}</p>
 								</div>
 								<div class="w-srow__control">
 									<Switch labelledby="privacy-auto-keys-label" describedby="privacy-auto-keys-hint" checked={$dmAutoUpdateKeys} onchange={setDmAutoUpdateKeys} />
@@ -552,8 +550,8 @@
 							</div>
 							<div class="w-srow">
 								<div class="w-srow__text">
-									<p class="w-srow__label" id="privacy-readable-default-label">Start new conversations server-readable</p>
-									<p class="w-srow__hint" id="privacy-readable-default-hint">On: a new DM or group does not wait for encryption. Your messages there are sent server-readable, so the server operator can read them, and the conversation says "Server-readable by choice". Other members choose for themselves. Conversations that already use experimental encryption are not changed.</p>
+									<p class="w-srow__label" id="privacy-readable-default-label">{$t('settings.readable_default')}</p>
+									<p class="w-srow__hint" id="privacy-readable-default-hint">{$t('settings.readable_default_hint')}</p>
 								</div>
 								<div class="w-srow__control">
 									<Switch labelledby="privacy-readable-default-label" describedby="privacy-readable-default-hint" checked={$dmReadableByDefault} onchange={setDmReadableByDefault} />

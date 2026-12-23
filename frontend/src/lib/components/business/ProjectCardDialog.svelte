@@ -9,7 +9,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel } from '$lib/business/plannerBoard';
-	import { cardDraft, cardFields, draftChanged, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
+	import { cardDraft, cardFields, draftChanged, mergeCardDraft, type CardPriority, type ProjectCard, type ProjectMember } from '$lib/business/sharedCards';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -32,8 +32,32 @@
 	}
 	let { card, status = 'todo', cards, members, columns, saving = false, error = '', onsave, onarchive, onclose }: Props = $props();
 
-	const opened = untrack(() => cardDraft(card, status));
-	const draft = $state(structuredClone(opened));
+	let opened = untrack(() => cardDraft(card, status));
+	const draft = $state(untrack(() => structuredClone(opened)));
+	let seenRevision = untrack(() => card?.revision);
+	/** Text both people wrote while the card was open: this person's is in the form, theirs is told. */
+	let both = $state<{ label: string; theirs: string }[]>([]);
+	$effect(() => {
+		if (!card || card.revision === seenRevision) return;
+		seenRevision = card.revision;
+		const theirs = cardDraft(card);
+		untrack(() => {
+			const merged = mergeCardDraft(opened, $state.snapshot(draft) as typeof opened, theirs);
+			Object.assign(draft, structuredClone(merged.draft));
+			both = merged.both.flatMap((key) => {
+				if (key === 'title') return [{ label: $_('kanban_task.title'), theirs: theirs.title }];
+				if (key === 'description') return [{ label: $_('kanban_task.description'), theirs: theirs.description }];
+				if (key === 'notes') return [{ label: $_('places.notes'), theirs: theirs.notes }];
+				if (key === 'status') return [{ label: $_('kanban_task.status'), theirs: stateName(theirs.status) }];
+				if (key === 'assigneeUserId') return [{ label: $_('kanban_task.assignee'), theirs: memberName(Number(theirs.assigneeUserId) || null) }];
+				if (key === 'checklist') return [{ label: $_('office.editor.block_checklist'), theirs: theirs.checklist.map((item) => item.title).join(' · ') }];
+				return [];
+			});
+			opened = theirs;
+		});
+	});
+	/** The form is longer than the window: what went wrong with Save is brought to the reader. */
+	const reveal = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
 	let linkSearch = $state('');
 	let inspected = $state('');
 
@@ -67,6 +91,10 @@
 			if (!discard) return;
 		}
 		onclose();
+	}
+	async function archive(): Promise<void> {
+		// Nothing in the app brings an archived card back.
+		if (await confirmAction({ title: $_('spb.archive_title', { values: { title: draft.title } }), body: $_('spb.archive_body'), confirm: $_('spb.archive'), danger: true })) onarchive(fields('archived'));
 	}
 	const fields = (next?: TodoStatus) => cardFields($state.snapshot(draft), next);
 </script>
@@ -187,11 +215,19 @@
 			<p class="help">{$_('spb.link_help')}</p>
 		</section>
 
-		{#if error}<Notice title={error} />{/if}
+		{#if error}
+			<div use:reveal>
+				<Notice title={error} />
+				{#if both.length}
+					<p class="help">{$_('spb.both_changed')}</p>
+					<dl class="theirs">{#each both as field (field.label)}<dt>{field.label}</dt><dd>{field.theirs || '–'}</dd>{/each}</dl>
+				{/if}
+			</div>
+		{/if}
 	</form>
 
 	<footer class="w-dialog__foot w-dialog__foot--rule" slot="footer">
-		{#if card}<button type="button" class="w-btn w-btn--danger archive" onclick={() => onarchive(fields('archived'))} disabled={saving}>{$_('spb.archive')}</button>{/if}
+		{#if card}<button type="button" class="w-btn w-btn--danger archive" onclick={() => void archive()} disabled={saving}>{$_('spb.archive')}</button>{/if}
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => void close()} disabled={saving}>{$_('common.cancel')}</button>
 		<button type="submit" form="project-card-form" class="w-btn w-btn--primary" aria-busy={saving} disabled={saving || missingTitle}>{$_('spb.save_card')}</button>
 	</footer>
@@ -212,6 +248,9 @@
 	.part { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: var(--w-bw) solid var(--w-line); }
 	.part header h3 { margin: 0; }
 	.part header p, .help { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
+	.theirs { margin: 6px 0 0; font: var(--w-t-small); }
+	.theirs dt { color: var(--w-mute); }
+	.theirs dd { margin: 0 0 8px; color: var(--w-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 	.decision { min-height: 0; padding: 0; border: 0; }
 
 	.step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; }

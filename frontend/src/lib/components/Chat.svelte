@@ -36,11 +36,13 @@
 		type Channel
 	} from '$lib/socket';
 	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { followGrowth } from '$lib/actions/followGrowth';
+	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
 	import { todos, projects, calendarEvents, diaryEntries } from '$lib/business/store';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
-	import { isInCall } from '$lib/callingStateStores';
+	import { callMode, isInCall } from '$lib/callingStateStores';
 	import VideoBackground from './VideoBackground.svelte';
 	import { _, currentLocale } from '$lib/i18n';
 	import { animationPassStore } from '$lib/animationPass';
@@ -138,7 +140,8 @@
 	$: isDMChannel = currentChannelData?.type === 'dm';
 	$: isGroupChannel = currentChannelData?.type === 'group';
 	$: currentChannelType = (currentChannelData?.type || 'text') as string;
-	$: channelUsesChatStream = isTextLikeChannelType(currentChannelType)
+	// The Welcome board is a page: nothing written there would be shown.
+	$: channelUsesChatStream = (isTextLikeChannelType(currentChannelType) && currentChannelType !== 'reception')
 		|| ((currentChannelType === 'planning' || currentChannelType === 'lore') && projectChannelMode === 'chat');
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
@@ -254,7 +257,7 @@
 		Boolean(searchInput.trim()) && Boolean(currentChannelData?.persistMessages) &&
 		(($channelHistoryLoading[historyKey] || false) || ($channelLoadingOlder[viewChannelId] || false));
 	$: {
-		if (searchInput.trim() && currentChannelData?.persistMessages && viewChannelId && !isFullHistorySearchRunning) {
+		if (searchInput.trim() && canGatherHistory && viewChannelId && !isFullHistorySearchRunning) {
 			const now = Date.now();
 			if (now - lastSearchBackfillAt >= SEARCH_BACKFILL_THROTTLE_MS) {
 				const { hasMoreServer, serverLoading, hasMoreArchive, archiveLoading } = getChannelHistoryFlags(historyKey);
@@ -285,6 +288,16 @@
 		scrollChannelId = viewChannelId;
 		followLatestMessages = true;
 		void scrollToBottom(true);
+	}
+	// What this person sends is shown to them, also from further up.
+	let lastSeenNewest = '';
+	$: {
+		const newest = messages.at(-1), key = `${historyKey}|${newest?.clientMessageId ?? newest?.id ?? ''}`;
+		if (key !== lastSeenNewest) {
+			const sameRoom = lastSeenNewest.startsWith(`${historyKey}|`);
+			lastSeenNewest = key;
+			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
+		}
 	}
 	$: if (messages.length || pinnedMessages.length) void scrollToBottom();
 
@@ -460,6 +473,7 @@
 	<div
 		class="messages"
 		bind:this={chatContainer}
+		use:followGrowth={() => followLatestMessages}
 		class:surface-hidden={chatSurface !== 'messages' || (!companion && (currentChannelType === 'lore' || currentChannelType === 'planning') && $activeWorkspaceView === 'messages' && projectChannelMode === 'files')}
 		on:scroll={(e) => handleConversationScroll(e.currentTarget)}
 	>
@@ -481,7 +495,7 @@
 			{/await}
 		{:else if currentChannelType === 'reception' && !companion}
 			{#await import('./ReceptionBoard.svelte') then module}
-				<svelte:component this={module.default} />
+				<div class="reception-page"><svelte:component this={module.default} /></div>
 			{/await}
 		{:else if currentChannelType === 'reception'}
 			<!-- The Welcome board reads the stage's channel, so a companion does not show it. -->
@@ -534,7 +548,7 @@
 		{/if}
 
 		<!-- No field before the rooms have arrived, or where there is none: what was typed there went nowhere and was gone a moment later. -->
-		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall)}
+		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall && $callMode !== 'channel')}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}

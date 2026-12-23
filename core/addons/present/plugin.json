@@ -7,7 +7,7 @@
   "frontend": {
     "contributions": {
       "channelTypes": [],
-      "workspacePanels": ["workspace-present"],
+      "workspacePanels": [],
       "settingsPages": ["present"],
       "mobileTabs": ["workspace-present"]
     },

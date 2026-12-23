@@ -33,7 +33,8 @@ export function buildDmDirectoryUsers(options: {
 
 	for (const user of serverMembers) {
 		if (isCurrentUser(user, currentUser)) continue;
-		candidates.set(getDmDirectoryKey(user), user);
+		// Only the list of who is here says that somebody is; the member list keeps a status from before.
+		candidates.set(getDmDirectoryKey(user), user.status === 'offline' ? user : { ...user, status: 'offline' });
 	}
 
 	for (const user of onlineUsers) {

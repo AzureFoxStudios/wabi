@@ -168,6 +168,26 @@ export function isYouTubeUrl(url: string): boolean {
 	}
 }
 
+/**
+ * The addresses in a message, each once. What only surrounds an address is not part of it: the end of a
+ * markdown link, a closing bracket without its opening one, and the punctuation of the sentence.
+ */
 export function extractUrls(text: string): string[] {
-	return text.match(/(https?:\/\/[^\s<>"]+)/gi) || [];
+	const found = text.match(/https?:\/\/(?:(?!\]\()[^\s<>"])+/gi) || [];
+	return [...new Set(found.map(withoutTrailingMarks))];
+}
+
+function withoutTrailingMarks(url: string): string {
+	// Counted once: a message can end in very many brackets.
+	const count = (mark: string) => url.split(mark).length - 1;
+	const extra = { ')': count(')') - count('('), ']': count(']') - count('[') };
+	let end = url.length;
+	for (; ; end--) {
+		const last = url[end - 1];
+		if (last === ')' || last === ']') {
+			if (extra[last] <= 0) break;
+			extra[last]--;
+		} else if (!/[.,;:!?'*~|`]/.test(last)) break;
+	}
+	return url.slice(0, end);
 }

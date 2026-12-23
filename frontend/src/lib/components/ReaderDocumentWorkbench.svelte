@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction } from '$lib/confirm';
 	import { openWorkspace } from '$lib/workspaces/bridge';
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -221,6 +222,7 @@
 		const title = activeDocument.originalTitle;
 		const content = activeDocument.originalContent;
 		const id = activeDocument.documentId;
+		if (!(await confirmAction({ title: $_('rdw.discard_title'), body: $_('rdw.discard_body'), confirm: $_('common.discard'), danger: true }))) return;
 		await discardReaderDocument(id);
 		if (get(readerSelection)?.id !== current || get(readerDocuments)[id]) return;
 		activeDocumentId = null;

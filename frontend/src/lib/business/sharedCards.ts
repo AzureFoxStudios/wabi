@@ -102,3 +102,19 @@ export function cardFields(draft: CardDraft, status: TodoStatus = draft.status) 
 export function draftChanged(draft: CardDraft, opened: CardDraft): boolean {
 	return JSON.stringify(draft) !== JSON.stringify(opened);
 }
+
+/**
+ * Somebody saved the card while it was open here. What only they changed is taken over, what only this
+ * person changed stays, and where both changed the same field this person's text stays and `both` names
+ * the field, so that saving never takes away something nobody has seen.
+ */
+export function mergeCardDraft(opened: CardDraft, draft: CardDraft, theirs: CardDraft): { draft: CardDraft; both: (keyof CardDraft)[] } {
+	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+	const merged = { ...draft } as Record<keyof CardDraft, unknown>, both: (keyof CardDraft)[] = [];
+	for (const key of Object.keys(theirs) as (keyof CardDraft)[]) {
+		if (same(theirs[key], opened[key]) || same(theirs[key], draft[key])) continue;
+		if (same(draft[key], opened[key])) merged[key] = theirs[key];
+		else both.push(key);
+	}
+	return { draft: merged as unknown as CardDraft, both };
+}

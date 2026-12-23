@@ -7,7 +7,10 @@
 	import { canVoteOnPosts } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import type { User } from '$lib/socket-types';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { isMobile } from '$lib/layoutStoreStates';
+	import { closeOnBack } from '$lib/actions/closeOnBack';
+	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { get } from 'svelte/store';
 	import { currentChannel, channels, currentUser } from '$lib/socket';
 	import { createForumWorkspace, type ForumPost } from '$lib/forumStore';
@@ -388,6 +391,13 @@
 		}
 	}
 
+	// Threads and replies of others appear while the room is looked at, not only after leaving it.
+	onMount(() => refreshWhileSeen(() => {
+		if (!effectiveChannel || $forumLoadingStore) return;
+		void loadThreads(effectiveChannel, true);
+		if (selectedThread) void loadPosts(effectiveChannel, selectedThread.thread_id, true);
+	}));
+
 	function retryThread() {
 		forumErrorStore.set(null);
 		if (effectiveChannel && selectedThread) loadPosts(effectiveChannel, selectedThread.thread_id);
@@ -551,6 +561,7 @@
 >
 	<div class="forum-toolbar" bind:this={toolbarEl}>
 		{#if selectedThread || showNewThread}
+			{#if $isMobile}<span hidden use:closeOnBack={() => void returnToThreads()}></span>{/if}
 			<button type="button" class="w-btn w-btn--quiet forum-back" on:click={() => void returnToThreads()}>
 				<Icon name="chevLeft" size={16} />
 				{$_('forum_channel.threads')}

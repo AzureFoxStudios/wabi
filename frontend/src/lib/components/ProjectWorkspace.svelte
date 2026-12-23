@@ -81,6 +81,8 @@
 		if (connectionsEnabled) list.push({ id: 'connections', label: $_('user.popout.connections') });
 		return list;
 	});
+	/** Rooms are made by the owner and admins, as in the sidebar. */
+	const mayCreate = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 </script>
 
 {#snippet viewTab(id: View, label: string)}
@@ -152,8 +154,8 @@
 				variant="top"
 				icon="columns"
 				title={$_('pw.no_project')}
-				text={$_('pw.no_project_desc')}
-				action={$_('pw.create')}
+				text={mayCreate ? $_('pw.no_project_desc') : $_('pw.no_project_member')}
+				action={mayCreate ? $_('pw.create') : undefined}
 				onaction={() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'planning' } }))}
 			/>
 		</div>

@@ -36,6 +36,8 @@ use tracing::{debug, info, warn};
 
 mod confined_fs;
 mod git_remote;
+mod unfinished;
+pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
 pub use confined_fs::validate_path as validate_repo_path;
 
@@ -1211,6 +1213,7 @@ impl LoreService {
         self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
 
+        self.forget_changes(channel_id);
         self.repos.write().await.remove(&channel_id);
         info!(channel_id, "Deleted Lore repo");
         Ok(())

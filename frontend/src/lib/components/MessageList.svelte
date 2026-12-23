@@ -4,6 +4,8 @@
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
+	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { isUnsentRow } from '$lib/messageStore';
 	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
@@ -414,7 +416,8 @@
 		}
 	}
 
-	$: if (browser && activeChannelId) {
+	// Before the list of rooms arrives there is only the stand-in, which the server does not know.
+	$: if (browser && activeChannelId && (activeMessageChannel || activeChannelId !== NO_ROOM_YET)) {
 		const policyValue = activeMessageChannel?.autoDeleteAfter;
 		const policyKey = policyValue === undefined ? 'unset' : policyValue === null ? 'forever' : String(policyValue);
 		const key = `${$activeServerUrl}|${$currentUser?.dbUserId ?? $currentUser?.id ?? ''}|${activeChannelId}|${policyKey}`;
@@ -722,6 +725,8 @@
 		return currentPriority >= minPriority;
 	}
 	function handleContextMenu(event: MouseEvent, message: Message) {
+		// Nothing in this menu works on a message the server does not have; the row has its own buttons.
+		if (isUnsentRow(message)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		// Prefer real coords; fallback for keyboard/actions that lack them

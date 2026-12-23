@@ -7,6 +7,8 @@
  * another browser, another address for the same server, or the desktop app each do.
  */
 
+import type { Translate } from '$lib/i18n/translate';
+
 /** "Firefox on Windows", "Wabi app on Linux": the default name of a new key. */
 export function describeDevice(userAgent: string, platform: string, desktopApp: boolean): string {
 	const ua = userAgent || '';
@@ -30,13 +32,13 @@ export function describeDevice(userAgent: string, platform: string, desktopApp: 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** "today", "yesterday", "12 days ago", or the date once it is more than two months back. */
-export function lastSeenWords(iso: string | null | undefined, now = Date.now()): string {
+export function lastSeenWords(iso: string | null | undefined, now = Date.now(), t?: Translate): string {
 	const at = Date.parse(String(iso || ''));
-	if (!Number.isFinite(at)) return 'unknown';
+	if (!Number.isFinite(at)) return t?.('device_keys.unknown') ?? 'unknown';
 	const days = Math.floor((now - at) / DAY_MS);
-	if (days <= 0) return 'today';
-	if (days === 1) return 'yesterday';
-	if (days <= 60) return `${days} days ago`;
+	if (days <= 0) return t?.('device_keys.today') ?? 'today';
+	if (days === 1) return t?.('device_keys.yesterday') ?? 'yesterday';
+	if (days <= 60) return t?.('device_keys.days_ago', { values: { count: days } }) ?? `${days} days ago`;
 	return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 

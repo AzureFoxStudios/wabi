@@ -25,7 +25,7 @@
 
 {#if error}
 	<div class="auth-banner">
-		<Notice {title} text={error.message} tone={error.type === 'auth_failed' ? 'danger' : 'warn'} ondismiss={() => authStore.clearAuthError()} dismissLabel={$_('common.close')} />
+		<Notice {title} text={error.type === 'connection_lost' ? $_('connection_badge.keeps_trying') : error.message} tone={error.type === 'auth_failed' ? 'danger' : 'warn'} ondismiss={() => authStore.clearAuthError()} dismissLabel={$_('common.close')} />
 	</div>
 {/if}
 

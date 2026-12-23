@@ -1143,7 +1143,7 @@
 						<div class="w-srow__text">
 							<p class="w-srow__label"><Icon name="key" size={14} />{$_('chset.who_change_title')}</p>
 							<p class="w-srow__hint">
-								{$_('chset.who_change_text', { values: { noun: kindNoun, extra: isChatLikeChannel ? $_('chset.who_change_extra') : '' } })}
+								{$_(canDeleteChannel ? 'chset.who_change_text' : 'chset.who_change_text_kept', { values: { noun: kindNoun, extra: isChatLikeChannel ? $_('chset.who_change_extra') : '' } })}
 								{isStaff ? $_('chset.you_are_one') : $_('chset.ask_one')}
 							</p>
 						</div>

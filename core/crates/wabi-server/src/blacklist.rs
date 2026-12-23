@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{error, info};
@@ -89,10 +89,12 @@ pub struct BlacklistManager {
     unknown: AtomicBool,
     /// Another file that closes something is missing (`seen_files`).
     held: AtomicBool,
+    /// When only the owner got in no longer; 0 when that never was (`excuses_absence`).
+    opened_micros: AtomicI64,
 }
 
 /// Shown to somebody who is refused meanwhile.
-const LIST_UNKNOWN: &str = "The server misses a file that says who may go where. Until its owner has seen to that, only the owner can come in.";
+pub const LIST_UNKNOWN: &str = "The server misses a file that says who may go where. Until its owner has seen to that, only the owner can come in.";
 
 #[allow(dead_code)]
 impl BlacklistManager {
@@ -103,6 +105,7 @@ impl BlacklistManager {
             owner: std::sync::OnceLock::new(),
             unknown: AtomicBool::new(false),
             held: AtomicBool::new(false),
+            opened_micros: AtomicI64::new(0),
         }
     }
 
@@ -261,6 +264,33 @@ impl BlacklistManager {
         self.unknown.load(Ordering::Acquire)
     }
 
+    /// The server misses a file, so everybody but the owner is kept out. That says nothing
+    /// about them: their sign-in is not over, and their app should come again.
+    pub fn only_the_owner_gets_in(&self) -> bool {
+        self.is_unknown() || self.held.load(Ordering::Acquire)
+    }
+
+    /// Also after a start with the file put back, when the one before waited for it.
+    pub(crate) fn note_opening(&self) {
+        self.opened_micros.store(chrono::Utc::now().timestamp_micros(), Ordering::Release);
+    }
+
+    /// Guests cannot connect while only the owner gets in, and need a moment to come back
+    /// afterwards. Until then nobody takes their absence for the end of their visit.
+    pub fn excuses_absence(&self, now_micros: i64, for_micros: i64) -> bool {
+        let opened = self.opened_micros.load(Ordering::Acquire);
+        self.only_the_owner_gets_in() || (opened > 0 && now_micros.saturating_sub(opened) < for_micros)
+    }
+
+    /// The answer to somebody whom `is_user_banned` keeps out. `words`: for a ban.
+    pub(crate) fn refusal(&self, words: impl Into<String>) -> crate::error::AppError {
+        if self.only_the_owner_gets_in() {
+            crate::error::AppError::ServiceUnavailable(LIST_UNKNOWN.into())
+        } else {
+            crate::error::AppError::Unauthorized(words.into())
+        }
+    }
+
     /// On a server without accounts an empty file means nothing. When it cannot be
     /// replaced (it may be mounted by itself) that holds in memory all the same.
     pub async fn nobody_was_banned_yet(&self) {
@@ -272,6 +302,7 @@ impl BlacklistManager {
 
     /// Let in only the owner, or everybody again whom the list lets in.
     pub fn hold(&self, on: bool) {
+        if self.held.load(Ordering::Acquire) && !on { self.note_opening(); }
         self.held.store(on, Ordering::Release);
         crate::room_news::changed();
     }
@@ -289,6 +320,7 @@ impl BlacklistManager {
             if let Some(put_back) = Self::parse(path)? {
                 crate::room_news::changed();
                 self.unknown.store(false, Ordering::Release);
+                self.note_opening();
                 *guard = put_back.into();
                 return Ok(true);
             }
@@ -298,6 +330,7 @@ impl BlacklistManager {
             self.unknown.store(true, Ordering::Release);
             return Err(error);
         }
+        self.note_opening();
         *guard = Entries::default();
         Ok(true)
     }
@@ -324,7 +357,7 @@ impl BlacklistManager {
     pub(crate) async fn user_ban_line(&self, user_id: i64) -> Option<BlacklistEntry> {
         let key = format!("user:{}", user_id);
         let guard = self.entries.read().await;
-        if self.is_unknown() || self.held.load(Ordering::Acquire) {
+        if self.only_the_owner_gets_in() {
             return Some(BlacklistEntry {
                 entry_type: BlacklistType::User,
                 value: user_id.to_string(),

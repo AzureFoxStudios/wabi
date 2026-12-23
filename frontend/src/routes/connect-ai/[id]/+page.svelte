@@ -90,9 +90,9 @@
 	{:else if step === 'sign-in'}
 		<h1>{$_('connect_ai.sign_in_first')}</h1>
 		<form onsubmit={(event) => { event.preventDefault(); void signIn(); }}>
-			<label for="ai-name">{$_('join_page.username')}</label><input id="ai-name" bind:value={username} required autocomplete="username" autocapitalize="none" />
-			<label for="ai-password">{$_('login.auth.password_placeholder')}</label><input id="ai-password" type="password" bind:value={password} required autocomplete="current-password" />
-			<div class="actions"><button disabled={busy}>{$_('connect_ai.sign_in')}</button></div>
+			<label class="w-label" for="ai-name">{$_('join_page.username')}</label><input class="w-field" id="ai-name" bind:value={username} required autocomplete="username" autocapitalize="none" />
+			<label class="w-label" for="ai-password">{$_('login.auth.password_placeholder')}</label><input class="w-field" id="ai-password" type="password" bind:value={password} required autocomplete="current-password" />
+			<div class="actions"><button class="w-btn w-btn--primary" disabled={busy}>{$_('connect_ai.sign_in')}</button></div>
 		</form>
 	{:else if step === 'review' && review}
 		{#if review.ownAi}
@@ -118,10 +118,10 @@
 			<h1>{$_('connect_ai.heading', { values: { app: name, project: review.project ?? '' } })}</h1>
 			<p>{$_('connect_ai.can', { values: { app: name } })}</p>
 		{/if}
-		<p class="notice warning"><strong>{review.place === 'this_computer' ? $_('connect_ai.only_here') : $_('connect_ai.only_site', { values: { site: review.place } })}</strong></p>
+		<p class="w-notice w-notice--warn"><strong class="w-notice__text">{review.place === 'this_computer' ? $_('connect_ai.only_here') : $_('connect_ai.only_site', { values: { site: review.place } })}</strong></p>
 		<form onsubmit={(event) => { event.preventDefault(); void allow(); }}>
-			{#if review.ownAi}<label for="own-password">{$_('connect_ai.own_password')}</label><input id="own-password" type="password" bind:value={ownPassword} required autocomplete="current-password" />{/if}
-			<div class="row actions"><button disabled={busy}>{$_('connect_ai.allow')}</button><button type="button" class="secondary" disabled={busy} onclick={() => { step = 'done'; location.assign(review!.refuseUrl); }}>{$_('connect_ai.refuse')}</button></div>
+			{#if review.ownAi}<label class="w-label" for="own-password">{$_('connect_ai.own_password')}</label><input class="w-field" id="own-password" type="password" bind:value={ownPassword} required autocomplete="current-password" />{/if}
+			<div class="row actions"><button class="w-btn w-btn--primary" disabled={busy}>{$_('connect_ai.allow')}</button><button type="button" class="w-btn" disabled={busy} onclick={() => { step = 'done'; location.assign(review!.refuseUrl); }}>{$_('connect_ai.refuse')}</button></div>
 		</form>
 		<p class="small">{$_('connect_ai.signed_in_as', { values: { name: review.account } })} <button class="link" onclick={() => { review = null; ownPassword = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>
 		<p class="small muted">{$_('connect_ai.returns_to')} <code>{review.returnAddress}</code></p>
@@ -131,7 +131,7 @@
 		<!-- Somebody's own AI is not there for their other account. -->
 		{#if server}<p class="small"><button class="link" onclick={() => { error = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>{/if}
 	{/if}
-	{#if error}<p class="notice error" role="alert">{error}</p>{/if}
+	{#if error}<div class="w-notice" role="alert"><p class="w-notice__text">{error}</p></div>{/if}
 </main>
 
 <style>
@@ -139,5 +139,7 @@
 	.connect-ai form + p { margin-top: var(--space-5); }
 	.connect-ai h1, .connect-ai .rooms { overflow-wrap: anywhere; }
 	.connect-ai .rooms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-height: 11rem; overflow-y: auto; margin: 0 0 var(--space-4); padding: 0; list-style: none; color: var(--text-heading); font-weight: 600; }
+	.connect-ai .w-notice { margin-block: 16px; }
+	@media (pointer: coarse) { .connect-ai .w-btn, .connect-ai .w-field { min-height: 44px; } }
 	.connect-ai button.link { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-secondary); font-weight: 400; text-decoration: underline; }
 </style>

@@ -11,6 +11,7 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { listMyE2eeDevices, removeMyE2eeDevice, renameThisE2eeDevice, type MyE2eeDevice } from '$lib/e2ee';
 	import { STALE_AFTER_DAYS, lastSeenWords, staleDevices } from '$lib/e2eeDevices';
+	import { _ } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
 
 	const DEVICE_LIMIT = 8;
@@ -51,7 +52,7 @@
 	onMount(() => () => { sequence++; });
 
 	function nameOf(device: MyE2eeDevice): string {
-		return device.label?.trim() || 'Unnamed device';
+		return device.label?.trim() || $_('device_keys.unnamed');
 	}
 
 	async function remove(targets: MyE2eeDevice[], done: string) {
@@ -66,8 +67,8 @@
 		} catch (error) {
 			console.warn('[e2ee] device removal failed:', error);
 			failure = removed
-				? `Removed ${removed} of ${targets.length}. The rest could not be removed; try again.`
-				: 'That device could not be removed. Try again.';
+				? $_('device_keys.removed_some', { values: { done: removed, count: targets.length } })
+				: $_('device_keys.remove_failed');
 		} finally {
 			busyId = '';
 			confirmId = '';
@@ -91,7 +92,7 @@
 			await refresh();
 		} catch (error) {
 			console.warn('[e2ee] device rename failed:', error);
-			failure = 'The name could not be saved. Try again.';
+			failure = $_('device_keys.rename_failed');
 		} finally {
 			busyId = '';
 		}
@@ -99,25 +100,23 @@
 </script>
 
 <section class="settings-block" aria-labelledby="privacy-device-keys">
-	<h3 class="settings-block__title" id="privacy-device-keys">Your device keys</h3>
+	<h3 class="settings-block__title" id="privacy-device-keys">{$_('device_keys.title')}</h3>
 	<p class="settings-block__hint">
-		Each browser and each installed app keeps its own key for experimental encryption in DMs and groups.
-		Changing network, Wi-Fi or hotspot never makes a new one. Clearing site data, a private window,
-		another browser or the desktop app does. Up to {DEVICE_LIMIT} can be active at once.
+		{$_('device_keys.about', { values: { count: DEVICE_LIMIT } })}
 	</p>
 
 	{#if phase === 'loading' && !devices.length}
-		<p class="settings-block__hint" role="status">Loading your devices…</p>
+		<p class="settings-block__hint" role="status">{$_('device_keys.loading')}</p>
 	{:else if phase === 'error'}
 		<div class="w-notice" role="alert">
 			<Icon name="alert" size={16} />
-			<p class="w-notice__title">Your devices could not be loaded</p>
+			<p class="w-notice__title">{$_('device_keys.load_failed')}</p>
 			<div class="w-notice__actions">
-				<button type="button" class="w-btn w-btn--sm" onclick={() => void refresh()}>Try again</button>
+				<button type="button" class="w-btn w-btn--sm" onclick={() => void refresh()}>{$_('device_keys.retry')}</button>
 			</div>
 		</div>
 	{:else if !devices.length}
-		<p class="settings-block__hint">No device keys yet. One is made the first time this device opens a DM or group.</p>
+		<p class="settings-block__hint">{$_('device_keys.none')}</p>
 	{:else}
 		<div class="w-srows device-keys" aria-busy={phase === 'loading'}>
 			{#each devices as device (device.deviceId)}
@@ -125,34 +124,34 @@
 					<div class="w-srow__text">
 						{#if device.current && editing}
 							<form class="device-keys__rename" onsubmit={saveName}>
-								<label class="sr-only" for="device-key-name">Device name</label>
+								<label class="sr-only" for="device-key-name">{$_('device_keys.name')}</label>
 								<input id="device-key-name" class="w-field" maxlength="80" bind:value={draftName} />
-								<button type="submit" class="w-btn w-btn--sm" disabled={busyId === 'rename' || !draftName.trim()}>Save</button>
-								<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (editing = false)}>Cancel</button>
+								<button type="submit" class="w-btn w-btn--sm" disabled={busyId === 'rename' || !draftName.trim()}>{$_('device_keys.save')}</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (editing = false)}>{$_('device_keys.cancel')}</button>
 							</form>
 						{:else}
 							<p class="w-srow__label">
 								{nameOf(device)}
-								{#if device.current}<span class="w-tag">This device</span>{/if}
+								{#if device.current}<span class="w-tag">{$_('device_keys.this_device')}</span>{/if}
 							</p>
 						{/if}
 						<p class="w-srow__hint">
-							Last opened {lastSeenWords(device.lastSeenAt)} · added {lastSeenWords(device.createdAt)}
-							· <span class="device-keys__print" title="Key fingerprint">{device.fingerprint}</span>
+							{$_('device_keys.dates', { values: { opened: lastSeenWords(device.lastSeenAt, undefined, $_), added: lastSeenWords(device.createdAt, undefined, $_) } })}
+							· <span class="device-keys__print" title={$_('device_keys.fingerprint')}>{device.fingerprint}</span>
 						</p>
 					</div>
 					<div class="w-srow__control">
 						{#if device.current}
 							{#if !editing}
-								<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => startRename(device)}>Rename</button>
+								<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => startRename(device)}>{$_('device_keys.rename')}</button>
 							{/if}
 						{:else if confirmId === device.deviceId}
 							<button type="button" class="w-btn w-btn--danger w-btn--sm" disabled={Boolean(busyId)}
-								onclick={() => void remove([device], `Removed ${nameOf(device)}.`)}>Remove</button>
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>Keep</button>
+								onclick={() => void remove([device], $_('device_keys.removed', { values: { name: nameOf(device) } }))}>{$_('device_keys.remove')}</button>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>{$_('device_keys.keep')}</button>
 						{:else}
 							<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={Boolean(busyId)}
-								onclick={() => (confirmId = device.deviceId)}>Remove…</button>
+								onclick={() => (confirmId = device.deviceId)}>{$_('device_keys.remove_ask')}</button>
 						{/if}
 					</div>
 				</div>
@@ -161,33 +160,32 @@
 
 		{#if others.length}
 			<p class="settings-block__hint">
-				Removing a device stops it receiving new messages' keys. It cannot be undone, and a removed device makes a
-				new key if it opens Wabi again. Your conversations ask for a key update before the next message is sent.
+				{$_('device_keys.removing')}
 			</p>
 			<div class="device-keys__bulk">
 				{#if stale.length}
 					{#if confirmId === '*stale'}
 						<button type="button" class="w-btn w-btn--danger w-btn--sm" disabled={Boolean(busyId)}
-							onclick={() => void remove(stale, `Removed ${stale.length} unused ${stale.length === 1 ? 'device' : 'devices'}.`)}>
-							Remove {stale.length} not opened in {STALE_AFTER_DAYS} days
+							onclick={() => void remove(stale, $_('device_keys.removed_stale', { values: { count: stale.length } }))}>
+							{$_('device_keys.remove_stale', { values: { count: stale.length, days: STALE_AFTER_DAYS } })}
 						</button>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>Keep</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>{$_('device_keys.keep')}</button>
 					{:else}
 						<button type="button" class="w-btn w-btn--sm" disabled={Boolean(busyId)} onclick={() => (confirmId = '*stale')}>
-							Remove {stale.length} not opened in {STALE_AFTER_DAYS} days…
+							{$_('device_keys.remove_stale', { values: { count: stale.length, days: STALE_AFTER_DAYS } })}…
 						</button>
 					{/if}
 				{/if}
 				{#if others.length > 1}
 					{#if confirmId === '*others'}
 						<button type="button" class="w-btn w-btn--danger w-btn--sm" disabled={Boolean(busyId)}
-							onclick={() => void remove(others, 'Removed every other device.')}>
-							Remove all {others.length} other devices
+							onclick={() => void remove(others, $_('device_keys.removed_others'))}>
+							{$_('device_keys.remove_others', { values: { count: others.length } })}
 						</button>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>Keep</button>
+						<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={() => (confirmId = '')}>{$_('device_keys.keep')}</button>
 					{:else}
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={Boolean(busyId)} onclick={() => (confirmId = '*others')}>
-							Remove all other devices…
+							{$_('device_keys.remove_others_ask')}
 						</button>
 					{/if}
 				{/if}

@@ -82,6 +82,9 @@
 .desktop-communities > .w-notice {
 	margin-top: 20px;
 }
+.desktop-communities .community-section > .w-notice {
+	margin-block: 16px;
+}
 .desktop-communities .community-busy {
 	display: grid;
 	gap: 8px;

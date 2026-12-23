@@ -724,10 +724,7 @@ async fn handle_login(
     // Check blacklist after successful auth
     if let Some(blacklist) = state.get_blacklist().await {
         if let Some(entry) = blacklist.is_user_banned(user_id).await {
-            return Err(AppError::Unauthorized(format!(
-                "Account banned: {}. Contact server admin.",
-                entry.reason
-            )));
+            return Err(blacklist.refusal(format!("Account banned: {}. Contact server admin.", entry.reason)));
         }
     }
 
@@ -905,10 +902,7 @@ async fn handle_refresh(
     // Check blacklist (banned users cannot refresh)
     if let Some(blacklist) = state.get_blacklist().await {
         if let Some(entry) = blacklist.is_user_banned(user_id).await {
-            return Err(AppError::Unauthorized(format!(
-                "Account banned: {}. Contact server admin.",
-                entry.reason
-            )));
+            return Err(blacklist.refusal(format!("Account banned: {}. Contact server admin.", entry.reason)));
         }
     }
 

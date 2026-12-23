@@ -73,5 +73,5 @@
 	}
 	:global(.reply-content) { display: flex !important; align-items: baseline !important; gap: 5px !important; min-width: 0 !important; flex: 1 !important; }
 	:global(.reply-username) { font-weight: 600 !important; font-size: 12px !important; white-space: nowrap !important; color: inherit !important; }
-	:global(.reply-text) { color: #b9bbbe !important; font-size: 12px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; max-width: 100% !important; }
+	:global(.reply-text) { color: var(--w-mute) !important; font-size: 12px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; max-width: 100% !important; }
 </style>

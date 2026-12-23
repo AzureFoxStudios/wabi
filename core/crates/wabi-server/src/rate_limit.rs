@@ -555,6 +555,9 @@ mod tests {
                 StatusCode::OK
             );
         }
+        for _ in 0..60 {
+            assert_eq!(request(&app, "/stickers/angry.png", "192.0.2.1:1234").await, StatusCode::OK);
+        }
         assert_eq!(state.limiter.len(), 0);
         assert_eq!(request(&app, "/openmoji/png/absent-1.png", "192.0.2.1:1234").await, StatusCode::OK);
         assert_eq!(

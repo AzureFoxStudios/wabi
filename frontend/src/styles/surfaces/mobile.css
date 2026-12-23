@@ -419,9 +419,12 @@ html[data-shell='mobile'] body {
 /* ---------- the minimized voice strip (a call is on, its room is not on stage) ---------- */
 @media (max-width: 768px) {
 	/* One 56px row at the foot of the stage: live dot, room, plain connection words, three keys.
-	   A call takes the nav and the composer away on the phone (the dock is the only action bar,
-	   §8.12), so the strip sits on the home-indicator inset; the connection badge rises above it
-	   (use:cornerBar). */
+	   The room is minimized: the person reads, writes and moves about, so the message box and the
+	   nav stay and the stage ends above the strip; the connection badge rises above it (use:cornerBar). */
+	:root .app-container.voice-strip-on {
+		box-sizing: border-box;
+		padding-bottom: 72px;
+	}
 	:root .app-container .voice-channel-strip {
 		position: absolute;
 		right: 8px;

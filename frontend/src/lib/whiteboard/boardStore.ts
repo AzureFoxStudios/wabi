@@ -21,6 +21,8 @@ import {
 	normalizeElements,
 	pushUndo,
 	type UndoEntry,
+	carryOthersChanges,
+	stepChanges,
 	type BoardDocument
 } from './boardUndo';
 import * as elemOps from './boardElements';
@@ -175,8 +177,9 @@ function setDocument(doc: WhiteboardDocument): void {
 				zoom: Number.isFinite(doc.viewport?.zoom) ? doc.viewport!.zoom : 1
 			},
 			selection: new Set<string>(),
-			undoStack: [],
-			redoStack: [],
+			// The same board as others left it: this person's own steps can still be taken back.
+			undoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
+			redoStack: s.boardId === (doc.boardId || s.boardId) ? carryOthersChanges(s.redoStack, s, { elements, layers }) : [],
 			isDirty: false
 		};
 	});
@@ -247,16 +250,22 @@ function duplicateElements(ids: string[]): void {
 	activeStore().update((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
 }
 
+/** A change that came from somebody else: it stays when this person steps back. */
+function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
+	const next = fromState(s, partial);
+	return { ...next, undoStack: carryOthersChanges(s.undoStack, s, next), redoStack: carryOthersChanges(s.redoStack, s, next) };
+}
+
 function addElementSilent(el: BoardElement): void {
-	activeStore().update((s) => fromState(s, elemOps.addElementSilent(toState(s), el)));
+	activeStore().update((s) => fromOthers(s, elemOps.addElementSilent(toState(s), el)));
 }
 
 function updateElementSilent(id: string, partial: Partial<BoardElement>): void {
-	activeStore().update((s) => fromState(s, elemOps.updateElementSilent(toState(s), id, partial)));
+	activeStore().update((s) => fromOthers(s, elemOps.updateElementSilent(toState(s), id, partial)));
 }
 
 function deleteElementsSilent(ids: string[]): void {
-	activeStore().update((s) => fromState(s, elemOps.deleteElementsSilent(toState(s), ids)));
+	activeStore().update((s) => fromOthers(s, elemOps.deleteElementsSilent(toState(s), ids)));
 }
 
 function ensureLayer(layer: Partial<WhiteboardLayer> & { id?: string; name?: string }): WhiteboardLayer {
@@ -383,6 +392,15 @@ function zoomTo(zoom: number, cx: number, cy: number): void {
 	activeStore().update((s) => fromState(s, vpOps.zoomTo(toState(s), zoom, cx, cy)));
 }
 
+/** Others see a step back at once, as the single changes it is. */
+function tellStep(before: BoardElement[], after: BoardElement[]): void {
+	const { made, changed, gone } = stepChanges(before, after);
+	if (gone.length) notifyPatch('delete', { ids: gone });
+	for (const element of made) notifyPatch('create', element);
+	for (const element of changed) notifyPatch('update', { id: element.id, changes: element });
+	notifyPatch('replace', { document: null });
+}
+
 function undo(): void {
 	activeStore().update((s) => {
 		if (s.undoStack.length === 0) return s;
@@ -394,7 +412,7 @@ function undo(): void {
 			activeLayerId: s.activeLayerId,
 			estimatedBytes: 0
 		};
-		notifyPatch('replace', { document: null });
+		tellStep(s.elements, entry.elements);
 		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: stack, redoStack: [...s.redoStack, redoEntry], isDirty: true };
 	});
 }
@@ -410,7 +428,7 @@ function redo(): void {
 			activeLayerId: s.activeLayerId,
 			estimatedBytes: 0
 		};
-		notifyPatch('replace', { document: null });
+		tellStep(s.elements, entry.elements);
 		return { ...s, elements: entry.elements, layers: entry.layers, activeLayerId: entry.activeLayerId, undoStack: [...s.undoStack, undoEntry], redoStack: stack, isDirty: true };
 	});
 }

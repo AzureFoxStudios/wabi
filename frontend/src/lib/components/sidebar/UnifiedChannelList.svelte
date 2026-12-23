@@ -500,7 +500,7 @@
 				<span class="row-trail">
 					{#if isLiveRetention(channel.autoDeleteAfter)}
 						<!-- Retention words (§9.2), shortened: "Live" alone would read as a live voice room. -->
-						<span class="row-tag" title={retentionLabel('live') ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
+						<span class="row-tag" title={retentionLabel('live', $_) ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
 					{/if}
 					{#if nsfwTagsOn && isNsfwTaggedChannel(channel)}
 						<span class="row-tag">{$_('ucl.nsfw')}</span>
@@ -524,7 +524,7 @@
 						<span class="w-count" title={getVoiceOccupancyTitle(channel, occupancy)} aria-hidden="true">{formatVoiceOccupancy(channel, occupancy)}</span>
 					{/if}
 				</span>
-				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live')}</span>{/if}
+				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
 				{#if bookmarked}<span class="sr-only">, {$_('ucl.bookmarked')}</span>{/if}
 				{#if whiteboardLive}<span class="sr-only">, {$_('ucl.whiteboard_in_use')}</span>{/if}
 				{#if unread > 0}<span class="sr-only">, {unreadLabel(unread)}</span>{/if}

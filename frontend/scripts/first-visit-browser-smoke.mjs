@@ -82,7 +82,7 @@ try {
 		const { context, page, asked, broken } = await visitor(viewport, { language });
 		await page.goto(origin);
 		await page.locator(SIGN_IN).fill('made_up_member');
-		await page.waitForFunction((app) => app.every((path) => document.head.querySelector(`link[href="${path}"]`)), list.app);
+		for (let wait = 0; !list.app.every((path) => asked.includes(path)); wait++) { assert.ok(wait < 300, 'typing starts the download'); await page.waitForTimeout(100); }
 		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
 		await page.keyboard.press('Enter');
 		await page.locator(WRITE).waitFor();

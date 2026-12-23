@@ -107,7 +107,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	}
 	$: displayLogoUrl = logoFailed ? brandConfig.logoSmallUrl : hostLogoUrl;
 	$: invertHostLogo = /(?:^|\/)(?:wabi-logo(?:-small)?\.(?:webp|png)|icon\.png)(?:\?|$)/i.test(hostLogoUrl);
-	$: atmosphereUrl = neutralBranding ? null : launchPageConfig?.backgroundImageUrl || null;
+	$: atmosphereUrl = neutralBranding ? null : (launchPageConfig?.enabled !== false && launchPageConfig?.backgroundImageUrl) || null;
 	$: operatorPalette = hasOperatorLaunchStyling(launchPageConfig, neutralBranding);
 	$: launchStyles = launchPageConfig && operatorPalette && !neutralBranding
 		? buildLaunchPageStyles({
@@ -348,7 +348,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				{:else}
 					<div class="login-introduction">
 						<p class="login-kicker">{$_('login.kicker')}</p>
-						<h1>{$_('login.intro_title_1')}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
+						<h1>{$_('login.intro_title_1')}{' '}<br class="login-heading-break" />{$_('login.intro_title_2')}</h1>
 						<p class="login-description">{$_('login.description')}</p>
 						<ul class="login-capabilities" aria-label={$_('login.capabilities_label')}>
 							<li><span aria-hidden="true">01</span> {$_('login.cap_1')}</li>
@@ -360,7 +360,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			</div>
 
 			<!-- Somebody types here: the app behind this page starts to load, so signing in waits for less. -->
-			<div class="login-auth-panel" on:input|once={() => window.__wabiFetchApp?.()}>
+			<div class="login-auth-panel" on:input|once={() => { window.__wabiFetchApp?.().catch(() => {}); }}>
 				<HostLink />
 				{#if privateTunnelActive}
 					<button type="button" class="login-change-server" on:click={leavePrivateTunnel} disabled={loading}>{$_('login.leave_tunnel')}</button>

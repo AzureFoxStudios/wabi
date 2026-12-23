@@ -5,6 +5,9 @@
 
 import { hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
+import { landingRoom } from './channelTypes';
+import { selfInRoster } from './selfInRoster';
+import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
@@ -358,14 +361,21 @@ export class SocketManager {
 
 	// ==================== RECONNECTION ====================
 
+	/** "Connection lost" was said for this outage. */
+	private lossTold = false;
+
 	private scheduleReconnect(): void {
 		if (!this.canTransition('reconnecting')) return;
 		if (!this.transition('reconnecting')) return;
 
+		// The person is told, and it goes on once every half minute: an update, a power cut or a lost
+		// signal can last longer than the quick tries, and nobody should have to load the page again.
 		if (this.reconnect.hasExhaustedAttempts()) {
-			console.error('[SocketManager] Max reconnect attempts reached');
+			console.error('[SocketManager] Max reconnect attempts reached, trying on slowly');
 			this.transition('failed');
-			authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
+			if (!this.lossTold) authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
+			this.lossTold = true;
+			this.reconnect.setReconnectTimer(setTimeout(() => void this.retryConnection(), this.reconnect.getMaxDelay()));
 			return;
 		}
 
@@ -387,35 +397,47 @@ export class SocketManager {
 
 		console.log(`[SocketManager] Scheduling reconnect (attempt ${this.reconnect.getAttemptCount()}/${this.reconnect.getMaxAttempts()}) in ${Math.round(delay)}ms`);
 
-		this.reconnect.setReconnectTimer(
-			setTimeout(() => {
-				void (async () => {
-					this.reconnect.setReconnectTimer(null);
-					const currentUrl = normalizeServerUrl(this.currentServerUrl || getServerUrl());
-					if (!currentUrl) {
-						this.transition('failed');
-						return;
-					}
-					const attempt = this.reconnect.getAttemptCount();
-					const { rotated, nextUrl } = await this.reconnect.rotateToNextFailoverCandidate(this.currentServerUrl);
-					if (this.state !== 'reconnecting' || this.reconnect.getAttemptCount() !== attempt ||
-						(!rotated && normalizeServerUrl(getServerUrl()) !== currentUrl)) return;
-					if (rotated && nextUrl) {
-						this.currentServerUrl = nextUrl;
-						this.reconnect.primeFailoverCandidates(nextUrl);
-					}
+		this.reconnect.setReconnectTimer(setTimeout(() => void this.retryConnection(), delay));
+	}
 
-					// Prefer a token refreshed while the timer waited. Guests still
-					// use the previously captured session credential.
-					const liveToken = getAuthToken() || undefined;
-					this.authToken = liveToken || this.authToken;
-					// The attempt before this one is over; the guard against a second connect()
-					// at once must not swallow the retry, or nothing would ever try again.
-					this.lastConnectStartedAt = 0;
-					this.connect(this.username, this.authToken || undefined);
-				})();
-			}, delay)
-		);
+	private waitsToRetry(): boolean {
+		return this.state === 'reconnecting' || this.state === 'failed';
+	}
+
+	private async retryConnection(): Promise<void> {
+		this.reconnect.setReconnectTimer(null);
+		const currentUrl = normalizeServerUrl(this.currentServerUrl || getServerUrl());
+		if (!currentUrl) {
+			this.transition('failed');
+			return;
+		}
+		const attempt = this.reconnect.getAttemptCount();
+		const { rotated, nextUrl } = await this.reconnect.rotateToNextFailoverCandidate(this.currentServerUrl);
+		if (!this.waitsToRetry() || this.reconnect.getAttemptCount() !== attempt ||
+			(!rotated && normalizeServerUrl(getServerUrl()) !== currentUrl)) return;
+		if (rotated && nextUrl) {
+			this.currentServerUrl = nextUrl;
+			this.reconnect.primeFailoverCandidates(nextUrl);
+		}
+
+		// Prefer a token refreshed while the timer waited. Guests still
+		// use the previously captured session credential.
+		const liveToken = getAuthToken() || undefined;
+		this.authToken = liveToken || this.authToken;
+		// The attempt before this one is over; the guard against a second connect()
+		// at once must not swallow the retry, or nothing would ever try again.
+		this.lastConnectStartedAt = 0;
+		this.connect(this.username, this.authToken || undefined);
+	}
+
+	/**
+	 * The network is back, the page is looked at again or something was sent: try now instead of at the
+	 * next turn. Only while a turn is waited for, so a refused sign-in is not asked again.
+	 */
+	wake(): void {
+		if (!this.waitsToRetry() || !this.reconnect.isWaiting() || Date.now() - this.lastConnectStartedAt < 2000) return;
+		this.reconnect.cancelReconnect();
+		void this.retryConnection();
 	}
 
 	private destroySocket(): void {
@@ -574,6 +596,7 @@ export class SocketManager {
 			this.lastConnected = Date.now();
 			this.fastReconnectCount = 0;
 			this.reconnect.resetAttempts();
+			this.lossTold = false;
 			// Drain any queued outbound actions now that we're connected.
 			drainOutboundQueue();
 			const connectedUrl = normalizeServerUrl(getServerUrl()) || this.currentServerUrl;
@@ -781,8 +804,7 @@ export class SocketManager {
 				currentChannel.set(savedChannel.id);
 				joinChannel(savedChannel.id);
 			} else if (nextChannels.length > 0 && !activeChannelStillExists) {
-				const general = nextChannels.find((channel) => channel.id === 'general');
-				const newChannel = (general || nextChannels[0]).id;
+				const newChannel = landingRoom(nextChannels);
 				currentChannel.set(newChannel);
 				persistLastChannel(newChannel);
 				joinChannel(newChannel);
@@ -815,12 +837,10 @@ export class SocketManager {
 				...normalizeUserList(payload?.users),
 				...normalizeUserList(payload?.serverMembers)
 			];
-			// R8: resolve self by username; if init roster lags (common for guests),
+			// R8: resolve self by account; if init roster lags (common for guests),
 			// synthesize a provisional currentUser so BL ProfileCard never shows blank/Unknown.
 			const joinName = this.username.trim();
-			const normalizedUsername = joinName.toLowerCase();
-			let me =
-				allUsers.find((user) => user.username?.trim().toLowerCase() === normalizedUsername) || null;
+			let me = selfInRoster(allUsers, getStoredDbUserId(server), joinName);
 			if (!me && joinName) {
 				const sockId = typeof sock.id === 'string' && sock.id ? sock.id : `guest-${Date.now()}`;
 				me = {
@@ -935,6 +955,7 @@ export class SocketManager {
 				_forgetHistory(revoked);
 				_forgetPins(revoked);
 				if (get(currentChannel) === revoked) {
+					if (old && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('wabi-room-closed', { detail: { name: old.name } }));
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
 					currentChannel.set(next); persistLastChannel(next);
 					if (next) joinChannel(next);
@@ -1207,9 +1228,7 @@ export class SocketManager {
 			_updatePinnedChannels();
 			const active = get(currentChannel);
 			if (removed.has(active)) {
-				const remaining = get(channels);
-				const general = remaining.find((c) => c.id === 'general');
-				const next = (general || remaining[0])?.id || '';
+				const next = landingRoom(get(channels));
 				currentChannel.set(next);
 				if (next) joinChannel(next);
 			}
@@ -1453,6 +1472,14 @@ export class SocketManager {
 			serverMembers.update((current) => current.map((user) =>
 				user.id === payload.id ? { ...user, status: 'offline' } : user
 			));
+		});
+
+		// A guest's account ends with their visit; nobody stays behind in the lists.
+		on('user-deleted', (payload: { dbUserId?: number }) => {
+			if (!payload?.dbUserId) return;
+			const stays = (user: User) => user.dbUserId !== payload.dbUserId;
+			users.update((current) => current.filter(stays));
+			serverMembers.update((current) => current.filter(stays));
 		});
 
 		// Sent to guests only: who they started or stopped sharing a room with, and bare names.
@@ -1879,10 +1906,8 @@ export class SocketManager {
 				userId: payload.userId,
 				socketId: payload.socketId,
 				username: payload.username || '',
-				profilePicture: payload.profilePicture,
-				isSpeaking: false,
-				isMuted: false,
-				isDeafened: false
+				profilePicture: payload.profilePicture
+				// Whether the mic is on came just before, with 'voice-channel-joined': a mute by staff stays shown.
 			});
 		});
 

@@ -68,6 +68,8 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	let textEditExistingId: string | null = null;
 	let textEditIsCode = false;
 	let textEditFontSize = 16;
+	/** The ink of the text: the paper under it is light in every theme. */
+	let textEditColor = '#111111';
 	let textEditFontFamily = 'sans-serif';
 	let pasteCount = 0;
 	let resizeObserver: ResizeObserver;
@@ -484,6 +486,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 		textEditing = true; textEditX = screen.x; textEditY = screen.y; textEditValue = '';
 		textEditPlacement = placement; textEditExistingId = null; textEditIsCode = false;
 		textEditFontSize = placement.style.fontSize || 16;
+		textEditColor = placement.style.strokeColor || '#111111';
 		textEditFontFamily = placement.style.fontFamily || 'sans-serif';
 		requestAnimationFrame(() => { if (textOverlay) textOverlay.focus(); });
 	});
@@ -514,6 +517,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 			if (el.type === 'text') {
 				textEditValue = el.text;
 				textEditFontSize = el.fontSize || 16;
+				textEditColor = el.strokeColor || '#111111';
 				textEditFontFamily = el.fontFamily || 'sans-serif';
 			} else {
 				textEditValue = el.code;
@@ -705,7 +709,7 @@ import { rasterCanUndo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:wheel|preventDefault={handleWheel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
 
 	{#if textEditing}
-		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
+		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
 	{/if}
 
 	{#if importPreviewCards.length > 0 || importError || isDragHover}

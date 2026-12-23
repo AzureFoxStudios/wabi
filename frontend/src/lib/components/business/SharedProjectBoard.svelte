@@ -148,7 +148,7 @@
 					const current = task ? tasks.find(item => item.taskId === task.taskId) : null;
 					if (modalOpen && current) editing = current;
 					throw new Error(current
-						? $_('spb.card_changed', { values: { status: current.status, id: current.updatedByUserId } })
+						? $_('spb.card_changed', { values: { name: getAssigneeName(current.updatedByUserId) } })
 						: $_('spb.card_removed'));
 				}
 				throw new Error(response.status === 403 ? $_('spb.no_edit_access') : $_('spb.save_failed_status', { values: { status: response.status } }));

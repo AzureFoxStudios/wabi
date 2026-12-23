@@ -393,6 +393,8 @@
 		if (!file) return;
 		error = '';
 		if (file.size > 20 * 1024 * 1024) { error = $_('rti.too_large'); return; }
+		// The Reader is for text. A PDF, an e-book or a picture would be a page of signs.
+		if (new Uint8Array(await file.slice(0, 4096).arrayBuffer()).includes(0) || /\.(pdf|epub|docx?|odt|zip)$/i.test(file.name)) { error = $_('rti.not_text', { values: { name: file.name } }); return; }
 		busy = true;
 		try { rememberPosition(); await openTemporaryReaderFile(file); }
 		catch { error = $_('rti.read_failed'); }

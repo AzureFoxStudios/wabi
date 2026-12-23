@@ -48,7 +48,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
 	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
-	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
+	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, isMuted, toggleMute, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { mobileTabQueue } from '$lib/mobileTabQueue';
@@ -153,6 +153,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Root navigation is structural chrome (§8.12): present whenever the phone shell is, never
 	// behind a reveal gesture. The keyboard (CSS, data-keyboard-open) and a call are the only
 	// takeovers. Under 600px it is the bottom nav; from 600 to 768px a 72px left rail.
+	/** The minimized voice room on a phone. The stage ends above it, so it covers no message box. */
+	$: voiceStripShown = $layoutStore.isMobile && $callMode === 'channel' && Boolean($activeVoiceChannel) && !$channelCallPanelOpen;
 	$: mobileNavShown = shouldRenderMobileNavigation({ isMobile: $layoutStore.isMobile });
 	// The Channels drawer slides only once the phone shell has settled. Without this, narrowing a
 	// window turns the sidebar into a closed drawer that sweeps across the page on its way out.
@@ -889,6 +891,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		const token = getAuthToken(server);
 		if (!token) return;
 		const entryView = activeView;
+		// A link to a document or a presentation says where to go; Welcome waits for the next visit.
+		const openedByLink = /[?&](workspaceArtifact|workspaceSession)=/.test(location.search);
 		// Somebody who clicked or typed before the answer came is already doing something: do not
 		// take the screen away. The Welcome page is offered again on their next visit.
 		let busy = false;
@@ -914,7 +918,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					welcomeAfterSetup = welcomeNext;
 					openOwnerSetup('first');
 				});
-			} else if (guide.welcomePending && undisturbed) {
+			} else if (guide.welcomePending && undisturbed && !openedByLink) {
 				serverHubWelcome = true;
 				activeView = 'server';
 			}
@@ -946,7 +950,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 
 	onMount(() => {
 		window.addEventListener('wabi-reaction-role-changed', announceReactionRole);
-		return () => window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
+		window.addEventListener('wabi-room-closed', announceClosedRoom);
+		return () => {
+			window.removeEventListener('wabi-reaction-role-changed', announceReactionRole);
+			window.removeEventListener('wabi-room-closed', announceClosedRoom);
+		};
 	});
 
 	onMount(() => {
@@ -964,6 +972,11 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			return;
 		}
 		showToast(voiceRemovedText(detail.channelId, $channels, $_), 'info', 12000);
+	}
+
+	// The room on screen was closed to this person: without a word it would look like a jump.
+	function announceClosedRoom(event: Event): void {
+		showToast($_('server.room_closed_to_you', { values: { room: (event as CustomEvent<{ name: string }>).detail.name } }), 'info', 12000);
 	}
 
 	// A reaction gave or took a role: the reaction alone does not say so.
@@ -1498,6 +1511,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		class:resizing={$layoutStore.isResizing}
 		class:in-call={$layoutStore.isMobile && $layoutStore.isInCall}
 		class:mobile-nav-visible={bottomNavShown}
+		class:voice-strip-on={voiceStripShown}
 		class:nav-rail={navRailShown}
 		class:compact-shell={compactShell}
 		class:nav-right={!$layoutStore.isMobile && $layoutStore.navDock === 'right'}
@@ -1863,7 +1877,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<!-- The phone channel-call strip, while the room is minimized. When the call is open in the
 	     stage its dock is the only action bar (§8.12), so the strip steps aside. Connection details
 	     live on the Calls page (§8.5), not in a toggle on this header (§9.4). -->
-	{#if $layoutStore.isMobile && $callMode === 'channel' && $activeVoiceChannel && !$channelCallPanelOpen}
+	{#if voiceStripShown && $activeVoiceChannel}
 		<div class="voice-channel-strip" role="group" aria-label={$_('shell.call.voice_connected')} use:cornerBar transition:fly={{ y: 8, duration: 180 }}>
 			<span class="voice-strip__dot" aria-hidden="true"></span>
 			<!-- The words are the live region; the keys beside them are not re-announced. -->
@@ -1872,6 +1886,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				<small class="voice-strip__state">{stripConnectionWords || $_('shell.call.voice_connected')}</small>
 			</span>
 			<div class="voice-channel-actions">
+				<button type="button" class="w-ibtn" aria-pressed={$isMuted} on:click={() => toggleMute()} title={$isMuted ? $_('sidebar.unmute') : $_('sidebar.mute')} aria-label={$isMuted ? $_('sidebar.unmute') : $_('sidebar.mute')}>
+					<Icon name={$isMuted ? 'micOff' : 'mic'} size={20} />
+				</button>
 				<button type="button" class="w-ibtn" on:click={handleOpenVoiceWhiteboard} title={$_('shell.open_voice_whiteboard')} aria-label={$_('shell.open_voice_whiteboard')}>
 					<Icon name="whiteboard" size={20} />
 				</button>

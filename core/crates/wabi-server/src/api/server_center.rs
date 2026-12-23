@@ -2280,6 +2280,10 @@ async fn apply_report_action(
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
         crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);
         crate::socketio::announce_new_shared_members(&state, &report.channel_id, target_user_id);
+        // The room is back in their list without a reload.
+        if let Some(io) = &io {
+            crate::socketio::refresh_account(io, target_user_id);
+        }
     }
     // A timeout takes the person out of every voice room. A lift puts nobody
     // back: they may join again themselves.

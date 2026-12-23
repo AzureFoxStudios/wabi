@@ -5,7 +5,7 @@
 
 import { get } from 'svelte/store';
 import { normalizePanelDock, cloneWorkspace, FALLBACK_WORKSPACE_PANEL_ID, getNavTabset, getAuxTabset, buildPhase1Root, isValidWorkspacePanelId, createDefaultWorkspaceLayout, getWorkspace, type WorkspacePanelDockV1, type WorkspacePanelId, type WorkspaceLayoutV1 } from '$lib/docking/layoutSchema';
-import { activeWorkspace, navDock, channelSidebarWidth, rightPanelWidth, rightPanelMode, pinnedPanelId, dockStack, activeRightTab, stubStrip, layoutState, layoutLoaded, setIsApplyingLayout, DEFAULT_CONSTANTS, isMobile } from './layoutStoreStates';
+import { activeWorkspace, navDock, channelSidebarWidth, rightPanelWidth, rightPanelMode, pinnedPanelId, dockStack, dockStackLimit, clampDockStackLimit, activeRightTab, stubStrip, layoutState, layoutLoaded, setIsApplyingLayout, DEFAULT_CONSTANTS, isMobile } from './layoutStoreStates';
 
 export function getDockActivePanelId(dock: WorkspacePanelDockV1): WorkspacePanelId {
 	const expandedStack = dock.stacks.find((stack) => !stack.collapsed && stack.tabs.includes(stack.activePanelId));
@@ -56,7 +56,7 @@ export function applyWorkspaceToRuntime(workspace: WorkspaceLayoutV1): void {
 			// Boot restore sets mode/pin directly — must NOT mutate the stub strip.
 			rightPanelMode.set('pinned');
 			pinnedPanelId.set(activePanelId);
-			dockStack.set([activePanelId]);
+			dockStack.set(dock.docked?.includes(activePanelId) ? dock.docked.slice(-clampDockStackLimit(get(dockStackLimit))) : [activePanelId]);
 			activeRightTab.set(activePanelId);
 		}
 	}
@@ -94,7 +94,7 @@ export function syncWorkspaceFromRuntime(): void {
 				),
 				// Mobile overlays share panel actions, but opening or dismissing one
 				// must not replace the user's saved desktop pin or panel selection.
-				panelDock: mobile ? workspace.panelDock : buildRuntimePanelDock(get(stubStrip), get(pinnedPanelId) ?? get(activeRightTab)),
+				panelDock: mobile ? workspace.panelDock : buildRuntimePanelDock(get(stubStrip), get(pinnedPanelId) ?? get(activeRightTab), get(dockStack)),
 				updatedAt: Date.now()
 			};
 		});
@@ -107,7 +107,8 @@ export function syncWorkspaceFromRuntime(): void {
  *  actually had pinned. */
 function buildRuntimePanelDock(
 	strip: WorkspacePanelId[],
-	activePanel: WorkspacePanelId
+	activePanel: WorkspacePanelId,
+	docked: WorkspacePanelId[]
 ): WorkspacePanelDockV1 {
 	const tabs = strip.length > 0 ? strip : [FALLBACK_WORKSPACE_PANEL_ID];
 	const activePanelId = tabs.includes(activePanel) ? activePanel : tabs[0];
@@ -127,6 +128,7 @@ function buildRuntimePanelDock(
 				}
 			],
 			overflowThreshold: 5,
+			docked,
 			updatedAt: Date.now()
 		},
 		get(activeWorkspace)

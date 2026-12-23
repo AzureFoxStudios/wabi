@@ -37,6 +37,8 @@
 	export let emptyStateIcon = '#';
 	export let emptyStateSubtitle = 'No messages yet. The first one you send starts the conversation here.';
 	export let emptyStateActionLabel = 'Write the first message';
+	/** Whether there is a message box to go to. */
+	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
 	export let channelPaneOutTransition: PaneTransition;
 	export let formatTypingUsers: (users: string[]) => string;
@@ -152,12 +154,12 @@
 				{/if}
 				{#if !postingBlocked}
 				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle}</p>
-				<div class="stream-start__actions">
+				{#if canWrite}<div class="stream-start__actions">
 					<button class="w-btn w-btn--primary w-btn--sm" type="button" on:click={focusComposer}>
 						<Icon name="pencil" />
 						{emptyStateActionLabel}
 					</button>
-				</div>
+				</div>{/if}
 				{/if}
 			</div>
 		{:else if filteredMessages.length === 0 && searchInput}

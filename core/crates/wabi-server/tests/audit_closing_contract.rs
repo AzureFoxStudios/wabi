@@ -92,6 +92,7 @@ async fn an_old_sign_in_writes_under_the_name_of_now() {
 async fn a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not() {
     let w = world().await;
     let room = chat_room(&w, "flood", &[w.owner, w.hana, w.milo]).await;
+    w.open_to_guests().await;
     let app = with_sockets(&w);
     let guest = w.guest("visitor", &room).await;
     let mut loud = Client::connect(&app, &w.as_guest(guest)).await;

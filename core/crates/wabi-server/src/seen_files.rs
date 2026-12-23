@@ -43,6 +43,8 @@ pub struct SeenFiles {
     data_dir: PathBuf,
     blacklist: PathBuf,
     list: Mutex<List>,
+    /// The start before this one waited for a file, and this one does not.
+    pub(crate) wait_is_over: bool,
 }
 
 pub fn can_be_missed(name: &str) -> bool {
@@ -79,7 +81,8 @@ impl SeenFiles {
             tracing::error!(file = FILE, %reason, "the list of files this server has had cannot be read; a missing file is not noticed at this start");
             List::default()
         });
-        let this = Arc::new(Self { data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list) });
+        let waited = !list.waiting.is_empty();
+        let mut this = Self { data_dir: data_dir.to_owned(), blacklist: blacklist.to_owned(), list: Mutex::new(list), wait_is_over: false };
         this.change(|list| {
             // Put back while the server was stopped. Of the others nobody can say
             // that: the server makes an empty one itself when there is none.
@@ -101,6 +104,8 @@ impl SeenFiles {
                 eprintln!("{told}");
             }
         });
+        this.wait_is_over = waited && !this.is_waiting();
+        let this = Arc::new(this);
         OPEN.lock().unwrap_or_else(PoisonError::into_inner).insert(data_dir.to_owned(), Arc::downgrade(&this));
         this.note();
         this

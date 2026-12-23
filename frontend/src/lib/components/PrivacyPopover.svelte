@@ -47,12 +47,11 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { portal } from '$lib/actions/portal';
+	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { pageTop } from '$lib/pageTop';
 	import {
-		PRIVACY_EXPLANATION,
 		PRIVACY_LINK_HREF,
-		PRIVACY_LINK_LABEL,
 		privacyFacts,
 		privacyPopoverBody,
 		privacyWords,
@@ -96,9 +95,9 @@
 	const titleId = `privacy-pop-title-${uid}`;
 	const bodyId = `privacy-pop-body-${uid}`;
 
-	const words = $derived(privacyWords(privacy, { conversation }));
-	const body = $derived(privacyPopoverBody(privacy, { conversation }));
-	const facts = $derived(privacyFacts(privacy, { conversation, room, retention }));
+	const words = $derived(privacyWords(privacy, { conversation, t: $_ }));
+	const body = $derived(privacyPopoverBody(privacy, { conversation, t: $_ }));
+	const facts = $derived(privacyFacts(privacy, { conversation, room, retention, t: $_ }));
 
 	let pop = $state<HTMLDivElement | null>(null);
 	let position = $state<{ x: number; y: number; side: 'top' | 'bottom'; maxHeight: number | null }>({
@@ -292,9 +291,9 @@
 		     link under the rule, as a footnote. -->
 		<div class="w-pop__foot privacy-pop__foot">
 			{#if conversation}
-				<p class="privacy-pop__about">{PRIVACY_EXPLANATION}</p>
+				<p class="privacy-pop__about">{$_('privacy.explanation')}</p>
 			{/if}
-			<a href={PRIVACY_LINK_HREF} onclick={() => close(false)}>{PRIVACY_LINK_LABEL}</a>
+			<a href={PRIVACY_LINK_HREF} onclick={() => close(false)}>{$_('privacy.link')}</a>
 		</div>
 	</div>
 {/if}

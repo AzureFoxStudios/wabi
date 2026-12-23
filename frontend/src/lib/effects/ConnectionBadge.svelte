@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
+	import { _ } from '$lib/i18n';
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
 
@@ -34,12 +35,12 @@
 		recompute();
 	}
 
-	const labels: Record<Exclude<BadgeStatus, 'idle' | 'online'>, string> = {
-		offline: 'Offline',
-		connecting: 'Connecting…',
-		reconnecting: 'Reconnecting…',
-		unreachable: 'Server unreachable'
-	};
+	$: labels = {
+		offline: $_('connection_badge.offline'),
+		connecting: $_('connection_badge.connecting'),
+		reconnecting: $_('connection_badge.reconnecting'),
+		unreachable: $_('connection_badge.unreachable')
+	} satisfies Record<Exclude<BadgeStatus, 'idle' | 'online'>, string>;
 
 	// Connected is the normal state and your own name already shows it, so only trouble is said here.
 	$: trouble = status === 'idle' || status === 'online' ? null : status;
@@ -80,10 +81,18 @@
 <style>
 	.badge-region {
 		position: fixed;
-		right: 10px;
-		bottom: 10px;
-		z-index: 100;
+		/* Clear of the footer band and the rail, and above what is docked there: it is only drawn in trouble. */
+		right: calc(var(--w-rail-w, 44px) + 10px);
+		bottom: calc(var(--w-foot, 80px) + 10px);
+		z-index: var(--z-lightbox, 2000);
 		pointer-events: none;
+	}
+	/* On a phone: above the message box, which stands on the navigation. */
+	@media (max-width: 768px) {
+		.badge-region {
+			right: 10px;
+			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 10px);
+		}
 	}
 	.badge {
 		display: flex;

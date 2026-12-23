@@ -18,14 +18,15 @@
 	 */
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { _ } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
 	import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
 	import { captureGroupAccess, groupMembership } from '$lib/groupAccess';
 	import { onAuthSessionCleared } from '$lib/authSession';
 	import { channels, currentChannel } from '$lib/socket';
-	import { createWikiWorkspace, type WikiPage, type WikiRevision } from '$lib/wikiStore';
+	import { createWikiWorkspace, type WikiPage, type WikiRefusal, type WikiRevision } from '$lib/wikiStore';
 	import { uploadFileResumable } from './chat/uploadResumable';
 	import WikiPageTree from './WikiPageTree.svelte';
 	import WikiRevisionDrawer from './WikiRevisionDrawer.svelte';
@@ -430,11 +431,15 @@
 		}
 	}
 
+	// Not while a page is written here: the page underneath must stay the one the writing began with,
+	// or a save would take away somebody else's change without a word.
+	onMount(() => refreshWhileSeen(() => { if (effectiveChannel && !isLoading && !editMode && !viewRevision) void loadWiki(effectiveChannel, true); }));
+
 	async function handleSaveEdit() {
 		if (!effectiveChannel || !selectedPage || saveState === 'saving') return;
 		if (!editTitle.trim()) {
 			saveState = 'failed';
-			saveProblem = 'Give the page a title to save it.';
+			saveProblem = $_('wiki.needs_title');
 			return;
 		}
 		saveProblem = '';
@@ -447,11 +452,12 @@
 		const title = editTitle;
 		const body = editBody;
 		saveState = 'saving';
+		let refusal: WikiRefusal | null = null;
 		const result = await updateWikiPage(effectiveChannel, selectedPage.pageId, {
 			expectedUpdatedAtMicros: selectedPage.updatedAtMicros,
 			title,
 			body,
-		});
+		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft,
 			editSavedTitle: title, editSavedBody: body,
@@ -461,7 +467,14 @@
 		if (!mounted || !owner?.current() || effectiveChannel !== savingChannel || selectedPageId !== savingPage) return;
 		previewing = false;
 		saveState = result ? 'saved' : 'failed';
-		if (result) void loadWiki(effectiveChannel);
+		if (!result) {
+			// The reason stands beside the text being written, not over the page once writing has ended.
+			wikiErrorStore.set(null);
+			const { status, reason } = (refusal ?? { status: 0, reason: '' }) as WikiRefusal;
+			saveProblem = status === 409 ? $_('wiki.changed_while_writing') : reason ? $_('wiki.not_saved_because', { values: { reason } }) : '';
+		}
+		// After a conflict the newer page is fetched too, so that saving again can succeed.
+		if (result || (refusal as WikiRefusal | null)?.status === 409) void loadWiki(effectiveChannel);
 	}
 
 	function handleHistory() {
@@ -553,18 +566,23 @@
 		creatingPage = true;
 		createError = '';
 		const creatingChannel = effectiveChannel;
+		let refusal: WikiRefusal | null = null;
 		const result = await createWikiPage(effectiveChannel, {
 			title: newPageTitle.trim(),
 			body: newPageBody,
 			parentPageId: newPageParentId || undefined,
-		});
+		}, (value) => { refusal = value; });
 		if (mounted && owner === draftOwner) owner?.save(snapshot());
 		if (result) transaction.settle(draft => ({ ...draft, showNewPage: false,
 			newPageTitle: '', newPageBody: '', newPageParentId: null, selectedPageId: result.pageId }));
 		transaction.finish();
 		if (!mounted || !owner?.current() || effectiveChannel !== creatingChannel) return;
 		creatingPage = false;
-		if (!result) createError = 'Page could not be created. Your draft is still here.';
+		if (!result) {
+			const reason = (refusal as WikiRefusal | null)?.reason;
+			createError = reason ? $_('wiki.not_saved_because', { values: { reason } }) : $_('wiki.not_created');
+			wikiErrorStore.set(null);
+		}
 		if (result) void loadWiki(effectiveChannel);
 	}
 
@@ -698,12 +716,12 @@
 	$: if (editMode && editIsDirty && (saveState === 'idle' || saveState === 'saved')) saveState = 'dirty';
 	$: if (editMode && !editIsDirty && saveState === 'dirty') saveState = 'idle';
 	$: newPageDirty = showNewPage && Boolean(newPageTitle.trim() || newPageBody.trim());
-	$: editStatus = saveState === 'saving' ? 'Saving…'
-		: saveState === 'failed' ? (saveProblem || 'Save failed — your draft is still here')
-		: editIsDirty ? 'Unsaved changes'
-		: saveState === 'saved' ? 'Saved'
-		: 'No changes yet';
-	$: newPageStatus = creatingPage ? 'Creating…' : createError || (newPageDirty ? 'Unsaved draft' : 'New draft');
+	$: editStatus = saveState === 'saving' ? $_('wiki.status_saving')
+		: saveState === 'failed' ? (saveProblem || $_('wiki.status_failed'))
+		: editIsDirty ? $_('wiki.status_unsaved')
+		: saveState === 'saved' ? $_('wiki.status_saved')
+		: $_('wiki.status_unchanged');
+	$: newPageStatus = creatingPage ? $_('wiki.status_creating') : createError || (newPageDirty ? $_('wiki.status_unsaved_draft') : $_('wiki.status_new_draft'));
 
 	// ---- ON THIS PAGE: headings come from the rendered page, so the outline always matches it ----
 	$: sideShown = treeColumnShown(wikiWidth, inPanel);

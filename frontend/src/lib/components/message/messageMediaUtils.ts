@@ -1,4 +1,5 @@
 import { isModelAttachmentFile } from '$lib/modelAttachmentPolicy';
+export { extractUrls } from './messageItemUtils';
 
 export type MessageMediaType = 'image' | 'video' | 'audio' | 'model';
 
@@ -9,12 +10,6 @@ const audioExtensions = ['mp3', 'wav', 'ogg', 'weba', 'flac', 'm4a', 'aac', 'wma
 function getExtension(fileName?: string): string {
 	if (!fileName) return '';
 	return fileName.toLowerCase().split('.').pop() || '';
-}
-
-export function extractUrls(text: string): string[] {
-	const urlRegex = /(https?:\/\/[^\s<>"]+)/gi;
-	const matches = text.match(urlRegex);
-	return matches || [];
 }
 
 export function getMediaType(url: string): MessageMediaType | null {

@@ -5,7 +5,7 @@ import { parseNoteLinks } from './links';
 
 const escape = (text: string) => text.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
 // Independent instance: Notes must not reconfigure the shared chat renderer.
-const markdown = new Marked({ renderer: { image: ({ text, href }) => inkPreview(href) ? `<img src="${escape(href)}" alt="${escape(text)}"/>` : escape(text) } });
+const markdown = new Marked({ renderer: { checkbox: ({ checked }) => checked ? '☑ ' : '☐ ', image: ({ text, href }) => inkPreview(href) ? `<img src="${escape(href)}" alt="${escape(text)}"/>` : escape(text) } });
 /** Local wiki links are resolved by the workspace; Markdown cannot execute HTML. */
 export function renderNote(text: string): string {
 	if (typeof window === 'undefined') return '';

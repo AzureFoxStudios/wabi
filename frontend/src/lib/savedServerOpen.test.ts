@@ -50,3 +50,10 @@ test('the server you are already in: nothing to do inside the app, a way back fr
 	await settle();
 	expect(went).toEqual(['/']);
 });
+
+test('a server without an icon of its own is not given the black Wabi drawing as one', async () => {
+	const { deriveServerView } = await import('./savedServerUtils');
+	const icon = (logoUrl: string) => deriveServerView({ url: 'https://other.example', frontendMetadata: null, launchPageBranding: { brandName: 'Other', logoUrl } } as never, null).effectiveIconUrl;
+	for (const stock of ['/wabi-logo-small.webp', '/wabi-logo.png', '/icon.png']) expect(icon(stock)).toBeNull();
+	expect(icon('/uploads/ours.png')).toBe('https://other.example/uploads/ours.png');
+});

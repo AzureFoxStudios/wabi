@@ -194,6 +194,13 @@ fn staff_action_reaches(device: &SocketRef, target: i64) -> bool {
         identity.user_id == target || !(identity.is_guest || device.extensions.get::<GuestViewer>().is_some()))
 }
 
+/// One person's own devices ask for their room list again: a room came back to them.
+pub fn refresh_account(io: &SocketIo, user_id: i64) {
+    for device in io.sockets() {
+        if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { emit_bare_refresh(&device); }
+    }
+}
+
 /// A ban, an unban or a role change that staff made.
 pub fn emit_staff_action(io: &SocketIo, target: i64, event: &'static str, payload: &Value) {
     for device in io.sockets() {

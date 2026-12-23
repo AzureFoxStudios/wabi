@@ -126,7 +126,14 @@
       "title": "Galerías",
       "label": "Añadir a la galería desde conversaciones privadas",
       "hint": "Permite copiar imágenes y vídeos de MD y grupos, incluidos los que usan cifrado experimental, a una galería. Las galerías son legibles por el servidor, así que los miembros de la galería y el operador del servidor pueden ver la copia. Desactivado de forma predeterminada; solo en este dispositivo."
-    }
+    },
+    "all_settings": "Todos los ajustes",
+    "privacy_who_reads": "Quién puede leer tus mensajes",
+    "dm_sending": "Envío en MD y grupos",
+    "auto_keys": "Actualizar las claves de cifrado automáticamente",
+    "auto_keys_hint": "Cuando cambian los dispositivos de alguien, una conversación con cifrado experimental necesita una clave nueva. Activado: Wabi acepta los dispositivos que indica el servidor y actualiza la clave sin preguntar. Desactivado: el envío se detiene hasta que elijas «Confiar en los dispositivos y actualizar claves».",
+    "readable_default": "Iniciar conversaciones nuevas legibles por el servidor",
+    "readable_default_hint": "Activado: un MD o grupo nuevo no espera al cifrado. Tus mensajes se envían legibles por el servidor, así que su operador puede leerlos, y la conversación dice «Legible por el servidor por tu elección». Los demás miembros eligen por su cuenta. Las conversaciones que ya usan cifrado experimental no cambian."
   },
   "login": {
     "tabs": {
@@ -375,7 +382,8 @@
       "click_enlarge_with_options": "Clic para ampliar, clic derecho para opciones",
       "audio_not_supported": "Tu navegador no admite el elemento de audio.",
       "embedded_image_alt": "Imagen incrustada",
-      "model_fallback_name": "modelo 3D"
+      "model_fallback_name": "modelo 3D",
+      "show_more_files": "{count, plural, one {Mostrar # archivo más} other {Mostrar # archivos más}}"
     },
     "zip_preview": {
       "show": "Previsualizar contenido ZIP",
@@ -925,7 +933,13 @@
     "shared_role": "Compartido · {role}",
     "draft_kept": "Borrador guardado en este dispositivo",
     "scope_device": "Guardado en este dispositivo · no se comparte",
-    "scope_community": "Visible para los miembros de {community}"
+    "scope_community": "Visible para los miembros de {community}",
+    "scope_appearance": "El tema y la imagen de fondo siguen a tu cuenta",
+    "scope_layout": "El lado de la navegación y la barra de servidores siguen a tu cuenta.",
+    "scope_layout_presets": "El lado de la navegación, la barra de servidores y los diseños guardados siguen a tu cuenta.",
+    "scope_profile": "Los miembros de {community} pueden ver tu perfil",
+    "scope_admin": "Los cambios se aplican a todos en {community}",
+    "this_community": "esta comunidad"
   },
   "states": {
     "loading": "Cargando…",
@@ -1125,7 +1139,19 @@
     "revision_replaced_by": "La sustituyó {name}",
     "revision_until": "Hasta {time}",
     "revision_viewing": "Estás viendo la versión sustituida el {time}",
-    "revision_user": "Usuario n.º {id}"
+    "revision_user": "Usuario n.º {id}",
+    "changed_while_writing": "Alguien cambió esta página mientras escribías. Tu texto sigue aquí. Guarda de nuevo para ponerlo en lugar del suyo (el suyo queda en el historial de la página) o cancela para leerlo antes.",
+    "not_saved_because": "No se guardó: {reason} Tu borrador sigue aquí.",
+    "not_created": "No se pudo crear la página. Tu borrador sigue aquí.",
+    "needs_title": "Ponle un título a la página para guardarla.",
+    "status_saving": "Guardando…",
+    "status_failed": "No se pudo guardar. Tu borrador sigue aquí.",
+    "status_unsaved": "Cambios sin guardar",
+    "status_saved": "Guardado",
+    "status_unchanged": "Sin cambios todavía",
+    "status_creating": "Creando…",
+    "status_unsaved_draft": "Borrador sin guardar",
+    "status_new_draft": "Borrador nuevo"
   },
   "planner": {
     "new_task": "Nueva tarea",
@@ -1936,7 +1962,8 @@
     "cause_bio": "El servidor no aceptó ese «Sobre mí».",
     "cause_other": "El servidor no lo guardó. Inténtalo de nuevo en un momento.",
     "not_confirmed": "Sin confirmar.",
-    "not_saved": "No se guardó."
+    "not_saved": "No se guardó.",
+    "no_email_recovery_owner": "No hay recuperación por correo electrónico y nadie más puede restablecer la contraseña del propietario. Guarda códigos de recuperación: se crean en Administración › Personas."
   },
   "jump_palette": {
     "ph_channels": "Buscar canales",
@@ -2270,7 +2297,7 @@
   "message_content": {
     "album_deleted_status": "Eliminado",
     "album_uploading_status": "Subiendo",
-    "album_items_count": "{count} elementos",
+    "album_items_count": "{count, plural, one {# elemento} other {# elementos}}",
     "album_empty_status": "Álbum vacío",
     "album_deleted_support": "Este álbum fue eliminado. El mensaje del chat se conserva en el historial.",
     "album_uploading_support": "Subiendo archivos a este álbum compartido ahora mismo.",
@@ -4326,7 +4353,8 @@
     "reload": "Recargar",
     "staff_rank_note": "Rango del equipo. Se asigna en Personas; nunca se elige por cuenta propia.",
     "self_pick": "Los miembros pueden elegir este rol por sí mismos en Bienvenida",
-    "rooms_note": "Solo quienes tienen el rol pueden ver y usar la sala. Los moderadores, los administradores y el propietario siempre pueden abrirla. Para una sala que los moderadores no deban ver, pon su rango mínimo en Administrador en Canales."
+    "rooms_note": "Solo quienes tienen el rol pueden ver y usar la sala. Los moderadores, los administradores y el propietario siempre pueden abrirla. Para una sala que los moderadores no deban ver, pon su rango mínimo en Administrador en Canales.",
+    "voice_room": "Sala de voz"
   },
   "compression": {
     "na": "n/d",
@@ -4987,9 +5015,11 @@
     "owner": "Propietario",
     "you": "Tú",
     "remove_aria": "Quitar a {name} del grupo",
-    "remove_title": "Quitar del grupo",
+    "remove_title": "¿Quitar a {name} del grupo?",
     "confirm_failed": "No se pudo confirmar el cambio del grupo",
-    "leave": "Salir del grupo"
+    "leave": "Salir del grupo",
+    "remove_body": "Ya no recibirá mensajes nuevos aquí. Alguien del grupo puede volver a añadirle.",
+    "remove_confirm": "Quitar"
   },
   "transfer_center": {
     "someone": "Alguien que no está en este servidor",
@@ -6495,7 +6525,8 @@
     "gif_caption_preview": "Vista previa del pie del GIF: {text}",
     "gif_caption_placeholder": "Pie del GIF (se usa al enviar desde el selector de GIF)",
     "gif_caption_label": "Pie del GIF",
-    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}."
+    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}.",
+    "reference_too_long": "La referencia no cabe después del texto del cuadro de mensaje. Envíalo o acórtalo antes."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -6954,7 +6985,8 @@
     "discussion_desc": "Mensajes compartidos con las personas de este proyecto.",
     "no_project": "Aún no hay proyectos",
     "no_project_desc": "Crea un canal de planificación para compartir tarjetas y páginas de wiki con tu equipo y con agentes autorizados.",
-    "create": "Crear proyecto"
+    "create": "Crear proyecto",
+    "no_project_member": "Este servidor todavía no tiene ningún proyecto. El propietario o un administrador puede crearlo."
   },
   "qsp": {
     "conflict": "Cambios en conflicto",
@@ -7344,7 +7376,7 @@
     "load_failed": "No se pudo cargar el tablero compartido.",
     "sign_in_view": "Inicia sesión para ver este proyecto.",
     "history_failed": "No se pudo cargar el historial de estimaciones.",
-    "card_changed": "Esta tarjeta cambió a {status} por el miembro #{id}. Tu borrador sigue aquí; revísalo antes de volver a guardar.",
+    "card_changed": "{name} cambió esta tarjeta mientras la tenías abierta, así que aún no se ha guardado. Tu texto sigue aquí. Revísalo y guarda de nuevo.",
     "card_removed": "Esta tarjeta cambió o se eliminó. Tu borrador sigue aquí; actualiza antes de volver a guardar.",
     "no_edit_access": "Ya no tienes acceso para editar este proyecto.",
     "save_failed_status": "No se pudo guardar la tarjeta ({status}).",
@@ -7410,7 +7442,10 @@
     "sum_working": "en curso",
     "sum_done": "hechas",
     "discard_title": "¿Descartar tus cambios en esta tarjeta?",
-    "discard_body": "No se han guardado."
+    "discard_body": "No se han guardado.",
+    "both_changed": "Los dos cambiasteis lo siguiente. Al guardar se conserva lo tuyo y se reemplaza lo suyo:",
+    "archive_title": "¿Archivar «{title}»?",
+    "archive_body": "Desaparece del tablero para todos. La aplicación no puede recuperarla; queda en el historial."
   },
   "ast": {
     "policy_saved": "Guardado. Se aplica a la próxima persona que intente unirse.",
@@ -7629,7 +7664,8 @@
     "place_kept": "Tu lugar queda guardado.",
     "place_kept_desc": "La posición de lectura, los marcadores y las notas se guardan en este dispositivo. Vuelve a abrir el mismo documento para continuar.",
     "place_kept_local": "Los archivos locales no se suben. Los documentos siguen disponibles en Lecturas recientes durante esta sesión.",
-    "image_viewer": "Visor de imágenes"
+    "image_viewer": "Visor de imágenes",
+    "not_text": "El Lector abre texto, Markdown y HTML. No puede abrir {name}."
   },
   "ucl": {
     "in_room": "En {name}",
@@ -7689,7 +7725,7 @@
     "added_other": "Se añadieron {n} archivos a \"{album}\".",
     "add_failed": "No se pudieron añadir los archivos al álbum. No se añadió nada.",
     "added_status": "Añadidos {n}",
-    "items_count": "{n} elementos",
+    "items_count": "{n, plural, one {# elemento} other {# elementos}}",
     "click_upload": "Haz clic para subir",
     "open_albums_latest": "Abre Álbumes para ver las últimas incorporaciones o añadir más archivos.",
     "upload_done": "La subida terminó. Abre Álbumes para ver lo añadido o haz clic de nuevo para añadir más.",
@@ -7843,7 +7879,7 @@
     "scope_desc_1": "Estas reglas se aplican a los espacios de la comunidad. Los DM y los grupos privados solo admiten informes, a menos que un administrador los incluya explícitamente en la automatización en",
     "scope_desc_2": ". Los mensajes enviados con cifrado experimental quedan fuera del análisis en el servidor.",
     "loading": "Cargando reglas de seguridad…",
-    "rules_count": "{count} reglas",
+    "rules_count": "{count, plural, one {# regla} other {# reglas}}",
     "first_match": "Gana la primera regla activada que coincida.",
     "add_rule": "+ Añadir regla",
     "rule_name_label": "Nombre de la regla",
@@ -7871,7 +7907,9 @@
     "admins_mode_owner_only": "Solo el propietario del servidor puede cambiar esto.",
     "admins_mode_saved": "Guardado.",
     "admins_mode_load_failed": "No se pudo cargar este ajuste.",
-    "admins_mode_error": "No se pudo guardar. No cambió nada."
+    "admins_mode_error": "No se pudo guardar. No cambió nada.",
+    "rules_switch": "Usar estas reglas",
+    "rules_saved_paused": "Guardado, pero ninguna de estas reglas funciona todavía: «Usar estas reglas» está desactivado."
   },
   "detached": {
     "opening": "Abriendo…",
@@ -8286,7 +8324,8 @@
     "entry_mode_hint": "Vale a partir de la próxima vez que alguien entre.",
     "listen_only_speakers_label": "Quién puede hablar cuando la sala es solo para escuchar",
     "listen_only_speakers_hint": "Se usa solo mientras la sala es solo para escuchar, a partir de la próxima vez que alguien entre. El propietario siempre puede hablar.",
-    "listen_only_owner_hint": "Solo el propietario puede elegir «Solo el propietario» o quitarlo."
+    "listen_only_owner_hint": "Solo el propietario puede elegir «Solo el propietario» o quitarlo.",
+    "who_change_text_kept": "Nombre, descripción{extra}."
   },
   "dmconv": {
     "group_message": "Mensaje de grupo",
@@ -9812,7 +9851,10 @@
     "sending": "Enviando…",
     "unconfirmed": "Entrega sin confirmar. Revisa esta conversación antes de volver a enviar.",
     "save_unconfirmed": "No se ha confirmado si se guardó antes.",
-    "check_history": "Revisa el historial de esta conversación antes de volver a enviar."
+    "check_history": "Revisa el historial de esta conversación antes de volver a enviar.",
+    "take_back": "Volver al cuadro de mensaje",
+    "remove": "Quitar",
+    "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí."
   },
   "lore_ref": {
     "open": "Abrir {path} en los archivos del proyecto"
@@ -9914,7 +9956,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno; los añades tú.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",
@@ -10244,5 +10286,61 @@
     "copied_instead": "Esto no se puede compartir desde aquí, así que se copió.",
     "failed": "No se pudo compartir.",
     "file_failed": "No se pudo leer el archivo, así que no se compartió nada."
+  },
+  "device_keys": {
+    "title": "Las claves de tus dispositivos",
+    "about": "Cada navegador y cada aplicación instalada guarda su propia clave para el cifrado experimental en MD y grupos. Cambiar de red, wifi o punto de acceso nunca crea una nueva. Borrar los datos del sitio, una ventana privada, otro navegador o la aplicación de escritorio sí. Puede haber hasta {count} activas a la vez.",
+    "unnamed": "Dispositivo sin nombre",
+    "loading": "Cargando tus dispositivos…",
+    "load_failed": "No se pudieron cargar tus dispositivos",
+    "retry": "Reintentar",
+    "none": "Todavía no hay claves. Se crea una la primera vez que este dispositivo abre un MD o un grupo.",
+    "name": "Nombre del dispositivo",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "rename": "Cambiar nombre",
+    "remove": "Quitar",
+    "remove_ask": "Quitar…",
+    "keep": "Conservar",
+    "this_device": "Este dispositivo",
+    "dates": "Última apertura: {opened} · añadido: {added}",
+    "fingerprint": "Huella de la clave",
+    "removing": "Un dispositivo que quitas deja de recibir las claves de los mensajes nuevos. No se puede deshacer, y ese dispositivo crea una clave nueva si vuelve a abrir Wabi. Tus conversaciones piden actualizar la clave antes de enviar el siguiente mensaje.",
+    "remove_stale": "{count, plural, one {Quitar # sin abrir en {days} días} other {Quitar # sin abrir en {days} días}}",
+    "remove_others": "Quitar los otros {count} dispositivos",
+    "remove_others_ask": "Quitar todos los demás dispositivos…",
+    "removed": "Se quitó {name}.",
+    "removed_stale": "{count, plural, one {Se quitó # dispositivo sin usar.} other {Se quitaron # dispositivos sin usar.}}",
+    "removed_others": "Se quitaron todos los demás dispositivos.",
+    "removed_some": "Se quitaron {done} de {count}. Los demás no se pudieron quitar; inténtalo de nuevo.",
+    "remove_failed": "No se pudo quitar ese dispositivo. Inténtalo de nuevo.",
+    "rename_failed": "No se pudo guardar el nombre. Inténtalo de nuevo.",
+    "unknown": "desconocida",
+    "today": "hoy",
+    "yesterday": "ayer",
+    "days_ago": "hace {count} días"
+  },
+  "connection_badge": {
+    "offline": "Sin conexión",
+    "connecting": "Conectando…",
+    "reconnecting": "Reconectando…",
+    "unreachable": "No se puede acceder al servidor",
+    "keeps_trying": "Wabi sigue intentándolo y se conecta solo cuando el servidor responda. Lo que escribiste sigue aquí."
+  },
+  "rdw": {
+    "discard_title": "¿Descartar este borrador?",
+    "discard_body": "Lo que cambiaste en este texto se borra de este dispositivo. El original se conserva."
+  },
+  "server": {
+    "room_closed_to_you": "Ya no tienes acceso a «{room}», así que se muestra otra sala."
+  },
+  "audience_ws": {
+    "to_decks": "Ir a las presentaciones"
+  },
+  "image_viewer": {
+    "link_copied": "Enlace copiado.",
+    "image_copied": "Imagen copiada.",
+    "copy_failed": "No se pudo copiar.",
+    "download_failed": "No se pudo descargar la imagen."
   }
 }

@@ -46,6 +46,9 @@
 		? false
 		: (message.isSpoiler || forceSpoiler || $activeServerSpoilAll || $displayEnhancementSettingsStore.spoilerAllMessagesEnabled);
 	let spoilerRevealed = false;
+	/** "+3" was pressed: a message says what it holds, whatever kind the files are. */
+	let allFilesShown = false;
+	$: moreFiles = (message.files?.length ?? 0) > 4 && !allFilesShown;
 	$: mediaIsSpoiled = effectiveSpoiler && !spoilerRevealed;
 	$: if (!effectiveSpoiler) spoilerRevealed = false;
 	export let albumAnnouncement: AlbumAnnouncement | null;
@@ -197,12 +200,12 @@
 						</div>
 					{:else if message.files && message.files.length > 1}
 						<!-- Multiple files gallery -->
-						<div class="files-gallery" class:has-more={message.files.length > 4}>
-							{#each message.files.slice(0, 4) as fileAttachment, index}
+						<div class="files-gallery" class:has-more={moreFiles}>
+							{#each (allFilesShown ? message.files : message.files.slice(0, 4)) as fileAttachment, index}
 								{#if isImage(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment)}
 									<!-- svelte-ignore a11y-click-events-have-key-events -->
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-									<div class="gallery-file-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<img
 											src={getFileUrl(fileAttachment.fileUrl)}
 											alt={fileAttachment.fileName}
@@ -218,14 +221,14 @@
 											}}
 											title={$_('messages.media.click_enlarge')}
 										/>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else if isEncryptedImageAttachment(fileAttachment)}
-									<div class="gallery-file-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<E2eeImage
 											channelId={currentChannel}
 											url={plainFileUrl(fileAttachment.fileUrl)}
@@ -237,17 +240,17 @@
 											title={$_('messages.media.click_enlarge')}
 											onActivate={(objectUrl) => onEnlargeImage(objectUrl)}
 										/>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else if isVideo(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
 									<!-- svelte-ignore a11y-media-has-caption -->
 									<!-- svelte-ignore a11y-click-events-have-key-events -->
 									<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-									<div class="gallery-file-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item" class:last-item={index === 3 && moreFiles}>
 										<video
 											class="gallery-file-video {mediaIsSpoiled ? 'spoiler' : ''}"
 											data-spoiler={mediaIsSpoiled ? 'true' : 'false'}
@@ -264,15 +267,15 @@
 												type={getMediaMimeType(fileAttachment.fileName) || undefined}
 											/>
 										</video>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else if isAudio(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
 									<!-- svelte-ignore a11y-media-has-caption -->
-									<div class="gallery-file-item audio-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item audio-item" class:last-item={index === 3 && moreFiles}>
 										<audio
 											controls
 											class="gallery-file-audio"
@@ -281,26 +284,26 @@
 											{$_('messages.media.audio_not_supported')}
 										</audio>
 										<div class="audio-file-name">{fileAttachment.fileName}</div>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else if isModelFile(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
-									<div class="gallery-file-item model-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item model-item" class:last-item={index === 3 && moreFiles}>
 										<MessageModelViewer src={plainFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
 										<a href={getFileUrl(fileAttachment.fileUrl)} target="_blank" rel="noopener noreferrer" download={fileAttachment.fileName} class="media-meta">
 											<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(fileAttachment.fileName, fileAttachment.fileSize, true)}
 										</a>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else if isBlendFile(fileAttachment.fileName)}
-									<div class="gallery-file-item blend-item" class:last-item={index === 3 && message.files.length > 4}>
+									<div class="gallery-file-item blend-item" class:last-item={index === 3 && moreFiles}>
 										<div class="gallery-file-icon-large file-ext">{fileExtLabel(fileAttachment.fileName)}</div>
 										<div class="gallery-file-overlay">
 											<span class="file-name-truncate">{fileAttachment.fileName}</span>
@@ -311,10 +314,10 @@
 												{$_('messages.blend.import_settings')}
 											</button>
 										</div>
-										{#if index === 3 && message.files.length > 4}
-											<div class="more-overlay">
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
 												<span class="more-count">+{message.files.length - 4}</span>
-											</div>
+											</button>
 										{/if}
 									</div>
 								{:else}
@@ -334,6 +337,11 @@
 												<span class="file-sealed">{$_('messages.encrypted')}</span>
 											{/if}
 										</div>
+										{#if index === 3 && moreFiles}
+											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
+												<span class="more-count">+{message.files.length - 4}</span>
+											</button>
+										{/if}
 									</a>
 								{/if}
 							{/each}

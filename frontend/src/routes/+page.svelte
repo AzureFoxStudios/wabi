@@ -123,13 +123,15 @@
 
 	function ensureLayoutRouter(): Promise<unknown> {
 		if (!layoutRouterPromise) {
-			window.__wabiFetchApp?.(); // names every file of the app at once, its styles too (src/app.html)
-			// All at once: each of these waiting for the one before cost seconds on a slow line.
-			layoutRouterPromise = Promise.all([
-				withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
-				withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
-				withRetries(loadAllMessages)
-			])
+			// Every file of the app at once, its styles too (src/app.html). Only then its code: many browsers
+			// never ask again for a script whose import failed.
+			layoutRouterPromise = withRetries(async () => { await window.__wabiFetchApp?.(); })
+				// All at once: each of these waiting for the one before cost seconds on a slow line.
+				.then(() => Promise.all([
+					withRetries(() => withStyles(() => import('$lib/components/LayoutRouter.svelte'))),
+					withRetries(() => import('$lib/prism').then((prismModule) => prismModule.ensurePrismGrammars())),
+					withRetries(loadAllMessages)
+				]))
 				.then(([m]) => {
 					LayoutRouterCmp = m.default;
 					if (loginNoticeKey === 'app_page.bundle_failed') loginNoticeKey = '';

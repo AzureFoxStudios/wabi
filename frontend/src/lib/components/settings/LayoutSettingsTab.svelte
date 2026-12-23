@@ -33,7 +33,7 @@
 	let nativeApp = false;
 	let openingSurface: OpeningSurface = 'last-channel';
 
-	$: scopeHint = layoutScopeHint(signedIn, nativeApp);
+	$: scopeHint = layoutScopeHint(signedIn, nativeApp, $t);
 
 	onMount(() => {
 		nativeApp = isTauriRuntime();
