@@ -320,6 +320,7 @@
       "placeholder": "Write a message",
       "add_media": "Add media",
       "upload_file": "Upload file",
+      "photos_videos": "Photos and videos",
       "take_photo": "Take photo",
       "record_audio": "Record audio",
       "add_emoji": "Add emoji",
@@ -6482,7 +6483,8 @@
     "unicode_preview": "Unicode preview: {text}",
     "gif_caption_preview": "GIF caption preview: {text}",
     "gif_caption_placeholder": "GIF caption (used when sending from the GIF picker)",
-    "gif_caption_label": "GIF caption"
+    "gif_caption_label": "GIF caption",
+    "pictures_left_out": "A message takes {max} pictures. {count, plural, one {One picture was} other {# pictures were}} left out."
   },
   "dm_hub": {
     "and_more": " and {count} more",
@@ -10201,5 +10203,22 @@
     "by_you": "by you",
     "room_gone": "in a room that is not in your list ({id})",
     "unnamed": "Bot {id}"
+  },
+  "phone_share": {
+    "title": "Share to Wabi",
+    "hint": "Nothing is sent yet. This goes into the message box of the room you choose. There you can look at it again and send it.",
+    "text": "Shared text",
+    "continue": "Continue in room",
+    "left_out": "Could not be taken over, too large or too many: {names}",
+    "lost": "What you shared did not arrive or was kept too long. Please share it again.",
+    "sign_in_first": "What you shared is waiting on this device. Sign in to go on.",
+    "to_another_app": "Share to another app",
+    "getting_ready": "Getting the file ready…",
+    "ready_title": "Share now?",
+    "ready_body": "The file is ready. Your phone wants one more press before it opens the share sheet.",
+    "saved_instead": "This cannot be shared from here, so it was saved to your downloads.",
+    "copied_instead": "This cannot be shared from here, so it was copied.",
+    "failed": "That could not be shared.",
+    "file_failed": "The file could not be read, so nothing was shared."
   }
 }

@@ -43,6 +43,8 @@ import type { MediaAlbum } from '$lib/api';
 	import type { GameSelection } from '$lib/games/model';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { sharedIntoRoom, takeSharedIntoRoom } from '$lib/share/sharedIntoRoom';
+	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
 	import type { MediaAlbumScopeType } from '$lib/api';
 	import type { FilePreview } from './fileHandlers';
@@ -129,6 +131,7 @@ import type { MediaAlbum } from '$lib/api';
 	let editingMessage: Message | null = $state(restoredDraft?.editing || null);
 	let textareaElement: HTMLTextAreaElement = $state();
 	let fileInput: HTMLInputElement = $state();
+	let mediaInput: HTMLInputElement = $state();
 	let typingTimeout: number;
 	let lastTypingEmit = 0;
 	let showEmojiPicker = $state(false);
@@ -289,6 +292,8 @@ import type { MediaAlbum } from '$lib/api';
 	const canCapture = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
+		// On a phone, pictures and videos first, in the phone's own picker: a grid, several at once, no permission.
+		if ($isMobile) items.unshift({ id: 'gallery', label: $_('chat.compose.photos_videos'), icon: 'image', onSelect: () => void openGallery() });
 		if (canCapture) {
 			items.push({ id: 'photo', label: $_('chat.compose.take_photo'), icon: 'image', onSelect: () => { showCameraCapture = true; } });
 			items.push({ id: 'audio', label: $_('chat.compose.record_audio'), icon: 'mic', onSelect: () => { showAudioRecorder = true; } });
@@ -665,11 +670,32 @@ import type { MediaAlbum } from '$lib/api';
 		textareaElement?.focus();
 	}
 	function clearFilePreviews(): void { videoCompressionController?.clearCompressionMetadata(filePreviews.map(i => i.file)); for (const item of filePreviews) revokePreviewUrl(item.preview); filePreviews = []; selectedFiles = []; createAlbumFromUpload = false; uploadAlbumName = ''; }
-	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; }
+	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; if (b.dropped > 0) showToast($_('chat_composer.pictures_left_out', { values: { max: MAX_FILE_PREVIEW_IMAGES, count: b.dropped } }), 'warning'); }
 	async function prepareIncomingFiles(files: File[]): Promise<File[]> { for (const file of files) { if (file.size > MAX_UPLOAD_FILE_BYTES) { showToast($_('chat_composer.file_too_large', { values: { name: file.name, size: formatFileMb(file.size) } }), 'error'); return []; } } const prepared: File[] = []; for (const file of files) { const candidate = videoCompressionController ? await videoCompressionController.maybeCompressVideoFile(file) : file; if (candidate) prepared.push(candidate); } return prepared; }
 	// Picking files again adds to the batch (as paste and drop do) instead of replacing it.
 	// Same file picked twice is ignored so a repeat tap cannot double-send it.
-	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; if (files.length === 0) return; const seen = new Set(selectedFiles.map(fileIdentity)); const fresh = files.filter((file) => { const key = fileIdentity(file); if (seen.has(key)) return false; seen.add(key); return true; }); if (fresh.length > 0) await receiveFiles(fresh, 'append'); }
+	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; await addPickedFiles(files); }
+	async function addPickedFiles(files: File[]) { if (files.length === 0) return; const seen = new Set(selectedFiles.map(fileIdentity)); const fresh = files.filter((file) => { const key = fileIdentity(file); if (seen.has(key)) return false; seen.add(key); return true; }); if (fresh.length > 0) await receiveFiles(fresh, 'append'); }
+	async function openGallery(): Promise<void> {
+		if (!isAndroidApp()) { mediaInput?.click(); return; }
+		try {
+			const { files, left } = await pickAndroidMedia(MAX_FILE_PREVIEW_IMAGES);
+			if (!operationCurrent()) return;
+			if (left.length > 0) showToast($_('phone_share.left_out', { values: { names: left.join(', ') } }), 'warning');
+			await addPickedFiles(files);
+		} catch (error) { console.warn('[composer] the photo picker did not open:', error); mediaInput?.click(); }
+	}
+	// Shared from another app, and the person chose this room (share/SharedInHost.svelte): a draft like any other.
+	$effect(() => { const shared = $sharedIntoRoom; if (shared?.channelId === draftChannel) untrack(() => void takeShared(shared.id)); });
+	async function takeShared(id: string): Promise<void> {
+		if (postingBlocked || !operationCurrent()) return;
+		const shared = takeSharedIntoRoom(id, draftChannel);
+		if (!shared) return;
+		if (editingMessage) cancelEdit();
+		if (shared.text) { messageInput = messageInput.trim() ? `${messageInput}\n\n${shared.text}` : shared.text; syncComposerEntities(); }
+		if (shared.files.length > 0) await receiveFiles(shared.files, 'append');
+		shared.taken();
+	}
 	function fileIdentity(file: File): string { return `${file.name}\u0000${file.size}\u0000${file.lastModified}`; }
 	function removeFile(index: number) { const removed = filePreviews[index]; revokePreviewUrl(removed?.preview); if (removed?.file) videoCompressionController?.deleteCompressionMetadata(removed.file); selectedFiles = selectedFiles.filter((_, i) => i !== index); filePreviews = filePreviews.filter((_, i) => i !== index); }
 	function handleAlbumUploadToggle(checked: boolean): void { createAlbumFromUpload = checked; if (!checked) { uploadAlbumName = ''; uploadTargetAlbumId = 0; return; } if (!uploadAlbumName.trim()) uploadAlbumName = buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput); void loadUploadAlbums(); }
@@ -861,6 +887,7 @@ import type { MediaAlbum } from '$lib/api';
 			</div>
 		{/if}
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
+		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}

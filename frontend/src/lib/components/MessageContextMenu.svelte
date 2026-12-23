@@ -30,6 +30,7 @@
 	export let onCopyMessageLink: (() => void) | undefined = undefined;
 	export let onCopyQuote: (() => void) | undefined = undefined;
 	export let onForward: (() => void) | undefined = undefined;
+	export let onShareOut: (() => void) | undefined = undefined;
 	export let onAddReaction: (() => void) | undefined = undefined;
 	export let onTranslate: (() => void) | undefined = undefined;
 	export let onQuickMention: (() => void) | undefined = undefined;
@@ -96,6 +97,7 @@
 			onQuickMention,
 			onTranslate,
 			onForward,
+			onShareOut,
 			onCopyText: copyText,
 			onCopyQuote,
 			onCopyMessageLink,

@@ -320,6 +320,7 @@
       "placeholder": "Escribe un mensaje",
       "add_media": "Agregar contenido",
       "upload_file": "Subir archivo",
+      "photos_videos": "Fotos y vídeos",
       "take_photo": "Tomar foto",
       "record_audio": "Grabar audio",
       "add_emoji": "Agregar emoji",
@@ -6482,7 +6483,8 @@
     "unicode_preview": "Vista previa Unicode: {text}",
     "gif_caption_preview": "Vista previa del pie del GIF: {text}",
     "gif_caption_placeholder": "Pie del GIF (se usa al enviar desde el selector de GIF)",
-    "gif_caption_label": "Pie del GIF"
+    "gif_caption_label": "Pie del GIF",
+    "pictures_left_out": "Un mensaje admite {max} imágenes. {count, plural, one {Se dejó fuera una imagen} other {Se dejaron fuera # imágenes}}."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -10201,5 +10203,22 @@
     "by_you": "por ti",
     "room_gone": "en una sala que no está en tu lista ({id})",
     "unnamed": "Bot {id}"
+  },
+  "phone_share": {
+    "title": "Compartir en Wabi",
+    "hint": "Todavía no se envía nada. Esto va al cuadro de mensaje de la sala que elijas. Allí puedes verlo otra vez y enviarlo.",
+    "text": "Texto compartido",
+    "continue": "Continuar en la sala",
+    "left_out": "No se pudo tomar, por ser demasiado grande o por haber demasiados: {names}",
+    "lost": "Lo que compartiste no llegó o se guardó demasiado tiempo. Compártelo de nuevo.",
+    "sign_in_first": "Lo que compartiste espera en este dispositivo. Inicia sesión para seguir.",
+    "to_another_app": "Compartir con otra aplicación",
+    "getting_ready": "Preparando el archivo…",
+    "ready_title": "¿Compartir ahora?",
+    "ready_body": "El archivo está listo. Tu teléfono pide una pulsación más antes de abrir el menú para compartir.",
+    "saved_instead": "Esto no se puede compartir desde aquí, así que se guardó en tus descargas.",
+    "copied_instead": "Esto no se puede compartir desde aquí, así que se copió.",
+    "failed": "No se pudo compartir.",
+    "file_failed": "No se pudo leer el archivo, así que no se compartió nada."
   }
 }

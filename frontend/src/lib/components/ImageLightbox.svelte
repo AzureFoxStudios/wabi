@@ -3,6 +3,8 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
+	import { toast } from '$lib/toast';
 	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
 	import MediaViewer from './message/MediaViewer.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -130,14 +132,20 @@
 	function reverseSearch(): void {
 		if (shown && !local) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
 	}
+	const shareSheet = hasShareSheet();
+	/** The picture itself, never its address: that is a file link of this server. */
 	async function share(): Promise<void> {
-		if (!shown || local) return;
+		if (!shown) return;
+		if (!shareSheet) return copyLink();
 		try {
-			if (navigator.share) return await navigator.share({ url: shown, title: name });
-		} catch {
-			// Dismissed, or this link cannot be shared: the link is copied instead.
+			const response = await fetchUpload(shown);
+			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
+			const blob = await response.blob();
+			await shareOutAndSay({ files: [new File([blob], name, { type: blob.type })] });
+		} catch (error) {
+			console.warn('Failed to share image:', error);
+			toast($_('phone_share.file_failed'), { tone: 'error' });
 		}
-		await copyLink();
 	}
 </script>
 
@@ -154,7 +162,7 @@
 			<button type="button" class="w-btn w-btn--quiet zoom" aria-label={$_('messages.viewer.reset_zoom')} title={$_('messages.viewer.reset_zoom')} onclick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
 			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
 			<span class="part" aria-hidden="true"></span>
-			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
+			{#if !local || shareSheet}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
 			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
 			<Menu
 				label={$_('messages.viewer.more_actions')}
