@@ -591,6 +591,49 @@ async fn turn_to_change(user_id: i64) -> (Turn, Turn) {
     (turn, own)
 }
 
+/// What one account may do at a time of a kind. Who has too much running waits here behind
+/// themselves and holds nothing that others need.
+type OfOne = std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, std::sync::Weak<tokio::sync::Semaphore>>>>;
+/// Whatever reads through the Lore service. It has room for one at a time, in the order they
+/// came, so everything one person asked for at once stood in front of the others' changes.
+static READS: OfOne = std::sync::LazyLock::new(Default::default);
+/// Uploads, from before the file arrives until it is in the project: each lies in the folder
+/// for temporary files meanwhile. One can arrive while the other is stored.
+static UPLOADS: OfOne = std::sync::LazyLock::new(Default::default);
+const AT_A_TIME: usize = 2;
+
+/// Wait for one of the account's two places. Ask for the rights afterwards: they may have
+/// ended meanwhile.
+async fn place(kind: &OfOne, user_id: i64, time: &Waiting) -> tokio::sync::OwnedSemaphorePermit {
+    let places = {
+        let mut accounts = kind.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        accounts.retain(|_, places| places.strong_count() > 0);
+        accounts.get(&user_id).and_then(std::sync::Weak::upgrade).unwrap_or_else(|| {
+            let places = Arc::new(tokio::sync::Semaphore::new(AT_A_TIME));
+            accounts.insert(user_id, Arc::downgrade(&places));
+            places
+        })
+    };
+    let mut place = std::pin::pin!(places.acquire_owned());
+    loop {
+        match tokio::time::timeout((time.0.step / 4).max(std::time::Duration::from_millis(100)), &mut place).await {
+            Ok(place) => return place.expect("never closed"),
+            // It waits for its turn; that is no request that hangs.
+            Err(_) => time.0.give(time.0.step),
+        }
+    }
+}
+
+/// The time this request has, which does not run while it waits for a place.
+struct Waiting(crate::app_router::TimeLimit);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Waiting {
+    type Rejection = std::convert::Infallible;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> std::result::Result<Self, Self::Rejection> {
+        Ok(Self(parts.extensions.get().cloned().unwrap_or_else(|| crate::app_router::TimeLimit::start(crate::app_router::api_time_limit()))))
+    }
+}
+
 /// The server stops: no other change begins.
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2002,9 +2045,11 @@ struct ListFilesQuery {
 async fn list_files(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
     Query(query): Query<ListFilesQuery>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let files = lore.list_files(channel_id, query.prefix.as_deref()).await?;
@@ -2080,8 +2125,10 @@ async fn build_repo_zip(
 async fn repo_archive(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<axum::response::Response> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let repo = lore
@@ -2140,8 +2187,10 @@ async fn repo_archive(
 async fn repo_manifest(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let files = lore.list_files(channel_id, None).await?;
@@ -2456,6 +2505,7 @@ async fn admit_file_upload(
 async fn upload_file(
     State(state): State<Arc<AppState>>,
     LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<UploadQuery>,
     headers: axum::http::HeaderMap,
@@ -2466,6 +2516,7 @@ async fn upload_file(
     let repo_path = query.repo_path.unwrap_or_else(|| path.clone());
     let operation_state = state.clone();
 
+    let place = place(&UPLOADS, auth.user_id, &time).await;
     // Authorize and look up the blob cap before reading any of the body. The
     // admission guards hold server-wide membership and credential gates, so
     // they are released while the body streams and taken again for the write.
@@ -2494,6 +2545,7 @@ async fn upload_file(
     super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
+            let _place = place;
             let Some(lore) = admit_file_upload(&state, &auth, channel_id, &repo_path).await?
             else {
                 return Ok(mirror_read_only_response());
@@ -2707,6 +2759,7 @@ async fn admit_recording_upload(
 async fn upload_recording(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+    time: Waiting,
     Query(query): Query<UploadRecordingQuery>,
     body: axum::body::Body,
 ) -> Result<axum::response::Response> {
@@ -2716,6 +2769,7 @@ async fn upload_recording(
         .clone()
         .unwrap_or_else(|| format!("recording-{}.webm", uuid::Uuid::new_v4()));
 
+    let place = place(&UPLOADS, auth.user_id, &time).await;
     // Authorize and look up the blob cap before reading any of the body; the
     // admission guards are released while the body streams (see upload_file).
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
@@ -2739,6 +2793,7 @@ async fn upload_recording(
     let admission = admit_change(&state, &auth).await?;
     admission
         .run(&operation_state, move |mut rights| async move {
+            let _place = place;
             let Some((lore, lore_channel_id)) =
                 admit_recording_upload(&state, &auth, &filename).await?
             else {
@@ -2946,10 +3001,18 @@ async fn may_download(state: &AppState, auth: Option<&AuthUser>, channel_id: i64
 async fn download_file(
     State(state): State<Arc<AppState>>,
     auth: OptionalLoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<DownloadQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response> {
+    may_download(&state, auth.0.as_ref(), channel_id, &path, &query).await?;
+    // Whose link it is counts, and it is known to be theirs now.
+    let by_link = query.uid.filter(|_| query.expires.is_some() && query.sig.is_some());
+    let _place = match by_link.or(auth.0.as_ref().map(|auth| auth.user_id)) {
+        Some(user_id) => Some(place(&READS, user_id, &time).await),
+        None => None,
+    };
     may_download(&state, auth.0.as_ref(), channel_id, &path, &query).await?;
     wabi_lore::validate_repo_path(&path)
         .map_err(|_| AppError::BadRequest("Invalid repository file path".into()))?;
@@ -3234,8 +3297,10 @@ async fn unlock_file(
 async fn repo_history(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
 
@@ -3276,8 +3341,10 @@ async fn repo_history(
 async fn file_level_history(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
 
@@ -3320,9 +3387,11 @@ struct DiffQuery {
 async fn file_diff(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path((channel_id, path)): Path<(i64, String)>,
     Query(query): Query<DiffQuery>,
 ) -> Result<axum::response::Response> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let diff = lore
@@ -3338,8 +3407,10 @@ async fn file_diff(
 async fn list_branches(
     State(state): State<Arc<AppState>>,
     LoreReadUser(auth): LoreReadUser,
+    time: Waiting,
     Path(channel_id): Path<i64>,
 ) -> Result<Json<serde_json::Value>> {
+    let _place = place(&READS, auth.user_id, &time).await;
     may_read(&state, &auth, channel_id).await?;
     let lore = lore_service(&state).await?;
     let branches = lore.list_branches(channel_id).await?;
