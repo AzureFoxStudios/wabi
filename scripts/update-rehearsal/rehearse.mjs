@@ -360,6 +360,22 @@ if (wanted.includes('files')) {
 		}
 		await throwAway(home);
 	}
+	// The same after the update: the new version knows by then which files there were, and opens nothing they had closed.
+	const since = await copyHome(base('full'), join(root, 'lost-later'));
+	await stop(await start(newer, since));
+	for (const name of ['server_center.json', 'channel_retention.json', 'ai_spaces.json', 'admin_policies.json']) {
+		const home = await copyHome(since, join(root, `later-without-${name}`));
+		await rm(`${home}/data/${name}`);
+		const server = await start(newer, home), { people: P, rooms: R } = moveTo(world, server);
+		const status = async (person, path) => (await person.call(path)).status;
+		const seen = { owner: await status(P.owner, '/api/channels'), member: await status(P.member_01, '/api/channels'), staffRoom: await status(P.member_01, `/api/messages/${R.mods_only}`), botInHumanRoom: await status(P.bot_helper, `/api/messages/${R.human}`) };
+		const ownerOnly = ['server_center.json', 'channel_retention.json'].includes(name);
+		expect(`${name} lost after the update opens nothing${ownerOnly ? ', and only the owner is let in' : ''}`, seen.owner === 200 && seen.staffRoom !== 200 && seen.botInHumanRoom !== 200 && (seen.member === 200) === !ownerOnly, JSON.stringify(seen));
+		report.files[`${name}, lost after the update`] = seen;
+		console.log(`    ${name} lost after the update: ${JSON.stringify(seen)}`);
+		await stop(server); await throwAway(home);
+	}
+	await throwAway(since);
 }
 
 // ---------------------------------------------------------------- keys kept outside the data
