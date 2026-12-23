@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
+import { onAuthSessionCleared } from '$lib/authSession';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
 
 export const READER_ADDON_ID = 'reader';
@@ -190,6 +191,11 @@ function inferReaderFormat(fileName: string): ReaderDocumentFormat {
 
 const readerSelection = writable<ReaderDocumentSelection | null>(null);
 const readerHistory = writable<ReaderDocumentSelection[]>([]);
+// What somebody read is not for the next person on this device.
+onAuthSessionCleared(() => {
+	readerSelection.set(null);
+	readerHistory.set([]);
+});
 const readerPreferences = writable<ReaderPreferences>(
 	normalizePreferences(readJson<Partial<ReaderPreferences> | null>(READER_PREFS_STORAGE_KEY, null))
 );

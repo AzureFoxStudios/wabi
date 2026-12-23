@@ -10,6 +10,7 @@ import { fetchThemePreferences, getBackgroundImageFromPrefs } from './themeApi';
 import { get } from 'svelte/store';
 import { themeRecord } from './themeRecord';
 import { startupMark, startupMeasure } from '$lib/startupProfiler';
+import { authSessionGeneration } from '$lib/authSession';
 
 /**
  * Paints the document from the stores. The background is theme-agnostic: the independent top-level
@@ -49,7 +50,10 @@ export async function initializeTheme(isRegistered: boolean = false): Promise<vo
 			try {
 				console.log('[Theme] Attempting to load preferences from server (registered user)...');
 				startupMark('theme:fetch:start');
+				const session = authSessionGeneration();
 				const prefs = await fetchThemePreferences();
+				// They signed out meanwhile: this is not the theme of whoever is here now.
+				if (authSessionGeneration() !== session) return;
 				startupMark('theme:fetch:end');
 				startupMeasure('theme:fetch', 'theme:fetch:start', 'theme:fetch:end');
 				themeStore.load(prefs);

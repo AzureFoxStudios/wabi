@@ -436,7 +436,7 @@ export function clearAuthSession(serverUrl?: string | null): void {
 	const server = resolveServerScope(serverUrl);
 	// Undefined: this tab had no sign-in, so there is nothing to tell other tabs.
 	const signIn = getAuthToken(serverUrl) || getGuestSessionId(serverUrl) ? currentSignInId(serverUrl) : undefined;
-	sessionGenerations.set(server, authSessionGeneration(server) + 1);
+	sessionGenerations.set(server, (sessionGenerations.get(server) ?? 0) + 1);
 	clearAuthToken(serverUrl);
 	clearGuestSessionId(serverUrl);
 	setTemporaryGuestSession(false, serverUrl);

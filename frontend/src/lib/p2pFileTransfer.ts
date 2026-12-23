@@ -1,6 +1,7 @@
 import { writable, get, derived } from 'svelte/store';
 import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
 import { requirePeerConnection } from './mediaCapabilities';
+import { onAuthSessionCleared } from './authSession';
 
 const CHUNK_SIZE = 64 * 1024; // 64KB chunks
 
@@ -77,6 +78,12 @@ export const incomingFileOffer = derived(incomingFileOffers, ($offers) =>
 
 /** History of completed, failed, or cancelled transfers */
 export const transferHistory = writable<TransferHistoryEntry[]>([]);
+
+// Names of files and people are not for the next person on this device.
+onAuthSessionCleared(() => {
+	transferHistory.set([]);
+	incomingFileOffers.set([]);
+});
 
 /** Local transfer settings (UI scaffold — no server policy) */
 export const transferSettings = writable<TransferSettings>({
