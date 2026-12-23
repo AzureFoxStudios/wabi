@@ -139,14 +139,20 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move {
-                        let closing = {
-                            let _membership = s.app.membership_gate.clone().read_owned().await;
-                            on_delete_message(socket, cmd, s.clone(), io.clone()).await
-                        };
-                        // Without the gate: a ban waits for it, and everybody behind the ban.
-                        if let Some(closing) = closing { closing.finish(&s, &io).await }
-                    })
+                    async move {
+                        let operations = s.app.instance_operations.clone();
+                        let (deleted, closing) = tokio::sync::oneshot::channel();
+                        let (state, live) = (s.clone(), io.clone());
+                        scoped_socket_event(operations.clone(), socket.clone(), async move {
+                            let _membership = state.app.membership_gate.clone().read_owned().await;
+                            if let Some(closing) = on_delete_message(socket, cmd, state.clone(), live).await { let _ = deleted.send(closing); }
+                        }).await;
+                        // Without the gate, and after the event has let go of the sign-in it checked:
+                        // a ban holds the gate and waits for that one, and this waits for the gate.
+                        if let Ok(closing) = closing.await {
+                            crate::instance_operations::scoped(operations, async move { closing.finish(&s, &io).await }).await;
+                        }
+                    }
                 }
             });
 

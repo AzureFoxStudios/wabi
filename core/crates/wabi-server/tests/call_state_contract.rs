@@ -986,3 +986,39 @@ async fn call_answers_do_not_tell_which_accounts_exist() {
     post_ok(&app, "/api/calls/sessions", &token(&state, outsider, 3600, "access"), as_guest(outsider)).await;
     post_ok(&app, "/api/calls/sessions", &visitor, as_guest(outsider)).await;
 }
+
+/// A request whose last byte never comes must not keep the membership gate:
+/// a ban waits for it, and everybody else waits behind the ban.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_request_that_never_ends_does_not_hold_up_a_ban() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (host, _, _, _) = seed(&state).await;
+    let app = build_app_router(state.clone());
+    let bearer = format!("Bearer {}", token(&state, host, 3600, "access"));
+    for path in ["/api/calls/sessions", "/api/calls/sessions/any/join", "/api/calls/sessions/any/signals"] {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let asked = started.clone();
+        // `{` arrives, then nothing. The second time the server asks for more, it is reading the body.
+        let body = Body::from_stream(futures::stream::unfold(0, move |step| {
+            let asked = asked.clone();
+            async move {
+                if step == 0 { return Some((Ok::<_, std::io::Error>("{"), 1)); }
+                asked.notify_one();
+                std::future::pending().await
+            }
+        }));
+        let mut request = Request::post(path)
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001))));
+        let slow = tokio::spawn(app.clone().oneshot(request));
+        tokio::time::timeout(Duration::from_secs(5), started.notified()).await.expect("the body was not read");
+        let ban = tokio::time::timeout(Duration::from_secs(3), state.membership_gate.write()).await;
+        assert!(ban.is_ok(), "{path}: an unfinished request kept the membership gate");
+        drop(ban);
+        slow.abort();
+    }
+}
