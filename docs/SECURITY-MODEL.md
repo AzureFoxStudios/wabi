@@ -192,6 +192,13 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A person's own Lore rights** (on the audit branch only): `GET /api/addons/lore/my-access`
+  answers any signed-in caller with their own rights and nothing else: no role, room,
+  repository or default. It asks the same function as the routes
+  (`my_access_says_exactly_what_the_routes_enforce_for_the_caller`). The app shows its Lore
+  buttons by it and asks again after news about roles, a new connection or a failed action; a
+  guest, who gets no such news, when they come back to the window. The buttons protect
+  nothing: every route checks as before. That the buttons follow the rights was chosen by the agent, the owner can change it.
 - **A closed parent is not named.** A visible room inside a closed one looks as if
   it stood by itself, in the room list, on its own route and in the first live
   state. A moderator who sorts such a room does not take it out of there
@@ -784,6 +791,12 @@ gives no power inside a DM or group. On the branch `claude/bold-pasteur-gfch5s` 
 also reaches channel timeouts and channel bans from a report, and ending timeouts
 from the profile (`PeerAction::ChannelRestriction`), except where the owner placed
 the restriction or no record says who did.
+At all these sites except demotion the switch also reaches the AI that another admin
+keeps, because a member's AI counts as its keeper, and that AI can be taken out of a
+community room (`PeerAction::RemoveAiFromRoom`, `member_ai::staff_refusal_or_peer`).
+It never reaches the owner's AIs or the admin's own, and server bans, sign-outs and
+the handling of the report stay with a higher rank (chosen by the agent, the owner can change it).
+Contract: `tests/ai_keeper_rank_contract.rs`.
 
 **Mutes and timeouts** (on the branch `claude/bold-pasteur-gfch5s` only, not live). One function
 answers "is this person timed out here", `channel_access::active_timeout`, and every

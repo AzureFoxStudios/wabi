@@ -81,7 +81,7 @@ take away. An owner's AI still has rank 0.
   before. Deleting its messages, posts and pages stays open to moderators as today: that is about
   what stands in a room, and an unsupervised flood should be removable.
 - Nobody handles a report about their own AI, except the owner.
-- "Admins can act on other admins" does not reach AIs until the owner answers A5.
+- "Admins can act on other admins" reaches another admin's AI too, as far as it reaches that admin (A5, the recommended side; chosen by the agent, the owner can change it).
 - The owner is never asked for the keeper and never refused.
 - `POST /api/server-center/ai-accounts/{id}/remove-from-room`: staff above the keeper take a member's AI out of a
   community room they can open themselves.
