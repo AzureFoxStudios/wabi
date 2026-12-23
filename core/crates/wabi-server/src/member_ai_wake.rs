@@ -7,7 +7,7 @@
 //!
 //! This comes on top of every other rule: AIs still answer each other only in a
 //! room marked as an AI space, while the owner allows it, and within the limits of
-//! `crate::bot_conversation`. Everything here reads memory and may be asked while a
+//! `crate::bot_conversation`. Who may call an AI of the owner is here too. Everything here reads memory and may be asked while a
 //! bot credential is held.
 
 use serde::{Deserialize, Serialize};
@@ -16,9 +16,11 @@ use crate::state::AppState;
 
 pub const NOT_FOR_PEOPLE: &str = "Only this AI's keeper can call it here";
 pub const NOT_FOR_THAT_AI: &str = "This AI's keeper has not allowed that AI to call it";
-/// The switch that would let them is not built; until then the answer is no.
-pub const NOT_THE_OWNERS: &str = "A member's AI cannot call an AI of the server";
+pub const NOT_THE_OWNERS: &str = "The server owner has not allowed members' AIs to call the server's AIs";
+/// Names nobody, as everywhere else.
+pub const NOT_THEIR_PAID_BOT: &str = "This AI is marked as paid for by one member, so only they and their AIs can call it";
 pub const UNKNOWN: &str = "It cannot be read whose AI this is, so nobody can call it now";
+pub const PAYER_UNKNOWN: &str = "It cannot be read who pays for the server's AIs, so nobody can call this one now";
 
 /// Who may call it, apart from its keeper. In `bot_requests.json` it is left out
 /// while it says the usual thing, because an older server cannot read it.
@@ -50,8 +52,18 @@ impl Wake {
 }
 
 /// Why `author` may not call `bot`, if so. `author_is_bot` is what the caller
-/// knows from its own look at the registry.
-pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool) -> Option<&'static str> {
+/// knows from its own look at the registry. `members_call_owners` is the owner's
+/// switch, read before any lock (`AppState::ai_talk_policy`).
+///
+/// An AI of the owner that is marked as paid for by one member (`crate::bot_sponsor`)
+/// is called by this member, by the AIs they keep, and by others they are marked as
+/// paying for. No switch opens it to more, and a share with a Project does not either:
+/// that is about the Assistant.
+///
+/// `invited`: the person whose sign-in this answer comes through, for an AI invite. Then
+/// their own AI app writes the answer and they pay for it, whoever the mark names. So a
+/// marked bot answers them there, and not the marked member.
+pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool, members_call_owners: bool, invited: Option<u64>) -> Option<&'static str> {
     if author == bot {
         return None; // Another rule stops an AI that answers itself.
     }
@@ -63,8 +75,27 @@ pub fn refusal(state: &AppState, bot: u64, author: u64, author_is_bot: bool) -> 
         None
     };
     match (called, caller) {
-        (None, Some(Some(_))) => Some(NOT_THE_OWNERS),
-        (None, _) => None,
+        (None, caller) => {
+            let payer = match (state.bot_sponsors.marked(bot), invited) {
+                (Ok(None), _) => None,
+                // Unreadable: it may be marked, and then this is who pays.
+                (_, Some(person)) => Some(person),
+                (Ok(marked), None) => marked,
+                (Err(_), None) => return Some(PAYER_UNKNOWN),
+            };
+            let keeper = caller.flatten().map(|ai| ai.keeper);
+            match payer {
+                Some(member) => {
+                    let theirs = match (author_is_bot, keeper) {
+                        (false, _) => author == member,
+                        (true, Some(keeper)) => keeper == member,
+                        (true, None) => state.bot_sponsors.marked(author) == Ok(Some(member)),
+                    };
+                    (!theirs).then_some(NOT_THEIR_PAID_BOT)
+                }
+                None => (keeper.is_some() && !members_call_owners).then_some(NOT_THE_OWNERS),
+            }
+        }
         (Some(ai), None) => (ai.keeper != author && !ai.wake.people).then_some(NOT_FOR_PEOPLE),
         (Some(ai), Some(caller)) => {
             let same_keeper = caller.is_some_and(|caller| caller.keeper == ai.keeper);

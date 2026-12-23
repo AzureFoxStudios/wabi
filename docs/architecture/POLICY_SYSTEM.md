@@ -146,6 +146,7 @@ in `blockedByCodes`:
 | `bots_paused` | `running` | `admin_policies.json#bots_paused` | `bots_paused` | the owner | `admin:ai` |
 | `ai_spaces_default` | `ai` | `ai_spaces.json#default` | `load` | the owner | `admin:ai` |
 | `bot_wake` | `on` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
+| `member_ais_call_server_ais` | `off` | `admin_policies.json#bot_wake` | `ai_talk_policy` | the owner | `admin:ai` |
 | `member_ai_placement` | `on` | `admin_policies.json#member_ai_placement` | `member_ai_placement_allowed` | the owner | `admin:ai` |
 | `ai_chain_depth` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_floor_posts` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
@@ -307,7 +308,8 @@ Server Center › AI. Admins read them.
 
 | Key | Fields | Nothing saved | Unreadable or malformed |
 |---|---|---|---|
-| `bot_wake` | `ownerBotsWakeEachOther` | on | off |
+| `bot_wake` | `ownerBotsWakeEachOther` (AIs may answer each other) | on | off |
+| `bot_wake` | `memberAisWakeOwnerBots` (members' AIs may call the owner's; only while the first is on) | off | off |
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
 | `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 

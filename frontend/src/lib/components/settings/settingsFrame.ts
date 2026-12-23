@@ -16,6 +16,7 @@ export type SettingsTab =
 	| 'addons'
 	| 'emojis'
 	| 'storage'
+	| 'my_ai'
 	| 'admin'
 	| 'about';
 
@@ -36,6 +37,7 @@ export type SettingsIcon =
 	| 'smile'
 	| 'database'
 	| 'key'
+	| 'bot'
 	| 'info';
 
 export interface SettingsPage {
@@ -46,6 +48,8 @@ export interface SettingsPage {
 	label: string;
 	icon: SettingsIcon;
 	adminOnly?: boolean;
+	/** Only for a registered member, who can have an AI of their own. */
+	keeperOnly?: boolean;
 }
 
 export interface SettingsNavGroup {
@@ -67,6 +71,7 @@ const PAGES: Record<SettingsTab, SettingsPage> = {
 	addons: { id: 'addons', labelKey: 'settings.tabs.addons', label: 'Add-ons', icon: 'puzzle' },
 	emojis: { id: 'emojis', labelKey: 'settings.tabs.emojis', label: 'Emojis', icon: 'smile' },
 	storage: { id: 'storage', labelKey: 'settings.tabs.storage', label: 'Storage', icon: 'database' },
+	my_ai: { id: 'my_ai', labelKey: 'settings.tabs.my_ai', label: 'My AI', icon: 'bot', keeperOnly: true },
 	admin: { id: 'admin', labelKey: 'settings.tabs.admin', label: 'Admin', icon: 'key', adminOnly: true },
 	about: { id: 'about', labelKey: 'settings.tabs.about', label: 'About', icon: 'info' }
 };
@@ -76,22 +81,22 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsTab, SettingsPage>> = PAGES
 /** About lives in the nav foot with Sign out, below the groups. */
 export const FOOT_PAGE = PAGES.about;
 
-export function settingsNavGroups(communityName: string, canManageAdmin: boolean): SettingsNavGroup[] {
-	const allowed = (page: SettingsPage) => !page.adminOnly || canManageAdmin;
+export function settingsNavGroups(communityName: string, canManageAdmin: boolean, canKeepAi = false): SettingsNavGroup[] {
+	const allowed = (page: SettingsPage) => (!page.adminOnly || canManageAdmin) && (!page.keeperOnly || canKeepAi);
 	return [
 		{ id: 'account', label: 'Account', pages: [PAGES.profile, PAGES.privacy, PAGES.notifications] },
 		{ id: 'device', label: 'This device', pages: [PAGES.appearance, PAGES.accessibility, PAGES.keyboard, PAGES.audio, PAGES.games, PAGES.addons] },
 		{
 			id: 'community',
 			label: communityName.trim() || 'This community',
-			pages: [PAGES.emojis, PAGES.storage, PAGES.admin].filter(allowed)
+			pages: [PAGES.emojis, PAGES.storage, PAGES.my_ai, PAGES.admin].filter(allowed)
 		}
 	];
 }
 
 /** Every page a person can open, in nav order (foot last). */
-export function settingsTabOrder(canManageAdmin: boolean): SettingsTab[] {
-	return [...settingsNavGroups('', canManageAdmin).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
+export function settingsTabOrder(canManageAdmin: boolean, canKeepAi = false): SettingsTab[] {
+	return [...settingsNavGroups('', canManageAdmin, canKeepAi).flatMap((group) => group.pages.map((page) => page.id)), FOOT_PAGE.id];
 }
 
 /**
@@ -271,6 +276,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 	// Community
 	{ tab: 'emojis', label: 'Custom emojis', keywords: ['emoji', 'stickers', 'upload emoji'] },
 	{ tab: 'storage', label: 'Chat history', keywords: ['storage', 'offline', 'archive', 'export'] },
+	{ tab: 'my_ai', label: 'My AI', keywords: ['bot', 'assistant', 'artificial intelligence', 'connect', 'claude', 'codex', 'chatgpt', 'mcp'] },
 	{ tab: 'admin', label: 'Admin', keywords: ['administration', 'dashboard', 'roles', 'moderation', 'branding'] },
 	{ tab: 'about', label: 'About', keywords: ['version', 'build', 'licence', 'license'] }
 ];
@@ -286,12 +292,12 @@ function normalize(text: string): string {
 
 /**
  * Results for a query, best first: a label that starts with it, then a label word that starts
- * with it, then a keyword or page name that contains it. Admin-only pages are left out for others.
+ * with it, then a keyword or page name that contains it. Pages that are not for this person are left out.
  */
-export function searchSettings(query: string, canManageAdmin: boolean, limit = 8): SettingsSearchResult[] {
+export function searchSettings(query: string, canManageAdmin: boolean, limit = 8, canKeepAi = false): SettingsSearchResult[] {
 	const needle = normalize(query);
 	if (!needle) return [];
-	const allowed = new Set(settingsTabOrder(canManageAdmin));
+	const allowed = new Set(settingsTabOrder(canManageAdmin, canKeepAi));
 	const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
 	SETTINGS_SEARCH_INDEX.forEach((entry, order) => {
 		if (!allowed.has(entry.tab)) return;

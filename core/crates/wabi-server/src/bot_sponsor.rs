@@ -8,8 +8,8 @@
 //! The AI of a member (`crate::member_ai`) is always paid for by its keeper. That is
 //! not written here a second time (`payer_of`); only what the keeper shared is.
 //!
-//! This covers Assistant requests and nothing else: a marked bot in a chat room
-//! still answers there when it is called. Wabi sees no key and no bill, so the
+//! In a chat room a marked bot answers only this member and their own AIs
+//! (`crate::member_ai_wake`), shared or not. Wabi sees no key and no bill, so the
 //! mark says who may start work, not what that costs.
 //!
 //! `<data_dir>/bot_ai_sponsors.json`. Missing: no bot is marked. Unreadable: no
@@ -86,7 +86,8 @@ impl BotSponsors {
         Self(SidecarStore::open(data_dir, FILE))
     }
 
-    fn marked(&self, bot: u64) -> std::result::Result<Option<u64>, SidecarError> {
+    /// The member this bot is marked for. Memory only; safe under a bot credential.
+    pub(crate) fn marked(&self, bot: u64) -> std::result::Result<Option<u64>, SidecarError> {
         Ok(self.0.get()?.bots.get(&bot).map(|mark| mark.sponsor_user_id))
     }
 
