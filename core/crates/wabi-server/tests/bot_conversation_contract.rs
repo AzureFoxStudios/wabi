@@ -456,6 +456,7 @@ async fn people_are_answered_whatever_the_limits_are() {
     w.limits(1, 1, 1, 1).await;
     for n in 0..7 {
         let member = w.state.wdb.create_user(&format!("member-{n}"), None, "x").await.unwrap();
+        w.state.wdb.add_channel_member(&w.room, member, wabidb::domain::MemberRole::Member).await.unwrap();
         let called = w.say(member, "@ai-one hi").await;
         w.answer(&w.one, &called, "Hi").await.unwrap();
     }

@@ -439,3 +439,111 @@ async fn an_older_backup_that_does_not_know_the_ai() {
     assert_eq!(reads(&w, &hers.key, &w.project).await, 401);
     assert_eq!(ask(&w, w.hana, "wren").await.0, 200);
 }
+
+async fn withdraw(w: &World, who: u64, request: &Value) -> (u16, Value) {
+    post(w, &w.person(who), "/bot/member-ai/withdraw", None, json!({"requestId": request["requestId"]})).await
+}
+
+#[tokio::test]
+async fn a_member_takes_their_open_request_back() {
+    let w = world().await;
+    let (_, request) = ask(&w, w.hana, "robin").await;
+    let nobody = json!({"requestId": "none"});
+    // Somebody else's gets the answer of none, also for the owner.
+    let none = withdraw(&w, w.milo, &nobody).await;
+    assert_eq!(none.0, 404);
+    for who in [w.milo, w.owner] {
+        assert_eq!(withdraw(&w, who, &request).await, none);
+    }
+    let guest = w.guest("Guest_x", &w.project).await;
+    assert_eq!(post(&w, &w.as_guest(guest), "/bot/member-ai/withdraw", None, request_id(&request)).await.0, 403);
+    assert_eq!(mine(&w, w.hana).await.len(), 1);
+
+    assert_eq!(withdraw(&w, w.hana, &request).await.0, 200);
+    assert!(mine(&w, w.hana).await.is_empty());
+    says(&approve(&w, &request).await, 404, "No such request");
+    assert_eq!(withdraw(&w, w.hana, &request).await.0, 404, "only once");
+    // They can ask again at once, and an answered one cannot be taken back.
+    for (name, yes) in [("robin", true), ("wren", false)] {
+        let (status, again) = ask(&w, w.hana, name).await;
+        assert_eq!(status, 200, "{again}");
+        let answered = if yes { approve(&w, &again).await } else { deny(&w, &again, None).await };
+        assert_eq!(answered.0, 200, "{}", answered.1);
+        says(&withdraw(&w, w.hana, &again).await, 409, "already answered");
+    }
+}
+
+fn request_id(request: &Value) -> Value {
+    json!({"requestId": request["requestId"]})
+}
+
+async fn deny(w: &World, request: &Value, reason: Option<&str>) -> (u16, Value) {
+    let mut body = request_id(request);
+    if let Some(reason) = reason {
+        body["reason"] = json!(reason);
+    }
+    post(w, &w.person(w.owner), "/bot/member-ai/deny", None, body).await
+}
+
+/// Approving and taking back at the same moment: one of them wins, and nobody gets an AI
+/// for a request that is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn taking_back_and_approving_at_once_leave_one_answer() {
+    let w = world().await;
+    for n in 0..6 {
+        let (_, request) = ask(&w, w.hana, &format!("robin{n}")).await;
+        let (taken, approved) = tokio::join!(withdraw(&w, w.hana, &request), approve(&w, &request));
+        assert_eq!([taken.0, approved.0].iter().filter(|status| **status == 200).count(), 1, "{taken:?} {approved:?}");
+        let still = mine(&w, w.hana).await.iter().any(|row| row["requestId"] == request["requestId"]);
+        assert_eq!(still, approved.0 == 200);
+    }
+}
+
+#[tokio::test]
+async fn a_reason_for_a_no_reaches_the_member_and_only_them() {
+    let w = world().await;
+    let (_, first) = ask(&w, w.hana, "robin").await;
+    says(&deny(&w, &first, Some(&"x".repeat(281))).await, 400, "at most 280");
+    says(&deny(&w, &first, Some("a\u{7}b")).await, 400, "control characters");
+    assert_eq!(mine(&w, w.hana).await[0]["status"], "open", "nothing was decided");
+    assert_eq!(deny(&w, &first, Some("  Not this month.\nAsk in May.  ")).await.0, 200);
+    let (_, second) = ask(&w, w.hana, "wren").await;
+    // An app from before this sends no reason. An empty one is none.
+    assert_eq!(deny(&w, &second, None).await.0, 200);
+    let (_, third) = ask(&w, w.hana, "wren").await;
+    assert_eq!(deny(&w, &third, Some(" ")).await.0, 200);
+    let reasons = async |w: &World| -> Vec<Value> { mine(w, w.hana).await.iter().map(|row| row["reason"].clone()).collect() };
+    let said = vec![json!("Not this month.\nAsk in May."), Value::Null, Value::Null];
+    assert_eq!(reasons(&w).await, said);
+    assert!(mine(&w, w.milo).await.is_empty());
+    let (_, all) = w.call(Method::GET, "/bot/member-ai/requests", &w.person(w.owner), Value::Null).await;
+    assert_eq!(all["requests"].as_array().unwrap().len(), 3, "the reason is not a request: {all}");
+    assert_eq!(all["requests"][0]["reason"], said[0]);
+
+    // It outlives a restart and every other change of the list.
+    let w = w.restart().await;
+    assert_eq!(reasons(&w).await, said);
+    ai_of(&w, w.milo, "owl", &[]).await;
+    assert_eq!(reasons(&w).await, said);
+
+    // What an older server reads: only fields it knows, and lines it accepts.
+    let text = std::fs::read_to_string(w.file(FILE)).unwrap();
+    let known = ["requestId", "memberUserId", "username", "note", "status", "createdAt", "decidedBy", "decidedAt", "botUserId", "pausedByKeeper", "pausedByOwner", "retiredAt", "wake"];
+    let stored: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(stored.as_object().unwrap().len(), 1);
+    let lines = stored["requests"].as_array().unwrap();
+    assert_eq!(lines.len(), 5);
+    for line in lines {
+        assert!(line.as_object().unwrap().keys().all(|key| known.contains(&key.as_str())), "{line}");
+    }
+    assert_eq!((&lines[1]["status"], &lines[1]["note"]), (&json!("denied"), &said[0]));
+    if let Ok(copy) = std::env::var("COPY_BOT_REQUESTS_TO") {
+        std::fs::write(copy, &text).unwrap();
+    }
+    // A line for a request that is not there is dropped, and stops no bot.
+    let orphan = text.replacen(&format!("answer:{}", first["requestId"].as_str().unwrap()), "answer:nothing", 1);
+    assert_ne!(orphan, text);
+    std::fs::write(w.file(FILE), orphan).unwrap();
+    let w = w.restart().await;
+    assert_eq!(reasons(&w).await, vec![Value::Null; 3]);
+}

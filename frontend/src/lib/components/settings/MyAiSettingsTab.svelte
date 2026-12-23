@@ -96,6 +96,22 @@
 		// The form may be gone: keep the focus where the news is.
 		if (answer.kind === 'ok') news?.focus();
 	}
+
+	/** The section goes away with the request, so the focus moves to the news. */
+	async function takeBack(open: MyAi): Promise<void> {
+		if (sending) return;
+		const work = scope();
+		sending = true;
+		note = null;
+		const answer = await work.send('withdraw', { requestId: open.requestId });
+		if (!answer) return;
+		await load();
+		if (!work.here()) return;
+		sending = false;
+		note = answer.kind === 'ok' ? { text: $_('my_ai.taken_back', { values: { ai: open.username } }), error: false } : { text: myAiProblem($_, answer), error: true };
+		await tick();
+		news?.focus();
+	}
 </script>
 
 <div class="my-ai" aria-busy={reading || sending}>
@@ -126,12 +142,14 @@
 				<h3 class="settings-block__title" id="{uid}-open">{$_('my_ai.waiting')}</h3>
 				<p class="settings-block__hint">{$_('my_ai.waiting_text', { values: { ai: open.username, date: date(open.createdAt) } })}</p>
 				{#if open.note}<p class="settings-block__hint said"><bdi>{open.note}</bdi></p>{/if}
+				<div><button type="button" class="w-btn" aria-disabled={sending} onclick={() => void takeBack(open)}>{$_('my_ai.take_back')}</button></div>
 			</section>
 		{:else}
 			{#if groups.denied}
 				<section class="settings-block" aria-labelledby="{uid}-denied">
 					<h3 class="settings-block__title" id="{uid}-denied">{$_('my_ai.denied')}</h3>
-					<p class="settings-block__hint">{$_('my_ai.denied_text', { values: { ai: groups.denied.username } })}</p>
+					<p class="settings-block__hint">{$_(groups.denied.reason ? 'my_ai.denied_because' : 'my_ai.denied_text', { values: { ai: groups.denied.username } })}</p>
+					{#if groups.denied.reason}<p class="settings-block__hint said"><bdi>{groups.denied.reason}</bdi></p>{/if}
 				</section>
 			{/if}
 			<section class="settings-block" aria-labelledby="{uid}-ask">
@@ -157,6 +175,7 @@
 						<li>
 							<strong><bdi>{ai.username}</bdi></strong>
 							<p>{$_(`my_ai.over_${ai.status}`)} · {date(ai.createdAt)}</p>
+							{#if ai.reason}<p class="said"><bdi>{ai.reason}</bdi></p>{/if}
 							{#if ai.botUserId !== null}<MyAiLog botUserId={ai.botUserId} {me} {scope} />{/if}
 						</li>
 					{/each}

@@ -90,6 +90,27 @@ pub struct Request {
     pub retired_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Wake::is_usual")]
     pub wake: Wake,
+    /// Why the owner said no, for the member. An older server cannot read a file with a
+    /// field it does not know, and would refuse every bot. So this is stored as a line of
+    /// its own that looks like one more denied request (`ANSWER`).
+    #[serde(skip)]
+    pub answer: Option<String>,
+}
+
+/// `answer:<request id>`: not a request, but what the owner answered to that one, in `note`.
+const ANSWER: &str = "answer:";
+
+/// Takes the lines with the owner's answers out and puts each into its request. One
+/// without a denied request is dropped.
+fn with_answers(lines: Vec<Request>) -> Vec<Request> {
+    let (answers, mut requests): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| line.request_id.starts_with(ANSWER));
+    for answer in answers {
+        let of = &answer.request_id[ANSWER.len()..];
+        if let Some(request) = requests.iter_mut().find(|request| request.request_id == of && request.status == Status::Denied) {
+            request.answer = Some(answer.note);
+        }
+    }
+    requests
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +127,13 @@ struct Requests(Vec<Request>);
 
 impl From<Requests> for Stored {
     fn from(requests: Requests) -> Self {
-        Self { requests: requests.0 }
+        let mut lines = Vec::with_capacity(requests.0.len());
+        for request in requests.0 {
+            let answer = request.answer.clone().map(|note| Request { request_id: format!("{ANSWER}{}", request.request_id), note, ..request.clone() });
+            lines.push(request);
+            lines.extend(answer);
+        }
+        Self { requests: lines }
     }
 }
 
@@ -123,6 +150,7 @@ impl TryFrom<Stored> for Requests {
                 && i64::try_from(request.member_user_id).is_ok()
                 && (1..=MAX_NAME).contains(&request.username.chars().count())
                 && request.note.chars().count() <= MAX_NOTE
+                && request.answer.as_ref().is_none_or(|answer| answer.chars().count() <= MAX_NOTE)
                 && has_ai == request.bot_user_id.is_some()
                 && request.bot_user_id.is_none_or(|bot| bot > 0 && bot != request.member_user_id && bots.insert(bot))
                 && (request.status != Status::Open || waiting.insert(request.member_user_id));
@@ -130,7 +158,7 @@ impl TryFrom<Stored> for Requests {
                 return Err(format!("the request {:?} is damaged", request.request_id));
             }
         }
-        Ok(Self(stored.requests))
+        Ok(Self(with_answers(stored.requests)))
     }
 }
 
@@ -314,13 +342,27 @@ impl MemberAis {
                 paused_by_owner: false,
                 retired_at: None,
                 wake: Wake::default(),
+                answer: None,
             });
             Ok(request_id)
         })
     }
 
-    /// Answer an open request: with the AI account it became, or with no.
-    pub fn decide(&self, request_id: &str, bot: Option<u64>, actor: i64) -> Changed<()> {
+    /// The member takes their open request back: it is gone, as if never asked.
+    pub fn withdraw(&self, member: u64, request_id: &str) -> Changed<()> {
+        self.change(|requests| {
+            let at = requests.iter().position(|request| request.request_id == request_id && request.member_user_id == member).ok_or(Refused::NotFound)?;
+            if requests[at].status != Status::Open {
+                return Err(Refused::Decided);
+            }
+            requests.remove(at);
+            Ok(())
+        })
+    }
+
+    /// Answer an open request: with the AI account it became, or with no and, if the
+    /// owner gave one, the reason.
+    pub fn decide(&self, request_id: &str, bot: Option<u64>, answer: Option<String>, actor: i64) -> Changed<()> {
         self.change(|requests| {
             let request = requests.iter_mut().find(|request| request.request_id == request_id).ok_or(Refused::NotFound)?;
             if request.status != Status::Open {
@@ -328,6 +370,7 @@ impl MemberAis {
             }
             request.status = if bot.is_some() { Status::Approved } else { Status::Denied };
             request.bot_user_id = bot;
+            request.answer = answer.filter(|_| bot.is_none());
             request.decided_by = Some(actor);
             request.decided_at = Some(now());
             Ok(())
@@ -389,6 +432,12 @@ pub async fn behind(state: &AppState, account: i64) -> std::result::Result<Optio
         return Ok(None);
     }
     state.member_ais.of(account as u64)
+}
+
+/// Whether this is a member's AI that somebody paused. Everybody may be told that, and
+/// not who did it. Reads memory.
+pub fn is_paused(state: &AppState, bot: u64) -> bool {
+    matches!(state.member_ais.of(bot), Ok(Some(ai)) if !ai.retired && (ai.paused_by_keeper || ai.paused_by_owner))
 }
 
 fn bots_refused(_: Unknown) -> AppError {

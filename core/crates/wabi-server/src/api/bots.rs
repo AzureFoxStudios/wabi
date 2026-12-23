@@ -1159,7 +1159,7 @@ async fn ai_talk(state: &AppState, bot: u64, channel: &wabidb::domain::Channel, 
 /// it works for, which does not come here.
 ///
 /// A registered member's message is a call. A guest's never is, nor is one
-/// whose author is gone; a bot with the exception could still answer a guest by
+/// whose author is gone or cannot write in the room any more; a bot with the exception could still answer a guest by
 /// posting without `replyTo`. Another bot's message is a call only where
 /// `ai_talk` says so.
 #[allow(clippy::too_many_arguments)]
@@ -1214,6 +1214,13 @@ async fn require_trigger<'a>(
                 return refuse("A guest's message cannot call a bot");
             }
         }
+        // Somebody pays for this one. The server's own may still name such a message, as
+        // a moderation bot does: nobody called for that post.
+        if !matches!((state.member_ais.of(bot_user_id), state.bot_sponsors.marked(bot_user_id)), (Ok(None), Ok(None)))
+            && crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await?
+        {
+            return refuse(crate::member_ai_wake::CALLER_IS_OUT);
+        }
         return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }
     if trigger.author_user_id == bot_user_id {
@@ -1233,6 +1240,9 @@ async fn require_trigger<'a>(
     }
     if let Some(why) = not_theirs {
         return refuse(why);
+    }
+    if crate::member_ai_wake::caller_is_out(state, bot_user_id, reply_to, trigger.author_user_id, by_bot, invited, channel_id).await? {
+        return refuse(crate::member_ai_wake::CALLER_IS_OUT);
     }
     let at = trigger.created_at_micros;
     if crate::bot_policy::now_micros() - at > crate::bot_policy::TRIGGER_MAX_AGE_MICROS {

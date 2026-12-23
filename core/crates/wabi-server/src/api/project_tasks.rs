@@ -310,6 +310,7 @@ async fn list_members(
                 let mut row = json!({ "id": user.user_id, "name": user.username, "isBot": is_bot });
                 if is_bot {
                     // Whether the caller's Assistant requests may use it, not whose it is.
+                    row["aiPaused"] = json!(crate::member_ai::is_paused(&state, user.user_id));
                     row["usableByYou"] = json!(!auth.is_guest
                         && crate::bot_sponsor::may_use(&state, user.user_id, auth.user_id as u64, &channel_id).await.unwrap_or(false));
                 }
