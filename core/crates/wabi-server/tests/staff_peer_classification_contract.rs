@@ -48,6 +48,8 @@ const TOKENS: &[&str] = &[
     "may_move_run(",
     "member_timeout_access(",
     "member_timeout_lift_check(",
+    "staff_refusal_or_peer(",
+    "take_out_as_staff(",
 ];
 
 /// (file relative to src, enclosing fn, token, class). One row per call.
@@ -86,6 +88,11 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/lore.rs", "lore_rank_refuses", ".staff_rank(", Strict),
     ("api/lore.rs", "lore_rank_refuses", "lore_rank_refuses(", Def),
     ("api/lore.rs", "revoke_connect_token", "lore_rank_refuses(", Strict),
+    // Taking another admin's AI out of a room, and whether the screen offers it.
+    ("api/member_ai.rs", "remove_from_room", "take_out_as_staff(", Peer("RemoveAiFromRoom")),
+    ("api/member_ai.rs", "take_out_as_staff", "staff_refusal_or_peer(", Wrapper),
+    ("api/member_ai.rs", "take_out_as_staff", "take_out_as_staff(", Def),
+    ("api/room_ai_accounts.rs", "accounts", "staff_refusal_or_peer(", Peer("RemoveAiFromRoom")),
     ("api/payments/access.rs", "may_act_on", ".outranks_with_owner(", Strict),
     ("api/payments/access.rs", "may_act_on", "may_act_on(", Def),
     ("api/payments/access.rs", "may_lift_block", "may_act_on(", Strict),
@@ -104,6 +111,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/server_center.rs", "add_staff_comment", ".outranks(", Strict),
     ("api/server_center.rs", "apply_report_action", ".outranks(", Peer("ChannelRestriction")),
     ("api/server_center.rs", "apply_report_action", ".outranks_or_peer(", Peer("ChannelRestriction")),
+    ("api/server_center.rs", "apply_report_action", "staff_refusal_or_peer(", Peer("ChannelRestriction")),
     ("api/server_center.rs", "commit_member_roles", ".outranks(", Strict),
     // Seeing and ending a member's timeouts, from a report or a profile.
     ("api/server_center.rs", "apply_report_action", "member_timeout_lift_check(", Peer("ChannelRestriction")),
@@ -113,6 +121,7 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/server_center.rs", "lift_member_timeouts", "member_timeout_lift_check(", Peer("ChannelRestriction")),
     ("api/server_center.rs", "member_timeout_access", ".outranks(", Wrapper),
     ("api/server_center.rs", "member_timeout_access", ".outranks_or_peer(", Wrapper),
+    ("api/server_center.rs", "member_timeout_access", "staff_refusal_or_peer(", Wrapper),
     ("api/server_center.rs", "member_timeout_access", "member_timeout_access(", Def),
     ("api/server_center.rs", "member_timeout_lift_check", "member_timeout_access(", Wrapper),
     ("api/server_center.rs", "member_timeout_lift_check", "member_timeout_lift_check(", Def),
@@ -145,8 +154,11 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     // Moved out of require_announcement_poster (564a1ad), unchanged: a rank >= 1
     // threshold, no peer switch; a held bot credential ranks 0 without this call.
     ("channel_access.rs", "announcement_poster", ".staff_rank(", Strict),
-    // An AI account ranks as its keeper; no peer switch reaches one.
+    // An AI account ranks as its keeper. The peer switch reaches another admin's
+    // AI only through the second one.
     ("member_ai.rs", "staff_refusal", ".outranks(", Strict),
+    ("member_ai.rs", "staff_refusal_or_peer", ".outranks_or_peer(", Wrapper),
+    ("member_ai.rs", "staff_refusal_or_peer", "staff_refusal_or_peer(", Def),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
     ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),
@@ -171,7 +183,10 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/voice_moderation.rs", "on_voice_undeafen", ".outranks_or_peer(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_unmute", ".outranks_or_peer(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_undeafen", "staff_refusal_or_peer(", Peer("VoiceModeration")),
+    ("socketio/voice_moderation.rs", "on_voice_unmute", "staff_refusal_or_peer(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks(", Wrapper),
+    ("socketio/voice_moderation.rs", "voice_moderator_outranks", "staff_refusal_or_peer(", Wrapper),
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", ".outranks_or_peer(", Wrapper),
     ("socketio/voice_moderation.rs", "voice_moderator_outranks", "voice_moderator_outranks(", Def),
     ("socketio/wiring_handlers.rs", "handle_admin_ban_user", ".outranks(", Strict),
@@ -200,6 +215,8 @@ const PEER_WRAPPERS: &[&str] = &[
     "require_author_or_moderator",
     "member_timeout_access",
     "member_timeout_lift_check",
+    "staff_refusal_or_peer",
+    "take_out_as_staff",
 ];
 
 /// The rank primitives in state.rs, which take no `peer` argument.

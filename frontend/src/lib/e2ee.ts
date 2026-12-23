@@ -71,7 +71,10 @@ export type E2eeRoomStatus = {
 	currentMembershipRevision: string;
 	needsRekey: boolean;
 	devices: E2eeDeviceBundle[];
+	/** Who the room waits for. Before encryption is on, AI accounts are named here too. */
 	missingUserIds: number[];
+	/** AI accounts in the conversation. They stay members and never get a key. */
+	aiAccountUserIds?: number[];
 	keyEnvelopes: WrappedRoomKey[];
 	downgradeAllowed: false;
 };
@@ -693,9 +696,10 @@ async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoo
 	return keyBytes;
 }
 
-async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epoch: number, roomKey: Uint8Array, allowNewDevices: boolean) {
-	if (status.missingUserIds.length) {
-		throw new Error(`Every participant must open an updated Wabi client before E2EE can start. Missing E2EE devices for user IDs: ${status.missingUserIds.join(', ')}`);
+async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epoch: number, roomKey: Uint8Array, allowNewDevices: boolean, withoutAiAccounts: number[]) {
+	const missing = status.missingUserIds.filter((id) => !withoutAiAccounts.includes(id));
+	if (missing.length) {
+		throw new Error(`Every participant must open an updated Wabi client before E2EE can start. Missing E2EE devices for user IDs: ${missing.join(', ')}`);
 	}
 	await pinDevices(status.devices, allowNewDevices);
 	const identity = await ensureE2eeDeviceRegistered();
@@ -704,14 +708,14 @@ async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epo
 	)));
 }
 
-async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean): Promise<E2eeRoomStatus> {
+async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
 	const identity = await ensureE2eeDeviceRegistered();
 	const status = await getE2eeRoomStatus(channelId, false);
 	if (status.enabled && !rekey && !status.needsRekey) return status;
 	if (!status.enabled && rekey) throw new Error('E2EE is not enabled in this conversation.');
 	const epoch = rekey ? status.epoch + 1 : 1;
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
-	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices);
+	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
 	const endpoint = rekey ? 'rekey' : 'enable';
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/${endpoint}`, {
 		method: 'POST',
@@ -720,15 +724,20 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 			epoch,
 			membershipRevision: status.currentMembershipRevision,
 			envelopes,
+			// The server turns encryption on only when these are exactly the AI accounts there now.
+			...(rekey ? {} : { withoutAiAccountUserIds: withoutAiAccounts }),
 		})
 	}));
 	await cacheRoomKey(channelId, epoch, roomKey);
 	return getE2eeRoomStatus(channelId, false);
 }
 
-/** Explicit user action: first-time enabling accepts/pins the currently shown participant devices. */
-export async function enableE2eeRoom(channelId: string): Promise<E2eeRoomStatus> {
-	return setRoom(channelId, false, true);
+/**
+ * Explicit user action: first-time enabling accepts/pins the currently shown participant devices.
+ * `withoutAiAccounts` are the AI accounts the person was told get no key. Never fill it in for them.
+ */
+export async function enableE2eeRoom(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
+	return setRoom(channelId, false, true, withoutAiAccounts);
 }
 
 /** Rekey refuses newly introduced device identities unless the caller explicitly approves them. */

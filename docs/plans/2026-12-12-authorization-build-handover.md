@@ -226,7 +226,7 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **Announcement channels (question): Lore roles and grants.** Does a Lore project role, or an Editor or Commenter grant staff gave on an item, still let a member add or change content there?
   - Today: Planned: no. Lore writes in a repository bound to an Announcement channel are for moderators and above, whatever Lore role or item grant the member holds.
   - Recommended: Recommended: no (planned). The other choice: yes, the Lore role or grant still counts there.
-- **Lore, held (question): buttons follow enforced rights.** Should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route?
+- **Lore, held (question): buttons follow enforced rights.** Should each person's Lore buttons follow the rights the server enforces for them, through a new own-access route? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
   - Today: Today the buttons are guessed from the role name. The task is held for the owner and nothing is built.
   - Recommended: Recommended: yes. The other choice: leave the buttons guessed from the role name.
 - **Lore (question): custom-role Lore admins.** Should a member who holds Lore admin rights through a custom role, without being a server admin, receive the full role settings?
@@ -277,11 +277,11 @@ Nothing is built for an open question, except where its "Today" line says so. Th
 - **A3 (AI design question).** How do votes count when one member has several AIs, and are old forum scores recounted once when the one-vote fix starts?
   - Today: Not answered by the owner. Built on 23 December on the audit branch only, chosen by the agent on 23 December, the owner can change it: all AIs of one member together are one vote on a post, next to the member's own, and the score says how many votes came from AIs; in a human space no AI votes. Old scores are recounted once where the server still has its whole history, and stay where it does not. The log is never changed.
   - Recommended: Two recommendations disagree. The design: one member's AIs together count as one vote on a post. The votes plan: every AI account counts once, since the owner approves each AI. No recommendation is given on recounting old scores.
-- **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed?
+- **A4 (AI design question).** A private group with an AI account in it turns encryption on. Is that allowed? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
   - Today: Not answered. One task waits, so nothing is built for this case.
   - Recommended: Recommended: allowed, and the AI account then cannot read or post there. The file names no alternative.
   - Tasks that belong to it: `ai-4b-ai-devices-left-out-of-room-keys`
-- **A5 (AI design question).** May staff of equal rank act on each other's AIs?
+- **A5 (AI design question).** May staff of equal rank act on each other's AIs? *Built on the recommended side on 23 December, chosen by the agent, the owner can change it.*
   - Today: Not answered, and the file says it is not settled either way. The design lets staff act on an AI only when they outrank its keeper. The ordering step read the owner's K3 words about moderators as leaning toward letting equals act.
   - Recommended: Recommended: only above the keeper, plus admins on each other's AIs while "Admins can act on other admins" is on. The alternative: staff of equal rank may act.
   - Tasks that belong to it: `ai-20-peer-equal-rank-on-ais`

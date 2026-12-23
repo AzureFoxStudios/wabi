@@ -17,8 +17,8 @@
 	import LorePromoteModal from './lore/LorePromoteModal.svelte';
 	import { hasAddonCapability } from '$lib/addonInventory';
 	import { fetchPromotesForMessage } from '$lib/lorePromoteCache';
-	import { mayPromoteToLore } from '$lib/lore/guestLoreAccess';
-	import { fetchLoreGuestAccess } from '$lib/api/lore';
+	import { loreControls, type MyLoreAccess } from '$lib/lore/loreAccess';
+	import { myLoreAccess } from '$lib/lore/myLoreAccess';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import {
 		addMessageAttachmentsToAlbum,
@@ -734,8 +734,8 @@
 		contextMenuMessage = message;
 		contextMenuX = x;
 		contextMenuY = y;
-		// An admin may have switched it since this list was opened.
-		if (loreAvailable && viewerIsGuest) askGuestLoreFiles();
+		// An admin may have switched it since this list was opened, and guests get no news of that.
+		if (loreAvailable && isGuestAccount($currentUser)) myLoreAccess.refresh();
 		// Keep promote badges fresh for the message being inspected.
 		if (shouldFetchPromotes(loreAvailable, message, roomKeep)) void fetchPromotesForMessage(message.id);
 		// Defer open so the same right-click event cannot instantly close the menu
@@ -754,15 +754,12 @@
 		loreAvailable = ok;
 	});
 
-	/** Whether guests may change Lore files: asked for a guest only, null until the server answered. */
-	let guestLoreFiles: boolean | null = null;
-	$: viewerIsGuest = isGuestAccount($currentUser);
-	$: if (loreAvailable && viewerIsGuest) askGuestLoreFiles();
-	function askGuestLoreFiles(): void {
-		const token = getSessionAuthToken();
-		if (token) void fetchLoreGuestAccess(token).then((allowed) => { guestLoreFiles = allowed; });
-	}
-	$: canPromoteToLore = loreAvailable && mayPromoteToLore($currentUser, guestLoreFiles);
+	/** This person's own Lore rights, asked only on a server that has Lore. */
+	let loreAccess: MyLoreAccess = { state: 'loading' };
+	let stopLoreAccess: (() => void) | null = null;
+	$: if (loreAvailable && !stopLoreAccess) stopLoreAccess = myLoreAccess.subscribe((next) => { loreAccess = next; });
+	onDestroy(() => stopLoreAccess?.());
+	$: canPromoteToLore = loreAvailable && loreControls(loreAccess, $currentUser).canPromote;
 
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);

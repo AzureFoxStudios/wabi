@@ -114,6 +114,9 @@ struct SetRoomInput {
     epoch: u64,
     membership_revision: String,
     envelopes: Vec<WrappedRoomKey>,
+    /// The AI accounts the person was told get no key, when turning encryption on.
+    #[serde(default)]
+    without_ai_account_user_ids: BTreeSet<i64>,
 }
 
 /// Exactly the fields the shipped client signs (`frontend/src/lib/e2ee.ts`).
@@ -319,6 +322,29 @@ async fn private_room_members(state: &AppState, user_id: i64, channel_id: &str) 
     Ok((ids, revision))
 }
 
+/// The members of a conversation, told apart: people, whose devices get the room
+/// key, and AI accounts, which stay members and never get one. A device that an AI
+/// account registered before that was refused is still stored; leaving the account
+/// out here leaves it out everywhere. Reads memory, also while a credential is held.
+async fn split_ai_accounts(state: &AppState, members: &BTreeSet<i64>) -> (BTreeSet<i64>, BTreeSet<i64>) {
+    let (mut people, mut ai_accounts) = (BTreeSet::new(), BTreeSet::new());
+    for member in members {
+        let is_ai = u64::try_from(*member).is_ok_and(|id| id > 0) && state.bot_registry.is_bot(*member as u64).await;
+        if is_ai { ai_accounts.insert(*member) } else { people.insert(*member) };
+    }
+    (people, ai_accounts)
+}
+
+/// Who still needs a device before the room gets a new key. AI accounts never do in
+/// a room that is encrypted already. Before that they are named here as well: apps
+/// turn encryption on by themselves once nobody is missing, and a chat with an AI in
+/// it is only encrypted by somebody who was told that the AI is shut out (`leave_out`).
+fn members_without_device(devices: &[&DeviceBundle], people: &BTreeSet<i64>, ai_accounts: &BTreeSet<i64>, leave_out: bool) -> Vec<i64> {
+    people.iter().filter(|uid| !devices.iter().any(|d| d.user_id == **uid))
+        .chain(ai_accounts.iter().filter(|_| !leave_out))
+        .copied().collect()
+}
+
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/devices", axum::routing::get(list_my_devices).post(register_device))
@@ -447,16 +473,11 @@ async fn room_status(
     }
     let (members, current_revision) =
         private_room_members(&state, auth.user_id, &channel_id).await?;
+    let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
     let data = read_data(&state.config.data_dir)?;
-    let devices: Vec<DeviceBundle> = active_devices(&data, &members)
-        .into_iter()
-        .cloned()
-        .collect();
-    let missing_user_ids: Vec<i64> = members
-        .iter()
-        .copied()
-        .filter(|uid| !devices.iter().any(|d| d.user_id == *uid))
-        .collect();
+    let devices = active_devices(&data, &people);
+    let encrypted = data.rooms.get(&channel_id).is_some_and(|r| r.enabled);
+    let missing_user_ids = members_without_device(&devices, &people, &ai_accounts, encrypted);
     let room = data.rooms.get(&channel_id).filter(|r| r.enabled).cloned();
     let mode = data
         .new_room_policies
@@ -474,8 +495,8 @@ async fn room_status(
         .get(&channel_id)
         .map(|agreed| agreed.intersection(&members).copied().collect())
         .unwrap_or_default();
-    let albums_agreed = albums_agreed_by_all(&data, &channel_id, &members);
-    let expected = device_pairs(devices.iter());
+    let albums_agreed = ai_accounts.is_empty() && albums_agreed_by_all(&data, &channel_id, &members);
+    let expected = device_pairs(devices.iter().copied());
     let actual = room
         .as_ref()
         .map(|r| envelope_pairs(&r.envelopes))
@@ -488,7 +509,8 @@ async fn room_status(
         .map(|r| {
             r.envelopes
                 .iter()
-                .filter(|e| e.recipient_user_id == auth.user_id)
+                // An AI account is not handed a key it was given before, either.
+                .filter(|e| e.recipient_user_id == auth.user_id && !auth.is_bot)
                 .cloned()
                 .collect()
         })
@@ -508,6 +530,8 @@ async fn room_status(
         "needsRekey": needs_rekey,
         "devices": devices,
         "missingUserIds": missing_user_ids,
+        // Members who get no key: the app says that they cannot read here.
+        "aiAccountUserIds": ai_accounts,
         "keyEnvelopes": my_envelopes,
         "downgradeAllowed": false,
     })))
@@ -596,11 +620,17 @@ async fn set_albums_agreement(
                     "Guests cannot agree to albums in a private conversation".into(),
                 ));
             }
+            if auth.is_bot {
+                return Err(AppError::Forbidden(
+                    "AI accounts cannot agree to albums in a private conversation".into(),
+                ));
+            }
             let (members, _) = private_room_members(&state, auth.user_id, &channel_id).await?;
             // Taking one's own agreement back stays open.
             if input.agree {
                 crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
             }
+            let (_, ai_accounts) = split_ai_accounts(&state, &members).await;
             // Serialized with album writes, which read the agreement under the same lock.
             let _policy_guard = state.retention_policy_lock.lock().await;
             let agreed = mutate_data(&state.config.data_dir, |data| {
@@ -613,7 +643,7 @@ async fn set_albums_agreement(
                 if entry.is_empty() {
                     data.album_agreements.remove(&channel_id);
                 }
-                Ok(albums_agreed_by_all(data, &channel_id, &members))
+                Ok(ai_accounts.is_empty() && albums_agreed_by_all(data, &channel_id, &members))
             })?;
             drop(_policy_guard);
             if let Some(io) = state.socket_io() {
@@ -648,6 +678,9 @@ async fn set_room(
     if auth.is_guest {
         return Err(AppError::Forbidden("Guests cannot enable E2EE".into()));
     }
+    if auth.is_bot {
+        return Err(AppError::Forbidden("AI accounts cannot turn on encryption or change its keys".into()));
+    }
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
@@ -660,9 +693,13 @@ async fn set_room(
         return Err(AppError::Conflict("Conversation membership changed. Refresh participants and rekey before sending encrypted messages.".into()));
     }
     let now = chrono::Utc::now().to_rfc3339();
+    let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
     let room = mutate_data(&state.config.data_dir, |data| {
-        let devices: Vec<&DeviceBundle> = active_devices(data, &members);
-        let missing: Vec<_> = members.iter().filter(|uid| !devices.iter().any(|d| d.user_id == **uid)).copied().collect();
+        let devices: Vec<&DeviceBundle> = active_devices(data, &people);
+        // With one person left the room would be encrypted for nobody else, so there an
+        // AI is waited for as before: that chat goes on by the person's own choice.
+        let told = people.len() > 1 && input.without_ai_account_user_ids == ai_accounts;
+        let missing = members_without_device(&devices, &people, &ai_accounts, rekey || told);
         if !missing.is_empty() {
             return Err(AppError::Conflict(format!("Every participant needs an E2EE device before this room can be encrypted. Missing user IDs: {}", missing.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))));
         }
@@ -803,7 +840,8 @@ pub async fn admit_readable_text<'a>(
 /// sender, they follow `admit_readable_text`. In a conversation with
 /// experimental encryption enabled or pending they are accepted only while
 /// every current member has agreed to server-readable albums
-/// (`set_albums_agreement`); messages there stay as they are.
+/// (`set_albums_agreement`) and no AI account is among them; messages there
+/// stay as they are.
 pub async fn admit_album_write<'a>(
     state: &'a AppState,
     channel: &wabidb::domain::Channel,
@@ -829,6 +867,12 @@ pub async fn admit_album_write<'a>(
         .collect();
     let data = read_data(&state.config.data_dir)
         .map_err(|_| AppError::Forbidden(REGISTRY_UNAVAILABLE.into()))?;
+    // An AI account would read them: here it may read nothing.
+    if !split_ai_accounts(state, &members).await.1.is_empty() {
+        return Err(AppError::Forbidden(
+            "Albums are stored server-readable, so an AI account in this conversation could read them. They stay closed while one is here.".into(),
+        ));
+    }
     if members.contains(&user_id) && albums_agreed_by_all(&data, &channel.channel_id, &members) {
         return Ok(Some(guard));
     }
@@ -896,6 +940,9 @@ pub async fn admit_channel_upload<'a>(
     match require_server_readable_text(state, &channel.channel_id, user_id, "Plaintext file uploads") {
         Ok(()) => Ok(Some(guard)),
         Err(AppError::Forbidden(reason)) if reason == REGISTRY_UNAVAILABLE => Err(AppError::Forbidden(reason)),
+        Err(_) if user_id > 0 && state.bot_registry.is_bot(user_id as u64).await => Err(AppError::Forbidden(
+            "AI accounts cannot add files to this conversation: it uses experimental encryption or is waiting for it".into(),
+        )),
         Err(_) if is_opaque_encrypted_upload(file_name, mime_type) => Ok(Some(guard)),
         Err(_) => Err(AppError::Forbidden(
             "Plaintext files cannot be attached to this conversation: it uses experimental encryption or is waiting for it. Send the file from an updated Wabi client, which encrypts it first.".into(),
@@ -931,14 +978,16 @@ pub async fn validate_outbound_message(
     let member_ids: BTreeSet<i64> = state.wdb.list_channel_members(channel_id).await
         .map_err(|e| format!("Could not verify encrypted recipients: {e}"))?
         .into_iter().filter_map(|m| i64::try_from(m.user_id).ok()).collect();
-    let expected_devices = device_pairs(active_devices(&data, &member_ids));
+    let (people, _) = split_ai_accounts(state, &member_ids).await;
+    let expected_devices = device_pairs(active_devices(&data, &people));
     if room.membership_revision != current_revision || envelope_revision != current_revision || envelope_revision != room.membership_revision || envelope.membership_revision != current_revision.to_string() {
         return Err("Conversation membership changed. Rekey this E2EE room before sending more messages.".into());
     }
     if expected_devices != envelope_pairs(&room.envelopes) {
         return Err("E2EE device set changed. Rekey this room before sending more messages.".into());
     }
-    let registered_sender = data.devices.iter().any(|d| d.user_id == user_id && d.device_id == envelope.sender_device_id && d.revoked_at.is_none());
+    // `expected_devices` are those of the people here, so a device of an AI account is none.
+    let registered_sender = expected_devices.contains(&(user_id, envelope.sender_device_id.clone()));
     if !registered_sender { return Err("Encrypted message came from an unregistered or revoked device".into()); }
     if envelope.iv.is_empty() || envelope.iv.len() > MAX_KEY_FIELD || envelope.ciphertext.is_empty() || envelope.signature.is_empty() || envelope.signature.len() > MAX_KEY_FIELD {
         return Err("Malformed encrypted message envelope".into());

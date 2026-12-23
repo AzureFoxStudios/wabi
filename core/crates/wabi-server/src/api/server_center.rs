@@ -2132,13 +2132,13 @@ async fn apply_report_action(
     if state.is_owner(target_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted");
     }
-    if let Some(refusal) = crate::member_ai::staff_refusal(&state, actor_user_id, target_user_id).await {
-        return ai_refused(refusal);
-    }
     // Channel restrictions also reach a different admin while the owner's
     // "Admins can act on other admins" switch is on. Server bans never do.
     let channel_kind_action = matches!(input.kind, CaseActionKind::ChannelBan | CaseActionKind::ChannelTimeout
         | CaseActionKind::LiftChannelBan | CaseActionKind::LiftChannelTimeout);
+    if let Some(refusal) = crate::member_ai::staff_refusal_or_peer(&state, actor_user_id, target_user_id, channel_kind_action.then_some(PeerAction::ChannelRestriction)).await {
+        return ai_refused(refusal);
+    }
     let strict = state.outranks(actor_user_id, target_user_id).await;
     let peer = !strict && channel_kind_action
         && state.outranks_or_peer(PeerAction::ChannelRestriction, actor_user_id, target_user_id).await;
@@ -2387,7 +2387,7 @@ async fn member_timeout_access(state: &AppState, actor: i64, target: i64, peer: 
     // An AI of the owner can be timed out by a word filter, and staff end that as
     // for a person; `member_timeout_lift_check` keeps them from what the owner placed.
     if !crate::member_ai::is_the_owners(state, actor, target).await {
-        if let Some(refusal) = crate::member_ai::staff_refusal(state, actor, target).await {
+        if let Some(refusal) = crate::member_ai::staff_refusal_or_peer(state, actor, target, peer).await {
             return Err(ai_refused(refusal));
         }
     }

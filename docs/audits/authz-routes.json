@@ -45,6 +45,13 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "GET",
+   "path": "/addons/lore/my-access",
+   "handler": "my_access",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "POST",
    "path": "/addons/lore/promote/from-message",
    "handler": "promote_from_message",
