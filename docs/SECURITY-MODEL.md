@@ -834,6 +834,19 @@ any other way in, and an address on the private network proves nothing about who
 - A ban does not lift or place a block on a device, and does not hide anything from whoever runs
   the machine.
 
+### The desktop app's door to private access
+
+On the audit branch only (23 December 2026); not in a released app. The desktop app reaches the
+tunnel through `http://127.0.0.1:<port>` on the person's computer.
+
+- It answers a request only with that connection's random key, which the app's main window holds.
+  Foreign `Host` and `Origin` values are refused with or without the key.
+- A switch on that computer lets other programs in without the key. It is off by default and when
+  its file is missing or damaged. No server and no server rank can change it. Web pages stay out.
+- **Not covered:** the Tailcat program's own SOCKS port on the same computer, and a program that
+  runs as the same person and changes the app's files. The door is not a wall against malware.
+- It is transport only: whoever gets through still needs a sign-in.
+
 ## 4. Token model & revocation
 
 Every JWT now carries a **`jti`** (unique ID) and the token is validated against

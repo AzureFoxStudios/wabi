@@ -4,7 +4,7 @@
   "identifier": "chat.wabi.ownpagestest",
   "app": {
     "windows": [
-      { "label": "main", "title": "Wabi own pages test", "x": 0, "y": 0, "width": 1200, "height": 800 },
+      { "label": "main", "dragDropEnabled": false, "title": "Wabi own pages test", "x": 0, "y": 0, "width": 1200, "height": 800 },
       { "label": "detached-own", "title": "Pop-out on Wabi's page", "url": "privacy", "x": 1200, "y": 0, "width": 1200, "height": 800 },
       { "label": "detached-outside", "title": "Pop-out on another site", "url": "http://127.0.0.1:47311/pop-out", "x": 0, "y": 800, "width": 500, "height": 300 }
     ]

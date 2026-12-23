@@ -73,7 +73,17 @@ The same static frontend is installable as a PWA from an HTTPS Wabi server. A su
 5. Join a call, change the microphone in the settings, sign out and in again with "remember me": native functions still answer.
 6. Click a mail link and a phone link: the mail and phone programs open. Without such a program nothing may happen.
 7. Switch "Files open from a plain link" off in Admin › Storage and click a link to a PDF of the community: the save window opens, and the browser does not.
-8. Save a file with a download button, drop a file on a room, and drag a room to another place in the list: write down which of these do nothing.
+8. Save something with a save button (a theme, a note, a picture in a message): the system's save window opens on every system. Drop a file on a room, and drag a room to another place in the list: both work. Drop a file on the title bar and on an empty part of the settings: Wabi stays. On a Mac also save something above 32 MB; that is expected to do nothing.
+
+### Private access, on each system
+
+The door on the computer answers the app alone (`src-tauri/src/tailcat_proxy.rs`, `frontend/src/lib/tunnelDoor.ts`; why and how: [the page about it](../plans/2026-12-23-desktop-tunnel-gate.md)). `scripts/desktop-tunnel-door-smoke.mjs` tries it on Linux with a real Tailcat; its first lines say how. New code asks the server with `fetch` or an ordinary element and the plain address, and never writes the key itself. Native code adds `TailcatState::key_header`. With a server that offers private access:
+
+1. Connect, sign in, send a message from another device: it appears without a refresh. Look at pictures, play a video, open a file, upload one, open the whiteboard, make a call.
+2. In a terminal: `curl http://127.0.0.1:<port>/readyz`, with the port that the card shows while the switch is on. Switch off: 403 with the name of the switch. On: the server's answer. Off again: 403 at once.
+3. Right-click a picture and copy it, and copy a message with a picture into another program: no `_wabi-tunnel` in the text.
+4. Disconnect and connect again: still signed in.
+5. Quit Wabi while connected and open it: the usual address is back.
 
 ## Desktop resource measurements
 
