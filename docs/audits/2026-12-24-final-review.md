@@ -46,10 +46,13 @@ Each has a test that failed before the repair. Commits are on this branch.
 | 15 | Low | Somebody banned while their Lore change ran still got its answer. The security document said they do not | not comparable | They do not | `a_change_that_a_ban_overtakes_is_finished_and_not_answered` | `6e585c1` |
 | 16 | Low | A settings file made and lost within a minute was not missed at the next start, so a closed room was open | no | An ordinary stop notes it. Only a crash in that minute is left | `a_stop_notes_the_settings_files_that_were_made_in_the_last_minute` | `6e585c1` |
 | 17 | Low | Two wrong sentences for the owner while a file is missing: "this account is banned" at a handover, and only "check the logs" after the file was put back | no | The true reason, and what to do | `a_handover_while_a_file_is_missing_says_what_to_see_to`, `a_file_put_back_while_the_server_runs_is_not_written_over` | `6e585c1` |
+| 18 | Medium | The new limit for live events: 19 accounts that filled the common queue, and refilled it without a pause, had every message of everybody else refused (30 of 30), staff actions over the live connection too. Nobody could get around it but by a ban over the web pages | no: new | Each account has a small share that the common limit cannot take: 256 KB, or one saved board | `what_waits_has_an_end_in_number_and_in_bytes_and_gives_its_place_back` | `9f3f367` |
 
 "Read" in the third column of answers: seen in the code of the live version, not tried there.
 
 ## Open: proved, not repaired
+
+Another chat (branch `claude/last-nine`) works on this table and the next one.
 
 | | What was seen | Careful way out |
 |---|---|---|
@@ -92,7 +95,9 @@ Admins on other admins, their AIs and yours, with the switch off and on. The rul
 **The web app.** Files shared from a phone, also sent by another website; 25 late answers of one account given to the next; 11 hostile messages and three hostile files; no code or font from another host;
 no token or signed address in the console. **Lore:** odd names and paths, rights lost in the middle, signed links.
 
-**The other chat's branch** `claude/close-findings` (limits on live events, names of today, albums) was read as well: nothing found.
+**The other chat's work** `claude/close-findings` (limits on live events, names of today, albums). 1500 messages waited in line when their writer signed out: none was stored afterwards. The wait
+comes before any lock, so it cannot meet the locks above. One account cannot hold up others; many together could: 18. The app's new retry at sign-in was read only: it asks for the app's files,
+less and less often, and for nothing of an account.
 
 ## Questions for you, with advice
 
@@ -119,7 +124,8 @@ while they are changed, group calls, data really written by the live version, sw
 
 - **Server, all of it, with the Lore add-on:** 2660 passed, 6 failed. Three always fail in this sandbox (no IPv6, signed in as root). Three were from this
   work: one showed a mistake in repair 3 (the chat's own album counted as a use outside it), two were mistakes in new tests. All are repaired. The audit session
-  found the mistake in repair 3 by itself at the same time (`b35dbb7`). The whole run is repeated on the state merged with the audit branch at `7552f41`; its numbers follow.
+  found the mistake in repair 3 by itself at the same time (`b35dbb7`). The whole run on the state merged with the
+  audit branch at `7552f41`: 2684 passed, 3 failed, the three of the sandbox. Repair 18 came after it: its own test and three files about live events pass, and on a real server 30 of 30 messages arrived under the same flood.
 - **Database:** 1036 passed, none failed. A first version of repair 4 was too wide; an older test caught it.
 - **Without the Lore add-on:** it compiles, tests included; they were not run that way.
 - **Web app:** all pass except the file that needs the package `xlsx`, which cannot be downloaded here. The type check has its four known errors for the same reason.
