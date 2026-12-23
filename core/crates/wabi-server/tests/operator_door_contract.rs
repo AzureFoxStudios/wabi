@@ -20,6 +20,9 @@ use std::{
     sync::{Arc, Once},
     time::{Duration, Instant},
 };
+#[path = "fixtures/reserved_port.rs"]
+mod reserved_port;
+use reserved_port::Port;
 use tower::ServiceExt;
 use wabi_server::{
     app_router::{build_app_router, build_operator_router},
@@ -357,6 +360,7 @@ async fn main_router_refuses_operator_paths_even_for_a_console_caller() {
 
 struct Server {
     child: Child,
+    _door: Port,
     _root: tempfile::TempDir,
 }
 
@@ -480,10 +484,8 @@ async fn start_command(
     root: tempfile::TempDir,
     mut command: Command,
 ) -> (Server, String, u16, reqwest::Client) {
-    let port = {
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        probe.local_addr().unwrap().port()
-    };
+    let door = Port::reserve();
+    let port = door.address.port();
     let mut child = command
         .env("WABI_OPERATOR_PORT", port.to_string())
         .spawn()
@@ -504,6 +506,7 @@ async fn start_command(
     });
     let server = Server {
         child,
+        _door: door,
         _root: root,
     };
     let main = receiver
