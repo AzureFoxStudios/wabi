@@ -140,7 +140,7 @@
 {/snippet}
 
 {#if panel.component === 'users'}
-	<UserListTab on:openSettings={() => dispatch('openSettings', undefined)} />
+	<UserListTab />
 {:else if panel.component === 'wiki'}
 	<div class="channel-companion" bind:this={companionEl}>
 		{@render channelCompanion('wiki', wikiChannels, wikiPanelChannelId, wikiPanelChannel)}

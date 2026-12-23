@@ -19,7 +19,7 @@
 **Where it stands.**
 
 - The audit, its fixes and its report are finished.
-- Of the tasks written so far for the owner's answers, about nine in ten are built: **383 tasks built, 3 queued, 24 held.** Five of the queued ones are partly built, with a note that says what remains.
+- Of the tasks written so far for the owner's answers, about nine in ten are built: **386 tasks built, 0 queued, 24 held.** The held ones wait for an answer or for something outside the code.
 - Build parts 8c7, 8c8 and 8d, parts 1 to 3 (twelve tasks), were built without an independent review: the pause came in the middle of 8c7, and the session that went on had no second reader. AI reviewers read them afterwards, 8c8 and 8d in the review of pull request 435 (13 December) and 8c7 on 22 December, and what they confirmed was repaired. See [What is built](#4-what-is-built).
 - Some answers from 12 December are recorded but not yet turned into tasks. They are listed under [Answered, not yet turned into tasks](#6-answered-not-yet-turned-into-tasks).
 - Every decision made so far is listed by topic in [`2026-12-12-authorization-build-decisions.md`](2026-12-12-authorization-build-decisions.md); [section 2](#2-every-decision-by-topic) has the summary.
@@ -88,22 +88,22 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Moderation, safety and reports | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | LiveKit (experimental) | 3 | 2 | 0 | 0 | 0 | 1 | 0 | 0 |
-| The call relay | 14 | 8 | 2 | 1 | 0 | 0 | 2 | 1 |
+| The call relay | 14 | 8 | 2 | 0 | 0 | 0 | 3 | 1 |
 | DMs and groups | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Content and files | 16 | 10 | 2 | 1 | 1 | 0 | 1 | 1 |
+| Content and files | 16 | 11 | 2 | 0 | 1 | 0 | 1 | 1 |
 | Lore and projects | 8 | 3 | 2 | 0 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 18 | 9 | 0 | 0 | 11 | 0 | 2 |
+| Bots and AIs | 40 | 24 | 11 | 0 | 0 | 1 | 2 | 2 |
 | Public pages | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Hosting, backups and restore | 11 | 9 | 0 | 0 | 0 | 0 | 2 | 0 |
-| Set-up scripts | 8 | 4 | 1 | 1 | 0 | 1 | 0 | 1 |
+| Set-up scripts | 8 | 6 | 1 | 0 | 0 | 0 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 7 | 1 | 0 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 9 | 0 | 0 | 1 | 0 | 0 | 0 |
 | Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 5 | 0 | 0 | 2 | 1 | 13 | 0 |
 | Other | 6 | 3 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **205** | **22** | **3** | **4** | **16** | **30** | **9** |
+| **All** | **289** | **214** | **24** | **0** | **4** | **5** | **33** | **9** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
@@ -377,6 +377,7 @@ Each build part ended with one full run of the server's tests in the sandbox. "1
 | Members' own AIs, the first screens (23 December) | 6 | An AI's message in a room says whose AI wrote it ("hana's AI", "server AI"), and the note at the top of the room lists its AIs. The owner answers requests for an AI in Server Center > AI: approve with a password, deny, pause, retire. Staff take an AI out of a room from the menu of one of its messages, when the server says they may. Guests and AIs read "a member's AI" without a name. The page where a member asks for an AI, and signing one in, come later. Merged at `e33134c`. On the branch only. | An AI reviewer attacked the screens and the routes and found no way to learn a name or a room that should stay unknown; what it proved was repaired, and the code was read again before merging. Never used with a real AI. |
 | Members sign their own AI in (23 December) | 8 | A member whose AI the owner approved connects an AI app to it on the Allow page, with their Wabi password. Nobody ever sees a key. The member chooses the AI's rooms among the rooms they are in themselves, decides who may call it (at first only they and their other AIs, never a guest), and reads what it did. The owner can stop members from letting AIs into rooms with a switch in Server Center > AI. The page where a member does all this comes later: for now asking, connecting and choosing rooms are requests to the server. Merged at `894f08a`. On the branch only. | An AI reviewer attacked it with tests, found no way to sign in somebody else's AI or bring back one the owner stopped, and what it proved was repaired; the code was read again before merging. Tried with scripted programs, never with a real AI app. |
 | The My AI page and who may call a paid bot (23 December) | 5 | A registered member asks for an AI, connects an AI app to it, chooses its rooms, decides who may call it, pauses it and reads its log on Settings › My AI. The owner decides whether members' AIs may call the server's AIs; that is off at first. A bot marked as paid for by one member answers in chat only that member and their AIs. An independent AI reviewer proved 14 faults, all repaired. Tried in a browser with a pretend AI app; not with a real one, a phone or the desktop app. |
+| Who added an album item (23 December) | 3 | Every album item added from now on remembers who added it, and that person can take it out again. Older items keep their stored form. Going back to an older version after such an item was added can keep the old server from starting; `docs/deployment/BACKUP_AND_RECOVERY.md` says what to do. The Delete button of an album item did nothing for anybody before and works now. |
 
 For the eight tasks of 8c8 and 8d there are no entries of their own in `fix-results.json` and `round8-reviews.json`, and none for the tasks of 22 December: they were built outside the recorded workflow. The evidence is the commits, their tests, the review of pull request 435 and the notes in the working record.
 
@@ -386,7 +387,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 
 ## 5. What is left to build
 
-3 queued tasks in the last four rounds, built in this order. The order puts refusals first and screens last, so stopping after any round leaves the branch consistent.
+0 queued tasks in the rounds below: every one of them is built, on the branch only. New work comes from the held tasks, from the paused planning and from the board.
 
 | Round | Tasks | Need a browser look | Change stored records | What is in it |
 |---|---|---|---|---|
@@ -394,7 +395,7 @@ None of it has been checked by a person on a phone, on a real desktop, in Docker
 | 8d: Staff, voice and private-chat behaviour | 0 | 0 | 0 | All built: staff rules, voice, private chats, news about a room, the bot log, and what a restore signs out. |
 | 8e: Settings on the server | 0 | 1 | 0 | All built, except what waits for the owner: erasing the files of a deleted message (H1). |
 | 8f: Controls on the screens | 0 | 30 | 0 | All built. Most screens were seen in a test browser, not on a phone or in the desktop app. |
-| 8g: Stored-record changes, each alone | 3 | 1 | 1 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
+| 8g: Stored-record changes, each alone | 0 | 1 | 1 | Changes to records the database keeps (for example who added an album item). Each is built alone, on the versioned path. |
 | 8h: Hosting without Cloudflare and the setup scripts | 0 | 0 | 0 | Finished on 22 December. |
 | 8i: Signed file links (W1) | 0 | 4 | 0 | All built, with one document task held. |
 | 8j: Members' own AIs: request, approval and the refusals that bound them | 0 | 1 | 0 | All built on 23 December, on the server only. The screens are in 8k. |
@@ -526,7 +527,7 @@ Everything needed is in the repository. The session that did this work kept its 
 
 These are estimates of 12 December, from the pace measured until then. Only the number of queued tasks was corrected since.
 
-- **What is left:** 3 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
+- **What is left:** 0 queued tasks, plus an estimated 25 to 45 more from the paused planning, plus the final review and report.
 - **At the pace of 9 to 12 December** (about 45 tasks a day): about eight days of work.
 - **At the pace measured on 12 December after the change of model** (about 16 tasks a day, from one measurement): about three weeks.
 - Either estimate slips whenever a usage limit pauses the work.

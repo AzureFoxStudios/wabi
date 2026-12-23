@@ -2,7 +2,7 @@
 
 Generated on 12 December 2026 from `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`, which stays the record to build from. Corrected by hand on 22 December 2026, because the program that made it is not in the repository. Read it with the handover document, `docs/plans/2026-12-12-authorization-build-handover.md`. Each title says the rule as it is meant to be after the task is built. Since 22 December the branch up to `f07d419` is merged into `main` (pull request 436, `cbada74`) and runs on the owner's server: build parts 8a to 8d as they were first built, and `pl-bot-status-read-never-waits-on-registry-lock`. The other tasks of 22 December, and the repairs to build parts 8c7, 8c8 and 8d, are on the branch `claude/bold-pasteur-gfch5s` only.
 
-Counts: 383 built, 3 queued, 24 held, 5 not built because another task covers them.
+Counts: 386 built, 0 queued, 24 held, 5 not built because another task covers them.
 
 "Built" means: built on the branch `claude/bold-pasteur-gfch5s` with a test that failed first, read by an independent reviewer, repaired where a second reader confirmed a problem, and followed by a full run of the server test suite in the sandbox. It does not mean merged, deployed or tried on a real device. The reviewers were AI agents; no human security reviewer has read any of it. Build parts 8c7, 8c8 and 8d were read only afterwards, as their headings say. For the tasks of 22 December no full run of the server tests on the finished branch is recorded yet.
 
@@ -499,6 +499,12 @@ Counts: 383 built, 3 queued, 24 held, 5 not built because another task covers th
 - `ai-13-ui-member-my-ai-page`: A registered member has a 'My AI' page in the community's Settings. There they ask for an AI, collect or renew its key once, pause it, add it to rooms they are in (never human spaces), choose who may wake it, and read its log. Guests and bots do not see the page. **[screen]** *(built (0ee8a1b, repaired in 664510c and 1f7bb59); there is no key to collect, because the AI app signs in on the Allow page, merged at c20beae on 23 December; not in `main`, not live)*
 - `ai-22-docs-human-spaces-and-ai-talk`: The docs say truthfully what a human space stops and what it does not, which history stays hidden from AI accounts and which becomes readable, how AIs wake each other, the limits, and how to repair a broken ai_spaces.json. *(built (0ee8a1b, corrected in 664510c), merged at c20beae on 23 December; not in `main`, not live)*
 
+### Build part Who added an album item (3 tasks, 23 December, on the branch only)
+
+- `q31-album-item-records-adder`: Every album item added from now on stores the account that added it, in a version-2 AlbumItemRecord; items stored earlier decode with no adder, the read model is untouched, and nothing about permissions changes yet. **[stored data]** *(built (e099aca), merged at 1a7d000 on 23 December; not in `main`, not live)*
+- `q31-album-item-adder-may-remove`: The account recorded as an album item's adder can remove that item through the API, alongside the file's uploader, the album's owner and the staff already allowed today; the item JSON carries added_by when known. *(built (6cee006), merged at 1a7d000 on 23 December; not in `main`, not live)*
+- `q31-album-remove-action-shows-for-adder`: The web album view offers the remove action on an item to the account that added it. **[screen]** *(built (fe441bb), merged at 1a7d000 on 23 December; not in `main`, not live)*
+
 ## Queued, in build order
 
 A task that is only partly built stays here; its record in the build order has a note dated 22 December 2026 that says what remains.
@@ -517,11 +523,8 @@ Marks: **[screen]** changes something people see, so it needs a look in a real b
 ### Round 8f: Controls on the screens (0 tasks)
 
 
-### Round 8g: Stored-record changes, each alone (3 tasks)
+### Round 8g: Stored-record changes, each alone (0 tasks)
 
-1. `q31-album-item-records-adder`: Every album item added from now on stores the account that added it, in a version-2 AlbumItemRecord; items stored earlier decode with no adder, the read model is untouched, and nothing about permissions changes yet. **[stored data]**
-2. `q31-album-item-adder-may-remove`: The account recorded as an album item's adder can remove that item through the API, alongside the file's uploader, the album's owner and the staff already allowed today; the item JSON carries added_by when known.
-3. `q31-album-remove-action-shows-for-adder`: The web album view offers the remove action on an item to the account that added it. **[screen]**
 
 ### Round 8h: Hosting without Cloudflare and the setup scripts (0 tasks)
 

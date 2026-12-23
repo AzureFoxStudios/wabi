@@ -77,7 +77,8 @@ fn describe_value(index: &str, value: &[u8]) -> String {
         "user_layouts" => show(layouts::decode_record(value)),
         "whiteboard_docs" => show(whiteboard_docs::decode_record(value)),
         "albums" => show(albums::decode_record(value)),
-        "album_items" => show(album_items::decode_record(value)),
+        // The same: an item without a recorded adder reads as it did then.
+        "album_items" => show(album_items::decode_record(value)).replace(", added_by_user_id: None", ""),
         "wiki_pages" => show(wiki::decode_record(value)),
         "wiki_revisions" => show(wiki::decode_revision_record(value)),
         "forum_posts" => show(forum::decode_record(value)),
@@ -854,6 +855,87 @@ async fn message_versions_mix_in_a_directory_from_before_versioning() {
         let described = describe_state(&state);
         assert_eq!(described, live, "{case}");
         assert!(!described.contains("DECODE ERROR"), "{case}: {described}");
+        drop(engine);
+        drop(super::wait_for_stopped_engine(&data).await);
+        let receipt = inspect_receipt(&data).await.unwrap();
+        assert!(receipt.persisted_projection_matches && receipt.read_model_compared, "{case}");
+    }
+}
+
+/// Items with and without a recorded adder in one directory: the fixture's
+/// unversioned one, one added after the upgrade, and both removed later. The
+/// old one keeps its version-1 bytes and stays without an adder, the new one
+/// keeps its adder, whichever saved files are left.
+#[tokio::test]
+async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
+    use album_items::{AlbumItemsProjection, AlbumItemRecord};
+    let scratch = scratch_copy();
+    let data = scratch.path().join("data");
+    let commit = |engine: std::sync::Arc<WabiDbEngine>, kind: &'static str, record: AlbumItemRecord| async move {
+        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+        engine
+            .run_command(CommandCommit {
+                room_owner_precondition: None,
+                caller_user_id: 7,
+                caller_device_id: "fixture".into(),
+                command_name: "fixture_album_item".into(),
+                idempotency_key: None,
+                events: vec![event("album_items:alb_1", 6, kind, album_items::encode_record(&record))],
+                essential: true,
+                response_tx,
+            })
+            .await
+            .unwrap()
+            .commit_seq
+    };
+    let list = |engine: &WabiDbEngine| {
+        let mut items = AlbumItemsProjection::list_items(&engine.projection_state(), "alb_1", true).unwrap();
+        items.sort_by_key(|item| item.item_id.clone());
+        items
+    };
+    let engine = std::sync::Arc::new(reopen(&data).await);
+    engine.get_or_create_stream_key("album_items:alb_1").await.unwrap();
+    let before = list(&engine);
+    assert_eq!(before.len(), 1, "the fixture holds one item");
+    assert_eq!(before[0].added_by_user_id, None);
+    let added = AlbumItemRecord { is_deleted: false, ..sample::album_item_with_adder() };
+    let seq = commit(engine.clone(), "album_item_added", added.clone()).await;
+    let mut new = AlbumItemRecord { item_id: format!("item_{seq:x}"), ..added };
+    assert_eq!(AlbumItemsProjection::get_item(&engine.projection_state(), "alb_1", &new.item_id).unwrap(), Some(new.clone()));
+    let mut old = before[0].clone();
+    old.caption = Some("changed after the upgrade".into());
+    commit(engine.clone(), "album_item_updated", old.clone()).await;
+    old.is_deleted = true;
+    commit(engine.clone(), "album_item_removed", old.clone()).await;
+    new.is_deleted = true;
+    commit(engine.clone(), "album_item_removed", new.clone()).await;
+    let mut want = vec![old.clone(), new.clone()];
+    want.sort_by_key(|item| item.item_id.clone());
+    assert_eq!(list(&engine), want);
+    let live = describe_state(&engine.projection_state());
+    drop(engine);
+    drop(super::wait_for_stopped_engine(&data).await);
+
+    let snapshot = ProjectionState::snapshot_path(&data);
+    let read_model = ProjectionState::read_model_path(&data);
+    for (case, removed) in [
+        ("saved files", vec![]),
+        ("no snapshot", vec![&snapshot]),
+        ("no read model", vec![&read_model]),
+        ("log alone", vec![&snapshot, &read_model]),
+    ] {
+        for file in removed {
+            std::fs::remove_file(file).unwrap();
+        }
+        let engine = reopen(&data).await;
+        assert_eq!(list(&engine), want, "{case}");
+        let state = engine.projection_state();
+        assert_eq!(describe_state(&state), live, "{case}");
+        let version = |item: &AlbumItemRecord| {
+            state.get("album_items", &album_items::encode_key("alb_1", &item.item_id)).unwrap()
+                [crate::format::versioned::HEADER_LEN - 1]
+        };
+        assert_eq!((version(&old), version(&new)), (1, 2), "{case}");
         drop(engine);
         drop(super::wait_for_stopped_engine(&data).await);
         let receipt = inspect_receipt(&data).await.unwrap();

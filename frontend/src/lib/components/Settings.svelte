@@ -591,7 +591,7 @@
 				{:else if activeSettingsTab === 'my_ai'}
 					<MyAiSettingsTab />
 				{:else if activeSettingsTab === 'admin'}
-					<AdminSettingsTab on:openServerDonation={openServerDonation} on:openDashboard={openAdminDashboard} />
+					<AdminSettingsTab on:openDashboard={openAdminDashboard} />
 				{:else if activeSettingsTab === 'about'}
 					<AboutSettingsTab />
 				{/if}

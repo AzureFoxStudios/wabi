@@ -118,10 +118,21 @@ try {
 
 	await apply({ pattern: 'water', idleDelayMs: 90, fadeMs: 520, trailMs: 500 });
 	const beforeDemo = JSON.stringify((await stats()).settings);
-	await page.getByRole('button', { name: 'Draw a sample sweep' }).click(); await page.waitForTimeout(100);
-	check((await stats()).running && await page.getByRole('button', { name: 'Stop sample sweep' }).count() === 1, 'settings sample button starts a visible sweep with Stop state');
-	await page.getByRole('button', { name: 'Stop sample sweep' }).click(); data = await stats();
-	check(!data.running && !alive(data), 'Stop sample sweep cancels the demo and clears its tail', data);
+	// A sweep ends by itself after 1.1 s, and the same button then starts the next one. On a busy machine
+	// click() alone takes longer than that, so the mouse rests on the button and only presses it.
+	const spot = await page.getByRole('button', { name: 'Draw a sample sweep' }).boundingBox();
+	await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+	await page.evaluate(() => addEventListener('click', event => { window.__pressed = event.target.closest('button')?.textContent.trim(); }, true));
+	const press = async () => { await page.mouse.down(); await page.mouse.up(); return page.evaluate(() => window.__pressed); };
+	let shown, pressed;
+	for (let attempt = 0; attempt < 8 && pressed !== 'Stop sample sweep'; attempt++) {
+		await page.keyboard.press('Escape'); await page.waitForTimeout(50);
+		check(await press() === 'Draw a sample sweep', 'the sample button is ready for a sweep'); await page.waitForTimeout(100);
+		shown = await page.evaluate(() => window.__pointerSmoke.stats().running && [...document.querySelectorAll('button')].filter(button => button.textContent.trim() === 'Stop sample sweep').length === 1);
+		pressed = await press(); data = await stats();
+	}
+	check(shown, 'settings sample button starts a visible sweep with Stop state');
+	check(pressed === 'Stop sample sweep' && !data.running && !alive(data), 'Stop sample sweep cancels the demo and clears its tail', { pressed, ...data });
 	await page.getByRole('button', { name: 'Draw a sample sweep' }).click(); await page.waitForTimeout(70); await page.mouse.move(1100, 780); await page.waitForTimeout(50); data = await stats();
 	check(!data.running && data.glowRect && Math.abs(data.glowRect.x + data.settings.radius - 1100) < 2, 'real mouse takes over sample sweep at the exact physical position', data);
 	check(data.canvases.every(canvas => canvas.display === 'none' || canvas.rect.x > 600), 'real takeover starts a new stroke without connecting to the artificial settings trail', data);

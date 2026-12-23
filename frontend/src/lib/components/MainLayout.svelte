@@ -36,8 +36,6 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { remoteFriendRequests, startRemoteFriendRequestPoller } from '$lib/crossServerFriendRequests';
 	import { followUnreadCountsByServer } from '$lib/followingSnapshots';
 	import { NOTIFICATIONS_ADDON_ID } from '$lib/notificationsWorkspace';
-	import { getDmDirectoryKey } from '$lib/dmUserDirectory';
-	import { findExistingDmChannel } from '$lib/dmConversations';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { currentTheme } from '$lib/theme/themeStore';
 	import { communityDisplayFont } from '$lib/theme/displayFonts';
@@ -47,7 +45,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
-	import { channelUnreadCounts, channels, currentChannel, currentUser, users, createDM, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
 	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -121,7 +119,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	let requestedSettingsPaymentSurface: 'connections' | null = null;
 	// Settings resolves any page id (resolveSettingsRequest), the You page's pages included.
 	let requestedSettingsTab: SettingsRequest | null = null;
-	let activityActionError = '';
 	let requestedSettingsPasswordChangeRequest = 0;
 	let lastHandledAccountSecurityOpenRequest = 0;
 	// N1: overlay reactive
@@ -149,7 +146,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// Connection details (ping, loss, route) from the call's Call options and the Calls page.
 	const callDebugPanelEnabled = import.meta.env.DEV;
 	let showServerSwitcher = false;
-	let serverHubReturnView: typeof activeView = 'chat';
 	let serverHubWelcome = newlyRegistered;
 	const dispatch = createEventDispatcher<{ logout: void }>();
 	// Root navigation is structural chrome (§8.12): present whenever the phone shell is, never
@@ -551,28 +547,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	$: workspaceActivityBadge.set(activityBadge);
 	onDestroy(() => workspaceViewSelect.set(null));
 
-	async function openFriendConversation(user: User): Promise<void> {
-		activityActionError = '';
-		const existing = findExistingDmChannel($channels, user);
-		if (existing) {
-			selectWorkspaceView('messages');
-			activeView = 'dm';
-			layoutStore.openCenterDm(existing.id, user);
-			void joinChannel(existing.id);
-			return;
-		}
-		const result = await createDM(getDmDirectoryKey(user));
-		const channelId = result.channelId || (result.ok ? result.channel?.id : null);
-		if (!channelId) {
-			activityActionError = result.ok === false ? result.error : $_('main_layout.could_not_open');
-			return;
-		}
-		selectWorkspaceView('messages');
-		activeView = 'dm';
-		layoutStore.openCenterDm(channelId, user);
-		void joinChannel(channelId);
-	}
-
 	function openActivityChannel(channelId: string): void {
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
@@ -901,7 +875,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		dockCallForNavigation();
 		showServerSwitcher = false;
 		serverHubWelcome = false;
-		if (activeView !== 'server') serverHubReturnView = activeView;
 		activeView = 'server';
 	}
 
@@ -1015,11 +988,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			serverHubWelcome = false;
 			activeView = 'chat';
 		}
-	}
-
-	function returnFromServerHub(): void {
-		serverHubWelcome = false;
-		activeView = serverHubReturnView === 'server' ? 'chat' : serverHubReturnView;
 	}
 
 	function closeServerSwitcher(): void {
@@ -1584,7 +1552,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			bind:activeView
 			dmHubTab={dmHubActiveTab}
 			friendRequestCount={$friendships.incoming.length}
-			on:logout
 			on:openSettings={() => openSettings()}
 		/>
 		<!-- Channel resize handle (not in the compact band: the band owns the column's width there) -->
@@ -1745,7 +1712,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 				{#if youPageShown}
 					<YouPage onopensettings={openSettingsPage} onopenservers={openServerSwitcher} onsignout={signOutFromYou} />
 				{:else if activeView === 'server'}
-					<ServerHub on:profileSettings={() => showSettings = true} welcome={serverHubWelcome} on:complete={completeServerWelcome} on:back={returnFromServerHub} on:browse={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:openRoom={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:messages={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'dm'; }} on:members={() => layoutStore.openRightPanel('users')} on:settings={openServerSettings} on:manage={() => layoutStore.showAdminCenterStage()} />
+					<ServerHub welcome={serverHubWelcome} on:complete={completeServerWelcome} on:openRoom={() => { serverHubWelcome = false; selectWorkspaceView('messages'); activeView = 'chat'; }} on:settings={openServerSettings} on:manage={() => layoutStore.showAdminCenterStage()} />
 				{:else if activeOfficeTool}
 					<WorkspaceHost tool={activeOfficeTool} />
 				{:else if isModelViewportTabActive}
@@ -1807,14 +1774,13 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						<div class="lazy-panel-placeholder" aria-busy="true"><span class="w-loadline" role="progressbar" aria-label={$_('common.loading')}></span></div>
 					{/if}
 				{:else if $activeWorkspaceView === 'notifications'}
-					<NotificationsCenter error={activityActionError} on:openDm={(event) => { selectWorkspaceView('messages'); activeView = 'dm'; layoutStore.openCenterDm(event.detail.channelId, null); void joinChannel(event.detail.channelId); }}
-						on:message={(event) => { void openFriendConversation(event.detail); }}
+					<NotificationsCenter on:openDm={(event) => { selectWorkspaceView('messages'); activeView = 'dm'; layoutStore.openCenterDm(event.detail.channelId, null); void joinChannel(event.detail.channelId); }}
 						on:openChannel={(event) => openActivityChannel(event.detail.channelId)}
 						on:settings={openNotificationSettings} />
 				{:else if ($layoutStore.centerDmChannelId || activeView === 'dm') && $activeWorkspaceView !== 'whiteboard'}
 					<div class="center-dm-layout" class:friends-directory={dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
 						<div class="center-dm-list">
-							<DmHub {friendsOpenRequest} {messagesOpenRequest} on:serverHome={openServerHub} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} />
+							<DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} />
 						</div>
 						<div class="center-dm-thread">
 							{#if $layoutStore.centerDmChannelId}

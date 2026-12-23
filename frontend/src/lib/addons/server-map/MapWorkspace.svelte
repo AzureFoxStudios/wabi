@@ -869,12 +869,11 @@
 	<div class="map-stage">
 		{#if isCompactLayout}
 			<MapCompactToolbar
-				{searchQuery}
+				bind:searchQuery
 				{compactPlaceSuggestions}
 				{activePlace}
 				{editorMode}
 				{normalizedQuery}
-				on:searchChange={(event) => (searchQuery = event.detail)}
 				on:selectPlace={(event) => void selectPlace(event.detail)}
 			/>
 		{/if}

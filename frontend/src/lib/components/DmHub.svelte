@@ -44,9 +44,7 @@
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
-  // `serverHome` is kept for MainLayout's listener; the hub no longer offers a "Server home"
-  // pseudo-tab (spec D6: Server home is reached from the community block only).
-  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; serverHome: void }>();
+  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' } }>();
 
   let showPeoplePicker = false;
   /** The server lets only registered members start conversations or groups. */
