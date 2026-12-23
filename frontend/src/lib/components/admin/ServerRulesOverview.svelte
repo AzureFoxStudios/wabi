@@ -17,7 +17,12 @@
 	import Notice from '../ui/Notice.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
 
-	let { role, onNavigate }: { role: string; onNavigate: (section: AdminSection) => void } = $props();
+	let { role, onNavigate, onReviewSetup }: {
+		role: string;
+		onNavigate: (section: AdminSection) => void;
+		/** Opens the owner's first-time set-up again. Only the owner gets the button. */
+		onReviewSetup?: () => void;
+	} = $props();
 
 	const server = get(activeServerUrl);
 	const generation = authSessionGeneration(server);
@@ -78,7 +83,10 @@
 <section class="rules" aria-label={$_('admin_nav.rules')} aria-busy={page.busy}>
 	<div class="top">
 		<p>{$_('rules_overview.intro')}</p>
-		<button type="button" class="w-btn w-btn--sm" onclick={() => void loader.refresh()}>{$_('yt.refresh')}</button>
+		<div class="actions">
+			{#if role === 'owner' && onReviewSetup}<button type="button" class="w-btn w-btn--sm" onclick={onReviewSetup}>{$_('owner_setup.review_button')}</button>{/if}
+			<button type="button" class="w-btn w-btn--sm" onclick={() => void loader.refresh()}>{$_('yt.refresh')}</button>
+		</div>
 	</div>
 	<LoadLine active={page.busy} label={$_('rules_overview.loading')} />
 
@@ -158,6 +166,7 @@
 	.rules > section { display: grid; gap: 6px; }
 	.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 24px; }
 	.top p { flex: 1 1 260px; max-width: 70ch; }
+	.actions { display: flex; flex-wrap: wrap; gap: 8px; }
 	p { margin: 0; color: var(--w-text); overflow-wrap: anywhere; }
 	h2 { margin: 12px 0 0; color: var(--w-text); font: 600 calc(16px * var(--w-fs, 1)) var(--w-sans); }
 	ul { margin: 0; padding: 0; list-style: none; }

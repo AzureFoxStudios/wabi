@@ -2243,6 +2243,13 @@
    "gate": null
   },
   {
+   "method": "POST",
+   "path": "/server-center/owner-setup/done",
+   "handler": "finish_owner_setup",
+   "source": "core/crates/wabi-server/src/api/server_center.rs",
+   "gate": null
+  },
+  {
    "method": "GET",
    "path": "/server-center/privacy",
    "handler": "get_privacy",

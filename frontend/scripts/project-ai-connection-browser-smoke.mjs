@@ -12,6 +12,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
+import { waitForAppShell } from './smoke-shell.mjs';
 
 const server = await emptyServer();
 const base = server.origin;
@@ -60,6 +61,7 @@ try {
 		await page.locator('input[autocomplete="username"]').first().fill('gardener');
 		await page.locator('input[type="password"]').first().fill(password);
 		await page.keyboard.press('Enter');
+		await waitForAppShell(page);
 		await openAssistant(page);
 		await page.getByRole('heading', { name: 'Connect an AI' }).waitFor();
 		assert.equal(await page.locator('.ai-connection input').count(), 1, 'one field: the password');

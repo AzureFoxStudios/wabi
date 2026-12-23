@@ -5265,10 +5265,74 @@ async fn keeping_a_deleted_folders_rooms_leaves_breakouts_under_their_voice_room
     }
 }
 
+/// The owner's answer G3: a voice room's rooms are deleted with it. Asking to
+/// keep them is refused, whatever kind they are, and nothing changes. A folder
+/// still keeps its rooms.
+#[tokio::test]
+async fn deleting_a_voice_room_cannot_keep_its_text_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (_member, admin, owner) = users(&state).await;
+    let row = json!({"userId": admin, "workspaceId": "default-workspace", "role": "Admin", "assignedBy": owner});
+    state.wdb.ingest_event("rbac", "assign_role", &row).await.unwrap();
+    let app = create_api_router(state.clone())
+        .with_state(state.clone())
+        .layer(wabi_server::socketio::create_socket_layer(state.clone()));
+    let make = |name: &'static str, kind: ChannelKind, parent: Option<String>| {
+        let state = state.clone();
+        async move {
+            let id = state.wdb.create_channel(name, kind, owner, false).await.unwrap();
+            if let Some(parent) = parent {
+                state.wdb.update_channel(&id, &json!({ "parent_id": parent }), owner).await.unwrap();
+            }
+            id
+        }
+    };
+    let parent = |id: String| {
+        let state = state.clone();
+        async move { state.wdb.get_channel(&id).await.unwrap().map(|room| room.parent_id) }
+    };
+    for kind in [ChannelKind::Text, ChannelKind::Wiki, ChannelKind::Forum, ChannelKind::Category] {
+        let voice = make("voice", ChannelKind::Voice, None).await;
+        let inside = make("inside", kind, Some(voice.clone())).await;
+        let deeper = make("deeper", ChannelKind::Text, Some(inside.clone())).await;
+        let delete = |who: u64, query: &'static str| {
+            let (app, path, token) = (app.clone(), format!("/channels/{voice}{query}"), jwt(&state, who));
+            async move { request(&app, Method::DELETE, &path, &token, json!(null)).await }
+        };
+
+        // Who may delete is asked first.
+        let (status, body) = delete(admin, "?preserve_children=true").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{kind:?}: {body}");
+        let (status, body) = delete(owner, "?preserve_children=true").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind:?}: {body}");
+        assert!(body.to_string().contains("cannot be kept"), "{body}");
+        assert_eq!(parent(voice.clone()).await, Some(None), "{kind:?}: the voice room went");
+        assert_eq!(parent(inside.clone()).await, Some(Some(voice.clone())), "{kind:?}");
+        assert_eq!(parent(deeper.clone()).await, Some(Some(inside.clone())), "{kind:?}");
+
+        let (status, body) = delete(owner, "").await;
+        assert_eq!(status, StatusCode::OK, "{kind:?}: {body}");
+        for id in [&voice, &inside, &deeper] {
+            assert!(body["deletedIds"].as_array().unwrap().contains(&json!(id)), "{kind:?}: {body}");
+            assert_eq!(parent(id.clone()).await, None, "{kind:?}: a room outlived its voice room");
+        }
+    }
+    // An empty voice room, and a folder, as before.
+    let empty = make("empty", ChannelKind::Voice, None).await;
+    let folder = make("folder", ChannelKind::Category, None).await;
+    let kept = make("kept", ChannelKind::Text, Some(folder.clone())).await;
+    for id in [&empty, &folder] {
+        let (status, body) = request(&app, Method::DELETE, &format!("/channels/{id}?preserve_children=true"), &jwt(&state, owner), json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(parent(kept).await, Some(None), "the folder's room moves to the top level");
+}
+
 /// A voice room cannot be deleted while keeping a voice room directly inside
 /// it: the breakout depends on its parent's ban, membership and gate, so the
-/// delete is refused and nothing changes. Text children may still be kept,
-/// and a plain delete still removes the breakouts with the room.
+/// delete is refused and nothing changes. A plain delete still removes the
+/// breakouts with the room.
 #[tokio::test]
 async fn deleting_a_voice_room_cannot_keep_its_breakouts() {
     let dir = tempfile::tempdir().unwrap();
@@ -5340,7 +5404,7 @@ async fn deleting_a_voice_room_cannot_keep_its_breakouts() {
         "the refused delete opened the breakout"
     );
 
-    // A voice room with only a text child may still keep it.
+    // Nor may a voice room keep any other room that is inside it.
     let other_voice = make("other voice", ChannelKind::Voice).await;
     let other_text = make("other text", ChannelKind::Text).await;
     set_parent(other_text.clone(), other_voice.clone()).await;
@@ -5352,9 +5416,20 @@ async fn deleting_a_voice_room_cannot_keep_its_breakouts() {
         json!(null),
     )
     .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(state.wdb.get_channel(&other_voice).await.unwrap().is_some());
+    assert_eq!(parent(other_text.clone()).await.as_deref(), Some(other_voice.as_str()));
+    let (status, body) = request(
+        &app,
+        Method::DELETE,
+        &format!("/channels/{other_voice}"),
+        &owner_token,
+        json!(null),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(state.wdb.get_channel(&other_voice).await.unwrap().is_none());
-    assert_eq!(parent(other_text.clone()).await, None, "text child moves to the top level");
+    assert!(state.wdb.get_channel(&other_text).await.unwrap().is_none(), "the text room outlived its voice room");
 
     // A plain delete removes the breakout with its voice room.
     let (status, body) = request(

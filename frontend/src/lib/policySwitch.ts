@@ -4,6 +4,7 @@
  * real `true` reads as on. A read that fails is "not known": off, and the switch is disabled.
  */
 import { get, writable, type Readable } from 'svelte/store';
+import { passwordWaitOf } from './passwordWait';
 
 export type PolicySwitchState = {
 	on: boolean;
@@ -15,14 +16,15 @@ export type PolicySwitchState = {
 export type PolicySwitchScope = { server: string; accountId: number | null; role: string | null };
 
 /** `refused`: the server said no, nothing changed. `unsure`: no clear answer. `moved`: another
- *  server or account was chosen meanwhile, so there is nothing to say here. */
-export type PolicySaveOutcome = 'saved' | 'refused' | 'unsure' | 'moved';
+ *  server or account was chosen meanwhile, so there is nothing to say here. `wrong_password` and a
+ *  `wait` (after too many wrong ones, with the sentence to show): nothing was changed. */
+export type PolicySaveOutcome = 'saved' | 'refused' | 'unsure' | 'moved' | 'wrong_password' | { wait: string };
 
 export type PolicySwitchDeps = {
 	field: string;
 	scope: Readable<PolicySwitchScope>;
 	load: (scope: PolicySwitchScope) => Promise<{ config?: unknown } | null | undefined>;
-	save: (scope: PolicySwitchScope, body: Record<string, boolean>, stillHere: () => boolean) => Promise<unknown>;
+	save: (scope: PolicySwitchScope, body: Record<string, boolean>, stillHere: () => boolean, password?: string) => Promise<unknown>;
 	/** Calls `onChange` when the server says the setting changed; returns the unsubscribe. */
 	changes?: (onChange: () => void) => () => void;
 };
@@ -80,17 +82,20 @@ export function createPolicySwitch(deps: PolicySwitchDeps) {
 		subscribe: store.subscribe,
 		refresh: load,
 		/** Saves, then shows what the server says holds now, also after a failure. */
-		async save(on: boolean): Promise<PolicySaveOutcome> {
+		async save(on: boolean, password?: string): Promise<PolicySaveOutcome> {
 			const scope = get(deps.scope);
 			const stillHere = () => keyOf(get(deps.scope)) === keyOf(scope);
 			let outcome: PolicySaveOutcome;
 			try {
-				await deps.save(scope, { [deps.field]: on }, stillHere);
+				await deps.save(scope, { [deps.field]: on }, stillHere, password);
 				outcome = 'saved';
 			} catch (error) {
 				console.warn(`[Admin] ${deps.field} could not be saved:`, error);
-				const status = (error as { status?: unknown } | null)?.status;
-				outcome = typeof status === 'number' && status < 500 ? 'refused' : 'unsure';
+				const { status, stage } = (error ?? {}) as { status?: unknown; stage?: unknown };
+				const wait = passwordWaitOf(error);
+				if (wait) outcome = { wait };
+				else if (stage === 'stepup' && status === 401) outcome = 'wrong_password';
+				else outcome = typeof status === 'number' && status < 500 ? 'refused' : 'unsure';
 			}
 			if (!stillHere()) return 'moved';
 			await load();

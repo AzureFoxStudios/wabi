@@ -465,6 +465,13 @@ async fn handle_register(
         }
     }
 
+    if was_first {
+        // Without the mark the set-up does not open by itself; the owner still
+        // finds it on the Rules overview.
+        if let Err(error) = super::server_center::mark_owner_setup_pending(&state).await {
+            tracing::warn!(%error, "the owner's first-time set-up could not be marked");
+        }
+    }
     if let Err(error) = super::server_center::mark_welcome_pending(&state, user_id).await {
         tracing::warn!(%error, user_id, "new member welcome marker could not be saved");
     }
@@ -1005,6 +1012,18 @@ pub(crate) fn guest_admission_refusal(state: &AppState) -> Result<Option<&'stati
         return Ok(Some("Guest access is disabled on this server"));
     }
     Ok(None)
+}
+
+/// Whether a saved join setting takes guests, told from the setting alone: raid
+/// mode and the desktop app's own server are left out, because they refuse
+/// guests for now without changing what is saved. Agrees with
+/// `guest_admission_refusal` in everything else.
+pub(crate) fn saved_policy_admits_guests(policy: Option<&Value>) -> bool {
+    let Some(policy) = policy.and_then(Value::as_object) else { return false };
+    policy.get("allowGuest") == Some(&Value::Bool(true))
+        && policy.get("mode").is_none_or(|mode| mode == "open")
+        && policy.get("allowRegister").is_none_or(Value::is_boolean)
+        && policy.get("emailVerifyRequired") != Some(&Value::Bool(true))
 }
 
 /// Guest login (no password required)
@@ -1610,6 +1629,36 @@ mod tests {
             crate::api::invites::consume(&state.config.data_dir, &token).is_ok(),
             "the refused registration spent the invitation",
         );
+    }
+
+    /// Who may turn guests on is decided on the saved setting alone; it has to
+    /// read every setting the way the guest route does.
+    #[tokio::test]
+    async fn the_saved_setting_reads_as_the_guest_route_reads_it() {
+        let (_directory, state) = make_test_state().await;
+        let file = std::path::Path::new(&state.config.data_dir).join("admin_policies.json");
+        let mut taken = 0;
+        let absent = Value::Null;
+        for mode in [&absent, &json!("open"), &json!("invite"), &json!("closed"), &json!("verified"), &json!(5)] {
+            for guests in [&absent, &json!(true), &json!(false), &json!("yes")] {
+                for register in [&absent, &json!(true), &json!(false), &json!("no")] {
+                    for email in [&absent, &json!(true), &json!(false), &json!("no")] {
+                        let mut policy = json!({});
+                        for (field, value) in [("mode", mode), ("allowGuest", guests), ("allowRegister", register), ("emailVerifyRequired", email)] {
+                            if !value.is_null() { policy[field] = value.clone(); }
+                        }
+                        std::fs::write(&file, json!({ "auth_policy": policy }).to_string()).unwrap();
+                        let admits = matches!(guest_admission_refusal(&state), Ok(None));
+                        assert_eq!(saved_policy_admits_guests(Some(&policy)), admits, "{policy}");
+                        taken += usize::from(admits);
+                    }
+                }
+            }
+        }
+        assert_eq!(taken, 18, "2 modes, 3 ways for accounts, 3 for the e-mail check");
+        for nothing in [None, Some(json!(null)), Some(json!([])), Some(json!(true))] {
+            assert!(!saved_policy_admits_guests(nothing.as_ref()));
+        }
     }
 
     #[tokio::test]

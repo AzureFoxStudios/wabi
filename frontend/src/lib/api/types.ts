@@ -181,6 +181,7 @@ export type AdminPolicyKey =
 	| 'community_node_access'
 	| 'frontend_app_metadata'
 	| 'guest_profile_images'
+	| 'guest_access_opening'
 	| 'guest_default_media'
 	| 'auth_policy'
 	| 'translator_assist'

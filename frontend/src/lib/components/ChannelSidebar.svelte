@@ -64,6 +64,7 @@
 		channelNoun,
 		communityUnreadIds,
 		deleteConfirmCopy,
+		roomsBelow,
 		dmRowLabel,
 		formatBadge,
 		formatGlimpseTime,
@@ -997,13 +998,13 @@
 		createNewFolderName = '';
 	}
 	/** The confirm names what is deleted: "Delete this voice room?", never "channel" for a room. */
-	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount);
+	$: deleteCopy = deleteConfirmCopy(channelToDeleteNoun, channelToDeleteName || channelToDelete, channelToDeleteChildCount, $_);
 	function handleDeleteChannel(id: string) {
 		const channel = $channels.find((item) => item.id === id);
 		channelToDelete = id;
 		channelToDeleteName = channel?.name || id;
 		channelToDeleteNoun = channelNoun(channel?.type as string | undefined);
-		channelToDeleteChildCount = $channels.filter((item) => item.parentId === id).length;
+		channelToDeleteChildCount = roomsBelow($channels, id);
 		showDeleteConfirm = true;
 	}
 	async function confirmDeleteChannel() {

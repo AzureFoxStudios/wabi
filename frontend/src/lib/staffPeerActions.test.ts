@@ -144,7 +144,9 @@ describe('the switch is wired where the plan puts it', () => {
 		expect(row).toContain('autocomplete="current-password"');
 		const panel = read('components/admin/CommunityRolesPanel.svelte');
 		expect(panel).toContain("import StaffPeerActionsRow from './StaffPeerActionsRow.svelte'");
-		expect(panel).toMatch(/\{#each staffRanks as rank \(rank\)\}[\s\S]*?\{\/each\}\s*<StaffPeerActionsRow \/>/);
+		expect(panel).toMatch(/\{#each staffRanks as rank \(rank\)\}[\s\S]*?\{\/each\}\s*\{#if showStaffPeerRow\}<StaffPeerActionsRow \/>\{\/if\}/);
+		// Shown unless a page says otherwise; only the owner's set-up does, because its Admins part has the same rule.
+		expect(panel).toContain('showStaffPeerRow = true');
 	});
 
 	test('the admin roster lets a peer role change through, and only that', () => {
