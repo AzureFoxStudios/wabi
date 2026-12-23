@@ -60,6 +60,8 @@ pub struct WdbAdapter {
     /// Edit, delete and pin each read a message record and write it back
     /// whole; without this one of two at the same moment would undo the other.
     message_rewrite: tokio::sync::Mutex<()>,
+    /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
+    pinned_ids: tokio::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
     payment_write: tokio::sync::Mutex<()>,
     /// Adding, removing and arranging album items, each of which stores whole
     /// records. Held only around one write; nothing else is asked for under it
@@ -209,6 +211,7 @@ impl WdbAdapter {
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
             message_rewrite: tokio::sync::Mutex::new(()),
+            pinned_ids: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
             clock_floor: std::sync::OnceLock::new(),

@@ -941,6 +941,9 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     let is_live = state.app.channel_auto_delete_label.read().await
         .get(&channel_id).is_some_and(|label| label == "live");
 
+    // How many messages a room opens with; the rest comes with `load-history`.
+    const SNAPSHOT: u64 = 50;
+    let mut has_more = false;
     let mut all: Vec<Value> = if is_live {
         let mut msgs = session_msgs;
         msgs.sort_by_key(|m| m.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0));
@@ -973,44 +976,23 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         // Resolve author usernames so the client shows a real name (and a
         // `user-<dbId>` id it can look up in its cache) instead of a bare
         // numeric id + empty username that renders as "Unknown user".
-        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, 50).await {
-            Ok(messages) => messages.into_iter()
-                .filter(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros))
-                .collect(),
+        let typed_msgs: Vec<_> = match state.app.wdb.list_messages_typed(&channel_id, SNAPSHOT + 1).await {
+            Ok(mut messages) => {
+                messages.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+                // One more than is sent tells whether there is anything older.
+                if messages.len() as u64 > SNAPSHOT {
+                    messages.remove(0);
+                    has_more = true;
+                }
+                messages
+            }
             Err(error) => {
                 warn!("join history failed for {}: {}", channel_id, error);
                 let _ = socket.emit("join-error", &json!({"channelId": &channel_id, "error": "Messages could not be loaded"}));
                 return;
             }
         };
-        let cache_by_id: std::collections::HashMap<String, Value> = session_msgs.into_iter()
-            .filter_map(|message| message.get("id").and_then(Value::as_str)
-                .map(|id| (id.to_string(), message.clone())))
-            .collect();
-        let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
-        let distinct_ids: Vec<u64> = {
-            let mut seen: std::collections::HashSet<u64> =
-                typed_msgs.iter().map(|m| m.author_user_id).collect();
-            seen.into_iter().collect()
-        };
-        for id in distinct_ids {
-            if let Ok(Some(u)) = state.app.wdb.get_user(id).await {
-                name_by_id.insert(id, u.username);
-            }
-        }
-        typed_msgs
-            .into_iter()
-            .map(|m| {
-                if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
-                let uname = m
-                    .author_username
-                    .clone()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| name_by_id.get(&m.author_user_id).cloned())
-                    .unwrap_or_default();
-                crate::message_content::stored_message_view(&m, &uname)
-            })
-            .collect()
+        stored_views(&state, typed_msgs, session_msgs).await
     };
 
     let shown = if is_live {
@@ -1027,7 +1009,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
         }
     };
     attach_reactions(&state, &socket, &mut all).await;
-    let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": false });
+    let payload = json!({ "channelId": channel_id, "messages": all, "hasMore": has_more });
     if let Err(e) = socket.emit("channel-messages", &payload) {
         warn!("[sio] channel-messages failed: {}", e);
     }

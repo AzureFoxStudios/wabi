@@ -632,6 +632,25 @@ impl MessagesProjection {
         Ok(page.finish(limit))
     }
 
+    /// The ids of a channel's pinned messages that are not deleted. Reads every
+    /// message of the channel: no index holds pins.
+    pub fn pinned_message_ids(state: &ProjectionState, channel_id: &str) -> Result<Vec<String>> {
+        let prefix = channel_prefix(channel_id);
+        let upper = prefix_successor(&prefix);
+        let mut ids = Vec::new();
+        state.read_model().read(|conn| {
+            read_model::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
+                if let Ok(record) = decode_record(value) {
+                    if record.extras.is_pinned && !record.is_deleted {
+                        ids.push(record.message_id);
+                    }
+                }
+                Ok(true)
+            })
+        })?;
+        Ok(ids)
+    }
+
     /// Select expired records before applying a batch limit. A busy channel's
     /// recent tail must not hide older records from the retention sweep.
     /// Uses the nonnegative Unix-microsecond time order; no wire change.
