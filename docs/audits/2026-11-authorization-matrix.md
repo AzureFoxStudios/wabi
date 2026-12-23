@@ -24,7 +24,7 @@ Lore credentials) established `channel_access::require_access` as the
 shared REST/Socket.IO channel policy. October's new surface is the
 `game:*` family; see the audit report for its per-event adjudication.
 
-## HTTP routes (409 declarations; 364 under `api/`)
+## HTTP routes (411 declarations; 366 under `api/`)
 
 Rows marked `other` come from `app_router.rs` (operational endpoints),
 the helper/inbox/replica binaries and `socket.rs`, plus test-fixture
@@ -74,7 +74,7 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/albums.rs:104` | API | `/albums` | `/{id}/items/reorder` | PUT | `reorder_items` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/albums.rs:105` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module, owner |
 | `core/crates/wabi-server/src/api/albums.rs:106` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/auth.rs:111` | API | `/auth` | `/register` | POST | `handle_register` | AuthUser (body) |
+| `core/crates/wabi-server/src/api/auth.rs:111` | API | `/auth` | `/register` | POST | `handle_register` | AuthUser (body), owner |
 | `core/crates/wabi-server/src/api/auth.rs:112` | API | `/auth` | `/login` | POST | `handle_login` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:113` | API | `/auth` | `/guest` | POST | `handle_guest` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:114` | API | `/auth` | `/logout` | POST | `handle_logout` | authentication helper |
@@ -108,11 +108,13 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/bots.rs:58` | API | `/bot` | `/disable` | POST | `handle_disable` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/bots.rs:59` | API | `/bot` | `/project-access` | POST | `handle_project_access` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/bots.rs:63` | API | `/bot` | `/channel-access` | GET/POST | `handle_list_channel_access, handle_channel_access` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/bots.rs:67` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:68` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/bots.rs:69` | API | `/bot` | `/rooms` | GET | `handle_list_own_rooms` | AuthUser bearer, membership gate, gate |
-| `core/crates/wabi-server/src/api/bots.rs:70` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/bots.rs:71` | API | `/bot` | `/may-answer` | GET | `handle_may_answer` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/bots.rs:67` | API | `/bot` | `/keys-after-handover` | GET | `handle_keys_after_handover` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:68` | API | `/bot` | `/keys-after-handover/known` | POST | `handle_keys_known` | AuthUser bearer, owner |
+| `core/crates/wabi-server/src/api/bots.rs:69` | API | `/bot` | `/unprompted` | POST | `handle_unprompted` | AuthUser bearer, channel_access module, owner, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:70` | API | `/bot` | `/audit` | GET | `handle_audit` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/bots.rs:71` | API | `/bot` | `/rooms` | GET | `handle_list_own_rooms` | AuthUser bearer, membership gate, gate |
+| `core/crates/wabi-server/src/api/bots.rs:72` | API | `/bot` | `/send-message` | POST | `handle_send_message` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/bots.rs:73` | API | `/bot` | `/may-answer` | GET | `handle_may_answer` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:63` | API | `/cad` | `/capabilities` | GET | `capabilities` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/cad.rs:64` | API | `/cad` | `/dwg-to-dxf` | POST | `convert_dwg_to_dxf` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/calls.rs:21` | API | `/calls` | `/sessions` | POST | `create_session` | AuthUser bearer |
@@ -177,8 +179,8 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/incidents.rs:14` | API | `/incidents` | `/{channel_id}` | GET/POST | `list_incidents, create_incident` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/incidents.rs:15` | API | `/incidents` | `/{channel_id}/{incident_id}` | GET/PUT | `get_incident, update_incident` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/incidents.rs:19` | API | `/incidents` | `/{channel_id}/{incident_id}/resolve` | POST | `resolve_incident` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/invites.rs:151` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer, channel policy, channel_access module, owner |
-| `core/crates/wabi-server/src/api/invites.rs:152` | API | `/invites` | `/{id}` | DELETE | `revoke` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/invites.rs:166` | API | `/invites` | `/` | GET/POST | `list, create` | AuthUser bearer, channel policy, channel_access module, owner |
+| `core/crates/wabi-server/src/api/invites.rs:167` | API | `/invites` | `/{id}` | DELETE | `revoke` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/jobs.rs:98` | API | `/jobs` | `/` | GET/POST | `list_jobs, submit_job` | AuthUser bearer, admin |
 | `core/crates/wabi-server/src/api/jobs.rs:99` | API | `/jobs` | `/claim` | POST | `claim_job` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/jobs.rs:100` | API | `/jobs` | `/{job_id}/result` | POST | `report_result` | no handler-level token — REVIEW |

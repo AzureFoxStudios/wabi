@@ -352,8 +352,17 @@ writing when the ban was saved is written. Contract: `tests/whole_branch_review_
 
 **No server ban keeps the owner out (same branch).** A ban line for whoever is the owner now
 does not count. A banned account cannot be made the owner, and its old recovery codes do not
-work. The former owner's bot keys are not changed by a handover: the new owner should
-renew the keys of the server's bots.
+work.
+
+**What a former owner keeps (branch `claude/rooms-and-handovers`).** With every change of owner (a
+handover, the operator's reset, a recovery code) the unused invitations of the former owner end, and so do
+their unused pairing codes for helper machines of every kind and those of which nobody wrote
+down who made them. A handover that cannot save this does not happen; a reset or a recovery goes on, writes it to the log, and an
+invitation is refused anyway unless the owner of today made it. People and machines that are in stay.
+Bot keys do not end, because a bot that stops by surprise helps nobody. The new owner gets the list of bots whose key
+is older than the handover (`GET /api/bot/keys-after-handover`), in Server Center › AI and as a message,
+until each has a new key or they say "I know". Bots that are switched off, members' own AIs and connected AI apps are not in it:
+nobody was shown a key of those. Contract: `tests/rooms_and_handovers_contract.rs`.
 
 **The password proof from the desktop app (same branch).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
@@ -930,7 +939,8 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   owner in the WDB. (Step-up required — §6.) It also spends every unused
   recovery code, the old owner's and any an earlier owner still held, so after
   a transfer no previous owner can use `/api/auth/recover` to take the server
-  back. The new owner issues their own codes.
+  back. The new owner issues their own codes. Unused invitations and helper
+  codes of the old owner end too (section 4, "What a former owner keeps").
 - **`POST /api/admin/recovery-codes`** — **owner-only**. Returns a fresh set of
   one-time codes (`state.rs:469` `generate_recovery_codes`). Shown once.
 - **`POST /api/auth/recover`** `{ "userId": <id>, "code": "..." }` — **public, no
@@ -1253,6 +1263,7 @@ and `has_role` O(1) and live, instead of a hardcoded constant.
 | POST | `/api/bot/create`, `/api/bot/rotate` | owner + **step-up** (minted within 120 s) | returns the bot's key |
 | POST | `/api/bot/channel-access`, `/api/bot/project-access` | owner; **step-up** (minted within 120 s) only with `allow: true` | DMs and groups refused |
 | POST | `/api/bot/disable`, `/api/bot/unprompted` | owner | no step-up |
+| GET/POST | `/api/bot/keys-after-handover`, `/api/bot/keys-after-handover/known` | owner | bots whose key a former owner may still have; "I know" ends the notice and changes no key |
 | POST | `/api/bot/sponsor`, `/api/bot/sponsors/reset` | owner | who pays for a bot, and starting again after a damaged file; no step-up |
 | POST | `/api/bot/sponsor/share` | the marked member; the owner only to take a share back | with a Project the member is in |
 | GET | `/api/bot/sponsors` | registered members | the owner gets every mark, a member those that name them |

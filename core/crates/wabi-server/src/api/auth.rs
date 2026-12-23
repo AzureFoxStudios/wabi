@@ -403,11 +403,10 @@ async fn handle_register(
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.
     if let Some(token) = req.invite_token.as_deref() {
-        // Not one that somebody made who has been banned since: they could let
-        // themselves in again with it.
+        // Only the owner makes invitations, and one of a former owner is worth
+        // nothing. A handover ends them; this holds also when it could not.
         if let Some(maker) = super::invites::maker(&state.config.data_dir, token)? {
-            let bans = state.get_blacklist().await.ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
-            if bans.is_user_banned(maker).await.is_some() {
+            if !state.is_owner(maker).await {
                 return Err(super::invites::not_usable());
             }
         }

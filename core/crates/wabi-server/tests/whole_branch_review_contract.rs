@@ -239,8 +239,9 @@ async fn an_invitation_of_somebody_who_was_banned_lets_nobody_in() {
         }
     };
     assert_eq!(w.proven(Method::POST, "/admin/transfer-ownership", json!({"userId": w.hana})).await.0, 200);
+    // Since the handover ends them, not even before the ban.
     let (status, answer) = register("fresh_one", first).await;
-    assert_eq!(status, 200, "{answer}");
+    assert_eq!(status, 403, "{answer}");
     ban(&w, w.owner).await;
     let (status, answer) = register("fresh_two", second).await;
     assert_eq!(status, 403, "{answer}");

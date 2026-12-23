@@ -64,6 +64,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/channel-access",
             axum::routing::get(handle_list_channel_access).post(handle_channel_access),
         )
+        .route("/keys-after-handover", axum::routing::get(handle_keys_after_handover))
+        .route("/keys-after-handover/known", axum::routing::post(handle_keys_known))
         .route("/unprompted", axum::routing::post(handle_unprompted))
         .route("/audit", axum::routing::get(handle_audit))
         .route("/rooms", axum::routing::get(handle_list_own_rooms))
@@ -216,6 +218,26 @@ async fn handle_rotate(
         state.bot_policy.record(AuditEvent::new(bot_user_id, "token_rotated").actor(actor)).await;
     }
     result
+}
+
+/// GET /api/bot/keys-after-handover: for a new owner, the bots whose key the
+/// former owner may still have (`crate::owner_handover`). Empty otherwise.
+async fn handle_keys_after_handover(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    Ok(Json(json!({ "bots": crate::owner_handover::old_keys(&state, auth.user_id).await? })))
+}
+
+/// POST /api/bot/keys-after-handover/known: the owner knows, and is not told again.
+async fn handle_keys_known(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    require_owner(&state, &auth).await?;
+    let actor = auth.user_id;
+    state.owner_bot_operation(auth, move |state| async move {
+        state.owner_handover.known(actor).map_err(|error| match error {
+            crate::sidecar_store::SidecarError::Unreadable(_) => AppError::ServiceUnavailable(crate::owner_handover::UNREADABLE.into()),
+            crate::sidecar_store::SidecarError::NotSaved(_) => AppError::Internal("This could not be saved".into()),
+        })?;
+        Ok(Json(json!({ "known": true })))
+    }).await
 }
 
 /// POST /api/bot/disable — revoke a bot's token and disable the account.
