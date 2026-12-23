@@ -225,8 +225,16 @@ async fn rooms_inside_a_human_voice_room_are_closed_too() {
     assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::OK);
     s.mark(&voice, json!("human")).await;
     assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::FORBIDDEN);
-    // Deleting the voice room but keeping what was inside must not open it.
+    // Deleting the voice room but keeping what was inside is refused, and opens nothing.
     let (status, body) = s.call("DELETE", &format!("/channels/{voice}?preserve_children=true"), &s.bearer(s.owner), json!(null)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(s.state.wdb.get_channel(&notes).await.unwrap().unwrap().parent_id.as_deref(), Some(voice.as_str()));
+    assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::FORBIDDEN);
+    // Moving it out first, in the steps of the channel settings, must not open it either.
+    let before = wabi_server::ai_spaces::before_moves(&s.state, &[(notes.as_str(), None)], s.owner as i64).await.unwrap();
+    s.state.wdb.update_channel(&notes, &json!({"parent_id": null}), s.owner).await.unwrap();
+    wabi_server::ai_spaces::after_moves(&s.state, before, s.owner as i64).await;
+    let (status, body) = s.call("DELETE", &format!("/channels/{voice}"), &s.bearer(s.owner), json!(null)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(s.state.wdb.get_channel(&notes).await.unwrap().unwrap().parent_id, None);
     assert_eq!(s.get(&path, &s.bot_key).await.0, StatusCode::FORBIDDEN);
