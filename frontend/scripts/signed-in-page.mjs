@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
@@ -47,7 +47,7 @@ export async function startApp(chromium) {
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
-	const vite = await createServer({ root, logLevel: 'error', cacheDir: process.env.WABI_SMOKE_VITE_CACHE || undefined, server: { host: '127.0.0.1', port: 0, open: false } });
+	const vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	const address = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined });

@@ -13,6 +13,8 @@ const { api } = app;
 const other = await emptyServer();
 const loginPage = (page) => page.locator('.login-container');
 const warning = (page) => page.locator('.login-notice');
+/** A page that loads again needs over ten seconds under Vite on a busy machine. Only those waits are long. */
+const SLOW_PAGE = 60_000;
 
 async function signOut(page) {
 	const settings = await openSettings(page, 'Notifications');
@@ -50,7 +52,7 @@ try {
 		assert.equal(await api.signedIn(phone), true, 'another device was signed out');
 		assert.equal(await loginPage(far).count(), 0);
 		await one.reload();
-		await loginPage(one).waitFor();
+		await loginPage(one).waitFor({ timeout: SLOW_PAGE });
 		await context.close(); await elsewhere.close();
 	});
 
@@ -154,7 +156,7 @@ try {
 		assert.equal(await api.signedIn(anna), true, 'Bert’s sign-out ended Anna’s sign-in');
 		assert.equal(await loginPage(annaTab).count(), 0);
 		await bertTab.reload();
-		await loginPage(bertTab).waitFor();
+		await loginPage(bertTab).waitFor({ timeout: SLOW_PAGE });
 		// Somebody joins as a guest where Bert signed out: that is no sign-out of Anna.
 		await bertTab.locator('.login-container').getByRole('button', { name: 'Continue as guest' }).click();
 		await bertTab.locator('.login-container input:visible').last().fill('visiting_guest');
@@ -185,7 +187,7 @@ try {
 	const composer = (popup) => popup.locator('textarea:visible, [contenteditable=true]:visible');
 	/** Nothing of the chat may stay on this screen, and it says why. */
 	const stopped = async (popup) => {
-		await popup.getByRole('alert').getByText('You are signed out').waitFor({ timeout: 30_000 });
+		await popup.getByRole('alert').getByText('You are signed out').waitFor({ timeout: SLOW_PAGE });
 		assert.equal(await composer(popup).count(), 0, 'the chat is still on the screen');
 	};
 

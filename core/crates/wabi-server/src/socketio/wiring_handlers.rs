@@ -506,6 +506,10 @@ pub async fn handle_assign_role(socket: SocketRef, data: Value, state: &SioState
     // admin (to Moderator or Member only, by the grant ceiling below); the
     // event records that admin as the one who did it.
     if target_user_id != caller_id {
+        if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+            let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
+            return;
+        }
         if !state.app.outranks_or_peer(crate::state::PeerAction::DemoteAdmin, caller_id, target_user_id).await {
             warn!("[sio] assign-role: user {} does not outrank {}", caller_id, target_user_id);
             let _ = socket.emit("assign-role-error", &json!({ "requestId": request_id, "targetUserId": target_user_id,
@@ -622,6 +626,12 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         return;
     }
 
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        drop(revocations);
+        let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
+        return;
+    }
+
     // Strict rank, as `handle_assign_role`: a non-owner admin may not ban
     // another admin, or an account whose stored role does not decode (an
     // unknown rank fails closed); the owner may ban anyone else including
@@ -718,6 +728,11 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
         return;
     }
 
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
+        return;
+    }
+
     // Lifting a server ban on an admin stays with the owner whatever the
     // owner's staff_peer_actions switch says; the strict check below already
     // refuses it, and this inline guard keeps it so if that check changes.
@@ -792,6 +807,10 @@ pub async fn handle_remove_role(socket: SocketRef, data: Value, state: &SioState
         return;
     }
 
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        let _ = socket.emit("remove-role-error", &json!({ "targetUserId": target_user_id, "error": refusal.text() }));
+        return;
+    }
     // Same hierarchy as `handle_admin_ban_user`: a non-owner admin may not
     // strip another administrator's role.
     if !state.app.is_owner(caller_id).await && !state.app.outranks(caller_id, target_user_id).await {

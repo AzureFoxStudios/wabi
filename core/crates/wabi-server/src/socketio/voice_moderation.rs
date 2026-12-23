@@ -120,7 +120,7 @@ async fn unlink_refusal(state: &SioState, caller: i64, channel_id: &str) -> Opti
 // Voice-kind only (require_call_channel / breakout_moderator), so this never
 // applies in a DM or group. `None` keeps the strict rank rule.
 async fn voice_moderator_outranks(state: &SioState, actor: i64, target: i64, peer: Option<crate::state::PeerAction>) -> bool {
-    actor == target || match peer {
+    actor == target || crate::member_ai::staff_refusal(&state.app, actor, target).await.is_none() && match peer {
         Some(action) => state.app.outranks_or_peer(action, actor, target).await,
         None => state.app.outranks(actor, target).await,
     }
@@ -268,6 +268,10 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
             let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": error }));
             return;
         }
+    }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-unmute-error", &json!({ "channelId": channel_id, "error": refusal.text() }));
+        return;
     }
     // Lifting is a staff power on the restricted account: it needs a higher
     // rank, except that an account lifts a mute it placed on itself. While the
@@ -444,6 +448,10 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
             let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": error }));
             return;
         }
+    }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, my_user_id, target_user_id).await {
+        let _ = socket.emit("voice-undeafen-error", &json!({ "channelId": channel_id, "error": refusal.text() }));
+        return;
     }
     // Lifting is a staff power on the restricted account: it needs a higher
     // rank, except that an account lifts a deafen it placed on itself. While

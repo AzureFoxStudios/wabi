@@ -28,10 +28,11 @@ log = "0.4"
 tauri = { version = "2.10.3", features = ["tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-notification = "2"
-tauri-plugin-shell = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
-open = "5"
+# On Windows without this feature a link goes through `cmd`, which would put the
+# person's own environment (%USERNAME%) into an address that asks for it.
+open = { version = "5", features = ["shellexecute-on-windows"] }
 url = "2"
 sha2 = "0.10"
 notify = "8.2"

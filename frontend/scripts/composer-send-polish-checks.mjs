@@ -3,7 +3,7 @@ import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
 /** Real mounted composer, controlled offline-enqueue handoff boundary. This
  * verifies UI ownership, not server acknowledgments or queue durability. */
-export async function runComposerSendChecks(page) {
+export async function runComposerSendChecks(page, account) {
   const first = 'A'.repeat(240), second = 'B'.repeat(240), third = 'C'.repeat(240);
   const choose = name => openWorkspace(page, WORKSPACES[name]);
   await choose('chat');
@@ -129,19 +129,19 @@ export async function runComposerSendChecks(page) {
     await page.locator('.chat-container .staged-cancel').click();
     await composer.fill('');
 
-    // No composer or draft-memory operation observes the temporary logged-out
-    // realm: the explicit signal must still retire the previous session.
+    // Another tab signs this browser out while the draft's composer is not on screen: the
+    // sign-in page shows, and the same person signs in again.
     await composer.fill('Private draft from the previous session');
     await choose('notes');
-    await page.evaluate(async () => {
-      const auth = await import('/src/lib/authSession.ts');
-      const token = auth.getAuthToken();
-      auth.clearAuthSession();
-      auth.setAuthToken(token);
-    });
+    await page.evaluate(async () => (await import('/src/lib/authSession.ts')).clearAuthSession());
+    const signInPage = page.locator('.login-container');
+    await signInPage.getByLabel('Username or handle').fill(account.user.username);
+    await signInPage.getByLabel('Password', { exact: true }).fill(account.password);
+    await signInPage.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await signInPage.waitFor({ state: 'detached', timeout: 60_000 });
     await choose('chat');
     assert.equal(await composer.inputValue(), '', 'same-account relogin cannot resurrect an unmounted previous-session draft');
-    console.log('PASS: text/upload handoff remount, newer attachment edits, partial/queue/upload failure retention, explicit session-clear ABA');
+    console.log('PASS: text/upload handoff remount, newer attachment edits, partial/queue/upload failure retention, no draft after a sign-out and the same person signing in again');
   } finally {
     await page.evaluate(() => {
       const state = window.__polishSend;

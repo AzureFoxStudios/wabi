@@ -1,0 +1,168 @@
+import { describe, expect, mock, test } from 'bun:test';
+
+mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
+const { installOutsideLinks, placeOf } = await import('./outsideLinks');
+
+const OWN = 'tauri://localhost';
+const SIGNED = 'https://wabi.example/uploads/a.png?lk=1&le=5000&lu=2&lsi=a-b&li=3&ls=ab';
+
+type Attributes = Record<string, string>;
+class FakeLink {
+	constructor(readonly attributes: Attributes, readonly tag = 'a') {}
+	matches(selector: string) { return selector.split(',').some((part) => part === `${this.tag}[href]`) && 'href' in this.attributes; }
+	hasAttribute(name: string) { return name in this.attributes; }
+	getAttribute(name: string) { return this.attributes[name] ?? null; }
+	setAttribute(name: string, value: string) { this.attributes[name] = value; }
+}
+
+/** A window with just what the module uses; `later` runs what waits for the end of an event. */
+function page(options: { frames?: string[]; origin?: string; open?: () => Promise<unknown>; guarded?: (url: URL) => boolean } = {}) {
+	const listeners = new Map<string, (event: unknown) => void>();
+	const waiting: (() => void)[] = [];
+	const opened: string[] = [];
+	const native: unknown[][] = [];
+	let failures = 0;
+	const origin = options.origin ?? OWN;
+	const originalOpen = (...args: unknown[]) => { native.push(args); return 'window' as unknown as Window; };
+	const view = {
+		location: { origin },
+		document: {
+			baseURI: `${origin}/channels/1`,
+			querySelectorAll: () => (options.frames ?? []).map((name) => new FakeLink({ name }, 'iframe'))
+		},
+		open: originalOpen as unknown as Window['open'],
+		setTimeout: (run: () => void) => waiting.push(run),
+		addEventListener: (type: string, run: (event: unknown) => void, capture: boolean) => { if (capture) listeners.set(type, run); },
+		removeEventListener: (type: string) => listeners.delete(type)
+	};
+	const stop = installOutsideLinks(view as unknown as Window & typeof globalThis, {
+		open: async (url) => { opened.push(url); await options.open?.(); },
+		failed: () => { failures += 1; },
+		guarded: options.guarded ?? (() => false)
+	});
+	return {
+		view, opened, native, listeners, stop, originalOpen,
+		failures: () => failures,
+		click(attributes: Attributes, { type = 'click', button = 0, handled = false, tag = 'a' } = {}) {
+			const link = new FakeLink({ ...attributes }, tag);
+			const event = { type, button, defaultPrevented: false, composedPath: () => [{}, link, {}] };
+			listeners.get(type)?.(event);
+			// The page's own handlers run after this one and before its answer.
+			event.defaultPrevented = handled;
+			for (const run of waiting.splice(0)) run();
+			return link;
+		}
+	};
+}
+
+describe('where an address belongs', () => {
+	test('only web addresses of another site leave the app', () => {
+		const place = (address: string, own = OWN) => placeOf(new URL(address, `${own}/`), own, () => false);
+		expect(place('https://example.com/a')).toBe('browser');
+		expect(place('http://127.0.0.1:3001/invite/x')).toBe('browser');
+		for (const address of ['/privacy', '#part', 'mailto:a@example.com', 'tel:123', 'javascript:alert(1)', 'data:text/html,x', 'blob:tauri://localhost/1', 'file:///etc/passwd', 'steam://run/1']) {
+			expect(place(address)).toBe('leave');
+		}
+		// Windows, where the app's own page is a web address.
+		expect(place('http://tauri.localhost/privacy', 'http://tauri.localhost')).toBe('leave');
+		expect(place('http://localhost:5173/privacy', 'http://localhost:5173')).toBe('leave');
+	});
+
+	test('a signed file link is a key and stays, whoever the server is', () => {
+		expect(placeOf(new URL(SIGNED), OWN)).toBe('keep');
+		expect(placeOf(new URL('https://wabi.example/uploads/a.png'), OWN)).toBe('browser');
+	});
+});
+
+describe('clicks', () => {
+	test('a link as messages have it opens in the browser, once', () => {
+		const at = page();
+		at.click({ href: 'https://example.com/a?b=1', target: '_blank', rel: 'noopener noreferrer' });
+		expect(at.opened).toEqual(['https://example.com/a?b=1']);
+	});
+
+	test('a link without a target opens in the browser and cannot take the window along', () => {
+		const at = page();
+		const link = at.click({ href: 'https://example.com/' });
+		expect(at.opened).toEqual(['https://example.com/']);
+		expect(link.getAttribute('target')).toBe('_blank');
+	});
+
+	test('middle click counts, the right button does not', () => {
+		const at = page();
+		at.click({ href: 'https://example.com/' }, { type: 'auxclick', button: 1 });
+		at.click({ href: 'https://example.com/right' }, { type: 'auxclick', button: 2 });
+		expect(at.opened).toEqual(['https://example.com/']);
+	});
+
+	test('what the page already handled is not opened again', () => {
+		const at = page();
+		at.click({ href: 'https://example.com/' }, { handled: true });
+		expect(at.opened).toEqual([]);
+	});
+
+	test('our own pages, anchors, downloads and other schemes are left as they are', () => {
+		const at = page();
+		for (const attributes of [
+			{ href: '/privacy' }, { href: '#part' }, { href: 'mailto:a@example.com' }, { href: 'javascript:void 0' },
+			{ href: 'blob:tauri://localhost/1', download: 'a.txt' }, { href: 'data:text/plain,x' },
+			{ href: 'https://example.com/file.zip', download: '' }, { href: 'https://[broken' }
+		] as Attributes[]) {
+			const link = at.click(attributes);
+			expect(link.attributes).toEqual(attributes);
+		}
+		expect(at.opened).toEqual([]);
+	});
+
+	test('a link that belongs to a frame in the page keeps going there', () => {
+		const at = page({ frames: ['player'] });
+		expect(at.click({ href: 'https://example.com/', target: 'player' }).getAttribute('target')).toBe('player');
+		at.click({ href: 'https://example.com/other', target: 'elsewhere' });
+		expect(at.opened).toEqual(['https://example.com/other']);
+	});
+
+	test('a guarded file is neither handed over nor loaded over the app', () => {
+		const at = page({ guarded: () => true });
+		const link = at.click({ href: SIGNED });
+		expect(at.opened).toEqual([]);
+		expect(link.getAttribute('target')).toBe('_blank');
+	});
+
+	test('a browser that did not open is told to the person', async () => {
+		const at = page({ open: () => Promise.reject(new Error('no browser')) });
+		at.click({ href: 'https://example.com/' });
+		await Bun.sleep(0);
+		expect(at.failures()).toBe(1);
+	});
+});
+
+describe('window.open', () => {
+	test('another site goes to the browser, also with _self', () => {
+		const at = page();
+		expect(at.view.open('https://example.com/', '_blank', 'noopener')).toBeNull();
+		expect(at.view.open(new URL('https://example.com/2'), '_self')).toBeNull();
+		expect(at.opened).toEqual(['https://example.com/', 'https://example.com/2']);
+		expect(at.native).toEqual([]);
+	});
+
+	test('an empty window and our own page are the original call', () => {
+		const at = page();
+		expect(at.view.open('', '_blank') as unknown).toBe('window');
+		at.view.open('/detached?kind=server-map', 'x', 'popup');
+		expect(at.native).toEqual([['', '_blank', undefined], ['/detached?kind=server-map', 'x', 'popup']]);
+		expect(at.opened).toEqual([]);
+	});
+
+	test('a guarded file is not handed over', () => {
+		const at = page({ guarded: () => true });
+		expect(at.view.open(SIGNED, '_blank')).toBeNull();
+		expect([at.opened, at.native]).toEqual([[], []]);
+	});
+});
+
+test('stopping puts everything back', () => {
+	const at = page();
+	at.stop();
+	expect(at.listeners.size).toBe(0);
+	expect(at.view.open).toBe(at.originalOpen as unknown as Window['open']);
+});

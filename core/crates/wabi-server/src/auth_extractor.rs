@@ -56,6 +56,17 @@ pub(crate) fn bots_paused_refusal() -> AppError {
     AppError::Forbidden(BOTS_PAUSED_MESSAGE.into())
 }
 
+/// What stops a bot whose key is good: the pause for all bots, and for a member's
+/// AI also its own pause, its retirement and its keeper's standing
+/// (`member_ai::require_working`). Takes no lock that a held bot credential or a
+/// queued rotation could wait for.
+pub(crate) async fn refuse_stopped_bot(state: &AppState, bot: u64) -> Result<(), AppError> {
+    if state.bots_paused().await {
+        return Err(bots_paused_refusal());
+    }
+    crate::member_ai::require_working(state, bot).await
+}
+
 /// Requests now running as a bot, from sign-in to answer: on a bot key, or from
 /// the app of an AI invite (`api/ai_connect.rs`). A pause waits for
 /// them, because not every write takes the credential guard.
@@ -85,14 +96,15 @@ impl Drop for BotRequestLease {
 /// the handler has answered. Put there by `bot_request_middleware`.
 #[derive(Clone, Default)]
 struct BotRequestSlot {
-    lease: Arc<std::sync::OnceLock<BotRequestLease>>,
-    /// The body ended while bots were paused, so the handler never got it.
-    refused: Arc<std::sync::atomic::AtomicBool>,
+    lease: Arc<std::sync::OnceLock<(BotRequestLease, u64)>>,
+    /// Why the body ended badly, so the handler never got it: bots were paused,
+    /// or this one was stopped (`stopped_bot`).
+    refused: Arc<std::sync::Mutex<Option<AppError>>>,
 }
 
 /// Every request that carries a bot key passes here. It is counted
 /// (`BotRequests`) until its handler answers, and its body ends well only if
-/// bots are not paused by then: the key is checked before the body arrives, and
+/// this bot is not stopped (`refuse_stopped_bot`) by then: the key is checked before the body arrives, and
 /// a slow body would otherwise carry a write past the pause on every route that
 /// does not recheck. A request without a bot key goes through untouched.
 pub(crate) async fn bot_request_middleware(
@@ -114,19 +126,16 @@ pub(crate) async fn bot_request_middleware(
         let slot = slot.clone();
         futures::stream::once(async move {
             // No lease: this was not a good bot key, and nobody is told more.
-            if slot.lease.get().is_none() || !state.bots_paused().await {
-                return Ok(axum::body::Bytes::new());
-            }
-            slot.refused.store(true, std::sync::atomic::Ordering::SeqCst);
-            Err(axum::Error::new(std::io::Error::other("bots are paused")))
+            let Some((_, bot)) = slot.lease.get() else { return Ok(axum::body::Bytes::new()) };
+            let Err(refusal) = refuse_stopped_bot(&state, *bot).await else { return Ok(axum::body::Bytes::new()) };
+            *slot.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
+            Err(axum::Error::new(std::io::Error::other("this bot was stopped")))
         })
     };
     let body = axum::body::Body::from_stream(futures::StreamExt::chain(body.into_data_stream(), end));
     let response = next.run(axum::extract::Request::from_parts(parts, body)).await;
-    if slot.refused.load(std::sync::atomic::Ordering::SeqCst) {
-        return bots_paused_refusal().into_response();
-    }
-    response
+    let refused = slot.refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+    refused.map_or(response, IntoResponse::into_response)
 }
 
 /// `bot_auth_user` for a request: counted before the pause is asked, so a pause
@@ -138,8 +147,8 @@ async fn bot_request_user(
 ) -> Result<Option<AuthUser>, AppError> {
     let lease = state.bot_requests.enter();
     let user = bot_auth_user(state, token).await?;
-    if let (Some(_), Some(slot)) = (&user, parts.extensions.get::<BotRequestSlot>()) {
-        let _ = slot.lease.set(lease);
+    if let (Some(user), Some(slot)) = (&user, parts.extensions.get::<BotRequestSlot>()) {
+        let _ = slot.lease.set((lease, user.user_id as u64));
     }
     Ok(user)
 }
@@ -279,11 +288,11 @@ impl AuthUser {
     }
 
     /// For a write that takes no credential guard: refuse a bot whose request
-    /// signed in, then waited for a body or a lock while bots were paused. A
-    /// person is never refused here.
+    /// signed in, then waited for a body or a lock while bots were paused or this
+    /// one was stopped. A person is never refused here.
     pub(crate) async fn refuse_paused_bot(&self, state: &AppState) -> Result<(), AppError> {
-        if self.is_bot && state.bots_paused().await {
-            return Err(bots_paused_refusal());
+        if self.is_bot {
+            refuse_stopped_bot(state, self.user_id as u64).await?;
         }
         Ok(())
     }
@@ -308,11 +317,9 @@ impl AuthUser {
             ensure_active_principal(state, self.user_id).await?;
             // Asked after the guard is taken: a pause saved before this line is
             // seen here, and one saved after it waits for this guard. It reads
-            // only the settings file, so it cannot hang behind a rotation
-            // queued on the guard.
-            if state.bots_paused().await {
-                return Err(bots_paused_refusal());
-            }
+            // only the settings file and memory, so it cannot hang behind a
+            // rotation queued on the guard.
+            refuse_stopped_bot(state, self.user_id as u64).await?;
             CurrentCredentialGuard::Bot { _guard: guard }
         } else {
             let guard = state.revocations.clone().read_owned().await;
@@ -428,7 +435,8 @@ pub(crate) async fn ensure_human_principal(state: &AppState, user_id: i64) -> Re
 
 /// Resolve a `Bot <opaque-token>` credential against the bot registry and
 /// build the corresponding `AuthUser`. Returns Ok(None) for unknown/disabled
-/// tokens, Err when the bot account row cannot be loaded or bots are paused.
+/// tokens, Err when the bot account row cannot be loaded or the bot is stopped
+/// (`refuse_stopped_bot`).
 ///
 /// The one place a bot key becomes an account. The owner's `bots_paused` switch
 /// is enforced here and again in `admit_current`. Do not parse "Bot " or call
@@ -456,8 +464,12 @@ pub(crate) async fn bot_auth_user(app_state: &AppState, token: &str) -> Result<O
             )));
         }
     };
-    if app_state.bots_paused().await {
-        return Err(bots_paused_refusal());
+    app_state.member_ais.refresh();
+    match refuse_stopped_bot(app_state, bot_user_id).await {
+        Ok(()) => {}
+        // Its keeper is banned or gone: answered like a banned bot.
+        Err(AppError::Unauthorized(_)) => return Ok(None),
+        Err(error) => return Err(error),
     }
     Ok(Some(AuthUser {
         user_id: bot_user_id as i64,
@@ -549,6 +561,7 @@ where
                     Err(AppError::Forbidden(message)) if message == BOTS_PAUSED_MESSAGE => {
                         Err(bots_paused_refusal().into_response())
                     }
+                    Err(error) if crate::member_ai::is_told(&error) => Err(error.into_response()),
                     Err(_) => Ok(OptionalAuthUser(None)),
                 };
             }
@@ -723,6 +736,35 @@ mod tests {
                 ),
                 "accepted stale {scope} proof"
             );
+        }
+    }
+
+    /// Signed in, then its keeper paused it, was banned, or the owner retired it.
+    #[tokio::test]
+    async fn held_admission_refused_after_a_member_ai_was_stopped() {
+        for stop in ["paused", "retired", "banned"] {
+            let (_directory, state) = state("member-ai-admission-fixture").await;
+            let keeper = state.wdb.create_user("keeper", None, "hash").await.unwrap();
+            let bot = state.wdb.create_user("robin", None, "hash").await.unwrap();
+            let (key, _) = state.bot_registry.create(bot).await.unwrap();
+            let Ok(Ok(request)) = state.member_ais.ask(keeper, "robin", "") else { panic!("asked") };
+            assert!(matches!(state.member_ais.decide(&request, Some(bot), 1), Ok(Ok(()))));
+            let auth = bot_auth_user(&state, &key).await.unwrap().unwrap();
+            drop(auth.admit_current(&state).await.unwrap());
+            match stop {
+                "paused" => assert!(matches!(state.member_ais.pause(bot, false, true), Ok(Ok(())))),
+                "retired" => assert!(matches!(state.member_ais.retire(bot), Ok(Ok(())))),
+                _ => state.get_blacklist().await.unwrap().add_user(keeper as i64, "fixture", None).await.unwrap(),
+            }
+            let why = auth.admit_current(&state).await.err().expect(stop).to_string();
+            let expected = match stop {
+                "paused" => crate::member_ai::PAUSED_BY_KEEPER,
+                "retired" => crate::member_ai::RETIRED,
+                _ => "no longer valid",
+            };
+            assert!(why.contains(expected), "{stop}: {why}");
+            assert!(auth.refuse_paused_bot(&state).await.is_err());
+            assert!(state.refuse_paused_bot_account(bot as i64).await.is_err());
         }
     }
 

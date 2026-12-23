@@ -3,11 +3,14 @@ import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { isDetachedWindow, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
+import { installOutsideLinks } from '$lib/outsideLinks';
+import { isDesktopTauri } from '$lib/tauri-platform';
 import { installShowcaseBoundary } from '$lib/showcase/boundary';
 
 // SvelteKit awaits native remember-me credentials before session bootstrap.
 export const init: ClientInit = async () => {
 	installShowcaseBoundary();
+	if (isDesktopTauri()) installOutsideLinks();
 	if (isDetachedWindow()) {
 		// A window opened from the main one borrows its session (detachedSession.ts); never read or renew it here.
 		const address = new URL(location.href).searchParams;

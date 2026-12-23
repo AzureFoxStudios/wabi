@@ -373,6 +373,11 @@ pub(crate) async fn can_lore(state: &AppState, user_id: i64, capability: &str) -
 /// actor does not strictly outrank. Member-rank targets keep the plain
 /// capability gate. An unknown rank counts as the owner's.
 async fn lore_rank_refuses(state: &AppState, actor: i64, target: i64) -> bool {
+    // A member's AI counts as its keeper.
+    let target = match crate::member_ai::behind(state, target).await {
+        Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+        Err(_) => return !state.is_owner(actor).await,
+    };
     target != actor
         && state.staff_rank(target).await.unwrap_or(3) > 0
         && !state.outranks(actor, target).await
@@ -1461,9 +1466,11 @@ async fn promote_from_message(
     }).await
 }
 
-/// Whether the caller is an AI account and the repository's room is a human space.
+/// Whether the caller is an AI account and the repository's room is a human space,
+/// or one the keeper of this AI cannot open.
 async fn closed_repo(state: &AppState, auth: &AuthUser, repo_channel_id: i64) -> bool {
-    auth.is_bot && crate::ai_spaces::is_human_space_id(state, &format!("ch_{repo_channel_id:x}")).await
+    let room = format!("ch_{repo_channel_id:x}");
+    auth.is_bot && (crate::ai_spaces::is_human_space_id(state, &room).await || crate::member_ai::room_id_is_closed(state, auth.user_id, &room).await)
 }
 
 /// GET /promotes/{message_id} — promote state for a message's attachments

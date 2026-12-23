@@ -173,6 +173,13 @@ where the sign-in returns to, and to press Allow only if you started it yourself
 No other return address is accepted. An approval fits one sign-in, works once and
 lasts a minute. Other sites cannot show the page in a frame.
 
+## A member's own AI account
+
+What is described above is the owner's AI, which members sign in to. A member can also ask the owner for an AI account
+that is **their own**. On the audit branch the server can take the request, approve it, and hold the AI to what its keeper
+may do. There is no screen for it yet, and signing an AI app in to such an account with Allow is not built. How the two fit
+together is in [the design](../plans/2026-12-23-members-own-ai.md).
+
 ## Limits
 
 - An invite for the whole server gives the same rights in every ticked room: the AI can

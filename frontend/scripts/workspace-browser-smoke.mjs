@@ -102,7 +102,7 @@ try {
 		settings: () => runComposerSettingsChecks(page),
 		delivery: () => runMessageDeliveryAppChecks(page),
 		async composer() {
-			await runComposerSendChecks(page);
+			await runComposerSendChecks(page, account);
 			// Its fixtures retire the account generation while replacing transports: go on with a real
 			// fresh SocketManager rather than expect retired channel listeners to take new DM events.
 			await startAgain();

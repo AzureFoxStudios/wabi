@@ -109,6 +109,13 @@ On the audit branch only, not in `main`.
   - **Repair:** put back the copy from the matching backup while the server is stopped. Or, as the owner, open the Assistant page of a Project and choose "Repair": the damaged file is kept as `bot_ai_sponsors.json.bad-<time>`, every bot is marked as the owner's own and shared with nobody, and the owner sets the marks again.
   - **An older copy** can bring back an old mark or a share that was taken back. Look at the marks after a restore. A share for somebody who left the Project since does not come back.
   - **Going back to an older version:** it ignores the file and leaves it in place, and **every member of a Project can then use every bot in it**. If a member pays for one, take it out of the Project or stop its worker program first. After you upgrade again the marks hold as before. Not rehearsed with an older binary.
+- `bot_requests.json` in the data directory holds the members' own AIs: who asked, the name and note of the request, the owner's answer, the AI account it became, and whether it is paused or retired. No keys.
+  - **Missing:** nobody has an AI of their own. This is how every server starts. Never remove it to "repair" it: every member's AI would then look like the owner's, without the limits of its keeper.
+  - **Cannot be read at the start:** the server starts and people notice nothing, but every bot is refused, the owner's too, and requests, approvals and pauses answer that they are unavailable (a pause by the owner is remembered until the repair or a restart). Wabi never writes over the file. The owner can still switch off or retire an AI.
+  - **Damaged, taken away, or replaced by a copy that lacks an AI, while the server runs:** only members' AIs are refused. If an older copy is what you want, restart the server.
+  - **Repair:** put back the copy from the matching backup. The server notices at the next request of a bot, without a restart, also when only the file's permissions were wrong. After an "it could not be marked as retired", retire that AI again.
+  - **An older copy** can bring back an AI that was retired or paused since. Its key stays off in `bots.json` if that file is the newer one. Look at the list after a restore. If this file is newer than the database, account numbers can be given out twice: a line that names an account made only now is removed, and the server's log says so.
+  - **Going back to an older version:** it ignores the file and leaves it in place. A member's AI is then a bot without its keeper's limits; nobody has its key. Not rehearsed with an older binary.
 - The bot log (`bot_audit.jsonl`) has more lines and three more fields (`targetKind`, `targetId`, `via`). An older version reads them.
 
 ## Deleting channels, and look-alike names
