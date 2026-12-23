@@ -70,6 +70,7 @@
 
 	const KINDS: KindOption[] = [
 		{ id: 'text', label: 'cch.kind_text', hint: 'cch.hint_text', icon: null, prefix: '#', placeholder: 'cch.ph_text' },
+		{ id: 'announcement', label: 'channel_type.announcement', hint: 'cch.hint_announcement', icon: 'megaphone', prefix: null, placeholder: 'cch.ph_announcement' },
 		{ id: 'voice', label: 'cch.kind_voice', hint: 'cch.hint_voice', icon: 'voice', prefix: null, placeholder: 'cch.ph_voice' },
 		{ id: 'forum', label: 'cch.kind_forum', hint: 'cch.hint_forum', icon: 'forum', prefix: null, placeholder: 'cch.ph_forum' },
 		{ id: 'wiki', label: 'cch.kind_wiki', hint: 'cch.hint_wiki', icon: 'book', prefix: null, placeholder: 'cch.ph_wiki' },

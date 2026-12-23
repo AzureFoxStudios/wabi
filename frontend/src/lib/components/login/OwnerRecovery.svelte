@@ -42,7 +42,7 @@
 <header class="login-auth-heading">
 	<h2 tabindex="-1" bind:this={heading} class="recovery-heading">{$_('owner_recovery.title')}</h2>
 	<p>{$_('owner_recovery.what')}</p>
-	<p>{$_('owner_recovery.none')}</p>
+	<p class="second">{$_('owner_recovery.none')}</p>
 	{#if address}<p class="login-server-address"><Icon name="server" size={14} /><span>{address}</span></p>{/if}
 </header>
 <form class="auth-form" onsubmit={submit} aria-busy={busy}>
@@ -70,7 +70,7 @@
 
 <style>
 	.recovery-heading:focus { outline: none; }
-	header p + p { margin-top: 8px; }
+	.login-auth-heading p.second { margin-top: 8px; }
 	.recovery-code { font-family: var(--w-mono); }
 	.recovery-effect { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 </style>

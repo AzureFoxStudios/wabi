@@ -10,6 +10,7 @@
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 	import { botAccounts, loadBotRooms, saveBotRooms, type BotAccount, type BotRoomAccess, type BotRoomDeps, type BotRoomFailure, type BotRoomReason, type NotSentReason } from '$lib/botRoomAccess';
+	import { loadBots } from '$lib/botLog';
 	import { botRoomLabel, botRoomList, plannedChanges, type BotRoom, type BotRoomChoices } from '$lib/botRoomList';
 	import { botRoomsRequest, botRoomsSaves } from '$lib/botRoomsLink';
 	import { confirmAction } from '$lib/confirm';
@@ -46,6 +47,15 @@
 	let sent = $state.raw<BotAccount | null>(null);
 	const listed = $derived(botAccounts([$serverMembers, $users]));
 	const bots = $derived(sent && !listed.some((bot) => bot.id === sent?.id) ? [...listed, sent] : listed);
+	/** Bots whose key is switched off, as the server says; none are marked while that is not known. */
+	let off = $state.raw(new Set<number>());
+	async function loadOff() {
+		const server = getServerUrl(), before = realm;
+		await ensureFreshAccessToken(server).catch(() => undefined);
+		const answer = await loadBots({ server, token: getAuthToken(server) ?? '' });
+		if (before === realm && answer.view === 'ready') off = new Set(answer.data.filter((bot) => bot.off).map((bot) => bot.id));
+	}
+	$effect(() => { realm; const wanted = open && isOwner; untrack(() => { off = new Set(); if (wanted) void loadOff(); }); });
 	const botName = $derived(bots.find((bot) => bot.id === botId)?.name ?? '');
 	const rooms = $derived(access ? botRoomList($channels, access) : []);
 	const planned = $derived(plannedChanges(rooms, choices));
@@ -174,7 +184,7 @@
 					<label for="{uid}-bot">{$_('bot_rooms.bot_label')}</label>
 					<select id="{uid}-bot" class="w-field" value={botId ?? ''} disabled={saving} onchange={(event) => void pick(event.currentTarget)}>
 						<option value="">{$_('bot_rooms.choose_bot')}</option>
-						{#each bots as bot (bot.id)}<option value={bot.id}>{bot.name}</option>{/each}
+						{#each bots as bot (bot.id)}<option value={bot.id}>{off.has(bot.id) ? $_('bot_rooms.switched_off', { values: { name: bot.name } }) : bot.name}</option>{/each}
 					</select>
 				</div>
 				<p id="{uid}-means">{$_(botId === null ? 'bot_rooms.new_bot' : 'bot_rooms.means')}</p>

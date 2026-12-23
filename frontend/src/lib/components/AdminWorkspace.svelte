@@ -52,6 +52,7 @@
 	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
 	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
 	import RecoveryCodesPanel from './admin/RecoveryCodesPanel.svelte';
+	import BotLogPanel from './admin/BotLogPanel.svelte';
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
@@ -949,6 +950,7 @@
 		<AiTalkRow />
 		<BotSurfaceLimitsRow />
 		<BotRoomsPanel />
+		<BotLogPanel />
 	{/if}
 {:else if section === 'gates'}
 	{#if canManageRoles}

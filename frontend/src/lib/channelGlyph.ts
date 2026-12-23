@@ -7,6 +7,7 @@ import type { IconName } from './components/ui/icons';
 const GLYPHS: Record<string, IconName> = {
 	voice: 'voice',
 	stage: 'present',
+	announcement: 'megaphone',
 	gallery: 'image',
 	forum: 'forum',
 	wiki: 'book',

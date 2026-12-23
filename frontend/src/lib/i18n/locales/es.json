@@ -1908,7 +1908,20 @@
     "edits_still_here": "Tus cambios siguen aquí.",
     "unsaved_region_aria": "Cambios de perfil sin guardar",
     "preview_kicker": "Cómo te ven los demás",
-    "name_taken": "Ese nombre ya está en uso o se parece demasiado al de otra cuenta."
+    "name_taken": "Ese nombre ya está en uso o se parece demasiado al de otra cuenta.",
+    "issue_name_short": "Usa al menos 2 caracteres.",
+    "issue_name_long": "Acorta tu nombre. Los emojis y algunas letras cuentan como más de uno.",
+    "issue_status_long": "Acorta tu estado. Los emojis y algunas letras cuentan como más de uno.",
+    "issue_bio_long": "Acorta «Sobre mí». Los emojis y algunas letras cuentan como más de uno.",
+    "cause_connect": "Conéctate primero a tu servidor.",
+    "cause_check": "Cuando vuelvas a conectarte, mira tu perfil antes de intentarlo de nuevo.",
+    "cause_sign_in": "Vuelve a iniciar sesión y guarda.",
+    "cause_name": "El servidor no aceptó ese nombre visible.",
+    "cause_status": "El servidor no aceptó ese mensaje de estado.",
+    "cause_bio": "El servidor no aceptó ese «Sobre mí».",
+    "cause_other": "El servidor no lo guardó. Inténtalo de nuevo en un momento.",
+    "not_confirmed": "Sin confirmar.",
+    "not_saved": "No se guardó."
   },
   "jump_palette": {
     "ph_channels": "Buscar canales",
@@ -3859,7 +3872,9 @@
     "kind_wiki": "Wiki",
     "kind_gallery": "Galería",
     "kind_project": "Proyecto",
-    "ai": "La IA puede usar este canal ({names})"
+    "ai": "La IA puede usar este canal ({names})",
+    "hint_announcement": "Todos pueden leer; solo moderadores y superiores publican",
+    "ph_announcement": "anuncios"
   },
   "cdm": {
     "note": "Las conversaciones nuevas empiezan con el cifrado pendiente",
@@ -5737,7 +5752,7 @@
   "pc": {
     "botlog_label": "Registro de actividad de los bots: mostrar qué chat privado",
     "botlog_hint": "Desactivado (lo habitual): cuando un bot publica o es rechazado en un mensaje directo o un grupo, el registro que lees solo dice que fue un chat privado, sin el identificador del chat ni de los mensajes. La hora, lo ocurrido y el motivo del rechazo siguen visibles. Activado: el registro muestra esos identificadores, también en las entradas anteriores. El identificador de un mensaje directo contiene los números de cuenta de ambas personas. En los dos casos el archivo de registro del servidor conserva los identificadores, y quien administra la máquina puede leer ese archivo.",
-    "botlog_no_screen": "Todavía ninguna pantalla muestra este registro. El ajuste decide qué recibe el propietario cuando se lo pide al servidor.",
+    "botlog_no_screen": "El registro está en Admin › IA, en «Qué hizo un bot».",
     "botlog_hint_admin": "Lo decide el propietario del servidor. Determina si su registro de actividad de los bots muestra a qué mensaje directo o grupo pertenece una entrada. Los administradores no pueden leer ese registro.",
     "botlog_on": "Activado",
     "botlog_off": "Desactivado",
@@ -9161,7 +9176,8 @@
     "r_notTried": "No se intentó después del problema anterior.",
     "discard_title": "¿Dejar {name} sin guardar?",
     "discard_body": "Las marcas que cambiaste aún no están guardadas.",
-    "discard": "Salir sin guardar"
+    "discard": "Salir sin guardar",
+    "switched_off": "{name} (desactivado)"
   },
   "connect_ai": {
     "own_heading": "¿Conectar {app} a tu IA {name}?",
@@ -10094,7 +10110,12 @@
     "why_no_writing": "Ahora mismo no puedes escribir en esta sala.",
     "why_not_joined": "No estás en esta sala.",
     "why_other": "El servidor no lo permite.",
-    "working": "Guardando…"
+    "working": "Guardando…",
+    "did_created": "Se creó",
+    "did_new_key": "Recibió una clave nueva; la anterior dejó de funcionar",
+    "did_unprompted": "Puede escribir en una sala sin que nadie le pregunte",
+    "did_prompted": "Solo puede escribir en una sala cuando le preguntan",
+    "did_sponsor": "Se cambió la nota sobre quién lo paga"
   },
   "recovery_codes": {
     "title": "Tus códigos de recuperación",
@@ -10146,5 +10167,23 @@
     "err_password": "El servidor no acepta esa contraseña. Elige otra. El código no se ha gastado.",
     "err_old": "Este servidor es demasiado antiguo para hacerlo aquí. Quien lleve la máquina del servidor tiene que actualizarlo.",
     "err_unsure": "No está claro si ha funcionado. Prueba primero a iniciar sesión con la contraseña nueva. Si no puedes, vuelve a probar aquí el mismo código."
+  },
+  "bot_log": {
+    "title": "Qué hizo un bot",
+    "hint": "Lo más nuevo primero: cuándo, qué y dónde. Lo que se escribió nunca se guarda aquí.",
+    "masked": "Un chat privado solo se llama así; el registro no dice cuál es.",
+    "kept": "Elegiste en Admin › Privacidad y retención que los chats privados se muestren con su número.",
+    "loading": "Cargando…",
+    "failed": "No se pudo cargar el registro.",
+    "list_failed": "No se pudo cargar la lista de bots.",
+    "old": "Este servidor es más antiguo que la aplicación y todavía no puede hacer esto.",
+    "none": "Este servidor no tiene bots.",
+    "empty": "Todavía no hay nada anotado sobre este bot.",
+    "more": "Mostrar más",
+    "end": "Estas son las {count} líneas más nuevas. Las anteriores solo están en el archivo del propio servidor.",
+    "by": "por {name}",
+    "by_you": "por ti",
+    "room_gone": "en una sala que no está en tu lista ({id})",
+    "unnamed": "Bot {id}"
   }
 }

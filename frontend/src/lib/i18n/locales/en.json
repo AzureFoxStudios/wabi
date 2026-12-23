@@ -1908,7 +1908,20 @@
     "edits_still_here": "Your edits are still here.",
     "unsaved_region_aria": "Unsaved profile changes",
     "preview_kicker": "How others see you",
-    "name_taken": "That name is taken or looks too much like another account's name."
+    "name_taken": "That name is taken or looks too much like another account's name.",
+    "issue_name_short": "Use at least 2 characters.",
+    "issue_name_long": "Shorten your name. Emoji and some letters count as more than one.",
+    "issue_status_long": "Shorten your status. Emoji and some letters count as more than one.",
+    "issue_bio_long": "Shorten About me. Emoji and some letters count as more than one.",
+    "cause_connect": "Connect to your server first.",
+    "cause_check": "Check your profile after reconnecting before you try again.",
+    "cause_sign_in": "Sign in again, then save.",
+    "cause_name": "The server did not accept that display name.",
+    "cause_status": "The server did not accept that status message.",
+    "cause_bio": "The server did not accept that About me.",
+    "cause_other": "The server did not save it. Try again in a moment.",
+    "not_confirmed": "Not confirmed.",
+    "not_saved": "Not saved."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -3859,7 +3872,9 @@
     "kind_wiki": "Wiki",
     "kind_gallery": "Gallery",
     "kind_project": "Project",
-    "ai": "AI can use this channel ({names})"
+    "ai": "AI can use this channel ({names})",
+    "hint_announcement": "Everyone can read, only moderators and above post",
+    "ph_announcement": "announcements"
   },
   "cdm": {
     "note": "New conversations start encryption-pending",
@@ -5737,7 +5752,7 @@
   "pc": {
     "botlog_label": "Bot activity log: show which private chat",
     "botlog_hint": "Off (the default): when a bot posts or is refused in a DM or group, the log you read says only that it was a private chat, without the chat’s id or message ids. The time, what happened and the refusal reason stay visible. On: the log shows those ids, for earlier entries too. A DM’s id contains both people’s account numbers. Either way the server’s log file keeps the ids, and whoever runs the machine can read that file.",
-    "botlog_no_screen": "No screen shows this log yet. The setting decides what the owner gets when asking the server for it.",
+    "botlog_no_screen": "The log is in Admin › AI, under “What a bot did”.",
     "botlog_hint_admin": "Set by the server owner. It decides whether the owner’s bot activity log shows which DM or group an entry belongs to. Admins cannot read that log.",
     "botlog_on": "On",
     "botlog_off": "Off",
@@ -9161,7 +9176,8 @@
     "r_notTried": "It was not tried after the problem above.",
     "discard_title": "Leave {name} without saving?",
     "discard_body": "The ticks you changed are not saved yet.",
-    "discard": "Leave without saving"
+    "discard": "Leave without saving",
+    "switched_off": "{name} (switched off)"
   },
   "connect_ai": {
     "own_heading": "Connect {app} to your AI {name}?",
@@ -10094,7 +10110,12 @@
     "why_no_writing": "You cannot write in this room right now.",
     "why_not_joined": "You are not in this room.",
     "why_other": "The server does not allow it.",
-    "working": "Saving…"
+    "working": "Saving…",
+    "did_created": "Was made",
+    "did_new_key": "Got a new key; the old one stopped working",
+    "did_unprompted": "May write in a room without being asked",
+    "did_prompted": "May write in a room only when asked",
+    "did_sponsor": "The note about who pays for it was changed"
   },
   "recovery_codes": {
     "title": "Your recovery codes",
@@ -10146,5 +10167,23 @@
     "err_password": "The server does not take that password. Choose another one. The code was not used up.",
     "err_old": "This server is too old to do that here. Whoever runs the server machine has to update it.",
     "err_unsure": "It is not clear whether that worked. Try to sign in with the new password first. If that fails, try the same code here again."
+  },
+  "bot_log": {
+    "title": "What a bot did",
+    "hint": "Newest first: when, what and where. What was written is never kept here.",
+    "masked": "A private chat is only called that; the log does not say which one.",
+    "kept": "You chose in Admin › Privacy & retention that private chats are shown with their number.",
+    "loading": "Loading…",
+    "failed": "The log could not be loaded.",
+    "list_failed": "The list of bots could not be loaded.",
+    "old": "This server is older than the app and cannot do this yet.",
+    "none": "This server has no bots.",
+    "empty": "Nothing is written down about this bot yet.",
+    "more": "Show more",
+    "end": "These are the newest {count} lines. Older ones are only in the server’s own file.",
+    "by": "by {name}",
+    "by_you": "by you",
+    "room_gone": "in a room that is not in your list ({id})",
+    "unnamed": "Bot {id}"
   }
 }
