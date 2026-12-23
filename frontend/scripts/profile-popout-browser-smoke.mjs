@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-profile-popout-');
@@ -63,7 +64,7 @@ try {
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
  await page.evaluate(async subject => {
   const { mount, unmount } = await import('/@id/__x00__profile-smoke');
   const { default: Profile } = await import('/src/lib/components/UserPopoutImpl.svelte');

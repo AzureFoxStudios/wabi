@@ -9,6 +9,7 @@ import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -102,7 +103,7 @@ try {
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
 		if (!channelId) return page;
-		await page.waitForFunction(async (id) => {
+		await waitForState(page, async (id) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let state;
 			channels.subscribe((value) => { state = value; })();

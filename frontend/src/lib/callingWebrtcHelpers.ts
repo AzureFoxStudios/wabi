@@ -6,14 +6,15 @@ import {
 import type { PeerConnectionState, SenderMediaKind, VideoSource } from './callingTypes';
 import { addPeerMicrophone, gatePeerMicrophone } from './peerMicrophone';
 
-export type ConnectionKeyType = 'call' | 'screen';
+/** Both people may show their screen at once, so each direction has a connection of its own. */
+export type ConnectionKeyType = 'call' | 'screen-out' | 'screen-in';
 
 export function getConnectionKey(targetId: string, type: ConnectionKeyType): string {
 	return `${targetId}:${type}`;
 }
 
 export function keyTypeFromPCType(pcType: PeerConnectionState['type']): ConnectionKeyType {
-	return pcType === 'call' ? 'call' : 'screen';
+	return pcType === 'call' ? 'call' : pcType === 'screen-share-outbound' ? 'screen-out' : 'screen-in';
 }
 
 export { queueIceCandidate, flushOrphanIceCandidates, dropOrphanIceCandidates, flushIceCandidateQueue } from './callingIce';

@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { WORKSPACES, openWorkspace, waitForAppShell, workspaceNavigation } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-mobile-panel-resize-');
@@ -58,7 +59,7 @@ try {
 	}, { backend, account });
 	await page.goto(origin, { waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	await page.evaluate(async () => {
 		const { layoutStore } = await import('/src/lib/layoutStore.ts');
 		layoutStore.closeRightPanel();
@@ -116,7 +117,7 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.reload({ waitUntil: 'networkidle' });
 	await waitForAppShell(page);
-	await page.waitForFunction(async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
+	await waitForState(page, async () => (await import('/src/lib/layoutStoreStates.ts')).layoutLoaded);
 	assert.equal(await page.locator('.mobile-right-overlay.visible').count(), 0);
 	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Channels', exact: true }).click();
 	await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Chat', exact: true }).click();

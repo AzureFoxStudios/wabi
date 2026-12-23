@@ -18,6 +18,7 @@ import { chromium } from 'playwright';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const pictures = process.env.WABI_SMOKE_SCREENSHOTS;
@@ -181,7 +182,7 @@ try {
 	const full = await open();
 	const askedBefore = full.fileAnswers.length;
 	await goToRoom(full, 'many-pictures');
-	await full.waitForFunction(async (names) => {
+	await waitForState(full, async (names) => {
 		const list = document.querySelector('.messages-container, .message-list, .chat-surface');
 		for (const part of [0, 0.25, 0.5, 0.75, 1]) {
 			for (const box of [list, ...(list?.querySelectorAll('*') ?? [])]) if (box && box.scrollHeight > box.clientHeight + 200) box.scrollTop = box.scrollHeight * part;
@@ -190,7 +191,7 @@ try {
 		const shown = (name) => [...document.querySelectorAll('img')].some((img) => img.currentSrc.includes(name) && img.complete && img.naturalWidth > 1);
 		window.__shown = names.filter(shown).length;
 		return names.every(shown);
-	}, gallery.map(nameOf), { timeout: 60_000, polling: 500 }).catch(async (error) => { throw new Error(`only ${await full.evaluate(() => window.__shown)} of ${gallery.length} pictures show: ${error.message}`); });
+	}, gallery.map(nameOf), { timeout: 60_000, interval: 500 }).catch(async (error) => { throw new Error(`only ${await full.evaluate(() => window.__shown)} of ${gallery.length} pictures show: ${error.message}`); });
 	assert.deepEqual(full.fileAnswers.slice(askedBefore).filter(([status]) => status === 401), [], 'no file is asked for before its link is there');
 	const written = await full.evaluate((start) => [...document.querySelectorAll('a[href]')].map((link) => link.getAttribute('href')).filter((href) => href.startsWith(start)), 'http://127.0.0.1:9/');
 	assert.ok(written.length > 0 && written.every((href) => !href.includes('ls=') && !href.includes('lk=')), `a link never goes into another site's address: ${written}`);

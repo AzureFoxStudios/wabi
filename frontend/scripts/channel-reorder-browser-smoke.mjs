@@ -9,6 +9,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const scratch = await mkdtemp('/tmp/wabi-reorder-ui-');
@@ -74,7 +75,7 @@ try {
 		if (!result.ok) throw new Error(result.error);
 		return result.channelId;
 	}, peer.user);
-	await page.waitForFunction(async (id) => {
+	await waitForState(page, async (id) => {
 		const { channels } = await import('/src/lib/socket.ts');
 		let found = false;
 		channels.subscribe(list => { found = list.some(channel => channel.id === id); })();
