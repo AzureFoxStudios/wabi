@@ -405,6 +405,11 @@
 	padding-top: 0;
 	border-top: 0;
 }
+/* The next part brings its own rule: a list or switch that ends right above it does not add one. */
+.admin-workbench .policy-switch:has(+ :is(.sc-panel, .mod-center)),
+.admin-workbench .admin-people:has(+ .sc-panel) .admin-user-item:last-child {
+	border-bottom: 0;
+}
 .admin-workbench .sc-panel :is(h2, h3) {
 	margin: 0;
 	color: var(--w-text);

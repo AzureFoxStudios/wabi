@@ -243,6 +243,10 @@
 		padding: 0;
 		border: 0;
 	}
+	.w-srow__label {
+		color: var(--w-text);
+		font: var(--w-t-label);
+	}
 	.now,
 	.warn {
 		color: var(--w-text);

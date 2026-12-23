@@ -11,7 +11,7 @@
 
 <article class="own-case" class:closed={status === 'resolved' || status === 'dismissed'}>
 	<header>
-		<span class="own-case__status">{$_('mod.status_' + status)}</span>
+		<span class="own-case__status {status}">{$_('mod.status_' + status)}</span>
 		<strong>{reason}</strong>
 	</header>
 	<p>{$_('mod.own_case_note')}</p>
@@ -20,7 +20,7 @@
 <style>
 	.own-case {
 		min-width: 0;
-		padding: 16px 0;
+		padding: 20px 0;
 		border-top: var(--w-bw) solid var(--w-line);
 		color: var(--w-text);
 	}
@@ -39,11 +39,17 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 		color: var(--w-text);
-		font: var(--w-t-ui);
+		font: var(--w-t-label);
 	}
+	/* The same mark as on a report that is somebody else's. */
 	.own-case__status {
 		color: var(--w-text);
-		text-transform: capitalize;
+		font: var(--w-t-micro);
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+	.own-case__status.open {
+		color: var(--w-warn);
 	}
 	p {
 		max-width: 62ch;
