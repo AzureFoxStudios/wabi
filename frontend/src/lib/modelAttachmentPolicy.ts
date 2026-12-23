@@ -110,24 +110,3 @@ export function routeModelAsset(asset: ModelAsset, target: ModelDestination, por
   ports.select(asset);
   if (target.kind === 'dock') ports.showDock(); else ports.showWorkspace();
 }
-export function clampModelMenu(x: number, y: number, width: number, height: number, viewportWidth: number, viewportHeight: number): { left: number; top: number } {
-  const pad = 8;
-  const right = Math.max(pad, viewportWidth - width - pad);
-  const bottom = Math.max(pad, viewportHeight - height - pad);
-  return { left: Math.max(pad, Math.min(Number.isFinite(x) ? x : pad, right)), top: Math.max(pad, Math.min(Number.isFinite(y) ? y : pad, bottom)) };
-}
-
-/** Keep Tab navigation within the action popup, skipping disabled actions. */
-export function trapModelMenuTab(event: KeyboardEvent, container: HTMLElement): void {
-  if (event.key !== 'Tab') return;
-  const items = Array.from(container.querySelectorAll<HTMLElement>('button:not([disabled]), select:not([disabled]), a[href]'))
-    .filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
-  if (items.length === 0) { event.preventDefault(); container.focus(); return; }
-  const first = items[0], last = items[items.length - 1];
-  const active = container.ownerDocument.activeElement;
-  if (event.shiftKey && (active === first || !container.contains(active))) {
-    event.preventDefault(); last.focus();
-  } else if (!event.shiftKey && (active === last || !container.contains(active))) {
-    event.preventDefault(); first.focus();
-  }
-}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import './payments.css';
 	import { _ } from '$lib/i18n';
 	import BaseModal from '../components/BaseModal.svelte';
 	import {
@@ -156,6 +157,7 @@
 </script>
 
 <BaseModal
+	padded
 	{isOpen}
 	onClose={onClose}
 	width="720px"
@@ -163,13 +165,13 @@
 	title={config?.headline || $_('donation.default_title')}
 	subtitle={config?.description || $_('donation.default_subtitle')}
 >
-	<div class="sheet-body">
+	<div class="pay">
 		{#if loading}
 			<p class="hint">{$_('donation.loading')}</p>
 		{/if}
 
 		{#if error}
-			<p class="error">{error}</p>
+			<p class="error" role="alert">{error}</p>
 		{/if}
 
 		{#if config && !config.enabled}
@@ -181,12 +183,12 @@
 		{/if}
 
 		{#if totals.length > 0}
-			<div class="totals-card">
-				<h3>{$_('donation.verified')}</h3>
+			<div class="ledger">
+				<h3 class="w-kicker">{$_('donation.verified')}</h3>
 				<ul>
 					{#each totals as total (total.currency)}
 						<li>
-							<span>{formatMinorAmount(total.amountMinor, total.currency)}</span>
+							<span class="sum">{formatMinorAmount(total.amountMinor, total.currency)}</span>
 							<small>{total.paymentCount === 1 ? $_('donation.completed_one') : $_('donation.completed_many', { values: { count: total.paymentCount } })}</small>
 						</li>
 					{/each}
@@ -195,12 +197,12 @@
 		{/if}
 
 		{#if offlineTotals.length > 0}
-			<div class="totals-card">
-				<h3>{$_('offline_donations.title')}</h3>
+			<div class="ledger">
+				<h3 class="w-kicker">{$_('offline_donations.title')}</h3>
 				<ul>
 					{#each offlineTotals as total (total.currency)}
 						<li>
-							<span>{formatMinorAmount(total.amountMinor, total.currency)}</span>
+							<span class="sum">{formatMinorAmount(total.amountMinor, total.currency)}</span>
 							<small>{total.paymentCount === 1 ? $_('donation.recorded_one') : $_('donation.recorded_many', { values: { count: total.paymentCount } })}</small>
 						</li>
 					{/each}
@@ -213,19 +215,19 @@
 		{/if}
 
 		{#if recentDonations.length > 0}
-			<div class="totals-card">
-				<h3>{$_('donation.recent_title')}</h3>
+			<div class="ledger">
+				<h3 class="w-kicker">{$_('donation.recent_title')}</h3>
 				<ul>
 					{#each recentDonations as donation (donation.intentId)}
 						<li>
-							<div class="ledger-copy">
+							<div>
 								<strong>{donation.donorLabel}</strong>
 								<small>{formatRelativeTime(donation.refundedAt || donation.completedAt || donation.createdAt)}</small>
 							</div>
-							<div class="ledger-value">
-								<span>{formatMinorAmount(donation.amountMinor, donation.currency)}</span>
+							<div>
+								<span class="sum">{formatMinorAmount(donation.amountMinor, donation.currency)}</span>
 								{#if donation.status === 'refunded'}
-									<small class="refund-pill">{$_('donation.refunded')}</small>
+									<small class="w-tag">{$_('donation.refunded')}</small>
 								{/if}
 							</div>
 						</li>
@@ -235,19 +237,19 @@
 		{/if}
 
 		{#if recentOfflineDonations.length > 0}
-			<div class="totals-card">
-				<h3>{$_('donation.recent_offline_title')}</h3>
+			<div class="ledger">
+				<h3 class="w-kicker">{$_('donation.recent_offline_title')}</h3>
 				<ul>
 					{#each recentOfflineDonations as donation (donation.settlementId)}
 						<li>
-							<div class="ledger-copy">
+							<div>
 								<strong>{donation.donorLabel}</strong>
 								<small>{formatRelativeTime(donation.voidedAt || donation.completedAt || donation.createdAt)}</small>
 							</div>
-							<div class="ledger-value">
-								<span>{formatMinorAmount(donation.amountMinor, donation.currency)}</span>
+							<div>
+								<span class="sum">{formatMinorAmount(donation.amountMinor, donation.currency)}</span>
 								{#if donation.status === 'voided'}
-									<small class="refund-pill">{$_('donation.voided')}</small>
+									<small class="w-tag">{$_('donation.voided')}</small>
 								{:else}
 									<small>{$_('user.status.offline')}</small>
 								{/if}
@@ -259,11 +261,11 @@
 		{/if}
 
 		{#if config?.enabled}
-			<div class="donation-card">
+			<div class="block">
 				{#if config.suggestedAmountsMinor.length > 0}
-					<div class="suggestions">
+					<div class="routes">
 						{#each config.suggestedAmountsMinor as amountMinor (amountMinor)}
-							<button class="chip" onclick={() => chooseSuggestedAmount(amountMinor)}>
+							<button type="button" class="route sum" aria-pressed={amountInput === minorToMajorInput(amountMinor, config?.currency || 'USD')} onclick={() => chooseSuggestedAmount(amountMinor)}>
 								{formatMinorAmount(amountMinor, config.currency)}
 							</button>
 						{/each}
@@ -272,7 +274,7 @@
 
 				<label>
 					<span>{$_('donation.amount_label')}</span>
-					<input type="text" bind:value={amountInput} placeholder="10.00" inputmode="decimal" />
+					<input class="w-field amount" type="text" bind:value={amountInput} placeholder="10.00" inputmode="decimal" />
 				</label>
 
 				<p class="hint">
@@ -282,9 +284,9 @@
 					<code>{donationRouteMethod?.label || config.methodId || $_('donation.unset')}</code>
 				</p>
 
-				<div class="actions">
+				<div class="buttons">
 					<button
-						class="action primary"
+						class="w-btn w-btn--primary"
 						onclick={handleDonate}
 						disabled={!donationRouteReady}
 					>
@@ -296,155 +298,3 @@
 	</div>
 </BaseModal>
 
-<style>
-	.sheet-body {
-		padding: 0.75rem 1.5rem 1.5rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.9rem;
-	}
-
-	.totals-card,
-	.donation-card {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.13));
-		border-radius: var(--radius-lg, 0.75rem);
-		padding: 0.9rem;
-		background: var(--surface-raised, rgba(255, 255, 255, 0.03));
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.totals-card h3 {
-		margin: 0;
-		font-size: 1rem;
-	}
-
-	.totals-card ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 0.45rem;
-	}
-
-	.totals-card li {
-		display: flex;
-		justify-content: space-between;
-		gap: 1rem;
-		font-size: 0.88rem;
-	}
-
-	.totals-card small {
-		color: var(--text-secondary);
-	}
-
-	.ledger-copy,
-	.ledger-value {
-		display: flex;
-		flex-direction: column;
-		gap: 0.15rem;
-	}
-
-	.ledger-value {
-		align-items: flex-end;
-	}
-
-	.refund-pill {
-		color: var(--color-warning, #ffd700);
-	}
-
-	.suggestions {
-		display: flex;
-		gap: 0.5rem;
-		flex-wrap: wrap;
-	}
-
-	.chip,
-	.action {
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.18));
-		border-radius: var(--radius-md, 0.55rem);
-		background: var(--surface-button, rgba(255, 255, 255, 0.04));
-		color: var(--text-heading);
-		padding: 0.5rem 0.8rem;
-		cursor: pointer;
-		font-size: 0.86rem;
-		transition: background var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			border-color var(--duration-fast, 150ms) var(--ease-out, ease-out),
-			transform var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	.chip:hover:not(:disabled),
-	.action:hover:not(:disabled) {
-		background: var(--surface-hover, rgba(255, 255, 255, 0.08));
-		border-color: rgba(255, 255, 255, 0.3);
-	}
-
-	.chip:active:not(:disabled),
-	.action:active:not(:disabled) {
-		transform: scale(0.97);
-	}
-
-	.chip:focus-visible,
-	.action:focus-visible {
-		outline: 2px solid rgba(0, 210, 255, 0.55);
-		outline-offset: 2px;
-	}
-
-	.action.primary {
-		background: rgba(0, 210, 255, 0.18);
-		border-color: rgba(0, 210, 255, 0.45);
-	}
-
-	.action.primary:hover:not(:disabled) {
-		background: rgba(0, 210, 255, 0.28);
-	}
-
-	.action:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
-
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-		font-size: 0.82rem;
-		color: var(--text-secondary);
-	}
-
-	input {
-		background: var(--surface-input, rgba(255, 255, 255, 0.05));
-		border: 1px solid var(--border-default, rgba(255, 255, 255, 0.12));
-		border-radius: var(--radius-md, 0.55rem);
-		padding: 0.55rem 0.65rem;
-		color: var(--text-heading);
-		font-size: 0.9rem;
-		transition: border-color var(--duration-fast, 150ms) var(--ease-out, ease-out);
-	}
-
-	input:focus-visible {
-		outline: none;
-		border-color: rgba(0, 210, 255, 0.55);
-		box-shadow: 0 0 0 2px rgba(0, 210, 255, 0.18);
-	}
-
-	.actions {
-		display: flex;
-		gap: 0.6rem;
-		flex-wrap: wrap;
-	}
-
-	.hint {
-		margin: 0;
-		font-size: 0.84rem;
-		color: var(--text-secondary);
-	}
-
-	.error {
-		margin: 0;
-		color: var(--color-danger, #ef4444);
-		font-size: 0.84rem;
-	}
-</style>

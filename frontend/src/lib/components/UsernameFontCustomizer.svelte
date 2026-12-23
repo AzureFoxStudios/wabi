@@ -9,6 +9,13 @@
 	} from '$lib/profileDesign';
 	import { saveProfilePatch } from '$lib/profileSave';
 	import ProfileName from '$lib/components/ProfileName.svelte';
+	import { inkFor } from '$lib/theme/identity';
+	import SettingsRange from './settings/SettingsRange.svelte';
+	import ColorField from './ui/ColorField.svelte';
+	import Icon from './ui/Icon.svelte';
+	import Segmented from './ui/Segmented.svelte';
+	import Select from './ui/Select.svelte';
+	import Switch from './ui/Switch.svelte';
 
 	const families = ['Arial', 'Georgia', 'Times New Roman', 'Comic Sans MS', 'Courier New', 'Trebuchet MS', 'Verdana', 'Impact', 'Palatino', 'Helvetica'];
 	const sizes = [{ value: '0.9em', label: $_('upf.size_small') }, { value: '1em', label: $_('upf.size_medium') }, { value: '1.2em', label: $_('upf.size_large') }, { value: '1.4em', label: $_('upf.size_xl') }];
@@ -26,6 +33,7 @@
 	let loadedIdentity = $state('');
 	let importInput: HTMLInputElement;
 	let studioHeading: HTMLHeadingElement;
+	let editing = $state(false);
 	const font = $derived<EditableUsernameFont>({ family, size, weight, style: fontStyle, preset: legacyPreset, ...(designEnabled ? { design: { ...design } } : {}) });
 	const previewName = $derived($currentUser?.username || $_('upf.your_name'));
 
@@ -99,103 +107,228 @@
 	}
 </script>
 
-<section class="profile-design-studio" aria-labelledby="profile-design-heading">
-	<div class="studio-heading">
-		<div><p class="studio-kicker">{$_('upf.kicker')}</p><h3 id="profile-design-heading" bind:this={studioHeading} tabindex="-1">{$_('upf.heading')}</h3><p class="studio-hint">{$_('upf.intro')}</p></div>
-		<span class="studio-free-label">{$_('upf.free')}</span>
-	</div>
-	<div class="studio-presets" aria-label={$_('upf.starting_designs')}>
+{#snippet stamp(large: boolean)}
+	<span class="stamp" class:stamp--large={large} style={$inkFor($currentUser?.color)} aria-hidden="true">{previewName.charAt(0).toUpperCase()}</span>
+{/snippet}
+
+<section class="studio" aria-labelledby="profile-design-heading">
+	<!-- The page above already shows this title; "Use design" in the artwork guide lands here. -->
+	<h3 class="sr-only" id="profile-design-heading" bind:this={studioHeading} tabindex="-1">{$_('upf.heading')}</h3>
+	<p class="note">{$_('upf.intro')}</p>
+
+	<div class="presets" role="group" aria-label={$_('upf.starting_designs')}>
 		{#each CREATOR_PRESETS as preset (preset.id)}
-			<button type="button" class="studio-preset" class:selected={isPresetSelected(preset)} aria-pressed={isPresetSelected(preset)} onclick={() => applyPreset(preset)} aria-label={$_('upf.use_preset', { values: { label: preset.label } })} title={preset.description}>
+			<button type="button" class="preset" aria-pressed={isPresetSelected(preset)} onclick={() => applyPreset(preset)} aria-label={$_('upf.use_preset', { values: { label: preset.label } })} title={preset.description}>
 				<ProfileName username={previewName} font={{ family: 'inherit', size: '1em', weight: '600', style: 'normal', preset: 'none', design: preset.design }} color={$currentUser?.color} preview={true} />
-				<span>{preset.label}{#if isPresetSelected(preset)} · {$_('upf.in_use')}{/if}</span>
+				<span class="preset-name">{preset.label}</span>
 			</button>
 		{/each}
 	</div>
-	<div class="studio-workbench">
 
-		<div class="studio-preview-stack" aria-label={$_('upf.live_previews')}>
-			<p class="studio-kicker">{$_('upf.in_context')}</p>
-			<div class="studio-preview studio-chat"><span class="studio-avatar" aria-hidden="true">{previewName.charAt(0).toUpperCase()}</span><div><div class="studio-preview-name"><ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /><span class="studio-timestamp">12:34</span></div><p>{$_('upf.sample_message')}</p><span class="studio-context">{$_('upf.ctx_messages')}</span></div></div>
-			<div class="studio-preview studio-person"><span class="studio-avatar" aria-hidden="true">{previewName.charAt(0).toUpperCase()}</span><div><ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /><span class="studio-context">{$_('upf.ctx_people')}</span></div></div>
-			<div class="studio-preview studio-profile"><span class="studio-avatar" aria-hidden="true">{previewName.charAt(0).toUpperCase()}</span><ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /><span class="studio-context">{$_('upf.ctx_profile')}</span></div>
-			<p class="studio-hint">{$_('upf.previews_note')}</p>
+	<!-- The draft where people will meet it: in a message, in the people list, on the profile card. -->
+	<div class="previews" role="group" aria-label={$_('upf.live_previews')}>
+		<div class="preview">
+			<span class="w-kicker">{$_('upf.ctx_messages')}</span>
+			<div class="line">{@render stamp(false)}<div><ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /> <span class="time">12:34</span><p>{$_('upf.sample_message')}</p></div></div>
+		</div>
+		<div class="preview">
+			<span class="w-kicker">{$_('upf.ctx_people')}</span>
+			<div class="line line--middle">{@render stamp(false)}<ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /></div>
+		</div>
+		<div class="preview">
+			<span class="w-kicker">{$_('upf.ctx_profile')}</span>
+			<div class="line line--middle">{@render stamp(true)}<ProfileName username={previewName} {font} color={$currentUser?.color} preview={true} /></div>
 		</div>
 	</div>
-	<details class="studio-advanced"><summary>{$_('upf.customize')}</summary>
-		<div class="studio-controls">
-			<label class="studio-wide">{$_('upf.design_title')}<input maxlength="80" bind:value={title} aria-label={$_('upf.design_title')} /></label>
-			<label>{$_('upf.font')}<select bind:value={family} onchange={typographyChanged}><option value="inherit">{$_('upf.app_default')}</option>{#each families as item}<option value={item}>{item}</option>{/each}</select></label>
-			<label>{$_('upf.size')}<select bind:value={size} onchange={typographyChanged}>{#each sizes as item}<option value={item.value}>{item.label}</option>{/each}</select></label>
-			<label>{$_('upf.weight')}<select bind:value={weight} onchange={typographyChanged}><option value="400">{$_('upf.regular')}</option><option value="500">{$_('upf.size_medium')}</option><option value="600">{$_('upf.semibold')}</option><option value="700">{$_('upf.bold')}</option></select></label>
-			<label>{$_('upf.style')}<select bind:value={fontStyle} onchange={typographyChanged}><option value="normal">{$_('upf.normal')}</option><option value="italic">{$_('upf.italic')}</option></select></label>
-			<label class="studio-wide studio-check"><input type="checkbox" checked={designEnabled} onchange={(event) => { designEnabled = event.currentTarget.checked; typographyChanged(); }} /> {$_('upf.use_editable')}</label>
-			{#if !designEnabled}<p class="studio-hint studio-wide">{$_('upf.kept_note')}</p>{/if}
-			<label class="studio-wide">{$_('upf.effect')}<select bind:value={design.effect} onchange={changed}><option value="solid">{$_('upf.fx_solid')}</option><option value="gradient">{$_('upf.gradient')}</option><option value="glow">{$_('upf.fx_glow')}</option><option value="shimmer">{$_('upf.fx_shimmer')}</option></select></label>
-			<label>{$_('upf.name_color')}<input type="color" bind:value={design.color} oninput={changed} /></label>
-			<label>{$_('upf.color2')}<input type="color" bind:value={design.color2} oninput={changed} /></label>
-			<label class="studio-wide">{$_('upf.angle')} <span>{Math.round(design.angle)}°</span><input type="range" min="0" max="360" step="1" bind:value={design.angle} oninput={changed} /></label>
-			<label class="studio-wide">{$_('upf.glow')} <span>{design.glow} px</span><input type="range" min="0" max="12" step="1" bind:value={design.glow} oninput={changed} /></label>
-			{#if design.effect === 'shimmer'}<label class="studio-wide">{$_('upf.anim_cycle')} <span>{$_('upf.seconds', { values: { count: design.animationSeconds } })}</span><input type="range" min="4" max="20" step="1" bind:value={design.animationSeconds} oninput={changed} /></label>{/if}
-			<label class="studio-wide">{$_('upf.nameplate')}<select bind:value={design.plate} onchange={changed}><option value="none">{$_('upf.none')}</option><option value="solid">{$_('upf.plate_solid')}</option><option value="gradient">{$_('upf.gradient')}</option><option value="outline">{$_('upf.outline')}</option></select></label>
+	<p class="note">{$_('upf.previews_note')}</p>
+
+	<button type="button" class="w-disclosure" aria-expanded={editing} onclick={() => (editing = !editing)}>
+		<Icon name="chevRight" size={16} />
+		{$_('upf.customize')}
+	</button>
+	{#if editing}
+		<div class="w-srows">
+			<div class="w-srow">
+				<div class="w-srow__text"><label class="w-srow__label" for="name-design-title">{$_('upf.design_title')}</label></div>
+				<div class="w-srow__control"><input id="name-design-title" class="w-field" maxlength="80" bind:value={title} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label">{$_('upf.font')}</p></div>
+				<div class="w-srow__control"><Select ariaLabel={$_('upf.font')} align="end" value={family} options={[{ value: 'inherit', label: $_('upf.app_default') }, ...families.map((item) => ({ value: item, label: item }))]} onchange={(value) => { family = value; typographyChanged(); }} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label">{$_('upf.size')}</p></div>
+				<div class="w-srow__control"><Segmented label={$_('upf.size')} value={size} options={sizes} onchange={(value) => { size = value; typographyChanged(); }} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label">{$_('upf.weight')}</p></div>
+				<div class="w-srow__control"><Segmented label={$_('upf.weight')} value={weight} options={[{ value: '400', label: $_('upf.regular') }, { value: '500', label: $_('upf.size_medium') }, { value: '600', label: $_('upf.semibold') }, { value: '700', label: $_('upf.bold') }]} onchange={(value) => { weight = value; typographyChanged(); }} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label" id="name-design-italic">{$_('upf.italic')}</p></div>
+				<div class="w-srow__control"><Switch labelledby="name-design-italic" checked={fontStyle === 'italic'} onchange={(on: boolean) => { fontStyle = on ? 'italic' : 'normal'; typographyChanged(); }} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label" id="name-design-on">{$_('upf.use_editable')}</p>{#if !designEnabled}<p class="w-srow__hint">{$_('upf.kept_note')}</p>{/if}</div>
+				<div class="w-srow__control"><Switch labelledby="name-design-on" checked={designEnabled} onchange={(on: boolean) => { designEnabled = on; typographyChanged(); }} /></div>
+			</div>
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label">{$_('upf.effect')}</p></div>
+				<div class="w-srow__control"><Segmented label={$_('upf.effect')} value={design.effect} options={[{ value: 'solid', label: $_('upf.fx_solid') }, { value: 'gradient', label: $_('upf.gradient') }, { value: 'glow', label: $_('upf.fx_glow') }, { value: 'shimmer', label: $_('upf.fx_shimmer') }]} onchange={(value) => { design.effect = value as NameStyleDesign['effect']; changed(); }} /></div>
+			</div>
+			{@render color($_('upf.name_color'), design.color, (value) => (design.color = value))}
+			{#if design.effect === 'gradient' || design.effect === 'shimmer'}
+				{@render color($_('upf.color2'), design.color2, (value) => (design.color2 = value))}
+				<SettingsRange id="name-design-angle" label={$_('upf.angle')} text={`${Math.round(design.angle)}°`} value={design.angle} min={0} max={360} step={1} sub oninput={(value) => { design.angle = value; changed(); }} />
+			{/if}
+			{#if design.effect === 'glow'}
+				<SettingsRange id="name-design-glow" label={$_('upf.glow')} text={`${design.glow} px`} value={design.glow} min={0} max={12} step={1} sub oninput={(value) => { design.glow = value; changed(); }} />
+			{/if}
+			{#if design.effect === 'shimmer'}
+				<SettingsRange id="name-design-cycle" label={$_('upf.anim_cycle')} text={$_('upf.seconds', { values: { count: design.animationSeconds } })} value={design.animationSeconds} min={4} max={20} step={1} sub oninput={(value) => { design.animationSeconds = value; changed(); }} />
+			{/if}
+			<div class="w-srow">
+				<div class="w-srow__text"><p class="w-srow__label">{$_('upf.nameplate')}</p></div>
+				<div class="w-srow__control"><Segmented label={$_('upf.nameplate')} value={design.plate} options={[{ value: 'none', label: $_('upf.none') }, { value: 'solid', label: $_('upf.plate_solid') }, { value: 'gradient', label: $_('upf.gradient') }, { value: 'outline', label: $_('upf.outline') }]} onchange={(value) => { design.plate = value as NameStyleDesign['plate']; changed(); }} /></div>
+			</div>
 			{#if design.plate !== 'none'}
-				<label>{$_('upf.plate_color')}<input type="color" bind:value={design.plateColor} oninput={changed} /></label>
-				<label>{$_('upf.plate_color2')}<input type="color" bind:value={design.plateColor2} oninput={changed} /></label>
-				<label class="studio-wide">{$_('upf.plate_opacity')} <span>{Math.round(design.plateOpacity * 100)}%</span><input type="range" min="0" max="1" step="0.05" bind:value={design.plateOpacity} oninput={changed} /></label>
+				{@render color($_('upf.plate_color'), design.plateColor, (value) => (design.plateColor = value))}
+				{#if design.plate === 'gradient'}{@render color($_('upf.plate_color2'), design.plateColor2, (value) => (design.plateColor2 = value))}{/if}
+				<SettingsRange id="name-design-opacity" label={$_('upf.plate_opacity')} text={`${Math.round(design.plateOpacity * 100)}%`} value={design.plateOpacity} min={0} max={1} step={0.05} sub oninput={(value) => { design.plateOpacity = value; changed(); }} />
 			{/if}
 		</div>
-		<div class="studio-actions"><button type="button" class="action-btn secondary" onclick={downloadDesign}>{$_('upf.export')}</button><button type="button" class="action-btn secondary" onclick={() => importInput?.click()}>{$_('upf.import')}</button><input bind:this={importInput} type="file" accept=".json,application/json" class="hidden-file-input" onchange={importDesign} /></div>
-	</details>
-	<div class="studio-actions"><button type="button" class="action-btn" disabled={saving} onclick={saveDesign}>{saving ? $_('upf.saving_btn') : $_('upf.save_style')}</button><button type="button" class="action-btn secondary" disabled={saving} onclick={resetDraft}>{$_('upf.start_plain')}</button></div>
-	{#if feedback}<p class="studio-feedback" role="status">{feedback}</p>{/if}
-	{#if error}<p class="studio-error" role="alert">{error}</p>{/if}
+	{/if}
+
+	<div class="actions">
+		<button type="button" class="w-btn w-btn--primary" disabled={saving} onclick={saveDesign}>{saving ? $_('upf.saving_btn') : $_('upf.save_style')}</button>
+		<button type="button" class="w-btn w-btn--quiet" onclick={downloadDesign}><Icon name="download" size={16} />{$_('upf.export')}</button>
+		<button type="button" class="w-btn w-btn--quiet" onclick={() => importInput?.click()}><Icon name="upload" size={16} />{$_('upf.import')}</button>
+		<input bind:this={importInput} type="file" accept=".json,application/json" hidden onchange={importDesign} />
+		<button type="button" class="w-btn w-btn--quiet last" disabled={saving} onclick={resetDraft}>{$_('upf.start_plain')}</button>
+	</div>
+	{#if feedback}<p class="note" role="status">{feedback}</p>{/if}
+	{#if error}<p class="note note--error" role="alert">{error}</p>{/if}
 </section>
 
+{#snippet color(label: string, value: string, set: (value: string) => void)}
+	<div class="w-srow settings-srow--sub">
+		<div class="w-srow__text"><p class="w-srow__label">{label}</p></div>
+		<div class="w-srow__control"><ColorField {label} {value} oninput={(next) => { set(next); changed(); }} /></div>
+	</div>
+{/snippet}
+
 <style>
-	.profile-design-studio { display: grid; gap: 1rem; min-width: 0; }
-	.studio-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
-	.studio-heading h3 { margin: 0 0 0.4rem; }
-	.studio-kicker { margin: 0 0 0.45rem; color: var(--text-secondary); font-size: 0.7rem; font-weight: 750; text-transform: uppercase; letter-spacing: 0.07em; }
-	.studio-hint { margin: 0; color: var(--text-secondary); font-size: 0.8rem; line-height: 1.5; }
-	.studio-free-label { flex-shrink: 0; padding: 0.35rem 0.55rem; background: var(--surface-raised); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-secondary); font-size: 0.7rem; }
-	.studio-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(8px * var(--w-rs, 1)); overflow: hidden; }
-	.studio-preset { display: grid; gap: 0.7rem; justify-items: start; min-width: 0; min-height: 80px; padding: 0.8rem; border: 0; border-right: var(--w-bw, 1px) solid var(--w-line); border-radius: 0; background: var(--surface-raised); color: var(--text-heading); cursor: pointer; overflow: hidden; }
-	.studio-preset:hover, .studio-preset.selected { border-color: var(--accent-primary-color); }
-	.studio-preset.selected { box-shadow: inset 0 -2px 0 var(--w-sig); background: var(--w-accent-soft); }
-	.studio-preset > span { color: var(--w-mute); font: 500 0.66rem var(--w-mono); letter-spacing: .06em; text-transform: uppercase; }
-	.studio-workbench { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(230px, 0.9fr); gap: 1rem; align-items: start; }
-	.studio-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; }
-	.studio-controls label { display: grid; gap: 0.3rem; color: var(--text-secondary); font-size: 0.78rem; font-weight: 650; min-width: 0; }
-	.studio-controls label > span { color: var(--text-muted); font-size: 0.72rem; font-weight: 500; }
-	.studio-wide { grid-column: 1 / -1; }
-	.studio-controls .studio-check { display: flex; align-items: center; }
-	.studio-controls .studio-check input { width: auto; min-height: 0; }
-	.studio-controls :is(select, input:not([type='range'])) { min-width: 0; width: 100%; max-width: none; min-height: 38px; padding: 0.45rem 0.55rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-heading); background: var(--surface-base); box-sizing: border-box; }
-	.studio-controls input[type='color'] { padding: 3px; cursor: pointer; }
-	.studio-controls input[type='range'] { width: 100%; accent-color: var(--accent-primary-color); }
-	.studio-preview-stack { display: grid; gap: 0.7rem; position: sticky; top: 0.5rem; }
-	.studio-preview { min-width: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-raised); padding: 1rem; display: flex; gap: 0.7rem; align-items: start; }
-	.studio-preview > div { min-width: 0; }
-	.studio-preview p { font-size: 0.8rem; margin: 0.35rem 0; color: var(--text-primary); }
-	.studio-avatar { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; background: var(--surface-sunken); color: var(--text-heading); border-radius: 50%; font-weight: 700; }
-	.studio-preview-name { display: flex; align-items: baseline; gap: 0.45rem; flex-wrap: wrap; }
-	.studio-timestamp, .studio-context { color: var(--text-muted); font-size: 0.67rem; }
-	.studio-context { display: block; margin-top: 0.45rem; }
-	.studio-profile { flex-direction: column; background: linear-gradient(180deg, var(--surface-sunken), var(--surface-raised)); }
-	.studio-profile .studio-avatar { width: 44px; height: 44px; }
-	.studio-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-	.studio-feedback, .studio-error { margin: 0; font-size: 0.8rem; }
-	.studio-feedback { color: var(--text-secondary); }
-	.studio-error { color: var(--color-danger); }
-	.studio-viewer-controls { padding-top: 0.9rem; border-top: 1px solid var(--border-subtle); }
-	.studio-viewer-controls summary { cursor: pointer; font-size: 0.85rem; font-weight: 650; margin-bottom: 0.65rem; }
-	.studio-viewer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.8rem; }
-	.studio-viewer-grid label { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; color: var(--text-secondary); }
-	@media (max-width: 760px) { .studio-workbench { grid-template-columns: minmax(0, 1fr); } .studio-preview-stack { position: static; } .studio-heading { flex-direction: column; gap: 0.5rem; } }
-	@media (max-width: 420px) { .studio-viewer-grid { grid-template-columns: 1fr; } .studio-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-	.studio-workbench { grid-template-columns: minmax(0, 1fr); }
-	.studio-preview-stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); position: static; }
-	.studio-preview-stack > .studio-kicker, .studio-preview-stack > .studio-hint { grid-column: 1 / -1; }
-	.studio-advanced summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text-heading); }
-	.studio-advanced .studio-controls { margin-top: 12px; }
+	.studio {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		min-width: 0;
+	}
+	h3,
+	p {
+		margin: 0;
+	}
+	.note {
+		max-width: 68ch;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		text-wrap: pretty;
+	}
+	.note--error {
+		color: var(--w-danger);
+	}
+
+	/* Presets: a strip of names between two rules; the chosen one is underlined. */
+	.presets {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.preset {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+		min-width: 0;
+		padding: 14px 12px 12px;
+		overflow: hidden;
+		border: 0;
+		border-bottom: var(--w-bw) solid var(--w-line);
+		background: transparent;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+		text-align: left;
+		cursor: pointer;
+	}
+	.preset:hover {
+		background: color-mix(in srgb, var(--w-raise) 60%, transparent);
+	}
+	.preset[aria-pressed='true'] {
+		background: var(--w-raise);
+		box-shadow: inset 0 -2px 0 var(--w-sig);
+	}
+	.preset:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: -2px;
+	}
+	.preset-name {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+
+	.previews {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+		gap: 20px 28px;
+		padding: 4px 0;
+	}
+	.preview {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+	}
+	.line {
+		display: flex;
+		gap: 12px;
+		min-width: 0;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+	}
+	.line--middle {
+		align-items: center;
+	}
+	.line p {
+		margin-top: 2px;
+		font: var(--w-t-small);
+	}
+	.time {
+		color: var(--w-mute);
+		font: var(--w-t-mono);
+	}
+	.stamp {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: var(--w-avr, 50%);
+		background: var(--disc, var(--w-raise));
+		color: var(--on, var(--w-text));
+		font: 600 15px / 1 var(--w-serif);
+	}
+	.stamp--large {
+		width: 44px;
+		height: 44px;
+		font-size: 20px;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.last {
+		margin-left: auto;
+	}
 </style>

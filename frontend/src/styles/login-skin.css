@@ -325,9 +325,6 @@ html[data-theme='light'] .login-container .login-logo-invert {
 	margin: 16px 0 0;
 	overflow-wrap: anywhere;
 }
-.login-container .error-message--top {
-	margin: 0 0 16px;
-}
 /* Why a request never reached the server; small, selectable, wraps on phones. */
 .login-container .connection-details {
 	margin: 8px 0 0;

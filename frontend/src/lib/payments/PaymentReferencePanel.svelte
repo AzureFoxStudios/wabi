@@ -30,7 +30,7 @@
 </script>
 
 {#if isDirectReferenceDraft && !isServerDonationDraft}
-	<div class="intent-card">
+	<div class="block">
 		<h3>{directReferenceTitle}</h3>
 		{#if accountLinksLoading}
 			<p class="hint">{$_('payment_ref.loading_saved', { values: { title: directReferenceTitle.toLowerCase() } })}</p>
@@ -46,9 +46,9 @@
 			</p>
 		{/if}
 		{#if !selectedAccountLink || showCustomCustomerRef}
-			<label class="wide-field">
+			<label>
 				<span>{directReferenceTitle}</span>
-				<input
+				<input class="w-field"
 					type="text"
 					bind:value={customerRef}
 					maxlength="120"
@@ -56,19 +56,19 @@
 				/>
 			</label>
 		{/if}
-		<div class="actions">
+		<div class="buttons">
 			{#if selectedAccountLink}
-				<button class="action" onclick={() => (showCustomCustomerRef = !showCustomCustomerRef)}>
+				<button class="w-btn" onclick={() => (showCustomCustomerRef = !showCustomCustomerRef)}>
 					{showCustomCustomerRef ? $_('payment_ref.use_saved_promptpay') : $_('payment_ref.use_different')}
 				</button>
 			{/if}
-			<button class="action" onclick={() => onManageConnections?.()}>
+			<button class="w-btn" onclick={() => onManageConnections?.()}>
 				{selectedAccountLink ? $_('payment_ref.edit_saved') : $_('payment_ref.add', { values: { title: directReferenceTitle } })}
 			</button>
 		</div>
 	</div>
 {:else}
-	<div class="intent-card">
+	<div class="block">
 		<h3>{$_('payment_ref.saved_heading')}</h3>
 		{#if accountLinksLoading}
 			<p class="hint">{$_('payment_ref.loading_refs')}</p>
@@ -83,22 +83,22 @@
 				{$_('payment_ref.none_attached')}
 			</p>
 		{/if}
-		<div class="actions">
-			<button class="action" onclick={() => onManageConnections?.()}>
+		<div class="buttons">
+			<button class="w-btn" onclick={() => onManageConnections?.()}>
 				{selectedAccountLink ? $_('payment_ref.manage_saved') : $_('payment_ref.add_in_settings')}
 			</button>
 		</div>
 	</div>
 
-	<div class="intent-card">
-		<label class="checkbox-row">
+	<div class="block">
+		<label class="check">
 			<input type="checkbox" bind:checked={showCustomCustomerRef} />
 			<span>{$_('payment_ref.one_off_toggle')}</span>
 		</label>
 		{#if showCustomCustomerRef}
-			<label class="wide-field">
+			<label>
 				<span>{$_('payment_ref.one_off_label')}</span>
-				<input
+				<input class="w-field"
 					type="text"
 					bind:value={customerRef}
 					maxlength="120"

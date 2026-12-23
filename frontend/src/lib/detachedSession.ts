@@ -1,0 +1,148 @@
+/**
+ * The session of a window opened from the main one (/detached). It holds an access token lent by
+ * the main window and nothing that could renew it. A browser that remembers the sign-in is the
+ * exception: its tabs already share the session and take turns renewing it, so such a pop-up is an
+ * ordinary tab and keeps working after the first one is closed.
+ */
+import { get, writable } from 'svelte/store';
+import { borrowSessionFrom, dropCopiedRefreshTokens, tryRefresh } from './api/authRefresh';
+import { accountTokenSubject } from './apiRequest';
+import { installAuthKeepAlive } from './authKeepAlive';
+import { getAuthToken, getRememberedWebAuthPair, onAuthSessionCleared, setAuthToken, setTemporaryGuestSession } from './authSession';
+import { getServerUrl, normalizeServerUrl } from './serverUrl';
+import { closeSelf, connectToMain, tokenMark, type MainLink, type ToWindow } from './windowing/windowLink';
+
+/** Why this window stopped: the sign-in ended, the main window moved to another server, or it is gone. */
+type Ending = 'signed_out' | 'other_server' | 'unreachable';
+export const detachedEnded = writable<null | Ending>(null);
+/** The first reason stays on screen; only "did not answer" gives way to a better one. */
+const stopFor = (why: Ending): void => detachedEnded.update((now) => (now === null || now === 'unreachable' ? why : now));
+
+/** The main window may be renewing (15 s at most) or reloading, so ask again until then. */
+const ANSWER_MS = 17_000;
+const ASK_AGAIN_MS = 3_000;
+
+let link: MainLink | null = null;
+let requests = 0;
+const waiting = new Map<number, (message: Extract<ToWindow, { type: 'token' }>) => void>();
+/**
+ * Whose window this is, from the token it started with; undefined until it has one. The main window
+ * can change accounts without this one hearing of it, and then lends the new account's token.
+ */
+let account: string | null | undefined;
+function belongsHere(token: string): boolean {
+	const subject = accountTokenSubject(token);
+	if (account === undefined) account = subject;
+	return account === subject;
+}
+
+export function isDetachedWindow(): boolean {
+	return typeof window !== 'undefined' && window.location?.pathname === '/detached';
+}
+
+function askMain(server: string, refused: string | null): Promise<string | null> {
+	const line = link;
+	if (!line || get(detachedEnded)) return Promise.resolve(null);
+	const request = ++requests;
+	return new Promise((resolve) => {
+		const finish = (token: string | null): void => {
+			clearInterval(again);
+			clearTimeout(late);
+			waiting.delete(request);
+			resolve(token);
+		};
+		const give = (): void => {
+			stopFor('unreachable');
+			finish(null);
+		};
+		const ask = (): void => { if (!line.send({ type: 'token', id: line.id, request, server, refused: tokenMark(refused) })) give(); };
+		const again = setInterval(ask, ASK_AGAIN_MS);
+		const late = setTimeout(give, ANSWER_MS);
+		waiting.set(request, (message) => {
+			if (message.token && !belongsHere(message.token)) {
+				endSession(server);
+				return finish(null);
+			}
+			if (message.guest) setTemporaryGuestSession(true, server);
+			if (message.ended) endSession(server);
+			finish(message.token);
+		});
+		ask();
+	});
+}
+
+function endSession(server: string): void {
+	// This window's own copy only: what the browser or the system remembers belongs to the main window.
+	setAuthToken(null, server);
+	stopFor('signed_out');
+}
+
+/** Over for good: the main window forgets this one, and nothing here renews or borrows a token again. */
+function whenEnded(line: MainLink): void {
+	let over = false;
+	detachedEnded.subscribe((why) => {
+		if (!why || over) return;
+		over = true;
+		line.send({ type: 'bye', id: line.id });
+		borrowSessionFrom(askMain);
+	});
+}
+
+/**
+ * Before anything connects: get the line to the main window, say which panel this is, borrow a token.
+ *
+ * Without that line (the address was typed, or the main window is gone) this may be a tab the app
+ * already uses, so nothing it has stored is touched. It works only with a remembered sign-in.
+ */
+export async function startDetachedSession(server: string, panelId: string): Promise<void> {
+	const base = normalizeServerUrl(server) || getServerUrl();
+	const elsewhere = (): boolean => {
+		const moved = normalizeServerUrl(getServerUrl()) !== base;
+		if (moved) stopFor('other_server');
+		return moved;
+	};
+	const hello = (): void => {
+		if (link && !get(detachedEnded)) link.send({ type: 'hello', id: link.id, panelId, server: base, ...(account === undefined ? {} : { account }) });
+	};
+	link = await connectToMain((message) => {
+		if (message.type === 'token') waiting.get(message.request)?.(message);
+		else if (message.type === 'close') void closeSelf();
+		else if (message.type === 'elsewhere') stopFor('other_server');
+		else if (normalizeServerUrl(message.server) === base) endSession(base);
+	}, hello);
+	// Signed out in another window: a notice of the same sign-in clears it here too (notes/scope.ts).
+	onAuthSessionCleared((cleared) => { if (normalizeServerUrl(cleared) === base) endSession(base); });
+	window.addEventListener('storage', elsewhere);
+	const remembered = Boolean(getRememberedWebAuthPair(base));
+	if (!link) {
+		if (!elsewhere() && !remembered) stopFor('unreachable');
+		return;
+	}
+	const line = link;
+	dropCopiedRefreshTokens(remembered ? base : undefined);
+	whenEnded(line);
+	window.addEventListener('pagehide', () => { line.send({ type: 'bye', id: line.id }); });
+	// Center stage is in the main window, so what opens there is passed on.
+	window.addEventListener('wabi:navigate', (event) => {
+		const { view, channelId, scopeId, noteId } = (event as CustomEvent<{ view?: string; channelId?: string; scopeId?: string; noteId?: string }>).detail ?? {};
+		if (view) line.send({ type: 'navigate', id: line.id, detail: { view, channelId, scopeId, noteId } });
+	});
+	if (elsewhere()) return;
+	const held = getAuthToken(base);
+	if (held) account = accountTokenSubject(held);
+	hello();
+	if (remembered) return;
+	borrowSessionFrom(askMain);
+	if (!held) await tryRefresh(base);
+}
+
+/** Keep this window's own sign-in fresh, and no other, until the window stops. */
+export function keepDetachedSessionAlive(server: string): void {
+	const stop = installAuthKeepAlive(undefined, normalizeServerUrl(server) || getServerUrl());
+	detachedEnded.subscribe((why) => { if (why) stop(); });
+}
+
+/** Put this panel back beside the page; the main window closes this one. */
+export function returnToMain(): void {
+	if (!link || !link.send({ type: 'dock', id: link.id })) stopFor('unreachable');
+}

@@ -95,7 +95,7 @@ try {
 	assert.equal((await api(owner, 'GET', '/admin/policies/safety_rules_for_admins')).config.mode, 'full');
 	await admin.locator('.safety-center .toolbar button').click();
 	await admin.locator('.rules article .grid select').nth(1).selectOption('timeout');
-	await admin.locator('.rules .hint').filter({ hasText: 'all community channels' }).waitFor();
+	await admin.locator('.rules .sc-hint').filter({ hasText: 'all community channels' }).waitFor();
 	await shot(admin, 'safety-desktop');
 	for (const code of ['en', 'es', 'th']) {
 		await speak(admin, code);

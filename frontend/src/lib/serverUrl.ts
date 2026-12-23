@@ -90,6 +90,20 @@ export function getConfiguredServerUrl(): string | null {
 	return null;
 }
 
+/**
+ * The server was chosen for this window alone ("remember" off, private access): it is in this
+ * window's sessionStorage, which a new desktop window does not get. A pop-up on the web does.
+ */
+export function serverIsThisWindowsOnly(): boolean {
+	if (!browser) return false;
+	try {
+		const kept = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true' && localStorage.getItem(PERSISTED_URL_KEY);
+		return !kept && Boolean(sessionStorage.getItem(SESSION_URL_KEY));
+	} catch {
+		return false;
+	}
+}
+
 export function getConfiguredServerRememberPreference(): boolean {
 	if (!browser) return true;
 	try {

@@ -87,9 +87,9 @@
 {/if}
 
 <style>
-	.bot-log { display: grid; gap: 10px; margin-top: 18px; padding: 20px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); color: var(--w-text); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	.bot-log { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-text); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); }
 	.bot-log > .w-srow { padding-block: 0; border: 0; }
 	p { margin: 0; }
 	.is-error { color: var(--w-danger); }
-	@media (max-width: 640px) { .bot-log { padding: 14px; } }
+	@media (max-width: 640px) { .bot-log { padding: 20px 0; } }
 </style>

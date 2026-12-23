@@ -31,7 +31,7 @@
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
   import { livePresenceForUser } from '$lib/dmPresentation';
 
-  import { canOpenDetachedPanel, openDetachedPanel } from '$lib/detachedPanels';
+  import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
@@ -58,6 +58,7 @@
   let batchBusy = false;
   let batchStatus = '';
   let hubQuery = '';
+  let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
 
@@ -265,7 +266,7 @@
     ? [
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
-        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: contextMenuChannel!.id, channelName: conversationLabel(contextMenuChannel!) }) }] : [])
+        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel) }); } }] : [])
       ]
     : [];
 
@@ -485,7 +486,19 @@
         </div>
         {/if}
       {:else}
-        <p class="dm-hub-b-note">{$_('dm_hub.people_on_server')}{#if $friendships.outgoing.length > 0}<span class="w-count">{$_('dm_hub.sent_count', { values: { count: $friendships.outgoing.length } })}</span>{/if}</p>
+        <label class="w-field w-field--chrome dm-hub-find">
+          <Icon name="search" size={16} />
+          <input
+            id="friends-search"
+            type="search"
+            bind:value={friendQuery}
+            placeholder={$_('friends.search_label')}
+            aria-label={$_('friends.search_label')}
+            autocomplete="off"
+            spellcheck="false"
+            on:keydown={(event) => { if (event.key === 'Escape' && friendQuery) { event.preventDefault(); friendQuery = ''; } }}
+          />
+        </label>
       {/if}
     </div>
   </header>
@@ -499,7 +512,7 @@
             <Icon name="x" size={16} />
           </button>
         </div>
-        <PeoplePicker on:select={async (e) => handlePersonSelected(e.detail)} on:close={() => (showPeoplePicker = false)} />
+        <PeoplePicker onselect={(person) => void handlePersonSelected(person)} onclose={() => (showPeoplePicker = false)} />
         {#if pendingDmError}
           <div class="w-notice dm-hub-notice" role="alert">
             <Icon name="alert" size={16} />
@@ -606,7 +619,7 @@
       {/if}
     </div>
   {:else}
-    <FriendsPanel on:message={(event) => handlePersonSelected(event.detail)} />
+    <FriendsPanel search={friendQuery} onmessage={(person) => void handlePersonSelected(person)} />
   {/if}
 </div>
 
@@ -652,6 +665,19 @@
     height: var(--w-head-a);
     min-width: 0;
   }
+  /* As a stage of its own (the people directory) the hub keeps the stage's gutters. */
+  @container dm-hub (min-width: 600px) {
+    .dm-hub-mast {
+      padding-inline: var(--w-gutter);
+    }
+    .dm-hub-a {
+      justify-content: flex-start;
+      gap: 20px;
+    }
+    .dm-hub-find {
+      max-width: 880px;
+    }
+  }
   .dm-hub-title {
     flex: none;
     margin: 0;
@@ -696,15 +722,6 @@
   }
   .dm-hub-new {
     flex: none;
-  }
-  .dm-hub-b-note {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin: 0;
-    padding-top: 6px;
-    color: var(--w-mute);
-    font: var(--w-t-small);
   }
 
   /* ---------- new message, batch mode and quiet status lines ---------- */

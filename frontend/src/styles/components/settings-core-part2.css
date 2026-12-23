@@ -98,30 +98,6 @@
 	font: var(--w-t-small);
 }
 
-.admin-user-list {
-	display: flex;
-	flex-direction: column;
-	border-top: var(--w-bw) solid var(--w-line);
-}
-.admin-user-item {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 10px 0;
-	border-bottom: var(--w-bw) solid var(--w-line);
-}
-.admin-user-meta {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
-.admin-user-name {
-	color: var(--w-text);
-	font: var(--w-t-label);
-}
 /* The guest mark is a role word: mono, uppercase, faint, no box (§7.9). */
 .admin-guest-badge {
 	color: var(--w-faint);

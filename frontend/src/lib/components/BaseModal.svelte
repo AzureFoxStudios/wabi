@@ -33,6 +33,8 @@
 	/** Any CSS width for callers that predate the size scale (capped to the viewport). */
 	export let width: string = '';
 	export let showCloseButton: boolean = true;
+	/** Accessible name of the close button. */
+	export let closeLabel: string = 'Close dialog';
 	export let overlayZIndex: number | string | null = null;
 	// Optional plain-text header. When set, it replaces the header slot so
 	// runes-mode callers don't need snippet/slot interop.
@@ -108,7 +110,7 @@
 					<h2 class="w-dialog__title" id={titleId}>{title}</h2>
 					{#if note}<p class="w-dialog__note">{note}</p>{/if}
 					{#if showCloseButton}
-						<button type="button" class="w-ibtn w-dialog__close" on:click={onClose} aria-label="Close dialog">
+						<button type="button" class="w-ibtn w-dialog__close" on:click={onClose} aria-label={closeLabel}>
 							<Icon name="x" size={18} />
 						</button>
 					{/if}
@@ -120,7 +122,7 @@
 					<div class="base-modal__slot-head" id={headId}><slot name="header" /></div>
 				{/if}
 				{#if showCloseButton}
-					<button type="button" class="w-ibtn base-modal__close" on:click={onClose} aria-label="Close dialog">
+					<button type="button" class="w-ibtn base-modal__close" on:click={onClose} aria-label={closeLabel}>
 						<Icon name="x" size={18} />
 					</button>
 				{/if}

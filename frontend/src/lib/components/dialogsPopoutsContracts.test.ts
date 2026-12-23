@@ -25,7 +25,11 @@ describe('dialogs on the kit frame', () => {
 	test('BaseModal gives the frame role=dialog, aria-modal and a labelled close button', () => {
 		const base = read('./BaseModal.svelte');
 		expect(base).toContain('aria-modal="true"');
-		expect(base).toContain('aria-label="Close dialog"');
+		// Every close button is named: "Close dialog" unless the caller names its own.
+		expect(base).toContain("export let closeLabel: string = 'Close dialog';");
+		const closers = base.match(/<button[^>]*on:click=\{onClose\}[^>]*>/g) ?? [];
+		expect(closers.length).toBe(2);
+		for (const button of closers) expect(button).toContain('aria-label={closeLabel}');
 		expect(base).toMatch(/\{role\}/);
 	});
 
@@ -52,7 +56,7 @@ describe('dialogs on the kit frame', () => {
 	test('Board settings draws its buttons in DOM order (no CSS reorder)', () => {
 		const panel = read('../../styles/surfaces/panel.css');
 		const block = panel.slice(panel.indexOf('HELD FOR w1-dialogs-popouts'), panel.indexOf('w1-switcher-dms, wave 1b'));
-		expect(block).toContain('.wb-settings-save');
+		expect(block).toContain('.wb-settings-actions');
 		expect(block).not.toMatch(/\border:\s*\d/);
 	});
 

@@ -37,8 +37,43 @@ function safeSet(key: string, value: string | null): void {
 	}
 }
 
+/**
+ * A window opened from this one (detachedSession.ts) never holds a refresh token: two holders of a
+ * single-use token look like theft to the server, which then signs the person out everywhere. It
+ * borrows access tokens from the window that does hold it. Once set, this window cannot read, keep
+ * or spend a refresh token.
+ */
+type SessionLender = (server: string, refused: string | null) => Promise<string | null>;
+let lender: SessionLender | null = null;
+export function borrowSessionFrom(source: SessionLender): void {
+	lender = source;
+	dropCopiedRefreshTokens();
+}
+
+/**
+ * A pop-up is born with a copy of its opener's sessionStorage. A refresh token works once, so a copy
+ * that is used ends that sign-in for the window it came from. `keep` is a server whose sign-in the
+ * browser remembers: its windows share one and take turns.
+ */
+export function dropCopiedRefreshTokens(keep?: string): void {
+	const kept = keep ? scopeKey(keep) : null;
+	try {
+		for (const key of Object.keys(sessionStorage)) if (key.startsWith(REFRESH_TOKEN_KEY_PREFIX) && key !== kept) sessionStorage.removeItem(key);
+	} catch {
+		/* ignore */
+	}
+}
+
+async function borrow(base: string, generation: number): Promise<boolean> {
+	const before = getAuthToken(base);
+	const token = normalize(await lender!(base, before).catch(() => null));
+	if (!token || authSessionGeneration(base) !== generation || getAuthToken(base) !== before) return false;
+	setAuthToken(token, base);
+	return true;
+}
+
 export function getRefreshToken(serverUrl?: string | null): string | null {
-	if (!browser) return null;
+	if (!browser || lender) return null;
 	const session = normalize(safeGet(scopeKey(serverUrl)));
 	if (session) return session;
 	// Killed tab/PWA: sessionStorage is empty but "remember me" kept the pair.
@@ -48,7 +83,7 @@ export function getRefreshToken(serverUrl?: string | null): string | null {
 }
 
 export function setRefreshToken(token: string | null, serverUrl?: string | null): void {
-	if (!browser) return;
+	if (!browser || lender) return;
 	safeSet(scopeKey(serverUrl), normalize(token) ?? null);
 }
 
@@ -84,6 +119,11 @@ export async function tryRefresh(serverUrl?: string | null): Promise<boolean> {
 	const key = JSON.stringify([base, generation]);
 	const existing = inFlight.get(key);
 	if (existing) return existing;
+	if (lender) {
+		const lent = borrow(base, generation).finally(() => inFlight.delete(key));
+		inFlight.set(key, lent);
+		return lent;
+	}
 	// Resolve and capture the server/account before yielding. Never send a token
 	// to whichever server happens to be selected when the request resumes.
 	let refreshToken = getRefreshToken(base);
@@ -186,7 +226,7 @@ export async function ensureFreshAccessToken(
 	if (!base) return false;
 	const remaining = accessTokenExpiresInMs(getAuthToken(base));
 	if (remaining === null || remaining > (options.skewMs ?? 60_000)) return true;
-	if (!getRefreshToken(base)) return false;
+	if (!lender && !getRefreshToken(base)) return false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([

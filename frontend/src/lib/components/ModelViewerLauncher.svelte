@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import Notice from '$lib/components/ui/Notice.svelte';
+	import PreviewState from '$lib/components/cad/PreviewState.svelte';
   import { onMount, type Component } from 'svelte';
   import { get } from 'svelte/store';
   import { currentChannel } from '$lib/channelStore';
@@ -131,30 +133,29 @@
     const target = event.target as HTMLElement | null;
     // Right-drag on the actual 3D canvas must remain camera pan, not file actions.
     if (target?.closest('canvas')) return;
-    void openMenu?.open(event);
+    openMenu?.open(event);
   }
 </script>
 
 <div class="model-launcher" class:full-bleed={fullBleed} oncontextmenu={handleContextMenu}>
   {#if !fullBleed && safeSrc}
     <!-- Left-aligned on purpose: the message's hover actions float at the top right and used to cover these. -->
-    <div class="model-file-toolbar">
-      <span class="model-file-name" title={fileName}><b>{ext.toUpperCase() || 'MODEL'}</b>{fileName}</span>
-      <span class="model-file-actions">
-        <button class="model-workspace-open" type="button" onclick={openWorkspace}>{modelWorkspaceLabel(fileName)}</button>
-        <button class="model-workspace-open" type="button" aria-pressed={!previewHidden} onclick={() => setPreviewHidden(!previewHidden)}>{previewHidden ? $_('model_launcher.show_preview') : $_('messages.zip_preview.preview.hide')}</button>
+    <div class="model-bar">
+      <span class="model-bar__name" title={fileName}><b>{ext.toUpperCase() || 'MODEL'}</b>{fileName}</span>
+      <span class="model-bar__acts">
+        <button class="w-btn w-btn--sm" type="button" onclick={openWorkspace}>{modelWorkspaceLabel(fileName)}</button>
+        <button class="w-btn w-btn--sm w-btn--quiet" type="button" aria-expanded={!previewHidden} onclick={() => setPreviewHidden(!previewHidden)}>{previewHidden ? $_('model_launcher.show_preview') : $_('messages.zip_preview.preview.hide')}</button>
         <ModelOpenMenu bind:this={openMenu} {asset} showSourceLink />
       </span>
     </div>
   {/if}
 
   {#if !safeSrc}
-    <div class="model-support-card" role="alert"><strong>{$_('model_viewer.preview_unavailable')}</strong><p>{$_('model_launcher.no_safe_source')}</p></div>
+    <Notice title={$_('model_viewer.preview_unavailable')} text={$_('model_launcher.no_safe_source')} />
   {:else if previewHidden && !fullBleed}
     <!-- preview closed: the toolbar above is the whole attachment -->
   {:else if supportMessage}
-    <div class="model-support-card">
-      <span class="model-support-label">{family === 'cad' ? $_('model_launcher.cad_importer') : family === 'mmd' ? $_('model_launcher.mmd_addon') : $_('model_launcher.model_support')}</span>
+    <div class="model-card">
       <strong title={fileName}>{fileName}</strong>
       <p>{supportMessage}</p>
     </div>
@@ -164,10 +165,7 @@
     {:else if cadPreviewActive}
       <CadDocument2DViewer {src} {fileName} {height} compact={!fullBleed} channelId={reviewChannelId} />
     {:else}
-      <button class="cad-preview-activation" type="button" onclick={() => (cadPreviewActive = true)}>
-        <span>{$_('model_launcher.activate_cad')}</span>
-        <small>{$_('model_launcher.cad_layouts', { values: { name: fileName } })}</small>
-      </button>
+      <PreviewState mode="start" title={$_('model_launcher.activate_cad')} detail={$_('model_launcher.cad_layouts', { values: { name: fileName } })} onstart={() => (cadPreviewActive = true)} />
     {/if}
   {:else if previewKind === 'cad-3d' && embedsBlocked()}
     <!-- Their engine is a program of another site, which the desktop app's rules keep out. -->
@@ -180,10 +178,10 @@
     {/if}
   {:else}
     {#if desktop}
-      <div class="model-native-card">
-        <div class="model-native-copy"><span class="model-native-label">{$_('model_launcher.desktop_viewer')}</span><strong title={fileName}>{fileName}</strong><p>{$_('model_launcher.desktop_viewer_desc')}</p></div>
-        <button class="model-native-open" type="button" onclick={launchNative} disabled={launching}>{launching ? $_('lore_viewer.opening') : $_('model_launcher.open_native')}</button>
-        {#if nativeError}<p class="model-launch-error" role="alert">{nativeError}</p>{/if}
+      <div class="model-card model-card--native">
+        <div><strong title={fileName}>{fileName}</strong><p>{$_('model_launcher.desktop_viewer_desc')}</p></div>
+        <button class="w-btn" type="button" onclick={launchNative} disabled={launching}>{launching ? $_('lore_viewer.opening') : $_('model_launcher.open_native')}</button>
+        {#if nativeError}<Notice title={nativeError} />{/if}
       </div>
     {/if}
 
@@ -192,40 +190,97 @@
         <ThreeViewer {src} {fileName} {height} {fullBleed} {lazyLoad} bind:hideUi onRetry={() => { previewAttempt += 1; }} />
       {/key}
     {:else if !desktop && resolvingThree}
-      <div class="model-launch-status" role="status">{$_('model_launcher.opening_viewer')}</div>
+      <PreviewState mode="busy" title={$_('model_launcher.opening_viewer')} />
     {:else if !desktop && launchError}
-      <div class="model-launch-status model-launch-error" role="alert">{launchError}</div>
+      <Notice title={launchError} />
     {/if}
   {/if}
 </div>
 
 <style>
-  .model-launcher { position:relative;min-width:0; }
-  .model-launcher.full-bleed { flex:1;min-height:0;display:flex;flex-direction:column; }
-  .model-launcher.full-bleed > :global(*) { flex:1;min-height:0; }
-  .model-file-toolbar { display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:6px 14px;padding:6px 0; }
-  .model-file-name { display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;font:500 12px/1.3 var(--w-mono,monospace);color:var(--w-text,var(--text-heading,#e8f1f2));overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-  .model-file-name b { padding:1px 6px;border:var(--w-bw,1px) solid var(--w-line-strong,#35474e);border-radius:calc(5px * var(--w-rs,1));font:600 10.5px/1.5 var(--w-mono,monospace);letter-spacing:.06em;color:var(--w-mute,#a9b9bc); }
-  .model-file-actions { display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px; }
-  /* leave the corner free for the message's hover actions */
-  @media (hover:hover) { .model-file-toolbar { padding-right:176px; } }
-  .model-workspace-open { border:var(--w-bw,1px) solid var(--w-line-strong,#35474e);border-radius:calc(9px * var(--w-rs,1));background:transparent;color:var(--w-text,#e8f1f2);font:600 12px/1.2 var(--w-sans,inherit);min-height:32px;padding:5px 12px;cursor:pointer; }
-  .model-workspace-open:hover { background:var(--w-raise,#24343b);border-color:var(--w-accent,#8fd5c4); }
-  /* The legacy chat renderer adds a sibling "Open 3D Tab" button. This launcher now owns the primary workspace action. */
-  :global(.model-container:has(> .model-launcher) > .open-viewport-btn),
-  :global(.gallery-file-item.model-item:has(.model-launcher) > .open-viewport-btn),
-  :global(.embedded-model-container:has(> .model-launcher) > .open-viewport-btn) { display:none !important; }
-  .model-native-card,.model-support-card { display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px;margin:10px;border:1px solid var(--border-subtle,#34454b);border-radius:12px;background:var(--surface-base,#172126);color:var(--text-heading,#e7efef);min-width:0; }
-  .model-native-copy,.model-support-card { flex:1 1 200px;min-width:0; }
-  .model-native-label,.model-support-label { display:block;margin-bottom:6px;color:var(--text-muted,#a9b9bc);font-size:10px;letter-spacing:.08em;text-transform:uppercase; }
-  .model-native-copy strong,.model-support-card strong { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px; }
-  .model-native-copy p,.model-support-card p { margin:8px 0 0;color:var(--text-muted,#a9b9bc);line-height:1.55;font-size:12px; }
-  .model-native-open { border:1px solid var(--border-subtle,#34454b);background:var(--surface-raised,#263a3f);color:var(--text-heading,#e7efef);border-radius:8px;padding:10px 14px;min-height:40px;font:inherit;font-size:12px;cursor:pointer; }
-  .model-native-open:focus-visible,.cad-preview-activation:focus-visible,.model-workspace-open:focus-visible { outline:2px solid var(--accent-primary-color,#78c7b8);outline-offset:3px; }
-  .model-native-open:disabled { opacity:.6;cursor:progress; }
-  .model-launch-error { width:100%;color:var(--text-danger,#e5b589);font-size:12px;line-height:1.5;margin:0; }
-  .model-launch-status { padding:20px;color:var(--text-muted,#a9b9bc);font-size:12px; }
-  .model-support-card { display:block; }
-  .cad-preview-activation { width:100%;min-height:180px;border:1px solid var(--border-subtle,#34454b);border-radius:10px;background:radial-gradient(circle at 20% 20%,rgba(98,168,156,.15),transparent 45%),var(--surface-app,#10191d);color:var(--text-heading,#e7efef);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer;padding:18px; }
-  .cad-preview-activation span { font-size:13px;font-weight:650; }.cad-preview-activation small { color:var(--text-muted,#a9b9bc);font-size:10px;text-align:center; }
+  .model-launcher {
+    position: relative;
+    min-width: 0;
+  }
+  .model-launcher.full-bleed {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .model-launcher.full-bleed > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .model-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 4px 0 6px;
+  }
+  /* The corner stays free for the message's hover actions. */
+  @media (hover: hover) {
+    .model-bar {
+      padding-inline-end: 176px;
+    }
+  }
+  .model-bar__name {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    overflow: hidden;
+    min-width: 0;
+    max-width: 100%;
+    font: var(--w-t-mono);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-bar__name b {
+    color: var(--w-faint);
+    font: var(--w-t-kicker);
+    letter-spacing: 0.06em;
+  }
+  .model-bar__acts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .model-card {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    padding: 14px 16px;
+    border: var(--w-bw) solid var(--w-line);
+    border-radius: var(--radius-md);
+  }
+  .full-bleed > .model-card {
+    flex: none;
+    margin: 16px;
+  }
+  .model-card--native {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+    margin-bottom: 8px;
+  }
+  .model-card--native > div {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+  .model-card strong {
+    display: block;
+    overflow: hidden;
+    font: var(--w-t-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-card p {
+    max-width: 60ch;
+    margin: 4px 0 0;
+    color: var(--w-mute);
+    font: var(--w-t-caption);
+  }
 </style>

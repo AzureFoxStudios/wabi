@@ -27,6 +27,6 @@
 	.voice-why :global(svg) {
 		flex: none;
 		margin-top: 2px;
-		color: var(--w-seal);
+		color: var(--w-mute);
 	}
 </style>

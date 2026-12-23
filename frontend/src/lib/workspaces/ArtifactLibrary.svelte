@@ -104,10 +104,8 @@
 
 <div class="workspace-library">
 	<div class="workspace-library__column">
-		<header class="workspace-library__head">
-			<h1 class="workspace-library__title">{label}</h1>
-			<span class="w-tag w-tag--mat" title={$_('maturity.preview_title')}>{$_('maturity.preview')}</span>
-		</header>
+		<!-- The stage bar above shows this name and the PREVIEW tag; here it is only for screen readers. -->
+		<h1 class="sr-only">{label} ({$_('maturity.preview')})</h1>
 		<p class="workspace-library__truth">Kept in this browser, on this device only, until you share. Shared {noun.many} are server-readable.</p>
 		<div class="workspace-toolbar workspace-library__actions">
 			<button type="button" class="w-btn w-btn--primary" onclick={onnew}><Icon name="plus" size={16} />New {noun.one}</button>
@@ -139,7 +137,6 @@
 				<div class="workspace-library__empty">
 					<p class="workspace-library__empty-title">No {noun.many} on this device yet</p>
 					<p class="workspace-library__empty-text">Start a {noun.one}. It stays on this device until you share it.</p>
-					<button type="button" class="w-btn" onclick={onnew}>Start a {noun.one}</button>
 				</div>
 			{/if}
 		</section>

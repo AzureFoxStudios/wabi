@@ -367,55 +367,61 @@
 </section>
 
 <style>
-	.owner-setup { width: 100%; height: 100%; overflow-y: auto; background: var(--w-bg); color: var(--w-text); font: 400 calc(14px * var(--w-fs, 1))/1.55 var(--w-sans); }
-	.inner { display: grid; gap: 16px; max-width: 1000px; margin: 0 auto; padding: 28px 24px 48px; }
-	header { display: grid; gap: 8px; max-width: 76ch; }
+	/* A page, not a pile of cards: the parts on the left like any folio list, one ruled column of
+	   questions on the right. Choices read as rows; the chosen one is raised, never outlined in colour. */
+	.owner-setup { width: 100%; height: 100%; overflow-y: auto; background: var(--w-bg); color: var(--w-text); font: var(--w-t-ui); }
+	.inner { display: grid; gap: 20px; box-sizing: border-box; max-width: 1000px; margin: 0 auto; padding: 32px 28px 56px; }
+	header { display: grid; gap: 6px; max-width: 72ch; }
+	header > p { color: var(--w-mute); }
 	h1, h2, h3, p, ul { margin: 0; overflow-wrap: anywhere; }
-	h1 { font: 600 calc(26px * var(--w-fs, 1))/1.2 var(--w-serif); }
-	h2 { font: 600 calc(20px * var(--w-fs, 1))/1.3 var(--w-serif); }
-	h3 { font: 600 calc(15px * var(--w-fs, 1)) var(--w-sans); }
+	h1 { font: var(--w-t-display); }
+	h2 { font: var(--w-t-title); }
+	h3 { font: var(--w-t-subhead); }
 	:is(h1, h2, .result):focus { outline: none; }
 	:is(h1, h2, .result):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 4px; }
-	.columns { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 28px; align-items: start; }
-	.tabs { display: grid; gap: 4px; position: sticky; top: 16px; }
-	[role='tab'] { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 8px 12px; border: var(--w-bw, 1px) solid transparent; border-radius: calc(10px * var(--w-rs, 1)); background: transparent; color: var(--w-text); text-align: left; font: inherit; cursor: pointer; }
-	[role='tab']:hover { background: var(--w-raise); }
-	[role='tab'][aria-selected='true'] { border-color: var(--w-accent); background: var(--w-raise); }
-	[role='tab']:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	.name { font-weight: 600; }
+	.columns { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 40px; align-items: start; padding-top: 20px; border-top: var(--w-bw) solid var(--w-line-strong); }
+	.tabs { display: grid; gap: 2px; position: sticky; top: 16px; }
+	[role='tab'] { display: grid; gap: 1px; width: 100%; min-height: 48px; padding: 6px 12px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--w-text); text-align: start; font: inherit; cursor: pointer; }
+	[role='tab']:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
+	[role='tab'][aria-selected='true'] { background: var(--w-raise); }
+	[role='tab']:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
+	:root[data-char='contrast'] [role='tab'][aria-selected='true'] { box-shadow: inset 0 0 0 1px var(--w-line-strong); }
+	.name { font: var(--w-t-label); }
 	.part-status, .note { color: var(--w-mute); font: var(--w-t-small); }
-	.part-status.is-unsaved { color: var(--w-text); font-weight: 600; }
+	.part-status.is-unsaved { color: var(--w-text); }
 	.content { scroll-margin-top: 16px; }
 	.content, [role='tabpanel'], .summary, form { display: grid; gap: 14px; min-width: 0; }
 	[role='tabpanel'][hidden] { display: none; }
-	fieldset { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 16px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(12px * var(--w-rs, 1)); background: var(--w-bg2); }
-	legend { float: left; width: 100%; padding: 0; font-weight: 600; }
-	.choices { display: grid; gap: 6px; }
-	.choices label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 40px; padding: 8px 12px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); cursor: pointer; }
+	fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 18px 0 20px; border: 0; border-top: var(--w-bw) solid var(--w-line); }
+	legend { float: left; width: 100%; padding: 0; font: var(--w-t-subhead); }
+	fieldset > p:not(.warning, .problem) { max-width: 68ch; color: var(--w-mute); }
+	.choices { display: grid; gap: 2px; margin: 4px -12px; }
+	.choices label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; box-sizing: border-box; padding: 6px 12px; border-radius: var(--radius-md); cursor: pointer; }
 	.choices label > span:first-of-type { flex: 1 1 8rem; min-width: 0; }
-	.choices label.is-on { border-color: var(--w-accent); }
-	.choices label:focus-within { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	.choices label:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
+	.choices label.is-on { background: var(--w-raise); }
+	.choices label:focus-within { outline: 2px solid var(--w-accent); outline-offset: -2px; }
 	.choices input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
-	fieldset:disabled .choices label { cursor: not-allowed; opacity: .6; }
-	.warning, .result, .leaving { padding: 12px 14px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
+	fieldset:disabled .choices label { cursor: not-allowed; opacity: 0.6; }
+	.warning, .result, .leaving { padding: 12px 14px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md); }
 	.result, .leaving { display: grid; gap: 8px; }
 	.result { border-color: var(--w-danger); }
 	.problem { color: var(--w-danger); }
-	.done { color: var(--w-text); font-weight: 600; }
+	.done { font: var(--w-t-label); }
 	details { color: var(--w-mute); font: var(--w-t-small); }
 	details p + p { margin-top: 8px; }
 	summary { width: fit-content; min-height: 24px; color: var(--w-text); cursor: pointer; }
-	.password { display: grid; gap: 6px; justify-items: start; }
-	.password label { font-weight: 600; }
+	.password { display: grid; gap: 6px; justify-items: start; padding-top: 14px; border-top: var(--w-bw) solid var(--w-line); }
+	.password label { font: var(--w-t-label); }
 	.password input { width: min(100%, 320px); }
-	.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+	.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 	.summary ul { display: grid; gap: 6px; padding-left: 20px; }
 	@media (max-width: 760px) {
-		.inner { padding: 18px 16px 40px; }
-		.columns { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+		.inner { padding: 20px 16px 40px; }
+		.columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
 		.tabs { position: static; }
-		[role='tab'] { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; border-color: var(--w-line); }
-		.buttons:not(.leave) > :global(.w-btn) { flex: 1 1 100%; min-height: 44px; height: auto; white-space: normal; }
+		[role='tab'] { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+		.buttons:not(.leave) > :global(.w-btn) { flex: 1 1 100%; min-height: 44px; }
 		.leave > :global(.w-btn) { flex: 1 1 auto; min-height: 44px; }
 		.choices label { min-height: 44px; }
 	}

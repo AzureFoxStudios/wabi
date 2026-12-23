@@ -752,6 +752,7 @@ import type { MediaAlbum } from '$lib/api';
 			applySettledDraft(latestDraft);
 		}
 		replyingTo = latestDraft?.reply || null;
+		draftOwner.hold(() => untrack(snapshotDraft));
 		isSending = draftOwner.isSending();
 		const unsubscribeSend = draftOwner.onSendState((pending, update) => {
 			if (!operationCurrent()) return;
@@ -803,6 +804,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		draftOwner.save(snapshotDraft());
+		draftOwner.release();
 		mounted = false;
 		if (typingTimeout) clearTimeout(typingTimeout);
 		clearFilePreviews();
@@ -909,8 +911,7 @@ import type { MediaAlbum } from '$lib/api';
 		{/if}
 		{#if showColophon}
 			<div class="composer__colophon">
-				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} />
-				{#if aiSpaceWords}<span class="composer__ai">{aiSpaceWords}</span>{/if}
+				<PrivacyBadge variant="colophon" input={privacyInput} room={roomFact} retention={keptSource} aside={aiSpaceWords} />
 				<span class="composer__hint" class:composer__hint--shown={newlineHintShown} id={hintId}>{$_('chat.compose.newline_hint')}</span>
 			</div>
 		{/if}

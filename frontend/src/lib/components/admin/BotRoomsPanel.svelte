@@ -225,15 +225,15 @@
 </details>
 
 <style>
-	.bot-rooms { margin-bottom: 18px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); background: var(--w-bg2); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
-	summary { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-radius: inherit; cursor: pointer; list-style: none; }
+	.bot-rooms { border-top: var(--w-bw) solid var(--w-line); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
+	summary { display: flex; align-items: center; gap: 10px; padding: 20px 0; cursor: pointer; list-style: none; }
 	summary strong { font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); }
 	summary::-webkit-details-marker { display: none; }
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
 	summary svg { flex: none; color: var(--w-mute); }
 	details[open] > summary svg { transform: rotate(90deg); }
 	.body, form { display: grid; gap: 14px; min-width: 0; }
-	.body { padding: 0 20px 20px; }
+	.body { padding: 0 0 24px; }
 	p { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
 	strong { color: var(--w-text); }
 	.field { display: grid; gap: 6px; max-width: 30rem; font-weight: 600; }
@@ -247,8 +247,8 @@
 	ul { margin: 0; padding-inline-start: 18px; }
 	form > button { justify-self: start; }
 	@media (max-width: 640px) {
-		summary { padding: 14px; }
-		.body { padding: 0 14px 16px; }
+		summary { padding: 16px 0; }
+		.body { padding: 0 0 20px; }
 		form > button { justify-self: stretch; min-height: 44px; }
 	}
 </style>

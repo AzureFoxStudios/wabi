@@ -343,7 +343,7 @@
 		const headline = exports.find((entry) => !entry.disabled && typeof entry.onSelect === 'function' && entry.type !== 'separator' && entry.type !== 'kicker');
 		if (headline && !$isMobile) list.push({ id: 'download', label: `Download a copy (${headline.label})`, icon: 'download', iconOnly: true, disabled: busy, onSelect: () => { headline.onSelect?.(); } });
 		// On a phone Share… is the first row of ⋯ instead, so the title keeps its room.
-		if (isOwner && !$isMobile) list.push({ id: 'share', label: 'Share…', icon: 'share', variant: 'default', disabled: busy, onSelect: showSharing });
+		if (isOwner && !$isMobile) list.push({ id: 'share', label: 'Share…', icon: 'share', variant: 'default', folds: true, disabled: busy, onSelect: showSharing });
 		list.push({ id: 'more', label: `${toolName} options`, icon: 'more', iconOnly: true, onSelect: (anchor) => { moreAnchor = anchor; moreOpen = !moreOpen; } });
 		return list;
 	});

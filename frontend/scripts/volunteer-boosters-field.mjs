@@ -168,7 +168,9 @@ try{
     });
     await check('Admin health and private-access port controls render without horizontal overflow',async()=>{
         await admin.getByRole('heading',{name:'Network health',exact:true}).waitFor();assert.notEqual(await admin.locator('h2').evaluate(e=>getComputedStyle(e).color),'rgb(0, 0, 0)','theme must be initialized');await admin.getByRole('heading',{name:'Volunteer boosters',exact:true}).waitFor();await ports.getByLabel('Private-access port',{exact:true}).waitFor();
-        for(const [name,p] of [['admin',admin],['ports',ports],['volunteer',source]]){const path=join(scratch,`${name}.png`);await p.screenshot({path,fullPage:true,mask:name==='ports'?[p.locator('.address-box')]:[]});report.screenshots.push(path);}
+        // The access code opens this server to whoever has it: no picture without it covered.
+        const accessCode=ports.locator('.code code');assert.ok(await accessCode.count()>0,'the access code was not found, so it cannot be covered');
+        for(const [name,p] of [['admin',admin],['ports',ports],['volunteer',source]]){const path=join(scratch,`${name}.png`);await p.screenshot({path,fullPage:true,mask:name==='ports'?[accessCode]:[]});report.screenshots.push(path);}
         await source.setViewportSize({width:390,height:850});assert.equal(await source.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);const path=join(scratch,'volunteer-mobile.png');await source.screenshot({path,fullPage:true});report.screenshots.push(path);
     });
     assert.deepEqual(report.pageErrors,[]);console.log('Evidence: '+scratch);

@@ -37,7 +37,7 @@ function renderMessage(text: string, extra: Record<string, unknown> = {}): strin
 			onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
 			onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
 			onEnlargeImage: noop, onEnlargeVideo: noop, onImageContextMenu: noop, onDownloadAttachment: noop,
-			onOpenBlendImportSettings: noop, onOpenModelInDedicatedTab: noop, onHandleMarkdownContentClick: noop,
+			onOpenBlendImportSettings: noop, onHandleMarkdownContentClick: noop,
 			LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop,
 			...extra
 		}

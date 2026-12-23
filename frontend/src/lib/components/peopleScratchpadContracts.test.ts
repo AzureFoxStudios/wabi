@@ -24,7 +24,7 @@ describe('Scratchpad tray', () => {
 		expect(tag).toBeGreaterThan(0);
 		expect(guard).toBeGreaterThan(0);
 		expect(tray.indexOf('{/if}', guard)).toBeGreaterThan(tag);
-		expect(tray).toContain('$: if (!collapsed && !showingDm) scratchpadOpened = true;');
+		expect(tray).toContain('$: if (!collapsed && !showingDm && !$scratchpadOut) scratchpadOpened = true;');
 	});
 
 	test('the band line is not a live region; only a failure is announced', () => {

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+
 	let {
 		persistenceState,
 		persistenceError
@@ -15,24 +17,18 @@
 		aria-live="polite"
 		aria-atomic="true"
 	>
-		Earlier save status is unconfirmed.
+		{$_('delivery.save_unconfirmed')}
 		{#if persistenceError?.trim()}{persistenceError}{/if}
-		Check this conversation’s history before sending again.
+		{$_('delivery.check_history')}
 	</div>
 {/if}
 
 <style>
 	.message-persistence-row {
-		display: block;
-		min-width: 0;
 		max-width: 100%;
-		margin-block: var(--space-1, 4px);
-		padding-inline-start: var(--space-2, 8px);
-		border-inline-start: 2px solid var(--text-warning);
-		color: var(--text-secondary);
-		font-size: var(--text-sm, 0.8125rem);
-		line-height: 1.45;
-		white-space: normal;
+		margin-block: 4px;
+		color: var(--w-mute);
+		font: var(--w-t-small);
 		overflow-wrap: anywhere;
 		text-wrap: pretty;
 	}

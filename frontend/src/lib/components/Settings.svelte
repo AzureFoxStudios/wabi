@@ -33,6 +33,10 @@
 	import AddonSettingsTab from './settings/AddonSettingsTab.svelte';
 	import AdminSettingsTab from './settings/AdminSettingsTab.svelte';
 	import AppearanceSettingsTab from './settings/AppearanceSettingsTab.svelte';
+	import ChatSettingsTab from './settings/ChatSettingsTab.svelte';
+	import DesktopSettingsTab from './settings/DesktopSettingsTab.svelte';
+	import LayoutSettingsTab from './settings/LayoutSettingsTab.svelte';
+	import { isDesktopTauri } from '$lib/tauri-platform';
 	import AudioSettingsTab from './settings/AudioSettingsTab.svelte';
 	import EmojiSettingsTab from './settings/EmojiSettingsTab.svelte';
 	import MyAiSettingsTab from './settings/MyAiSettingsTab.svelte';
@@ -52,6 +56,7 @@
 		settingsNavGroups,
 		settingsScopeNote,
 		settingsTabOrder,
+		type ExtraPages,
 		type SettingsNavGroup,
 		type SettingsPage,
 		type SettingsRequest,
@@ -118,9 +123,11 @@
 
 	$: canManageAdmin = $currentUser?.highestRole === 'owner' || $currentUser?.highestRole === 'admin';
 	$: communityName = $currentSavedServer?.effectiveName || serverHostLabel();
+	const desktopApp = isDesktopTauri();
 	$: canKeepAi = mayKeepAi($currentUser);
-	$: navSections = navSectionsFor(communityName, canManageAdmin, canKeepAi);
-	$: tabOrder = settingsTabOrder(canManageAdmin, canKeepAi);
+	$: extra = { desktopApp, canKeepAi };
+	$: navSections = navSectionsFor(communityName, canManageAdmin, extra);
+	$: tabOrder = settingsTabOrder(canManageAdmin, extra);
 	$: activePage = SETTINGS_PAGES[activeSettingsTab];
 	// Signed in, the theme and an uploaded background image are saved to the account.
 	$: signedIn = Boolean($currentUser) && Boolean(getAuthToken());
@@ -155,8 +162,8 @@
 		phonePageOpen = true;
 	}
 
-	function navSectionsFor(name: string, admin: boolean, keeper: boolean): NavSection[] {
-		return [...settingsNavGroups(name, admin, keeper), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
+	function navSectionsFor(name: string, admin: boolean, extra: ExtraPages): NavSection[] {
+		return [...settingsNavGroups(name, admin, extra), { id: 'foot', label: '', pages: [FOOT_PAGE] }];
 	}
 
 	function serverHostLabel(): string {
@@ -244,11 +251,11 @@
 		if (!root) return;
 		const wanted = label.trim().toLowerCase();
 		const candidates = root.querySelectorAll<HTMLElement>(
-			'.w-srow__label, .setting-label, h3, h4, legend, .settings-section-title'
+			'.w-srow__label, .w-disclosure, .setting-label, h3, h4, legend, .settings-section-title'
 		);
 		const match = Array.from(candidates).find((node) => (node.textContent ?? '').trim().toLowerCase().startsWith(wanted));
 		if (!match) return;
-		const row = match.closest<HTMLElement>('.w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
+		const row = match.closest<HTMLElement>('.w-disclosure, .w-srow, .setting-item, .setting-item-full, section, .settings-section') ?? match;
 		const scroller = root.getBoundingClientRect();
 		const target = row.getBoundingClientRect();
 		root.scrollTop = centeredScrollTop(
@@ -259,7 +266,7 @@
 		void row.offsetWidth;
 		row.classList.add('settings-found');
 		window.setTimeout(() => row.classList.remove('settings-found'), 1700);
-		rowFocusTarget<HTMLElement>(row)?.focus({ preventScroll: true });
+		(row.matches('button') ? row : rowFocusTarget<HTMLElement>(row))?.focus({ preventScroll: true });
 	}
 
 	/** "/" focuses the search field unless you are typing somewhere. */
@@ -413,7 +420,7 @@
 				{/if}
 			</div>
 			{#if $isMobile}
-				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {canKeepAi} onpick={openSearchResult} />
+				<SettingsSearch bind:this={search} variant="phone" {canManageAdmin} {extra} onpick={openSearchResult} />
 			{/if}
 			<div class="settings-nav__list" role="tablist" aria-orientation="vertical" aria-labelledby="settings-nav-title">
 				{#each navSections as section (section.id)}
@@ -466,7 +473,7 @@
 					{#if scopeNote}<p class="settings-head__note" id="settings-scope-note">{scopeNote}</p>{/if}
 				</div>
 				{#if !$isMobile}
-					<SettingsSearch bind:this={search} {canManageAdmin} {canKeepAi} onpick={openSearchResult} />
+					<SettingsSearch bind:this={search} {canManageAdmin} {extra} onpick={openSearchResult} />
 				{/if}
 				<button type="button" class="w-ibtn settings-close" on:click={closeModal} aria-label={translatedOr($t, 'common.close', 'Close')}>
 					<Icon name="x" size={18} />
@@ -568,7 +575,13 @@
 				{:else if activeSettingsTab === 'keyboard'}
 					<KeyboardSettingsTab />
 				{:else if activeSettingsTab === 'appearance'}
-					<AppearanceSettingsTab {signedIn} />
+					<AppearanceSettingsTab />
+				{:else if activeSettingsTab === 'chat'}
+					<ChatSettingsTab />
+				{:else if activeSettingsTab === 'layout'}
+					<LayoutSettingsTab {signedIn} />
+				{:else if activeSettingsTab === 'desktop'}
+					<DesktopSettingsTab />
 				{:else if activeSettingsTab === 'addons'}
 					<AddonSettingsTab />
 				{:else if activeSettingsTab === 'emojis'}

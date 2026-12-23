@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
+	import BaseModal from '$lib/components/BaseModal.svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Notice from '$lib/components/ui/Notice.svelte';
 
 	export let isOpen = false;
 	export let overlayZIndex: number | string | null = null;
@@ -71,208 +74,63 @@
 	}
 </script>
 
-{#if isOpen}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
-	<div
-		class="modal-overlay"
-		style={overlayZIndex != null ? `--avatar-editor-z-index: ${overlayZIndex};` : undefined}
-		role="button"
-		tabindex="0"
-		on:click={closeModal}
-		on:keydown={(event) => {
-			if (event.key === 'Enter' || event.key === ' ') {
-				event.preventDefault();
-				closeModal();
-			}
-		}}
-	>
-		<div
-			class="modal-content"
-			role="button"
-			tabindex="0"
-			on:click|stopPropagation
-			on:keydown|stopPropagation={(event) => {
-				if (event.key === 'Enter' || event.key === ' ') {
-					event.preventDefault();
-				}
-			}}
-		>
-			<div class="modal-header">
-				<h2>{$_('avatar_editor.title')}</h2>
-				<button class="close-btn" on:click={closeModal}>&times;</button>
-			</div>
-			<div class="modal-body">
-				<p class="instructions">{$_('avatar_editor.instructions')}</p>
-				<button class="choose-file-btn" on:click={() => fileInput?.click()}>
-					{imageFile ? $_('avatar_editor.change_image') : $_('avatar_editor.choose_image')}
-				</button>
-				<input
-					bind:this={fileInput}
-					type="file"
-					accept="image/jpeg,image/gif,image/png"
-					on:change={handleFileInput}
-					class="hidden"
-				/>
-
-				{#if previewUrl}
-					<div class="preview-container">
-						<img src={previewUrl} alt={$_('avatar_editor.preview_alt')} class="avatar-preview" />
-					</div>
-				{/if}
-				{#if error}
-					<p class="error">{error}</p>
-				{/if}
-			</div>
-			<div class="modal-footer">
-				<button class="cancel-btn" on:click={closeModal}>{$_('common.cancel')}</button>
-				<button class="confirm-btn" on:click={confirmSelection} disabled={!imageFile}>{$_('avatar_editor.use_image')}</button>
-			</div>
+<BaseModal {isOpen} {overlayZIndex} onClose={closeModal} size="sm" padded title={$_('avatar_editor.title')} closeLabel={$_('common.close')}>
+	<div class="pick">
+		<button type="button" class="face" on:click={() => fileInput?.click()} aria-label={imageFile ? $_('avatar_editor.change_image') : $_('avatar_editor.choose_image')}>
+			{#if previewUrl}<img src={previewUrl} alt={$_('avatar_editor.preview_alt')} />{:else}<Icon name="image" size={24} />{/if}
+		</button>
+		<div>
+			<button type="button" class="w-btn" on:click={() => fileInput?.click()}>
+				<Icon name="upload" />{imageFile ? $_('avatar_editor.change_image') : $_('avatar_editor.choose_image')}
+			</button>
+			<p>{$_('avatar_editor.instructions')}</p>
 		</div>
+		<input bind:this={fileInput} type="file" accept="image/jpeg,image/gif,image/png" on:change={handleFileInput} hidden />
 	</div>
-{/if}
+	{#if error}<Notice title={error} />{/if}
+	<svelte:fragment slot="footer">
+		<div class="w-dialog__foot">
+			<button type="button" class="w-btn w-btn--quiet" on:click={closeModal}>{$_('common.cancel')}</button>
+			<button type="button" class="w-btn w-btn--primary" on:click={confirmSelection} disabled={!previewUrl}>{$_('avatar_editor.use_image')}</button>
+		</div>
+	</svelte:fragment>
+</BaseModal>
 
 <style>
-	.modal-overlay {
-		position: fixed;
-		top: 0;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		background-color: var(--surface-overlay);
+	.pick {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		z-index: var(--avatar-editor-z-index, var(--z-modal-nested));
-		backdrop-filter: blur(4px);
+		gap: 20px;
 	}
-
-	.modal-content {
-		background: var(--surface-modal);
-		border-radius: 12px;
-		width: 90%;
-		max-width: 400px;
-		box-shadow: 0 8px 32px 0 var(--shadow-lg);
-		overflow: hidden;
-		border: var(--modal-border);
+	.pick p {
+		margin: 8px 0 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
 	}
-
-	.modal-header {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		padding: 1.25rem 1.5rem;
-		background-color: var(--modal-header-bg);
-		border-bottom: var(--modal-border);
-	}
-
-	.modal-header h2 {
-		margin: 0;
-		font-size: 1.25rem;
-		font-weight: 600;
-		color: var(--modal-text);
-	}
-
-	.close-btn {
-		background: none;
-		border: none;
-		font-size: 1.75rem;
-		color: var(--modal-text-secondary);
-		cursor: pointer;
-		line-height: 1;
+	.face {
+		display: grid;
+		flex: none;
+		width: 112px;
+		height: 112px;
 		padding: 0;
-	}
-
-	.close-btn:hover {
-		color: var(--modal-text);
-	}
-
-	.modal-body {
-		padding: 2rem 1.5rem;
-		color: var(--modal-text);
-		text-align: center;
-	}
-
-	.instructions {
-		margin: 0 0 1.5rem 0;
-		color: var(--text-secondary);
-	}
-
-	.choose-file-btn {
-		padding: 1rem 2rem;
-		background: var(--accent-primary-color);
-		color: white;
-		border: none;
-		border-radius: 8px;
-		font-size: 1rem;
-		font-weight: 500;
+		overflow: hidden;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--w-avr);
+		background: var(--w-sink);
+		color: var(--w-mute);
 		cursor: pointer;
-		transition: background 0.2s;
-		margin-bottom: 1.5rem;
+		place-items: center;
 	}
-
-	.choose-file-btn:hover {
-		background: var(--accent-hover);
+	.face:hover {
+		color: var(--w-text);
 	}
-
-	.preview-container {
-		display: flex;
-		justify-content: center;
-		margin-bottom: 1rem;
+	.face:focus-visible {
+		outline: 2px solid var(--w-accent);
+		outline-offset: 2px;
 	}
-
-	.avatar-preview {
-		width: 150px;
-		height: 150px;
-		border-radius: 50%;
+	.face img {
+		width: 100%;
+		height: 100%;
 		object-fit: cover;
-		border: 3px solid var(--accent-primary-color);
-	}
-
-	.error {
-		color: var(--color-danger);
-		margin-top: 1rem;
-	}
-
-	.modal-footer {
-		display: flex;
-		justify-content: flex-end;
-		gap: 0.75rem;
-		padding: 1.25rem 1.5rem;
-		border-top: var(--modal-border);
-		background-color: var(--modal-header-bg);
-	}
-
-	.cancel-btn, .confirm-btn {
-		padding: 0.625rem 1.25rem;
-		border-radius: 8px;
-		font-weight: 500;
-		font-size: 0.875rem;
-		cursor: pointer;
-		transition: all 0.2s;
-		border: none;
-	}
-
-	.cancel-btn {
-		background: var(--ui-bg-light);
-		color: var(--text-heading);
-	}
-
-	.cancel-btn:hover {
-		background-color: var(--surface-hover);
-	}
-
-	.confirm-btn {
-		background: var(--accent-primary-color);
-		color: white;
-	}
-
-	.confirm-btn:hover:not(:disabled) {
-		background: var(--accent-hover);
-	}
-
-	.confirm-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
 	}
 </style>

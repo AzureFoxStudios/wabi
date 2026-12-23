@@ -25,24 +25,3 @@
 	font: var(--w-t-caption);
 	white-space: nowrap;
 }
-
-.search-toolbar-btn {
-	padding: 2px 8px;
-	border: 0;
-	border-radius: var(--radius-inner);
-	background: var(--w-raise);
-	color: var(--w-mute);
-	font: var(--w-t-caption);
-	white-space: nowrap;
-	cursor: pointer;
-	transition: color var(--w-dur-1) var(--w-ease);
-}
-
-.search-toolbar-btn:hover {
-	color: var(--w-text);
-}
-
-.search-toolbar-btn:focus-visible {
-	outline: 2px solid var(--w-accent);
-	outline-offset: 2px;
-}

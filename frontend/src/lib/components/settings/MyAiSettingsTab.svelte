@@ -12,6 +12,7 @@
 	import { myAiProblem } from '$lib/myAiProblem';
 	import { activeServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
+	import Icon from '../ui/Icon.svelte';
 	import MyAiCard from './MyAiCard.svelte';
 	import MyAiLog from './MyAiLog.svelte';
 
@@ -114,17 +115,29 @@
 	}
 </script>
 
-<div class="my-ai" aria-busy={reading || sending}>
-	<section class="settings-block" aria-label={$_('settings.tabs.my_ai')}>
-		<p class="settings-block__hint">{$_('my_ai.intro')}</p>
-		<h3 class="know-title" id="{uid}-know">{$_('my_ai.know')}</h3>
+{#snippet facts()}
+	<section class="settings-block" aria-labelledby="{uid}-know">
+		<h3 class="settings-block__title" id="{uid}-know">{$_('my_ai.know')}</h3>
 		<ul class="know" aria-labelledby="{uid}-know">
 			{#each ['know_cost', 'know_read', 'know_name', 'know_reach'] as key (key)}<li>{$_(`my_ai.${key}`)}</li>{/each}
 		</ul>
 	</section>
+{/snippet}
 
-	<div class="news" tabindex="-1" bind:this={news}>
-		{#if note}<p class:is-error={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>{/if}
+<div class="my-ai" aria-busy={reading || sending}>
+	{#if list && !groups?.kept.length}
+		<p class="settings-block__hint intro">{$_('my_ai.intro')}</p>
+		{@render facts()}
+	{/if}
+
+	<!-- The button and what came of it stand together, at the top of a page that can be long. -->
+	<div class="check">
+		{#if list && list.view !== 'old' && list.view !== 'refused'}
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-disabled={reading || sending} onclick={() => void checkAgain()}><Icon name="refresh" size={14} />{$_('my_ai.check')}</button>
+		{/if}
+		<div class="news" tabindex="-1" bind:this={news}>
+			{#if note}<p class:is-error={note.error} role={note.error ? 'alert' : 'status'}>{note.text}</p>{/if}
+		</div>
 	</div>
 
 	{#if !list}
@@ -142,7 +155,7 @@
 				<h3 class="settings-block__title" id="{uid}-open">{$_('my_ai.waiting')}</h3>
 				<p class="settings-block__hint">{$_('my_ai.waiting_text', { values: { ai: open.username, date: date(open.createdAt) } })}</p>
 				{#if open.note}<p class="settings-block__hint said"><bdi>{open.note}</bdi></p>{/if}
-				<div><button type="button" class="w-btn" aria-disabled={sending} onclick={() => void takeBack(open)}>{$_('my_ai.take_back')}</button></div>
+				<div class="act"><button type="button" class="w-btn" aria-disabled={sending} onclick={() => void takeBack(open)}>{$_('my_ai.take_back')}</button></div>
 			</section>
 		{:else}
 			{#if groups.denied}
@@ -156,12 +169,16 @@
 				<h3 class="settings-block__title" id="{uid}-ask">{$_(groups.kept.length ? 'my_ai.ask_more' : 'my_ai.ask_title')}</h3>
 				<p class="settings-block__hint">{$_('my_ai.ask_hint')}</p>
 				<form onsubmit={ask}>
-					<label for="{uid}-name">{$_('my_ai.name')}</label>
-					<input class="w-field" id="{uid}-name" bind:value={name} required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{uid}-name-hint" />
-					<p id="{uid}-name-hint">{$_('my_ai.name_hint')}</p>
-					<label for="{uid}-note">{$_('my_ai.note')}</label>
-					<textarea class="w-field" id="{uid}-note" bind:value={purpose} rows="3" maxlength="280" aria-describedby="{uid}-note-hint"></textarea>
-					<p id="{uid}-note-hint">{$_('my_ai.note_hint')}</p>
+					<div>
+						<label class="w-label" for="{uid}-name">{$_('my_ai.name')}</label>
+						<input class="w-field" id="{uid}-name" bind:value={name} required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{uid}-name-hint" />
+						<p id="{uid}-name-hint">{$_('my_ai.name_hint')}</p>
+					</div>
+					<div>
+						<label class="w-label" for="{uid}-note">{$_('my_ai.note')}</label>
+						<textarea class="w-field" id="{uid}-note" bind:value={purpose} rows="3" maxlength="280" aria-describedby="{uid}-note-hint"></textarea>
+						<p id="{uid}-note-hint">{$_('my_ai.note_hint')}</p>
+					</div>
 					<button type="submit" class="w-btn w-btn--primary" aria-disabled={sending || !name.trim()}>{$_(sending ? 'my_ai.working' : 'my_ai.ask')}</button>
 				</form>
 			</section>
@@ -169,7 +186,7 @@
 
 		{#if groups.over.length}
 			<details>
-				<summary>{$_('my_ai.over', { values: { count: groups.over.length } })}</summary>
+				<summary class="w-disclosure"><Icon name="chevRight" size={16} />{$_('my_ai.over', { values: { count: groups.over.length } })}</summary>
 				<ul class="over">
 					{#each groups.over as ai (ai.requestId)}
 						<li>
@@ -182,35 +199,36 @@
 				</ul>
 			</details>
 		{/if}
-	{/if}
-	{#if list && list.view !== 'old' && list.view !== 'refused'}
-		<div><button type="button" class="w-btn w-btn--quiet" aria-disabled={reading || sending} onclick={() => void checkAgain()}>{$_('my_ai.check')}</button></div>
+		{#if groups.kept.length}{@render facts()}{/if}
 	{/if}
 </div>
 
 <style>
-	.my-ai { display: grid; gap: 24px; min-width: 0; font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
+	.my-ai { display: grid; gap: 24px; min-width: 0; color: var(--w-text); font: var(--w-t-ui); }
 	.my-ai > * { min-width: 0; }
-	p { overflow-wrap: anywhere; }
-	p:not(.settings-block__hint) { margin: 0; }
-	.my-ai > p, form p, .over p { color: var(--w-mute); }
-	.know-title { margin: 14px 0 4px; font: 600 calc(13.5px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
-	.know { display: grid; gap: 4px; max-width: 68ch; margin: 0; padding-inline-start: 1.2em; color: var(--w-mute); }
-	.said { white-space: pre-line; padding-inline-start: 12px; border-inline-start: 3px solid var(--w-line); }
-	form { display: grid; gap: 4px; max-width: 30rem; margin-top: 12px; }
-	form label { font-weight: 600; }
-	form p { margin-bottom: 10px; font: var(--w-t-small); }
+	p { color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	p:not(:global(.settings-block__hint)), p.intro { margin: 0; }
+	/* Four facts side by side, each under its own rule. */
+	.know { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0 32px; margin: 12px 0 0; padding: 0; list-style: none; }
+	.know li { padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); color: var(--w-mute); font: var(--w-t-small); text-wrap: pretty; overflow-wrap: anywhere; }
+	.my-ai .said { margin-top: 8px; }
+	.said { white-space: pre-line; padding-inline-start: 12px; border-inline-start: 2px solid var(--w-line-strong); }
+	.check { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+	.check:not(:has(button, p)) { display: none; }
+	/* The quiet button's words line up with the text under it. */
+	.check > button { margin-inline-start: -10px; }
+	.news { flex: 1 1 12rem; min-width: 0; outline: none; }
+	.my-ai .is-error { color: var(--w-danger); }
+	.act { margin-top: 16px; }
+	form { display: grid; gap: 16px; max-width: 30rem; margin-top: 16px; }
+	.my-ai form p { margin-top: 6px; }
 	form .w-field { width: 100%; box-sizing: border-box; }
 	form button { justify-self: start; }
-	.news { outline: none; }
-	.news:not(:has(p)) { display: none; }
-	.my-ai .is-error { color: var(--w-danger); }
-	summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--w-mute); border-radius: calc(6px * var(--w-rs, 1)); }
-	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	.over { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
-	.over li { display: grid; gap: 4px; min-width: 0; padding: 12px 0; border-top: var(--w-bw, 1px) solid var(--w-line); }
+	summary { list-style: none; }
+	.over { display: grid; margin: 0; padding: 0; list-style: none; }
+	.over li { display: grid; gap: 4px; min-width: 0; padding: 12px 0; border-top: var(--w-bw) solid var(--w-line); }
+	.over strong { font: var(--w-t-label); overflow-wrap: anywhere; }
 	@media (max-width: 640px) {
-		form button { justify-self: stretch; min-height: 44px; }
-		summary { padding: 12px 0; }
+		form button { justify-self: stretch; }
 	}
 </style>

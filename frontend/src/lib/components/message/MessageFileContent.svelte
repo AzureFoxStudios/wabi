@@ -5,7 +5,7 @@
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { _ } from '$lib/i18n';
 	import { parseMessage } from '$lib/markdown';
-	import ModelViewerLauncher from '../ModelViewerLauncher.svelte';
+	import MessageModelViewer from './MessageModelViewer.svelte';
 	import ZipPreviewPanel from '../ZipPreviewPanel.svelte';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
@@ -57,7 +57,6 @@
 	export let onOpenAlbumPreview: (message: Message, fileAttachment: FileAttachment) => void;
 	export let onEnlargeImage: (url: string, gallery?: string[]) => void;
 	export let onEnlargeVideo: (url: string) => void;
-	export let onOpenModelInDedicatedTab: (src: string, fileName: string) => void;
 	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
@@ -290,13 +289,7 @@
 									</div>
 								{:else if isModelFile(fileAttachment.fileName) && !isEncryptedAttachment(fileAttachment) && !keepReason}
 									<div class="gallery-file-item model-item" class:last-item={index === 3 && message.files.length > 4}>
-										<ModelViewerLauncher src={plainFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
-										<button
-											class="open-viewport-btn"
-											on:click={() => onOpenModelInDedicatedTab(plainFileUrl(fileAttachment.fileUrl), fileAttachment.fileName || $_('messages.media.model_fallback_name'))}
-										>
-											{$_('messages.media.open_3d_tab')}
-										</button>
+										<MessageModelViewer src={plainFileUrl(fileAttachment.fileUrl)} fileName={fileAttachment.fileName || $_('messages.media.model_fallback_name')} height={220} />
 										<a href={getFileUrl(fileAttachment.fileUrl)} target="_blank" rel="noopener noreferrer" download={fileAttachment.fileName} class="media-meta">
 											<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(fileAttachment.fileName, fileAttachment.fileSize, true)}
 										</a>
@@ -371,13 +364,7 @@
 						{/if}
 						{#if isModelFile(message.fileName) && !isEncryptedAttachment(message) && !keepReason}
 						<div class="model-container">
-							<ModelViewerLauncher src={plainFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
-							<button
-								class="open-viewport-btn"
-								on:click={() => message.fileUrl && onOpenModelInDedicatedTab(plainFileUrl(message.fileUrl), message.fileName || $_('messages.media.model_fallback_name'))}
-							>
-								{$_('messages.media.open_3d_tab')}
-							</button>
+							<MessageModelViewer src={plainFileUrl(message.fileUrl)} fileName={message.fileName || $_('messages.media.model_fallback_name')} />
 							<a href={getFileUrl(message.fileUrl)} target="_blank" rel="noopener noreferrer" download={message.fileName} class="media-meta">
 								<span class="sr-only">{$_('context_menu.download')} </span>{fileMeta(message.fileName, message.fileSize, true)}
 							</a>

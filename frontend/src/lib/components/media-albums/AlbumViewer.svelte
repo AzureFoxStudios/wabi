@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import Icon from '../ui/Icon.svelte';
 	import type { MediaAlbumItem } from '$lib/api';
 	import { isVideoAlbumItem, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
 
@@ -48,7 +49,7 @@
 				</div>
 				<div class="album-viewer-actions">
 					<a
-						class="album-viewer-action"
+						class="w-btn w-btn--quiet"
 						href={resolveAlbumAssetUrl(currentItem.attachmentUrl)}
 						target="_blank"
 						rel="noopener noreferrer"
@@ -57,13 +58,13 @@
 					</a>
 					<button
 						type="button"
-						class="album-viewer-action"
+						class="w-btn w-btn--quiet"
 						on:click={() => albumId && onAddMedia(albumId)}
 					>
 						{$_('chat.compose.add_media')}
 					</button>
-					<button type="button" class="album-viewer-close" on:click={onClose} aria-label={$_('album_viewer.close_aria')}>
-						X
+					<button type="button" class="w-ibtn" on:click={onClose} aria-label={$_('album_viewer.close_aria')}>
+						<Icon name="x" size={18} />
 					</button>
 				</div>
 			</div>
@@ -85,10 +86,10 @@
 				{/key}
 				{#if items.length > 1}
 					<button type="button" class="album-viewer-nav album-viewer-nav-prev" on:click={() => navigate('prev')} aria-label={$_('album_viewer.prev_aria')}>
-						&lt;
+						<Icon name="chevLeft" size={20} />
 					</button>
 					<button type="button" class="album-viewer-nav album-viewer-nav-next" on:click={() => navigate('next')} aria-label={$_('album_viewer.next_aria')}>
-						&gt;
+						<Icon name="chevRight" size={20} />
 					</button>
 				{/if}
 			</div>

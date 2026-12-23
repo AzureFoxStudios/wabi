@@ -32,6 +32,7 @@ export type WorkspacePanelComponentKey =
 	| 'profile'
 	| 'dms'
 	| 'notes'
+	| 'scratchpad'
 	| 'whiteboard-layers'
 	| 'map'
 	| 'media'
@@ -204,6 +205,19 @@ export const BUILTIN_WORKSPACE_PANELS: WorkspacePanelManifest[] = [
 		mobileMode: 'sheet',
 		source: 'core',
 		sortOrder: 30
+	},
+	{
+		id: 'scratchpad',
+		label: 'Scratchpad',
+		icon: 'note',
+		description: 'Quick words, kept on this device',
+		locality: 'Only you · this device',
+		component: 'scratchpad',
+		capabilities: ['scratchpad', 'local-persistence'],
+		defaultDock: 'right',
+		mobileMode: 'sheet',
+		source: 'core',
+		sortOrder: 31
 	},
 	{
 		id: 'whiteboard-layers',

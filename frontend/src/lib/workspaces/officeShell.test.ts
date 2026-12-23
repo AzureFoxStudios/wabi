@@ -154,3 +154,17 @@ describe('workspace.css', () => {
 		expect(code).not.toContain(":where(button:not([class*='w-']))");
 	});
 });
+
+// Regression: beside an open side panel "Write | Read" was cut off, and pushed out altogether once a
+// document was shared. The row makes room elsewhere; the seal chip and the modes stay whole.
+describe('the editor header on a narrow stage', () => {
+	const narrow = [...header.matchAll(/@container stage \(min-width: 600px\)[^{]*\{([\s\S]*?)\n\t\}/g)].map((match) => match[1]).join('\n');
+	test('PREVIEW and the shared dot step out, Share… folds', () => {
+		expect(narrow).toContain('w-tag--mat');
+		expect(narrow).toContain('.w-seal + .oeh-scope');
+		expect(shell).toMatch(/id: 'share'[^}]*folds: true/);
+	});
+	test('the seal chip and the modes are never hidden', () => {
+		expect(narrow).not.toMatch(/oeh-modes|(^|\n)\s*\.w-seal\s*[,{]/);
+	});
+});

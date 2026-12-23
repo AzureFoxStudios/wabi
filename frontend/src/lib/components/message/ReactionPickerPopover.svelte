@@ -3,6 +3,7 @@
 	import { portal } from '$lib/actions/portal';
 	import { _ } from '$lib/i18n';
 	import { reactionPickerPosition } from './reactionPickerPosition';
+	import { pageTop } from '$lib/pageTop';
 
 	export let EmojiPickerComponent: any = null;
 	/** The click the picker belongs to, in window coordinates. */
@@ -15,7 +16,8 @@
 	let height = 0;
 	let viewWidth = 0;
 	let viewHeight = 0;
-	$: place = reactionPickerPosition({ x, y }, { width, height }, { width: viewWidth, height: viewHeight });
+	const bar = pageTop();
+	$: place = reactionPickerPosition({ x, y: y - bar }, { width, height }, { width: viewWidth, height: viewHeight - bar });
 </script>
 
 <svelte:window bind:innerWidth={viewWidth} bind:innerHeight={viewHeight} />
@@ -24,7 +26,7 @@
 <div
 	class="reaction-picker-anchor"
 	class:unplaced={!width}
-	style="left: {place.left}px; top: {place.top}px;"
+	style="left: {place.left}px; top: {place.top + bar}px;"
 	role="presentation"
 	tabindex="-1"
 	bind:offsetWidth={width}

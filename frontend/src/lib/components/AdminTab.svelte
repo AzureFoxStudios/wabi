@@ -4,6 +4,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { getAuthToken } from '$lib/authSession';
 	import { channels, currentChannel, currentUser, users, joinChannel } from '$lib/socket';
+	import Icon from './ui/Icon.svelte';
 	import RoleBadge from './RoleBadge.svelte';
 	import { getAdminPaymentAccessPolicy, getApiBase, type PaymentAccessPolicy } from '$lib/api';
 	import { unavailableDashboardMetrics } from '$lib/adminDashboard';
@@ -138,7 +139,7 @@
 
 <div class="ops-rail">
 	<header class="ops-rail-head">
-		<div class="ops-role-badge" class:ops-role-owner={role === 'owner'} class:ops-role-admin={role === 'admin'} class:ops-role-mod={role === 'mod'}>
+		<div class="ops-role-badge">
 			{role}
 		</div>
 		<div class="ops-head-copy">
@@ -147,13 +148,8 @@
 		</div>
 	</header>
 
-	<button class="ops-open-dashboard" on:click={openDashboard}>
-		<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-			<rect x="3" y="3" width="7" height="7" rx="1" />
-			<rect x="14" y="3" width="7" height="7" rx="1" />
-			<rect x="14" y="14" width="7" height="7" rx="1" />
-			<rect x="3" y="14" width="7" height="7" rx="1" />
-		</svg>
+	<button type="button" class="w-btn ops-open-dashboard" on:click={openDashboard}>
+		<Icon name="expand" />
 		{$_('admin.open_dashboard')}
 	</button>
 
@@ -279,7 +275,7 @@
 					class:ops-channel-active={channel.id === $currentChannel}
 					on:click={() => selectChannel(channel.id)}
 				>
-					<span class="ops-channel-hash">#</span>
+					<span class="ops-channel-hash" aria-hidden="true">#</span>
 					<span class="ops-channel-name">{channel.name}</span>
 				</button>
 			{:else}
@@ -296,7 +292,7 @@
 		{#if staffOnline.length > 0}
 			<div class="ops-staff-list">
 				{#each staffOnline.slice(0, 5) as staff (staff.id)}
-					<span class="ops-staff" class:ops-staff-owner={staff.highestRole === 'owner'} class:ops-staff-admin={staff.highestRole === 'admin'} class:ops-staff-mod={staff.highestRole === 'mod'}>
+					<span class="ops-staff">
 						<span class="ops-staff-dot"></span>
 						<span class="ops-staff-name">{staff.username}</span>
 						<RoleBadge user={staff} size="sm" />
@@ -343,261 +339,198 @@
 	.ops-rail {
 		display: flex;
 		flex-direction: column;
-		gap: 0.55rem;
 		height: 100%;
 		min-height: 0;
-		padding: 0.6rem;
+		padding: 16px 20px 24px;
 		overflow-y: auto;
 	}
-
 	.ops-rail-head {
 		display: flex;
-		align-items: center;
-		gap: 0.55rem;
-		padding-bottom: 0.5rem;
-		border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+		flex-direction: row-reverse;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 12px;
 	}
-
-	.ops-role-badge {
-		font-size: 0.62rem;
-		font-family: 'Space Mono', monospace;
-		text-transform: uppercase;
-		letter-spacing: 0.12em;
-		padding: 0.22rem 0.5rem;
-		border-radius: 5px;
-		font-weight: 700;
-		background: rgba(52, 152, 219, 0.15);
-		color: #64b5f6;
-		border: 1px solid rgba(52, 152, 219, 0.3);
-	}
-	.ops-role-owner {
-		background: rgba(244, 67, 54, 0.15);
-		color: #ff8a80;
-		border-color: rgba(244, 67, 54, 0.3);
-	}
-	.ops-role-admin {
-		background: rgba(255, 193, 7, 0.15);
-		color: #ffd54f;
-		border-color: rgba(255, 193, 7, 0.3);
-	}
-	.ops-role-mod {
-		background: rgba(156, 39, 176, 0.15);
-		color: #ce93d8;
-		border-color: rgba(156, 39, 176, 0.3);
-	}
-
 	.ops-head-copy {
-		display: flex;
-		flex-direction: column;
-		line-height: 1.1;
+		display: grid;
+		min-width: 0;
 	}
 	.ops-head-title {
-		font-size: 0.82rem;
-		font-weight: 600;
-		color: var(--text-heading, #e0e0ff);
+		color: var(--w-text);
+		font: var(--w-t-label);
 	}
 	.ops-head-sub {
-		font-size: 0.62rem;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	.ops-role-badge,
+	.ops-staff-role {
+		color: var(--w-faint);
+		font: var(--w-t-micro);
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--text-muted, #9999ff);
 	}
-
 	.ops-open-dashboard {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.45rem;
 		width: 100%;
-		padding: 0.5rem;
-		border-radius: 9px;
-		border: 1px solid var(--accent-primary, #6366f1);
-		background: color-mix(in srgb, var(--accent-primary, #6366f1) 14%, transparent);
-		color: var(--text-heading, #e0e0ff);
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		transition: background 0.15s, transform 0.1s;
-	}
-	.ops-open-dashboard:hover {
-		background: color-mix(in srgb, var(--accent-primary, #6366f1) 24%, transparent);
-	}
-	.ops-open-dashboard:active {
-		transform: translateY(1px);
+		margin-bottom: 20px;
 	}
 
+	/* Label on the left, its figure on the right, a hairline under each. */
 	.ops-cards {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 0.45rem;
 	}
 	.ops-card {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		padding: 0.5rem 0.55rem;
-		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-		border-radius: 10px;
-		background: var(--surface-raised, #1a1a2e);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: baseline;
+		gap: 2px 12px;
+		padding: 8px 0;
+		border-top: var(--w-bw) solid var(--w-line);
 	}
 	.ops-card-label {
-		font-size: 0.6rem;
-		text-transform: uppercase;
-		letter-spacing: 0.1em;
-		color: var(--text-muted, #9999ff);
+		color: var(--w-mute);
+		font: var(--w-t-small);
 	}
 	.ops-card-value {
-		font-size: 0.92rem;
-		font-weight: 700;
-		color: var(--text-heading, #e0e0ff);
 		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
+		align-items: baseline;
+		justify-content: flex-end;
+		gap: 6px;
+		min-width: 0;
+		color: var(--w-text);
+		font: var(--w-t-label);
+		font-variant-numeric: tabular-nums;
 	}
-	.ops-card-value.ops-muted,
+	.ops-card > .ops-card-unit {
+		grid-column: 1 / -1;
+	}
+	.ops-card-unit,
+	.ops-empty {
+		color: var(--w-faint);
+		font: var(--w-t-caption);
+	}
 	.ops-muted {
-		color: var(--text-muted, #9999ff);
-		font-weight: 500;
+		color: var(--w-faint);
+		font-weight: 400;
 	}
-	.ops-card-unit {
-		font-size: 0.66rem;
-		color: var(--text-secondary, #b3b3ff);
-		font-weight: 500;
-	}
-	.ops-channel-name {
-		font-size: 0.8rem;
-	}
-	.ops-pulse-dot {
+	.ops-pulse-dot,
+	.ops-staff-dot,
+	.ops-payment-dot {
+		display: inline-block;
+		flex: none;
+		align-self: center;
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
-		background: #4a9e5c;
-		animation: ops-pulse 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+		background: var(--w-online);
+	}
+	.ops-pulse-degraded {
+		background: var(--w-warn);
+	}
+	.ops-payment-dot {
+		background: var(--w-faint);
+	}
+	.ops-payment-on .ops-payment-dot {
+		background: var(--w-ok);
 	}
 
 	.ops-section {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-		padding: 0.55rem;
-		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-		border-radius: 10px;
-		background: var(--surface-base, #24243e);
-	}
-
-	.ops-pulse-dot {
-		display: inline-block;
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: var(--status-online, #43b581);
-		margin-right: 0.35rem;
-	}
-
-	.ops-pulse-degraded {
-		background: var(--status-busy, #faa61a);
-	}
-
-	.ops-audit-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
-	}
-
-	.ops-audit-item {
-		display: flex;
-		flex-direction: column;
-		gap: 0.1rem;
-		padding: 0.35rem 0.5rem;
-		border-radius: 8px;
-		background: color-mix(in srgb, var(--surface-raised, #1a1a2e) 70%, transparent);
-		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
-		min-width: 0;
-	}
-
-	.ops-audit-action {
-		font-size: 0.66rem;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--accent-secondary, #818cf8);
-		font-weight: 700;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.ops-audit-meta {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		font-size: 0.7rem;
-		color: var(--text-secondary, #b8c0d8);
-		min-width: 0;
-		overflow: hidden;
-	}
-
-	.ops-audit-meta strong {
-		color: var(--text-heading, #e0e0ff);
-		font-weight: 600;
-	}
-
-	.ops-audit-channel {
-		color: var(--text-muted, #9999ff);
+		display: grid;
+		gap: 8px;
+		padding-top: 20px;
 	}
 	.ops-section-head {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
+		gap: 12px;
+	}
+	.ops-section-head::after {
+		flex: 1;
+		order: 1;
+		height: var(--w-bw);
+		background: var(--w-line);
+		content: '';
 	}
 	.ops-section-label {
-		font-size: 0.64rem;
+		color: var(--w-faint);
+		font: var(--w-t-kicker);
+		letter-spacing: 0.12em;
 		text-transform: uppercase;
-		letter-spacing: 0.1em;
-		color: var(--text-secondary, #b3b3ff);
 	}
 	.ops-section-count {
-		font-size: 0.64rem;
-		font-family: 'Space Mono', monospace;
-		color: var(--text-muted, #9999ff);
-		background: var(--surface-raised, #1a1a2e);
-		border-radius: 999px;
-		padding: 0.05rem 0.4rem;
+		order: 2;
+		color: var(--w-faint);
+		font: var(--w-t-mono);
 	}
-	.ops-empty {
-		font-size: 0.68rem;
-		color: var(--text-muted, #9999ff);
+	.ops-section .ops-card:first-child {
+		border-top: 0;
+	}
+
+	.ops-audit-list,
+	.ops-staff-list {
+		display: grid;
+		gap: 8px;
+	}
+	.ops-audit-item {
+		display: grid;
+		min-width: 0;
+	}
+	.ops-audit-action {
+		overflow: hidden;
+		color: var(--w-text);
+		font: var(--w-t-small);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ops-audit-meta {
+		display: flex;
+		gap: 6px;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--w-faint);
+		font: var(--w-t-caption);
+	}
+	.ops-audit-meta strong {
+		color: var(--w-mute);
+		font-weight: 500;
 	}
 
 	.ops-channel-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
+		display: grid;
+		gap: 1px;
+		margin-inline: -8px;
 	}
 	.ops-channel {
 		display: flex;
 		align-items: center;
-		gap: 0.3rem;
+		gap: 8px;
 		width: 100%;
-		padding: 0.32rem 0.45rem;
-		border: none;
-		border-radius: 7px;
+		min-height: 30px;
+		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-md);
 		background: transparent;
-		color: var(--text-secondary, #b3b3ff);
-		font-size: 0.76rem;
+		color: var(--w-mute);
+		font: var(--w-t-ui);
 		text-align: left;
 		cursor: pointer;
-		transition: background 0.12s, color 0.12s;
+		transition: background-color var(--w-dur-1) var(--w-ease), color var(--w-dur-1) var(--w-ease);
 	}
 	.ops-channel:hover {
-		background: var(--surface-hover, #2a2a4a);
-		color: var(--text-heading, #e0e0ff);
+		background: color-mix(in srgb, var(--w-raise) 70%, transparent);
+		color: var(--w-text);
 	}
 	.ops-channel-active {
-		background: color-mix(in srgb, var(--accent-primary, #6366f1) 16%, transparent);
-		color: var(--text-heading, #e0e0ff);
+		background: var(--w-raise);
+		color: var(--w-text);
 	}
 	.ops-channel-hash {
-		color: var(--text-muted, #9999ff);
+		color: var(--w-faint);
+		font: var(--w-t-mono);
+	}
+	.ops-channel-active .ops-channel-hash {
+		color: var(--w-sig);
 	}
 	.ops-channel-name {
 		overflow: hidden;
@@ -605,87 +538,39 @@
 		white-space: nowrap;
 	}
 
-	.ops-staff-list {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-	}
 	.ops-staff {
 		display: flex;
 		align-items: center;
-		gap: 0.4rem;
-		font-size: 0.74rem;
-		color: var(--text-secondary, #b3b3ff);
-	}
-	.ops-staff-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: #4a9e5c;
-		flex: none;
+		gap: 8px;
+		min-width: 0;
 	}
 	.ops-staff-name {
-		color: var(--text-heading, #e0e0ff);
-		font-weight: 500;
+		flex: 1;
 		overflow: hidden;
+		color: var(--w-text);
+		font: var(--w-t-ui);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		flex: 1;
 	}
-	.ops-staff-role {
-		font-size: 0.58rem;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--text-muted, #9999ff);
-	}
-	.ops-staff-owner .ops-staff-role {
-		color: #ff8a80;
-	}
-	.ops-staff-admin .ops-staff-role {
-		color: #ffd54f;
-	}
-	.ops-staff-mod .ops-staff-role {
-		color: #ce93d8;
-	}
-
 	.ops-payment-status {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.35rem;
-		font-size: 0.76rem;
-		color: var(--text-secondary, #b3b3ff);
-	}
-	.ops-payment-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--text-disabled, #666);
-	}
-	.ops-payment-on .ops-payment-dot {
-		background: #4a9e5c;
-		box-shadow: 0 0 6px rgba(74, 158, 92, 0.6);
+		gap: 8px;
+		color: var(--w-mute);
+		font: var(--w-t-ui);
 	}
 	.ops-payment-on {
-		color: var(--text-heading, #e0e0ff);
+		color: var(--w-text);
 	}
 	.ops-payment-tag {
-		font-size: 0.58rem;
+		color: var(--w-faint);
+		font: var(--w-t-micro);
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		padding: 0.08rem 0.35rem;
-		border-radius: 999px;
-		background: rgba(255, 193, 7, 0.15);
-		color: #ffd54f;
-		border: 1px solid rgba(255, 193, 7, 0.3);
 	}
-
-	@keyframes ops-pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.35;
+	@media (pointer: coarse) {
+		.ops-channel {
+			min-height: 44px;
 		}
 	}
 </style>

@@ -5,6 +5,8 @@
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { getApiBase } from '$lib/api/utils';
 	import { getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
+	import { _ } from '$lib/i18n';
+	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import LoreProjectWorkspace from './LoreProjectWorkspace.svelte';
 
 	let { channelKey, projectPicker = false, compactHeader = false }: { channelKey?: string; projectPicker?: boolean; compactHeader?: boolean } = $props();
@@ -35,11 +37,9 @@
 			onSelectProject={projectPicker ? select : undefined} />
 	{/key}
 {:else}
-	<section class="lore-empty-project"><h2>No project selected</h2><p>Create a Project channel or choose an existing one from your channel list.</p><button onclick={() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'lore' } }))}>New project channel</button></section>
+	<div class="none"><EmptyState icon="box" title={$_('lore_project.none_title')} text={$_('lore_project.none_text')} action={$_('lore_project.none_action')} onaction={() => window.dispatchEvent(new CustomEvent('wabi:create-channel', { detail: { type: 'lore' } }))} /></div>
 {/if}
 
 <style>
-	.lore-empty-project { padding:40px; max-width:65ch; color:var(--text-primary); background:var(--bg-primary); border:1px solid var(--border-color); border-radius:12px; margin:24px; line-height:1.6; }
-	.lore-empty-project h2 { font-size:22px; }
-	.lore-empty-project button { padding:10px 16px; border:1px solid var(--accent-color, currentColor); border-radius:8px; color:inherit; background:var(--bg-secondary); font:inherit; cursor:pointer; }
+	.none { padding: 32px var(--w-gutter); }
 </style>

@@ -16,6 +16,9 @@ const settings = read('../Settings.svelte');
 const searchField = read('./SettingsSearch.svelte');
 const appearance = read('./AppearanceSettingsTab.svelte');
 const accessibility = read('./AccessibilitySettingsTab.svelte');
+const chatPage = read('./ChatSettingsTab.svelte');
+const layoutPage = read('./LayoutSettingsTab.svelte');
+const desktopPage = read('./DesktopSettingsTab.svelte');
 const backdrop = read('./ChatBackdropSettings.svelte');
 const skin = read('../../../styles/settings-skin.css');
 const appearanceCss = read('../../../styles/components/settings-appearance.css');
@@ -97,7 +100,8 @@ describe('Search settings', () => {
 		const reveal = settings.slice(settings.indexOf('async function revealSetting'), settings.indexOf('function handleFrameKeydown'));
 		expect(reveal).not.toContain('scrollIntoView');
 		expect(reveal).toContain('root.scrollTop = centeredScrollTop(');
-		expect(reveal).toContain('rowFocusTarget<HTMLElement>(row)?.focus({ preventScroll: true })');
+		// A disclosure is its own tab stop; a row hands focus to the control inside it.
+		expect(reveal).toContain("(row.matches('button') ? row : rowFocusTarget<HTMLElement>(row))?.focus({ preventScroll: true })");
 	});
 
 	test('Escape is only kept from the dialog while there is a search to clear', () => {
@@ -115,7 +119,10 @@ describe('Search settings', () => {
 		profile: ['./ProfileSettingsTab.svelte'],
 		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
-		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../../effects/PointerEffectsTab.svelte'],
+		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte'],
+		chat: ['./ChatSettingsTab.svelte'],
+		layout: ['./LayoutSettingsTab.svelte'],
+		desktop: ['./DesktopSettingsTab.svelte'],
 		accessibility: ['./AccessibilitySettingsTab.svelte'],
 		// The page's own words come from the English catalog (settings.keyboard.*), not literals in the component.
 		keyboard: ['./KeyboardSettingsTab.svelte', '../../i18n/locales/en.json'],
@@ -175,29 +182,12 @@ describe('Appearance', () => {
 		expect(appearance).toContain('THEME_SAVE_FAILED_AGAIN');
 	});
 
-	test('each locality fact is said once: the header for the theme and image, the Layout section for its account rows', () => {
-		expect(appearance).not.toContain('Synced to server');
-		expect(backdrop).not.toContain('follows your account');
-		expect(appearance).toContain('appearanceLayoutScopeHint(signedIn, nativeApp)');
-		const layout = appearance.slice(appearance.indexOf('id="appearance-layout-title"'), appearance.indexOf('id="appearance-open-to"'));
-		expect(layout).toContain('{#if layoutScopeHint}');
-		// Settings tells the page whether an account is signed in (the same test as its header note).
-		expect(settings).toContain('<AppearanceSettingsTab {signedIn} />');
-	});
-
-	test('the server rail rows save to the account, as the Layout line says (they are its only writer)', () => {
-		expect(appearance).toContain("import { persistRailLayout } from '$lib/railLayout';");
-		for (const fn of ['setRailDensity', 'setRailSide']) {
-			const body = appearance.slice(appearance.indexOf(`function ${fn}(`), appearance.indexOf('}', appearance.indexOf(`function ${fn}(`)));
-			expect(body).toContain('persistRailLayout()');
+	test('each setting has one page: chat, uploads and layout are not repeated on Appearance', () => {
+		for (const moved of ['ChatAvatarMode', 'VideoCompression', 'layoutStore', 'railDensity', 'railPeekKey', 'animationQuality']) {
+			expect(appearance).not.toContain(moved);
 		}
-		expect(appearance).toContain('onchange={(value) => setRailDensity(value as RailDensity)}');
-		expect(appearance).toContain('onchange={(value) => setRailSide(value as RailSide)}');
-	});
-
-	test('"Panels pinned side by side" offers every limit the store accepts (1 to MAX_DOCK_STACK_LIMIT)', () => {
-		expect(appearance).toContain('dockLimitOptions(MAX_DOCK_STACK_LIMIT)');
-		expect(inEnglish(appearance)).toMatch(/<Select\s+ariaLabel="Panels pinned side by side"[\s\S]*?options=\{dockLimits\}/);
+		expect(chatPage).toContain('id="chat-video-compression"');
+		expect(accessibility).toContain('id="a11y-simple-animations"');
 	});
 
 	test('Customize theme is its own disclosure row, and collapsed disclosures point at nothing', () => {
@@ -214,7 +204,7 @@ describe('Appearance', () => {
 	});
 
 	test('settings rows use the kit switch and segmented control, not ON/OFF buttons or checkboxes', () => {
-		for (const source of [appearance, accessibility]) {
+		for (const source of [appearance, accessibility, chatPage, layoutPage, desktopPage]) {
 			expect(source).not.toContain('toggle-btn');
 			expect(source).not.toContain('class="segmented"');
 			expect(source).not.toContain('type="checkbox"');
@@ -231,6 +221,44 @@ describe('Appearance', () => {
 		expect(accessibility).toContain('labelledby="a11y-text-size"');
 		expect(accessibility).not.toContain('sound-option');
 		expect(accessibility).not.toContain('setting-nested');
+	});
+});
+
+test('every place that opens Settings at a page names it the way the listener reads it', () => {
+	const callers = ['../../../routes/+page.svelte', '../CallControls.svelte', '../CallModal.svelte', '../UserPopoutImpl.svelte', '../../workspaces/ArtifactShell.svelte'];
+	for (const caller of callers) {
+		// A bare string was ignored, so the low-power notice's link opened Profile.
+		expect(read(caller)).not.toMatch(/'wabi:open-settings', \{ detail: '/);
+		expect(read(caller)).toMatch(/'wabi:open-settings', \{ detail: \{ tab: '/);
+	}
+	// The listener passes every page on; a list of four here sent "Keyboard" to Profile as well.
+	expect(read('../MainLayout.svelte')).toContain('if (tab) requestedSettingsTab = tab;');
+});
+
+describe('Layout & panels', () => {
+	test('each locality fact is said once: the header for the theme and image, this page for its account rows', () => {
+		expect(appearance).not.toContain('Synced to server');
+		expect(backdrop).not.toContain('follows your account');
+		expect(layoutPage).toContain('layoutScopeHint(signedIn, nativeApp)');
+		const head = layoutPage.slice(layoutPage.indexOf('id="layout-navigation-title"'), layoutPage.indexOf('id="layout-open-to"'));
+		expect(head).toContain('{#if scopeHint}');
+		// Settings tells the page whether an account is signed in (the same test as its header note).
+		expect(settings).toContain('<LayoutSettingsTab {signedIn} />');
+	});
+
+	test('the server rail rows save to the account, as that line says (they are its only writer)', () => {
+		expect(layoutPage).toContain("import { persistRailLayout } from '$lib/railLayout';");
+		for (const fn of ['setRailDensity', 'setRailSide']) {
+			const body = layoutPage.slice(layoutPage.indexOf(`function ${fn}(`), layoutPage.indexOf('}', layoutPage.indexOf(`function ${fn}(`)));
+			expect(body).toContain('persistRailLayout()');
+		}
+		expect(layoutPage).toContain('onchange={(value) => setRailDensity(value as RailDensity)}');
+		expect(layoutPage).toContain('onchange={(value) => setRailSide(value as RailSide)}');
+	});
+
+	test('"Panels pinned side by side" offers every limit the store accepts (1 to MAX_DOCK_STACK_LIMIT)', () => {
+		expect(layoutPage).toContain('dockLimitOptions(MAX_DOCK_STACK_LIMIT)');
+		expect(inEnglish(layoutPage)).toMatch(/<Select\s+ariaLabel="Panels pinned side by side"[\s\S]*?options=\{dockLimits\}/);
 	});
 });
 
@@ -312,10 +340,6 @@ describe('settings styles', () => {
 		const name = appearanceCss.match(/\.theme-option__label \{[^}]*\}/)?.[0] ?? '';
 		expect(name).not.toContain('ellipsis');
 		expect(appearanceCss).toMatch(/\.theme-option__name \{[^}]*flex-wrap: wrap/);
-	});
-
-	test('stacked legacy rows align to the top, so grid neighbours line up', () => {
-		expect(skin).toMatch(/\.setting-item-stack \{[^}]*justify-content: flex-start/);
 	});
 
 	test('kit rules are not restyled app-wide from this sheet', () => {

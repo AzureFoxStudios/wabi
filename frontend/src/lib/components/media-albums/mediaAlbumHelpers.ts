@@ -82,7 +82,7 @@ export function sortAlbumsForDisplay(nextAlbums: MediaAlbum[]): MediaAlbum[] {
 export function formatTimestamp(timestamp: number | null | undefined): string {
 	if (!timestamp) return 'unknown';
 	try {
-		return new Date(timestamp).toLocaleString();
+		return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 	} catch {
 		return 'unknown';
 	}

@@ -1,6 +1,7 @@
 import type { ClientInit } from '@sveltejs/kit';
 import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
 import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
@@ -15,6 +16,16 @@ export const init: ClientInit = async () => {
 		// First of all requests: over private access none gets through without the key.
 		const { invoke } = await import('@tauri-apps/api/core');
 		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow());
+	}
+	if (isDetachedWindow()) {
+		// A window opened from the main one borrows its session (detachedSession.ts); never read or renew it here.
+		const address = new URL(location.href).searchParams;
+		await Promise.race([
+			startDetachedSession(address.get('server') || '', address.get('panel') || '').catch(() => undefined),
+			new Promise((resolve) => setTimeout(resolve, 4000))
+		]);
+		keepDetachedSessionAlive(address.get('server') || '');
+		return;
 	}
 	await hydrateNativePersistentAuthToken();
 	// A remembered session may hold an expired 15-minute access token; renew it

@@ -3,6 +3,8 @@
 	// Prism grammar components are loaded by $lib/prism (see that module for
 	// why they must not be statically imported here).
 	import Prism from '$lib/prism';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
 
 	interface Props {
 		diff: string;
@@ -126,28 +128,11 @@
 
 <div class="diff-viewer mode-{mode}">
 	<div class="diff-toolbar">
-		<div class="diff-stats">
-			<span class="stat add">+{added}</span>
-			<span class="stat remove">-{removed}</span>
-			{#if filePath}
-				<span class="stat path" title={filePath}>{filePath.split('/').pop()}</span>
-			{/if}
-		</div>
-		<div class="diff-controls">
-			<button
-				class="mode-btn {mode === 'unified' ? 'active' : ''}"
-				onclick={() => onModeChange('unified')}
-				aria-label={$_('lore_diff.unified_aria')}
-			>{$_('lore_diff.unified')}</button>
-			<button
-				class="mode-btn {mode === 'side-by-side' ? 'active' : ''}"
-				onclick={() => onModeChange('side-by-side')}
-				aria-label={$_('lore_diff.side_aria')}
-			>{$_('lore_diff.side_by_side')}</button>
-			<button class="copy-btn" onclick={copyDiff} aria-label={$_('lore_diff.copy')}>
-				{copied ? $_('lore_diff.copied') : $_('lore_diff.copy')}
-			</button>
-		</div>
+		<span class="stat add">+{added}</span>
+		<span class="stat remove">−{removed}</span>
+		{#if filePath}<span class="stat path" title={filePath}>{filePath.split('/').pop()}</span>{/if}
+		<Segmented mode="pressed" class="diff-mode" label={$_('lore_diff.view')} options={[{ value: 'unified', label: $_('lore_diff.unified') }, { value: 'side-by-side', label: $_('lore_diff.side_by_side') }]} value={mode} onchange={(value) => onModeChange(value as 'unified' | 'side-by-side')} />
+		<button type="button" class="w-ibtn w-ibtn--sm" onclick={copyDiff} aria-label={$_('lore_diff.copy')} title={copied ? $_('lore_diff.copied') : $_('lore_diff.copy')}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
 	</div>
 
 	{#if mode === 'unified'}
@@ -206,213 +191,41 @@
 </div>
 
 <style>
-	.diff-viewer {
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		font-family: var(--font-mono);
-		font-size: var(--font-size-sm);
-	}
+	.diff-viewer { display: flex; flex-direction: column; height: 100%; font: var(--w-t-mono); }
+	.diff-toolbar { display: flex; align-items: center; gap: 8px 12px; min-height: 44px; padding: 6px 12px; border-bottom: var(--w-bw) solid var(--w-line); }
+	.diff-toolbar > :global(.diff-mode) { margin-inline-start: auto; }
+	.stat { flex: none; font-variant-numeric: tabular-nums; }
+	.stat.add { color: var(--w-ok); }
+	.stat.remove { color: var(--w-danger); }
+	.stat.path { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--w-mute); text-overflow: ellipsis; white-space: nowrap; }
+	.diff-content { flex: 1; min-height: 0; overflow: auto; }
+	.hunk, .sbs-hunk { min-width: max-content; }
+	.sbs-hunk { min-width: 0; }
+	:is(.hunk-header, .sbs-header) { padding: 5px 12px; border-block: var(--w-bw) solid var(--w-line); background: var(--w-lift); color: var(--w-faint); }
+	:is(.hunk, .sbs-hunk):first-child > :first-child { border-top: 0; }
+	/* The template's indentation between rows is not content. */
+	.hunk-lines { margin: 0; padding: 0; overflow: visible; background: none; font: inherit; white-space: normal; }
+	.hunk-lines code { font: inherit; }
+	/* Only the code keeps its spacing: whitespace between the row's spans is markup. */
+	.diff-line { display: flex; padding-inline-end: 12px; line-height: 20px; white-space: normal; }
+	.diff-line .code { flex: 1; min-width: 0; white-space: pre; }
+	.ln { flex: none; width: 3.5em; padding-inline-end: 8px; color: var(--w-faint); text-align: end; user-select: none; font-variant-numeric: tabular-nums; }
+	.marker { flex: none; width: 1.6em; text-align: center; user-select: none; }
+	.diff-line.add { background: color-mix(in srgb, var(--w-ok) 11%, transparent); }
+	.diff-line.remove { background: color-mix(in srgb, var(--w-danger) 11%, transparent); }
+	.diff-line.add .marker { color: var(--w-ok); }
+	.diff-line.remove .marker { color: var(--w-danger); }
+	.diff-line.context { color: var(--w-mute); }
+	.sbs-pans { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+	.sbs-pane { overflow-x: auto; }
+	.sbs-pane.new { border-inline-start: var(--w-bw) solid var(--w-line); }
+	.sbs-pane .diff-line { min-width: max-content; }
 
-	.diff-toolbar {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		padding: var(--space-1) var(--space-2);
-		background: var(--surface-raised);
-		border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 15%, transparent);
-	}
-
-	.diff-stats {
-		display: flex;
-		gap: var(--space-2);
-		align-items: center;
-	}
-
-	.stat {
-		padding: 2px 6px;
-		border-radius: var(--radius-sm);
-		font-size: var(--font-size-xs);
-		font-weight: 600;
-	}
-
-	.stat.add {
-		background: color-mix(in srgb, var(--color-success, #22c55e) 20%, transparent);
-		color: var(--color-success, #22c55e);
-	}
-
-	.stat.remove {
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 20%, transparent);
-		color: var(--color-danger, #ef4444);
-	}
-
-	.stat.path {
-		background: var(--surface-sunken);
-		color: var(--text-muted);
-		font-weight: 400;
-		font-family: var(--font-mono);
-	}
-
-	.diff-controls {
-		display: flex;
-		gap: var(--space-1);
-	}
-
-	.mode-btn,
-	.copy-btn {
-		padding: 2px var(--space-2);
-		background: transparent;
-		border: 1px solid transparent;
-		border-radius: var(--radius-sm);
-		color: var(--text-muted);
-		cursor: pointer;
-		font-size: var(--font-size-xs);
-	}
-
-	.mode-btn.active {
-		background: var(--accent-primary);
-		color: white;
-	}
-
-	.mode-btn:hover:not(.active) {
-		background: var(--surface-sunken);
-	}
-
-	.copy-btn:hover {
-		background: var(--surface-raised);
-	}
-
-	.diff-content {
-		flex: 1;
-		overflow: auto;
-	}
-
-	.hunk-header {
-		width: 100%;
-		padding: var(--space-1) var(--space-2);
-		background: var(--surface-raised);
-		border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 10%, transparent);
-		color: var(--text-heading);
-		font-family: var(--font-mono);
-		font-size: var(--font-size-sm);
-		text-align: left;
-	}
-
-	.hunk-lines {
-		margin: 0;
-		padding: 0;
-		overflow: visible;
-		/* The template's indentation between rows is not content. */
-		white-space: normal;
-	}
-
-	.diff-line {
-		display: flex;
-		padding: 0 var(--space-2) 0 0;
-		line-height: 1.6;
-		/* Only the code keeps its spacing: whitespace between the row's spans is markup. */
-		white-space: normal;
-	}
-
-	.diff-line .code {
-		white-space: pre;
-	}
-
-	.ln {
-		display: inline-block;
-		width: 3.5em;
-		text-align: right;
-		padding-right: 6px;
-		color: var(--text-muted);
-		opacity: 0.7;
-		user-select: none;
-		flex-shrink: 0;
-		font-size: var(--font-size-xs);
-	}
-
-	.marker {
-		display: inline-block;
-		width: 1.2em;
-		text-align: center;
-		user-select: none;
-		flex-shrink: 0;
-		font-weight: 700;
-	}
-
-	.code {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.diff-line.add {
-		background: color-mix(in srgb, var(--color-success, #22c55e) 10%, transparent);
-	}
-
-	.diff-line.add .marker {
-		color: var(--color-success, #22c55e);
-	}
-
-	.diff-line.remove {
-		background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, transparent);
-	}
-
-	.diff-line.remove .marker {
-		color: var(--color-danger, #ef4444);
-	}
-
-	.diff-line.context {
-		color: var(--text-muted);
-	}
-
-	.sbs-pans {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-	}
-
-	.sbs-pane {
-		overflow-x: auto;
-	}
-
-	.sbs-header {
-		padding: var(--space-1) var(--space-2);
-		background: var(--surface-raised);
-		color: var(--text-heading);
-		border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 10%, transparent);
-	}
-
-	/* Prism token colors (namespaced to diff code) */
-	.code :global(.token.comment),
-	.code :global(.token.prolog),
-	.code :global(.token.doctype),
-	.code :global(.token.cdata) {
-		color: #7f848e;
-		font-style: italic;
-	}
-	.code :global(.token.punctuation) {
-		color: #abb2bf;
-	}
-	.code :global(.token.keyword),
-	.code :global(.token.selector),
-	.code :global(.token.important) {
-		color: #c678dd;
-	}
-	.code :global(.token.string),
-	.code :global(.token.char),
-	.code :global(.token.attr-value) {
-		color: #98c379;
-	}
-	.code :global(.token.function) {
-		color: #61afef;
-	}
-	.code :global(.token.number),
-	.code :global(.token.boolean) {
-		color: #d19a66;
-	}
-	.code :global(.token.class-name),
-	.code :global(.token.builtin) {
-		color: #e5c07b;
-	}
-	.code :global(.token.operator) {
-		color: #56b6c2;
-	}
+	/* Code colours (namespaced to diff code), from the theme's own roles. */
+	.code :global(:is(.token.comment, .token.prolog, .token.doctype, .token.cdata)) { color: var(--w-faint); font-style: italic; }
+	.code :global(.token.punctuation) { color: var(--w-mute); }
+	.code :global(:is(.token.keyword, .token.selector, .token.important, .token.operator)) { color: var(--w-sig); }
+	.code :global(:is(.token.string, .token.char, .token.attr-value)) { color: var(--w-ok); }
+	.code :global(:is(.token.function, .token.class-name, .token.builtin)) { color: var(--w-info); }
+	.code :global(:is(.token.number, .token.boolean)) { color: var(--w-warn); }
 </style>

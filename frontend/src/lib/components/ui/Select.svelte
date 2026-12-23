@@ -42,13 +42,15 @@
 		value?: string;
 		/** Visible prefix inside the trigger ("Project"); also names the control. */
 		label?: string;
-		/** Accessible name when there is no visible prefix ("Language"). */
+		/** Accessible name when there is no visible prefix ("Language"), or when it does not say enough. */
 		ariaLabel?: string;
 		/** Shown when no option matches `value`. */
 		placeholder?: string;
 		/** The value narrows what is shown (an applied filter). */
 		applied?: boolean;
 		disabled?: boolean;
+		/** The answer to `onchange` decides (a question, a request that can fail): until `value` changes, it shows what is. */
+		controlled?: boolean;
 		align?: 'start' | 'end';
 		/** Title of the phone sheet (defaults to the label). */
 		heading?: string;
@@ -65,6 +67,7 @@
 		placeholder = 'Choose…',
 		applied = false,
 		disabled = false,
+		controlled = false,
 		align = 'start',
 		heading,
 		id,
@@ -79,7 +82,7 @@
 
 	const current = $derived(options.find((option) => option.value === value));
 	const valueText = $derived(current?.label ?? placeholder);
-	const accessibleName = $derived(label ? undefined : ariaLabel ? `${ariaLabel}: ${valueText}` : undefined);
+	const accessibleName = $derived(ariaLabel ? `${ariaLabel}: ${valueText}` : undefined);
 
 	const items = $derived.by(() => {
 		const entries: MenuEntry[] = [];
@@ -106,7 +109,7 @@
 
 	function choose(next: string) {
 		if (next === value) return;
-		value = next;
+		if (!controlled) value = next;
 		onchange?.(next);
 	}
 

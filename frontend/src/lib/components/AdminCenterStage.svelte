@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { onMount, tick } from 'svelte';
-	import '$lib/../styles/components/admin-center-stage.css';
-	import '$lib/../styles/components/admin-workbench.css';
+	import '$lib/../styles/components/server-center.css';
 	import { currentUser } from '$lib/socket';
 	import { layoutStore } from '$lib/layoutStore';
 	import { getAuthToken, authSessionGeneration, onAuthSessionCleared } from '$lib/authSession';
@@ -11,8 +10,8 @@
 	import { adminSectionsFor, canManageServer, resolveAdminSection, type AdminSection } from '$lib/adminNavigation';
 	import { adminSection, openOwnerSetup, ownerSetup } from '$lib/adminNavigationState';
 	import { createAdminDashboardResource, emptyAdminSnapshot, AdminDashboardAccessError } from '$lib/adminDashboardResource';
-	import type { WorkspacePanelIcon as IconName } from '$lib/workspacePanels';
-	import WorkspacePanelIcon from './WorkspacePanelIcon.svelte';
+	import Icon from './ui/Icon.svelte';
+	import type { IconName } from './ui/icons';
 	import OverviewSection from './admin/OverviewSection.svelte';
 	import ServerRulesOverview from './admin/ServerRulesOverview.svelte';
 	import OwnerSetupWalkthrough from './admin/OwnerSetupWalkthrough.svelte';
@@ -35,8 +34,8 @@
 	let { onFirstSetupClosed }: { onFirstSetupClosed?: () => void } = $props();
 
 	const icons: Partial<Record<AdminSection, IconName>> = {
-		overview: 'activity', rules: 'admin', moderation: 'admin', safety: 'admin', privacy: 'settings', runtime: 'activity', users: 'users', roles: 'admin',
-		channels: 'messages', ai: 'users', storage: 'box', infrastructure: 'activity', branding: 'media', settings: 'settings', payments: 'box',
+		overview: 'home', rules: 'listOrdered', moderation: 'flag', safety: 'filter', privacy: 'shield', runtime: 'pulse', users: 'users', roles: 'key',
+		channels: 'hash', ai: 'puzzle', storage: 'database', infrastructure: 'server', branding: 'palette', settings: 'gear', payments: 'sheet',
 	};
 	let snapshot = $state.raw(emptyAdminSnapshot());
 	let now = $state(Date.now());
@@ -148,7 +147,7 @@
 		<nav class="admin-sidebar-nav" aria-label={$_('admin_stage.sections_label')}>
 			{#each sections as item (item.id)}
 				<button class="admin-nav-item" class:admin-nav-active={section === item.id} aria-current={section === item.id ? 'page' : undefined} onclick={() => navigate(item.id)}>
-					<span class="admin-nav-icon" aria-hidden="true"><WorkspacePanelIcon icon={icons[item.id] ?? 'settings'} /></span>
+					<span class="admin-nav-icon" aria-hidden="true"><Icon name={icons[item.id] ?? 'gear'} /></span>
 					<span class="admin-nav-label">{$_(item.labelKey)}</span>
 				</button>
 			{/each}

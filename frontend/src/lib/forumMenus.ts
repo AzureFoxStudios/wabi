@@ -1,6 +1,6 @@
 /**
  * The forum's ⋯ menus (thread, list row, reply) on the one kit menu (ui/Menu.svelte): the same
- * share actions ObjectShareMenu offers, with the owner/moderator actions after a separator and
+ * share actions a gallery work offers, with the owner/moderator actions after a separator and
  * always last (§7.4: danger rows last).
  */
 import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';

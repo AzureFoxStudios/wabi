@@ -42,7 +42,7 @@
 </script>
 
 {#if isOwner}
-	<section class="resets" aria-labelledby="staff-resets-title" aria-busy={resets === null && !failed}>
+	<section class="sc-panel resets" aria-labelledby="staff-resets-title" aria-busy={resets === null && !failed}>
 		<h3 id="staff-resets-title">{$_('staff_resets.title')}</h3>
 		<p>{$_('staff_resets.hint')}</p>
 		{#if failed}
@@ -68,13 +68,31 @@
 {/if}
 
 <style>
-	.resets { display: grid; gap: 8px; margin: 24px 0 16px; }
-	.resets h3 { margin: 0; font: 600 calc(14px * var(--w-fs, 1)) var(--w-sans); color: var(--w-text); }
-	.resets p { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); max-width: 72ch; }
-	.resets p.is-error { color: var(--w-danger); }
-	.resets ul { margin: 0; padding: 0; list-style: none; }
-	.resets li { display: grid; gap: 2px; padding: 9px 0; border-top: var(--w-bw, 1px) solid var(--w-line); }
-	.resets__who { min-width: 0; overflow-wrap: anywhere; color: var(--w-text); font: 400 calc(14px * var(--w-fs, 1))/1.4 var(--w-sans); }
-	.resets small { color: var(--w-mute); font: 400 calc(12px * var(--w-fs, 1))/1.4 var(--w-sans); }
-	.resets > button { justify-self: start; }
+	p.is-error {
+		color: var(--w-danger);
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li {
+		display: grid;
+		gap: 2px;
+		padding: 10px 0;
+		border-top: var(--w-bw) solid var(--w-line);
+	}
+	.resets__who {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: var(--w-text);
+		font: var(--w-t-ui);
+	}
+	small {
+		color: var(--w-mute);
+		font: var(--w-t-caption);
+	}
+	.resets > button {
+		justify-self: start;
+	}
 </style>

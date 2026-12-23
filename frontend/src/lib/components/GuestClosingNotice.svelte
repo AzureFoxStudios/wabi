@@ -61,9 +61,9 @@
 		left: 50%;
 		width: min(520px, calc(100vw - 32px));
 		transform: translateX(-50%);
-		border-radius: 12px;
+		border-radius: var(--radius-lg);
 		background: var(--w-raise);
-		box-shadow: var(--w-shadow-2, 0 8px 24px rgb(0 0 0 / 0.3));
+		box-shadow: var(--w-shadow);
 	}
 	@media (max-width: 767px) {
 		.guest-closing {

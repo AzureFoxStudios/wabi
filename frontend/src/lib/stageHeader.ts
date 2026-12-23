@@ -47,6 +47,8 @@ export interface StageHeaderAction {
 	/** Kit weight; icon-only actions are quiet icon buttons. */
 	variant?: 'quiet' | 'default' | 'primary' | 'danger';
 	iconOnly?: boolean;
+	/** On a stage under 760px only the icon shows; the label stays as tooltip and accessible name. */
+	folds?: boolean;
 	/** Toggle state (`aria-pressed`), e.g. Pinned. Omit for plain actions. */
 	pressed?: boolean;
 	/**
