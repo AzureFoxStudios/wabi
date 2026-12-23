@@ -106,8 +106,10 @@ try {
 		await waitForAppShell(page);
 		return page;
 	}
-	const show = (page, id) => page.evaluate(async (id) => (await import('/src/lib/channelStore.ts')).switchChannel(id), id);
-	const language = (page, code) => page.evaluate(async (code) => (await import('/src/lib/i18n/index.ts')).setAppLocale(code), code);
+	// The page keeps the promise until it has settled. The debugging link holds it only weakly, and a busy
+	// GitHub machine once lost one: "Resulting promise was garbage collected".
+	const show = (page, id) => page.evaluate((id) => (window.__step = import('/src/lib/channelStore.ts').then((store) => store.switchChannel(id))), id);
+	const language = (page, code) => page.evaluate((code) => (window.__step = import('/src/lib/i18n/index.ts').then((i18n) => i18n.setAppLocale(code))), code);
 	const noSideways = async (page, where) => assert.equal(
 		await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${where} runs off the side`);
 	const desktop = { width: 1440, height: 900 }, phone = { width: 390, height: 780 };
