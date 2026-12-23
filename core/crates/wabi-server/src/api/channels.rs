@@ -203,19 +203,51 @@ impl CreateChannelRequest {
 
 fn default_channel_type() -> String { "text".to_string() }
 
-///
-/// The open breakout rooms of a voice room follow it.
+/// The voice rooms inside a voice room follow it when it keeps its chat shorter than they
+/// do, and never keep it longer because of it: a room somebody put there may have its own shorter time. The
+/// breakout rooms known to be open follow both ways, unless somebody gave one its own time.
+/// After a restart they are not known any more, and count as any other room inside.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
     channel_id: &str,
     raw_label: &str,
 ) -> Result<String> {
-    let label = apply_to_one_channel(state, channel_id, raw_label).await?;
-    let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned();
-    for room in breakouts.into_iter().flatten() {
-        apply_to_one_channel(state, &room, &label).await?;
+    // Asked first: when it cannot be told which rooms follow, nothing changes.
+    let inside = match state.wdb.get_channel(channel_id).await? {
+        Some(channel) if channel.channel_kind == wabidb::domain::ChannelKind::Voice => state.wdb.voice_descendants(channel_id).await?,
+        _ => vec![],
+    };
+    let guard = state.retention_policy_lock.lock().await;
+    let before = retention_label(state, channel_id).await?;
+    let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
+    drop(guard);
+    let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned().unwrap_or_default();
+    let mut followed = vec![];
+    for room in breakouts.iter().chain(inside.iter().filter(|room| !breakouts.contains(room))) {
+        let guard = state.retention_policy_lock.lock().await;
+        let theirs = retention_label(state, room).await?;
+        let as_it_was = breakouts.contains(room) && theirs == before;
+        if theirs != label && (as_it_was || keeps_longer(&theirs, &label)) {
+            apply_to_one_channel(state, &guard, room, &label).await?;
+            followed.push(room.as_str());
+        }
+    }
+    if let Some(io) = state.socket_io() {
+        for room in followed {
+            let payload = serde_json::json!({ "channelId": room, "autoDeleteAfter": label });
+            crate::socketio::emit_to_channel_viewers(&io, state, &[room], None, "channel-updated", &payload).await;
+        }
     }
     Ok(label)
+}
+
+/// Whether a room with the first label keeps messages longer than one with the second.
+fn keeps_longer(one: &str, other: &str) -> bool {
+    let time = |label: &str| match label {
+        "live" => 0,
+        _ => crate::api::retention_policy::timed_ms(label).unwrap_or(u64::MAX),
+    };
+    time(one) > time(other)
 }
 
 /// How long this channel keeps its chat now. Rooms from before exact labels have
@@ -239,8 +271,8 @@ pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str)
     state.fast_retention_channels.write().await.remove(channel_id);
 }
 
-async fn apply_to_one_channel(state: &AppState, channel_id: &str, raw_label: &str) -> Result<String> {
-    let _guard = state.retention_policy_lock.lock().await;
+/// The caller holds `retention_policy_lock`.
+async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::MutexGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
     let raw = raw_label.trim().to_ascii_lowercase();
     let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
     let timer = if matches!(label.as_str(), "live" | "forever") { None } else {

@@ -100,6 +100,28 @@ impl World {
         World { dir, state, app, owner, admin, moderator, hana, milo, project, other }
     }
 
+    /// What a new server finds when this one ends with its live connections open.
+    pub async fn after_a_crash(self) -> Self {
+        fn copy(from: &Path, to: &Path) {
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    std::fs::create_dir_all(&target).unwrap();
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        copy(self.dir.path(), dir.path());
+        let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+        *state.owner_user_id.write().await = Some(self.owner as i64);
+        let app = create_api_router(state.clone()).with_state(state.clone());
+        World { dir, state, app, ..self }
+    }
+
     pub async fn room(&self, name: &str, kind: ChannelKind, people: &[u64]) -> String {
         let room = self.state.wdb.create_channel(name, kind, self.owner, false).await.unwrap();
         for id in people {
