@@ -68,7 +68,6 @@ pub mod replication_transport;
 pub mod secrets;
 pub mod sidecar_store;
 pub mod socketio;
-pub mod socketio_impl;
 pub mod standby;
 pub mod startup;
 pub mod state;

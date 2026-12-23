@@ -144,11 +144,12 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A closed parent is not named.** A visible room inside a closed one looks as if
+  it stood by itself, in the room list, on its own route and in the first live
+  state. A moderator who sorts such a room does not take it out of there
+  (`room_details_contract.rs`).
 - **What still shows:** positions of rooms have gaps where a hidden room stands,
-  in the room list as in the live event. Where a visible room stands inside a
-  closed one, the room list still carries the closed room's id as its parent
-  (folders are never closed, so this needs a room placed inside another room).
-  Saving the community roles sends every
+  in the room list as in the live event. Saving the community roles sends every
   account a signal with a number and no room. Whoever runs the machine reads
   everything.
 
@@ -318,8 +319,16 @@ password again. It covers these two routes only: not uploads, and not
 403 for guests, members and moderators. Every value comes from the function that
 enforces the rule. A settings file that cannot be read is named, with what the server
 does meanwhile. The answer holds code words, numbers and times: no name, account, chat,
-address, key or filter word. It changes no setting. Two damaged files are not reported,
-only logged: `addons.json` (counts as nothing saved) and `lore_roles.json` (the strict side).
+address, key or filter word. It changes no setting. One damaged file is not reported,
+only logged: `lore_roles.json` (the strict side).
+
+**Damaged list files (audit branch only).** `addons.json`, `media_rooms.json`, `media_nodes.json`
+and `blob_registry.json` that cannot be read are named on that page and in one error line at the
+start. The server starts, does not write over them, and takes the careful side: every add-on is
+off unless the environment says otherwise, calls keep their rooms and helpers in memory only,
+and `POST /api/blobs/upload` answers 503. Switching an add-on keeps a copy of the damaged
+`addons.json` and starts a new one, so nobody is locked out. An empty file counts as damaged too; the other
+three can be removed by hand to start again. Contract: `tests/settings_files_contract.rs`.
 
 **The owner's first-time set-up (audit branch only, 23 December 2026).** The first account of a
 new server is marked as not having been through it (`ownerSetupPending` in `server_center.json`).
@@ -392,13 +401,14 @@ Assistant request; never for a person (`bot_surface_limits.rs`):
   so many threads started by AI accounts in a row in one room, every AI is refused with 403 "Waiting for a person to write here"
   until a registered member writes in that thread, or starts the next one. It is counted from the stored posts, so a restart changes nothing.
   A post an AI deleted still counts, and a person's deleted post still ends the row. A guest's post does neither.
-  An AI that waits can still edit its own earlier posts, which counts as a write.
-- *Writes a minute* (usual 20): forum, wiki and card writes of one AI account in one room together,
-  deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
+  An AI that waits cannot change its posts in that thread either (403), or two of them could go on talking in old
+  ones. It can still remove them, and sort other people's posts by tag or category if its role allows; both count as a write.
+- *Writes a minute* (usual 20): forum, wiki and card writes, shared notes, whiteboards (saves, pictures and fonts), albums
+  and gallery works with their comments, of one AI account in one room together, deletions included. One more answers 429 and nothing is stored. The count is in memory: a restart begins the minute again. A new key is
   still the same account. Everybody who works through the same AI invite shares its account, and so its count.
 - An unreadable or malformed setting means 1 and 1.
 - They limit noise, not what an AI spends: a program that keeps reading and trying uses up its own account.
-- Notes, whiteboards, albums, gallery works and incidents have no such limit.
+- Incidents, and files an AI uploads without putting them on a board, have no such limit.
 
 An AI account cannot vote on forum posts (403), until one vote per account exists: today a person can
 still vote on one post more than once. It can raise a decision on a card but not change or clear one,
@@ -792,6 +802,11 @@ any other way in, and an address on the private network proves nothing about who
 Every JWT now carries a **`jti`** (unique ID) and the token is validated against
 the `RevocationStore` (`state.rs:120`) on every authenticated request
 (`auth_extractor.rs`). Revocation is persisted to `<data_dir>/revocations.json`.
+
+A live connection whose sign-in ends is cut at once, also when its owner has stopped
+reading and its outgoing queue is full: it leaves every room at once, and is closed when
+the queue has a free place or a ping stays unanswered (`cut_off` in `socketio/shared.rs`,
+audit branch only).
 
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token_with_exp`).
@@ -1355,7 +1370,8 @@ plain links are on or off.
 - **The file is refused, not erased from the disk.** Whoever runs the machine can
   still read it, and backups keep it.
 - Messages that run out by retention, a cleared channel and a deleted account
-  close no file.
+  close no file. Whether running out should is an open question for the owner
+  ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).
 - A forward keeps the file open. When the last message with it is deleted by
   somebody who did not upload it to that room, the file stays open too.
 - In an encrypted room the server knows a message's files from the addresses it

@@ -11,4 +11,5 @@ const membership = createChannelMembership({
 });
 
 export const ensureChannelMembership = membership.ensure;
+export const channelJoinSettled = membership.settled;
 export const fetchChannel = membership.fetchChannel;

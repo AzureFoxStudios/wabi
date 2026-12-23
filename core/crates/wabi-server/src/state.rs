@@ -171,8 +171,7 @@ pub struct AppState {
     /// The Socket.IO layer's live group-call sessions, installed with the
     /// layer. A channel ban runs from HTTP and automatic paths that hold only
     /// AppState, and must still take the banned account out of a call in
-    /// progress. Type-erased because the socket module is compiled twice
-    /// (`crate::socketio` and `crate::socketio_impl`); each downcasts to its own.
+    /// progress. Type-erased: the socket module's own types stay inside it.
     pub group_call_sessions: std::sync::RwLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The Socket.IO layer's live voice rosters, installed with the layer the
     /// same way: a channel ban or a raised role gate must take the account's
@@ -946,7 +945,7 @@ impl AppState {
         guard.clone()
     }
 
-    /// Effective runtime state of a compiled-in add-on: env → persisted → default.
+    /// Effective runtime state of a compiled-in add-on: see `AddonSwitches::resolve`.
     pub async fn addon_enabled(&self, id: &str, env_var: Option<&str>, default: bool) -> bool {
         self.addon_switches
             .read()
@@ -957,8 +956,7 @@ impl AppState {
     /// Persist an in-app add-on switch change (owner action).
     pub async fn set_addon_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
         let mut guard = self.addon_switches.write().await;
-        guard.set(id, enabled);
-        guard.save(&self.config.data_dir)
+        guard.switch(&self.config.data_dir, id, enabled)
     }
 
     /// Set the Lore service (called during startup)

@@ -106,6 +106,7 @@ async fn upload_work(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "gallery_add").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let work_id = state
                 .wdb
                 .upload_gallery_work(
@@ -177,6 +178,7 @@ async fn edit_work(
                 .ok_or_else(|| AppError::NotFound("gallery work not found".into()))?;
             require_author_or_moderator(&state, &auth, &channel_id, existing.author_user_id, None)
                 .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .edit_gallery_work(
@@ -221,6 +223,7 @@ async fn delete_work(
                 Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .delete_gallery_work(&channel_id, &work_id, auth.user_id as u64)
@@ -268,6 +271,7 @@ async fn add_feedback(
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Gallery works and feedback").await?;
             resolve_feedback_work(&state, auth.user_id, &channel_id, &work_id).await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let feedback_id = state
                 .wdb
                 .add_gallery_feedback(
@@ -317,6 +321,7 @@ async fn delete_feedback(
                 Some(crate::state::PeerAction::CommunityContent),
             )
             .await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .delete_gallery_feedback(&channel_id, &work_id, &feedback_id, auth.user_id as u64)

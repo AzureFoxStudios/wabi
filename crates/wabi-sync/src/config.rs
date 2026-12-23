@@ -42,12 +42,7 @@ impl GlobalConfig {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, serde_json::to_string_pretty(self)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
+        write_whole(&path, &temporary_path(&path), &serde_json::to_string_pretty(self)?, true)?;
         Ok(())
     }
 }
@@ -73,7 +68,12 @@ impl LinkConfig {
     }
 
     pub fn save(&self, folder: &Path) -> anyhow::Result<()> {
-        std::fs::write(folder.join(LINK_FILE), serde_json::to_string_pretty(self)?)?;
+        // Written in the state directory first, which is never synced: what a
+        // crash leaves behind must not be sent to everybody.
+        let state_dir = folder.join(STATE_DIR);
+        std::fs::create_dir_all(&state_dir)?;
+        let path = folder.join(LINK_FILE);
+        write_whole(&path, &temporary_path(&state_dir.join(LINK_FILE)), &serde_json::to_string_pretty(self)?, false)?;
         Ok(())
     }
 
@@ -442,6 +442,61 @@ fn temporary_path(path: &Path) -> PathBuf {
     ))
 }
 
+/// Put a new file in the place of `path`. A power cut at any moment leaves the old
+/// file or the new one, never half of one. A `private` file is never readable for
+/// other accounts of the computer, also not for a moment. Where `path` is a link to
+/// a file elsewhere, that file is replaced and the link stays.
+fn write_whole(path: &Path, temporary: &Path, text: &str, private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| match std::fs::read_link(path) {
+        // A link to a file that is not there yet: make it there.
+        Ok(to) => path.parent().map(|folder| folder.join(&to)).unwrap_or(to),
+        Err(_) => path.to_path_buf(),
+    });
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink());
+    let temporary = if linked { temporary_path(&target) } else { temporary.to_path_buf() };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
+    let written = (|| {
+        if !private {
+            if let Ok(before) = std::fs::metadata(&target) {
+                file.set_permissions(before.permissions())?;
+            }
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        match std::fs::rename(&temporary, &target) {
+            // The file is itself mounted, as in a container: it cannot be replaced, only written.
+            Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
+                std::fs::write(&target, text)?;
+                #[cfg(unix)]
+                if private {
+                    std::fs::set_permissions(&target, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+                }
+                std::fs::remove_file(&temporary)?;
+            }
+            done => done?,
+        }
+        #[cfg(unix)]
+        if let Some(parent) = target.parent() {
+            // Not every file system can do this; the file is whole either way.
+            let _ = std::fs::File::open(parent).and_then(|parent| parent.sync_all());
+        }
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// Name of the lock file inside the state directory.
 pub const LOCK_FILE: &str = "lock";
 
@@ -554,6 +609,59 @@ mod tests {
         assert_eq!(loaded.cursor, 42);
         assert_eq!(loaded.baselines.get("a.txt"), Some(&Some("etag-a".into())));
         assert_eq!(loaded.baselines.get("b.txt"), Some(&None));
+    }
+
+    /// Whoever opened the old file before a save still reads all of the old one:
+    /// the save put a new file in its place. Written straight over, the old one is
+    /// empty for a moment, and a power cut leaves half a file.
+    #[test]
+    fn the_login_and_the_link_are_replaced_whole() {
+        use std::io::Read;
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", home.path());
+        let login = home.path().join("wabi-sync").join("config.json");
+        let folder = tempfile::tempdir().unwrap();
+        let link = folder.path().join(LINK_FILE);
+        let sign_in = |token: &str| GlobalConfig { server_url: "https://wabi.test".into(), token: token.into() }.save().unwrap();
+        let link_to = |channel_id| LinkConfig { server_url: "https://wabi.test".into(), channel_id }.save(folder.path()).unwrap();
+        sign_in("first");
+        link_to(1);
+        // As an older version or a careless copy may have left it.
+        #[cfg(unix)]
+        std::fs::set_permissions(&login, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let before = [std::fs::read_to_string(&login).unwrap(), std::fs::read_to_string(&link).unwrap()];
+        let mut open = [std::fs::File::open(&login).unwrap(), std::fs::File::open(&link).unwrap()];
+        sign_in("second");
+        link_to(2);
+        for (file, before) in open.iter_mut().zip(before) {
+            let mut now = String::new();
+            file.read_to_string(&mut now).unwrap();
+            assert_eq!(now, before, "written straight over the old file");
+        }
+        assert_eq!(GlobalConfig::load().unwrap().token, "second");
+        assert_eq!(LinkConfig::load(folder.path()).unwrap().channel_id, 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&login).unwrap().permissions().mode() & 0o777, 0o600);
+            // A login file that is kept somewhere else and linked here stays so.
+            let elsewhere = home.path().join("elsewhere.json");
+            std::fs::rename(&login, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &login).unwrap();
+            sign_in("third");
+            assert!(std::fs::symlink_metadata(&login).unwrap().file_type().is_symlink());
+            assert!(std::fs::read_to_string(&elsewhere).unwrap().contains("third"));
+            // Also when that file is not there yet.
+            std::fs::remove_file(&elsewhere).unwrap();
+            sign_in("fourth");
+            assert!(std::fs::symlink_metadata(&login).unwrap().file_type().is_symlink());
+            assert!(std::fs::read_to_string(&elsewhere).unwrap().contains("fourth"));
+        }
+        // Nothing is left behind that would be synced or found later.
+        std::env::remove_var("XDG_CONFIG_HOME");
+        let names = |dir: &Path| std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+        assert!(names(&home.path().join("wabi-sync")).iter().chain(&names(folder.path())).all(|name| !name.contains("tmp")));
+        assert!(!folder.path().join(STATE_DIR).exists() || names(&folder.path().join(STATE_DIR)).is_empty());
     }
 
     fn owner(url: &str, channel_id: i64) -> StateOwner {

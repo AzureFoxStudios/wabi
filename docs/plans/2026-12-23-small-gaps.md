@@ -151,12 +151,12 @@ They now share `sidecar_store::write_whole`: beside the old file, flushed, renam
 All five were in `instance_sidecars.rs` already. A failed save of the media room and blob
 lists was silent and is an error line now.
 
-Not changed: the sync tool on a person's own computer writes its log-in file and the link
+Not changed here (repaired in [the second round](2026-12-23-small-gaps-2.md)): the sync tool on a person's own computer writes its log-in file and the link
 file of a folder over the old ones (`crates/wabi-sync/src/config.rs`); half a file there
 means linking or logging in again. The desktop app's one-word files fall back to their
 default.
 
-Seen, not repaired: a damaged `addons.json` counts as an empty one, so an add-on that was
+Seen, not repaired here (repaired in [the second round](2026-12-23-small-gaps-2.md)): a damaged `addons.json` counts as an empty one, so an add-on that was
 switched off could come on again. It can no longer be damaged by a stop, but by a disk
 error or a hand it can. Damaged `media_rooms.json`, `media_nodes.json` and
 `blob_registry.json` count as empty too, without a word, and the next save replaces them.
@@ -229,4 +229,5 @@ members, which connected a bot; it was corrected afterwards and passes. One,
 `connect_handler_rechecks_a_socket_revoked_between_authorisation_and_insertion`, failed once in
 the busy run and then passed 222 runs in a row, 192 of them eight at a time. From reading,
 it is a race in the test between two steps this work did not touch; the older code was not
-run as often to compare. The Lore tests with their feature: only the 5 known library failures.
+run as often to compare. (Found in [the second round](2026-12-23-small-gaps-2.md#10-a-connection-that-outlives-its-sign-in): two copies of the
+socket code in the test program. A real gap stood beside it.) The Lore tests with their feature: only the 5 known library failures.
