@@ -15,7 +15,7 @@ Work mode allows at most 12 tool steps, followed by complete. Tools:
 list_cards {} -> card summaries (at most 100); read_card {taskId} -> full card.
 claim_card {taskId,expectedRevision} -> claim an unassigned unfinished card as this bot and mark it in progress. Never take another assignee’s work.
 create_card {title,description,status:"todo",priority:"medium",notes?,checklist?:[{id,title,done}],relatedTaskIds?:[]}.
-update_card {taskId,expectedRevision,title,description,status,priority,assigneeUserId?,dueDateMillis?,notes?,checklist?,relatedTaskIds?}. Read the current card before updating and preserve fields. Missing notes/checklist/links preserve existing data. Status values ideas,todo,in_progress,done,scrapped,archived; priority low,medium,high,urgent.
+update_card {taskId,expectedRevision,title,description,status,priority,assigneeUserId?,dueDateMillis?,notes?,checklist?,relatedTaskIds?}. Read the current card before updating and preserve fields. Missing notes/checklist/links preserve existing data. Status values ideas,todo,in_progress,done,scrapped,archived; priority low,medium,high,urgent. A card with a decision keeps it: you may add a decision {question,fallback,deadlineMillis} to a card that has none, never change or clear one. A card somebody else holds stays theirs: send its current assigneeUserId with every update.
 list_pages {} -> page summaries (at most 100); read_page {pageId} -> page body,updatedAtMicros.
 create_page {title,body}; update_page {pageId,expectedUpdatedAtMicros,title,body}. Read before updating. Select only relevant wiki pages; no bulk dump.
 complete {reply} or fail {reply}. State what actually changed. A checklist is for small steps; independently assigned/reviewed work belongs on separate linked cards.
@@ -46,12 +46,12 @@ async function saysPaused(response) {
 }
 async function jsonResponse(response) {
  if (await saysPaused(response)) throw Object.assign(new Error(BOTS_PAUSED),{botsPaused:true});
- if (!response.ok) throw new Error(`Request failed (${response.status})`);
+ if (!response.ok) throw Object.assign(new Error(`Request failed (${response.status})`),{status:response.status});
  const reader = response.body.getReader(); let total=0; const chunks=[];
  while (true) { const {value,done}=await reader.read(); if (done) break; total+=value.length; if(total>2_000_000) {await reader.cancel(); throw new Error('Response exceeded limit');} chunks.push(value); }
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-export async function runWorker(config, { once=false, signal, fetcher=fetch, onProgress=()=>{}, pausedDelayMs=30_000 }={}) {
+export async function runWorker(config, { once=false, signal, fetcher=fetch, onProgress=()=>{}, pausedDelayMs=30_000, limitDelayMs=10_000 }={}) {
  const wabi=origin(config.wabi,'WABI_PROJECT_URL'), provider=origin(config.provider,'WABI_AI_PROVIDER_URL');
  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(config.channel) || !config.botToken || !config.apiKey || !config.model) throw new Error('Project, bot token, provider key and an explicit model are required');
  const maxTokens=Number(config.maxTokens??8192);
@@ -69,7 +69,18 @@ export async function runWorker(config, { once=false, signal, fetcher=fetch, onP
   if(path==='/runs' && config.workerId && value.workersEnabled===false)throw new Error('Worker connections addon is disabled');
   return value;
  };
- const action=async(run,tool,args,operationId=randomUUID())=>request(`/runs/${encodeURIComponent(run.runId)}/step`,{expectedRevision:run.revision,attempt:run.attempt,operationId,tool,arguments:args,...(config.workerId?{workerId:config.workerId}:{})});
+ // Over the write limit of the room (429) the run stays as it is. The very same step is sent again until
+ // it is taken, for as long as this attempt has the run. Its AI is not asked again.
+ const action=async(run,tool,args,operationId=randomUUID())=>{
+  for(;;) {
+   try {return await request(`/runs/${encodeURIComponent(run.runId)}/step`,{expectedRevision:run.revision,attempt:run.attempt,operationId,tool,arguments:args,...(config.workerId?{workerId:config.workerId}:{})});}
+   catch(error) {
+    if(error?.status!==429 || run.leaseUntilMicros-authorityNow()<=limitDelayMs*1000) throw error;
+    onProgress({runId:run.runId,status:'waiting_for_write_limit'});
+    await delay(limitDelayMs,signal);
+   }
+  }
+ };
  // Between runs a pause of all bots is waited out; the waiting requests are picked up after it.
  const throughPause=async work=>{
   for(let told=false;;) {
