@@ -53,6 +53,7 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         ai_refused: None,
         min_role: None,
         ai_space: None,
+        joined: None,
     }
 }
 
@@ -103,11 +104,18 @@ struct ChannelResponse {
     min_role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ai_space: Option<SpaceMode>,
+    /// Voice rooms in the room list only: whether the account asking has joined it, so
+    /// that an app does not ask for the rules of a room that are refused until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joined: Option<bool>,
 }
 
 async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<ChannelListResponse>> {
     let mut channels = crate::channel_access::discoverable_channels(&state, auth.user_id).await?
         .into_iter().map(channel_to_response).collect::<Vec<_>>();
+    for channel in channels.iter_mut().filter(|c| c.channel_type == "voice") {
+        channel.joined = Some(crate::channel_access::is_member(&state, auth.user_id, &channel.id).await?);
+    }
     channels.sort_by_key(|c| c.position);
     Ok(Json(ChannelListResponse { channels }))
 }
@@ -503,6 +511,7 @@ async fn create_channel(
         ai_refused,
         min_role: min_role.map(str::to_owned),
         ai_space: req.ai_space,
+        joined: None,
     }))
 }
 

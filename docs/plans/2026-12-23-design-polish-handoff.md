@@ -29,9 +29,10 @@ Known and left as it is:
 - Over private access no pop-out window is offered: the tunnel's address is known to one window only
   (`canOpenDetachedPanel`). Panels still float and dock. The tunnel check's pop-out is the test build's own window,
   not one from `open_panel_window`.
-- The note about one paused AI and the hint about a closed tunnel in Lore's connect window were not looked at in a picture.
-- A save button inside a pop-out says that the file could not be saved. The app takes files only from the main
-  window (`own_page.rs`). Read from the code, not tried.
+- Later on 23 December both were looked at and changed: the note about one paused AI and the hint about a closed
+  tunnel in Lore's connect window ([the last cards](2026-12-23-last-cards.md)).
+- A save button inside a pop-out works since then: the main window opens the save window for it. What a pop-out
+  may ask of the app (`own_page.rs`) is unchanged.
 
 ## What is new since `22fef5de6`
 
