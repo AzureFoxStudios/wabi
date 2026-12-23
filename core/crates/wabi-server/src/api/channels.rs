@@ -53,6 +53,14 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
     }
 }
 
+/// `channel_to_response` for one account: a parent it may not know is left out.
+async fn response_for(state: &AppState, user_id: i64, mut channel: wabidb::domain::Channel) -> ChannelResponse {
+    if crate::channel_access::parent_is_hidden(state, user_id, &channel).await {
+        channel.parent_id = None;
+    }
+    channel_to_response(channel)
+}
+
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/", axum::routing::get(list_channels))
@@ -129,7 +137,7 @@ async fn get_channel(
             return Err(AppError::Forbidden("Banned from this channel".into()));
         }
     }
-    Ok(Json(channel_to_response(channel)))
+    Ok(Json(response_for(&state, auth.user_id, channel).await))
 }
 
 #[derive(Debug, Deserialize)]
@@ -471,7 +479,7 @@ async fn update_channel(
     if let Some(force) = req.force_spoiler { patch.insert("force_spoiler".to_string(), serde_json::Value::Bool(force)); }
     state.wdb.update_channel(&id, &serde_json::Value::Object(patch), auth.user_id as u64).await?;
     let channel = state.wdb.get_channel(&id).await?.ok_or_else(|| AppError::NotFound(format!("Channel {id} not found")))?;
-    Ok(Json(channel_to_response(channel)))
+    Ok(Json(response_for(&state, auth.user_id, channel).await))
 }
 
 async fn delete_channel(

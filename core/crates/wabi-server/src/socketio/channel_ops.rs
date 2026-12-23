@@ -188,12 +188,32 @@ async fn parent_change_creates_cycle(state: &SioState, changes: &[(&str, Option<
     false
 }
 
+/// Somebody who does not see the room another one stands in is told that it stands
+/// by itself, and so says of it. That must not take it out of there: such an entry
+/// gets the stored parent. Returns the batch and the rooms this was done for.
+async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value]) -> (Vec<Value>, HashSet<String>) {
+    let mut channels = channels.to_vec();
+    let mut hidden = HashSet::new();
+    for entry in channels.iter_mut().filter(|entry| entry.get("parentId").is_none_or(|parent| !parent.is_string())) {
+        let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
+        let Ok(Some(channel)) = state.app.wdb.get_channel(&id).await else { continue };
+        if crate::channel_access::parent_is_hidden(&state.app, user_id, &channel).await {
+            entry["parentId"] = json!(channel.parent_id);
+            hidden.insert(id);
+        }
+    }
+    (channels, hidden)
+}
+
 #[allow(dead_code)]
 async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io: SocketIo) {
     let channels = match data.get("channels").and_then(|v| v.as_array()) {
         Some(list) => list,
         None => return,
     };
+    let Some(asked_by) = socket.extensions.get::<SioIdentity>().map(|handshake| handshake.user_id) else { return; };
+    let (channels, parents_not_shown) = with_hidden_parents(&state, asked_by, channels).await;
+    let channels = channels.as_slice();
 
     // Only store reads before the lock: whether a voice link changes decides
     // which membership lock to take, and that lock must come before this
@@ -360,6 +380,10 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     if !relinked.is_empty() { emit_rooms_gained(&io, &state.app, &seen, &rooms).await; }
     let sees = if relinked.is_empty() { seen } else { seen_after_change(seen, &state.app, &io, breakout_ids(&state.app).await.into_iter().chain(relinked)).await };
     emit_channels_reordered(&io, &state.app, &sees, Some(&socket.id.to_string()), &reordered, &moved).await;
+    let mut reordered = reordered;
+    for entry in &mut reordered {
+        if entry["id"].as_str().is_some_and(|id| parents_not_shown.contains(id)) { entry["parentId"] = Value::Null; }
+    }
     // Last, so that its answer means everybody was told.
     let _ = socket.emit("channels-reordered", &json!({"channels": reordered}));
 }
