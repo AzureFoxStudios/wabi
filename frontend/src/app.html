@@ -43,22 +43,8 @@
 			// another, and each step costs a round trip. scripts/build.mjs fills in the names.
 			(() => {
 				const files = /*__WABI_VISIT_FILES__*/null;
-				if (!files || location.pathname !== '/') return;
-				const asked = new Set();
-				const ask = (list, priority) => {
-					for (const href of list || []) {
-						if (asked.has(href)) continue;
-						asked.add(href);
-						const link = document.createElement('link');
-						const style = href.endsWith('.css');
-						link.rel = style ? 'preload' : 'modulepreload';
-						if (style) link.as = 'style';
-						link.crossOrigin = ''; // as the scripts ask for it: otherwise it is loaded twice
-						if (priority) link.fetchPriority = priority;
-						link.href = href;
-						document.head.append(link);
-					}
-				};
+				// The desktop app has its files on the device: nothing gets lost there.
+				if (!files || !/^https?:$/.test(location.protocol)) return;
 				let words = files.languages.en;
 				let signedIn = false;
 				try {
@@ -67,15 +53,39 @@
 						Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key) && storage.getItem(key))
 					);
 				} catch (_) {}
-				ask(files.door);
-				ask(words.door);
-				// The sign-in page calls this when somebody starts to type there.
-				window.__wabiFetchApp = () => {
-					// The door first: it opens the live connection while these are still arriving.
-					ask(files.app, 'low');
-					ask(words.app, 'low');
+				// What the page starts with itself.
+				const ask = (href) => {
+					const link = document.createElement('link');
+					const style = href.endsWith('.css');
+					link.rel = style ? 'preload' : 'modulepreload';
+					if (style) link.as = 'style';
+					link.crossOrigin = ''; // as the scripts ask for it: otherwise it is loaded twice
+					link.href = href;
+					document.head.append(link);
 				};
-				if (signedIn) window.__wabiFetchApp();
+				// What is loaded later. Many browsers (Chrome 151 for one) never ask again for a script whose
+				// import or preload failed, until the page is reloaded. A plain request leaves no such mark and
+				// puts the file into the browser's store, where the import finds it: so these come this way,
+				// and nothing is imported before its file is there.
+				const coming = new Map();
+				const bring = (href) => {
+					if (!coming.has(href)) {
+						const arrived = fetch(href, { priority: 'low' }).then((response) => {
+							if (!response.ok) throw new Error(`${response.status} for ${href}`);
+							return response.arrayBuffer();
+						}).then(() => {});
+						arrived.catch(() => coming.delete(href)); // who needs it asks again
+						coming.set(href, arrived);
+					}
+					return coming.get(href);
+				};
+				window.__wabiFetchText = () => Promise.all(words.app.map(bring));
+				// The sign-in page calls this when somebody starts to type there.
+				window.__wabiFetchApp = () => Promise.all([...files.app, ...words.app].map(bring));
+				if (location.pathname !== '/') return;
+				// The door first: it opens the live connection while the others are still arriving.
+				for (const href of new Set([...files.door, ...words.door])) ask(href);
+				if (signedIn) window.__wabiFetchApp().catch(() => {});
 			})();
 		</script>
 		<style>
