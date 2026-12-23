@@ -114,6 +114,21 @@ class CiWorkflowJobsTest(unittest.TestCase):
     def test_existing_jobs_still_present(self):
         self.assertTrue({'container-install', 'test', 'supply-chain'} <= set(job_blocks()))
 
+    def test_browser_checks_get_the_tools_and_the_server_they_need(self):
+        workflow = CI.with_name('core-browser-smokes.yml').read_text()
+        _, _, job = workflow.partition('    name: Every other browser check\n')
+        scripts = {path.name: path.read_text() for path in (ROOT / 'frontend' / 'scripts').glob('*browser-smoke.mjs')}
+        scripts['signed-in-page.mjs'] = (ROOT / 'frontend' / 'scripts' / 'signed-in-page.mjs').read_text()
+        if any("'ffmpeg'" in text for text in scripts.values()):
+            install = job.find('install -y --no-install-recommends ffmpeg')
+            self.assertGreater(install, 0, "a check needs ffmpeg, which GitHub's machines do not have")
+            self.assertLess(install, job.index('run-browser-checks.mjs'))
+        # A check that serves the whole app without browser-check-setup.mjs watches files, and the
+        # check next to it then reloads its page in the middle of a click.
+        own_server = re.compile(r"import\s*\{[^}]*createServer[^}]*\}\s*from\s*['\"]vite['\"]")
+        watching = [name for name, text in scripts.items() if own_server.search(text) and 'configFile' not in text]
+        self.assertEqual(watching, [])
+
     def test_connector_workflow_runs_every_node_test_file_and_starts_when_they_change(self):
         triggers, _, jobs = CONNECTOR.read_text().partition('\njobs:\n')
         tests = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob('scripts/tests/wabi-project-*.test.mjs'))

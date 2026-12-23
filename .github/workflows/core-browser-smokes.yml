@@ -221,6 +221,10 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
+      # The file-link check makes its own short film, sound and pictures.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       # Some checks open the app the Authority itself serves, so this one embeds the real build.
       - name: Build static frontend
         working-directory: frontend
