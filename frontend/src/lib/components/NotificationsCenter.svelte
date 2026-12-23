@@ -214,7 +214,7 @@
 								{#if row.glyph}<Icon name={row.glyph} size={14} />{:else}{initial(row.name)}{/if}
 							</span>
 							<span class="activity-row__text">
-								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where} <strong class="activity-row__where">{row.where}</strong>{/if}</span>
+								<span class="activity-row__sentence"><strong class="activity-row__name" style={row.color ? $inkFor(row.color) : ''}>{row.name}</strong> {row.text}{#if row.where}{' '}<strong class="activity-row__where">{row.where}</strong>{/if}</span>
 								<span class="activity-row__place">{row.place}{#if row.unread}<span class="sr-only"> · {$_('notif.unread')}</span>{/if}</span>
 								{#if row.preview}<span class="activity-row__preview">{row.preview}</span>{/if}
 							</span>

@@ -112,8 +112,9 @@ export function createWikiWorkspace() {
 		};
 	}
 
-	async function loadWiki(channelId: string): Promise<void> {
-		if (disposed) return;
+	/** `quiet`: looking again while the pages are shown. It says nothing, and a failure leaves what is there. */
+	async function loadWiki(channelId: string, quiet = false): Promise<void> {
+		if (disposed || (quiet && get(wikiChannelId) !== channelId)) return;
 	 groupMembership.realm();
 	 if (get(wikiChannelId) !== channelId) clear();
 	 const requestId = ++loadRequestId;
@@ -127,8 +128,10 @@ export function createWikiWorkspace() {
 
 		wikiChannelId.set(channelId);
 	 const isCurrent = capture(channelId);
-		wikiLoading.set(true);
-		wikiError.set(null);
+		if (!quiet) {
+			wikiLoading.set(true);
+			wikiError.set(null);
+		}
 
 		try {
 			const res = await fetchChannel(channelId,
@@ -141,7 +144,7 @@ export function createWikiWorkspace() {
 			const pages: WikiPage[] = (data.pages || []).map((p: Record<string, unknown>) => normalizeWikiPage(p));
 			wikiPages.set(pages);
 		} catch (err) {
-			if (requestId !== loadRequestId || !isCurrent()) return;
+			if (requestId !== loadRequestId || !isCurrent() || quiet) return;
 			wikiError.set(err instanceof Error ? err.message : 'Failed to load wiki pages');
 			wikiPages.set([]);
 		} finally {

@@ -18,7 +18,8 @@
 	 */
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { refreshWhileSeen } from '$lib/actions/refreshWhileSeen';
 	import { _ } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
 	import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
@@ -429,6 +430,10 @@
 			}
 		}
 	}
+
+	// Not while a page is written here: the page underneath must stay the one the writing began with,
+	// or a save would take away somebody else's change without a word.
+	onMount(() => refreshWhileSeen(() => { if (effectiveChannel && !isLoading && !editMode && !viewRevision) void loadWiki(effectiveChannel, true); }));
 
 	async function handleSaveEdit() {
 		if (!effectiveChannel || !selectedPage || saveState === 'saving') return;

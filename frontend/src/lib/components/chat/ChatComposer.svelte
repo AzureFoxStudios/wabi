@@ -688,7 +688,7 @@ import type { MediaAlbum } from '$lib/api';
 	async function prepareIncomingFiles(files: File[]): Promise<File[]> { for (const file of files) { if (file.size > MAX_UPLOAD_FILE_BYTES) { showToast($_('chat_composer.file_too_large', { values: { name: file.name, size: formatFileMb(file.size) } }), 'error'); return []; } } const prepared: File[] = []; for (const file of files) { const candidate = videoCompressionController ? await videoCompressionController.maybeCompressVideoFile(file) : file; if (candidate) prepared.push(candidate); } return prepared; }
 	// Picking files again adds to the batch (as paste and drop do) instead of replacing it.
 	// Same file picked twice is ignored so a repeat tap cannot double-send it.
-	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; await addPickedFiles(files); }
+	async function handleFileSelect(event: Event) { const input = event.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''; await addPickedFiles(files); if (files.length) textareaElement?.focus(); }
 	async function addPickedFiles(files: File[]) { if (files.length === 0) return; const seen = new Set(selectedFiles.map(fileIdentity)); const fresh = files.filter((file) => { const key = fileIdentity(file); if (seen.has(key)) return false; seen.add(key); return true; }); if (fresh.length > 0) await receiveFiles(fresh, 'append'); }
 	async function openGallery(): Promise<void> {
 		if (!isAndroidApp()) { mediaInput?.click(); return; }

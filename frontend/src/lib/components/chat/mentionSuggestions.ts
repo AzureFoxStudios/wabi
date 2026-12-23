@@ -93,9 +93,12 @@ export function computeMentionSuggestions(
 			const suggestions = suggestSharedGames(gameQuery, sharedGames);
 			return { show: suggestions.length > 0, tokenStart: trigger.idx, suggestions };
 		}
+		const begins = (u: { username: string; handle?: string }) => u.username.toLowerCase().startsWith(query) || Boolean(u.handle?.toLowerCase().startsWith(query));
 		const suggestions: MentionSuggestion[] = users
 			.filter((u) => u.id !== currentUserId)
 			.filter((u) => (u.username.toLowerCase().includes(query) || u.handle?.toLowerCase().includes(query)))
+			// A name that begins with the letters comes before one that only has them somewhere.
+			.sort((a, b) => Number(begins(b)) - Number(begins(a)))
 			.slice(0, 8)
 			.map((u) => ({
 				key: `user-${u.id}`,

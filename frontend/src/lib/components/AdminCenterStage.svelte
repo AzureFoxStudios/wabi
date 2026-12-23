@@ -99,7 +99,10 @@
 
 	function navigate(destination: AdminSection): void {
 		adminSection.set(destination);
+		// A page starts at its top, not as deep as the one before it was read.
+		content?.scrollTo({ top: 0 });
 	}
+	let content = $state<HTMLElement | null>(null);
 
 	/** The server and account the set-up was opened for. For any other it closes and sends nothing. */
 	let setupFor: string | null = null;
@@ -164,7 +167,7 @@
 				</div>
 			{/if}
 		</header>
-		<main class="admin-content" aria-label={selected ? $_(selected.labelKey) : $_('admin_stage.title')}>
+		<main class="admin-content" bind:this={content} aria-label={selected ? $_(selected.labelKey) : $_('admin_stage.title')}>
 			{#if snapshot.error && (section === 'overview' || section === 'runtime')}
 				<div class="admin-read-error" role="alert"><strong>{$_('admin_stage.status_unavailable')}</strong><p>{snapshot.error} {snapshot.stats ? $_('admin_stage.last_shown_below') : ''}</p></div>
 			{/if}
@@ -175,11 +178,12 @@
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}<ServerRulesOverview {role} onNavigate={navigate} onReviewSetup={() => openOwnerSetup('again')} />{/key}
 				{:else if section === 'moderation'}
 					{#key JSON.stringify([$activeServerUrl, accountId, role])}
+						<!-- The reports first: they wait for somebody, the settings below them do not. -->
+						<ModerationCenter />
 						{#if canManageServer(role)}<CommunityRulesPanel />{/if}
 						{#if canManageServer(role)}<RaidModePanel />{/if}
 						{#if canManageServer(role)}<ChannelAccessPanel />{/if}
 						{#if canManageServer(role)}<ReportHandlingRow />{/if}
-						<ModerationCenter />
 					{/key}
 				{:else if section === 'safety'}
 					<SafetyRulesPanel />

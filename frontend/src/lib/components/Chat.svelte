@@ -140,7 +140,8 @@
 	$: isDMChannel = currentChannelData?.type === 'dm';
 	$: isGroupChannel = currentChannelData?.type === 'group';
 	$: currentChannelType = (currentChannelData?.type || 'text') as string;
-	$: channelUsesChatStream = isTextLikeChannelType(currentChannelType)
+	// The Welcome board is a page: nothing written there would be shown.
+	$: channelUsesChatStream = (isTextLikeChannelType(currentChannelType) && currentChannelType !== 'reception')
 		|| ((currentChannelType === 'planning' || currentChannelType === 'lore') && projectChannelMode === 'chat');
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
@@ -256,7 +257,7 @@
 		Boolean(searchInput.trim()) && Boolean(currentChannelData?.persistMessages) &&
 		(($channelHistoryLoading[historyKey] || false) || ($channelLoadingOlder[viewChannelId] || false));
 	$: {
-		if (searchInput.trim() && currentChannelData?.persistMessages && viewChannelId && !isFullHistorySearchRunning) {
+		if (searchInput.trim() && canGatherHistory && viewChannelId && !isFullHistorySearchRunning) {
 			const now = Date.now();
 			if (now - lastSearchBackfillAt >= SEARCH_BACKFILL_THROTTLE_MS) {
 				const { hasMoreServer, serverLoading, hasMoreArchive, archiveLoading } = getChannelHistoryFlags(historyKey);
@@ -494,7 +495,7 @@
 			{/await}
 		{:else if currentChannelType === 'reception' && !companion}
 			{#await import('./ReceptionBoard.svelte') then module}
-				<svelte:component this={module.default} />
+				<div class="reception-page"><svelte:component this={module.default} /></div>
 			{/await}
 		{:else if currentChannelType === 'reception'}
 			<!-- The Welcome board reads the stage's channel, so a companion does not show it. -->

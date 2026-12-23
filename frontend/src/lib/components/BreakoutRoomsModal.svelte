@@ -42,6 +42,7 @@
 	isOpen={open}
 	{onClose}
 	size="sm"
+	padded
 	title={$_('brm.title')}
 	note={channelName ? $_('brm.split_named', { values: { channel: channelName } }) : $_('brm.split_this')}
 >

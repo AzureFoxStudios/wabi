@@ -19,7 +19,7 @@ test('Allow for your own AI asks for the password and sends its proof; other inv
 	const page = read('routes/connect-ai/[id]/+page.svelte');
 	expect(page).toContain("call('allow', review?.ownAi ? ownPassword : undefined)");
 	expect(page).toMatch(/withPassword \? \{ 'X-Stepup-Token': await requestStepupToken\(server, token, withPassword\) \} : \{\}/);
-	expect(page).toMatch(/\{#if review\.ownAi\}<label for="own-password">/);
+	expect(page).toMatch(/\{#if review\.ownAi\}<label class="w-label" for="own-password">/);
 	// Never kept: not after a try, and not for another account.
 	expect(page).toContain("finally { ownPassword = ''; busy = false; }");
 	expect(page).toContain('window.top !== window');

@@ -5015,9 +5015,11 @@
     "owner": "Owner",
     "you": "You",
     "remove_aria": "Remove {name} from group",
-    "remove_title": "Remove from group",
+    "remove_title": "Remove {name} from the group?",
     "confirm_failed": "Could not confirm the group change",
-    "leave": "Leave Group"
+    "leave": "Leave Group",
+    "remove_body": "They no longer get new messages here. Somebody in the group can add them again.",
+    "remove_confirm": "Remove"
   },
   "transfer_center": {
     "someone": "Someone not on this server",
@@ -6983,7 +6985,8 @@
     "discussion_desc": "Messages shared with the people in this project.",
     "no_project": "No project yet",
     "no_project_desc": "Create a Planning channel to share cards and wiki pages with your team and authorized agents.",
-    "create": "Create project"
+    "create": "Create project",
+    "no_project_member": "This server has no project yet. The owner or an admin can create one."
   },
   "qsp": {
     "conflict": "Conflicting changes",
@@ -7875,7 +7878,7 @@
     "scope_desc_1": "These rules apply to community spaces. DMs and private groups are reports-only unless an admin explicitly opts them into automation under",
     "scope_desc_2": ". Messages sent with experimental encryption are outside server-side scanning.",
     "loading": "Loading safety rules…",
-    "rules_count": "{count} rules",
+    "rules_count": "{count, plural, one {# rule} other {# rules}}",
     "first_match": "First matching enabled rule wins.",
     "add_rule": "+ Add rule",
     "rule_name_label": "Rule name",
@@ -7903,7 +7906,9 @@
     "admins_mode_owner_only": "Only the server owner can change this.",
     "admins_mode_saved": "Saved.",
     "admins_mode_load_failed": "Could not load this setting.",
-    "admins_mode_error": "Could not save. Nothing changed."
+    "admins_mode_error": "Could not save. Nothing changed.",
+    "rules_switch": "Use these rules",
+    "rules_saved_paused": "Saved, but none of these rules works yet: “Use these rules” is off."
   },
   "detached": {
     "opening": "Opening…",
@@ -8318,7 +8323,8 @@
     "entry_mode_hint": "Counts from the next time somebody joins.",
     "listen_only_speakers_label": "Who can speak when the room is listen-only",
     "listen_only_speakers_hint": "Used only while the room is listen-only, from the next time somebody joins. The owner can always speak.",
-    "listen_only_owner_hint": "Only the owner can choose “Only the owner” or change away from it."
+    "listen_only_owner_hint": "Only the owner can choose “Only the owner” or change away from it.",
+    "who_change_text_kept": "Name, description{extra}."
   },
   "dmconv": {
     "group_message": "Group message",

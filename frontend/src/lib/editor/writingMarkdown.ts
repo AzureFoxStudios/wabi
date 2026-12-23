@@ -143,6 +143,10 @@ export function toggleInlineMark(text: string, selFrom: number, selTo: number, m
 	if (from === to) {
 		// Nothing to wrap: a pair of markers with the caret between them.
 		const at = rawFrom;
+		// Pressed again right before the closing marker: the word is written, step out of it.
+		if (at === rawTo && text.startsWith(marker, at) && text[at - 1] !== char && run(text, at, char, 1) === size) return { from: at, to: at, insert: '', anchor: at + size, head: at + size };
+		// Pressed twice with nothing in between: take the empty pair away.
+		if (at === rawTo && run(text, at - 1, char, -1) === size && run(text, at, char, 1) === size) return { from: at - size, to: at + size, insert: '', anchor: at - size, head: at - size };
 		return { from: at, to: rawTo, insert: marker + marker, anchor: at + size, head: at + size };
 	}
 	const selected = text.slice(from, to);

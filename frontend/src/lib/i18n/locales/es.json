@@ -5015,9 +5015,11 @@
     "owner": "Propietario",
     "you": "Tú",
     "remove_aria": "Quitar a {name} del grupo",
-    "remove_title": "Quitar del grupo",
+    "remove_title": "¿Quitar a {name} del grupo?",
     "confirm_failed": "No se pudo confirmar el cambio del grupo",
-    "leave": "Salir del grupo"
+    "leave": "Salir del grupo",
+    "remove_body": "Ya no recibirá mensajes nuevos aquí. Alguien del grupo puede volver a añadirle.",
+    "remove_confirm": "Quitar"
   },
   "transfer_center": {
     "someone": "Alguien que no está en este servidor",
@@ -6983,7 +6985,8 @@
     "discussion_desc": "Mensajes compartidos con las personas de este proyecto.",
     "no_project": "Aún no hay proyectos",
     "no_project_desc": "Crea un canal de planificación para compartir tarjetas y páginas de wiki con tu equipo y con agentes autorizados.",
-    "create": "Crear proyecto"
+    "create": "Crear proyecto",
+    "no_project_member": "Este servidor todavía no tiene ningún proyecto. El propietario o un administrador puede crearlo."
   },
   "qsp": {
     "conflict": "Cambios en conflicto",
@@ -7875,7 +7878,7 @@
     "scope_desc_1": "Estas reglas se aplican a los espacios de la comunidad. Los DM y los grupos privados solo admiten informes, a menos que un administrador los incluya explícitamente en la automatización en",
     "scope_desc_2": ". Los mensajes enviados con cifrado experimental quedan fuera del análisis en el servidor.",
     "loading": "Cargando reglas de seguridad…",
-    "rules_count": "{count} reglas",
+    "rules_count": "{count, plural, one {# regla} other {# reglas}}",
     "first_match": "Gana la primera regla activada que coincida.",
     "add_rule": "+ Añadir regla",
     "rule_name_label": "Nombre de la regla",
@@ -7903,7 +7906,9 @@
     "admins_mode_owner_only": "Solo el propietario del servidor puede cambiar esto.",
     "admins_mode_saved": "Guardado.",
     "admins_mode_load_failed": "No se pudo cargar este ajuste.",
-    "admins_mode_error": "No se pudo guardar. No cambió nada."
+    "admins_mode_error": "No se pudo guardar. No cambió nada.",
+    "rules_switch": "Usar estas reglas",
+    "rules_saved_paused": "Guardado, pero ninguna de estas reglas funciona todavía: «Usar estas reglas» está desactivado."
   },
   "detached": {
     "opening": "Abriendo…",
@@ -8318,7 +8323,8 @@
     "entry_mode_hint": "Vale a partir de la próxima vez que alguien entre.",
     "listen_only_speakers_label": "Quién puede hablar cuando la sala es solo para escuchar",
     "listen_only_speakers_hint": "Se usa solo mientras la sala es solo para escuchar, a partir de la próxima vez que alguien entre. El propietario siempre puede hablar.",
-    "listen_only_owner_hint": "Solo el propietario puede elegir «Solo el propietario» o quitarlo."
+    "listen_only_owner_hint": "Solo el propietario puede elegir «Solo el propietario» o quitarlo.",
+    "who_change_text_kept": "Nombre, descripción{extra}."
   },
   "dmconv": {
     "group_message": "Mensaje de grupo",

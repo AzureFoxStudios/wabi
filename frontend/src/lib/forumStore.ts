@@ -201,12 +201,14 @@ export function createForumWorkspace() {
 		};
 	}
 
-	async function loadThreads(channelId: string): Promise<void> {
+	/** `quiet`: looking again while the list is shown. It says nothing, and a failure leaves what is there. */
+	async function loadThreads(channelId: string, quiet = false): Promise<void> {
 		if (disposed) return;
 	 groupMembership.realm();
 	 const changed = get(forumChannelId) !== channelId;
+	 if (quiet && changed) return;
 	 if (changed) clear();
-	 else generation += 1;
+	 else if (!quiet) generation += 1;
 	 const token = getAuthToken();
 		if (!token || !channelId) {
 			forumThreads.set([]);
@@ -217,8 +219,10 @@ export function createForumWorkspace() {
 
 		forumChannelId.set(channelId);
 	 const isCurrent = capture(channelId);
-		forumLoading.set(true);
-		forumError.set(null);
+		if (!quiet) {
+			forumLoading.set(true);
+			forumError.set(null);
+		}
 		const askedAt = voteCount;
 
 		try {
@@ -233,15 +237,15 @@ export function createForumWorkspace() {
 			);
 			forumThreads.set(threads);
 		} catch (err) {
-	 if (!isCurrent()) return;
+	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load forum threads');
 			forumThreads.set([]);
 		} finally {
-			if (isCurrent()) forumLoading.set(false);
+			if (isCurrent() && !quiet) forumLoading.set(false);
 		}
 	}
 
-	async function loadPosts(channelId: string, threadId: string): Promise<void> {
+	async function loadPosts(channelId: string, threadId: string, quiet = false): Promise<void> {
 	 const isCurrent = capture(channelId);
 	 if (!isCurrent()) return;
 		const askedAt = voteCount;
@@ -262,7 +266,7 @@ export function createForumWorkspace() {
 				return next;
 			});
 		} catch (err) {
-	 if (!isCurrent()) return;
+	 if (!isCurrent() || quiet) return;
 			forumError.set(err instanceof Error ? err.message : 'Failed to load posts');
 		}
 	}

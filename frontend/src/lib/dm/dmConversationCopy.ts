@@ -188,6 +188,9 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 				: 'Sign in with a registered account, then try again. Nothing changed.'
 		};
 	}
+	if (message.includes('active devices')) {
+		return { action, title: 'This device has no key yet', text: 'Eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security, then check again. Nothing was sent.' };
+	}
 	if (message.includes('session expired') || message.includes('sign in again')) {
 		return { action, title: 'Your session ended', text: `Sign in again, then try once more. ${action === 'check' ? 'Nothing was sent.' : 'Nothing changed.'}` };
 	}

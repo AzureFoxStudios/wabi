@@ -88,6 +88,10 @@ const renderer = {
   html(token: any) {
     return String(token.text).replace(/<\/?([a-z][\w-]*)[^>]*>/gi, (tag, name) => (HTML_ELEMENTS.has(name.toLowerCase()) ? tag : escapeHtml(tag)));
   },
+  /** A form field does not pass the sanitizer, and done and open tasks would look alike. */
+  checkbox(token: any) {
+    return token.checked ? '☑ ' : '☐ ';
+  },
   /** Without this the sanitizer takes the table away and runs its cells together. */
   table(token: any) {
     return drawsTables ? (false as unknown as string) : `<pre><code>${escapeHtml(String(token.raw).trimEnd())}</code></pre>`;

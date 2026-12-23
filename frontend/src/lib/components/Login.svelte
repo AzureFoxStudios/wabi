@@ -107,7 +107,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	}
 	$: displayLogoUrl = logoFailed ? brandConfig.logoSmallUrl : hostLogoUrl;
 	$: invertHostLogo = /(?:^|\/)(?:wabi-logo(?:-small)?\.(?:webp|png)|icon\.png)(?:\?|$)/i.test(hostLogoUrl);
-	$: atmosphereUrl = neutralBranding ? null : launchPageConfig?.backgroundImageUrl || null;
+	$: atmosphereUrl = neutralBranding ? null : (launchPageConfig?.enabled !== false && launchPageConfig?.backgroundImageUrl) || null;
 	$: operatorPalette = hasOperatorLaunchStyling(launchPageConfig, neutralBranding);
 	$: launchStyles = launchPageConfig && operatorPalette && !neutralBranding
 		? buildLaunchPageStyles({
