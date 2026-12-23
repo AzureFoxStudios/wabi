@@ -112,6 +112,18 @@ Listed roles were introduced as "community roles", and storage keeps that name s
 
 Room access is decided in `channel_access.rs` (`own_channel_role_allows`).
 
+## Who hears that a role or a room changed
+
+On the branch `claude/room-news` only.
+
+- When somebody's roles change, their own apps are told which rooms they lost, and only rooms they had. They are not told about rooms they still cannot open.
+- When a room gets another role or staff minimum, only people who had the room or now have it are told.
+- What staff do to a named member (server role, listed role, ban, voice mute or deafen) is told live to registered accounts. A guest hears it only about itself. The owner was open to either; the agent chose this, and `staff_action_reaches` is the one place to change it.
+- A role somebody picks (Welcome, role reaction) is told to registered accounts and to guests who share a room with that person.
+- That a message got or lost role reactions is told only to people who can see its room.
+
+See [the design](../plans/2026-12-22-room-news.md) and [the security model](../SECURITY-MODEL.md#live-news-about-rooms-and-roles).
+
 ## Not yet unified
 
 - **Artist and Developer** are still values of the single staff-rank slot. Giving one to an admin or moderator replaces that rank.

@@ -110,6 +110,36 @@ in `private_chat_choices_contract.rs`.
   in. Attempts are in the bot activity log.
   Uploading a file into the chat is not covered.
 
+#### Live news about rooms and roles
+
+On the branch `claude/room-news` only, not in `main` and not live. The design is
+in [the plan](plans/2026-12-22-room-news.md); the tests are in
+`room_news_contract.rs` and `lore_role_news_contract.rs`.
+
+- **Only people who could see a room hear about it.** When a room is deleted,
+  moved, closed, opened, or turned into a human space, the id goes to accounts
+  whose room list had it before or has it now. The same function
+  (`channel_access::shown_in_room_list`) makes the list and picks who is told.
+  Nobody else gets an event. An account whose check failed gets
+  `channel-access-policy-updated {}`, which names nothing and makes the app ask
+  for its list again.
+- **A role change** tells the person only about rooms they had. So does a
+  channel ban for the breakout rooms of a voice room.
+- **Being told and being removed are separate.** Everybody who may no longer
+  open a room leaves its live room, call and boards, told or not.
+- **Guests** do not hear what staff did to a named member: bans, unbans, server
+  roles, roles staff gave, and voice mutes and deafens. They hear it about
+  themselves. In a voice room a guest has joined, the list of people still shows
+  who is muted or deafened.
+- **Lore role settings** go to the owner, configured admins and holders of the
+  Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
+  get nothing. The role catalogue leaves out what each role may do in Lore for
+  everybody else.
+- **What still shows:** positions of rooms have gaps where a hidden room stands,
+  in the room list as in the live event. Saving the community roles sends every
+  account a signal with a number and no room. Whoever runs the machine reads
+  everything.
+
 Group creation/add/kick/leave now have a server-owned lifecycle: one durable
 membership/ownership command, then account-wide chat/whiteboard/relay eviction
 and correlated `group-operation-result`. Only the current group owner may add
