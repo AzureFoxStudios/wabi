@@ -322,7 +322,7 @@
 		const newest = messages.at(-1);
 		const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
 		// Also when nothing was added: an encrypted message gets its height when it is opened.
-		if (messages !== lastMessages && followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight;
+		if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight; });
 		lastMessages = messages;
 		if (nextKey !== lastMessageKey) {
 			lastMessageKey = nextKey;
