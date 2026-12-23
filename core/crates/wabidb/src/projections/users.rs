@@ -166,13 +166,31 @@ fn nfkc_trimmed(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Countries and territories whose flag is the same picture: the United States and its
+/// outlying islands, Norway with Bouvet and Svalbard, France with Saint Martin and
+/// Clipperton, Australia with Heard, Spain with Ceuta and Melilla, the two codes of the
+/// Chagos islands; and Romania with Chad, Indonesia with Monaco, which nobody tells apart
+/// at the size of a letter.
+const TWIN_FLAGS: &[&[&[u8; 2]]] = &[
+    &[b"US", b"UM"], &[b"NO", b"BV", b"SJ"], &[b"FR", b"MF", b"CP"], &[b"AU", b"HM"],
+    &[b"ES", b"EA"], &[b"IO", b"DG"], &[b"RO", b"TD"], &[b"ID", b"MC"],
+];
+/// The first of the 26 characters a flag is written with, two for each flag.
+const FLAG_A: u32 = 0x1F1E6;
+
+fn flag_letter(c: char) -> Option<u8> {
+    let at = u32::from(c).checked_sub(FLAG_A).filter(|at| *at < 26)?;
+    Some(b'A' + at as u8)
+}
+
 /// The name with emoji that many devices draw alike made equal: every family
-/// becomes one picture, and the England, Scotland and Wales flags become the
-/// black flag that older fonts show for them.
+/// becomes one picture, the England, Scotland and Wales flags become the
+/// black flag that older fonts show for them, and a flag of `TWIN_FLAGS` becomes
+/// the first of its group.
 ///
-/// Known limits: a few country flags are drawn alike (United States and its
-/// outlying islands, for example), and digits beside right-to-left letters can
-/// change places on screen. Such twins are not found.
+/// Known limits: digits beside right-to-left letters can change places on screen,
+/// and some fonts draw every pair of flag letters that is no country as the same
+/// unknown flag. Such twins are not found.
 fn same_picture(name: &str) -> String {
     const FAMILY: char = '\u{1F46A}';
     let person = |c: char| matches!(c, '\u{1F466}'..='\u{1F469}');
@@ -184,6 +202,13 @@ fn same_picture(name: &str) -> String {
     let mut i = 0;
     while i < name.len() {
         let start = i;
+        if let (Some(first), Some(second)) = (flag_letter(name[i]), name.get(i + 1).and_then(|c| flag_letter(*c))) {
+            let flag = [first, second];
+            let shown = TWIN_FLAGS.iter().find(|twins| twins.contains(&&flag)).map_or(flag, |twins| *twins[0]);
+            out.extend(shown.map(|letter| char::from_u32(FLAG_A + u32::from(letter - b'A')).unwrap_or(' ')));
+            i += 2;
+            continue;
+        }
         while person(name[i]) && name.get(i + 1) == Some(&'\u{200D}') && name.get(i + 2).is_some_and(|c| person(*c)) {
             i += 2;
         }
@@ -964,6 +989,35 @@ mod tests {
                 assert_eq!(!group_name_clashes([(a, name, handle), (b, other, other_handle)], None).is_empty(), clash, "{name} {other}");
             }
         }
+    }
+
+    #[test]
+    fn flags_that_are_one_picture_are_one_name() {
+        let flag = |code: &str| code.bytes().map(|b| char::from_u32(FLAG_A + u32::from(b - b'A')).unwrap()).collect::<String>();
+        let clash = |a: &str, b: &str| names_clash(&format!("mara {}", flag(a)), &format!("mara {}", flag(b)), true);
+        for (a, b) in [("US", "UM"), ("UM", "US"), ("NO", "SJ"), ("SJ", "BV"), ("FR", "MF"), ("CP", "MF"), ("AU", "HM"), ("ES", "EA"), ("IO", "DG"), ("RO", "TD"), ("ID", "MC")] {
+            assert_eq!(clash(a, b), Some(Clash::LookAlike), "{a} {b}");
+            assert_eq!(names_clash(&flag(a), &flag(b), false), None, "relaxed, only copies clash");
+        }
+        for (a, b) in [("US", "LR"), ("NO", "IS"), ("FR", "NL"), ("AU", "NZ"), ("ID", "PL"), ("RO", "MD"), ("MU", "SU")] {
+            assert_eq!(clash(a, b), None, "{a} {b}");
+        }
+        // Two letters are one flag from the left: this is SU MU, not S UM U.
+        assert_eq!(names_clash(&flag("SUMU"), &flag("SUSU"), true), None);
+        assert_eq!(names_clash(&flag("DEUM"), &flag("DEUS"), true), Some(Clash::LookAlike));
+
+        // Two people who have such names already keep them, sign in and change their password.
+        let (user, write) = identity_fixtures();
+        let state = ProjectionState::new();
+        let (first, second) = (format!("mara {}", flag("US")), format!("mara {}", flag("UM")));
+        stored(&state, 1, &user(&first, None));
+        stored(&state, 2, &user(&second, None));
+        let mut same = user(&second, None);
+        same.user_id = 2;
+        preflight_command(&[write("user_updated", &same)], &state).unwrap();
+        refused(preflight_command(&[write("user_registered", &user(&second, None))], &state));
+        stored(&state, 3, &user(&format!("milo {}", flag("NO")), None));
+        refused(preflight_command(&[write("user_registered", &user(&format!("milo {}", flag("SJ")), None))], &state));
     }
 
     #[test]
