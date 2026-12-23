@@ -38,31 +38,31 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/addons.rs:448` | API | `/addons` | `/` | GET | `list_addons` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/addons.rs:451` | API | `/addons` | `/{id}` | GET | `get_addon` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/addons.rs:453` | API | `/addons` | `/{id}/switch` | POST | `switch_addon` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1144` | API | `/admin` | `/policies/{key}` | GET/POST | `get_policy, save_policy` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1145` | API | `/admin` | `/bots-paused/waiting` | GET | `bots_paused_waiting` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1146` | API | `/admin` | `/compression-config` | GET | `get_compression_config` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1147` | API | `/admin` | `/compression-metrics` | GET | `get_compression_metrics` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1148` | API | `/admin` | `/compression-metrics/reset` | POST | `reset_compression_metrics` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1152` | API | `/admin` | `/runtime-guardrails` | GET | `get_runtime_guardrails` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1153` | API | `/admin` | `/network-health` | GET | `super::network_health::get` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:1154` | API | `/admin` | `/server-rules` | GET | `super::server_rules::get` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:1155` | API | `/admin` | `/server-rules/start-again` | POST | `start_file_again` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1156` | API | `/admin` | `/payments/blocks` | GET/POST | `list_payment_blocks, create_payment_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:1160` | API | `/admin` | `/payments/blocks/{user_id}` | DELETE | `clear_payment_block` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/admin.rs:1161` | API | `/admin` | `/stats` | GET | `get_dashboard_stats` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1162` | API | `/admin` | `/revoke/user` | POST | `revoke_user` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1163` | API | `/admin` | `/revoke/all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1164` | API | `/admin` | `/revoke/token` | POST | `revoke_token` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1165` | API | `/admin` | `/transfer-ownership` | POST | `transfer_ownership` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1166` | API | `/admin` | `/recovery-codes` | POST | `recovery_codes` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1167` | API | `/admin` | `/users/reset-password` | POST | `reset_user_password` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1168` | API | `/admin` | `/users/password-resets` | GET | `super::staff_resets::list` | AuthUser bearer, channel policy, channel_access module, owner |
-| `core/crates/wabi-server/src/api/admin.rs:1169` | API | `/admin` | `/users/clear-login-lockout` | POST | `clear_login_lockout` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1170` | API | `/admin` | `/users/name-clashes` | GET | `list_name_clashes` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1171` | API | `/admin` | `/uploads/revoke` | POST | `revoke_upload` | channel_access module, admin_auth (legacy admin extractor), owner, gate |
-| `core/crates/wabi-server/src/api/admin.rs:1172` | API | `/admin` | `/uploads` | GET | `list_uploads` | admin_auth (legacy admin extractor), owner |
-| `core/crates/wabi-server/src/api/admin.rs:1173` | API | `/admin` | `/jobs/dead-lettered` | GET | `list_dead_lettered` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/api/admin.rs:1174` | API | `/admin` | `/jobs/{job_id}/requeue` | POST | `requeue_job` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1152` | API | `/admin` | `/policies/{key}` | GET/POST | `get_policy, save_policy` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1153` | API | `/admin` | `/bots-paused/waiting` | GET | `bots_paused_waiting` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1154` | API | `/admin` | `/compression-config` | GET | `get_compression_config` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1155` | API | `/admin` | `/compression-metrics` | GET | `get_compression_metrics` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1156` | API | `/admin` | `/compression-metrics/reset` | POST | `reset_compression_metrics` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1160` | API | `/admin` | `/runtime-guardrails` | GET | `get_runtime_guardrails` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1161` | API | `/admin` | `/network-health` | GET | `super::network_health::get` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:1162` | API | `/admin` | `/server-rules` | GET | `super::server_rules::get` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:1163` | API | `/admin` | `/server-rules/start-again` | POST | `start_file_again` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1164` | API | `/admin` | `/payments/blocks` | GET/POST | `list_payment_blocks, create_payment_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:1168` | API | `/admin` | `/payments/blocks/{user_id}` | DELETE | `clear_payment_block` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/admin.rs:1169` | API | `/admin` | `/stats` | GET | `get_dashboard_stats` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1170` | API | `/admin` | `/revoke/user` | POST | `revoke_user` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1171` | API | `/admin` | `/revoke/all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1172` | API | `/admin` | `/revoke/token` | POST | `revoke_token` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1173` | API | `/admin` | `/transfer-ownership` | POST | `transfer_ownership` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1174` | API | `/admin` | `/recovery-codes` | POST | `recovery_codes` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1175` | API | `/admin` | `/users/reset-password` | POST | `reset_user_password` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1176` | API | `/admin` | `/users/password-resets` | GET | `super::staff_resets::list` | AuthUser bearer, channel policy, channel_access module, owner |
+| `core/crates/wabi-server/src/api/admin.rs:1177` | API | `/admin` | `/users/clear-login-lockout` | POST | `clear_login_lockout` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1178` | API | `/admin` | `/users/name-clashes` | GET | `list_name_clashes` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1179` | API | `/admin` | `/uploads/revoke` | POST | `revoke_upload` | channel_access module, admin_auth (legacy admin extractor), owner, gate |
+| `core/crates/wabi-server/src/api/admin.rs:1180` | API | `/admin` | `/uploads` | GET | `list_uploads` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/admin.rs:1181` | API | `/admin` | `/jobs/dead-lettered` | GET | `list_dead_lettered` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/api/admin.rs:1182` | API | `/admin` | `/jobs/{job_id}/requeue` | POST | `requeue_job` | admin_auth (legacy admin extractor) |
 | `core/crates/wabi-server/src/api/ai_connect.rs:55` | API | `/ai-connections` | `/` | POST | `create` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/ai_connect.rs:56` | API | `/ai-connections` | `/server` | GET/POST | `list_server, create_server` | AuthUser bearer, owner |
 | `core/crates/wabi-server/src/api/ai_connect.rs:57` | API | `/ai-connections` | `/project/{channel_id}` | GET | `list` | AuthUser bearer, channel policy, channel_access module, owner |
@@ -253,9 +253,9 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/nodes.rs:38` | API | `/nodes` | `/{node_id}/heartbeat` | POST | `record_heartbeat` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/nodes.rs:39` | API | `/nodes` | `/{node_id}/media-advertisement` | POST | `record_media_advertisement` | authentication helper |
 | `core/crates/wabi-server/src/api/nodes.rs:43` | API | `/nodes` | `/{node_id}/revoke` | POST | `revoke_node` | admin |
-| `core/crates/wabi-server/src/api/operator.rs:286` | API | `/api/operator` | `/status` | GET | `operator_status` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/operator.rs:287` | API | `/api/operator` | `/reset-owner` | POST | `reset_owner` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/api/operator.rs:288` | API | `/api/operator` | `/revoke-all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
+| `core/crates/wabi-server/src/api/operator.rs:287` | API | `/api/operator` | `/status` | GET | `operator_status` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/operator.rs:288` | API | `/api/operator` | `/reset-owner` | POST | `reset_owner` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/api/operator.rs:289` | API | `/api/operator` | `/revoke-all` | POST | `revoke_all` | admin_auth (legacy admin extractor), owner |
 | `core/crates/wabi-server/src/api/payments/mod.rs:36` | API | `(nested)` | `/access` | GET/POST | `handlers::get_payment_access, handlers::save_payment_access` | owner, authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:40` | API | `(nested)` | `/account-links` | GET/POST | `handlers::list_account_links, handlers::create_account_link` | authentication helper |
 | `core/crates/wabi-server/src/api/payments/mod.rs:44` | API | `(nested)` | `/account-links/{plugin_id}` | DELETE | `handlers::delete_account_link` | authentication helper |
