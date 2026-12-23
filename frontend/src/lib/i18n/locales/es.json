@@ -3812,6 +3812,8 @@
     "kind": "Tipo",
     "new_folder_name": "Nombre de la nueva carpeta",
     "folder_hint": "Crea primero la carpeta y luego pone este canal dentro.",
+    "ai_space_follow": "Según el ajuste del servidor",
+    "access_ignored": "Este servidor es más antiguo y no tuvo en cuenta quién puede abrir el canal nuevo, así que todos pueden verlo. Ajústalo ahora en los ajustes del canal.",
     "spoiler": "Canal de spoilers: oculta cada mensaje hasta que alguien lo revele",
     "create_folder": "Crear carpeta",
     "creating": "Creando…",

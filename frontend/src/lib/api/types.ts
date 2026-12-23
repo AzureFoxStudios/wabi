@@ -244,4 +244,13 @@ export interface CreateChannelResponse {
 	force_spoiler?: boolean;
 	/** Why the AIs asked for with `ai_access` were not let in; the channel was made. */
 	ai_refused?: string;
+	/** Echoes of what the room was made with; an older server passes over both. */
+	min_role?: string;
+	ai_space?: string;
+}
+
+/** Empty: everybody, and as the server is set. */
+export interface NewRoomAccess {
+	minRole?: string;
+	aiSpace?: 'human' | 'ai' | '';
 }

@@ -1,6 +1,6 @@
 import { getAuthToken } from '../authSession';
 import { fetchWithTimeout, getApiBase } from './utils';
-import type { CreateChannelResponse } from './types';
+import type { CreateChannelResponse, NewRoomAccess } from './types';
 
 export async function createChannelApi(
 	name: string,
@@ -12,7 +12,9 @@ export async function createChannelApi(
 	/** Category folder id to nest under (optional). */
 	parentId?: string | null,
 	/** Let the AIs connected to the whole server in; only the owner may ask. */
-	aiAccess?: boolean
+	aiAccess?: boolean,
+	/** Who may open the room, and whether AI accounts may, from its first moment on. */
+	access?: NewRoomAccess
 ): Promise<CreateChannelResponse> {
 	const token = getAuthToken();
 	// Lore / Asset Storage: UI type is "lore"; server stores ChannelKind::Text + asset_storage.
@@ -34,7 +36,9 @@ export async function createChannelApi(
 			// reject the body as a duplicate field → bare 422 from axum
 			// (folder placement never worked since 573ddee).
 			...(parent ? { parent_id: parent } : {}),
-			...(aiAccess ? { ai_access: true } : {})
+			...(aiAccess ? { ai_access: true } : {}),
+			...(access?.minRole ? { min_role: access.minRole } : {}),
+			...(access?.aiSpace ? { ai_space: access.aiSpace } : {})
 		})
 	});
 	if (!res.ok) {

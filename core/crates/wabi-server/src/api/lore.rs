@@ -1162,9 +1162,9 @@ async fn promote_from_message(
         // A removed message stays readable by id until compaction.
         .filter(|m| !m.is_deleted)
         .ok_or_else(|| AppError::NotFound(format!("Message {} not found", payload.message_id)))?;
-    // The answer below names the chat. Someone outside a DM or group hears what
-    // they would hear for a message that does not exist.
-    if crate::channel_access::private_chat_hidden_from(&state, auth.user_id, &message.channel_id).await? {
+    // The answer below names the chat. Someone outside a DM or group, or to whom
+    // the room is a secret, hears what they would hear for a message that does not exist.
+    if crate::channel_access::room_hidden_from(&state, auth.user_id, &message.channel_id).await? {
         return Err(AppError::NotFound(format!("Message {} not found", payload.message_id)));
     }
     // Channel ids are "ch_{seq:x}" strings; lore addressing is numeric.
@@ -1480,6 +1480,10 @@ async fn promotes_for_message(
     let _admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let mut promotes = state.wdb.lore_promotes_for_message(&message_id).await?;
     if let Some(first) = promotes.first() {
+        // A message in a room that is a secret to them looks like one that was never kept.
+        if crate::channel_access::room_hidden_from(&state, auth.user_id, &format!("ch_{:x}", first.channel_id)).await? {
+            return Ok(Json(serde_json::json!({ "promotes": [] })));
+        }
         ensure_channel_member(&state, first.channel_id, auth.user_id).await?;
     }
     if auth.is_bot {

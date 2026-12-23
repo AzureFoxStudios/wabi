@@ -17,6 +17,7 @@
 	import Select, { type SelectOption } from '$lib/components/ui/Select.svelte';
 	import type { IconName } from '$lib/components/ui/icons';
 	import { _ } from '$lib/i18n';
+	import { gateOptions, hasChannelGate } from './channelSettingsModel';
 
 	export let showCreateInput: boolean;
 	export let newChannelName: string;
@@ -27,6 +28,13 @@
 	export let aiNames: string[] = [];
 	export let aiAccess = false;
 	export let onAiAccessChange: (value: boolean) => void = () => {};
+	/** Lowest role that may open the room; '' is everybody. */
+	export let minRole = '';
+	export let onMinRoleChange: (value: string) => void = () => {};
+	/** Its own AI mark, for the owner; '' follows the server. */
+	export let aiSpace: 'human' | 'ai' | '' = '';
+	export let canMarkAi = false;
+	export let onAiSpaceChange: (value: 'human' | 'ai' | '') => void = () => {};
 	export let createError = '';
 	export let creatingChannel = false;
 	/** A6: Asset Storage option only when lore addon is enabled on this server. */
@@ -188,6 +196,19 @@
 					<p class="w-field-hint create-hint">{$_('cch.folder_hint')}</p>
 				{/if}
 			</div>
+		{/if}
+
+		{#if hasChannelGate(newChannelType)}
+			<div class="create-gap">
+				<span class="w-label">{$_('channel_access.col_who')}</span>
+				<Select options={gateOptions($_)} value={minRole} ariaLabel={$_('channel_access.col_who')} onchange={onMinRoleChange} />
+			</div>
+			{#if canMarkAi}
+				<div class="create-gap">
+					<span class="w-label">{$_('ai_space.label')}</span>
+					<Select options={[{ value: '', label: $_('cch.ai_space_follow') }, { value: 'human', label: $_('ai_space.human') }, { value: 'ai', label: $_('ai_space.ai') }]} value={aiSpace} ariaLabel={$_('ai_space.label')} onchange={(value) => onAiSpaceChange(value as 'human' | 'ai' | '')} />
+				</div>
+			{/if}
 		{/if}
 
 		<label class="w-choice create-gap create-spoiler">

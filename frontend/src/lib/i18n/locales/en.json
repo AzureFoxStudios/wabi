@@ -3812,6 +3812,8 @@
     "kind": "Kind",
     "new_folder_name": "New folder name",
     "folder_hint": "Creates the folder first, then puts this channel inside it.",
+    "ai_space_follow": "As the server is set",
+    "access_ignored": "This server is older and passed over who may open the new channel, so everybody can see it. Set it now in the channel's settings.",
     "spoiler": "Spoiler channel: hide every message until someone reveals it",
     "create_folder": "Create folder",
     "creating": "Creating…",

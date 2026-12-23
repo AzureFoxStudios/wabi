@@ -116,6 +116,25 @@ in `private_chat_choices_contract.rs`.
   arrive, where nobody sees it, because a bot can put no file into a message.
   Attempts are in the bot activity log.
 
+#### Hidden rooms and other people's private chats
+
+On the branch `claude/rooms-and-handovers`, not in `main`.
+
+- **A room that somebody may not see because of its role answers like one that is not there** (404), on every
+  route and live event, also for moderators and a room for admins. `channel_access::room_is_secret` decides it.
+  Three answers stay as they were: somebody who was a member of the room is told that it needs a role now, a
+  banned person that they are banned, and a room that opens with a role people pick for themselves says so to members,
+  because the Welcome page names it. The numbers of rooms still go up by one, so gaps can be
+  seen in rooms made later. A test asks every route and event about hidden rooms of every kind and about missing ones, and compares.
+- **A new room can have its lowest role and its AI mark from the first moment** (`min_role` and `ai_space` of
+  `POST /api/channels`, and the dialog). They are checked like the later change. The room and the choices are saved while
+  every question about a room's role waits. If they cannot be saved, there is no room.
+- **The number of a DM names its two people.** For anybody else it is refused before anything is looked up, so the time
+  of an answer tells nothing. A flag that a word filter raised in a private chat gives staff who are not in it
+  `dm-hidden` or `group-hidden` in place of the number, the owner included. A report that somebody in the chat made names it, as before.
+
+Contract: `tests/rooms_and_handovers_contract.rs`.
+
 #### Live news about rooms and roles
 
 On the audit branch only, not in `main` and not live. The design is

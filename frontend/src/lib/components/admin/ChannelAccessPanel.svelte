@@ -5,6 +5,7 @@
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
+	import { hasChannelGate } from '../sidebar/channelSettingsModel';
 	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
 	import type { AdminChannelEntry } from '$lib/adminChannelNavigation';
 	import ChannelSettingsModal from '../sidebar/ChannelSettingsModal.svelte';
@@ -29,6 +30,7 @@
 	// New channel
 	let newName = $state('');
 	let newType = $state<CreateableChannelType>('text');
+	let newRole = $state('');
 	let creating = $state(false);
 	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
 
@@ -94,10 +96,12 @@
 		const name = newName.trim();
 		if (!name || creating) return;
 		creating = true; error = ''; saved = '';
+		let role = hasChannelGate(newType) ? newRole : '';
 		try {
-			const id = await createChannel(name, undefined, newType, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(newType) ? { refused: (why) => (error = why) } : undefined);
+			const id = await createChannel(name, undefined, newType, undefined, undefined, undefined, letAiIn && ais.length && aiCanUse(newType) ? { refused: (why) => (error = why) } : undefined, hasChannelGate(newType) ? { minRole: role, ignored: () => { role = ''; error = $_('cch.access_ignored'); } } : undefined);
 			if (!id) throw new Error($_('channel_access.no_create'));
-			newName = ''; letAiIn = false;
+			minRoles = { ...minRoles, [id]: role };
+			newName = ''; letAiIn = false; newRole = '';
 			saved = $_('channel_access.created', { values: { name } });
 		} catch (cause) { error = cause instanceof Error ? cause.message : $_('channel_access.create_failed'); }
 		finally { creating = false; }
@@ -148,6 +152,13 @@
 					{#each TYPES as type}<option value={type}>{$_(getChannelTypeLabelKey(type))}</option>{/each}
 				</select>
 			</label>
+			{#if hasChannelGate(newType)}
+				<label class="cc-field cc-type"><span>{$_('channel_access.col_who')}</span>
+					<select class="w-field" bind:value={newRole} aria-label={$_('channel_access.col_who')}>
+						<option value="">{$_('channel_access.role_all')}</option><option value="member">{$_('channel_access.role_member')}</option><option value="moderator">{$_('channel_access.role_mod')}</option><option value="admin">{$_('channel_access.role_admin')}</option>
+					</select>
+				</label>
+			{/if}
 			{#if ais.length && aiCanUse(newType)}<label class="w-choice"><input class="w-check" type="checkbox" bind:checked={letAiIn} /><span>{$_('cch.ai', { values: { names: ais.map((name) => `@${name}`).join(', ') } })}</span></label>{/if}
 			<button type="submit" class="w-btn w-btn--primary" disabled={!newName.trim() || creating}>{creating ? $_('channel_access.creating') : $_('channel_access.create')}</button>
 		</form>

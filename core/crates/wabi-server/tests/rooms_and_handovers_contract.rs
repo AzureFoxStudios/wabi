@@ -1,6 +1,7 @@
 //! What the review of 23 December 2026 left open
 //! (docs/plans/2026-12-23-whole-branch-review.md, "Open" and "Suspected").
 //! Made-up accounts on throwaway servers.
+#![recursion_limit = "256"]
 #[path = "fixtures/member_ai_world.rs"]
 mod member_ai_world;
 
@@ -161,4 +162,499 @@ async fn the_new_owner_is_told_which_bot_keys_the_former_owner_may_still_have() 
     // The next handover asks again.
     hand_over(&w, w.owner, w.milo).await;
     assert_eq!(keys_to_renew(&w, &w.person(w.milo)).await.len(), 2);
+}
+
+// ── A room that is hidden from the start ────────────────────────────────────
+
+async fn new_room(w: &World, who: u64, name: &str, more: Value) -> (u16, Value) {
+    let mut body = json!({"name": name});
+    body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    w.call(Method::POST, "/channels", &w.person(who), body).await
+}
+
+async fn listed(w: &World, who: &str) -> String {
+    let (status, answer) = w.call(Method::GET, "/channels", who, Value::Null).await;
+    assert_eq!(status, 200, "{answer}");
+    answer.to_string()
+}
+
+/// Somebody who may not see a new room never hears of it: not by the live message,
+/// and not when they ask for the list again and again while it is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_made_for_staff_is_never_shown_to_anybody_else() {
+    let w = world().await;
+    let app = with_sockets(&w);
+    let mut milo = socket(&w, &app, w.milo).await;
+    let mut moderator = socket(&w, &app, w.moderator).await;
+    let bot = w.bot("reader", &[]).await;
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let watching = async {
+        let (person, mut asked) = (w.person(w.milo), 0);
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            let list = listed(&w, &person).await;
+            assert!(!list.contains("secret-plans"), "after {asked} questions: {list}");
+            assert!(!listed(&w, &bot.key).await.contains("secret-plans"));
+            asked += 1;
+        }
+        assert!(asked > 20, "{asked}");
+    };
+    let making = async {
+        for turn in 0..40 {
+            let role = if turn % 2 == 0 { "moderator" } else { "admin" };
+            let (status, made) = new_room(&w, w.admin, &format!("secret-plans-{turn}"), json!({"min_role": role})).await;
+            assert_eq!(status, 200, "{made}");
+            assert_eq!(made["min_role"], role);
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    };
+    tokio::join!(watching, making);
+    assert!(listed(&w, &w.person(w.moderator)).await.contains("secret-plans-38"));
+    assert!(!listed(&w, &w.person(w.moderator)).await.contains("secret-plans-39"), "a room for admins");
+    // The moderator is told of one, and the member first hears of the open room after them.
+    let (status, open) = new_room(&w, w.admin, "open-talk", json!({})).await;
+    assert_eq!(status, 200, "{open}");
+    assert_eq!(milo.one_of(&["channel-created"]).await.1["channelId"], open["id"], "the member heard of a staff room");
+    assert_ne!(moderator.one_of(&["channel-created"]).await.1["channelId"], open["id"]);
+}
+
+#[tokio::test]
+async fn the_role_of_a_new_room_is_checked_like_a_later_change() {
+    let w = world().await;
+    for (more, status) in [
+        (json!({"min_role": "owner"}), 400), (json!({"min_role": 7}), 422),
+        (json!({"min_role": "moderator", "channel_type": "category"}), 400), (json!({"min_role": "admin", "channel_type": "reception"}), 400),
+        (json!({"ai_space": "human", "channel_type": "category"}), 400), (json!({"ai_space": "nobody"}), 422),
+        (json!({"min_role": ""}), 200), (json!({"min_role": null, "ai_space": null}), 200), (json!({"min_role": "member"}), 200),
+    ] {
+        let (got, answer) = new_room(&w, w.admin, "a room", more.clone()).await;
+        assert_eq!(got, status, "{more}: {answer}");
+    }
+    for who in [w.moderator, w.hana] {
+        assert_eq!(new_room(&w, who, "a room", json!({"min_role": "moderator"})).await.0, 401);
+    }
+    // The later change finds and lifts it.
+    let (_, made) = new_room(&w, w.admin, "later-open", json!({"min_role": "moderator"})).await;
+    let path = format!("/server-center/channel-gates/{}", made["id"].as_str().unwrap());
+    let (_, gates) = w.call(Method::GET, "/server-center/channel-gates", &w.person(w.admin), Value::Null).await;
+    assert_eq!(gates["minRoles"][made["id"].as_str().unwrap()], "moderator");
+    assert_eq!(w.call(Method::PUT, &path, &w.person(w.admin), json!({"minRole": null})).await.0, 200);
+    assert!(listed(&w, &w.person(w.milo)).await.contains("later-open"));
+}
+
+#[tokio::test]
+async fn a_new_room_can_be_a_human_space_from_the_start() {
+    let w = world().await;
+    let bot = w.bot("reader", &[]).await;
+    let (status, made) = new_room(&w, w.owner, "people-only", json!({"ai_space": "human"})).await;
+    assert_eq!(status, 200, "{made}");
+    assert!(!listed(&w, &bot.key).await.contains("people-only"));
+    assert!(listed(&w, &w.person(w.milo)).await.contains("people-only"));
+    let (_, marks) = w.call(Method::GET, "/server-center/ai-spaces-changes", &w.person(w.owner), Value::Null).await;
+    assert!(marks.to_string().contains(made["id"].as_str().unwrap()), "{marks}");
+    // As for the later change: admins only while the owner lets them.
+    assert_eq!(new_room(&w, w.admin, "admins-too", json!({"ai_space": "human"})).await.0, 200);
+    assert_eq!(w.call(Method::POST, "/admin/policies/ai_space_marking", &w.person(w.owner), json!({"adminsMayMark": false})).await.0, 200);
+    assert_eq!(new_room(&w, w.admin, "admins-not", json!({"ai_space": "human"})).await.0, 403);
+    assert!(!listed(&w, &w.person(w.owner)).await.contains("admins-not"));
+}
+
+/// Nothing is left when a choice cannot be saved: an open room nobody asked for would be worse.
+#[tokio::test]
+async fn a_room_whose_choices_cannot_be_saved_is_not_made() {
+    let w = world().await;
+    std::fs::write(w.dir.path().join("ai_spaces.json"), "damaged").unwrap();
+    let before = w.state.wdb.list_channels(None).await.unwrap().len();
+    let (status, answer) = new_room(&w, w.owner, "half-made", json!({"min_role": "moderator", "ai_space": "human"})).await;
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(w.state.wdb.list_channels(None).await.unwrap().iter().filter(|room| room.is_active).count(), before);
+    assert!(!listed(&w, &w.person(w.owner)).await.contains("half-made"));
+    let (_, gates) = w.call(Method::GET, "/server-center/channel-gates", &w.person(w.admin), Value::Null).await;
+    assert_eq!(gates["minRoles"], json!({}));
+}
+
+// ── A hidden room answers like one that is not there ────────────────────────
+
+const NAMES_OF_A_ROOM: &[&str] = &["channelId", "channel_id", "roomId", "room_id", "channel", "room", "projectId", "parentChannelId", "parent_id", "boardId", "board_id", "scope"];
+
+fn a_guess(field: &str) -> Value {
+    let lower = field.to_ascii_lowercase();
+    match () {
+        _ if lower.contains("operation") || lower.ends_with("runid") || lower.contains("requestid") || lower.contains("workerid") => json!("9b2d4a52-3f0e-4c50-8a3c-6b8c7c1c2f11"),
+        _ if lower.contains("mode") => json!("work"),
+        _ if lower.contains("retention") => json!("24h"),
+        _ if lower.contains("userid") || lower.contains("user_id") || lower.contains("size") || lower.contains("max") || lower.contains("position") => json!(3),
+        _ if lower.contains("type") => json!("text"),
+        _ if lower.ends_with("ids") || lower.ends_with('s') => json!([]),
+        _ if lower.starts_with("is") || lower.contains("consent") || lower.contains("enabled") => json!(true),
+        _ => json!("x"),
+    }
+}
+
+/// An answer without the number of the room, and without times and ids that are new each time.
+fn plain(text: &str, room: &str, number: i64) -> String {
+    let text = text.replace(room, "ROOM");
+    let (mut out, mut run) = (String::new(), String::new());
+    for next in text.chars().chain(['\0']) {
+        if next.is_ascii_hexdigit() || (next == '-' && !run.is_empty()) || (run.len() >= 10 && run.contains('-') && "T:.Z".contains(next)) { run.push(next); continue; }
+        let digits = run.chars().filter(char::is_ascii_digit).count();
+        if run == number.to_string() { out += "NUMBER" } else if run.len() >= 10 && digits >= 5 { out += "NEW" } else { out += &run }
+        run.clear();
+        if next != '\0' { out.push(next); }
+    }
+    out
+}
+
+/// Send a request that names `room` everywhere a room can be named, and learn from the
+/// refusals which fields the route wants.
+async fn asks_about(w: &World, method: &str, path: &str, who: &str, room: &str) -> (u16, String) {
+    let hex = room.trim_start_matches("ch_");
+    let number = i64::from_str_radix(hex, 16).unwrap();
+    let lore = path.starts_with("/lore");
+    let mut filled = String::new();
+    let mut rest = path;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (name, after) = after.split_once('}').unwrap();
+        filled += before;
+        let about_a_room = ["id", "channel", "room", "board", "scope", "project"].iter().any(|word| name.to_ascii_lowercase().contains(word));
+        filled += &if !about_a_room { "x".to_owned() } else if lore { number.to_string() } else { room.to_owned() };
+        rest = after;
+    }
+    filled += rest;
+    let named = if lore { json!(number) } else { json!(room) };
+    let query: Vec<String> = NAMES_OF_A_ROOM.iter().map(|name| format!("{name}={}", if lore { number.to_string() } else { room.to_owned() })).collect();
+    let mut body = serde_json::Map::new();
+    for name in NAMES_OF_A_ROOM { body.insert((*name).into(), named.clone()); }
+    let mut said = (0, String::new());
+    // First with all the names in the address, then without: some routes take no unknown ones.
+    for turn in 0..60 {
+        let address = if turn == 0 && method == "GET" { format!("{filled}?{}", query.join("&")) } else if method == "GET" && turn <= query.len() { format!("{filled}?{}", query[turn - 1]) } else { format!("{filled}?{}", query[0]) };
+        let mut request = axum::http::Request::builder().method(method).uri(&address).header("authorization", who);
+        let content = if method == "GET" { axum::body::Body::empty() } else {
+            request = request.header("content-type", "application/json");
+            axum::body::Body::from(Value::Object(body.clone()).to_string())
+        };
+        let from = axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001)));
+        let app = w.app.clone().layer(axum::Extension(from));
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(10), tower::ServiceExt::oneshot(app, request.body(content).unwrap())).await
+            .unwrap_or_else(|_| panic!("{method} {address}: no answer")).unwrap();
+        let status = answer.status().as_u16();
+        let bytes = axum::body::to_bytes(answer.into_body(), 4 * 1024 * 1024).await.unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        said = (status, text.clone());
+        if method == "GET" {
+            if status == 400 && turn < query.len() { continue; }
+            break;
+        }
+        if status != 422 && status != 400 { break; }
+        let field = |after: &str| text.split_once(after).and_then(|(_, rest)| rest.split_once('`')).map(|(field, _)| field.to_owned());
+        if let Some(missing) = field("missing field `") { body.insert(missing.clone(), a_guess(&missing)); }
+        else if let Some(unknown) = field("unknown field `") { body.remove(&unknown); }
+        else if text.contains("duplicate field `") { let twice = field("duplicate field `").unwrap(); body.remove(&twice); let camel = twice.split('_').enumerate().map(|(i, part)| if i == 0 { part.to_owned() } else { part[..1].to_uppercase() + &part[1..] }).collect::<String>(); body.remove(&camel); body.insert(twice, named.clone()); }
+        else if text.contains("unknown variant `") {
+            // "kind: unknown variant `x`, expected one of `a`, `b`"
+            let Some(name) = text.split(": unknown variant").next().and_then(|before| before.rsplit([' ', '.']).next()).map(str::to_owned) else { break };
+            let Some(known) = text.split_once("expected ").and_then(|(_, rest)| rest.split('`').nth(1)).map(str::to_owned) else { break };
+            if !body.contains_key(&name) || body[&name] == json!(known) { break; }
+            body.insert(name, json!(known));
+        } else if text.contains("invalid type") {
+            // "channelId: invalid type: string "x", expected i64 at line …"
+            let Some(name) = text.split(": invalid type").next().and_then(|before| before.rsplit([' ', '"', '.']).next()).map(str::to_owned) else { break };
+            let value = if text.contains("expected i64") || text.contains("expected u64") || text.contains("expected u32") || text.contains("expected i32") || text.contains("expected f64") { if body.get(&name) == Some(&json!(room)) { json!(number) } else { json!(3) } }
+                else if text.contains("expected a sequence") { json!([]) } else if text.contains("expected a boolean") { json!(true) } else if text.contains("expected a map") || text.contains("expected struct") { json!({}) } else { json!("x") };
+            if body.get(&name) == Some(&value) || !body.contains_key(&name) { break; }
+            body.insert(name, value);
+        } else { break; }
+    }
+    said
+}
+
+async fn role_to_open(w: &World, room: &str, role: &str) {
+    let (status, answer) = w.call(Method::PUT, &format!("/server-center/channel-gates/{room}"), &w.person(w.owner), json!({"minRole": role})).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// Every route of the server, asked by a member, a guest and a bot about hidden rooms of every
+/// kind and about rooms that are not there: nothing in the answers tells them apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_route_tells_a_hidden_room_from_one_that_is_not_there() {
+    use wabidb::domain::ChannelKind::*;
+    let w = world().await;
+    let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
+    let guest = w.as_guest(w.guest("visitor", &open).await);
+    let bot = w.bot("reader", &[&open]).await;
+    let mut rooms = vec![];
+    for kind in [Text, Voice, Announcement, Whiteboard, Wiki, Forum, Incident, Gallery, Lore, Planning] {
+        let room = w.room(&format!("{kind:?}"), kind, &[w.owner]).await;
+        role_to_open(&w, &room, "moderator").await;
+        rooms.push((format!("{kind:?}"), room));
+    }
+    let routes: Value = serde_json::from_str(include_str!("../../../../docs/audits/authz-routes.json")).unwrap();
+    let routes: std::sync::Arc<Vec<(String, String)>> = std::sync::Arc::new(routes["routes"].as_array().unwrap().iter()
+        .map(|route| (route["method"].as_str().unwrap().to_owned(), route["path"].as_str().unwrap().to_owned()))
+        // Signing in and out: about nobody's room, and it would end the sign-in this uses.
+        .filter(|(_, path)| !path.starts_with("/auth/")).collect());
+    let people = [("member", w.person(w.milo)), ("guest", guest), ("bot", bot.key.clone())];
+    let (w, rooms) = (std::sync::Arc::new(w), std::sync::Arc::new(rooms));
+    let mut asking = vec![];
+    for (name, who) in people {
+        let (w, rooms, routes) = (w.clone(), rooms.clone(), routes.clone());
+        asking.push(tokio::spawn(async move {
+            let mut told = std::collections::BTreeMap::<String, Vec<String>>::new();
+            for (method, path) in routes.iter() {
+                // The first one may change something that the next ones meet.
+                asks_about(&w, method, path, &who, "ch_fe").await;
+                let missing = asks_about(&w, method, path, &who, "ch_fe").await;
+                for (kind, room) in rooms.iter() {
+                    let hidden = asks_about(&w, method, path, &who, room).await;
+                    let number = |room: &str| i64::from_str_radix(&room[3..], 16).unwrap();
+                    // Word for word the same, or the same but for the number and the time.
+                    if hidden != missing && (hidden.0, plain(&hidden.1, room, number(room))) != (missing.0, plain(&missing.1, "ch_fe", number("ch_fe"))) {
+                        let short = |answer: &(u16, String)| format!("{} {}", answer.0, answer.1.chars().take(150).collect::<String>());
+                        told.entry(format!("{method} {path} ({name}): {} / {}", short(&hidden), short(&missing))).or_default().push(kind.clone());
+                    }
+                }
+            }
+            told
+        }));
+    }
+    assert!(routes.len() > 400 && rooms.iter().all(|(_, room)| room.len() == "ch_fe".len()));
+    for told in asking {
+        let told = told.await.unwrap();
+        assert!(told.is_empty(), "{} tell:\n{}", told.len(), told.iter().map(|(what, kinds)| format!("{what} {kinds:?}")).collect::<Vec<_>>().join("\n"));
+    }
+}
+
+/// Everything this event is answered with, about `room`.
+async fn event_about(client: &mut socket_client::Client, name: &str, room: &str) -> std::collections::BTreeSet<String> {
+    client.settle().await;
+    client.events.clear();
+    let mut body = json!({
+        "messageId": "msg_1", "message_id": "msg_1", "targetUserId": "user-3", "toChannelId": room, "fromChannelId": room, "sessionId": format!("ch:{room}"), "session_id": format!("ch:{room}"),
+        "text": "words", "content": "words", "name": "x", "emoji": "👍", "emojiId": "👍", "limit": 20, "roomCount": 2, "autoAssign": false, "requestId": "9b2d4a52-3f0e-4c50-8a3c-6b8c7c1c2f11",
+        "clientMessageId": "c1", "muted": true, "deafened": true, "mode": "open", "enabled": true, "channelIds": [room], "duration": 60, "reason": "x", "gameId": "g", "threadId": "t", "position": 1,
+        "channels": [{"id": room, "position": 1, "parentId": null}], "updates": {"name": "x"}, "settings": {"name": "x"}, "call_type": "voice-call", "transport": "wabidb", "offer": {"sdp": "x"}, "timestamp": 1,
+        "autoDeleteAfter": "24h", "strokes": [], "stroke": {}, "element": {}, "elements": [], "cursor": {"x": 1, "y": 1}, "roomName": "x", "kind": "voice", "type": "text", "before": 99_999_999, "after": 0, "around": "msg_1",
+    });
+    for field in NAMES_OF_A_ROOM { body[*field] = json!(room); }
+    body["boardId"] = json!(format!("whiteboard:{room}"));
+    client.emit(name, body).await;
+    client.settle().await;
+    tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+    client.settle().await;
+    let number = i64::from_str_radix(room.trim_start_matches("ch_"), 16).unwrap();
+    // How other people are doing is about no room.
+    client.events.iter().filter(|event| !["user-updated", "profile-updated", "user-joined", "user-left"].iter().any(|name| event[0] == *name)).map(|event| plain(&event.to_string(), room, number)).collect()
+}
+
+/// The same for every event of the live connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
+    use wabidb::domain::ChannelKind::*;
+    let w = std::sync::Arc::new(world().await);
+    let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
+    // Else guests are signed out.
+    let policy = json!({"mode": "open", "allowGuest": true, "allowRegister": true, "emailVerifyRequired": false});
+    assert_eq!(w.proven(Method::POST, "/admin/policies/auth_policy", policy).await.0, 200);
+    let mut people = vec![];
+    for part in 0..4 {
+        people.push(("member", part, w.person(w.milo)));
+        people.push(("guest", part, w.as_guest(w.guest(&format!("visitor{part}"), &open).await)));
+    }
+    let mut rooms = vec![];
+    for kind in [Text, Voice, Whiteboard, Wiki, Forum, Gallery, Lore, Planning] {
+        let room = w.room(&format!("{kind:?}"), kind, &[w.owner]).await;
+        role_to_open(&w, &room, "moderator").await;
+        rooms.push(room);
+    }
+    let names: Vec<&str> = include_str!("../src/socketio/wiring.rs").split("socket.on(").skip(1)
+        .filter_map(|rest| rest.split('"').nth(1)).filter(|name| !["join", "disconnect", "get-role-definitions"].contains(name)).collect();
+    assert!(names.len() > 90, "{}", names.len());
+    let app = with_sockets(&w);
+    let (names, rooms) = (std::sync::Arc::new(names), std::sync::Arc::new(rooms));
+    let mut asking = vec![];
+    for (who, part, bearer) in people {
+        let mut client = socket_client::Client::connect(&app, &bearer).await;
+        {
+            let (names, rooms) = (names.clone(), rooms.clone());
+            asking.push(tokio::spawn(async move {
+                let mut told = vec![];
+                for name in names.iter().skip(part).step_by(4) {
+                    let missing = event_about(&mut client, name, "ch_fe").await;
+                    for room in rooms.iter() {
+                        let mut same = false;
+                        let (mut hidden, mut missing) = (Default::default(), missing.clone());
+                        // Something else may have been said at the same moment.
+                        for turn in 0..3 {
+                            if turn > 0 { missing = event_about(&mut client, name, "ch_fe").await; }
+                            hidden = event_about(&mut client, name, room).await;
+                            same = hidden == missing;
+                            if same { break; }
+                        }
+                        if !same { told.push(format!("{name} ({who}) {room}: {hidden:?} / {missing:?}")); }
+                    }
+                }
+                told
+            }));
+        }
+    }
+    let mut told = vec![];
+    for asked in asking { told.extend(asked.await.unwrap()); }
+    assert!(told.is_empty(), "{} tell:\n{}", told.len(), told.join("\n"));
+}
+
+/// Who was in a room is told honestly that they are out, and a room that opens with a role
+/// people pick for themselves is one they are meant to know.
+#[tokio::test]
+async fn the_honest_answers_about_a_room_stay() {
+    let w = world().await;
+    let room = chat_room(&w, "moved-up", &[w.owner, w.milo]).await;
+    role_to_open(&w, &room, "moderator").await;
+    let about = |who: String, room: String| {
+        let w = &w;
+        async move {
+            let mut said = vec![];
+            for (method, path) in [(Method::GET, format!("/channels/{room}")), (Method::POST, format!("/channels/{room}/join")), (Method::GET, format!("/messages/{room}"))] {
+                let (status, answer) = w.call(method, &path, &who, json!({})).await;
+                said.push((status, answer["error"].as_str().unwrap_or_default().to_owned()));
+            }
+            said
+        }
+    };
+    for (status, text) in about(w.person(w.milo), room.clone()).await {
+        assert_eq!((status, text.contains("requires a role")), (403, true), "{text}");
+    }
+    for (status, _) in about(w.person(w.hana), room.clone()).await { assert_eq!(status, 404); }
+    let banned = chat_room(&w, "banned-from", &[w.owner, w.milo]).await;
+    w.state.get_blacklist().await.unwrap().restrict_channel(&banned, w.milo as i64, "test", None).await.unwrap();
+    for (status, text) in about(w.person(w.milo), banned).await {
+        assert_eq!((status, text.contains("Banned from this channel")), (403, true), "{text}");
+    }
+
+    let (gallery, given) = (chat_room(&w, "painters", &[w.owner]).await, chat_room(&w, "chosen", &[w.owner]).await);
+    let (_, now) = w.call(Method::GET, "/server-center/community-roles", &w.person(w.owner), Value::Null).await;
+    let roles = json!({"expectedRevision": now["revision"], "channelRoles": {&gallery: "community-painter", &given: "community-chosen"},
+        "roles": [{"id": "community-painter", "name": "Painter", "selfAssignable": true}, {"id": "community-chosen", "name": "Chosen", "selfAssignable": false}]});
+    let (status, answer) = w.call(Method::PUT, "/server-center/community-roles", &w.person(w.owner), roles).await;
+    assert_eq!(status, 200, "{answer} {now}");
+    for (status, _) in about(w.person(w.milo), gallery.clone()).await { assert_eq!(status, 403, "a role to pick"); }
+    for (status, _) in about(w.person(w.milo), given).await { assert_eq!(status, 404, "a role that staff give"); }
+    let visitor = w.as_guest(w.guest("visitor", &room).await);
+    for (status, _) in about(visitor, gallery.clone()).await { assert_eq!(status, 404, "a guest picks no role"); }
+}
+
+/// Something inside a hidden room, asked for by its own number.
+#[tokio::test]
+async fn what_is_in_a_hidden_room_is_not_there_either() {
+    use wabidb::domain::ChannelKind::*;
+    let w = world().await;
+    let (boss, milo) = (w.person(w.owner), w.person(w.milo));
+    for (kind, make, body, look) in [
+        (Wiki, "/wiki/ROOM/pages", json!({"title": "T", "body": "c"}), "/wiki/ROOM/pages/ID"),
+        (Gallery, "/gallery/ROOM/works", json!({"title": "T", "caption": "", "attachmentUrl": "/uploads/a.png", "mimeType": "image/png", "category": "art", "isWip": false}), "/gallery/ROOM/works/ID"),
+        (Incident, "/incidents/ROOM", json!({"title": "T", "description": "d", "severity": "low"}), "/incidents/ROOM/ID"),
+        (Forum, "/forum/ROOM/threads", json!({"title": "T", "body": "c"}), "/forum/ROOM/threads/ID/posts"),
+        (Planning, "/projects/ROOM/tasks", json!({"title": "T", "description": "", "status": "todo", "priority": "low", "operationId": "9b2d4a52-3f0e-4c50-8a3c-6b8c7c1c2f11"}), "/projects/ROOM/tasks/ID"),
+    ] {
+        let room = w.room(&format!("{kind:?}"), kind, &[w.owner]).await;
+        let (status, made) = w.call(Method::POST, &make.replace("ROOM", &room), &boss, body).await;
+        assert_eq!(status, 200, "{kind:?}: {made}");
+        role_to_open(&w, &room, "moderator").await;
+        let id = ["id", "pageId", "threadId", "thread_id", "workId", "taskId"].iter().find_map(|name| made[*name].as_str().or(made["page"][*name].as_str()).or(made["thread"][*name].as_str()).or(made["task"][*name].as_str()).or(made["work"][*name].as_str())).unwrap_or("none").to_owned();
+        for method in [Method::GET, Method::DELETE, Method::PATCH] {
+            let there = w.call(method.clone(), &look.replace("ROOM", &room).replace("ID", &id), &milo, json!({})).await;
+            let gone = w.call(method.clone(), &look.replace("ROOM", "ch_fe").replace("ID", "nothing"), &milo, json!({})).await;
+            assert_eq!(there.0, gone.0, "{method} {look}: {} / {}", there.1, gone.1);
+        }
+    }
+    // By the number of a message alone, and by the number of a call.
+    let room = chat_room(&w, "staff-talk", &[w.owner]).await;
+    let message = w.state.wdb.send_message(&room, w.owner, "secret words", false, &[]).await.unwrap();
+    role_to_open(&w, &room, "moderator").await;
+    let app = with_sockets(&w);
+    let mut client = socket(&w, &app, w.milo).await;
+    let reports = |room: String, message: String| { let (w, milo) = (&w, &milo); async move { w.call(Method::POST, "/server-center/reports", milo, json!({"channelId": room, "messageId": message, "reason": "spam"})).await } };
+    assert_eq!(reports(room.clone(), message.clone()).await, reports("ch_fe".into(), "msg_fe".into()).await);
+    for name in ["add-emoji-reaction", "edit-message", "delete-message", "toggle-pin-message", "mark-messages-as-read"] {
+        let mut answers = vec![];
+        for (room, message) in [(room.as_str(), message.as_str()), ("ch_fe", "msg_fe")] {
+            client.settle().await;
+            client.events.clear();
+            client.emit(name, json!({"channelId": room, "messageId": message, "emojiId": "👍", "newText": "x", "messageIds": [message]})).await;
+            client.settle().await;
+            client.settle().await;
+            answers.push(client.events.iter().map(|event| event.to_string().replace(room, "ROOM").replace(message, "MESSAGE")).collect::<Vec<_>>());
+        }
+        assert_eq!(answers[0], answers[1], "{name}");
+    }
+}
+
+// ── Private chats ───────────────────────────────────────────────────────────
+
+async fn private_chat(w: &World, one: u64, other: u64) -> String {
+    let mut names = [format!("user-{one}"), format!("user-{other}")];
+    names.sort();
+    let dm = format!("dm-{}", names.join("-"));
+    w.state.wdb.create_dm_channel(&dm, "a DM", Some(&names), one as i64).await.unwrap();
+    dm
+}
+
+/// A word filter that flags, switched on for private chats too, tells staff that it matched, not
+/// which two people talk. A report by one of the two names the chat, as before.
+#[tokio::test]
+async fn a_flag_in_a_private_chat_does_not_tell_staff_who_talks_with_whom() {
+    let w = world().await;
+    let dm = private_chat(&w, w.hana, w.milo).await;
+    let own = private_chat(&w, w.hana, w.moderator).await;
+    let room = chat_room(&w, "open", &[w.owner, w.hana]).await;
+    let rule: wabi_server::api::server_center::SafetyRule = serde_json::from_value(json!({
+        "id": "r1", "name": "words", "enabled": true, "pattern": "flagged", "match": "contains", "caseSensitive": false, "action": "flag", "timeoutMinutes": null, "reason": null,
+    })).unwrap();
+    for chat in [&dm, &own, &room] {
+        let message = w.state.wdb.send_message(chat, w.hana, "flagged words", false, &[]).await.unwrap();
+        wabi_server::api::server_center::record_safety_flag(&w.state, chat, &message, w.hana as i64, "hana", &rule).await.unwrap();
+    }
+    let theirs = w.state.wdb.send_message(&dm, w.hana, "rude words", false, &[]).await.unwrap();
+    let (status, answer) = w.call(Method::POST, "/server-center/reports", &w.person(w.milo), json!({"channelId": dm, "messageId": theirs, "reason": "spam"})).await;
+    assert_eq!(status, 200, "{answer}");
+    for who in [w.moderator, w.admin, w.owner] {
+        let (status, answer) = w.call(Method::GET, "/server-center/reports", &w.person(who), Value::Null).await;
+        assert_eq!(status, 200, "{answer}");
+        let reports = answer["reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 4);
+        for report in reports {
+            let (named, flag) = (report["channelId"].as_str().unwrap(), report["source"] == "safety_flag");
+            assert!(!named.is_empty());
+            if !flag { assert_eq!(named, dm, "a participant's report stays as it is"); continue; }
+            assert_ne!(named, dm, "{who} is told who talks with whom: {report}");
+            if named == room { continue; }
+            // The moderator's own chat is no secret to them. The start of the number still says that it is private.
+            assert!(named == own && who == w.moderator || named == "dm-hidden", "{report}");
+            let path = format!("/server-center/reports/{}/status", report["id"].as_str().unwrap());
+            let (status, answer) = w.call(Method::PUT, &path, &w.person(who), json!({"status": "reviewing"})).await;
+            assert_eq!(status, 200, "{answer}");
+            assert!(!answer.to_string().contains(&dm), "{answer}");
+        }
+    }
+}
+
+/// Whether two others have a private chat is not even looked up for somebody else, so the time an
+/// answer takes says nothing. Each question is asked very often, there and not there by turns.
+#[tokio::test]
+async fn the_time_of_an_answer_does_not_tell_who_has_a_private_chat() {
+    let w = world().await;
+    let there = private_chat(&w, w.hana, w.moderator).await;
+    // As many digits, and nobody has it.
+    let not_there = there.replace(&format!("user-{}", w.hana), &format!("user-{}", w.admin));
+    assert_eq!(there.len(), not_there.len());
+    let mut took = [vec![], vec![]];
+    for turn in 0..6000 {
+        let (chat, side) = if turn % 2 == 0 { (&there, 0) } else { (&not_there, 1) };
+        let started = std::time::Instant::now();
+        let refused = wabi_server::channel_access::require_access(&w.state, w.milo as i64, chat).await;
+        took[side].push(started.elapsed().as_nanos() as f64);
+        assert!(matches!(refused, Err(wabi_server::error::AppError::Forbidden(_))));
+    }
+    let [there_took, not_there_took] = took.map(|mut times| { times.sort_by(f64::total_cmp); times[times.len() / 2] });
+    println!("there {there_took} ns, not there {not_there_took} ns");
+    assert!(there_took < not_there_took * 1.5 && not_there_took < there_took * 1.5, "there {there_took} ns, not there {not_there_took} ns");
 }
