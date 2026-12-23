@@ -829,18 +829,19 @@ async fn cancelled_issuance_and_consumption_keep_the_auth_view_in_sync() {
     let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
     let uid = user(&state, "owner").await;
     let code = state
-        .generate_recovery_codes(uid, 1)
+        .generate_recovery_codes(uid, 2)
         .await
         .unwrap()
         .remove(0);
-    for issue in [true, false] {
+    // One of two is spent, then a new set takes the place of the one left.
+    for issue in [false, true] {
         let held = state.recovery_codes.write().await;
         let baseline = Arc::strong_count(&state.recovery_codes);
         let request = state.clone();
         let request_code = code.clone();
         let caller = tokio::spawn(async move {
             if issue {
-                request.generate_recovery_codes(uid, 2).await.map(|_| ())
+                request.generate_recovery_codes(uid, 3).await.map(|_| ())
             } else {
                 request
                     .consume_recovery_code(&request_code, uid)
@@ -854,7 +855,7 @@ async fn cancelled_issuance_and_consumption_keep_the_auth_view_in_sync() {
         drop(held);
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if state.recovery_codes.read().await.len() == if issue { 3 } else { 2 } {
+                if state.recovery_codes.read().await.len() == if issue { 3 } else { 1 } {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -1147,4 +1148,114 @@ async fn a_transfer_waiting_behind_code_recovery_cannot_override_the_recovered_o
     );
     assert_eq!(state.wdb.engine().barrier().current(), before + 1);
     assert!(state.revocations.read().await.epoch > 0);
+}
+
+async fn real_account(state: &AppState, name: &str, password: &str) -> i64 {
+    let hash = bcrypt::hash(password, 4).unwrap();
+    let uid = state.wdb.create_user(name, None, &hash).await.unwrap() as i64;
+    if state.needs_setup().await {
+        state.claim_ownership(uid, name).await.unwrap();
+    }
+    uid
+}
+async fn sign_in(state: &Arc<AppState>, name: &str, password: &str) -> StatusCode {
+    post(state.clone(), "/auth/login", json!({"username": name, "password": password}), None).await.0
+}
+
+/// The whole reason for the codes: an owner who lost the password gets in again.
+#[tokio::test]
+async fn a_code_lets_an_owner_without_the_password_sign_in_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let owner = real_account(&state, "keeper", "the-lost-one").await;
+    let code = state.generate_recovery_codes(owner, 5).await.unwrap().remove(0);
+    let before = state.wdb.engine().barrier().current();
+
+    // A password the server does not take uses nothing up.
+    let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "short"}), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A wrong code changes nothing, and says what a wrong code always said.
+    let (status, wrong) = post(state.clone(), "/auth/recover",
+        json!({"code": "0".repeat(32), "newPassword": "chosen-anew"}), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!wrong.to_string().contains("keeper"));
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(sign_in(&state, "keeper", "the-lost-one").await, StatusCode::OK);
+
+    // As copied from paper: groups, capitals and spaces.
+    let typed = code.to_uppercase().as_bytes().chunks(4)
+        .map(|part| std::str::from_utf8(part).unwrap()).collect::<Vec<_>>().join("-");
+    let before = state.wdb.engine().barrier().current();
+    let (status, body) = post(state.clone(), "/auth/recover",
+        json!({"code": format!(" {typed} "), "newPassword": "chosen-anew"}), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["username"], "keeper");
+    assert_eq!(body["passwordChanged"], true);
+    assert_eq!(state.wdb.engine().barrier().current(), before + 1, "one write for code, owner, sign-outs and password");
+    assert_eq!(sign_in(&state, "keeper", "the-lost-one").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&state, "keeper", "chosen-anew").await, StatusCode::OK);
+    let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "another-one"}), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "each code works once");
+
+    drop(state);
+    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
+    let reopened = Arc::new(reopen_server(dir.path()).await);
+    assert_eq!(sign_in(&reopened, "keeper", "chosen-anew").await, StatusCode::OK);
+    assert_eq!(reopened.recovery_codes.read().await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_failed_recovery_spends_no_code_and_changes_no_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let owner = real_account(&state, "keeper", "the-lost-one").await;
+    let code = state.generate_recovery_codes(owner, 1).await.unwrap().remove(0);
+    state.wdb.engine().fence_local_writer().await.unwrap();
+    let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "chosen-anew"}), None).await;
+    assert!(status.is_server_error(), "{status}");
+    assert_eq!(state.recovery_codes.read().await.len(), 1);
+    assert!(matches!(code_value(&state, &code), CodeValue::Code { consumed: false, .. }));
+    assert_eq!(state.revocations.read().await.epoch, 0);
+    assert_eq!(sign_in(&state, "keeper", "the-lost-one").await, StatusCode::OK);
+    assert_eq!(sign_in(&state, "keeper", "chosen-anew").await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn new_codes_end_the_old_ones_and_only_the_owner_sees_how_many_are_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let former = real_account(&state, "former", "former-password").await;
+    let owner = real_account(&state, "keeper", "keeper-password").await;
+    let left_over = state.generate_recovery_codes(former, 2).await.unwrap();
+    assert!(state.set_owner_durably(owner, Some(former)).await.unwrap());
+    let credentials = |id| Some((token(&state, id, false), token(&state, id, true)));
+    let unused = |id: i64| {
+        let (state, access) = (state.clone(), token(&state, id, false));
+        async move {
+            let response = create_api_router(state.clone()).with_state(state)
+                .oneshot(Request::builder().uri("/admin/recovery-codes")
+                    .header("authorization", format!("Bearer {access}")).body(Body::empty()).unwrap())
+                .await.unwrap();
+            let status = response.status();
+            let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+            (status, body["unused"].clone())
+        }
+    };
+    assert_eq!(unused(owner).await, (StatusCode::OK, json!(0)), "codes of a former owner are not the owner's");
+    assert_eq!(unused(former).await.0, StatusCode::FORBIDDEN);
+    let (status, first) = post(state.clone(), "/admin/recovery-codes", json!({}), credentials(owner)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unused(owner).await, (StatusCode::OK, json!(5)));
+    let (_, second) = post(state.clone(), "/admin/recovery-codes", json!({}), credentials(owner)).await;
+    assert_eq!(unused(owner).await, (StatusCode::OK, json!(5)));
+    let old = first["codes"].as_array().unwrap().iter().map(|code| code.as_str().unwrap().to_owned())
+        .chain(left_over);
+    for code in old {
+        let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "chosen-anew"}), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(*state.owner_user_id.read().await, Some(owner));
+    let (status, _) = post(state.clone(), "/auth/recover",
+        json!({"code": second["codes"][0], "newPassword": "chosen-anew"}), None).await;
+    assert_eq!(status, StatusCode::OK);
 }

@@ -776,8 +776,13 @@ struct GuestRequest {
 #[derive(Debug, Deserialize)]
 struct RecoverRequest {
     code: String,
-    #[serde(rename = "userId")]
-    user_id: i64,
+    /// Left out by the sign-in page: the code alone says which account it is for.
+    /// When it is sent it must be that account.
+    #[serde(default, rename = "userId")]
+    user_id: Option<i64>,
+    /// For who lost the password. Without it the password stays as it is.
+    #[serde(default, rename = "newPassword")]
+    new_password: Option<String>,
 }
 
 /// How long after its expiry an access token can still end its own sign-in.
@@ -962,6 +967,9 @@ async fn handle_refresh(
 /// presenting a valid code bound to `userId` reasserts ownership and forces
 /// a global token revocation. No JWT required.
 ///
+/// With `newPassword` the account also gets that password, in the same write: a
+/// code would otherwise not help the owner it was made for, who cannot sign in.
+///
 /// Tries are not counted: a code is 122 random bits, so guessing is hopeless at
 /// any speed, and nobody's flood can keep the owner from using one. The answer
 /// carries a device proof, so signing in next is not held up either.
@@ -969,31 +977,66 @@ async fn handle_recover(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<RecoverRequest>,
 ) -> Result<Json<Value>> {
+    // Judged before the code is looked at, so it says nothing about the code, and a
+    // code is not used up by a password that cannot be taken.
+    if let Some(password) = payload.new_password.as_deref() {
+        validate_new_password(password)?;
+    }
+    let refused = || AppError::Unauthorized("invalid or already-used recovery code".into());
+    let Some(blacklist) = state.get_blacklist().await else {
+        return Err(AppError::Internal("Ban enforcement unavailable".into()));
+    };
+    let (code, user_id) = match (payload.user_id, &payload.new_password) {
+        // The older form of this request: everything is judged in the owned worker.
+        (Some(named), None) => (payload.code, named),
+        (named, _) => state
+            .recovery_code_account(&payload.code)
+            .await
+            .filter(|(_, account)| named.is_none_or(|named| named == *account))
+            .ok_or_else(refused)?,
+    };
     // A former owner's code outlives an operator reset. Whoever was banned since does
     // not take the server back with it. The answer is that of a wrong code.
-    let banned = match state.get_blacklist().await {
-        Some(bans) => bans.is_user_banned(payload.user_id).await.is_some(),
-        None => return Err(AppError::Internal("Ban enforcement unavailable".into())),
-    };
-    if banned || !state
-        .recover_owner_with_code(&payload.code, payload.user_id)
-        .await?
-    {
-        return Err(AppError::Unauthorized(
-            "invalid or already-used recovery code".into(),
-        ));
+    if blacklist.is_user_banned(user_id).await.is_some() {
+        return Err(refused());
     }
-    let floor = state.revocations.read().await.account_watermark(payload.user_id).1;
+    // Only a right code gets this far, so nobody can make the server hash for nothing,
+    // and it waits in the line of signed-in people: a flood at sign-in is not in the way.
+    let password_hash = match payload.new_password {
+        Some(password) => {
+            let lane = state.login_guard.sign_in(user_id, None);
+            Some(hash_password(&state, &lane, password).await?)
+        }
+        None => None,
+    };
+    let changed = password_hash.is_some();
+    if !state.recover_owner_with_code_and_password(&code, user_id, password_hash).await? {
+        return Err(refused());
+    }
+    let account = state.wdb.get_user(user_id as u64).await.ok().flatten();
+    if changed {
+        if let Some(account) = &account {
+            let names: Vec<&str> = std::iter::once(account.username.as_str()).chain(account.handle.as_deref()).collect();
+            state.login_guard.clear_account(user_id, &names);
+        }
+        let changed_at = Utc::now().timestamp_millis();
+        if let Err(error) = super::staff_resets::close_notices(&state.config.data_dir, user_id, changed_at).await {
+            tracing::error!("Cannot close staff password reset notices: {error}");
+        }
+    }
+    let floor = state.revocations.read().await.account_watermark(user_id).1;
     let issued_at = Utc::now().timestamp().max(i64::try_from(floor).unwrap_or(i64::MAX));
     let device_proof = crate::device_proof::mint(
         &state.config.jwt_secret,
-        payload.user_id,
+        user_id,
         &uuid::Uuid::new_v4().to_string(),
         issued_at,
     );
     Ok(Json(json!({
         "success": true,
-        "owner_user_id": payload.user_id,
+        "owner_user_id": user_id,
+        "username": account.map(|account| account.username),
+        "passwordChanged": changed,
         "deviceProof": device_proof,
     })))
 }

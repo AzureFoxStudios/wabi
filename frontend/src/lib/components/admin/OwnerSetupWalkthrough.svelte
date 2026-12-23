@@ -2,7 +2,7 @@
 	/**
 	 * The owner's first-time set-up: numbered parts, each saved, kept or skipped on its own. What there
 	 * is to choose and how it is saved is in `$lib/ownerSetupWalkthrough`; every rule goes through its
-	 * own route. The two last parts are the editors of Admin › Moderation and Admin › Roles. The host
+	 * own route. The three last parts are the editors of Admin › Moderation, Admin › Roles and Admin › People. The host
 	 * shows it to the owner only and takes it away when another server or account is chosen.
 	 */
 	import { onMount, tick } from 'svelte';
@@ -22,6 +22,7 @@
 	import { showToast } from '$lib/toast';
 	import CommunityRolesPanel from './CommunityRolesPanel.svelte';
 	import CommunityRulesPanel from './CommunityRulesPanel.svelte';
+	import RecoveryCodesPanel from './RecoveryCodesPanel.svelte';
 	import LoadLine from '../ui/LoadLine.svelte';
 	import Notice from '../ui/Notice.svelte';
 	import Skeleton from '../ui/Skeleton.svelte';
@@ -49,7 +50,7 @@
 	let opened = $state<Record<string, boolean>>({});
 	let saved = $state<Record<string, boolean>>({});
 	let kept = $state<Record<string, boolean>>({});
-	/** Typed in one of the two editors and not saved there. */
+	/** Typed in one of the editors and not saved there, or recovery codes nobody put away yet. */
 	let drafts = $state<Record<string, boolean>>({});
 	let password = $state('');
 	let saving = $state(false);
@@ -334,6 +335,9 @@
 									<p class="note">{$_('owner_setup.editor_saves_itself', { values: { button: $_('crp.publish') } })}</p>
 									<CommunityRulesPanel startOpen ondirtychange={(dirty) => { drafts.rules = dirty; }} onsaved={() => { saved.rules = true; }} />
 									<p class="note">{$_('owner_setup.rules_desk', place('rules'))}</p>
+								{:else if part.id === 'recovery'}
+									<RecoveryCodesPanel heading={false} ondirtychange={(dirty) => { drafts.recovery = dirty; }} onsaved={() => { saved.recovery = true; }} />
+									<p class="note">{$_('owner_setup.recovery_intro', place('people'))}</p>
 								{:else}
 									<p>{$_('owner_setup.roles_ranks', place('people'))}</p>
 									<p>{$_('owner_setup.roles_community')}</p>

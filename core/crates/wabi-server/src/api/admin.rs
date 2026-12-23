@@ -1184,7 +1184,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/revoke/all", post(revoke_all))
         .route("/revoke/token", post(revoke_token))
         .route("/transfer-ownership", post(transfer_ownership))
-        .route("/recovery-codes", post(recovery_codes))
+        .route("/recovery-codes", get(unused_recovery_codes).post(recovery_codes))
         .route("/users/reset-password", post(reset_user_password))
         .route("/users/password-resets", get(super::staff_resets::list))
         .route("/users/clear-login-lockout", post(clear_login_lockout))
@@ -3130,8 +3130,23 @@ async fn transfer_ownership(
     Json(json!({ "success": true, "owner_user_id": input.user_id })).into_response()
 }
 
+/// How many of the owner's recovery codes are still unused. Never a code.
+async fn unused_recovery_codes(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let caller = match admin_auth(&headers, &state).await {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if !state.is_owner(caller).await {
+        return json_error(StatusCode::FORBIDDEN, "Only the owner can manage recovery codes");
+    }
+    Json(json!({ "unused": state.unused_recovery_codes(caller).await })).into_response()
+}
+
 /// Generate a fresh set of one-time recovery codes for the owner. The
-/// plaintext codes are returned exactly once.
+/// plaintext codes are returned exactly once, and every older code ends.
 async fn recovery_codes(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,

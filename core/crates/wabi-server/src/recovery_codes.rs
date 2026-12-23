@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::sync::RwLock;
 use wabidb::{
-    engine::WabiDbEngine,
+    engine::{wabi_store::WabiStore, WabiDbEngine},
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::recovery_codes::{self as projection, Delta, Operation, Value},
@@ -40,6 +40,16 @@ pub(crate) async fn commit(
     migration: bool,
     operations: Vec<Operation>,
 ) -> Result<()> {
+    commit_with_password(engine, migration, operations, None).await
+}
+/// A recovery and the new password that came with the code are one command: a
+/// failed write changes neither.
+async fn commit_with_password(
+    engine: &WabiDbEngine,
+    migration: bool,
+    operations: Vec<Operation>,
+    password: Option<EventToWrite>,
+) -> Result<()> {
     let payload = serde_json::to_vec(&Delta {
         schema_version: 1,
         migration,
@@ -47,7 +57,17 @@ pub(crate) async fn commit(
     })
     .map_err(|_| validation("recovery delta encoding failed"))?;
     projection::decode(&payload)?;
-    engine.get_or_create_stream_key(projection::STREAM).await?;
+    let mut events: Vec<_> = password.into_iter().collect();
+    events.push(EventToWrite {
+        stream_id: projection::STREAM.into(),
+        event_type: projection::EVENT.into(),
+        stream_kind: 6,
+        record_kind: RecordKind::Event,
+        plaintext: payload,
+    });
+    for event in &events {
+        engine.get_or_create_stream_key(&event.stream_id).await?;
+    }
     engine
         .run_command(CommandCommit {
             caller_user_id: 0,
@@ -57,13 +77,7 @@ pub(crate) async fn commit(
             room_owner_precondition: None,
             essential: true,
             response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![EventToWrite {
-                stream_id: projection::STREAM.into(),
-                event_type: projection::EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload,
-            }],
+            events,
         })
         .await?;
     Ok(())
@@ -176,6 +190,10 @@ pub(crate) async fn open(
     Ok(read(engine)?)
 }
 
+/// New codes end every older one, also those an earlier owner still holds: who
+/// loses the sheet makes new codes, and the lost sheet is worth nothing. Both
+/// halves are one command, so a failed write leaves the old codes working.
+///
 /// An owned worker covers durability and auth-view publication even if the
 /// HTTP request disappears. Plaintext is returned only after that boundary.
 pub(crate) async fn issue(
@@ -195,18 +213,39 @@ pub(crate) async fn issue(
                 .map(|_| uuid::Uuid::new_v4().simple().to_string())
                 .collect();
             let digests: Vec<_> = plaintext.iter().map(|code| hash_code(code)).collect();
-            commit(
-                wdb.engine(),
-                false,
-                digests
-                    .iter()
-                    .map(|digest| Operation::Issue {
-                        digest: digest.clone(),
-                        user_id,
-                    })
-                    .collect(),
-            )
-            .await?;
+            let mut ending: Vec<_> = guard
+                .iter()
+                .map(|(digest, user_id)| Operation::Consume {
+                    digest: digest.clone(),
+                    user_id: *user_id,
+                })
+                .collect();
+            // Only an import from an old version can hold more than one command takes.
+            // The part that does not fit ends after the new codes are safe.
+            let later = ending.split_off(ending.len().min(projection::MAX_OPERATIONS - count));
+            let now = ending
+                .into_iter()
+                .chain(digests.iter().map(|digest| Operation::Issue {
+                    digest: digest.clone(),
+                    user_id,
+                }))
+                .collect();
+            commit(wdb.engine(), false, now).await?;
+            let mut left = later.as_slice();
+            guard.clear();
+            while !left.is_empty() {
+                let (batch, rest) = left.split_at(left.len().min(projection::MAX_OPERATIONS));
+                if let Err(error) = commit(wdb.engine(), false, batch.to_vec()).await {
+                    // Still valid in the log, so still valid here; the next set ends them.
+                    tracing::error!(%error, "not every old recovery code could be ended");
+                    guard.extend(left.iter().filter_map(|operation| match operation {
+                        Operation::Consume { digest, user_id } => Some((digest.clone(), *user_id)),
+                        _ => None,
+                    }));
+                    break;
+                }
+                left = rest;
+            }
             for digest in digests {
                 guard.insert(digest, user_id);
             }
@@ -256,6 +295,7 @@ pub(crate) async fn recover(
     secret: String,
     tailcat: Arc<wabi_tailcat::TailcatManager>,
     handover: Arc<crate::owner_handover::OwnerHandover>,
+    new_password_hash: Option<String>,
 ) -> Result<bool> {
     operations
         .spawn(async move {
@@ -287,10 +327,24 @@ pub(crate) async fn recover(
             let epoch = base
                 .checked_add(1)
                 .ok_or_else(|| validation("recovery revocation floor exhausted"))?;
+            // Every writer of a password holds the revocations lock taken above.
+            let password = match new_password_hash {
+                None => None,
+                Some(hash) => {
+                    let Some(account) = wdb
+                        .get_user(user_id as u64)
+                        .await?
+                        .filter(|user| user.is_active && !user.password_hash.is_empty())
+                    else {
+                        return Ok(false);
+                    };
+                    Some(crate::auth_credentials::password_event(account, hash))
+                }
+            };
             if let Some(former) = owner.filter(|former| *former != user_id) {
                 handover.begin_anyway(&grants, former, user_id).await;
             }
-            commit(
+            commit_with_password(
                 wdb.engine(),
                 false,
                 vec![Operation::Recover {
@@ -298,6 +352,7 @@ pub(crate) async fn recover(
                     user_id,
                     epoch,
                 }],
+                password,
             )
             .await?;
             codes.remove(&digest);

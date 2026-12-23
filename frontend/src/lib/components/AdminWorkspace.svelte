@@ -51,6 +51,7 @@
 	import ChannelAccessPanel from './admin/ChannelAccessPanel.svelte';
 	import ChannelDeletionRow from './admin/ChannelDeletionRow.svelte';
 	import AccountNamesPanel from './admin/AccountNamesPanel.svelte';
+	import RecoveryCodesPanel from './admin/RecoveryCodesPanel.svelte';
 	import BotKeysAfterHandover from './admin/BotKeysAfterHandover.svelte';
 	import BotRoomsPanel from './admin/BotRoomsPanel.svelte';
 	import AiTalkRow from './admin/AiTalkRow.svelte';
@@ -890,6 +891,7 @@
 	{#if messageActionError}<p role="alert">{messageActionError}</p>{/if}
 	{#if paymentPolicyError}<p role="alert">{paymentPolicyError} <button type="button" onclick={refreshUserPaymentBlocks} disabled={paymentPolicyLoading}>Retry payment restrictions</button></p>{/if}
 	{#if paymentPolicySaveStatus}<p role="status">{paymentPolicySaveStatus}</p>{/if}
+	<RecoveryCodesPanel />
 	{#if canManageRoles}<AccountNamesPanel />{/if}
 	<AdminUserList
 		{badgeMutationState}
