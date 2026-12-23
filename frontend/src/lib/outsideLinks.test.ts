@@ -24,6 +24,8 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 	const native: unknown[][] = [];
 	const files: unknown[][] = [];
 	const failures: string[] = [];
+	const saved: [string, Blob | Promise<Blob>][] = [];
+	let blobs = 0;
 	const origin = options.origin ?? OWN;
 	const originalOpen = (...args: unknown[]) => { native.push(args); return 'window' as unknown as Window; };
 	const view = {
@@ -33,19 +35,23 @@ function page(options: { frames?: string[]; origin?: string; open?: () => Promis
 			querySelectorAll: () => (options.frames ?? []).map((name) => new FakeLink({ name }, 'iframe'))
 		},
 		open: originalOpen as unknown as Window['open'],
+		URL: { createObjectURL: (_bytes: Blob) => `blob:${origin}/${++blobs}`, revokeObjectURL(_url: string) {} },
+		HTMLAnchorElement: class { click() { native.push(['click']); } },
+		fetch: async (url: string) => new Response(url),
 		setTimeout: (run: () => void) => waiting.push(run),
-		addEventListener: (type: string, run: (event: unknown) => void, capture: boolean) => { if (capture) listeners.set(type, run); },
+		addEventListener: (type: string, run: (event: unknown) => void, capture?: boolean) => { if (capture || /^drag|^drop/.test(type)) listeners.set(type, run); },
 		removeEventListener: (type: string) => listeners.delete(type)
 	};
 	const stop = installOutsideLinks(view as unknown as Window & typeof globalThis, {
 		open: async (url) => { opened.push(url); await options.open?.(); },
 		failed: (place) => { failures.push(place); },
+		save: async (name, bytes) => { saved.push([name, bytes]); },
 		openFile: async (url, how) => { files.push([url, how]); },
 		isFile: options.isFile ?? (() => false),
 		server: () => options.server ?? ''
 	});
 	return {
-		view, opened, files, native, listeners, stop, originalOpen,
+		view, opened, files, saved, native, listeners, stop, originalOpen,
 		failures,
 		click(attributes: Attributes, { type = 'click', button = 0, handled = false, tag = 'a' } = {}) {
 			const link = new FakeLink({ ...attributes }, tag);
@@ -219,4 +225,58 @@ test('stopping puts everything back', () => {
 	at.stop();
 	expect(at.listeners.size).toBe(0);
 	expect(at.view.open).toBe(at.originalOpen as unknown as Window['open']);
+});
+
+describe('a save button', () => {
+	test('gives what the app holds in memory to the save window, even when the address is dropped at once', async () => {
+		const at = page();
+		const url = at.view.URL.createObjectURL(new Blob(['words']));
+		expect(at.click({ href: url, download: 'a.txt' }).cancelled).toBe(true);
+		at.view.URL.revokeObjectURL(url);
+		expect(at.saved[0][0]).toBe('a.txt');
+		expect(await (at.saved[0][1] as Blob).text()).toBe('words');
+	});
+	test('works for a link that is not in the page, which no listener hears', () => {
+		const at = page();
+		const link = new at.view.HTMLAnchorElement() as unknown as FakeLink & { isConnected: boolean; click(): void };
+		const url = at.view.URL.createObjectURL(new Blob(['x']));
+		link.getAttribute = (name) => ({ href: url, download: 'b.md' })[name] ?? null;
+		link.isConnected = false;
+		link.click();
+		expect([at.saved.length, at.native.length]).toEqual([1, 0]);
+		link.getAttribute = (name) => ({ href: 'https://other.invalid/x', download: 'c' })[name] ?? null;
+		link.click();
+		expect([at.saved.length, at.native.length]).toEqual([1, 1]);
+	});
+	test('takes a picture written as data: and a file that comes with the app', async () => {
+		const at = page();
+		at.click({ href: 'data:text/plain;base64,aGk=', download: 'code.txt' });
+		at.click({ href: '/profile-art/guide%20one.svg', download: '' });
+		expect(at.saved.map(([name]) => name)).toEqual(['code.txt', 'guide one.svg']);
+		expect(await (await at.saved[0][1]).text()).toBe('hi');
+		expect(await (await at.saved[1][1]).text()).toBe(`${OWN}/profile-art/guide%20one.svg`);
+	});
+	test('leaves what is too big for the save window to the browser part', () => {
+		const at = page();
+		const big = Object.defineProperty(new Blob(['x']), 'size', { value: 33 * 1024 * 1024 });
+		expect(at.click({ href: at.view.URL.createObjectURL(big), download: 'big' }).cancelled).toBe(false);
+		expect(at.saved).toEqual([]);
+	});
+});
+
+test('a file dropped where nothing takes it does not replace the app', () => {
+	const at = page();
+	const drop = (types: string[], defaultPrevented = false) => {
+		const event = { type: 'drop', defaultPrevented, dataTransfer: { types, dropEffect: '' }, stopped: false, preventDefault() { this.stopped = true; } };
+		at.listeners.get('drop')!(event);
+		return event.stopped;
+	};
+	expect([drop(['Files']), drop(['Files'], true), drop(['text/plain'])]).toEqual([true, false, false]);
+});
+
+test('the window leaves drag and drop to the page on every system', async () => {
+	for (const name of ['tauri.conf.json', 'tauri.hosttest.conf.json']) {
+		const { app } = JSON.parse(await Bun.file(new URL(`../../../src-tauri/${name}`, import.meta.url)).text());
+		expect([name, app.windows[0].dragDropEnabled]).toEqual([name, false]);
+	}
 });

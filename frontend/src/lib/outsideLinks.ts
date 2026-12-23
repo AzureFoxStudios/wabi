@@ -5,8 +5,14 @@
  * load in it, and `target="_blank"` does nothing there. Web, mail and phone links
  * go to the person's own programs through the native `open_external_url`. A file
  * of a community stays in Wabi (`openUpload.ts`).
+ *
+ * What a save button saves goes through the system's save window. The browser
+ * part of macOS throws a download away without a word when the app does not take
+ * it (`wry`, `navigation_policy`), and on every system a save should look the same.
  */
+import { bytesAt, rememberBlobUrls } from './fileLinks/localFiles';
 import { realUrl } from './fileLinks/uploadLinks';
+import { MAX_NATIVE_EXPORT_BYTES } from './workspaces/fileExportCore';
 import { currentServer } from './fileLinks/uploadLinkStore';
 import { addressForBrowser } from './tailcatConnection';
 import { closedToOthers } from './tunnelDoor';
@@ -38,6 +44,7 @@ type Deps = {
 	open: (url: string) => Promise<unknown>;
 	failed: (place: LinkPlace) => void;
 	openFile: (url: string, options: { view?: boolean; save?: boolean; name?: string }) => Promise<void>;
+	save?: (name: string, blob: Blob | Promise<Blob>) => Promise<void>;
 	isFile?: (url: URL) => boolean;
 	server?: () => string;
 };
@@ -52,9 +59,19 @@ async function tellFailed(place: LinkPlace): Promise<void> {
 	toast(get(_)(place === 'system' ? 'outside_link.system_failed' : place === 'refuse' ? 'outside_link.refused' : place === 'tunnel' ? 'outside_link.tunnel_closed' : 'outside_link.failed'), { tone: 'error' });
 }
 
+/** Save it and say how it went. */
+async function saveAndTell(name: string, bytes: Blob | Promise<Blob>): Promise<void> {
+	const { saveToComputer } = await import('./workspaces/fileExport');
+	const phase = await Promise.resolve(bytes).then((blob) => saveToComputer(name, blob)).catch(() => 'error' as const);
+	if (phase === 'cancelled') return;
+	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);
+	const done = phase === 'saved' ? 'file_saved' : phase === 'download-requested' ? 'file_downloads' : 'save_failed';
+	toast(get(_)(`outside_link.${done}`), done === 'save_failed' ? { tone: 'error' } : {});
+}
+
 export function installOutsideLinks(
 	view: Window & typeof globalThis = window,
-	deps: Deps = { open: openNatively, failed: (place) => void tellFailed(place), openFile: openUploadAndTell }
+	deps: Deps = { open: openNatively, failed: (place) => void tellFailed(place), openFile: openUploadAndTell, save: saveAndTell }
 ): () => void {
 	const doc = view.document;
 	const parse = (written: string): URL | null => {
@@ -71,11 +88,41 @@ export function installOutsideLinks(
 	};
 	const send = (url: URL, where: LinkPlace) => where === 'tunnel' ? deps.failed(where) : void deps.open(url.href).catch(() => deps.failed(where));
 
+	/** A save button of the app: what it holds in memory, or a file that comes with the app. */
+	const saves = (link: Element): boolean => {
+		const name = link.getAttribute('download'), address = link.getAttribute('href');
+		const url = name !== null && address && deps.save ? parse(address) : null;
+		if (!url) return false;
+		const known = bytesAt(url.href);
+		// What is too big for the save window goes the browser's way, which works everywhere but on macOS.
+		if (known && known.size > MAX_NATIVE_EXPORT_BYTES) return false;
+		const own = !known && url.href.startsWith(`${view.location.origin}/`);
+		if (!known && !own) return false;
+		const bytes = known ?? view.fetch(url.href).then((answer) => { if (!answer.ok) throw new Error('not there'); return answer.blob(); });
+		void deps.save!(name || decodeURIComponent(url.pathname.split('/').pop() ?? '') || 'file', bytes);
+		return true;
+	};
+	rememberBlobUrls(view);
+	// A link that never was in the page is clicked by code, and no listener hears that.
+	const anchor = view.HTMLAnchorElement?.prototype, nativeClick = anchor?.click;
+	if (anchor) anchor.click = function () { if (this.isConnected || !saves(this)) nativeClick.call(this); };
+
+	/** A file dropped where nothing takes it would open in place of Wabi. */
+	function onDrop(event: DragEvent): void {
+		if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+		event.preventDefault();
+		if (event.type === 'dragover') event.dataTransfer.dropEffect = 'none';
+	}
+
 	function onClick(event: MouseEvent): void {
 		// Middle click arrives as `auxclick`; the right button opens a menu.
 		if (event.button !== (event.type === 'click' ? 0 : 1)) return;
 		const link = event.composedPath().find((node) => (node as Element).matches?.('a[href],area[href]')) as Element | undefined;
 		if (!link) return;
+		if (event.type === 'click' && saves(link)) {
+			event.preventDefault();
+			return;
+		}
 		const written = parse(link.getAttribute('href')!);
 		const target = link.getAttribute('target');
 		const url = written && (target === '_blank' ? asOnServer(written) : written);
@@ -119,7 +166,12 @@ export function installOutsideLinks(
 	// Before the page's own handlers: one that stops the event must not hide it.
 	view.addEventListener('click', onClick, true);
 	view.addEventListener('auxclick', onClick, true);
+	view.addEventListener('dragover', onDrop);
+	view.addEventListener('drop', onDrop);
 	return () => {
+		view.removeEventListener('dragover', onDrop);
+		view.removeEventListener('drop', onDrop);
+		if (anchor) anchor.click = nativeClick!;
 		view.removeEventListener('click', onClick, true);
 		view.removeEventListener('auxclick', onClick, true);
 		view.open = windowOpen;

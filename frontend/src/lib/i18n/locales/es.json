@@ -1558,6 +1558,7 @@
     "tool_eraser": "Borrador"
   },
   "outside_link": {
+    "save_failed": "No se pudo guardar. Inténtalo de nuevo o elige otra carpeta.",
     "failed": "No se pudo abrir el enlace en tu navegador.",
     "system_failed": "Ningún programa de este equipo abrió ese enlace.",
     "refused": "Wabi no abre este tipo de enlace.",

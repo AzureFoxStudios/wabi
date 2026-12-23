@@ -1558,6 +1558,7 @@
     "tool_eraser": "Eraser"
   },
   "outside_link": {
+    "save_failed": "That couldn’t be saved. Try again, or choose another folder.",
     "failed": "That link couldn’t be opened in your browser.",
     "system_failed": "No program on this computer opened that link.",
     "refused": "Wabi doesn’t open this kind of link.",
