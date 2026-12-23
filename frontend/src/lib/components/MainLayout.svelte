@@ -158,7 +158,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	// The Channels drawer slides only once the phone shell has settled. Without this, narrowing a
 	// window turns the sidebar into a closed drawer that sweeps across the page on its way out.
 	let drawerReady = false;
-	$: settleDrawer($layoutStore.isMobile);
+	$: phoneShell = $layoutStore.isMobile;
+	$: settleDrawer(phoneShell); // the flag alone: any other layout change must leave the slide on
 	function settleDrawer(mobile: boolean): void {
 		drawerReady = false;
 		if (mobile && typeof window !== 'undefined') requestAnimationFrame(() => requestAnimationFrame(() => (drawerReady = $layoutStore.isMobile)));
