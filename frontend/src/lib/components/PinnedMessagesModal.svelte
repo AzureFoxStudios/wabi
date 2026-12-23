@@ -9,6 +9,9 @@
 	import { users, channels, channelMessages, togglePinMessage } from '$lib/socket';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { inkFor } from '$lib/theme/identity';
+	import { channelPins, loadPins, pinnedIn } from '$lib/channelPins';
+	import { openMessage } from '$lib/messageLinks';
+	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { _ } from '$lib/i18n';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -16,7 +19,8 @@
 	export let isOpen = false;
 	export let channelId = '';
 
-	$: pinnedMessages = ($channelMessages[channelId] || []).filter((m) => m.isPinned);
+	$: pinnedMessages = pinnedIn($channelMessages[channelId] || [], $channelPins[channelId]);
+	$: if (isOpen && channelId && !isPrivateConversationType($channels.find((c) => c.id === channelId)?.type ?? null)) loadPins(channelId);
 	$: channelName = $channels.find((c) => c.id === channelId)?.name || channelId;
 
 	function closeModal() {
@@ -40,6 +44,8 @@
 				setTimeout(() => {
 					messageElement.classList.remove('highlighted');
 				}, 2000);
+			} else {
+				openMessage(channelId, messageId);
 			}
 		}, 100);
 	}

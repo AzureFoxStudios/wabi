@@ -455,55 +455,49 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     }
 }
 
+/// One page of a room's history: the latest, the ones before or after a
+/// message, or the ones around it. A private chat and a community room are read
+/// the same way, and each page asks anew who may read the room and from when.
 #[allow(dead_code)]
 async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
+    use wabidb::projections::messages::MessagePageCursor;
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
+    let refuse = |code: &str, error: &str| {
+        let _ = socket.emit("history-error", &json!({
+            "channelId": &channel_id, "requestId": req.get("requestId"), "code": code, "error": error,
+        }));
+    };
     let Some(identity) = resolve_identity(&socket, &state).await else {
-        let _ = socket.emit("history-error", &json!({ "channelId": &channel_id, "error": "authentication required" }));
+        refuse("denied", "authentication required");
         return;
     };
     let user_id = identity.user_id;
-    let channel_kind: Option<String> = state.app.wdb.get_channel_kind(&channel_id).await;
-    let allowed = match channel_kind.as_deref() {
-        Some("dm") => can_access_dm(&state, user_id, &channel_id).await,
-        _ => can_access_channel(&state, user_id, &channel_id).await,
-    };
-    if !allowed {
-        let _ = socket.emit("history-error", &json!({ "channelId": &channel_id, "error": "access denied" }));
+    if !can_access_channel(&state, user_id, &channel_id).await {
+        refuse("denied", "access denied");
         return;
     }
     let unreadable = |error: &dyn std::fmt::Display| {
         warn!("history read failed for {}: {}", channel_id, error);
-        let _ = socket.emit("history-error", &json!({
-            "channelId": &channel_id, "requestId": req.get("requestId"), "error": "History could not be loaded",
-        }));
+        refuse("failed", "History could not be loaded");
     };
+    let gone = || refuse("gone", "That message is no longer in this room");
     let cutoff = match dm_cutoff(&state, user_id, &channel_id).await {
         Ok(cutoff) => cutoff,
         Err(error) => { unreadable(&error); return; }
     };
     let limit = req.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(100) as usize;
-    let conversation_cursor = if matches!(channel_kind.as_deref(), Some("dm" | "group")) {
-        let before = req.get("beforeMessageId").and_then(Value::as_str).filter(|id| !id.is_empty());
-        let after = req.get("afterMessageId").and_then(Value::as_str).filter(|id| !id.is_empty());
-        if before.is_some() && after.is_some() {
-            let _ = socket.emit("history-error", &json!({
-                "channelId": &channel_id, "requestId": req.get("requestId"),
-                "error": "Choose one history cursor",
-            }));
-            return;
-        }
-        Some(match (before, after) {
-            (Some(id), _) => wabidb::projections::messages::MessagePageCursor::Before(id),
-            (_, Some(id)) => wabidb::projections::messages::MessagePageCursor::After(id),
-            _ => wabidb::projections::messages::MessagePageCursor::Latest,
-        })
-    } else { None };
+    let named = |key: &str| req.get(key).and_then(Value::as_str).filter(|id| !id.is_empty());
+    let (before, after, around) = (named("beforeMessageId"), named("afterMessageId"), named("aroundMessageId"));
+    if [before, after, around].iter().flatten().count() > 1 {
+        refuse("failed", "Choose one history cursor");
+        return;
+    }
     let session_msgs: Vec<Value> = {
         let session = state.app.session_messages.read().await;
         session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
     };
-    let (messages, has_more): (Vec<serde_json::Value>, bool) = if channel_is_live(&state.app, &channel_id).await {
+    let mut has_newer = false;
+    let (mut messages, has_more): (Vec<Value>, bool) = if channel_is_live(&state.app, &channel_id).await {
         match crate::message_content::views_since(&state.app, cutoff, &channel_id, session_msgs).await {
             Ok(messages) => (messages, false),
             Err(error) => { unreadable(&error); return; }
@@ -512,14 +506,39 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         // For persisted rooms the durable tail is authoritative. A nonempty
         // session cache can be missing REST sends or older messages, so it
         // must never replace that tail (especially limit:1 DM previews).
-        let history = if let Some(cursor) = conversation_cursor {
-            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
+        let history = if let Some(id) = around {
+            // Of another room, removed, or hidden from this person: the same answer.
+            match state.app.wdb.get_message_typed(id).await {
+                Ok(Some(message)) if message.channel_id == channel_id && !message.is_deleted
+                    && !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros) =>
+                {
+                    let older = limit.saturating_sub(1) / 2;
+                    let newer = limit.saturating_sub(1) - older;
+                    let back = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::Before(id), older).await;
+                    let on = state.app.wdb.list_messages_page(&channel_id, MessagePageCursor::After(id), newer).await;
+                    back.and_then(|(mut page, has_more)| {
+                        let (rest, newer) = on?;
+                        has_newer = newer;
+                        page.push(message);
+                        page.extend(rest);
+                        Ok((page, has_more))
+                    })
+                }
+                Ok(_) => { gone(); return; }
+                Err(error) => Err(error),
+            }
         } else {
-            state.app.wdb.list_messages_typed(&channel_id, limit as u64).await
-                .map(|messages| (messages, false))
+            let cursor = match (before, after) {
+                (Some(id), _) => MessagePageCursor::Before(id),
+                (_, Some(id)) => MessagePageCursor::After(id),
+                _ => MessagePageCursor::Latest,
+            };
+            state.app.wdb.list_messages_page(&channel_id, cursor, limit).await
         };
         let (mut typed_msgs, mut has_more) = match history {
             Ok(page) => page,
+            // The message to read on from is not known in this room.
+            Err(wabidb::error::WabiError::Validation { .. }) => { gone(); return; }
             Err(error) => { unreadable(&error); return; }
         };
         let found = typed_msgs.len();
@@ -528,34 +547,65 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
             // The page reached what this person deleted: for them it ends here.
             has_more = false;
         }
-        let cache_by_id: std::collections::HashMap<String, Value> = session_msgs.into_iter()
-            .filter_map(|message| message.get("id").and_then(Value::as_str)
-                .map(|id| (id.to_string(), message.clone())))
-            .collect();
-        let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
-        let distinct_ids: Vec<u64> = {
-            let seen: std::collections::HashSet<u64> = typed_msgs.iter().map(|m| m.author_user_id).collect();
-            seen.into_iter().collect()
-        };
-        for id in distinct_ids {
-            if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
-        }
-        let mut messages: Vec<Value> = typed_msgs.into_iter().map(|m| {
-            if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
-            let uname = m.author_username.clone().filter(|s| !s.is_empty())
-                .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
-            crate::message_content::stored_message_view(&m, &uname)
-        }).collect();
+        let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
         if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
             unreadable(&error);
             return;
         }
         (messages, has_more)
     };
+    attach_reactions(&state, &socket, &mut messages).await;
     let _ = socket.emit("history-loaded", &json!({
-        "channelId": channel_id, "messages": messages, "hasMore": has_more,
+        "channelId": channel_id, "messages": messages, "hasMore": has_more, "hasNewer": has_newer,
         "direction": req.get("direction").unwrap_or(&json!("before")), "requestId": req.get("requestId"),
     }));
+}
+
+/// Stored messages as the app is sent them, with a name for each author. One
+/// that is still in session memory is taken from there.
+async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, session: Vec<Value>) -> Vec<Value> {
+    let cache_by_id: std::collections::HashMap<String, Value> = session.into_iter()
+        .filter_map(|message| message.get("id").and_then(Value::as_str)
+            .map(|id| (id.to_string(), message.clone())))
+        .collect();
+    let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+    for id in messages.iter().map(|m| m.author_user_id).collect::<std::collections::HashSet<u64>>() {
+        if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
+    }
+    messages.into_iter().map(|m| {
+        if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
+        let uname = m.author_username.clone().filter(|s| !s.is_empty())
+            .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
+        crate::message_content::stored_message_view(&m, &uname)
+    }).collect()
+}
+
+/// The pinned messages of a room, however far back they are, for whoever may
+/// read the room.
+#[allow(dead_code)]
+async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
+    let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
+    let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "pins-error").await else { return; };
+    if channel_is_live(&state.app, &channel_id).await {
+        // Nothing stored is shown in a live room.
+        let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": [] }));
+        return;
+    }
+    let read = async {
+        let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
+        let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
+        pinned.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
+        let mut messages = stored_views(&state, pinned, Vec::new()).await;
+        crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await?;
+        crate::error::Result::Ok(messages)
+    };
+    match read.await {
+        Ok(messages) => { let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": messages })); }
+        Err(error) => {
+            warn!("pins of {} not read: {}", channel_id, error);
+            let _ = socket.emit("pins-error", &json!({ "channelId": channel_id, "error": "Pinned messages could not be loaded" }));
+        }
+    }
 }
 
 #[allow(dead_code)]

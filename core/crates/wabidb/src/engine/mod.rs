@@ -177,6 +177,8 @@ pub struct WabiDbEngine {
     /// applied in memory; a restart must replay before receiving more data.
     replication_ingest: Arc<tokio::sync::Mutex<()>>,
     replication_poisoned: AtomicBool,
+    /// The commit `write_last_snapshot` covered, plus one; 0 when it did not run.
+    last_snapshot: std::sync::atomic::AtomicU64,
     /// Join handle for the background sync worker.
     _sync_handle: Option<tokio::task::JoinHandle<()>>,
     /// Held across each complete local commit window; an operator fence takes
@@ -849,6 +851,7 @@ impl WabiDbEngine {
             replication_batcher,
             replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
             replication_poisoned: AtomicBool::new(false),
+            last_snapshot: std::sync::atomic::AtomicU64::new(0),
             _sync_handle: sync_handle,
             write_fence,
             durable_writer_fence: AtomicBool::new(durable_writer_fence),
@@ -1354,6 +1357,7 @@ impl WabiDbEngine {
             replication_batcher: None,
             replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
             replication_poisoned: AtomicBool::new(false),
+            last_snapshot: std::sync::atomic::AtomicU64::new(0),
             _sync_handle: None,
             write_fence: Arc::new(RwLock::new(false)),
             durable_writer_fence: AtomicBool::new(false),
@@ -1650,12 +1654,30 @@ fn update_manifest_high_seq(data_dir: &std::path::Path, high: u64) {
     }
 }
 
+impl WabiDbEngine {
+    /// Write the snapshot the next start reads on from. For an ordinary stop:
+    /// `Drop` writes it too, but only runs when nobody holds the engine any
+    /// more, and a connection that is still open does. A commit after this is
+    /// not lost; the next start reads it from the log.
+    pub fn write_last_snapshot(&self) -> Result<()> {
+        // As in `Drop`: what a failed replicated projection left must be replayed.
+        if self.data_dir.as_os_str().is_empty() || self.replication_poisoned.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let covered = self.projection_state.applied_commit_seq();
+        self.projection_state.save_snapshot(&self.data_dir)?;
+        self.last_snapshot.store(covered + 1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
 impl Drop for WabiDbEngine {
     fn drop(&mut self) {
         // A failed replicated projection may have applied only part of a
         // committed batch. Restart must replay the prior safe snapshot.
         if !self.data_dir.as_os_str().is_empty()
             && !self.replication_poisoned.load(Ordering::SeqCst)
+            && self.last_snapshot.load(Ordering::SeqCst) != self.projection_state.applied_commit_seq() + 1
         {
             let _ = self.projection_state.save_snapshot(&self.data_dir);
         }

@@ -145,6 +145,8 @@
 	import { portal } from '$lib/actions/portal';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { channelGlyph } from '$lib/channelGlyph';
+	import { channelPins, pinnedIn } from '$lib/channelPins';
+	import { showMessage } from '$lib/messagePagination';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
@@ -434,7 +436,7 @@
 			channelMessages = list || [];
 		});
 	});
-	const pinned = $derived(channelMessages.filter((message) => message.isPinned));
+	const pinned = $derived(pinnedIn(channelMessages, $channelPins[channelId ?? '']));
 	const pinnedLabel = $derived($_('stage.pinned'));
 
 	function excerpt(text: string | undefined): string {
@@ -451,6 +453,8 @@
 		const target = document.getElementById(`message-${messageId}`);
 		closePop(false);
 		const still = document.documentElement.dataset.motion === 'reduce' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		// Further back than the rows on screen: load it. A private chat has only what it has loaded.
+		if (!target && channelId && !conversation) { showMessage(channelId, messageId); return; }
 		target?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
 	}
 

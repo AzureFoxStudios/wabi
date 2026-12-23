@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
-	import { onMount, onDestroy, createEventDispatcher } from 'svelte';
+	import { afterUpdate, beforeUpdate, onMount, onDestroy, createEventDispatcher } from 'svelte';
 	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import type { Message, User, Emoji, Channel, FileAttachment } from '$lib/socket';
-	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
+	import { users, currentUser, currentChannel, editMessage, deleteMessage, togglePinMessage, addReaction, removeReaction, emojis, channels, loadOlderMessages, channelAvailableArchives, channelLoadedArchives, channelLoadingOlder, loadOlderHistory, loadLatestHistory, retryHistory, showMessage, channelHasNewerHistory, channelHistoryFailed, channelMissedMessages, channelHistoryLoading, channelHasMoreHistory, roleDefinitions, serverMembers } from '$lib/socket';
 	import { deletionModeEnabled as deletionModeStore } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
@@ -117,12 +117,19 @@
 	import {
 		loadPlaceRegistry
 	} from '$lib/placeRegistry';
+	import { messageLink } from '$lib/messageLinks';
+	import { loadNewerHistory } from '$lib/messagePagination';
+	import { WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	export let messages: Message[];
 	export let channelId: string | null = null;
 	export let messageDomScope = '';
+	/** The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. */
+	export let windowed = false;
+	/** While searching: show a result among the messages it stands in. */
+	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let onReply: (message: Message) => void = () => {};
 	export let onQuickMention: (message: Message) => void = () => {};
 	export let firstUnreadMessageId: string | null = null;
@@ -1301,7 +1308,7 @@
 
 	async function handleCopyMessageLink(): Promise<void> {
 		if (!contextMenuMessage) return;
-		const deepLink = `${window.location.origin}${window.location.pathname}#channel/${encodeURIComponent(activeChannelId)}/message/${encodeURIComponent(contextMenuMessage.id)}`;
+		const deepLink = messageLink(window.location, activeChannelId, contextMenuMessage.id);
 		try {
 			await navigator.clipboard.writeText(deepLink);
 		} catch {
@@ -1757,6 +1764,8 @@
 			setTimeout(() => {
 				highlightedMessageId = null;
 			}, 2000);
+		} else if (windowed) {
+			showMessage(activeChannelId, messageId);
 		}
 	}
 	// Extract URLs from message text
@@ -2011,8 +2020,10 @@
 		lastObservedLastMessageId = latestMessageId;
 	}
 	$: {
-		const boundedLimit = Math.min(Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH), MESSAGE_RENDER_MAX);
-		messageRenderLimit = boundedLimit;
+		// Search results, and a room open in two places, can be longer than one window.
+		const boundedLimit = windowed && !onShowResult && messages.length <= WINDOW_ROWS + 2 * WINDOW_SLACK ? messages.length
+			: Math.min(Math.max(messageRenderLimit, MESSAGE_RENDER_BATCH), windowed ? Number.POSITIVE_INFINITY : MESSAGE_RENDER_MAX);
+		messageRenderLimit = Math.max(boundedLimit, MESSAGE_RENDER_BATCH);
 		visibleMessageStart = Math.max(0, messages.length - boundedLimit);
 		const policyChanged = retentionEpochs !== lastRenderRetentionEpochs || activeChannelId !== lastRenderChannelId;
 		const messagesReplaced = messages !== lastRenderSourceMessages;
@@ -2084,13 +2095,18 @@
 	let unseenCount = 0;
 	let lastSeenLatestKey = '';
 	let lastSeenCount = 0;
+	/** The room goes on below the last row drawn. */
+	let goesOn = false;
+	let wentOn = false;
+	$: goesOn = windowed && ($channelHasNewerHistory[activeChannelId] ?? false);
+	$: if (goesOn) awayFromLatest = true;
 	function messageKeyOf(message: Message | undefined): string {
 		if (!message) return '';
 		return (message.id && !String(message.id).startsWith('optimistic:') ? message.id : '') || message.clientMessageId || message.id || message.clientNonce || '';
 	}
 	function readStreamScroll(): void {
 		if (!streamScroller) return;
-		awayFromLatest = !isNearMessageBottom(streamScroller, JUMP_DISTANCE_PX);
+		awayFromLatest = !isNearMessageBottom(streamScroller, JUMP_DISTANCE_PX) || goesOn;
 		if (!awayFromLatest) unseenCount = 0;
 		readFloatingDay();
 	}
@@ -2147,15 +2163,19 @@
 	$: {
 		const latestKey = messageKeyOf(messages[messages.length - 1]);
 		if (latestKey !== lastSeenLatestKey) {
-			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount) {
+			// Pages loaded on the way down are not new messages.
+			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount && !goesOn && !wentOn) {
 				unseenCount += messages.length - lastSeenCount;
 			}
 			lastSeenLatestKey = latestKey;
 		}
 		lastSeenCount = messages.length;
+		wentOn = goesOn;
 	}
+	$: newBelow = unseenCount + (windowed ? $channelMissedMessages[activeChannelId] || 0 : 0);
 	function jumpToLatest(): void {
 		if (!streamScroller) return;
+		if (goesOn) { unseenCount = 0; loadLatestHistory(activeChannelId); return; }
 		const reduce =
 			document.documentElement.dataset.motion === 'reduce' ||
 			window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -2163,14 +2183,35 @@
 		unseenCount = 0;
 	}
 
+	// Reading back, in words: what is loading, and that the beginning is reached.
+	$: historyFailure = windowed ? $channelHistoryFailed[activeChannelId] : undefined;
+	let historyNews = '';
+	let wasLoadingHistory = false;
+	let newsChannelId = '';
+	$: {
+		if (newsChannelId !== activeChannelId) { newsChannelId = activeChannelId; historyNews = ''; wasLoadingHistory = false; }
+		if (windowed && awayFromLatest && isLoadingServerHistory) historyNews = $_('messages.pagination.loading');
+		else if (windowed && wasLoadingHistory) historyNews = historyFailure ? '' : hasMoreServerHistory ? $_('messages.pagination.loaded') : $_('messages.pagination.beginning');
+		wasLoadingHistory = Boolean(historyNews) && isLoadingServerHistory;
+	}
+	/** The button that loads is gone once the beginning is there: the focus goes on to that. */
+	let olderButton: HTMLButtonElement | null = null;
+	let streamStart: HTMLElement | null = null;
+	let olderHadFocus = false;
+	beforeUpdate(() => { olderHadFocus = Boolean(olderButton) && document.activeElement === olderButton; });
+	afterUpdate(() => { if (olderHadFocus && !olderButton) streamStart?.focus({ preventScroll: true }); });
+
 	async function handleLoadMore() {
 		if (!activeChannelId) return;
 		if (visibleMessageStart > 0) {
-			messageRenderLimit = Math.min(MESSAGE_RENDER_MAX, messageRenderLimit + MESSAGE_RENDER_BATCH);
+			messageRenderLimit = Math.min(windowed ? Number.POSITIVE_INFINITY : MESSAGE_RENDER_MAX, messageRenderLimit + MESSAGE_RENDER_BATCH);
 			return;
 		}
 		// Prefer server-side history loading
-		if (hasMoreServerHistory && !isLoadingServerHistory) {
+		// Pressed by keyboard it may be far above what is on screen: go there, or nothing seems to happen.
+		if (windowed) olderButton?.scrollIntoView({ block: 'nearest' });
+		if (historyFailure === 'before') retryHistory(activeChannelId);
+		else if (hasMoreServerHistory && !isLoadingServerHistory) {
 			loadOlderHistory(activeChannelId);
 		} else if (hasMoreMessages && !isLoadingOlder) {
 			// Fallback to client-side archives
@@ -2215,7 +2256,18 @@
 
 <!-- Top of the stream: a quiet "Load older" (skeleton rows while it loads), or the start of the
      channel. Either one takes the free space above, so a short conversation sits on the composer. -->
-{#if visibleMessageStart > 0 || ((hasMoreServerHistory || hasMoreMessages) && messages.length >= 50)}
+{#if windowed}<span class="sr-only" role="status">{historyNews}</span>{/if}
+{#if windowed && (visibleMessageStart > 0 || hasMoreServerHistory)}
+	<!-- One height in every state, so that nothing moves when loading starts. -->
+	<div class="stream-older">
+		<div class="stream-older__action" role={historyFailure === 'before' ? 'alert' : undefined}>
+			{#if historyFailure === 'before'}<span class="stream-older__failed">{$_('messages.pagination.failed_older')}</span>{/if}
+			<button bind:this={olderButton} type="button" class="load-more-btn w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={handleLoadMore}>
+				{isLoadingServerHistory ? $_('messages.pagination.loading') : historyFailure === 'before' ? $_('messages.pagination.try_again') : visibleMessageStart > 0 ? $_('messages.pagination.show_older_loaded') : $_('messages.pagination.load_older')}
+			</button>
+		</div>
+	</div>
+{:else if !windowed && (visibleMessageStart > 0 || ((hasMoreServerHistory || hasMoreMessages) && messages.length >= 50))}
 	<div class="stream-older">
 		{#if isLoadingServerHistory || isLoadingOlder}
 			<Skeleton variant="message" rows={2} label={$_('messages.pagination.loading')} />
@@ -2228,7 +2280,7 @@
 		{/if}
 	</div>
 {:else if messages.length > 0}
-	<div class="stream-start">
+	<div class="stream-start" bind:this={streamStart} tabindex="-1">
 		{#if streamChannelName && !activeChannelIsPrivateConversation}
 			<p class="stream-start__kicker">{$_('messages.start_of', { values: { channel: streamChannelName } })}</p>
 			<h2 class="stream-start__title"><span class="stream-start__hash" aria-hidden="true">#</span>{streamChannelName}</h2>
@@ -2364,19 +2416,37 @@
 			onHandleUsernameClick={handleUsernameClick}
 			onHandleUsernameContextMenu={handleUsernameContextMenu}
 			onHandleAlbumAnnouncementKeydown={handleAlbumAnnouncementKeydown}
+			quoteCanLoad={windowed}
 		/>
+		{#if onShowResult}
+			<div class="stream-older__action stream-older__action--result">
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
+			</div>
+		{/if}
 	{/if}
 {/each}
+
+{#if windowed && (goesOn || historyFailure === 'after' || historyFailure === 'latest') && !onShowResult}
+	{@const failed = historyFailure === 'after' || historyFailure === 'latest'}
+	<div class="stream-older stream-older--newer">
+		<div class="stream-older__action" role={failed ? 'alert' : undefined}>
+			{#if failed}<span class="stream-older__failed">{$_('messages.pagination.failed_newer')}</span>{/if}
+			<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-disabled={isLoadingServerHistory} aria-busy={isLoadingServerHistory} on:click={() => failed ? retryHistory(activeChannelId) : loadNewerHistory(activeChannelId)}>
+				{isLoadingServerHistory ? $_('messages.pagination.loading') : failed ? $_('messages.pagination.try_again') : $_('messages.pagination.load_newer')}
+			</button>
+		</div>
+	</div>
+{/if}
 
 <div class="stream-jump" use:attachStreamScroller>
 	{#if awayFromLatest && visibleMessages.length > 0 && !$isMobile}
 		<button
 			type="button"
 			class="stream-jump__btn"
-			aria-label={unseenCount > 0 ? $_('messages.jump_latest_label', { values: { count: unseenCount } }) : $_('messages.jump_latest')}
+			aria-label={newBelow > 0 ? $_('messages.jump_latest_label', { values: { count: newBelow } }) : $_('messages.jump_latest')}
 			on:click={jumpToLatest}
 		>
-			<span>{unseenCount > 0 ? $_('messages.jump_latest_new', { values: { count: unseenCount } }) : $_('messages.jump_latest')}</span>
+			<span>{newBelow > 0 ? $_('messages.jump_latest_new', { values: { count: newBelow } }) : $_('messages.jump_latest')}</span>
 			<Icon name="chevDown" size={16} />
 		</button>
 	{/if}

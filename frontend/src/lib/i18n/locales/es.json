@@ -308,7 +308,7 @@
         "stopped": "Detenido.",
         "changed": "Cambió la búsqueda o el canal.",
         "loaded": "Historial completo cargado para este canal.",
-        "limit": "Se alcanzó el límite de páginas. Acota la búsqueda para continuar."
+        "limit": "Se detuvo tras muchas páginas. Busca de nuevo para seguir más atrás."
       }
     },
     "compose": {
@@ -436,7 +436,20 @@
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
       "load_older": "Cargar mensajes anteriores",
-      "beginning": "Inicio de la conversación"
+      "beginning": "Inicio de la conversación",
+      "load_newer": "Cargar mensajes más recientes",
+      "loaded": "Mensajes cargados",
+      "failed_older": "No se cargaron los mensajes anteriores.",
+      "failed_newer": "No se cargaron los mensajes más recientes.",
+      "try_again": "Intentar de nuevo"
+    },
+    "jump": {
+      "gone": "Ese mensaje ya no está aquí.",
+      "failed": "No se cargó el mensaje.",
+      "no_room": "No puedes abrir la sala a la que lleva este enlace.",
+      "show_in_room": "Mostrar en la conversación",
+      "quoted": "Mensaje citado. Pulsa para verlo.",
+      "hidden": "Ese mensaje no se muestra: acaba de caducar o tu filtro de palabras lo oculta."
     },
     "confirm": {
       "delete_title": "¿Eliminar este mensaje?",

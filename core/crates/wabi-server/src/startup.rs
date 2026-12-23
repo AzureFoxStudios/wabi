@@ -908,7 +908,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     };
 
     let shutdown_state = state.clone();
-    let server_result = axum::serve(
+    let (drain, draining) = tokio::sync::oneshot::channel::<()>();
+    let serving = axum::serve(
         answers_at_once(listener),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
@@ -939,11 +940,27 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         }
         shutdown_state.checkpoint_jobs.shutdown_peer_verification().await;
         shutdown_state.tailcat.shutdown().await;
+        let _ = drain.send(());
     })
-    .await;
+    .into_future();
+    // Requests under way are finished, but one that never ends must not hold
+    // the stop until the machine kills the server: then nothing below runs.
+    let server_result = tokio::select! {
+        result = serving => result,
+        () = async {
+            if draining.await.is_err() { std::future::pending::<()>().await; }
+            tokio::time::sleep(DRAIN_AT_MOST).await;
+        } => {
+            tracing::warn!("Unfinished requests were cut off at the stop");
+            Ok(())
+        }
+    };
     // The door's stop signal was sent, or its sender dropped with the future.
     let door_result = match door_task {
-        Some(task) => task.await.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+        Some(mut task) => match tokio::time::timeout(std::time::Duration::from_secs(1), &mut task).await {
+            Ok(result) => result.map_err(anyhow::Error::from).and_then(|r| r.map_err(anyhow::Error::from)),
+            Err(_) => { task.abort(); Ok(()) }
+        },
         None => Ok(()),
     };
 
@@ -955,6 +972,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         Some(publisher) => publisher.shutdown().await,
         None => Ok(()),
     };
+    write_last_snapshot(&state).await;
     server_result?;
     door_result?;
     #[cfg(target_os = "linux")]
@@ -962,6 +980,30 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
 
     info!("Server shut down gracefully");
     Ok(())
+}
+
+/// How long a stop waits for requests under way.
+const DRAIN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Write the storage engine's last snapshot, so that the next start does not
+/// read the log since the one before. On a thread of its own, because leaving
+/// the runtime would wait for a blocking task: a disk that does not answer
+/// costs a longer next start, never a stop that hangs.
+async fn write_last_snapshot(state: &Arc<AppState>) {
+    let (done, written) = tokio::sync::oneshot::channel();
+    let state = state.clone();
+    let started = std::thread::Builder::new().name("wabi-last-snapshot".into()).spawn(move || {
+        let _ = done.send(state.wdb.engine().write_last_snapshot());
+    });
+    if let Err(error) = started {
+        tracing::warn!("The last snapshot was not written: {error}");
+        return;
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(20), written).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => tracing::warn!("The last snapshot was not written: {error}"),
+        Ok(Err(_)) | Err(_) => tracing::warn!("The last snapshot was not finished in time; the next start reads more of the log"),
+    }
 }
 
 /// Default port of the operator door when `WABI_OPERATOR_PORT` is unset.

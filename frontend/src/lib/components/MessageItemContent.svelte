@@ -31,6 +31,7 @@
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
+	export let quoteCanLoad = false;
 	export let groupedWithPrevious: boolean;
 	export let groupedWithNext: boolean;
 	export let ownMessage: boolean;
@@ -307,6 +308,9 @@
 		<!-- Reply Preview -->
 		{#if replyToMsg}
 			<MessageReplyPreview {replyToMsg} {onJumpToMessage} />
+		{:else if quoteCanLoad && message.replyTo}
+			<!-- The quoted message is not among the rows held here; pressing it loads it. -->
+			<MessageReplyPreview quotedId={message.replyTo} {onJumpToMessage} />
 		{/if}
 
 		<!-- Message Content or Edit Mode -->

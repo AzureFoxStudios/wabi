@@ -135,6 +135,14 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 }
             });
 
+            socket.on("load-pins", {
+                let s = state.clone();
+                move |socket: SocketRef, Data(req): Data<Value>| {
+                    let s = s.clone();
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_load_pins(socket, req, s).await })
+                }
+            });
+
             socket.on("delete-message", {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {

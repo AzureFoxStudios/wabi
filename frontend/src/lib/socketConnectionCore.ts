@@ -40,9 +40,11 @@ import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
 import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
-	loadDmPreview, _completeHistoryRequest, _failHistoryRequests, _resetHistoryRequests,
-	channelHasMoreHistory, channelOldestMessageId
+	loadDmPreview, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival,
+	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
+import { isPrivateConversationType } from './privacy/privacyState';
+import { _forgetPins, _notePin, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
 import { recordSuccessfulServerConnection } from './savedServerActions';
@@ -240,6 +242,8 @@ export class SocketManager {
 	private lastRecordedServerUrl: string | null = null;
 	private shouldSyncAfterReconnect = false;
 	private lastConnected = 0;
+	/** Whose messages are in memory. Room ids such as "general" repeat between servers. */
+	private messagesOf: string | null = null;
 
 	private state: ConnectionState = 'disconnected';
 	private heartbeat: SocketHeartbeat;
@@ -263,7 +267,18 @@ export class SocketManager {
 			this.currentServerUrl = null;
 			this.transition('disconnected');
 			this.clearAccountRoster();
+			this.keepMessagesFor(null);
 		});
+	}
+
+	/** Another account or another server: nothing read before belongs to it. */
+	private keepMessagesFor(owner: string | null): void {
+		if (this.messagesOf !== null && this.messagesOf !== owner) {
+			channelMessages.set({});
+			_forgetHistory();
+			_forgetPins();
+		}
+		this.messagesOf = owner;
 	}
 
 	private clearAccountRoster(): void {
@@ -453,6 +468,8 @@ export class SocketManager {
 		if (this.currentServerUrl && (this.currentServerUrl !== nextServerUrl || this.username !== username)) {
 			this.clearAccountRoster();
 		}
+
+		this.keepMessagesFor(`${nextServerUrl}|${username}`);
 
 		this.transition('connecting');
 		this.username = username;
@@ -716,7 +733,7 @@ export class SocketManager {
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
 		}) => {
-			_resetHistoryRequests();
+			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
@@ -864,6 +881,7 @@ export class SocketManager {
 						}
 					}
 					channels.set(visible.map(channel => ({ ...previous.get(channel.id), ...channel })));
+					for (const id of Object.keys(get(channelMessages))) if (!allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
 					channelMessages.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => allowed.has(id))));
 					_updatePinnedChannels();
 					const active = get(currentChannel);
@@ -898,6 +916,8 @@ export class SocketManager {
 				const revoked = payload.channelId;
 				const old = get(channels).find(channel => channel.id === revoked);
 				channels.update(current => current.filter(channel => channel.id !== revoked));
+				_forgetHistory(revoked);
+				_forgetPins(revoked);
 				channelMessages.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== revoked)));
 				if (get(currentChannel) === revoked) {
 					const next = get(channels).find(channel => channel.type !== 'category')?.id ?? '';
@@ -983,8 +1003,11 @@ export class SocketManager {
 			if (payload?.channelId) dropDm(payload.channelId);
 		});
 
-		on('channel-messages', (payload: { channelId?: string; messages?: Message[] }) => {
+		on('channel-messages', (payload: { channelId?: string; messages?: Message[]; hasMore?: boolean }) => {
 			if (!payload?.channelId) return;
+			if (!isPrivateConversationType(get(channels).find((channel) => channel.id === payload.channelId)?.type ?? null)) loadPins(payload.channelId);
+			// Somebody reading further back keeps their place.
+			if (!_acceptsSnapshot(payload.channelId)) return;
 			const raw = Array.isArray(payload.messages) ? payload.messages : [];
 			const sanitized = dedupeMessagesKeepOrder(raw.map(scopedMessageCorrelation));
 			channelMessages.update((state) => {
@@ -1011,10 +1034,11 @@ export class SocketManager {
 						: readable;
 				return { ...state, [channelId]: merged };
 			});
+			_snapshotApplied(payload.channelId, sanitized, payload.hasMore === true);
 		});
 
 		on('history-loaded', (payload: {
-			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean
+			channelId?: string; requestId?: string; messages?: Message[]; hasMore?: boolean; hasNewer?: boolean
 		}) => {
 			if (!payload?.channelId) return;
 			const request = _completeHistoryRequest(payload.channelId, payload.requestId);
@@ -1022,19 +1046,13 @@ export class SocketManager {
 			const incoming = dedupeMessagesKeepOrder(
 				(Array.isArray(payload.messages) ? payload.messages : []).map(scopedMessageCorrelation)
 			);
-			channelMessages.update((state) => ({
-				...state,
-				[payload.channelId!]: mergeHistoryMessages(state[payload.channelId!] || [], incoming)
-			}));
-			if (!request.preview) {
-				channelHasMoreHistory.update((state) => ({ ...state, [payload.channelId!]: payload.hasMore === true }));
-				const oldest = (get(channelMessages)[payload.channelId] || []).find((message) =>
-					Boolean(message.id) && !message.id.startsWith('optimistic:'))?.id || null;
-				channelOldestMessageId.update((state) => ({ ...state, [payload.channelId!]: oldest }));
-			}
+			_applyHistoryPage(request, incoming, payload, mergeHistoryMessages);
 		});
-		on('history-error', (payload: { channelId?: string; error?: string }) => {
-			if (payload?.channelId) _failHistoryRequests(payload.channelId);
+		on('pins-loaded', (payload: { channelId?: string; messages?: Message[] }) => {
+			if (payload?.channelId && Array.isArray(payload.messages)) _setPins(payload.channelId, payload.messages.filter(isRenderableMessage));
+		});
+		on('history-error', (payload: { channelId?: string; requestId?: string; code?: string; error?: string }) => {
+			if (payload?.channelId) _refuseHistoryRequest(payload.channelId, payload.requestId, payload.code);
 			console.warn('[socket] history-error', payload?.channelId, payload?.error);
 		});
 
@@ -1046,8 +1064,12 @@ export class SocketManager {
 			}
 			const channelId = payload.channelId;
 			const message = scopedMessageCorrelation(payload.message);
-			let inserted = false;
-			channelMessages.update((state) => {
+			const known = (get(channelMessages)[channelId] || []).some((candidate) => isSameMessageRow(candidate, message));
+			if (known) _noteArrival(channelId, message.id);
+			// Not added below older rows while the ones between are not shown; still counted as unread.
+			const shown = known || _acceptsNewMessage(channelId, message.id);
+			let inserted = !shown;
+			if (shown) channelMessages.update((state) => {
 				const existing = state[channelId] || [];
 				const duplicateIndex = existing.findIndex((candidate) =>
 					isSameMessageRow(candidate, message)
@@ -1061,6 +1083,7 @@ export class SocketManager {
 				inserted = duplicateIndex < 0;
 				return { ...state, [channelId]: dedupeMessagesKeepOrder(next) };
 			});
+			if (inserted && shown) boundHistory(channelId);
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
@@ -1070,6 +1093,7 @@ export class SocketManager {
 			const payload = parseMessageAcceptance(raw);
 			if (!payload) return;
 			messageDeliveries.settle(sock, payload);
+			_noteArrival(payload.channelId, payload.messageId);
 			const patch: Partial<Message> = {
 				id: payload.messageId,
 				timestamp: payload.timestamp,
@@ -1101,6 +1125,8 @@ export class SocketManager {
 			if (!payload?.channelId || !payload.messageId) return;
 			settlePendingDelete(payload.messageId);
 			_removeOptimisticMessage(payload.channelId, payload.messageId);
+			_noteHistoryChange(payload.channelId, payload.messageId, 'gone');
+			_notePin(payload.channelId, payload.messageId, 'gone');
 		});
 
 		on('channel-messages-cleared', (payload: { channelId?: string }) => {
@@ -1110,6 +1136,8 @@ export class SocketManager {
 				...state,
 				[channelId]: []
 			}));
+			_historyCleared(channelId);
+			_setPins(channelId, []);
 		});
 
 		on('channel-updated', (payload: any) => {
@@ -1201,6 +1229,8 @@ export class SocketManager {
 		on('message-edited', (payload: { channelId?: string; messageId?: string; newText?: string }) => {
 			if (!payload?.channelId || !payload.messageId || payload.newText === undefined) return;
 			settlePendingEdit(payload.messageId);
+			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
+			_notePin(payload.channelId, payload.messageId, 'changed');
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				text: payload.newText,
 				isEdited: true,
@@ -1211,6 +1241,8 @@ export class SocketManager {
 
 		on('message-pinned', (payload: { channelId?: string; messageId?: string; isPinned?: boolean }) => {
 			if (!payload?.channelId || !payload.messageId || payload.isPinned === undefined) return;
+			_notePin(payload.channelId, payload.messageId, payload.isPinned ? 'pinned' : 'gone');
+			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				isPinned: payload.isPinned
 			});
@@ -1248,6 +1280,7 @@ export class SocketManager {
 		on('emoji-reaction-added', (payload: { channelId?: string; messageId?: string; userId?: number; emojiId?: string }) => {
 			if (!payload?.channelId || !payload.messageId || !payload.emojiId) return;
 			if (!Number.isSafeInteger(payload.userId) || (payload.userId ?? 0) <= 0) return;
+			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			const userIdStr = `user-${payload.userId}`;
 			channelMessages.update((state) => {
 				const messages = state[payload.channelId!];
@@ -1268,6 +1301,7 @@ export class SocketManager {
 		on('emoji-reaction-removed', (payload: { channelId?: string; messageId?: string; userId?: number; emojiId?: string }) => {
 			if (!payload?.channelId || !payload.messageId || !payload.emojiId) return;
 			if (!Number.isSafeInteger(payload.userId) || (payload.userId ?? 0) <= 0) return;
+			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			const userIdStr = `user-${payload.userId}`;
 			channelMessages.update((state) => {
 				const messages = state[payload.channelId!];

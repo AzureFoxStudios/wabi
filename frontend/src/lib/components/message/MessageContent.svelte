@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { measureTogether } from './measureTogether';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
@@ -164,7 +165,7 @@
 		const observer = new ResizeObserver(measure);
 		const body = node.firstElementChild;
 		if (body) observer.observe(body);
-		measure();
+		measureTogether(() => { if (node.isConnected) measure(); });
 		return { destroy: () => observer.disconnect() };
 	}
 
