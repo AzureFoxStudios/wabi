@@ -74,7 +74,10 @@ enforcement and are not exposed as working Admin controls:
 
 - upload_limits and download_limits role/global policies;
 - community_node_access and community_node_announcements;
-- Node thread-pool/runtime-tuning controls.
+- Node thread-pool/runtime-tuning controls. (These still have a page, Admin › Diagnostics, which says that they have no effect.)
+
+For each of these the server's answer to a read and to a save has `takesEffect: false`, and
+the rules overview lists them under "Saved, but nothing on the server acts on it yet".
 
 Existing configuration and compatibility APIs are retained; removing an editor
 does not delete saved data. The actual request-body limit in app_router.rs is
@@ -311,7 +314,7 @@ Server Center › AI. Admins read them.
 | `bot_wake` | `ownerBotsWakeEachOther` (AIs may answer each other) | on | off |
 | `bot_wake` | `memberAisWakeOwnerBots` (members' AIs may call the owner's; only while the first is on) | off | off |
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
-| `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
+| `bot_surface_limits` (forums, wikis, cards, notes, whiteboards, albums, galleries, incident reports, uploaded files) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
 - `member_ai_placement` (`membersMayPlace`: on when nothing is saved, off when unreadable or malformed; on the audit branch only) says whether
   members may let their own AI into rooms. Turning it on needs the owner's password. It takes no AI out. Who may *call* a member's AI is no server-wide rule:

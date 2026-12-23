@@ -405,3 +405,57 @@ async fn an_ai_that_waits_does_not_go_on_in_its_earlier_posts() {
     assert_eq!(w.call(Method::PUT, &at(&t), &bot.key, sorted("Other words")).await.0, 403);
     assert_eq!(w.call(Method::PUT, &at(&mine), &milo, json!({"body": "Edited"})).await.0, 200);
 }
+
+/// Incident reports share the limit of their room, and so do files. Files without a room
+/// have a minute of their own.
+#[tokio::test]
+async fn incidents_and_uploaded_files_count_too() {
+    let w = world().await;
+    let room = w.room("Alerts", ChannelKind::Text, &[w.milo]).await;
+    let bot = w.bot("ai", &[&room]).await;
+    let milo = w.person(w.milo);
+    w.limits(100, 600).await;
+    let report = json!({"title": "T", "description": "D", "severity": "low"});
+    let incidents = format!("/incidents/{room}");
+    let (status, made) = w.call(Method::POST, &incidents, &bot.key, report.clone()).await;
+    assert_eq!(status, 200, "{made}");
+    let one = format!("{incidents}/{}", made["incidentId"].as_str().or(made["incident_id"].as_str()).unwrap());
+    let begin = |room: &str| json!({"fileName": "a.txt", "fileSize": 1, "mimeType": "text/plain", "channelId": room});
+    let init = "/upload/resumable/init".to_owned();
+    let everything = [
+        (Method::POST, incidents.clone(), report.clone()),
+        (Method::PUT, one.clone(), json!({"title": "New"})),
+        (Method::POST, init.clone(), begin(&room)),
+        (Method::POST, format!("/blobs/upload?channelId={room}"), json!({})),
+        (Method::POST, format!("{one}/resolve"), json!({})),
+    ];
+    w.limits(100, 1).await;
+    let mut through = vec![];
+    for (method, path, body) in everything.clone() {
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        assert_eq!(page(&w, &room, &bot.key).await.0, 200, "the one write of this minute");
+        let (status, why) = w.call(method.clone(), &path, &bot.key, body.clone()).await;
+        if status != 429 || !why["error"].as_str().unwrap_or_default().contains(LIMIT) { through.push(format!("{method} {path}: {status} {why}")); }
+        // A minute later it works, and a person is never asked.
+        w.state.bot_write_budget.pass_a_minute_for_tests();
+        assert_eq!(w.call(method, &path, &bot.key, body).await.0, 200, "{path}");
+    }
+    assert!(through.is_empty(), "not limited:\n{}", through.join("\n"));
+
+    // Without a room, with a place left in the room.
+    w.state.bot_write_budget.pass_a_minute_for_tests();
+    let (status, begun) = w.call(Method::POST, &init, &bot.key, begin("")).await;
+    assert_eq!(status, 200, "{begun}");
+    assert_eq!(w.call(Method::POST, &init, &bot.key, begin("")).await.0, 429);
+    assert_eq!(w.call(Method::POST, "/blobs/upload", &bot.key, json!({})).await.0, 429);
+    // Going on with one that was begun is not a new file.
+    let mut again = begin("");
+    again["uploadId"] = begun["uploadId"].clone();
+    assert_eq!(w.call(Method::POST, &init, &bot.key, again).await.0, 200);
+    assert_eq!(page(&w, &room, &bot.key).await.0, 200, "the room has its own");
+    for _ in 0..5 {
+        assert_eq!(w.call(Method::POST, &incidents, &milo, report.clone()).await.0, 200);
+        assert_eq!(w.call(Method::POST, &init, &milo, begin(&room)).await.0, 200);
+        assert_eq!(w.call(Method::POST, &init, &milo, begin("")).await.0, 200);
+    }
+}

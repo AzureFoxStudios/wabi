@@ -244,6 +244,9 @@ async fn init_upload(
         tracing::info!("Upload session {} not found, starting fresh", upload_id);
     }
 
+    // Counted once for each new file, not for its parts or when it goes on.
+    crate::bot_surface_limits::admit_write(&state, &auth, &req.channel_id).await?;
+
     // Create new upload session
     let upload_id = Uuid::new_v4().to_string();
     let upload_token = Uuid::new_v4().to_string();
@@ -797,6 +800,7 @@ pub async fn upload_background_image(
 
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -922,6 +926,7 @@ pub async fn upload_profile_media(
 
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(
@@ -1006,6 +1011,7 @@ pub async fn upload_profile_picture(
 
     // The body may have taken longer than the pause.
     auth.refuse_paused_bot(&state).await?;
+    crate::bot_surface_limits::admit_write(&state, &auth, crate::bot_surface_limits::NO_ROOM).await?;
     state
         .upload_registry
         .publish_bytes(

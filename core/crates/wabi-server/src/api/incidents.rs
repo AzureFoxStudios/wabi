@@ -74,6 +74,7 @@ async fn create_incident(
             let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &channel_id, "incident_create").await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, auth.user_id, "Incidents").await?;
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             let incident_id = state
                 .wdb
                 .create_incident(
@@ -150,6 +151,7 @@ async fn update_incident(
                 )
                 .await?;
             }
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .update_incident(
@@ -199,6 +201,7 @@ async fn resolve_incident(
                 )
                 .await?;
             }
+            crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
             state
                 .wdb
                 .resolve_incident(&channel_id, &incident_id, auth.user_id as u64)

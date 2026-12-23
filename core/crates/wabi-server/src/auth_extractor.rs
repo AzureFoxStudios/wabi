@@ -749,7 +749,7 @@ mod tests {
             let bot = state.wdb.create_user("robin", None, "hash").await.unwrap();
             let (key, _) = state.bot_registry.create(bot).await.unwrap();
             let Ok(Ok(request)) = state.member_ais.ask(keeper, "robin", "") else { panic!("asked") };
-            assert!(matches!(state.member_ais.decide(&request, Some(bot), 1), Ok(Ok(()))));
+            assert!(matches!(state.member_ais.decide(&request, Some(bot), None, 1), Ok(Ok(()))));
             let auth = bot_auth_user(&state, &key).await.unwrap().unwrap();
             drop(auth.admit_current(&state).await.unwrap());
             match stop {

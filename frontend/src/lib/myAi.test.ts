@@ -51,6 +51,14 @@ describe('what the server said', () => {
 		expect(myAiState(ai({ pausedByOwner: true, switchedOff: true }), true)).toBe('off');
 	});
 
+	test('the reason of a refusal is read, and an older server gives none', () => {
+		expect([ai().reason, ai({ reason: null }).reason, ai({ status: 'denied', reason: 'Not this month.' }).reason]).toEqual(['', '', 'Not this month.']);
+		const page = read('components/settings/MyAiSettingsTab.svelte');
+		expect(page).toContain("work.send('withdraw', { requestId: open.requestId })");
+		expect(page).toContain('<bdi>{groups.denied.reason}</bdi>');
+		expect(server('api/member_ai.rs')).toContain('.route("/withdraw", post(withdraw))');
+	});
+
 	test('a refusal stays in sight until the member asks again', () => {
 		const list = (...states: string[]) => readMyAis({ requests: states.map((status, index) => row({ status, requestId: `r${index}`, botUserId: status === 'approved' || status === 'retired' ? index + 1 : null })) })!.ais as MyAi[];
 		expect(groupMyAis(list('denied')).denied?.requestId).toBe('r0');

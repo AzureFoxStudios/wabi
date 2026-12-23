@@ -37,7 +37,7 @@ const STAFF_CHECKED: &[&str] = &[
     "require_game_participation(",
 ];
 /// Calls that do not.
-const OPEN: &[&str] = &["require_participation(", "require_participation_of_other(", "conversation_bots::require_write(", "ensure_channel_participant("];
+const OPEN: &[&str] = &["require_participation(", "require_participation_but_rules(", "require_participation_of_other(", "conversation_bots::require_write(", "ensure_channel_participant("];
 
 /// (file relative to src, enclosing fn, class, reason). One row per call.
 const TABLE: &[(&str, &str, Class, &str)] = &[
@@ -119,6 +119,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/workspace_present.rs", "question", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
     ("api/workspace_present.rs", "start", Contribution, "adds or changes something others in the room see"),
+    ("channel_access.rs", "require_participation", Helper, "it adds whether the rules are accepted; its callers are listed here"),
     ("channel_access.rs", "chat_participation", Helper, "adds the Announcement step itself"),
     ("channel_access.rs", "require_contribution", Helper, "adds the Announcement step itself"),
     ("channel_access.rs", "require_participation_of_other", Helper, "its callers are listed here"),

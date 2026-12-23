@@ -82,6 +82,12 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("donations", "not_enforced", "none", &[]),
 ];
 
+/// Whether this key of `admin_policies.json` is saved without any effect.
+pub(super) fn is_only_saved(key: &str) -> bool {
+    let setting = format!("{POLICIES}#{key}");
+    ELSEWHERE.iter().any(|(_, reason, _, settings)| *reason == "not_enforced" && settings.contains(&setting.as_str()))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shown {
     Word(&'static str),

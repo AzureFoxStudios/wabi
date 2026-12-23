@@ -64,4 +64,4 @@ An AI reviewer tried to break the first version. Repaired:
 
 Left as it was, and older than this work: an admin can set a Live channel to keep one message, which empties it, although clearing a channel's history is the owner's. Stored messages are not touched by it.
 
-Known limits: only what is drawn alike is found, so `Ronin.` or `Ronin 2` is a free name. A few country flags are drawn alike and are not found.
+Known limits: only what is drawn alike is found, so `Ronin.` or `Ronin 2` is a free name. Country flags that are one picture (United States and its outlying islands, and seven more groups) are found since [the third round of small gaps](2026-12-23-small-gaps-3.md#7-flags-that-look-the-same).
