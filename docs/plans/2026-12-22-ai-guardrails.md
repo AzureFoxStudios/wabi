@@ -1,6 +1,6 @@
 # Guardrails for AI use: who pays, and how much an AI writes
 
-22 December 2026. Branch `claude/ai-guardrails` only: not in `main`, not live.
+22 December 2026. Built on the branch `claude/ai-guardrails`, merged into the audit branch at `a1df3d4`: not in `main`, not live.
 Asked for by the owner: anyone may use any bot or program, but nobody's paid AI is used up because a
 group forgets to switch, and AIs can work in forums, the wiki and on cards without flooding them or
 overruling people.

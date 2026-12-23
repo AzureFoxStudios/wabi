@@ -3322,7 +3322,6 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
         "requestId": "public-ban", "targetUserId": stranger, "reason": "socket reason canary"
     })).await;
     assert_eq!(staff.event("admin-ban-success").await["reason"], "socket reason canary");
-    assert_public(&visitor.event("user-banned").await, stranger);
     assert_public(&author.event("user-banned").await, stranger);
     assert_public(&staff.event("user-banned").await, stranger);
 
@@ -3342,7 +3341,6 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
         json!({"kind": "server_ban", "reason": "case reason canary"}))).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_some());
-    assert_public(&visitor.event("user-banned").await, member);
     assert_public(&staff.event("user-banned").await, member);
 
     let assert_unban_public = |event: &Value, target: u64| {
@@ -3353,7 +3351,6 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
     // Socket unban: the requester has its own ack, so the broadcast names no actor.
     staff.emit("admin-unban-user", json!({"requestId": "public-unban", "targetUserId": stranger})).await;
     staff.event("admin-unban-success").await;
-    assert_unban_public(&visitor.event("user-unbanned").await, stranger);
     assert_unban_public(&staff.event("user-unbanned").await, stranger);
 
     // Report case action: lift the server ban applied above.
@@ -3361,8 +3358,11 @@ async fn ban_broadcast_names_the_account_but_not_the_staff_reason_or_actor() {
         json!({"kind": "lift_server_ban", "reason": "lift canary"}))).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(state.get_blacklist().await.unwrap().is_user_banned(member as i64).await.is_none());
-    assert_unban_public(&visitor.event("user-unbanned").await, member);
     assert_unban_public(&staff.event("user-unbanned").await, member);
+
+    // A guest hears nothing about what staff did to a named member (answer 6).
+    visitor.barrier().await;
+    assert!(!visitor.events.iter().any(|event| event[0] == "user-banned" || event[0] == "user-unbanned"), "{:?}", visitor.events);
 }
 
 async fn call(app: &Router, method: Method, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
@@ -6533,8 +6533,8 @@ async fn unlinking_a_breakout_cannot_shed_a_main_room_mute() {
         assert_ne!(stored.name, "renamed", "a refused request changed the room");
         // Only reordering, with the same parent, is not an unlink.
         admin_c.emit("reorder-channels", json!({"channels": [{"id": child, "position": 1, "parentId": parent}]})).await;
-        // The sender hears its own reorder twice.
-        for _ in 0..2 { reordered(&mut admin_c, &child, json!(parent)).await; }
+        // The sender hears its own reorder once; everybody else hears of their rooms.
+        reordered(&mut admin_c, &child, json!(parent)).await;
         if deafen { state.wdb.undeafen_user(&parent, owner, admin).await.unwrap(); }
         else { state.wdb.unmute_user(&parent, owner, admin).await.unwrap(); }
     }

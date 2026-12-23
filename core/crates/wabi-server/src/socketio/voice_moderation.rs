@@ -232,7 +232,7 @@ async fn on_voice_mute(socket: SocketRef, data: Value, state: SioState, io: Sock
     }
 
     // Broadcast voice-user-muted event
-    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-muted", &json!({
+    emit_voice_staff_action(&io, &state.app, &channel_id, target_user_id, "voice-user-muted", &json!({
         "channelId": channel_id,
         "userId": target_stable_id,
         "dbUserId": target_user_id,
@@ -333,7 +333,7 @@ async fn on_voice_unmute(socket: SocketRef, data: Value, state: SioState, io: So
 
     // Broadcast voice-user-unmuted event
     let target_stable_id = format!("user-{}", target_user_id);
-    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-unmuted", &json!({
+    emit_voice_staff_action(&io, &state.app, &channel_id, target_user_id, "voice-user-unmuted", &json!({
         "channelId": channel_id,
         "userId": target_stable_id,
         "dbUserId": target_user_id,
@@ -408,7 +408,7 @@ async fn on_voice_deafen(socket: SocketRef, data: Value, state: SioState, io: So
     }
 
     // Broadcast voice-user-deafened event
-    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-deafened", &json!({
+    emit_voice_staff_action(&io, &state.app, &channel_id, target_user_id, "voice-user-deafened", &json!({
         "channelId": channel_id,
         "userId": target_stable_id,
         "dbUserId": target_user_id,
@@ -520,7 +520,7 @@ async fn on_voice_undeafen(socket: SocketRef, data: Value, state: SioState, io: 
 
     // Broadcast voice-user-undeafened event
     let target_stable_id = format!("user-{}", target_user_id);
-    emit_voice_roster(&io, &state.app, &[channel_id.as_str()], None, "voice-user-undeafened", &json!({
+    emit_voice_staff_action(&io, &state.app, &channel_id, target_user_id, "voice-user-undeafened", &json!({
         "channelId": channel_id,
         "userId": target_stable_id,
         "dbUserId": target_user_id,

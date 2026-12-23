@@ -229,6 +229,9 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
             session.invited_participants.remove(&my_stable_id);
             {
                 session.connected_participants.join(&my_stable_id, &socket.id.to_string());
+                // A call that drops and comes back between two minute passes
+                // keeps its media room.
+                state.app.media_registry.note_call_entered(&channel_id);
                 if session.connected_participants.len() > 1 {
                     session.has_ever_established = true;
                 }
@@ -356,6 +359,9 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
         // SEC-3: a ring is not signalling consent. Only the callee's answer
         // links the pair; until then nothing but the ring reaches the callee.
         dm_ring_remember(&my_stable_id, &target_id);
+        // The same for a DM stored under its standard id. One stored under
+        // another id is still covered by the minute pass.
+        state.app.media_registry.note_call_entered(&dm_chat_id(&my_stable_id, &target_id));
 
         let _ = socket.emit("call-ringing", &json!({
             "targetUserId": target_id,

@@ -181,7 +181,7 @@ setting names out of the code and fails otherwise, and `scripts/tests/test_rules
 keeps the tables here equal to the list. How to add one:
 [the design](../plans/2026-12-22-rules-overview.md#adding-a-rule). One task that is not
 built would add a server-wide rule: `q45-tunnel-closed-by-default-with-a-local-switch`.
-`q32-g2-bot-sponsor-store-and-routes` was built on `claude/ai-guardrails` as a setting for each bot
+`q32-g2-bot-sponsor-store-and-routes` was built (merged at `a1df3d4`) as a setting for each bot
 (`bot_sponsors` above), not as a server-wide rule.
 
 ## Human spaces and AI spaces

@@ -10,14 +10,13 @@
 //! (see `socketio/wiring_handlers.rs`) may mutate the store.
 //!
 //! The store uses `std::sync::RwLock` (not tokio's) so the synchronous
-//! `server_role_catalog()` — also called from `presence.rs`, which is out of
-//! scope for the roles migration — can read it without blocking the runtime.
+//! `server_role_catalog()` can read it without blocking the runtime.
 //! All critical sections only clone small maps; file I/O happens outside the
 //! locks.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -92,12 +91,9 @@ pub struct LoreRoleStore {
 }
 
 impl LoreRoleStore {
-    /// Open (or seed) the store at `<data_dir>/lore_roles.json` and publish
-    /// it to the process-global handle read by `server_role_catalog()`.
+    /// Open (or seed) the store at `<data_dir>/lore_roles.json`.
     pub fn open(data_dir: &str) -> Arc<Self> {
-        let store = Self::load(PathBuf::from(data_dir).join("lore_roles.json"));
-        publish_lore_roles(store.clone());
-        store
+        Self::load(PathBuf::from(data_dir).join("lore_roles.json"))
     }
 
     /// Load from an explicit path; seeds defaults (and persists them) only
@@ -449,21 +445,6 @@ pub fn slugify_name(name: &str) -> String {
         }
     }
     collapsed.trim_matches('-').to_string()
-}
-
-// ─── Process-global handle ───────────────────────────────────────────────────
-// Same OnceLock pattern as `CONNECTED_USERS` in socketio/shared.rs: the sync
-// `server_role_catalog()` (also called from presence.rs) reads the store
-// without a state handle.
-
-static SHARED_LORE_ROLES: OnceLock<Arc<LoreRoleStore>> = OnceLock::new();
-
-pub fn publish_lore_roles(store: Arc<LoreRoleStore>) {
-    let _ = SHARED_LORE_ROLES.set(store);
-}
-
-pub fn shared_lore_roles() -> Option<Arc<LoreRoleStore>> {
-    SHARED_LORE_ROLES.get().cloned()
 }
 
 #[cfg(test)]

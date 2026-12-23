@@ -1855,6 +1855,7 @@ On 10 December you answered the numbered questions (written down in the plan, `d
 | The media room list no longer shows the room of a DM or group to anyone outside that chat, you included. If membership cannot be checked, the list answers 503, never a partial list. | `ba29587` | `private_chat_media_rooms_are_left_out_of_the_room_list`, `private_chat_media_room_list_fails_closed` (`helper_resource_security_contract.rs`) |
 | Reading a private chat's media room or its connection address, and placing or moving it on a helper node, answers 404 "room not found" to anyone outside the chat, the same as an unknown room id. | `0c53eb4`, `f7ca5ca` (both repairs, see below) | `private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_them`; `media_room_and_endpoint_reads_require_current_channel_membership`, changed from 403 to 404 for the same three refused callers |
 | A private chat's media room is closed only from inside the chat: by either person in a DM, or by the group's owner in a group. Server rank gives nothing there; anyone outside gets 404. | `5978a50` | `private_chat_media_rooms_are_closed_from_inside_the_chat_only` |
+| The media room of a DM or group closes by itself after 5 minutes without anybody in that chat's call. Built later, on 23 December, on the audit branch only; not live, and no app screen makes these rooms today. | `d662ec6` | `private_chat_media_rooms_close_after_the_call_stays_empty` and others (`private_media_room_contract.rs`) |
 | Staff outside a DM or group no longer see, cancel or requeue the helper jobs of its media room, and the failed-jobs list no longer shows them its chat id. | `c07043d` | `media_jobs_of_private_chats_are_hidden_from_staff_outside_them` |
 | Tests pin that you and an admin outside a DM or group get nothing from its saved-call routes, the call WebSocket or the live call events. No server change was needed for that. After repair, staff outside a private call get the same 404 "Call session not found" as for a call key never used, so they cannot learn whether two people ever called each other. | `5fe9989`; repaired in `476ae6d` | `private_call_routes_refuse_the_owner_and_admins_outside_the_chat` (`call_state_contract.rs`), `group_call_events_never_reach_staff_outside_the_group` (`channel_access_contract.rs`) |
 | To remove another person's file from a DM or group you are not in, the server first answers 409 with the chat's name; the removal goes ahead only when the request is sent again with that chat's id. A line naming you, the file and the chat id is written to `private_file_removals.jsonl` in the data folder first; if it cannot be written, nothing is removed. | `655da31` | `owner_removes_a_private_chat_file_only_after_confirming_that_chat`, `owner_private_chat_removal_is_refused_when_it_cannot_be_logged` (`admin_rank_contract.rs`) |
@@ -1901,13 +1902,13 @@ Not tested: a guest or bot inside a private chat closing its media room; closing
 
 ### Not built, and new questions
 
-Not built: a "stop all calls" button; dropping private rooms from the node page's counts (they name nothing, and staff need them to see load); closing a private media room automatically when its call ends (no app creates these rooms today); a bot settings page; a screen for reading `private_file_removals.jsonl`; a relationship check on direct file offers (question 25).
+Not built: a "stop all calls" button; dropping private rooms from the node page's counts (they name nothing, and staff need them to see load); a bot settings page; a screen for reading `private_file_removals.jsonl`; a relationship check on direct file offers (question 25).
 
 New questions for you, also listed in the plan:
 
 - Should Admin > Storage show admins only "a file in a private chat" for files in DMs and groups they are not in, or keep names and chat ids as now?
 - Should the bot's audit log mask the ids of DMs and groups, or keep them?
-- In a group, who may close the group's media room: only the group's owner (as built), or any member?
+- In a group, who may close the group's media room: only the group's owner (as built), or any member? **Answered 10 December: "a + all leave".** Only the owner closes it by hand, and it also closes by itself once everybody has left the call (built on 23 December, see the table above).
 
 The Spanish and Thai text of the new confirm needs a native speaker's check. Before deploying, try in a real browser: revoke a group file and cancel (it stays), accept (it shows Revoked), then delete a DM file (both dialogs show), and check that the log file gains one line per accepted removal.
 

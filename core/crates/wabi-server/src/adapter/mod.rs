@@ -499,7 +499,9 @@ impl WdbAdapter {
         if roster_change {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
+        let storing = crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin);
         let outcome = self.engine.run_command(cmd).await;
+        drop(storing);
         if roster_change {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }

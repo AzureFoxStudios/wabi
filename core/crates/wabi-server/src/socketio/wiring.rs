@@ -518,7 +518,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                     let s = s.clone(); let io = io.clone();
                     // Authorization changes must serialize their commit, readback
                     // and publication against other gated socket operations.
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; handle_assign_role(socket, data, &s, &io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let seen = rooms_before_role_change(&s, &io, &data).await; let _membership = s.app.membership_gate.clone().write_owned().await; handle_assign_role(socket, data, &s, &io, seen).await })
                 }
             });
 
@@ -558,7 +558,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; handle_remove_role(socket, data, &s, &io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let seen = rooms_before_role_change(&s, &io, &data).await; let _membership = s.app.membership_gate.clone().write_owned().await; handle_remove_role(socket, data, &s, &io, seen).await })
                 }
             });
 
@@ -812,7 +812,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().write_owned().await; on_close_breakout_rooms(socket, data, s, io).await })
+                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await; let _membership = s.app.membership_gate.clone().write_owned().await; on_close_breakout_rooms(socket, data, s, io, seen).await })
                 }
             });
 
