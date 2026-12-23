@@ -11,7 +11,7 @@
 	import { requestStepupToken } from '$lib/api/stepup';
 	import { authSessionGeneration, getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 	import { promptPassword } from '$lib/confirm';
-	import { countRecoveryCodes, inGroups, makeRecoveryCodes, type CodesLeft } from '$lib/recoveryCodes';
+	import { codesMaybeUnseen, countRecoveryCodes, inGroups, makeRecoveryCodes, noteCodesUnseen, type CodesLeft } from '$lib/recoveryCodes';
 	import { activeServerUrl } from '$lib/serverUrl';
 	import { currentUser } from '$lib/socket';
 	import { saveToComputer } from '$lib/workspaces/fileExport';
@@ -26,6 +26,8 @@
 	const uid = $props.id();
 	let left = $state.raw<CodesLeft | null>(null);
 	let codes = $state.raw<string[]>([]);
+	/** Codes were made here and the page went away before the owner said that they have them. */
+	let unseen = $state(false);
 	let busy = $state(false);
 	let note = $state<{ text: string; error: boolean } | null>(null);
 	let news = $state<HTMLElement | null>(null);
@@ -49,14 +51,14 @@
 		if (work.here()) left = found;
 	}
 	function show(next: string[]): void { codes = next; ondirtychange?.(next.length > 0); }
-	function clear(): void { left = null; show([]); busy = false; note = null; }
-	$effect(() => { realm; untrack(() => { clear(); void load(); }); });
+	function clear(): void { left = null; unseen = false; show([]); busy = false; note = null; }
+	$effect(() => { realm; untrack(() => { clear(); unseen = codesMaybeUnseen(realm); void load(); }); });
 	onMount(() => onAuthSessionCleared(clear));
 	onDestroy(clear);
 
 	async function make(): Promise<void> {
 		if (busy) return;
-		const work = scope();
+		const work = scope(), account = realm;
 		note = null;
 		for (let problem = ''; ;) {
 			const password = await promptPassword({
@@ -65,13 +67,18 @@
 			});
 			if (!password || !work.here()) return;
 			busy = true;
-			const answer = await makeRecoveryCodes(await place(work.server), password, requestStepupToken);
+			const at = await place(work.server);
+			if (!work.here()) return;
+			noteCodesUnseen(account, true);
+			const answer = await makeRecoveryCodes(at, password, requestStepupToken);
+			if (answer.outcome !== 'done' && answer.text !== 'recovery_codes.unsure') noteCodesUnseen(account, unseen);
 			if (!work.here()) return;
 			busy = false;
 			if (answer.outcome === 'password') { problem = $_(answer.text, { values: { reason: answer.reason ?? '' } }); continue; }
 			if (answer.outcome === 'done') {
 				show(answer.codes.map(inGroups));
-				left = { view: 'ready', unused: answer.codes.length };
+				unseen = false;
+				left = { view: 'ready', unused: answer.codes.length, former: 0 };
 				onsaved?.();
 				await tick();
 				sheet?.focus();
@@ -100,6 +107,7 @@
 		else if (phase !== 'cancelled') note = { text: $_('recovery_codes.save_failed'), error: true };
 	}
 	async function done(): Promise<void> {
+		noteCodesUnseen(realm, false);
 		show([]);
 		note = { text: $_('recovery_codes.put_away'), error: false };
 		await tick();
@@ -126,6 +134,8 @@
 		{:else}
 			{#if left?.view === 'ready'}<p class="strong">{$_('recovery_codes.left', { values: { count: left.unused } })}</p>
 			{:else if left?.view === 'error'}<p class="is-error">{$_('recovery_codes.unknown')}</p>{/if}
+			{#if left?.view === 'ready' && left.former > 0}<p class="is-error">{$_('recovery_codes.former')}</p>{/if}
+			{#if unseen}<p class="is-error">{$_('recovery_codes.unseen')}</p>{/if}
 			{#if left?.view === 'old'}<p>{$_('recovery_codes.old_server')}</p>
 			{:else}
 				<p>{$_('recovery_codes.rules')}</p>

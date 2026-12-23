@@ -1259,3 +1259,99 @@ async fn new_codes_end_the_old_ones_and_only_the_owner_sees_how_many_are_left() 
         json!({"code": second["codes"][0], "newPassword": "chosen-anew"}), None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+async fn signed_in(state: &Arc<AppState>, name: &str, password: &str) -> (String, String) {
+    let (_, body) = post(state.clone(), "/auth/login", json!({"username": name, "password": password}), None).await;
+    let access = body["accessToken"].as_str().unwrap().to_owned();
+    let (_, body) = post(state.clone(), "/auth/stepup", json!({"password": password}), Some((access.clone(), String::new()))).await;
+    (access, body["stepupToken"].as_str().unwrap().to_owned())
+}
+
+/// Somebody who knew the password has a request for codes waiting while the owner changes
+/// the password or uses a code. It must not end the owner's codes and hand out new ones.
+#[tokio::test]
+async fn a_waiting_request_for_codes_is_refused_once_its_sign_in_has_ended() {
+    for by_code in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+        let owner = real_account(&state, "keeper", "leaked-password").await;
+        let paper = state.generate_recovery_codes(owner, 5).await.unwrap();
+        let thief = signed_in(&state, "keeper", "leaked-password").await;
+        let own = signed_in(&state, "keeper", "leaked-password").await;
+        let recover = |code: String, password: &'static str| {
+            let state = state.clone();
+            async move { post(state, "/auth/recover", json!({"code": code, "newPassword": password}), None).await.0 }
+        };
+        let held = state.recovery_codes.clone().read_owned().await;
+        let recovery = by_code.then(|| tokio::spawn(recover(paper[0].clone(), "owners-new-password")));
+        if by_code {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while state.recovery_codes.try_read().is_ok() {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        let request = state.clone();
+        let making = tokio::spawn(async move { post(request, "/admin/recovery-codes", json!({}), Some(thief)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!making.is_finished());
+        if !by_code {
+            let (status, _) = post(state.clone(), "/auth/change-password",
+                json!({"currentPassword": "leaked-password", "newPassword": "owners-new-password"}), Some(own)).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        drop(held);
+        if let Some(recovery) = recovery {
+            assert_eq!(recovery.await.unwrap(), StatusCode::OK);
+        }
+        let (status, body) = making.await.unwrap();
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.get("codes").is_none());
+        assert_eq!(sign_in(&state, "keeper", "owners-new-password").await, StatusCode::OK);
+        assert_eq!(recover(paper[1].clone(), "chosen-anew").await, StatusCode::OK, "the owner's sheet still works");
+    }
+}
+
+/// After the operator's reset a former owner's code gives back the server, as before, but not a
+/// new password for that account. The new owner is told that such codes exist.
+#[tokio::test]
+async fn a_former_owners_code_sets_no_password_and_the_new_owner_hears_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let former = real_account(&state, "former", "former-password").await;
+    let owner = real_account(&state, "keeper", "keeper-password").await;
+    let codes = state.generate_recovery_codes(former, 2).await.unwrap();
+    assert!(state.set_owner_durably(owner, Some(former)).await.unwrap());
+    let response = create_api_router(state.clone()).with_state(state.clone())
+        .oneshot(Request::builder().uri("/admin/recovery-codes")
+            .header("authorization", format!("Bearer {}", token(&state, owner, false))).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let told: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(told, json!({"unused": 0, "heldByFormerOwners": 2}));
+    let before = state.wdb.engine().barrier().current();
+    let (status, _) = post(state.clone(), "/auth/recover", json!({"code": codes[0], "newPassword": "chosen-anew"}), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(*state.owner_user_id.read().await, Some(owner));
+    let (status, _) = post(state.clone(), "/auth/recover", json!({"code": codes[0], "userId": former}), None).await;
+    assert_eq!(status, StatusCode::OK, "the older form of the request works as documented");
+    assert_eq!(*state.owner_user_id.read().await, Some(former));
+}
+
+/// A recovery that cannot be saved leaves the new owner's note about old bot keys as it was.
+#[tokio::test]
+async fn a_failed_recovery_by_a_former_owner_puts_the_handover_note_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
+    let former = real_account(&state, "former", "former-password").await;
+    let owner = real_account(&state, "keeper", "keeper-password").await;
+    let code = state.generate_recovery_codes(former, 1).await.unwrap().remove(0);
+    assert!(state.set_owner_durably(owner, Some(former)).await.unwrap());
+    let note = std::fs::read_to_string(dir.path().join("owner_handover.json")).unwrap();
+    state.wdb.engine().fence_local_writer().await.unwrap();
+    assert!(state.recover_owner_with_code(&code, former).await.is_err());
+    assert_eq!(std::fs::read_to_string(dir.path().join("owner_handover.json")).unwrap(), note);
+}

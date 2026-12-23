@@ -10146,7 +10146,10 @@
     "file_how": "¿Has perdido la contraseña? En la página de inicio de sesión elige «Llevo este servidor y he perdido mi contraseña» y escribe un código.",
     "refused": "El servidor dijo que no: {reason}",
     "not_sent": "No se cambió nada: no se pudo contactar con el servidor.",
-    "unsure": "No está claro si se crearon códigos nuevos. Créalos otra vez: hasta que tengas unos nuevos en la mano, no cuentes con los antiguos."
+    "unsure": "No está claro si se crearon códigos nuevos. Créalos otra vez: hasta que tengas unos nuevos en la mano, no cuentes con los antiguos.",
+    "former": "Alguien que antes fue propietario todavía tiene códigos de recuperación y puede recuperar este servidor con uno. Al crear códigos nuevos dejan de servir.",
+    "unseen": "Aquí se crearon códigos nuevos, pero la página se cerró antes de que dijeras que los tienes. Si no los tienes, crea otros: los anteriores ya no sirven.",
+    "after_password": "{count, plural, one {# código de recuperación todavía sirve.} other {# códigos de recuperación todavía sirven.}} Si alguien conocía tu contraseña anterior, crea otros nuevos en Admin › Personas."
   },
   "owner_recovery": {
     "link": "Llevo este servidor y he perdido mi contraseña",

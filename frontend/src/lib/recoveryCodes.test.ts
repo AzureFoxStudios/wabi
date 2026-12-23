@@ -6,7 +6,8 @@ const place = (status: number, body: unknown) => ({ server: 'https://chat.exampl
 const lost = (async () => { throw new TypeError('network'); }) as unknown as typeof fetch;
 
 test('an answer that is not understood is never shown as "no codes"', async () => {
-	expect(await countRecoveryCodes(place(200, { unused: 0 }))).toEqual({ view: 'ready', unused: 0 });
+	expect(await countRecoveryCodes(place(200, { unused: 0 }))).toEqual({ view: 'ready', unused: 0, former: 0 });
+	expect(await countRecoveryCodes(place(200, { unused: 5, heldByFormerOwners: 2 }))).toEqual({ view: 'ready', unused: 5, former: 2 });
 	expect((await countRecoveryCodes(place(200, {}))).view).toBe('error');
 	expect((await countRecoveryCodes(place(405, null))).view).toBe('old');
 	expect((await countRecoveryCodes({ ...place(200, {}), fetch: lost })).view).toBe('error');

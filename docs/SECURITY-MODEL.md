@@ -991,13 +991,16 @@ Tokens are signed with `jwt_secret` (§8) using HS256.
   codes of the old owner end too (section 4, "What a former owner keeps").
 - **`POST /api/admin/recovery-codes`** — **owner-only**. Returns five new
   one-time codes, once, and ends every older code, whoever holds it. `GET` on the same
-  path (owner-only) says how many of the owner's codes are unused, never a code.
+  path (owner-only) says how many of the owner's codes are unused and how many a former owner
+  still holds, never a code.
   Screen: Admin › People, and the last part of the first-time set-up.
 - **`POST /api/auth/recover`** `{ "code": "...", "newPassword": "..." }` — **public, no
   JWT**. Consumes a recovery code (`state.rs:485` `consume_recovery_code`),
   reasserts ownership, and force-revokes all tokens. With `newPassword` the account also
   gets that password in the same write, so a code helps an owner who cannot sign in. The code
-  alone says whose it is; a `userId` that is sent must match. Every refusal of a code is the
+  alone says whose it is, and only a code of the present owner sets a password: one a former
+  owner kept through an operator reset gives back ownership (with `userId`, without
+  `newPassword`), as before; a `userId` that is sent must match. Every refusal of a code is the
   same 401. Screen: "I run this server and lost my password" on the sign-in page. This is the escape hatch
   when the password is lost but codes are available.
 
@@ -1008,7 +1011,9 @@ password and a step-up token transfers ownership, the real owner's codes are
 spent too; recovery from that is the machine console (§7). Codes still work
 when the owner was replaced in any other way (for example by the operator
 reset, §7), until the next transfer or until the new owner makes codes. Changing a password
-does not end codes: they are the way back when somebody else changed it.
+does not end codes: they are the way back when somebody else changed it. The web app
+tells the owner then how many still work. Both tokens of a request for new codes are
+checked again behind the codes lock, so a sign-in that ended meanwhile gets none.
 
 ---
 

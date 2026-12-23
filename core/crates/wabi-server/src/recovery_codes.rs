@@ -194,6 +194,10 @@ pub(crate) async fn open(
 /// loses the sheet makes new codes, and the lost sheet is worth nothing. Both
 /// halves are one command, so a failed write leaves the old codes working.
 ///
+/// `signed_in` are the tokens (id and time) the request came with. They are looked at
+/// again behind the codes: a request that waited there while the owner changed the
+/// password or used a code makes none, and the answer is an empty list.
+///
 /// An owned worker covers durability and auth-view publication even if the
 /// HTTP request disappears. Plaintext is returned only after that boundary.
 pub(crate) async fn issue(
@@ -202,6 +206,7 @@ pub(crate) async fn issue(
     user_id: i64,
     count: usize,
     operations: InstanceOperations,
+    signed_in: Option<(Arc<RwLock<RevocationStore>>, Vec<(String, i64)>)>,
 ) -> Result<Vec<String>> {
     if !(1..=32).contains(&count) || user_id <= 0 {
         return Err(validation("invalid recovery-code issue count or account"));
@@ -209,6 +214,17 @@ pub(crate) async fn issue(
     operations
         .spawn(async move {
             let mut guard = codes.write_owned().await;
+            // Held until the codes are saved; the order of a transfer and of a recovery.
+            let _revocations = match signed_in {
+                None => None,
+                Some((store, tokens)) => {
+                    let store = store.read_owned().await;
+                    if tokens.iter().any(|(jti, iat)| store.is_revoked(jti, user_id, *iat)) {
+                        return Ok(vec![]);
+                    }
+                    Some(store)
+                }
+            };
             let plaintext: Vec<_> = (0..count)
                 .map(|_| uuid::Uuid::new_v4().simple().to_string())
                 .collect();
@@ -327,6 +343,12 @@ pub(crate) async fn recover(
             let epoch = base
                 .checked_add(1)
                 .ok_or_else(|| validation("recovery revocation floor exhausted"))?;
+            // A former owner's code gives back the server, as it always did. It does not also
+            // open the account: a reset at the server machine may have been made because
+            // somebody else had it.
+            if new_password_hash.is_some() && *owner != Some(user_id) {
+                return Ok(false);
+            }
             // Every writer of a password holds the revocations lock taken above.
             let password = match new_password_hash {
                 None => None,
@@ -341,10 +363,11 @@ pub(crate) async fn recover(
                     Some(crate::auth_credentials::password_event(account, hash))
                 }
             };
-            if let Some(former) = owner.filter(|former| *former != user_id) {
-                handover.begin_anyway(&grants, former, user_id).await;
-            }
-            commit_with_password(
+            let before = match owner.filter(|former| *former != user_id) {
+                Some(former) => handover.begin_anyway(&grants, former, user_id).await,
+                None => None,
+            };
+            let saved = commit_with_password(
                 wdb.engine(),
                 false,
                 vec![Operation::Recover {
@@ -354,7 +377,13 @@ pub(crate) async fn recover(
                 }],
                 password,
             )
-            .await?;
+            .await;
+            if let Err(error) = saved {
+                if let Some(before) = before {
+                    handover.undo(before);
+                }
+                return Err(error);
+            }
             codes.remove(&digest);
             removals.credentials_changed(&wabidb::projections::auth_revocations::Operation::GlobalFloor { epoch });
             revocations.epoch = epoch;

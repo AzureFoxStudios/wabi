@@ -10,17 +10,28 @@ export type Place = { server: string; token: string; fetch?: typeof fetch };
 const fields = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {});
 
 /** How many codes are unused. `old`: this server cannot tell. */
-export type CodesLeft = { view: 'ready'; unused: number } | { view: 'old' | 'error' };
+export type CodesLeft = { view: 'ready'; unused: number; /** Codes of a former owner that still work. */ former: number } | { view: 'old' | 'error' };
 
 export async function countRecoveryCodes(place: Place): Promise<CodesLeft> {
 	try {
 		const response = await (place.fetch ?? fetch)(`${place.server}/api/admin/recovery-codes`, { headers: { Authorization: `Bearer ${place.token}` } });
 		if (response.status === 404 || response.status === 405) return { view: 'old' };
-		const { unused } = fields(await response.json().catch(() => null));
-		return response.ok && typeof unused === 'number' ? { view: 'ready', unused } : { view: 'error' };
+		const { unused, heldByFormerOwners } = fields(await response.json().catch(() => null));
+		return response.ok && typeof unused === 'number' ? { view: 'ready', unused, former: typeof heldByFormerOwners === 'number' ? heldByFormerOwners : 0 } : { view: 'error' };
 	} catch {
 		return { view: 'error' };
 	}
+}
+
+/**
+ * Accounts (server and number) whose new codes were on their way or on the screen when the page went
+ * away. The old codes have ended then and nobody may have the new ones, so the next visit says so.
+ * Only until the app is closed, and without any code.
+ */
+const maybeUnseen = new Set<string>();
+export const codesMaybeUnseen = (realm: string): boolean => maybeUnseen.has(realm);
+export function noteCodesUnseen(realm: string, unseen: boolean): void {
+	if (unseen) maybeUnseen.add(realm); else maybeUnseen.delete(realm);
 }
 
 /** `text` is a key of the language files. */

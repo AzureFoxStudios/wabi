@@ -13,7 +13,7 @@ On the audit branch, not in `main`.
 
 **Before it happens:** open Admin › People, "Your recovery codes", and press "Make recovery codes" (it asks for your password). You get five codes, shown only once. Print them or put the file on a USB stick, away from the computer you use Wabi on. Whoever has one can take over the server. Making new codes ends all older ones, so do that when a sheet is lost or was seen by somebody else. The page shows how many are unused.
 
-**With a code:** on the sign-in page choose "I run this server and lost my password", type one code and a new password, then sign in. That code is used up, you are the owner, and everybody has to sign in again. Messages and settings stay. Changing your password in the usual way does not end the codes; giving the server to somebody else does.
+**With a code:** on the sign-in page choose "I run this server and lost my password", type one code and a new password, then sign in. That code is used up, you are the owner, and everybody has to sign in again. Messages and settings stay. Changing your password in the usual way does not end the codes; giving the server to somebody else does. If somebody else knew your password, change it and then make new codes, because they may have made some.
 
 Without the web app, on any computer (this puts the code and password in the shell's history):
 
@@ -27,7 +27,7 @@ curl -X POST -H 'content-type: application/json' \
 1. Register a second account, or take a trusted member's. The answer to a sign-in names its number (`user.id`): `curl -X POST -H 'content-type: application/json' -d '{"username":"<name>","password":"<password>"}' http://127.0.0.1:3001/api/auth/login`. Note the number of the old owner account too: the operator command `GET /api/operator/status` shows it as `owner_user_id`.
 2. Make the second account the owner with `reset-owner`: see [SECURITY-MODEL.md](../SECURITY-MODEL.md), section 11.
 3. Sign in with it, open Admin › People and reset the password of the old account.
-4. Run `reset-owner` again with the number of the old account, sign in, and make recovery codes.
+4. Run `reset-owner` again with the number of the old account, sign in, and make recovery codes. That also ends any the second account made.
 
 A copy of the data folder contains only fingerprints of the codes, never a code. An older backup still knows the codes that were unused then.
 

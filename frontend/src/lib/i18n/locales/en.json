@@ -10146,7 +10146,10 @@
     "file_how": "Lost the password? On the sign-in page choose “I run this server and lost my password” and type one code.",
     "refused": "The server said no: {reason}",
     "not_sent": "Nothing was changed: the server could not be reached.",
-    "unsure": "It is not clear whether new codes were made. Make them again: until you have new ones in your hands, do not count on the old ones."
+    "unsure": "It is not clear whether new codes were made. Make them again: until you have new ones in your hands, do not count on the old ones.",
+    "former": "A former owner still has recovery codes and can take this server back with one. Making new codes ends them.",
+    "unseen": "New codes were made here, but the page was closed before you said that you have them. If you do not have them, make new ones: the older ones have ended.",
+    "after_password": "{count, plural, one {# recovery code still works.} other {# recovery codes still work.}} If somebody knew your old password, make new ones in Admin › People."
   },
   "owner_recovery": {
     "link": "I run this server and lost my password",

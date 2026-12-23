@@ -3158,7 +3158,8 @@ async fn unused_recovery_codes(
     if !state.is_owner(caller).await {
         return json_error(StatusCode::FORBIDDEN, "Only the owner can manage recovery codes");
     }
-    Json(json!({ "unused": state.unused_recovery_codes(caller).await })).into_response()
+    let (unused, former) = state.unused_recovery_codes(caller).await;
+    Json(json!({ "unused": unused, "heldByFormerOwners": former })).into_response()
 }
 
 /// Generate a fresh set of one-time recovery codes for the owner. The
@@ -3167,9 +3168,15 @@ async fn recovery_codes(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let caller = match admin_auth_stepup(&headers, &state).await {
-        Ok(id) => id,
+    let auth = match admin_auth_stepup_user(&headers, &state).await {
+        Ok(auth) => auth,
         Err(resp) => return resp,
+    };
+    let caller = auth.user_id;
+    let token = headers.get(STEPUP_HEADER).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let stepup = match crate::auth_extractor::decode_token(token, &state.config.jwt_secret).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_response(),
     };
     if !state.is_owner(caller).await {
         return json_error(
@@ -3177,7 +3184,9 @@ async fn recovery_codes(
             "Only the owner can manage recovery codes",
         );
     }
-    let codes = match state.generate_recovery_codes(caller, 5).await {
+    let tokens = vec![(auth.jti, auth.iat), (stepup.jti, stepup.iat)];
+    let codes = match state.generate_recovery_codes_for(caller, 5, tokens).await {
+        Ok(codes) if codes.is_empty() => return json_error(StatusCode::UNAUTHORIZED, "This sign-in has ended. Sign in again"),
         Ok(codes) => codes,
         Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save recovery codes"),
     };

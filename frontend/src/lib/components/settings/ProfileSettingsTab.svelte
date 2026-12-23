@@ -9,6 +9,7 @@
 	 */
 	import { createEventDispatcher, onMount, tick, untrack } from 'svelte';
 	import { brandName } from '$lib/branding';
+	import { countRecoveryCodes } from '$lib/recoveryCodes';
 	import { currentUser } from '$lib/socket';
 	import { saveProfilePatch } from '$lib/profileSave';
 	import { selectPresence, getStoredPresence, type PresenceState } from '$lib/presenceControl';
@@ -301,10 +302,21 @@
 			mustChangeOwnPassword = false;
 			passwordStep = 1;
 			passwordSuccess = $_('profile_settings.password_changed');
+			void tellAboutRecoveryCodes();
 		} catch (error) {
 			passwordError = error instanceof Error ? error.message : $_('profile_settings.password_not_changed');
 		} finally {
 			changingPassword = false;
+		}
+	}
+
+	/** Codes outlast a password change on purpose. Whoever knew the old password may have made them. */
+	async function tellAboutRecoveryCodes(): Promise<void> {
+		if ($currentUser?.highestRole !== 'owner') return;
+		const server = getServerUrl(), said = passwordSuccess;
+		const left = await countRecoveryCodes({ server, token: getAuthToken(server) ?? '' });
+		if (left.view === 'ready' && left.unused > 0 && said && passwordSuccess === said && server === getServerUrl()) {
+			passwordSuccess = `${said} ${$_('recovery_codes.after_password', { values: { count: left.unused } })}`;
 		}
 	}
 

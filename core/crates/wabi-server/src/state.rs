@@ -1801,7 +1801,13 @@ impl AppState {
     /// Generate `count` one-time recovery codes for `user_id`. The plaintext
     /// codes are returned exactly once; only their hashes are persisted.
     pub async fn generate_recovery_codes(&self, user_id: i64, count: usize) -> wabidb::error::Result<Vec<String>> {
-        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone()).await
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), None).await
+    }
+
+    /// The same for a request, whose sign-in and step-up must still hold when its turn
+    /// comes. An empty list: they do not.
+    pub(crate) async fn generate_recovery_codes_for(&self, user_id: i64, count: usize, tokens: Vec<(String, i64)>) -> wabidb::error::Result<Vec<String>> {
+        crate::recovery_codes::issue(Arc::clone(&self.recovery_codes), Arc::clone(&self.wdb), user_id, count, self.instance_operations.clone(), Some((Arc::clone(&self.revocations), tokens))).await
     }
 
     /// Consume a recovery code. Returns true only if the code is valid and
@@ -1825,9 +1831,12 @@ impl AppState {
         })
     }
 
-    /// How many unused codes this account holds.
-    pub(crate) async fn unused_recovery_codes(&self, user_id: i64) -> usize {
-        self.recovery_codes.read().await.values().filter(|holder| **holder == user_id).count()
+    /// How many unused codes this account holds, and how many other accounts do: those of a
+    /// former owner stay after the ownership was reset at the server machine.
+    pub(crate) async fn unused_recovery_codes(&self, user_id: i64) -> (usize, usize) {
+        let codes = self.recovery_codes.read().await;
+        let own = codes.values().filter(|holder| **holder == user_id).count();
+        (own, codes.len() - own)
     }
 
     /// Spend a code, restore its account as owner and revoke existing sessions

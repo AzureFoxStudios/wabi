@@ -121,6 +121,14 @@ try {
 	const second = await read();
 	assert.ok(second.every((code) => !first.includes(code)));
 
+	// Gone from the page without a word that they are kept: the next visit says so.
+	await runInPage(ownerPage, () => import('/src/lib/adminNavigationState.ts').then((admin) => admin.openAdminSection('ai')));
+	await panel.waitFor({ state: 'detached' });
+	await people(ownerPage);
+	await panel.getByText('the page was closed before you said that you have them', { exact: false }).waitFor();
+	assert.equal(await panel.locator('ol').count(), 0);
+	await shot(ownerPage, 'unseen');
+
 	// ---- A member sees none of it ----------------------------------------------------------
 	assert.equal((await ask(member.accessToken, 'GET', '/admin/recovery-codes')).status, 403);
 	assert.equal((await ask(member.accessToken, 'POST', '/admin/recovery-codes', {})).status, 403);
