@@ -10,7 +10,8 @@
    "test": [
     "resource_ownership_contract.rs::another_channel_member_cannot_delete_album_items_they_did_not_add"
    ],
-   "commit": "da74b14"
+   "commit": "da74b14",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "bot-reach#1",
@@ -21,7 +22,8 @@
    "test": [
     "project_wiki_bot_contract.rs::bot_cannot_rename_itself_to_widen_its_trigger"
    ],
-   "commit": "feb5593"
+   "commit": "feb5593",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "bot-reach#2",
@@ -32,7 +34,8 @@
    "test": [
     "channel_access_contract.rs::bot_member_cannot_change_conversation_retention"
    ],
-   "commit": "feb5593"
+   "commit": "feb5593",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "broadcast-leaks#1",
@@ -43,7 +46,8 @@
    "test": [
     "realtime_security_contract.rs::role_gated_channel_metadata_reaches_only_accounts_that_can_access_the_room"
    ],
-   "commit": "7275e13"
+   "commit": "7275e13",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "dm-privacy#1",
@@ -55,7 +59,8 @@
     "realtime_security_contract.rs::staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation",
     "private_chat_choices_contract.rs::everyone_in_a_dm_or_group_pins_and_server_rank_adds_nothing"
    ],
-   "commit": "0e7ed40"
+   "commit": "0e7ed40",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "execution-proxy#2",
@@ -67,7 +72,8 @@
     "lore_capability_enforcement_contract.rs::linking_a_detached_repo_of_another_channel_is_refused",
     "lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin"
    ],
-   "commit": "636f95a, adba6ca"
+   "commit": "636f95a, adba6ca",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "execution-proxy#5",
@@ -78,7 +84,8 @@
    "test": [
     "turn_configuration_contract.rs::coturn_relay_refuses_private_and_internal_peers_unless_listed"
    ],
-   "commit": "c117b1e"
+   "commit": "c117b1e",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-guard-to-commit-atomicity#1",
@@ -90,7 +97,8 @@
     "lore_waiting_contract.rs::no_lore_request_lets_others_wait_for_the_lore_program",
     "lore_waiting_contract.rs::packing_a_big_project_holds_nobody_up_and_gives_a_banned_person_nothing"
    ],
-   "commit": "820ac47"
+   "commit": "820ac47",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-name-canonicalisation#1",
@@ -101,7 +109,8 @@
    "test": [
     "first_boot_onboarding.rs::registration_refuses_duplicate_or_malformed_handles"
    ],
-   "commit": "4ae8e4e"
+   "commit": "4ae8e4e",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-socketio-outside-rate-limit#1",
@@ -113,7 +122,8 @@
     "audit_closing_contract.rs::a_flood_of_live_events_is_slowed_down_and_ordinary_use_is_not",
     "event_budget.rs::connecting_again_brings_no_full_bucket_and_others_have_their_own"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "guest-reach#1",
@@ -124,7 +134,8 @@
    "test": [
     "whiteboard_policy_security_contract.rs::guest_cannot_publish_whiteboard_image_or_font"
    ],
-   "commit": "ef0a9c7"
+   "commit": "ef0a9c7",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "lore-1#1",
@@ -136,7 +147,8 @@
     "lore_capability_enforcement_contract.rs::linking_another_channels_repo_requires_membership_of_that_channel",
     "lore_capability_enforcement_contract.rs::linking_another_channels_repo_by_an_equivalent_spelling_is_refused"
    ],
-   "commit": "c590da0, 636f95a"
+   "commit": "c590da0, 636f95a",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "lore-3#1",
@@ -147,7 +159,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read"
    ],
-   "commit": "b5639fb"
+   "commit": "b5639fb",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "node-secrets#1",
@@ -158,7 +171,8 @@
    "test": [
     "checkpoint_operator_contract.rs::tailcat_pipe_tagged_loopback_request_with_the_secret_is_not_an_operator"
    ],
-   "commit": "d99f319, 88d8118"
+   "commit": "d99f319, 88d8118",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "push-messages#1",
@@ -169,7 +183,8 @@
    "test": [
     "message_delivery_contract.rs::http_send_refuses_a_channel_muted_member_without_writing"
    ],
-   "commit": "1c9922a"
+   "commit": "1c9922a",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "push-messages#2",
@@ -181,7 +196,8 @@
     "push_revocation_contract.rs::real_server_ban_stops_push",
     "push_revocation_contract.rs::staff_reset_stops_push"
    ],
-   "commit": "f5bc91d"
+   "commit": "f5bc91d",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "rest-socket-parity#1",
@@ -192,7 +208,8 @@
    "test": [
     "message_delivery_contract.rs::edit_holds_to_the_send_paths_mute_and_safety_rules"
    ],
-   "commit": "0e7ed40"
+   "commit": "0e7ed40",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "rest-socket-parity#8",
@@ -205,7 +222,8 @@
     "realtime_security_contract.rs::server_muted_member_cannot_start_a_peer_screen_share_in_a_voice_room",
     "channel_access_contract.rs::community_voice_never_relays_p2p_call_signaling"
    ],
-   "commit": "0b8f9bc, 0264cef"
+   "commit": "0b8f9bc, 0264cef",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "revocation-lifecycle#4",
@@ -217,7 +235,8 @@
     "realtime_security_contract.rs::channel_ban_drops_voice_roster_consent_for_screen_share_and_recording",
     "realtime_security_contract.rs::raised_gate_drops_voice_roster_slot"
    ],
-   "commit": "fc8fed3"
+   "commit": "fc8fed3",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "role-ladder#1",
@@ -228,7 +247,8 @@
    "test": [
     "realtime_security_contract.rs::voice_relocation_refuses_targets_of_equal_or_higher_rank"
    ],
-   "commit": "389018a"
+   "commit": "389018a",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "role-ladder#2",
@@ -239,7 +259,8 @@
    "test": [
     "realtime_security_contract.rs::staff_edit_reaches_only_authors_of_lower_rank"
    ],
-   "commit": "44079512"
+   "commit": "44079512",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "role-ladder#7",
@@ -252,7 +273,8 @@
     "resource_ownership_contract.rs::gallery_staff_reach_only_works_and_feedback_by_lower_rank",
     "resource_ownership_contract.rs::incident_staff_edits_reach_only_reports_by_lower_rank"
    ],
-   "commit": "7b8dcc0"
+   "commit": "7b8dcc0",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "role-ladder#8",
@@ -263,7 +285,8 @@
    "test": [
     "project_wiki_bot_contract.rs::bot_keys_and_grants_need_the_owner_password_step_up"
    ],
-   "commit": "3b6b648"
+   "commit": "3b6b648",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-groups#1",
@@ -274,7 +297,8 @@
    "test": [
     "realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message"
    ],
-   "commit": "4922788"
+   "commit": "4922788",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-messages#1",
@@ -285,7 +309,8 @@
    "test": [
     "realtime_security_contract.rs::a_reused_username_cannot_edit_or_delete_the_earlier_authors_message"
    ],
-   "commit": "4922788"
+   "commit": "4922788",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-voice-channels#1",
@@ -296,7 +321,8 @@
    "test": [
     "channel_access_contract.rs::policy_listener_admitted_by_subscribe_cannot_publish_microphone_via_all_listening"
    ],
-   "commit": "d762a7f"
+   "commit": "d762a7f",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-voice-moderation-breakout#1",
@@ -308,7 +334,8 @@
     "realtime_security_contract.rs::self_move_cannot_bypass_destination_listen_only_policy",
     "realtime_security_contract.rs::self_move_respects_destination_capacity_but_moderators_may_still_move_members"
    ],
-   "commit": "a9e3af1"
+   "commit": "a9e3af1",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-wiring-handlers-1#1",
@@ -319,7 +346,8 @@
    "test": [
     "admin_role_contract.rs::a_non_owner_admin_cannot_change_a_peer_admins_role_or_make_an_admin"
    ],
-   "commit": "6ee22b3"
+   "commit": "6ee22b3",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "wiki-gallery#1",
@@ -330,7 +358,8 @@
    "test": [
     "resource_ownership_contract.rs::wiki_page_deletion_is_left_to_its_author_or_higher_staff"
    ],
-   "commit": "fd06cd6"
+   "commit": "fd06cd6",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "admin-2#2",
@@ -341,7 +370,8 @@
    "test": [
     "admin_rank_contract.rs::only_the_owner_signs_out_every_account"
    ],
-   "commit": "0c7e2194"
+   "commit": "0c7e2194",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "albums#2",
@@ -352,7 +382,8 @@
    "test": [
     "resource_ownership_contract.rs::album_delete_needs_write_access_and_staff_cannot_moderate_private_albums"
    ],
-   "commit": "da74b14"
+   "commit": "da74b14",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "albums#4",
@@ -363,7 +394,8 @@
    "test": [
     "gallery_feedback_contract.rs::an_item_address_from_elsewhere_cannot_borrow_a_members_name"
    ],
-   "commit": "da74b14"
+   "commit": "da74b14",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "bot-reach#4",
@@ -375,7 +407,8 @@
     "private_chat_choices_contract.rs::bots_work_in_a_private_chat_only_while_its_people_allow_it",
     "bot_work_log_contract.rs::a_write_in_a_private_chat_has_one_line_and_names_no_chat"
    ],
-   "commit": "b8d9316"
+   "commit": "b8d9316",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "bot-reach#8",
@@ -386,7 +419,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::a_private_chat_that_waits_for_encryption_takes_no_lore_files"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "bot-reach#9",
@@ -406,7 +440,8 @@
    "test": [
     "channel_access_contract.rs::invisible_first_socket_and_presence_switches_look_like_absence_join_and_leave"
    ],
-   "commit": "3c628a6"
+   "commit": "3c628a6",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "channels#1",
@@ -417,7 +452,8 @@
    "test": [
     "channel_access_contract.rs::dm_retention_change_reaches_only_the_participants"
    ],
-   "commit": "85fbf4a"
+   "commit": "85fbf4a",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "channels#2",
@@ -428,7 +464,8 @@
    "test": [
     "channel_access_contract.rs::outsiders_cannot_tell_an_existing_dm_from_a_missing_one"
    ],
-   "commit": "0ecee62"
+   "commit": "0ecee62",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "channels#3",
@@ -439,7 +476,8 @@
    "test": [
     "channel_access_contract.rs::timed_out_member_cannot_change_conversation_retention"
    ],
-   "commit": "0ecee62"
+   "commit": "0ecee62",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "dm-privacy#4",
@@ -451,7 +489,8 @@
     "helper_resource_security_contract.rs::private_chat_media_rooms_are_left_out_of_the_room_list",
     "helper_resource_security_contract.rs::private_chat_media_rooms_are_closed_from_inside_the_chat_only"
    ],
-   "commit": "c07043d, 5978a50"
+   "commit": "c07043d, 5978a50",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "dm-privacy#8",
@@ -462,7 +501,8 @@
    "test": [
     "audit_closing_contract.rs::the_owners_rank_locks_nobody_out_of_a_private_chats_board"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "seen failing before the repair on 24 December"
   },
   {
    "id": "e2ee#1",
@@ -473,7 +513,8 @@
    "test": [
     "dm_encryption_contract.rs::a_bot_member_cannot_choose_server_readable_for_a_new_room"
    ],
-   "commit": "e57bfb4"
+   "commit": "e57bfb4",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "forum-incidents#1",
@@ -484,7 +525,8 @@
    "test": [
     "resource_ownership_contract.rs::only_thread_author_or_moderator_can_choose_a_solution"
    ],
-   "commit": "bda341b"
+   "commit": "bda341b",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "friends-privacy-community-lan#2",
@@ -495,7 +537,8 @@
    "test": [
     "lan_access_contract.rs::lan_helper_list_and_route_are_for_registered_members_only"
    ],
-   "commit": "c977ad1"
+   "commit": "c977ad1",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "gap-archive-export-restore-content#1",
@@ -515,7 +558,8 @@
    "test": [
     "restore_sign_out_contract.rs::a_plain_restore_signs_everyone_out_with_an_unchanged_environment_key"
    ],
-   "commit": "e9c6e71, 9a5e52f"
+   "commit": "e9c6e71, 9a5e52f",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "gap-archive-export-restore-content#3",
@@ -535,7 +579,8 @@
    "test": [
     "tests.rs::actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer"
    ],
-   "commit": "3835e8d, add4812"
+   "commit": "3835e8d, add4812",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-consensus-recovery-transport#2",
@@ -546,7 +591,8 @@
    "test": [
     "tests.rs::transient_accept_errors_are_not_fatal"
    ],
-   "commit": "3835e8d"
+   "commit": "3835e8d",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-guard-to-commit-atomicity#2",
@@ -558,7 +604,8 @@
     "lore_capability_enforcement_contract.rs::a_promote_in_flight_when_the_author_is_banned_posts_no_announcement",
     "lore_waiting_contract.rs::a_change_that_waited_for_another_one_is_asked_again"
    ],
-   "commit": "fb05935, 820ac47"
+   "commit": "fb05935, 820ac47",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-guard-to-commit-atomicity#3",
@@ -570,7 +617,8 @@
     "emoji_upload_contract.rs::ban_during_body_wait_refuses_emote_publication",
     "whole_branch_review_contract.rs::a_request_begun_before_a_ban_or_a_new_key_does_not_end_after_it"
    ],
-   "commit": "c20c75e, 408e7ee"
+   "commit": "c20c75e, 408e7ee",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-guard-to-commit-atomicity#4",
@@ -581,7 +629,8 @@
    "test": [
     "project_wiki_bot_contract.rs::a_bot_post_admitted_before_disable_does_not_land_after_disable_returns"
    ],
-   "commit": "f40b859"
+   "commit": "f40b859",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-name-canonicalisation#2",
@@ -593,7 +642,8 @@
     "first_boot_onboarding.rs::profile_rename_refuses_newlines_and_invisible_characters",
     "users.rs::preflight_refuses_a_lookalike_but_replays_stored_lookalikes"
    ],
-   "commit": "4ae8e4e, 9363348"
+   "commit": "4ae8e4e, 9363348",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-name-canonicalisation#3",
@@ -615,7 +665,8 @@
    "test": [
     "audit_closing_contract.rs::an_old_sign_in_writes_under_the_name_of_now"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "seen failing before the repair on 24 December"
   },
   {
    "id": "gap-socketio-outside-rate-limit#2",
@@ -626,7 +677,8 @@
    "test": [
     "rate_limit.rs::opening_live_connections_is_limited_and_open_ones_go_on"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "gap-socketio-outside-rate-limit#4",
@@ -637,7 +689,8 @@
    "test": [
     "realtime_security_contract.rs::non_member_whiteboard_join_does_not_wait_on_the_channel_gate"
    ],
-   "commit": "eb013de"
+   "commit": "eb013de",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-tauri-ipc-boundary#1",
@@ -648,7 +701,8 @@
    "test": [
     "tailcat_proxy.rs::a_closed_door_needs_the_key"
    ],
-   "commit": "98d6861"
+   "commit": "98d6861",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "gap-tauri-ipc-boundary#2",
@@ -659,7 +713,8 @@
    "test": [
     "own_page.rs::an_outside_page_gets_nothing_in_any_window"
    ],
-   "commit": "e0700be1"
+   "commit": "e0700be1",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "gap-tauri-ipc-boundary#3",
@@ -670,7 +725,8 @@
    "test": [
     "mod.rs::release_host_cors_excludes_the_dev_origin"
    ],
-   "commit": "15f5852"
+   "commit": "15f5852",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "guest-reach#2",
@@ -681,7 +737,8 @@
    "test": [
     "whiteboard_policy_security_contract.rs::custom_member_draw_role_excludes_guest_accounts"
    ],
-   "commit": "ef0a9c7"
+   "commit": "ef0a9c7",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "guest-reach#3",
@@ -692,7 +749,8 @@
    "test": [
     "forum_guest_vote_contract.rs::guest_forum_vote_is_refused_and_not_counted"
    ],
-   "commit": "e99b284"
+   "commit": "e99b284",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "guest-reach#4",
@@ -714,7 +772,8 @@
    "test": [
     "project_assistant_contract.rs::guests_cannot_request_or_control_assistant_runs"
    ],
-   "commit": "b5a01bb"
+   "commit": "b5a01bb",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "guest-reach#6",
@@ -725,7 +784,8 @@
    "test": [
     "guest_admission_shutoff_contract.rs::closing_guest_access_signs_out_guests_with_or_without_a_socket"
    ],
-   "commit": "eafd701"
+   "commit": "eafd701",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "guest-reach#7",
@@ -736,7 +796,8 @@
    "test": [
     "project_assistant_contract.rs::guests_cannot_request_or_control_assistant_runs"
    ],
-   "commit": "b5a01bb"
+   "commit": "b5a01bb",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "identity-fields#4",
@@ -747,7 +808,8 @@
    "test": [
     "helper_resource_security_contract.rs::livekit_token_name_is_the_callers_username_not_the_body"
    ],
-   "commit": "911c408"
+   "commit": "911c408",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "lore-1#3",
@@ -758,7 +820,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::recreating_a_detached_repo_needs_lore_admin"
    ],
-   "commit": "adba6ca"
+   "commit": "adba6ca",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "lore-2#1",
@@ -769,7 +832,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::a_member_timed_out_in_the_repo_channel_cannot_write_but_can_still_read"
    ],
-   "commit": "b5639fb"
+   "commit": "b5639fb",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "lore-2#3",
@@ -780,7 +844,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::guests_cannot_change_lore_files_unless_the_setting_allows_it"
    ],
-   "commit": "302313d"
+   "commit": "302313d",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "lore-3#2",
@@ -800,7 +865,8 @@
    "test": [
     "lore_capability_enforcement_contract.rs::a_member_timed_out_in_either_channel_cannot_promote"
    ],
-   "commit": "b5639fb"
+   "commit": "b5639fb",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "lore-4#2",
@@ -811,7 +877,8 @@
    "test": [
     "lore_promote_membership_contract.rs::promote_refuses_an_attachment_of_a_deleted_message"
    ],
-   "commit": "c590da0"
+   "commit": "c590da0",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "media#3",
@@ -822,7 +889,8 @@
    "test": [
     "turn_configuration_contract.rs::bot_accounts_receive_no_turn_credentials_on_any_route"
    ],
-   "commit": "8c51bb5, f513010"
+   "commit": "8c51bb5, f513010",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "nested-ids#1",
@@ -833,7 +901,8 @@
    "test": [
     "lore_promote_membership_contract.rs::promote_refuses_a_revoked_upload"
    ],
-   "commit": "2749b23"
+   "commit": "2749b23",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "payments-1#1",
@@ -844,7 +913,8 @@
    "test": [
     "payments_projection_contract.rs::payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner"
    ],
-   "commit": "88c7fb16"
+   "commit": "88c7fb16",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "payments-2#2",
@@ -855,7 +925,8 @@
    "test": [
     "payments_projection_contract.rs::payment_blocks_on_the_owner_or_a_peer_admin_need_the_owner"
    ],
-   "commit": "88c7fb16"
+   "commit": "88c7fb16",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "policy-bypass#2",
@@ -866,7 +937,8 @@
    "test": [
     "timeout_everywhere_contract.rs::a_mute_stops_every_write_in_its_channel_and_only_there"
    ],
-   "commit": "5afd356"
+   "commit": "5afd356",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "policy-bypass#5",
@@ -877,7 +949,8 @@
    "test": [
     "realtime_security_contract.rs::staff_voice_mute_and_deafen_in_a_main_room_hold_in_its_breakout_rooms"
    ],
-   "commit": "9f77283"
+   "commit": "9f77283",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "policy-bypass#7",
@@ -889,7 +962,8 @@
     "channel_access_contract.rs::expired_messages_do_not_return_when_a_deleted_dm_is_reopened",
     "private_chat_choices_contract.rs::a_reopened_dm_holds_nothing_from_before_the_delete_on_any_way_in"
    ],
-   "commit": "d96d3e2, 3a3e82e"
+   "commit": "d96d3e2, 3a3e82e",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "project-runs#1",
@@ -900,7 +974,8 @@
    "test": [
     "project_assistant_contract.rs::only_the_requester_or_higher_staff_moves_a_run_to_another_bot"
    ],
-   "commit": "b7e3841"
+   "commit": "b7e3841",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "revocation-lifecycle#1",
@@ -912,7 +987,8 @@
     "message_delivery_contract.rs::a_channel_banned_dm_participant_receives_no_new_dm_messages",
     "message_delivery_contract.rs::a_channel_banned_group_member_is_not_rung_for_a_group_call"
    ],
-   "commit": "bca6844"
+   "commit": "bca6844",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "revocation-lifecycle#2",
@@ -923,7 +999,8 @@
    "test": [
     "realtime_security_contract.rs::attaching_a_voice_room_under_a_voice_parent_evicts_receivers_who_lose_access"
    ],
-   "commit": "d9750d0"
+   "commit": "d9750d0",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "revocation-lifecycle#3",
@@ -934,7 +1011,8 @@
    "test": [
     "realtime_security_contract.rs::group_kick_removes_the_removed_socket_from_the_group_game_room"
    ],
-   "commit": "1f286d2"
+   "commit": "1f286d2",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "revocation-lifecycle#7",
@@ -946,7 +1024,8 @@
     "livekit_removal_contract.rs::a_channel_ban_covers_the_room_and_its_breakouts",
     "livekit_removal_contract.rs::a_voice_kick_asks_for_that_one_room_only"
    ],
-   "commit": "5d1896b, 4b9f5f4"
+   "commit": "5d1896b, 4b9f5f4",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "revocation-lifecycle#8",
@@ -957,7 +1036,8 @@
    "test": [
     "realtime_security_contract.rs::a_timed_out_member_is_refused_by_a_voice_room_and_hears_nothing"
    ],
-   "commit": "0264cef"
+   "commit": "0264cef",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "role-ladder#4",
@@ -968,7 +1048,8 @@
    "test": [
     "realtime_security_contract.rs::voice_lifts_refuse_equal_or_higher_rank_and_restrictions_placed_by_others"
    ],
-   "commit": "9a238d8"
+   "commit": "9a238d8",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "role-ladder#6",
@@ -979,7 +1060,8 @@
    "test": [
     "admin_role_contract.rs::making_an_admin_needs_a_recent_owner_step_up"
    ],
-   "commit": "f85e8ff"
+   "commit": "f85e8ff",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "server-center-1#3",
@@ -990,7 +1072,8 @@
    "test": [
     "server_center_rank_contract.rs::a_reported_staff_member_cannot_open_the_report_about_them"
    ],
-   "commit": "b11b269"
+   "commit": "b11b269",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "server-center-1#4",
@@ -1010,7 +1093,8 @@
    "test": [
     "message_delivery_contract.rs::a_guest_rings_nobody_but_may_join_a_running_group_call"
    ],
-   "commit": "73cd684, fc67fb2"
+   "commit": "73cd684, fc67fb2",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-channel-ops#1",
@@ -1021,7 +1105,8 @@
    "test": [
     "realtime_security_contract.rs::moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_categories"
    ],
-   "commit": "fd32a86"
+   "commit": "fd32a86",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-dm-moderation-badges#1",
@@ -1032,7 +1117,8 @@
    "test": [
     "channel_access_contract.rs::timed_out_dm_participant_cannot_delete_the_dm"
    ],
-   "commit": "0ecee62"
+   "commit": "0ecee62",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-game#1",
@@ -1043,7 +1129,8 @@
    "test": [
     "realtime_security_contract.rs::channel_eviction_removes_the_evicted_socket_from_the_channel_game_room"
    ],
-   "commit": "7fd5a10"
+   "commit": "7fd5a10",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-game#2",
@@ -1055,7 +1142,8 @@
     "realtime_security_contract.rs::timed_out_member_cannot_create_claim_move_or_pass_in_the_channel_game",
     "realtime_security_contract.rs::unacknowledged_rules_block_game_create_and_claim"
    ],
-   "commit": "659a456"
+   "commit": "659a456",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-media-reactions-signaling-2#1",
@@ -1066,7 +1154,8 @@
    "test": [
     "realtime_security_contract.rs::recorder_disconnect_tells_only_the_call_audience_and_own_devices"
    ],
-   "commit": "4a62ae7"
+   "commit": "4a62ae7",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-media-reactions-signaling-2#3",
@@ -1077,7 +1166,8 @@
    "test": [
     "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
    ],
-   "commit": "6d174d8"
+   "commit": "6d174d8",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-messages#2",
@@ -1088,7 +1178,8 @@
    "test": [
     "staff_peer_actions_contract.rs::peer_sites_unchanged_when_off_missing_or_corrupt"
    ],
-   "commit": "44079512"
+   "commit": "44079512",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-presence-inline#1",
@@ -1099,7 +1190,8 @@
    "test": [
     "channel_access_contract.rs::invisible_account_is_absent_from_other_rosters_but_sees_itself"
    ],
-   "commit": "e10318d"
+   "commit": "e10318d",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "sio-wiring-handlers-1#2",
@@ -1110,7 +1202,8 @@
    "test": [
     "realtime_security_contract.rs::unbanning_an_administrator_is_for_the_owner"
    ],
-   "commit": "6ee22b36"
+   "commit": "6ee22b36",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "unauthenticated#6",
@@ -1121,7 +1214,8 @@
    "test": [
     "first_boot_onboarding.rs::guest_login_is_refused_until_the_owner_turns_guest_access_on"
    ],
-   "commit": "2601bda"
+   "commit": "2601bda",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "unauthenticated#7",
@@ -1143,7 +1237,8 @@
    "test": [
     "resource_ownership_contract.rs::timed_out_member_cannot_write_conversation_notes_but_can_read"
    ],
-   "commit": "c5d99dc"
+   "commit": "c5d99dc",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "workspace-present-conversion-notes#2",
@@ -1154,7 +1249,8 @@
    "test": [
     "workspace_contract.rs::presentation_owner_banned_from_channel_cannot_read_new_questions"
    ],
-   "commit": "89240d9"
+   "commit": "89240d9",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "checkpoint-jobs#1",
@@ -1176,7 +1272,8 @@
    "test": [
     "project_wiki_bot_contract.rs::bot_channel_list_counts_private_chats_without_naming_them"
    ],
-   "commit": "3f0a147"
+   "commit": "3f0a147",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "dm-privacy#9",
@@ -1187,7 +1284,8 @@
    "test": [
     "account_credential_contract.rs::staff_reset_is_recorded_and_announced_until_the_member_sets_a_password"
    ],
-   "commit": "269aa26"
+   "commit": "269aa26",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "field#1",
@@ -1198,7 +1296,8 @@
    "test": [
     "audit_closing_contract.rs::a_demoted_leader_no_longer_sees_where_people_are"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "seen failing before the repair on 24 December"
   },
   {
    "id": "gap-archive-export-restore-content#4",
@@ -1209,7 +1308,8 @@
    "test": [
     "instance_sidecars.rs::signing_key_is_never_a_sidecar"
    ],
-   "commit": "2caa109"
+   "commit": "2caa109",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "gap-consensus-recovery-transport#3",
@@ -1261,7 +1361,8 @@
     "announcement_posting_contract.rs::a_member_cannot_post_edit_or_start_threads_in_an_announcement_channel",
     "announcement_posting_contract.rs::only_staff_add_or_change_content_in_an_announcement_channel_by_rest"
    ],
-   "commit": "2d6d247, 1736cd5"
+   "commit": "2d6d247, 1736cd5",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "public-invites-addons#3",
@@ -1272,7 +1373,8 @@
    "test": [
     "workspace_contract.rs::addon_inventory_is_read_only_with_an_account_credential"
    ],
-   "commit": "9f574d5"
+   "commit": "9f574d5",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "rest-socket-parity#9",
@@ -1283,7 +1385,8 @@
    "test": [
     "realtime_security_contract.rs::live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recovers"
    ],
-   "commit": "0b8f9bc"
+   "commit": "0b8f9bc",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "server-center-2#2",
@@ -1294,7 +1397,8 @@
    "test": [
     "channel_access_contract.rs::welcome_lists_a_role_room_only_to_people_who_can_open_it_or_pick_its_role"
    ],
-   "commit": "4e3067a"
+   "commit": "4e3067a",
+   "fails_without": "taken out on purpose on 24 December, the test failed"
   },
   {
    "id": "sio-whiteboard#2",
@@ -1314,7 +1418,8 @@
    "test": [
     "blobs.rs::blob_bytes_and_meta_refuse_a_caller_with_no_credential"
    ],
-   "commit": "bf11fda"
+   "commit": "bf11fda",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "uncertain:GET /api/blobs/{hash}/meta",
@@ -1325,7 +1430,8 @@
    "test": [
     "blobs.rs::blob_bytes_and_meta_refuse_a_caller_with_no_credential"
    ],
-   "commit": "bf11fda"
+   "commit": "bf11fda",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "uncertain:GET /api/lan/discover",
@@ -1336,7 +1442,8 @@
    "test": [
     "lan_access_contract.rs::lan_helper_list_and_route_are_for_registered_members_only"
    ],
-   "commit": "c977ad1"
+   "commit": "c977ad1",
+   "fails_without": "seen failing before the repair, see fix-results.json"
   },
   {
    "id": "uncertain:socket:p2p-offer",
@@ -1347,7 +1454,8 @@
    "test": [
     "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
    ],
-   "commit": "6d174d8"
+   "commit": "6d174d8",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "uncertain:socket:p2p-answer",
@@ -1358,7 +1466,8 @@
    "test": [
     "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
    ],
-   "commit": "6d174d8"
+   "commit": "6d174d8",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "uncertain:socket:p2p-ice-candidate",
@@ -1369,7 +1478,8 @@
    "test": [
     "private_chat_choices_contract.rs::direct_file_offers_follow_the_choice_of_the_person_they_are_for"
    ],
-   "commit": "6d174d8"
+   "commit": "6d174d8",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "whole-branch-review:reports-of-admin-rooms",
@@ -1411,7 +1521,8 @@
    "test": [
     "audit_closing_contract.rs::an_album_of_a_private_chat_answers_outsiders_like_a_missing_one"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "whole-branch-review:payer-banned",
@@ -1431,7 +1542,8 @@
    "test": [
     "audit_closing_contract.rs::the_stored_call_list_shows_nobody_who_was_put_out"
    ],
-   "commit": "ba8468ce"
+   "commit": "ba8468ce",
+   "fails_without": "not repeated here; see the commit"
   },
   {
    "id": "whole-branch-review:crash-while-a-hidden-room-is-made",

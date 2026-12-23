@@ -26,9 +26,10 @@ running server with made-up accounts, and was then repaired:
 
 No way was found to read a private chat one is not in, to become an admin or the owner, or to keep a power after losing the rank.
 
-**What holds now.** Nobody goes on with something after a ban, a timeout, a sign-out or the loss of a rank. Rank works only downwards, and
-gives nothing in private chats. Bots and guests have their own, smaller rights. Each of these has tests, and for
-MUTATED of the closed findings the protection was taken out on purpose to see that its test really fails.
+**What holds now.** For the findings on this page: a ban, a timeout, a sign-out or a lost rank ends what it should end. Rank works only
+downwards, and gives nothing in private chats. Bots and guests have their own, smaller rights. Two things last a little longer on purpose: a
+password for the call relay works for up to two hours after a ban, and a former owner's bot keys work until you renew
+them (Server Center tells you). Each closed finding has a test, and for 48 findings the protection was taken out on purpose to see that its test really fails.
 
 **What is left, and why it is safe meanwhile.** Three questions wait for you. None is urgent:
 
@@ -58,7 +59,12 @@ MUTATED of the closed findings the protection was taken out on purpose to see th
   `findings.json` was not changed.
 - "The rule" means: it is meant so, and the row says who decided it. An answer of the owner is quoted by its number in
   [the plan](../plans/2026-12-08-authorization-adjudication.md#answers-to-the-numbered-questions-owner-2026-12-10).
-- MUTATION_NOTE
+- The proof of the tests: 48 findings had their protection taken out of the code in the night of this page, and their
+  tests failed. For most others the failing run before the repair is written down in `fix-results.json`. The field `fails_without` says
+  which it is for each. One finding has two locks, one behind the other (`gap-name-canonicalisation#1`: the sign-up route and the
+  database): with one gone the other still refuses.
+- A real server program was started too, with two made-up accounts over real connections: of 300 new connections at
+  once 206 were let in, and of 500 costly events of one member 57 were done in 12 seconds. Requests of others went on.
 
 ### Chosen by the agent, not by the owner
 
@@ -66,7 +72,7 @@ Each of these can be changed again without loss.
 
 - The numbers of the speed limit: 600 points saved up and 100 back each second for an account, 200 new connections at once for an
   address. Whoever is too fast waits; only far beyond that is something dropped, and the sender is told.
-- In a private chat a board's rules are ignored, also ones that were set before. They are kept in the board, not deleted.
+- In a private chat a board's rules are ignored, also ones that were set before. The next save of the board puts the ordinary rule in their place.
 - A field session goes on when its leader stops being an admin, for the people who walk. The former leader may only end it.
 - Lore goes on working in private chats made before September 2026, unless the chat is encrypted or waiting for it.
 - Somebody put out of a room is shown as gone from its stored call. The record itself is not changed.
