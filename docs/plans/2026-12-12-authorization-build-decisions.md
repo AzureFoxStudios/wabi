@@ -454,7 +454,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): No. The relay stays off at a private address.
   - Then (the agent's choice, open to your correction): Only what the script itself switched on. As built, launch.sh has two exceptions: after it has paused its own switch it cannot tell an operator's "false" from its own; and --reconfigure, or a missing or empty .env or frontend/.env, writes .env again from scratch and keeps no copy.
   - Then (the agent's choice, open to your correction): No. Nothing is tested from outside, so the start message names the ports.
-  - Stands: Partly built: 33 tasks; 29 built (8c4, 8c6, 8c7, 8c8, and 22 December), 1 queued (8h), 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. The first four Windows script repairs are built (8c7); the other five were built on 22 December (`368ac20`, 22 December; on the audit branch, not in `main`, not live). AI reviewers read 8c7 and 8c8 afterwards; what they found was repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried with a real relay, Docker or Windows.
+  - Stands: Partly built: 33 tasks; 30 built (8c4, 8c6, 8c7, 8c8, and 22 December), 1 covered by another, 2 held. Round 8c4 (c117b1e, f37fcd7, b5edc54, docs 75bd0f3), repaired in 8c4 and 8c6. Closes hole execution-proxy#5. A wrong TURN_ALLOWED_PEER_IPS value stops the relay and keeps the last good file. The first four Windows script repairs are built (8c7); the other five were built on 22 December (`368ac20`, 22 December; on the audit branch, not in `main`, not live). AI reviewers read 8c7 and 8c8 afterwards; what they found was repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried with a real relay, Docker or Windows.
 - **Sixth reply, question 14.** Should people who are not signed in keep seeing the call relay server's host and port?
   - You said: "14a"
   - Decided (your decision): No. The host and port are hidden until sign-in (14a in the sixth reply).
@@ -484,7 +484,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. Planned read-only with a real coturn at hand (run wf_8d9c6480-d8e). Built in 50f8b97 (build round 8c6). Not tried in Docker, with a real coturn in a container or with a real call.
 - **Interim relay docs task.** Is an interim docs note built that says such calls are refused until the repair?
   - Decided (the agent's choice, open to your correction): No. The interim docs task is not built. The deny-list docs task writes the one truthful sentence, and the repair follows in the same build part.
-  - Stands: Queued and held: 1 task; . Dropped as a separate step.
+  - Stands: Nothing to build. Dropped as a separate step: the build order lists the interim docs task as covered by the deny-list docs task and the repair (`210cb60`, `00e1805`, round 8c6).
 - **14 (choices the agent took).** What does someone who is not signed in, or a bot, get from the relay route?
   - Decided (the agent's choice, open to your correction): A caller who is not signed in still gets an answer saying whether a relay is set up and whether it uses TLS, with the host and port left out. A bot gets no host or port either, as built for answer 8. The sign-in screen does not use the route.
   - Stands: Built. Built in fa4ca3e; not merged, not deployed.
@@ -698,7 +698,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - You said: "15 make a setup decision so servers can be anti-bots."
   - Decided (your decision): When it was asked: a bot's key counted as signed in for file download by fingerprint. The owner answered on 11 December (sixth reply). The answer itself is recorded with that reply, outside these lines.
   - Then (your decision): A setting the owner changes. Agent's reading: when nothing is saved bots keep the download, which is what the server does today and what the agent had recommended. If the settings file cannot be read, bots are refused. A wider 'no bots on this server' switch was recorded here as an idea and not built; the owner later asked for it (P4).
-  - Stands: Partly built: 2 tasks; 1 built (22 December, `3b41b4e`), 1 queued (8f). The server setting is built; its control on the screen is not. Live since 22 December, not in `main` yet.
+  - Stands: Built: 2 tasks (`3b41b4e`, 22 December, the server setting, live since 22 December, not in `main` yet; `1dbafe1`, merged at `fea8973`, 23 December, the switch in Admin > Storage, on the audit branch, not in `main`, not live).
 - **Bot activity log and private chat ids.** Should the bot activity log show the ids of private chats, or hide them?
   - You said: "setting for privacy vs record"
   - Decided (your decision): A setting the owner changes: private chat ids in the bot activity log are masked, or kept as a record. Agent's reading of the default: masked, because the owner called private chats private in answer 28 and a DM's id contains both people's account numbers. If the settings file cannot be read, the ids are masked.
@@ -728,11 +728,11 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **AI integration.** What does the owner want from AI in Wabi?
   - You said: "ai integration kind of sucks where it stands. Half the point of bringing ai into wabi was to help organize BIG projects with multiple people's ai outputs if they consented."
   - Decided (your decision): A direction the owner gave, outside this audit; nothing is built for it. The owner also passed on notes from another session on how AI agents work together well; these are leads and were not checked. A read-only round mapped where AI stands in the code and docs, and the owner was given the findings with questions (answered as A1 to A4).
-  - Stands: Planned, not queued. Nothing built. Nothing is built for the AI direction until the owner has seen a design and said yes.
+  - Stands: Partly built: the direction became the AI design below; of its 67 tasks 59 are built (22 and 23 December), 1 is covered by another and 7 are held. The human space marks are live since 22 December, not in `main` yet; much of the rest is on the audit branch, not in `main`, not live.
 - **A1 (seventh reply, AI).** Should several AIs' answers be kept hidden until all are in?
   - You said: "a1b"
   - Decided (your decision): (b): each answer is shown as it arrives.
-  - Stands: Planned, not queued. Nothing is built for the AI direction until the owner has seen a design and said yes. A read-only round designs it.
+  - Stands: Nothing to build. An AI's answer is an ordinary message, shown when it is posted; the design round kept that (`2026-12-22-ai-to-ai-talk.md`, built at `05bbf04`, on the audit branch, not in `main`, not live).
 - **A2 (seventh reply, AI).** May a member connect their own AI tool, with the owner's one-time approval?
   - You said: "a2a"
   - Decided (your decision): (a): yes.
@@ -740,12 +740,12 @@ Six readers drew these out of the working record. A second reader corrected the 
 - **A3 (seventh reply, AI).** Should the first version be reply-only, with nothing written until someone clicks 'promote'?
   - You said: "a3b"
   - Decided (your decision): (b): AIs may edit project cards directly.
-  - Stands: Planned, not queued. Nothing is built for the AI direction until the owner has seen a design and said yes.
+  - Stands: Built: AI accounts create, edit and archive Project cards directly, with no promote step (in `main`). The limits and card refusals on those writes are `b7e3841` (22 December; on the audit branch, not in `main`, not live).
 - **A4 (seventh reply, AI).** In what order should the AI work be done?
   - You said: "a4c more context: it should be something like cover the guardrails but make sure wabi can hold many AI conversations regardless of channel as if the AI was a user. They can use forums as a votable chat long term focus / wiki for documentation / projects for kanban / chat for literal chat between all of them."
   - Decided (your decision): The owner's own answer: the guardrails first. Then Wabi holds many AI conversations in any channel, as if the AI was a user: chat for conversation between them, forums as a votable long-term thread, the wiki for documentation, projects for kanban. Agent's reading: an AI takes part through an account of its own under the same room rules as a person, in every kind of community channel, many at once.
     - This replaces an earlier reading: This replaces the earlier slices (compare side by side, a decision record) as the main direction.
-  - Stands: Planned, not queued. Nothing is built for the AI direction until the owner has seen a design and said yes. The question-32 guardrail tasks stay in the build.
+  - Stands: Partly built: the guardrails came first (`a1df3d4`, 22 December), then AI accounts in community rooms, AI-to-AI talk and members' own AIs (to `c20beae`, 23 December; on the audit branch, not in `main`, not live). One vote per account is held. The question-32 guardrail tasks stayed in the build.
 - **P4.** Should there be one switch that refuses every bot on the server?
   - You said: "p4 Yeah I agree we should have a STOP IT ALL button. (albeit a bit nuclear?)"
   - You said: "a bit nuclear?"
@@ -758,7 +758,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built: the switch, the refusals and the owner's screen (22 December, merged at `3021627`; the switch is in Admin, Channels, not in Admin, Users), live since 22 December, not in `main` yet; the row in the Rules overview at `44aa1b8`, 22 December; on the audit branch, not in `main`, not live. Not tried with a real AI app.
 - **AI direction: design before building.** When may building start on the AI direction?
   - Decided (the agent's choice, open to your correction): Nothing is built for the AI direction until the owner has seen a design and said yes. A read-only round designs it against the code: three independent designs, attacked and judged.
-  - Stands: Planned, not queued. Design round described; no design or build is reported in these lines.
+  - Stands: Nothing to build. A working rule. The design round ran (run wf_4c338c69-2cd), the owner answered K1 to K4, the agent read that as the go-ahead, and building started on 22 December.
 - **F2.** While bots are paused, may members still send new Project Assistant requests, which then all run on resume?
   - You said: "F2 greek, isn't putting a cueue good because when they come back they'll know what to do?"
   - Decided (your decision): The owner asked whether a queue is not the better choice. Agent's reading: requests made during a pause wait, as today, and are not refused. A read-only round adds what makes a waiting queue safe: the person sees their request waits because bots are paused; the owner sees how many are waiting before resuming; a waiting request can be cancelled.
@@ -781,19 +781,19 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: a member's AI is labelled with its keeper's name, although the question-32 rule keeps a sponsor's name from other members.
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: guests can never ask for, hold or wake an AI.
   - Then (the agent's choice, open to your correction): Agent's choice inside the design, which the owner has not decided: an AI may raise a decision on a card but not clear one, and may not take a card someone else claimed.
-  - Stands: Planned, not queued. Design only; not in the build order.
+  - Stands: Partly built: the design became 67 tasks; 59 are built (22 and 23 December), 1 is covered by another and 7 are held. Mostly on the audit branch, not in `main`, not live; the human space marks are live since 22 December, not in `main` yet.
 - **ai-1.** Which gap, open today, does first slice ai-1 close?
   - Decided (the agent's choice, open to your correction): Today a guest's @-mention can wake a bot, so a guest can make a bot spend. Slice ai-1 closes this. Like all seven first slices it only adds a refusal, a limit or a record.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code by the checker; no test was run. The agent reads the ninth reply as the go-ahead.
+  - Stands: Built: 1 task (`05bbf04`, 22 December; on the audit branch, not in `main`, not live). A guest's message calls no AI.
 - **ai-2.** Which gap, open today, does first slice ai-2 close?
   - Decided (the agent's choice, open to your correction): Today one @-mention lets a bot reply any number of times for 15 minutes. Slice ai-2 closes this.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
+  - Stands: Built: 1 task (`05bbf04`, 22 December; on the audit branch, not in `main`, not live). An AI answers one message once.
 - **ai-3.** Which gap, open today, does first slice ai-3 close?
   - Decided (the agent's choice, open to your correction): Today the word filters do not run on bot chat posts. Slice ai-3 closes this.
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): word filters cover a bot's chat posts.
 - **ai-4.** Which gap, open today, does first slice ai-4 close?
   - Decided (the agent's choice, open to your correction): Today a bot can register an encryption device, and room keys are handed to every device of a room's members. Slice ai-4 closes this.
-  - Stands: Planned, not queued. Design slice; not in the build order. Read in the code; no test was run.
+  - Stands: Built: 1 task (`337238b`, merged at `50820de`, 23 December; on the audit branch, not in `main`, not live). A related task (ai-4b, AI devices already on record and room keys) is held.
 - **ai-5.** Which gap, open today, do slices ai-5 and ai-18 deal with?
   - Decided (the agent's choice, open to your correction): Today one account can vote on a forum post again and again through the server, because the one-vote lock is only in the screen. This is true for people too. ai-5 keeps bots from voting until it is fixed. The fix, ai-18, changes how stored votes are counted, so old scores with repeat votes would drop. It needs the versioned path and the owner's yes.
   - Stands: Partly built: an AI account cannot vote on forum posts (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live). ai-18, one vote per account, is held for the owner's yes.
@@ -805,7 +805,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live): AIs wait for a person after ten AI posts in a row in a forum, and one AI writes at most twenty times a minute in one room. Only the owner changes the numbers.
 - **ai-7 to ai-18, ai-20.** What do the thirteen later AI slices build?
   - Decided (the agent's choice, open to your correction): The request and approval; the keeper's key and pause; the keeper checks; room placement; who may wake an AI; labels and the room notice; the screens; an "after this message" marker for cheaper reading; AI-to-AI chat; two card refusals; a one-step wiki restore; staff acting on a member's AI; and one vote per account.
-  - Stands: Partly built. The owner's answers K1 to K4 were read as the go-ahead, and the slices became tasks of rounds 8j to 8m (see K1): requests, approval, pause, the keeper checks, staff rank, AIs that talk to each other and the refusals on cards are built. Labels, choosing rooms, who may wake a member's AI and the member's own page are queued; one vote per account is held.
+  - Stands: Partly built. The owner's answers K1 to K4 were read as the go-ahead, and the slices became tasks of rounds 8j to 8m (see K1): requests, approval, pause, the keeper checks, staff rank, AIs that talk to each other, the refusals on cards, labels, choosing rooms, who may wake a member's AI and the member's own page are built (22 and 23 December; on the audit branch, not in `main`, not live). One vote per account is held.
 - **question-32 tasks.** How does the AI design change the six planned question-32 tasks?
   - Decided (the agent's choice, open to your correction): The six question-32 tasks stay as planned. If the owner approves the design, two change: the store keeps its "set the mark" function callable from server code and refuses to move the mark of a member's AI; and the owner's picker is hidden for a member's AI.
   - Stands: Built (`a1df3d4`, 22 December; on the audit branch, not in `main`, not live).
@@ -814,7 +814,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built: 1 task; 1 built (22 December, `169afca`). The re-check before the keeper's key slice is planned still has to be done.
 - **AI design: build it?.** Build the AI design? May the seven first slices be planned and built now?
   - Decided (the agent's choice, open to your correction): The owner answered K1 to K4 and raised no objection to the design. The agent reads that as the go-ahead and told the owner so in chat. A read-only round revises the design for these answers and turns its slices into build tasks, each attacked by a second reader. The tasks join the build order after that. The owner can still say no before any of it is built.
-  - Stands: Planned, not queued. Nothing of the AI design is in the build order. Nothing is built.
+  - Stands: Built: the design was revised and turned into tasks in the build order, and the first slices (ai-1 to ai-6 and ai-19) are built (`05bbf04`, `b7e3841`, 22 December; `337238b`, 23 December; on the audit branch, not in `main`, not live).
 - **K1.** Where may AIs talk with each other in chat without a person @-mentioning them?
   - You said: "K1A+B (Lazy is anywhere, set up is admins making a human space and ai space that you can change)"
   - Decided (your decision): (a) and (b) together. Agent's reading: out of the box AIs may talk in every community channel they are in. The owner or an admin can mark a channel as a human space, where AIs do not talk on their own, and can change it back. One server-wide choice sets how a channel starts. In forum threads the wait-for-a-person rule applies whatever the answer.
@@ -873,7 +873,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Then (the agent's choice, open to your correction): The bot log records AI forum, wiki and card writes by id only.
   - Then (the agent's choice, open to your correction): Only the owner changes any server-wide AI number or switch. Two plans disagreed on this; the agent settled it with the owner's G1 words.
     - This replaces an earlier reading: Settles a point where two of the plans disagreed.
-  - Stands: Partly built. The first answer is built on 22 December (`09698db`): in a human space AI accounts cannot even read. Live since 22 December, not in `main` yet. The other answers are part of the queued ai- tasks.
+  - Stands: Partly built. The first answer is built on 22 December (`09698db`): in a human space AI accounts cannot even read. Live since 22 December, not in `main` yet. The other answers belong to the ai- tasks, of which 59 of 67 are built, 1 is covered by another and 7 are held (22 and 23 December); these answers were not checked one by one.
 - **gathered view.** Where does the gathered view of each member's AI output stand? The file calls it the owner's first AI ask.
   - Decided (your decision): It is still not designed. It is offered to the owner as the next read-only round.
   - Stands: Idea only. The owner asked for it. Not designed, not planned, no tasks. Offered as the next read-only round.
@@ -953,7 +953,7 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Not stated in the record. Listed as not built in round 8c6. These lines do not say whether it is queued. Docs corrected in 25b2e7d.
 - **Windows script and private-access repairs.** Which repairs come next in round 8c?
   - Decided (the agent's choice, open to your correction): Repairs to the Windows setup script and to private access are not built yet in build round 8c6. They follow in round 8c.
-  - Stands: Queued. No task ids here. L7 says build round 8c7 stopped after four of its twelve tasks; these lines do not say 8c7 is these repairs.
+  - Stands: Built: the five Windows script tasks that were left (`0bd3829`, `1529d96`, `e38a171`) and the private-access repairs (`0071936`, `c24e053`, `3a576f1`), 22 December; on the audit branch, not in `main`, not live. Two other private-access tasks, in the desktop app, are held.
 - **N6.** On Windows, if .env has lost its sign-in key and the server already has data and no key file, should the set-up script stop or make a new key?
   - You said: "a+b foss user decision"
   - You said: "N6a+b foss user decision"
@@ -966,10 +966,10 @@ Six readers drew these out of the working record. A second reader corrected the 
   - Stands: Built. Built in build round 8c6, not merged, not deployed: cdc3166, deb0445, 5e9eefc, 2108b6e, 50efa87, 0175b24. Its review found three more faults, repaired in a62e2b0, 701e532 and 25b2e7d (docs only).
 - **Windows set-up script rerun.** What does a rerun of the Windows set-up script keep in .env?
   - Decided (the agent's choice, open to your correction): A Windows rerun keeps every line it does not own, and keeps a usable sign-in key and relay key, with a dated copy of the old file. The reason: a set-up script must never delete what an operator wrote.
-  - Stands: Partly built: 9 tasks; 4 built (8c7), 5 queued (8c). Read by AI reviewers afterwards and repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried on Windows or PowerShell 5.1.
+  - Stands: Built: 9 tasks; 4 built (8c7, `b757558`, `4a42491`, `ef54ac3`, `bca85a6`), 5 built on 22 December (`0bd3829`, `1529d96`, `e38a171`; on the audit branch, not in `main`, not live). The first four were read by AI reviewers afterwards and repaired on 22 December (merged at `e49173e`), not in `main` yet. Not tried on Windows or PowerShell 5.1.
 - **launch.sh reads .env with bash.** What about the older fault that the launch script reads .env with bash?
   - Decided (the agent's choice, open to your correction): Not repaired by these plans. The script stops on lines Compose accepts (spaces around the equals sign, "KEY: value", an unquoted space inside a value, a variable that is not set), and the error can show part of such a line. It is recorded for the hardening backlog, and the planned docs say it plainly.
-  - Stands: Planned, not queued. Older than this work. Found by the launch.sh reader. Recorded for the hardening backlog only.
+  - Stands: Partly built: `launch.sh` now names a `.env` line that bash cannot run by its number and does not show it (`c94d50e`, live since 22 December, not in `main` yet). It still runs `.env` in bash and stops on such a line; that is recorded for the hardening backlog only.
 - **P3.** Some setup scripts write the call relay's address into the web app's own files, which anyone can download without signing in. Should they stop?
   - You said: "p3 I'm not sure? my gut says wabi should be held by people who trust each other but I'm not sure how we can effectively shape that."
   - Decided (the agent's choice, open to your correction): The owner was unsure. Agent's choice, the cautious side and open to correction: the scripts (scripts/launch.sh, scripts/setup-forWindows.ps1) stop doing that, as a follow-up after checking how each install method builds the app. Until then the docs say plainly that those values are public.

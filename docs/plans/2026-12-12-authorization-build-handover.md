@@ -88,22 +88,22 @@ Six readers drew these out of the working record. A second reader corrected the 
 | Moderation, safety and reports | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | Voice and calls | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 |
 | LiveKit (experimental) | 3 | 2 | 0 | 0 | 0 | 1 | 0 | 0 |
-| The call relay | 14 | 8 | 2 | 1 | 0 | 0 | 2 | 1 |
+| The call relay | 14 | 8 | 2 | 0 | 0 | 0 | 3 | 1 |
 | DMs and groups | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | The owner's reach into private chats | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Content and files | 16 | 11 | 2 | 0 | 1 | 0 | 1 | 1 |
 | Lore and projects | 8 | 3 | 2 | 0 | 0 | 0 | 3 | 0 |
-| Bots and AIs | 40 | 18 | 9 | 0 | 0 | 11 | 0 | 2 |
+| Bots and AIs | 40 | 24 | 11 | 0 | 0 | 1 | 2 | 2 |
 | Public pages | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Hosting, backups and restore | 11 | 9 | 0 | 0 | 0 | 0 | 2 | 0 |
-| Set-up scripts | 8 | 4 | 1 | 1 | 0 | 1 | 0 | 1 |
+| Set-up scripts | 8 | 6 | 1 | 0 | 0 | 0 | 0 | 1 |
 | The emergency commands | 14 | 10 | 0 | 0 | 0 | 2 | 2 | 0 |
 | Private access and the desktop tunnel | 8 | 7 | 1 | 0 | 0 | 0 | 0 | 0 |
 | Set-up walkthrough and admin dashboard | 10 | 9 | 0 | 0 | 1 | 0 | 0 | 0 |
 | Hosting without Cloudflare | 8 | 4 | 2 | 0 | 0 | 0 | 2 | 0 |
 | How the work is run | 21 | 5 | 0 | 0 | 2 | 1 | 13 | 0 |
 | Other | 6 | 3 | 1 | 0 | 0 | 0 | 1 | 1 |
-| **All** | **289** | **206** | **22** | **2** | **4** | **16** | **30** | **9** |
+| **All** | **289** | **214** | **24** | **0** | **4** | **5** | **33** | **9** |
 
 "Built" and "queued" here count decisions, not tasks: one decision can need several tasks, and "partly built" means some of its tasks are built and some wait. "Other" covers entries the record gives no later status for, mostly choices from the first days that were left unchanged and reported.
 
