@@ -1714,6 +1714,26 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_restored_live_checkpoint_is_refused_for_its_old_sign_in_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().to_str().unwrap();
+        let database = directory.path().join("wabidb");
+        std::fs::create_dir(&database).unwrap();
+        ensure_authority_not_fenced(data).unwrap();
+        let refusal = || ensure_authority_not_fenced(data).unwrap_err().to_string();
+        // As a restore leaves it, and after somebody removed the writer fence by hand.
+        std::fs::write(database.join("live-checkpoint-v1"), "x").unwrap();
+        std::fs::write(database.join("writer-fenced-v1"), "x").unwrap();
+        assert!(refusal().contains("old sign-in key"), "{}", refusal());
+        std::fs::remove_file(database.join("writer-fenced-v1")).unwrap();
+        assert!(refusal().contains("old sign-in key"), "{}", refusal());
+        // A retired Authority is refused for its own reason.
+        std::fs::remove_file(database.join("live-checkpoint-v1")).unwrap();
+        std::fs::write(database.join("writer-fenced-v1"), "x").unwrap();
+        assert!(!refusal().contains("sign-in key") && refusal().contains("writer-fenced"), "{}", refusal());
+    }
+
+    #[test]
     fn a_sign_in_entry_refuses_only_that_sign_in() {
         let mut store = RevocationStore::default();
         store.jtis.insert(RevocationStore::sign_in_revocation_key("aaa"), u64::MAX);

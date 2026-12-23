@@ -51,7 +51,7 @@ class LiveCheckpointActivationTest(unittest.TestCase):
 
     def test_none_of_them_removes_it(self):
         for name in KNOWN:
-            text = (ROOT / name).read_text(encoding='utf-8')
+            text = (ROOT / name).read_text(encoding='utf-8').split('\n#[cfg(test)]\nmod tests')[0]
             for match in re.finditer(r'(remove_file|rename|unlink)\s*\(([^;]*)', text):
                 self.assertIsNone(NAMES.search(match.group(2)), f'{name} lifts the guard: {match.group(0)}')
             # Also through a variable, within the function that names the guard.

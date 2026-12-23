@@ -63,7 +63,9 @@
 
 	let loggedIn = false;
 	/** Why the person is on the sign-in page when it was not their choice, or what their sign-out could not do: a text key. */
+	let loginNoticeKey = '';
 	let loginNotice = '';
+	$: loginNotice = loginNoticeKey ? $_(loginNoticeKey) : '';
 	let isInitialLoad = true;
 	let isBootstrapping = true;
 
@@ -228,7 +230,7 @@
 				clearStoredIdentity();
 				if (errorType === 'guest_ended') {
 					localStorage.removeItem('wabi_has_logged_in');
-					loginNotice = 'login.guest_visit_ended';
+					loginNoticeKey = 'login.guest_visit_ended';
 				}
 
 				pendingPostLoginProfileImportCheck = false;
@@ -429,7 +431,7 @@
 		const stopWatchingSignOut = onAuthSessionCleared((server) => {
 			if (!loggedIn || server !== normalizeServerUrl(getApiBase())) return;
 			leaveApp();
-			loginNotice = 'app_page.signed_out_in_another_tab';
+			loginNoticeKey = 'app_page.signed_out_in_another_tab';
 		});
 
 		return () => {
@@ -489,7 +491,7 @@
 		const { username, token, authMethod, mustChangePassword } = event.detail;
 		staffResetAt = event.detail.staffPasswordResetAt ?? null;
 		newlyRegistered = event.detail.newlyRegistered === true;
-		loginNotice = '';
+		loginNoticeKey = '';
 		setTemporaryGuestSession(authMethod === 'guest');
 		setStoredUsername(username);
 
@@ -552,12 +554,12 @@
 		// devices. Server and token are captured before this browser forgets them;
 		// the screen signs out at once and never waits for the answer.
 		const guest = isTemporaryGuestSession();
-		loginNotice = '';
+		loginNoticeKey = '';
 		void endSignInOnServer(getApiBase(), getAuthToken()).then((result) => {
 			const warning = signOutWarningKey(result, guest);
 			if (!warning) return;
 			if (loggedIn) showToast($_(warning), 'warning', 15_000);
-			else loginNotice = warning;
+			else loginNoticeKey = warning;
 		});
 
 		leaveApp();
@@ -617,10 +619,10 @@
 	{#if !loggedIn || !LayoutRouterCmp}
 		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
 		{#if isInitialLoad}
-			<Login on:login={handleLogin} notice={loginNotice ? $_(loginNotice) : ''} />
+			<Login on:login={handleLogin} notice={loginNotice} />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
-				<Login on:login={handleLogin} notice={loginNotice ? $_(loginNotice) : ''} />
+				<Login on:login={handleLogin} notice={loginNotice} />
 			</div>
 		{/if}
 	{:else}
