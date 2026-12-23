@@ -218,17 +218,17 @@
 {/if}
 
 <style>
-	.bots-paused { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); font: 400 calc(13.5px * var(--w-fs, 1))/1.5 var(--w-sans); color: var(--w-text); }
+	.bots-paused { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); font: var(--w-t-small); color: var(--w-text); }
 	.is-paused { border-color: color-mix(in srgb, var(--w-warn) 60%, transparent); }
 	.bots-paused > .w-srow { padding-top: 0; }
-	h3 { margin: 0; font: 600 calc(16px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
+	h3 { margin: 0; font: var(--w-t-heading); color: var(--w-text); }
 	p { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
 	.state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--w-text); }
 	.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--w-ok); }
 	.is-paused .dot { background: var(--w-warn); }
 	.when { color: var(--w-mute); }
 	.is-error { color: var(--w-danger); }
-	form { display: grid; gap: 10px; padding: 14px; border: var(--w-bw, 1px) solid var(--w-line-strong); border-radius: calc(10px * var(--w-rs, 1)); background: var(--w-bg); }
+	form { display: grid; gap: 10px; padding: 14px; border: var(--w-bw) solid var(--w-line-strong); border-radius: var(--radius-md); background: var(--w-bg); }
 	.question { font-weight: 600; color: var(--w-text); }
 	.question, .news { outline: none; }
 	.lines { display: grid; gap: 8px; }
@@ -237,7 +237,7 @@
 	input { max-width: 24rem; }
 	.choices { display: flex; flex-wrap: wrap; gap: 10px; }
 	.news:not(:has(p)) { display: none; }
-	summary { width: fit-content; cursor: pointer; color: var(--w-mute); border-radius: calc(6px * var(--w-rs, 1)); }
+	summary { width: fit-content; cursor: pointer; color: var(--w-mute); border-radius: var(--radius-inner); }
 	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	ul { display: grid; gap: 6px; margin: 8px 0 0; padding-inline-start: 18px; color: var(--w-mute); }
 	@media (max-width: 640px) {

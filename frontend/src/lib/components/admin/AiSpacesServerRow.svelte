@@ -151,8 +151,8 @@
 <style>
 	.ai-row { display: grid; gap: 10px; padding: 24px 0; border-top: var(--w-bw) solid var(--w-line); }
 	.ai-row > .w-btn { justify-self: start; }
-	h3 { margin: 0; font: 600 calc(18px * var(--w-fs, 1))/1.2 var(--w-serif); color: var(--w-text); }
-	.ai-note { margin: 0; color: var(--w-mute); font: 400 calc(13px * var(--w-fs, 1))/1.5 var(--w-sans); }
+	h3 { margin: 0; font: var(--w-t-heading); color: var(--w-text); }
+	.ai-note { margin: 0; color: var(--w-mute); font: var(--w-t-small); }
 	.ai-note.is-error { color: var(--w-danger); }
-	.ai-fact { color: var(--w-text); font: 500 calc(13.5px * var(--w-fs, 1)) var(--w-sans); }
+	.ai-fact { color: var(--w-text); font: var(--w-t-label-sm); }
 </style>
