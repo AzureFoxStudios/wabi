@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { wikiRevisionCaption } from '$lib/wikiHelpers';
 	import { findWikiAuthor, formatWikiTime, type WikiRevision } from '$lib/wikiStore';
 
 	export let revisions: WikiRevision[] = [];
@@ -22,15 +23,16 @@
 			</div>
 		{:else}
 			{#each revisions as revision (revision.revisionId)}
+				{@const caption = wikiRevisionCaption(revision, (id) => findWikiAuthor(id)?.username, formatWikiTime, $_)}
 				<button
 					type="button"
 					class="wiki-drawer-item"
 					class:active={revision.revisionId === activeRevisionId}
 					on:click={() => onSelectRevision?.(revision)}
 				>
-					<div class="wiki-drawer-item-time">{formatWikiTime(revision.createdAtMicros)}</div>
+					<div class="wiki-drawer-item-time">{caption.when}</div>
 					<div class="wiki-drawer-item-editor">
-						{findWikiAuthor(revision.editorUserId)?.username || `User #${revision.editorUserId}`}
+						{caption.who}
 					</div>
 					{#if revision.summary}
 						<div class="wiki-drawer-item-summary">{revision.summary}</div>

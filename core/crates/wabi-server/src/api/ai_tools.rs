@@ -548,6 +548,15 @@ mod tests {
         for sentence in [ROOM_NEEDED, ROOM_NOT_OPEN, ROOM_TRUST, NO_THREAD, CARD_ROOMS] {
             assert!(connector.contains(sentence), "{sentence}");
         }
+        // What an AI is told when it has to wait or would overrule a person, in the helper and in
+        // the Node connector.
+        let node = std::fs::read_to_string(helper.join("../../scripts/wabi-project-mcp.mjs")).unwrap();
+        for sentence in [
+            crate::bot_surface_limits::WAIT_IN_THREAD, crate::bot_surface_limits::WAIT_FOR_THREAD, crate::bot_surface_limits::WRITE_LIMIT,
+            project_tasks::DECISION_OF_PEOPLE, project_tasks::CARD_OF_ANOTHER, project_tasks::CLOSING_OF_PEOPLE,
+        ] {
+            assert!(connector.contains(&format!("\"{sentence}\"")) && node.contains(&format!("'{sentence}'")), "{sentence}");
+        }
     }
 
     #[test]

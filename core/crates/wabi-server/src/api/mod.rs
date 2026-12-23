@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod ai_connect;
 pub(crate) mod ai_private_chat;
 mod ai_tools;
+pub mod bot_sponsors;
 pub mod bots;
 pub mod cad;
 pub mod calls;

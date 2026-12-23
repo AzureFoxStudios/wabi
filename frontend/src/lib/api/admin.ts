@@ -35,6 +35,7 @@ export type AdminPolicyKey =
 	| 'bot_activity_log'
 	| 'bot_wake'
 	| 'ai_conversation_limits'
+	| 'bot_surface_limits'
 	| 'call_helper_machines'
 	| 'safety_rules_for_admins'
 	| 'guest_profile_images'

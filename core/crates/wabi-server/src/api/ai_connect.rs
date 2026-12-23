@@ -253,7 +253,7 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                     Reach::WholeServer => true,
                 };
                 if old.origin == origin && bot_works(&state, &old).await? && in_place {
-                    return Ok(old);
+                    return Ok((old, false));
                 }
                 // Its bot was disabled, taken out or the address changed: start again.
                 state.bot_registry.disable(old.bot_user_id).await?;
@@ -291,14 +291,19 @@ async fn make(state: Arc<AppState>, auth: AuthUser, headers: HeaderMap, app: AiA
                 let _ = state.bot_registry.disable(bot_user_id).await;
                 return Err(error);
             }
-            if let Some(channel) = &project {
-                state.bot_policy.record(AuditEvent::new(bot_user_id, "channel_granted").channel(&channel.channel_id).actor(actor)).await;
-            }
-            Ok(connection)
+            Ok((connection, true))
         })
         .await;
     drop(grants);
-    Ok(Json(view(&connection?)))
+    let (connection, new) = connection?;
+    // The locks are gone: the log may be busy.
+    if new {
+        state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "created").actor(actor)).await;
+        if let Reach::Project(channel) = &connection.reach {
+            state.bot_policy.record(AuditEvent::new(connection.bot_user_id, "channel_granted").channel(channel).actor(actor)).await;
+        }
+    }
+    Ok(Json(view(&connection)))
 }
 
 /// An audit entry about a connection, naming its Project if it is for one.

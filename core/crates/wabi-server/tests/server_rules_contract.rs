@@ -417,6 +417,7 @@ async fn a_hand_edited_email_check_is_shown_as_refusing() {
 /// what it says when the file or the value cannot be read.
 fn policy_rules() -> Vec<(&'static str, &'static str, Value, Value, Value)> {
     let limits = json!({"chainDepth": 3, "floorPosts": 4, "roomPostsPerMinute": 5, "serverPostsPerMinute": 6});
+    let surface = json!({"forumWaitAfter": 7, "writesPerMinutePerRoom": 8});
     vec![
         ("staff_peer_actions", "staff_peer_actions", json!({"adminsOnAdmins": true}), json!("on"), json!("off")),
         ("report_handling", "report_handling", json!({"moderatorsHandle": false}), json!("admins_only"), json!("admins_only")),
@@ -436,6 +437,8 @@ fn policy_rules() -> Vec<(&'static str, &'static str, Value, Value, Value)> {
         ("ai_floor_posts", "ai_conversation_limits", limits.clone(), json!(4), json!(1)),
         ("ai_room_posts", "ai_conversation_limits", limits.clone(), json!(5), json!(1)),
         ("ai_server_posts", "ai_conversation_limits", limits, json!(6), json!(1)),
+        ("ai_forum_wait", "bot_surface_limits", surface.clone(), json!(7), json!(1)),
+        ("ai_room_writes", "bot_surface_limits", surface, json!(8), json!(1)),
     ]
 }
 

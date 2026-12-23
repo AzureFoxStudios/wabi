@@ -147,6 +147,8 @@ in `blockedByCodes`:
 | `ai_floor_posts` | `10` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_room_posts` | `6` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
 | `ai_server_posts` | `30` | `admin_policies.json#ai_conversation_limits` | `ai_talk_policy` | the owner | `admin:ai` |
+| `ai_forum_wait` | `10` | `admin_policies.json#bot_surface_limits` | `current` | the owner | `admin:ai` |
+| `ai_room_writes` | `20` | `admin_policies.json#bot_surface_limits` | `current` | the owner | `admin:ai` |
 | `bot_blob_downloads` | `on` | `admin_policies.json#bot_blob_downloads` | `bot_blob_downloads_allowed` | the owner | none yet |
 | `bot_activity_log` | `masked` | `admin_policies.json#bot_activity_log` | `bot_log_keeps_private_chat_ids` | the owner | `admin:privacy` |
 | `payments` | `on` | `admin_policies.json#payments_access` | `load_access_policy` | the owner and admins | `admin:payments` |
@@ -165,7 +167,7 @@ Not a rule, so without a row. The page names these under "Also set elsewhere":
 | Reason | Means | What |
 |---|---|---|
 | `content` | text, pictures or an address, not a rule | `server_identity`, `translator` |
-| `per_item` | set for one room, person, bot, machine or invitation | `room_gates`, `community_roles`, `room_retention`, `voice_rooms`, `room_ai_marks`, `bot_rooms`, `ai_connections`, `invitations`, `lore_roles`, `service_roles`, `private_access_devices`, `payment_blocks`, `community_entry_points`, `personal_choices` |
+| `per_item` | set for one room, person, bot, machine or invitation | `room_gates`, `community_roles`, `room_retention`, `voice_rooms`, `room_ai_marks`, `bot_rooms`, `bot_sponsors`, `ai_connections`, `invitations`, `lore_roles`, `service_roles`, `private_access_devices`, `payment_blocks`, `community_entry_points`, `personal_choices` |
 | `server_machine` | set where the server runs | `server_machine` |
 | `not_enforced` | saved, and nothing in the server acts on it | `size_limits`, `community_nodes`, `runtime_tuning`, `filter_flag_room`, `donations` |
 
@@ -177,9 +179,10 @@ server started. Only the server's log says so.
 that enforces it, or a line with a reason. `every_setting_has_a_row_or_a_reason` reads the
 setting names out of the code and fails otherwise, and `scripts/tests/test_rules_overview_docs.py`
 keeps the tables here equal to the list. How to add one:
-[the design](../plans/2026-12-22-rules-overview.md#adding-a-rule). Two tasks that are not
-built would each add a server-wide rule: `q32-g2-bot-sponsor-store-and-routes` and
-`q45-tunnel-closed-by-default-with-a-local-switch`.
+[the design](../plans/2026-12-22-rules-overview.md#adding-a-rule). One task that is not
+built would add a server-wide rule: `q45-tunnel-closed-by-default-with-a-local-switch`.
+`q32-g2-bot-sponsor-store-and-routes` was built on `claude/ai-guardrails` as a setting for each bot
+(`bot_sponsors` above), not as a server-wide rule.
 
 ## Human spaces and AI spaces
 
@@ -245,8 +248,12 @@ Server Center › AI. Admins read them.
 |---|---|---|---|
 | `bot_wake` | `ownerBotsWakeEachOther` | on | off |
 | `ai_conversation_limits` | `chainDepth` and `floorPosts` (1 to 100), `roomPostsPerMinute` and `serverPostsPerMinute` (1 to 600) | 10, 10, 6, 30 | 1 each |
+| `bot_surface_limits` (forums, wikis and cards) | `forumWaitAfter` (1 to 100), `writesPerMinutePerRoom` (1 to 600) | 10, 20 | 1 each (unreadable or malformed) |
 
-- They matter only in a community room that has its **own** mark "AI space". A room that is
+- `bot_surface_limits` holds in every room, for every AI account, also in Project Assistant requests
+  (on the audit branch only). The usual numbers are the builder's choice, not the owner's. What each does is in the
+  [security model](../SECURITY-MODEL.md).
+- The other two matter only in a community room that has its **own** mark "AI space". A room that is
   an AI space because it follows the server, or a voice room, is not marked. This is the one
   place where the two differ.
 - A mark set before this was built counts. Admins may set marks while `ai_space_marking` is on.

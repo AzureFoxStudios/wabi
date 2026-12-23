@@ -47,7 +47,7 @@
 	import { forumShareItems } from '$lib/forumMenus';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages, wikiRevisionCaption } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -997,7 +997,7 @@
 							{#if viewRevision}
 								<div class="wiki-revision-banner" role="status">
 									<Icon name="history" size={16} />
-									<span class="wiki-revision-words">Viewing the version from {formatWikiTime(viewRevision.createdAtMicros)}</span>
+									<span class="wiki-revision-words">{wikiRevisionCaption(viewRevision, () => undefined, formatWikiTime, $_).banner}</span>
 									<button type="button" class="w-btn w-btn--sm" on:click={() => viewRevision && handleRestoreRevision(viewRevision)}>{$_('wiki.restore_version')}</button>
 									<button type="button" class="w-btn w-btn--sm w-btn--quiet" on:click={handleDismissRevision}>{$_('wiki.back_to_current')}</button>
 								</div>

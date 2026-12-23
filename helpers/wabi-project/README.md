@@ -195,6 +195,18 @@ Cancellation, pause, takeover and addon disable prevent further model work or
 step submission. An uncertain step is reloaded from Authority before a possible
 failure report; it is never retried. Authority remains the final write fence.
 
+### When Wabi says the AI writes too much
+
+A card or wiki step over the room's limit is answered with 429 and changes nothing.
+The worker waits ten seconds and sends the same step again. It does not ask your AI
+again for that. When its two minutes with the request are nearly over it lets go of it without
+reporting a failure, and the request stays "running" until a project member resumes it. A server without this
+limit never sends that answer.
+
+When your bot is marked as paid for by a member, Wabi gives the worker only the
+requests that this member made or allowed. A request that is no longer allowed is
+paused on the server, and the worker does not call your AI for it again.
+
 ### While the server's owner has paused all bots
 
 The server's owner can pause every bot at once. Nothing is deleted, and the bot

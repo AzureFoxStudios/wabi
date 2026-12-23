@@ -45,6 +45,7 @@ const TOKENS: &[&str] = &[
     "may_lift_block(",
     "may_change_keys(",
     "require_bypass_rank(",
+    "may_move_run(",
     "member_timeout_access(",
     "member_timeout_lift_check(",
 ];
@@ -93,6 +94,11 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("api/payments/intents.rs", "confirm_intent", "may_act_on(", Strict),
     ("api/payments/intents.rs", "reject_intent", "may_act_on(", Strict),
     ("api/project_runs.rs", "control", ".outranks(", Strict),
+    // Sending a request on to another bot (question 32): strict, no peer switch.
+    ("api/project_runs.rs", "control", "may_move_run(", Strict),
+    ("api/project_runs.rs", "list", "may_move_run(", Strict),
+    ("api/project_runs.rs", "may_move_run", ".outranks(", Strict),
+    ("api/project_runs.rs", "may_move_run", "may_move_run(", Def),
     ("api/project_runs.rs", "step", "require_bypass_rank(", Strict),
     ("api/server_center.rs", "add_staff_comment", ".outranks(", Strict),
     ("api/server_center.rs", "apply_report_action", ".outranks(", Peer("ChannelRestriction")),

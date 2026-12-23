@@ -155,6 +155,33 @@ test('registered worker stops before a model call when the addon is disabled',as
 });
 const paused=()=>new Response(JSON.stringify({error:BOTS_PAUSED_MESSAGE,type:'Forbidden'}),{status:403,headers:{'Content-Type':'application/json'}});
 const enrolled={...config,workerId:'6f9619ff-8b86-4d01-b42d-00cf4fc964ff',workerName:'Computer'};
+test('a step over the write limit is sent again as it was, and the AI is asked once',async()=>{
+ let run={runId:'run_a',revision:1,attempt:0,status:'queued',mode:'work',prompt:'Create a card',steps:[],leaseUntilMicros:Date.now()*1000+120_000_000};const steps=[];let providers=0;
+ const fetcher=async(url,options)=>{
+  if(url.startsWith(config.provider)){providers++;return response({choices:[{message:{content:providers===1?'{"tool":"create_card","arguments":{"title":"T"}}':'{"tool":"complete","arguments":{"reply":"Done"}}'}}]});}
+  if(url.endsWith('/runs'))return response({runs:[run]});
+  if(url.endsWith('/claim')){run={...run,status:'running',revision:2,attempt:1};return response(run);}
+  const body=JSON.parse(options.body);steps.push(body);
+  if(steps.length<4)return new Response('{"error":"later"}',{status:429});
+  run={...run,revision:run.revision+1,status:body.tool==='complete'?'completed':'running'};return response(run);
+ };
+ const said=[];const done=await runWorker(config,{once:true,fetcher,limitDelayMs:1,onProgress:e=>said.push(e.status)});
+ assert.equal(done.status,'completed');assert.equal(providers,2);assert.deepEqual(steps.map(s=>s.tool),['create_card','create_card','create_card','create_card','complete']);
+ assert.equal(new Set(steps.slice(0,4).map(s=>JSON.stringify(s))).size,1,'another operation could be done twice');
+ assert.equal(said.filter(s=>s==='waiting_for_write_limit').length,3);
+});
+test('a limit that outlasts the attempt leaves the run as it is, not failed',async()=>{
+ let run={runId:'run_a',revision:1,attempt:0,status:'queued',mode:'work',prompt:'Create a card',steps:[],leaseUntilMicros:Date.now()*1000+300_000};const tools=[];
+ const fetcher=async(url,options)=>{
+  if(url.startsWith(config.provider))return response({choices:[{message:{content:'{"tool":"create_card","arguments":{"title":"T"}}'}}]});
+  if(url.endsWith('/runs'))return response({runs:[run]});
+  if(url.endsWith('/claim')){run={...run,status:'running',revision:2,attempt:1};return response(run);}
+  tools.push(JSON.parse(options.body).tool);return new Response('{"error":"later"}',{status:429});
+ };
+ const said=[];
+ await assert.rejects(runWorker(config,{once:true,fetcher,limitDelayMs:100,onProgress:e=>said.push(e.status)}),/write limit/);
+ assert(tools.length>1&&tools.every(tool=>tool==='create_card'),JSON.stringify(tools));assert.equal(said.at(-1),'stopped_at_write_limit');
+});
 test('a paused server is waited out, and a request queued meanwhile is done after the resume',async()=>{
  const stop=AbortSignal.timeout(5000), controller=new AbortController(), said=[];
  let run={runId:'run_a',revision:1,attempt:0,status:'queued',mode:'chat',prompt:'Hello',steps:[],leaseUntilMicros:Date.now()*1000+120_000_000},registrations=0,lists=0,providers=0;

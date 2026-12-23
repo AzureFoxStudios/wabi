@@ -771,6 +771,7 @@ fn policy_default(key: &str) -> Value {
         "bot_activity_log" => json!({ "keepPrivateChatIds": false }),
         "bot_wake" => json!({ "ownerBotsWakeEachOther": true }),
         "ai_conversation_limits" => json!(crate::bot_conversation::Limits::DEFAULT),
+        "bot_surface_limits" => json!(crate::bot_surface_limits::Limits::DEFAULT),
         "safety_rules_for_admins" => json!({ "mode": "skip" }),
         "guest_profile_images" => json!({ "guestImagesAllowed": true }),
         "call_helper_machines" => json!({ "adminsMayAdd": true }),
@@ -857,6 +858,7 @@ fn is_valid_policy_key(key: &str) -> bool {
             | "bot_activity_log"
             | "bot_wake"
             | "ai_conversation_limits"
+            | "bot_surface_limits"
             | "safety_rules_for_admins"
             | "guest_profile_images"
             | "guest_default_media"
@@ -1517,7 +1519,7 @@ async fn save_policy(
     }
     // The owner check for the switch runs before the body is read, so a
     // non-owner gets the same refusal whatever the body is.
-    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling");
+    let owner_only = matches!(key.as_str(), "staff_peer_actions" | "ai_space_marking" | "bot_blob_downloads" | "bots_paused" | "bot_activity_log" | "bot_wake" | "ai_conversation_limits" | "bot_surface_limits" | "guest_profile_images" | "call_helper_machines" | "channel_deletion" | "account_names" | "safety_rules_for_admins" | "report_handling");
     if owner_only && !state.is_owner(actor).await {
         return json_error(
             StatusCode::FORBIDDEN,
@@ -1713,6 +1715,21 @@ async fn save_policy(
             return policy_unavailable(&error);
         }
         tracing::info!(actor, %key, %value, "setting for AIs that answer each other saved");
+        return Json(json!({ "key": key, "config": value })).into_response();
+    }
+    if key == "bot_surface_limits" {
+        // Two fields and no other.
+        let exact = input.config.as_object().is_some_and(|fields| fields.len() == 2);
+        let Some(limits) = crate::bot_surface_limits::Limits::read(&input.config).filter(|_| exact) else {
+            return json_error(StatusCode::BAD_REQUEST, "Send forumWaitAfter from 1 to 100 and writesPerMinutePerRoom from 1 to 600");
+        };
+        let mut value = json!(limits);
+        value["changedBy"] = json!(actor);
+        value["changedAt"] = json!(chrono::Utc::now().to_rfc3339());
+        if let Err(error) = store.write().await.set(key.clone(), value.clone()) {
+            return policy_unavailable(&error);
+        }
+        tracing::info!(actor, %value, "limits for what AIs write outside chat saved");
         return Json(json!({ "key": key, "config": value })).into_response();
     }
     if key == "safety_rules_for_admins" {

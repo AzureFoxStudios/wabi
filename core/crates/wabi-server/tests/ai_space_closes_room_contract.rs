@@ -57,6 +57,11 @@ async fn an_ai_account_is_refused_everywhere_in_a_human_space_and_people_are_not
     for (method, path, body) in calls(&r) {
         for credential in [&member, &s.bot_key] {
             let (status, answer) = s.call(method, &path, credential, body.clone()).await;
+            // A bot's vote is refused everywhere, for its own reason.
+            if path.ends_with("/vote") && *credential == s.bot_key {
+                assert!(status == StatusCode::FORBIDDEN && answer.to_string().contains("cannot vote"), "{answer}");
+                continue;
+            }
             assert_eq!(status, StatusCode::OK, "AI space, {method} {path}: {answer}");
         }
     }

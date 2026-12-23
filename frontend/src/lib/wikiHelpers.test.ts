@@ -5,6 +5,7 @@ import {
 	buildWikiTree,
 	canDeleteWikiPage,
 	wikiChildPages,
+	wikiRevisionCaption,
 	extractWikiHeadings,
 	formatWikiCitationMarkdown,
 	getWikiBreadcrumbs,
@@ -242,5 +243,27 @@ describe('deleting a wiki page', () => {
 		expect(handler.indexOf('await confirmAction(')).toBeGreaterThan(-1);
 		expect(handler.indexOf('await confirmAction(')).toBeLessThan(handler.indexOf('await deleteWikiPage('));
 		expect(source).toContain('...(canDeletePage ? [');
+	});
+});
+
+describe('kept versions say who replaced them', () => {
+	const texts = Object.fromEntries(['en', 'es', 'th'].map((locale) => [locale, JSON.parse(readFileSync(join(import.meta.dir, `i18n/locales/${locale}.json`), 'utf8')).wiki]));
+	const say = (locale: string) => (key: string, { values }: { values: Record<string, string | number> }) =>
+		String(texts[locale][key.replace('wiki.', '')]).replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+	const caption = (locale: string, editorUserId: number) =>
+		wikiRevisionCaption({ editorUserId, createdAtMicros: 7 }, (id) => (id === 9 ? 'helper-bot' : undefined), (micros) => `T${micros}`, say(locale));
+
+	test('the name is the editor that came after, and the time is when it ended', () => {
+		expect(caption('en', 9)).toEqual({ who: 'Replaced by helper-bot', when: 'Until T7', banner: 'Viewing the version that was replaced on T7' });
+		expect(caption('en', 8).who).toBe('Replaced by User #8');
+		for (const locale of ['es', 'th']) {
+			const { who, when, banner } = caption(locale, 9);
+			expect(who).toContain('helper-bot');
+			for (const text of [when, banner]) expect(text).toContain('T7');
+			expect(who).not.toContain('Replaced');
+		}
+	});
+	test('both places on the screen use it', () => {
+		for (const file of ['WikiRevisionDrawer', 'WikiChannel']) expect(readFileSync(join(import.meta.dir, `components/${file}.svelte`), 'utf8')).toContain('wikiRevisionCaption(');
 	});
 });
