@@ -4,6 +4,7 @@
  * carries a session.
  */
 import { isDesktopTauri } from '$lib/tauri-platform';
+import type { NativeExportInput } from '$lib/workspaces/fileExportCore';
 
 export type ToMain =
 	/** `account`: whose window it is, once it has a token. */
@@ -12,10 +13,16 @@ export type ToMain =
 	| { type: 'dock'; id: string }
 	/** Something in the window opens in center stage (a conversation, a channel, a note), which is here. */
 	| { type: 'navigate'; id: string; detail: { view: string; channelId?: string; scopeId?: string; noteId?: string } }
+	/** Desktop: ask for the save window. Only the main window may (own_page.rs), and the person still picks the place. */
+	| { type: 'save'; id: string; request: number; input: NativeExportInput }
 	| { type: 'bye'; id: string };
 export type ToWindow =
 	| { type: 'token'; request: number; token: string | null; ended: boolean; guest: boolean }
 	| { type: 'ended'; server: string }
+	/** The save window is asked for. The person may take any time over it. */
+	| { type: 'saving'; request: number }
+	/** What the app answered, or null when it refused. */
+	| { type: 'saved'; request: number; result: unknown }
 	/** The main window shows another server. */
 	| { type: 'elsewhere' }
 	| { type: 'close' };
