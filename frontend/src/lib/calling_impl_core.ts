@@ -38,9 +38,9 @@ export {
 	screenShareTargetsCurrent,
 	rejectScreenShare
 } from './callingScreenShare';
-import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare } from './callingScreenShare';
+import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
-	acceptAnswer, acceptOffer, changesConnection, describe, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, word,
+	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
 } from './callNegotiation';
 import { connectWithFallback, refuseEmptyChain, COMMUNITY_VOICE_P2P_REFUSAL, type CallSurface } from './callingFallback';
@@ -279,7 +279,7 @@ let directRouteContext: { socket: Socket; displayName: string } | null = null;
 const directRoutes = new DirectRouteTracker({
 	switchToRelay: (peerId, byPeer) => { void moveDirectCallToRelay(peerId, byPeer); },
 	notifyPeer: (peerId, route) => {
-		const socket = directRouteContext?.socket;
+		const socket = directRouteContext && liveSocket(directRouteContext.socket);
 		if (socket?.connected) socket.emit('call-route-change', { targetId: peerId, route });
 	},
 	directOnlyFailed: (peerId) => {
@@ -316,6 +316,7 @@ function beginDirectRoute(socket: Socket, peerId: string, plan: DirectRoutePlan,
 function endDirectRoute(): void {
 	directRoutes.end();
 	directRouteContext = null;
+	relayMoveWaits = null;
 }
 
 /**
@@ -341,6 +342,16 @@ export function handleDirectRouteChange(senderId: string, route: unknown): void 
 	if (directCallCurrent(senderId)) directRoutes.peerSwitched(senderId, route);
 }
 
+/** The direct way was lost while the connection to the server was gone too: move once it is back. */
+let relayMoveWaits: string | null = null;
+function finishRelayMove(socket: Socket): void {
+	const peerId = relayMoveWaits;
+	relayMoveWaits = null;
+	if (!peerId || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
+	socket.emit('call-route-change', { targetId: peerId, route: 'wabidb' });
+	void moveDirectCallToRelay(peerId, false);
+}
+
 /**
  * Direct could not connect, or the other side already moved: continue the same
  * call through this server's relay. Both sides do this, so they meet on the
@@ -349,7 +360,9 @@ export function handleDirectRouteChange(senderId: string, route: unknown): void 
 async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<void> {
 	const context = directRouteContext;
 	if (!context) return;
-	const { socket, displayName } = context;
+	const { displayName } = context;
+	const socket = liveSocket(context.socket);
+	if (!socket.connected) { relayMoveWaits = directCallCurrent(peerId) ? peerId : null; return; } // finishRelayMove does it
 	const socketId = socket.id;
 	const current = () => directRouteContext === context && directCallCurrent(peerId) &&
 		directRoutes.routeFor(peerId) === 'wabidb' && socket.connected && socket.id === socketId;
@@ -393,6 +406,8 @@ type GroupCallRun = {
 	operation: Promise<MediaStream>; entering?: Promise<void>;
 	established: boolean; cameraTracks: Set<MediaStreamTrack>; disconnected: () => void;
 	suspended: boolean; membershipRevision: string; name: string; localName: string;
+	/** Answers a ring, rather than starting the call. */
+	answers?: boolean;
 };
 let groupCallRun: GroupCallRun | null = null;
 const outgoingRingDeadline = new OutgoingRingDeadline();
@@ -538,7 +553,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 
 registerCallSocketOwner({
 	disconnected: socket => { suspendGroupCall(socket); suspendVoiceCalls(socket); },
-	initialized: async socket => { repeatDirectWords(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
+	initialized: async socket => { repeatDirectWords(socket); finishRelayMove(socket); await Promise.all([resumeGroupCall(socket), resumeVoiceCalls(socket)]); }
 });
 
 initLivekitDeps({
@@ -669,7 +684,16 @@ async function flushIceCandidateQueue(key: string): Promise<void> {
 // Peer Connection Management
 // ============================================================================
 
+/** The app makes a new socket at each reconnect: this is the one to the same server that works now. */
+function liveSocket(socket: Socket): Socket {
+	if (socket.connected) return socket;
+	const now = getSocket();
+	const address = (one: Socket) => (one.io as unknown as { uri?: string } | undefined)?.uri;
+	return now?.connected && address(now) === address(socket) ? now : socket;
+}
+
 function stopNegotiating(state: PeerConnectionState): void {
+	state.close?.();
 	clearTimeout(state.answerTimer);
 	clearTimeout(state.recoveryTimer);
 }
@@ -708,6 +732,7 @@ function createPeerConnection(
 		hasRemoteDescription: false
 	};
 
+	watchClosing(state);
 	peerConnections.set(key, state);
 	// Drain ICE candidates that arrived before this PC existed (trickle race).
 	flushOrphanIceCandidates(peerConnections, key);
@@ -777,11 +802,12 @@ function createPeerConnection(
 
 	// ICE candidate handler
 	pc.onicecandidate = (event) => {
-		if (peerConnections.get(key) !== state || !socket.connected ||
+		const out = state.channelId ? socket : liveSocket(socket);
+		if (peerConnections.get(key) !== state || !out.connected ||
 			(state.channelId && !groupMembership.acceptsContent(state.channelId))) return;
 		if (event.candidate) {
 			const eventName = type === 'call' ? 'call-ice-candidate' : 'webrtc-ice-candidate';
-			socket.emit(eventName, {
+			out.emit(eventName, {
 				candidate: event.candidate,
 				targetId,
 				channelId: state.channelId,
@@ -915,14 +941,22 @@ const RECOVERY_DELAY_MS = 1500;
 const RECOVERY_PAUSE_MS = 5000;
 const RECOVERY_TRIES = 8;
 
+/** In turn with everything else about this person, and only as long as this connection is open. */
+function workOn(key: string, state: PeerConnectionState, work: () => Promise<void>): Promise<void> {
+	return callSignals.run(key, async () => {
+		if (peerConnections.get(key) === state) await whileOpen(state, work);
+	}).catch(error => { if (peerConnections.get(key) === state) throw error; }); // closed meanwhile: nothing is left to do
+}
+
 /**
  * Tell the other side what this one sends now, in the way it understands. `offer` asks for a new
  * agreement even when the camera needs none. Runs inside `callSignals`.
  */
 async function tellPeer(
-	key: string, state: PeerConnectionState, socket: Socket,
+	key: string, state: PeerConnectionState, usual: Socket,
 	options: { offer?: boolean; again?: boolean; iceRestart?: boolean } = {}, repeats = OFFER_REPEATS
 ): Promise<void> {
+	const socket = state.channelId ? usual : liveSocket(usual);
 	const access = state.channelId ? captureGroupAccess(state.channelId) : () => true;
 	const current = () => peerConnections.get(key) === state && access();
 	if (!current()) return;
@@ -938,7 +972,7 @@ async function tellPeer(
 	socket.emit('call-offer', { offer: message, targetId: state.targetId, channelId: state.channelId });
 	if (repeats < 1 || !wantsOffer) return;
 	clearTimeout(state.answerTimer);
-	state.answerTimer = setTimeout(() => void callSignals.run(key, async () => {
+	state.answerTimer = setTimeout(() => void workOn(key, state, async () => {
 		if (current() && (state.answersOffer ? offerNeeded(state) : state.pc.signalingState === 'have-local-offer')) {
 			await tellPeer(key, state, socket, { ...options, offer: true, again: true }, repeats - 1);
 		}
@@ -956,7 +990,12 @@ async function tellWhatWaited(key: string, state: PeerConnectionState, socket: S
 function repeatDirectWords(socket: Socket): void {
 	for (const [key, state] of peerConnections) {
 		if (state.type !== 'call' || state.channelId || !directCallCurrent(state.targetId)) continue;
-		void callSignals.run(key, async () => {
+		if (['disconnected', 'failed'].includes(state.pc.connectionState)) {
+			// The network changed for both: look for a new way at once.
+			void lookForNewPath(key, state, socket, () => true).catch(error => console.warn('[WebRTC] Could not look for another way:', error));
+			continue;
+		}
+		void workOn(key, state, async () => {
 			state.saidCamera = undefined;
 			if (state.pc.signalingState === 'have-local-offer') await tellPeer(key, state, socket, { offer: true, again: true });
 			else await tellWhatWaited(key, state, socket);
@@ -981,7 +1020,7 @@ function recoverConnection(key: string, state: PeerConnectionState, socket: Sock
 
 async function lookForNewPath(key: string, state: PeerConnectionState, socket: Socket, wanted: () => boolean): Promise<void> {
 	await prefetchTurnCredentials().catch(() => undefined);
-	await callSignals.run(key, async () => {
+	await workOn(key, state, async () => {
 		if (!wanted()) return;
 		// The relay password of a long call may have ended meanwhile.
 		try { state.pc.setConfiguration(getRTCConfig()); } catch (error) { console.warn('[WebRTC] Kept the earlier relay settings:', error); }
@@ -994,11 +1033,13 @@ async function applyCamera(key: string, socket: Socket | undefined, wanted: () =
 	await callSignals.run(key, async () => {
 		const state = peerConnections.get(key); // the connection of now: it may have been replaced meanwhile
 		if (!state || !wanted()) return;
-		await putCamera(state, camera, stream);
-		// An older app that answered the call builds its connection anew for each offer, and only then
-		// does its own camera show again after it was off. So it gets one each time.
-		const older = !state.answersOffer && !state.keepsConnection && camera !== null;
-		if (socket) await tellPeer(key, state, socket, { offer: older });
+		await whileOpen(state, async () => {
+			await putCamera(state, camera, stream);
+			// An older app that answered the call builds its connection anew for each offer, and only then
+			// does its own camera show again after it was off. So it gets one each time.
+			const older = !state.answersOffer && !state.keepsConnection && camera !== null;
+			if (socket) await tellPeer(key, state, socket, { offer: older });
+		});
 	});
 }
 
@@ -1102,6 +1143,7 @@ function finalizeLocalCallEndState(): void {
 		}
 	});
 	callKeys.forEach(key => cleanupPeerConnection(key));
+	endDirectScreens();
 
 	activeCalls.set([]);
 	screenShares.set([]);
@@ -1112,6 +1154,7 @@ function finalizeLocalCallEndState(): void {
 	callParticipants.clear();
 	voiceParticipantLabels.clear();
 	activeVoiceChannelId = null;
+	stopEndedScreenShare();
 	listeningVoiceChannels.set([]);
 	stopAllRemoteSpeakingMonitors();
 	stopLocalSpeakingMonitor();
@@ -1130,6 +1173,12 @@ function finalizeLocalCallEndState(): void {
 
 	void disconnectLivekitSfu();
 	void disconnectWabidbCall();
+}
+
+/** A screen shown in a direct call ends with that call, in both directions. */
+function endDirectScreens(): void {
+	stopEndedScreenShare();
+	for (const [key, state] of [...peerConnections]) if (state.type !== 'call' && !state.channelId) cleanupPeerConnection(key);
 }
 
 // Tears down only the DM/group call session, preserving an active primary voice
@@ -1172,6 +1221,7 @@ function teardownCallSessionOnly(): void {
 
 	activeCallSessionId.set(null);
 	activeGroupCall.set(null);
+	endDirectScreens();
 	outgoingCall.set(null);
 	incomingCall.set(null);
 	groupCallRingingTargets.set([]);
@@ -2148,15 +2198,17 @@ export async function leaveVoiceRoomsForTimeout(socket: Socket): Promise<void> {
 	}
 }
 
+let answersUnderWay = 0;
+
 export async function startCall(
 	socket: Socket,
 	targetUserId: string,
 	isVideoCall: boolean = false,
 	options: { scope?: ExperimentalWabidbCallScope; displayName?: string } = {}
 ) {
-	if (groupCallRun || get(activeCallSessionId) || get(outgoingCall) || get(incomingCall)) {
-		throw new Error('A call is already active or ringing');
-	}
+	const taken = () => Boolean(groupCallRun || get(activeCallSessionId) || get(outgoingCall) || get(incomingCall));
+	if (taken()) throw new Error('A call is already active or ringing');
+	let overtaken = false;
 	try {
 		if (!socket.connected) {
 			callOfflineNotice.set(`No connection to server. Calls require an active connection to the ${brandName} server.`);
@@ -2175,6 +2227,10 @@ export async function startCall(
 				stream.addTrack(cameraTrack);
 			}
 		}
+		// Somebody rang while the microphone started. Going on would hide that call, and the other
+		// person would hear it ring with nobody there.
+		overtaken = taken();
+		if (overtaken) throw new Error('A call is already active or ringing');
 
 		callMode.set('direct');
 		autoOpenChannelCallPanel();
@@ -2242,6 +2298,17 @@ export async function startCall(
 		callOfflineNotice.set(null);
 		return stream;
 	} catch (error) {
+		if (overtaken) {
+			// The microphone goes off again unless another call or its answer has it now.
+			if (!answersUnderWay && !groupCallRun && !get(activeCallSessionId) && !get(outgoingCall) && !activeVoiceChannelId && !get(listeningVoiceChannels).length) {
+				get(localStream)?.getTracks().forEach(track => track.stop());
+				localStream.set(null);
+				clearActiveAudioCaptureSession();
+				stopLocalSpeakingMonitor();
+				isLocalSpeaking.set(false);
+			}
+			throw error;
+		}
 		outgoingRingDeadline.clear();
 		console.error('Error starting call:', error);
 		callOfflineNotice.set('Could not start the call. Check your connection and try again.');
@@ -2392,7 +2459,7 @@ function beginGroupCall(
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
 		ready, prepared, rejectReady, established: false, cameraTracks: new Set(),
 		operation: null as unknown as Promise<MediaStream>,
-		suspended: false, membershipRevision: groupMembership.revision(channelId) ?? '0',
+		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -2546,6 +2613,7 @@ export async function answerCall(
 		callOfflineNotice.set(DIRECT_ROUTE_MISMATCH_NOTICE);
 		return null;
 	}
+	answersUnderWay++;
 	try {
 		await prefetchTurnCredentials().catch((err) => {
 			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
@@ -2683,6 +2751,8 @@ export async function answerCall(
 			callMode.set('channel');
 		}
 		throw error;
+	} finally {
+		answersUnderWay--;
 	}
 }
 
@@ -2709,6 +2779,9 @@ export function cancelOutgoingCall(socket: Socket) {
 }
 
 export function handleIncomingCallCancelled(callerId: string, channelId?: string): void {
+	// Another device of this person answered as well: two may be in a group call. The server says so
+	// itself when the call is over before this answer arrives.
+	if (channelId && groupCallRun?.channelId === channelId && groupCallRun.answers) return;
 	if (channelId && groupCallRun?.channelId === channelId && !groupCallRun.established) {
 		revokeGroupCall(channelId);
 		return;
@@ -3091,9 +3164,10 @@ function emitVoiceSelfState(): void {
 	}
 }
 
-let cameraToggle: { scope: CallMediaScope; promise: Promise<void> } | null = null;
+let cameraToggle: { scope: CallMediaScope; stream: MediaStream | null; promise: Promise<void> } | null = null;
 export function toggleVideo(socket?: Socket): Promise<void> {
-	if (cameraToggle?.scope.current()) return cameraToggle.promise;
+	// The next call with the same person has another stream: a press left over from the last one is not its own.
+	if (cameraToggle?.scope.current() && cameraToggle.stream === get(localStream)) return cameraToggle.promise;
 	const scope = captureCallMediaScope();
 	if (!scope?.current()) return Promise.resolve();
 	const groupOwner = groupCallRun;
@@ -3142,12 +3216,14 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 			if (captured) for (const track of captured.getTracks()) { stream?.removeTrack(track); track.stop(); }
 			if (scope.current()) {
 				isVideoOff.set(!stream?.getVideoTracks().length);
+				// Some of a group may have got it already: take it back there, and say so.
+				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, scope.current, null, stream)));
 				console.error('[Calling] Camera toggle failed:', error);
 				handleMediaError(error as DOMException, 'starting');
 			}
 		}
 	})();
-	cameraToggle = { scope, promise };
+	cameraToggle = { scope, stream, promise };
 	void promise.finally(() => { if (cameraToggle?.promise === promise) cameraToggle = null; });
 	return promise;
 }
@@ -3164,7 +3240,10 @@ export async function createCallOffer(
 ) {
 	const access = options?.channelId ? captureGroupAccess(options.channelId) : () => true;
 	const socketId = socket.id;
-	const wanted = () => access() && socket.connected && socket.id === socketId && (!options?.stillWanted || options.stillWanted());
+	// The same call, not only the same person: they may hang up and call again while this waits.
+	const owned = get(localStream);
+	const wanted = () => access() && socket.connected && socket.id === socketId && (!options?.stillWanted || options.stillWanted()) &&
+		(Boolean(options?.channelId) || (directCallCurrent(targetId) && get(localStream) === owned));
 	const check = () => { if (!wanted()) throw new DOMException('Call offer cancelled', 'AbortError'); };
 	check();
 	// A direct call whose two sides agreed a plan follows it: the plan's
@@ -3247,33 +3326,23 @@ export async function createCallOffer(
 	check();
 	const pc = createPeerConnection(targetId, username, 'call', socket, { channelId: options?.channelId });
 	const state = peerConnections.get(key)!;
-
 	try {
-		const stream = get(localStream);
-		if (stream) {
-			for (const track of stream.getTracks()) {
+		await whileOpen(state, async () => {
+			const stream = get(localStream);
+			for (const track of stream?.getTracks() ?? []) {
 				check();
 				if (track.kind === 'video' && !cameraBelongsToPeer(options?.channelId, targetId)) continue;
-				await addTrackWithOptimizations(pc, track, stream);
+				await addTrackWithOptimizations(pc, track, stream!);
 				if (track.kind === 'video') state.camera = track;
 			}
-		}
-		await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(options?.channelId));
-
-		const offer = await pc.createOffer();
-		await pc.setLocalDescription(offer);
-		if (peerConnections.get(key)?.pc !== pc || !wanted()) {
-			throw new DOMException('P2P offer superseded or call ended', 'AbortError');
-		}
-
-		socket.emit('call-offer', {
-			offer: describe(state, offer),
-			targetId,
-			channelId: options?.channelId
+			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(options?.channelId));
+			const offer = await makeOffer(state);
+			if (!offer || peerConnections.get(key) !== state || !wanted()) throw new DOMException('P2P offer superseded or call ended', 'AbortError');
+			socket.emit('call-offer', { offer, targetId, channelId: options?.channelId });
 		});
 	} catch (err) {
-		console.error('[WebRTC] Failed to create call offer:', err);
-		if (peerConnections.get(key)?.pc === pc) cleanupPeerConnection(key);
+		if (!(err instanceof DOMException && err.name === 'AbortError')) console.error('[WebRTC] Failed to create call offer:', err);
+		if (peerConnections.get(key) === state) cleanupPeerConnection(key);
 		throw err;
 	}
 	return pc;
@@ -3318,7 +3387,10 @@ export async function handleCallOffer(
 		try { await run.ready; } catch { return; }
 	}
 	const socketId = socket.id;
-	const wanted = () => access() && socket.connected && socket.id === socketId && (!run || groupRunCurrent(run));
+	// An offer that waited for its turn must not be answered in the next call with the same person.
+	const owned = get(localStream);
+	const wanted = () => access() && socket.connected && socket.id === socketId && (!run || groupRunCurrent(run)) &&
+		(Boolean(channelId) || (directCallCurrent(senderId) && get(localStream) === owned));
 	if (!wanted()) return;
 	// A negotiated direct call answers a direct offer only where its plan
 	// allows one. Answering would hand this device's network addresses to the
@@ -3334,14 +3406,10 @@ export async function handleCallOffer(
 		}
 		return;
 	}
-	await prefetchTurnCredentials().catch((err) => {
-		console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
-	});
-	if (!wanted()) return;
 	const key = getConnectionKey(senderId, 'call');
 	await callSignals.run(key, async () => {
 		// The call may have ended, or moved to the server, while the offer waited for its turn.
-		if (!wanted() || (!channelId && (!directCallCurrent(senderId) || !answersDirectCallOffer(senderId)))) return;
+		if (!wanted() || (!channelId && !answersDirectCallOffer(senderId))) return;
 		const existing = peerConnections.get(key);
 		const open = existing && existing.pc.connectionState !== 'closed';
 		if (open && existing.channelId !== channelId) return;
@@ -3351,7 +3419,7 @@ export async function handleCallOffer(
 			showRemoteCamera(senderId);
 			if (existing.answersOffer || !offer.word.wantsOffer) return;
 			if (offer.camera) expectCamera(existing.pc);
-			await tellPeer(key, existing, socket, { offer: true, iceRestart: offer.word.newPath });
+			await whileOpen(existing, () => tellPeer(key, existing, socket, { offer: true, iceRestart: offer.word!.newPath }));
 			return;
 		}
 		if (open && !existing.answersOffer && !channelId) {
@@ -3360,14 +3428,16 @@ export async function handleCallOffer(
 			// connection anew, with its camera. So it gets one, unless one is under way.
 			if (existing.keepsConnection || existing.pc.signalingState !== 'stable') return;
 			expectCamera(existing.pc);
-			await tellPeer(key, existing, socket, { offer: true });
+			await whileOpen(existing, () => tellPeer(key, existing, socket, { offer: true }));
 			return;
 		}
 		if (open && changesConnection(existing, offer)) {
 			try {
-				await acceptOffer(existing, offer);
-				if (existing.camera) await putCamera(existing, existing.camera, get(localStream) ?? new MediaStream([existing.camera]));
-				const answer = await makeAnswer(existing);
+				const answer = await whileOpen(existing, async () => {
+					await acceptOffer(existing, offer);
+					if (existing.camera) await putCamera(existing, existing.camera, get(localStream) ?? new MediaStream([existing.camera]));
+					return makeAnswer(existing);
+				});
 				if (peerConnections.get(key) !== existing || !wanted()) return;
 				showRemoteCamera(senderId);
 				socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
@@ -3378,8 +3448,12 @@ export async function handleCallOffer(
 				// This side can still start anew: the other one takes the answer of a new connection.
 			}
 		}
-		await answerWithNewConnection(socket, key, senderId, username, offer, channelId, wanted);
-	});
+		// Inside the turn: the addresses that follow this offer must not overtake it.
+		await prefetchTurnCredentials().catch((err) => {
+			console.warn('[Calling] TURN prefetch failed, continuing without TURN', err);
+		});
+		if (wanted()) await answerWithNewConnection(socket, key, senderId, username, offer, channelId, wanted);
+	}).catch(error => { if (!(error instanceof DOMException && error.name === 'AbortError')) throw error; });
 }
 
 async function answerWithNewConnection(
@@ -3390,23 +3464,25 @@ async function answerWithNewConnection(
 	state.answersOffer = true;
 	const check = () => { if (!wanted() || peerConnections.get(key) !== state) throw new DOMException('Call answer superseded', 'AbortError'); };
 	try {
-		const stream = get(localStream);
-		for (const track of stream?.getTracks() ?? []) {
+		await whileOpen(state, async () => {
+			const stream = get(localStream);
+			for (const track of stream?.getTracks() ?? []) {
+				check();
+				if (track.kind === 'video' && !cameraBelongsToPeer(channelId, senderId)) continue;
+				await addTrackWithOptimizations(pc, track, stream!);
+				if (track.kind === 'video') state.camera = track;
+			}
+			await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(channelId));
+			await acceptOffer(state, offer);
 			check();
-			if (track.kind === 'video' && !cameraBelongsToPeer(channelId, senderId)) continue;
-			await addTrackWithOptimizations(pc, track, stream!);
-			if (track.kind === 'video') state.camera = track;
-		}
-		await setPeerAudioSendEnabled(pc, shouldSendAudioToChannel(channelId));
-		await acceptOffer(state, offer);
-		check();
-		state.hasRemoteDescription = true;
-		await flushIceCandidateQueue(key);
-		const answer = await makeAnswer(state);
-		check();
-		socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
+			state.hasRemoteDescription = true;
+			await flushIceCandidateQueue(key);
+			const answer = await makeAnswer(state);
+			check();
+			socket.emit('call-answer-sdp', { answer, targetId: senderId, channelId });
+		});
 	} catch (err) {
-		console.error('[WebRTC] Failed to handle call offer:', err);
+		if (!(err instanceof DOMException && err.name === 'AbortError')) console.error('[WebRTC] Failed to handle call offer:', err);
 		if (peerConnections.get(key) === state) cleanupPeerConnection(key);
 	}
 }
@@ -3414,22 +3490,25 @@ async function answerWithNewConnection(
 export async function handleCallAnswer(senderId: string, answer: CallDescription, channelId?: string) {
 	const key = getConnectionKey(senderId, 'call');
 	const scope = captureIncomingMediaScope(channelId, senderId);
+	const asked = peerConnections.get(key);
 	await callSignals.run(key, async () => {
 		const state = peerConnections.get(key);
-		if (!state || state.channelId !== channelId || !scope?.current()) {
+		if (!state || state !== asked || state.channelId !== channelId || !scope?.current()) {
 			console.warn(`[WebRTC] No peer connection for call answer from ${senderId}`);
 			return;
 		}
 		try {
-			if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;
-			clearTimeout(state.answerTimer);
-			showRemoteCamera(senderId);
-			state.hasRemoteDescription = true;
-			await flushIceCandidateQueue(key);
-			const socket = getSocket();
-			if (socket) await tellWhatWaited(key, state, socket);
+			await whileOpen(state, async () => {
+				if (!await acceptAnswer(state, answer) || peerConnections.get(key) !== state || !scope.current()) return;
+				clearTimeout(state.answerTimer);
+				showRemoteCamera(senderId);
+				state.hasRemoteDescription = true;
+				await flushIceCandidateQueue(key);
+				const socket = getSocket();
+				if (socket) await tellWhatWaited(key, state, socket);
+			});
 		} catch (err) {
-			console.error(`[WebRTC] Failed to set remote description:`, err);
+			if (peerConnections.get(key) === state) console.error(`[WebRTC] Failed to set remote description:`, err);
 		}
 	});
 }

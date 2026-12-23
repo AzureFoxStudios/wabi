@@ -192,7 +192,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 					others: read(c.activeCalls).map((call) => call.userId), shares: read(c.screenShares).map((share) => share.userId) };
 			}),
 			/** What this person gets from another one now: is a camera picture shown, does it move, is there sound. */
-			gets: (other) => page.evaluate(async ({ id }) => {
+			gets: (other) => page.evaluate(async ({ id, audible }) => {
 				const read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
 				const c = await import('/src/lib/calling.ts'), { selectedRemoteVideo } = await import('/src/lib/callingVideoState.ts');
 				const call = read(c.activeCalls).find((entry) => entry.userId === id);
@@ -221,8 +221,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				const after = await sound();
 				stopListening();
 				// 'still': the app shows a camera picture that does not move.
-				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, sound: after - before > AUDIBLE || (window.__peers.every((pc) => pc.connectionState !== 'connected') && heard) };
-			}, { id: other.stable }),
+				return { camera: camera > 3 ? 'moving' : direct || relayed('camera') ? 'still' : 'none', screen: screen > 0, sound: after - before > audible || (window.__peers.every((pc) => pc.connectionState !== 'connected') && heard) };
+			}, { id: other.stable, audible: AUDIBLE }),
 			sees: (other, wanted, why = '', timeout = 20_000) => until(`${name} gets ${JSON.stringify(wanted)} from ${other.name}${why && `, ${why}`}`, async () => {
 				const got = await me.gets(other);
 				return Object.entries(wanted).every(([key, value]) => got[key] === value) || got;

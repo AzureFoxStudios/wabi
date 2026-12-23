@@ -14,7 +14,8 @@ test('the answering side keeps the caller\'s network addresses in a direct call'
 	expect(made).toBeLessThan(answer.indexOf('captureGroupAccess('));
 	expect(made).toBeLessThan(answer.indexOf('answerWithNewConnection('));
 	// An offer can come after the call has ended, or in another tab of the same person: no connection then.
-	expect(answer).toContain('!directCallCurrent(senderId) || !answersDirectCallOffer(senderId)');
+	expect(answer).toContain('directCallCurrent(senderId) && get(localStream) === owned');
+	expect(answer).toContain('!answersDirectCallOffer(senderId)');
 	// Which side gives way, and which keeps its connection: callNegotiation.test.ts, and with real
 	// connections scripts/dm-call-camera-browser-smoke.mjs.
 	expect(answer).toContain('state.answersOffer = true;');

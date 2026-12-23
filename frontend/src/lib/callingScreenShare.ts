@@ -200,6 +200,11 @@ export function stopScreenShare(_socket: Socket): void {
 	if (shareOwner) stopOwnedShare(shareOwner, true);
 }
 
+/** The call this screen was shown in is over: the next call with the same person starts without it. */
+export function stopEndedScreenShare(): void {
+	if (shareOwner && !shareOwner.scope.current()) stopOwnedShare(shareOwner, false);
+}
+
 export function cancelChannelScreenShare(channelId: string): void {
 	if (shareOwner?.scope.channelId === channelId) stopOwnedShare(shareOwner, false);
 }

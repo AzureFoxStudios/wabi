@@ -557,7 +557,10 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
 
             (recipients, my_stable_id.clone(), initiator)
         };
-        stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await;
+        // A device that is busy with another call refuses for itself; the phone in the pocket rings on.
+        if data.get("reason").and_then(Value::as_str) != Some("busy") {
+            stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await;
+        }
 
         let display_name = {
             let connected = state.connected_users.read().await;

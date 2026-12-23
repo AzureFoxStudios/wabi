@@ -904,6 +904,7 @@ export class WabidbVideoLane {
     }
     // Replacement retires the old sender before any await, including a sender
     // still selecting a codec. An old finally may not remove its replacement.
+    const replaces = this.senders.has(source);
     this.stopLocalVideoSource(source, false);
     const sender = new LaneSender(source, this);
     this.senders.set(source, sender);
@@ -916,6 +917,7 @@ export class WabidbVideoLane {
     } catch (err) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
+      if (replaces && !this.senders.has(source)) this.sayEnded(source); // nothing follows the earlier picture
       this.onError?.(err instanceof Error ? err : new Error(String(err)));
       throw err;
     } finally {
@@ -923,13 +925,17 @@ export class WabidbVideoLane {
     }
   }
 
+  private sayEnded(source: WabidbVideoSource): void {
+    if (this.canSend()) this.socket.emit('wabidb-media', {
+      sessionId: this.sessionId, userId: this.userId, kind: 'video', source, seq: 0, payload: '', ended: true
+    });
+  }
+
   /** Stop exactly one outbound feed; the other keeps running. */
   stopLocalVideoSource(source: WabidbVideoSource, tell = true): void {
     const sender = this.senders.get(source);
     if (!sender) return;
-    if (tell && this.canSend()) this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'video', source, seq: 0, payload: '', ended: true
-    });
+    if (tell) this.sayEnded(source);
     this.senders.delete(source);
     this.pendingSenders.delete(source);
     sender.stop();

@@ -1,6 +1,6 @@
 import { describe as group, expect, test } from 'bun:test';
 import {
-	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, PeerQueue, setPeerCamera, word,
+	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, PeerQueue, setPeerCamera, watchClosing, whileOpen, word,
 	type CallDescription, type NegotiatedPeer
 } from './callNegotiation';
 
@@ -141,4 +141,14 @@ test('the queue keeps the order for each peer and goes on after a failure', asyn
 	await expect(slow).rejects.toThrow('no');
 	await next;
 	expect(seen).toEqual(['b', 'a1', 'a2']);
+});
+
+test('a step on a connection that is closed meanwhile ends, and the next call gets its turn', async () => {
+	const queue = new PeerQueue(), hung = peer('hung', false);
+	watchClosing(hung);
+	const step = queue.run('a', () => whileOpen(hung, () => new Promise<void>(() => {}))); // what a browser does then
+	const next = queue.run('a', () => 'next call');
+	hung.close!();
+	await expect(step).rejects.toThrow('closed');
+	expect(await next).toBe('next call');
 });

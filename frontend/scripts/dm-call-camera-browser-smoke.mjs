@@ -100,7 +100,7 @@ async function screens(caller, callee) {
 }
 
 /** Nothing that uses this address and port gets through any more, as after leaving a network. */
-async function newNetwork(caller, callee) {
+async function newNetwork(caller, callee, { alsoServer = false } = {}) {
 	await lab.connect(caller, callee);
 	await callee.camera();
 	await sees(caller, callee, flowing, { sound: true }, 'before the network changes');
@@ -111,6 +111,8 @@ async function newNetwork(caller, callee) {
 	const rules = ports.flatMap((port) => ['--sport', '--dport'].map((side) => ['OUTPUT', '-p', 'udp', side, String(port), '-j', 'DROP']));
 	for (const rule of rules) execFileSync('iptables', ['-I', ...rule]);
 	try {
+		// Another tab keeps both people present, as the old connection does until the server notices.
+		if (alsoServer) for (const one of [caller, callee]) await one.page.evaluate(async () => { (await import('/src/lib/socketConnection.ts')).getSocket().io.engine.close(); });
 		await caller.page.waitForFunction(() => window.__peers.at(-1).connectionState === 'disconnected');
 		await caller.page.waitForFunction(() => window.__peers.at(-1).connectionState === 'connected');
 		await sees(caller, callee, flowing, { sound: true }, 'after the network changed');
@@ -119,7 +121,7 @@ async function newNetwork(caller, callee) {
 	} finally { for (const rule of rules) execFileSync('iptables', ['-D', ...rule]); }
 	await caller.hangUp();
 	await lab.ended(caller, callee);
-	done.push('the network changed during the call');
+	done.push(`the network changed during the call${alsoServer ? ', and the connection to the server with it' : ''}`);
 }
 
 /** An older app keeps the last picture when a camera goes off, and when it placed the call it never asks for one. */
@@ -157,7 +159,12 @@ try {
 		await cameras(ann, bob);
 		await bothAtOnce(ann, bob);
 		await screens(ann, bob);
-		if (process.env.WABI_CALL_TEST_CUT_PATH === '1') await newNetwork(ann, bob);
+		if (process.env.WABI_CALL_TEST_CUT_PATH === '1') {
+			await newNetwork(ann, bob);
+			const tabs = [await lab.person(ann.name, { account: ann.account }), await lab.person(bob.name, { account: bob.account })];
+			await newNetwork(ann, bob, { alsoServer: true });
+			for (const tab of tabs) await tab.context.close();
+		}
 	}
 	console.log(`PASS: direct call pictures (${relayOnly ? 'through coturn' : mode})\n  - ${done.join('\n  - ')}`);
 } finally { await lab.stop(); await relay?.stop(); }

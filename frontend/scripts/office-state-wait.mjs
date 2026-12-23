@@ -19,7 +19,12 @@ export async function waitForState(page, predicate, arg, { timeout = 30000, inte
             // page.evaluate explicitly awaits a returned Promise before serializing.
             const asked = page.evaluate(predicate, arg);
             asked.catch(() => undefined); // it may still fail after the time is up
-            value = await Promise.race([asked, end]);
+            value = await Promise.race([asked, end]).catch(error => {
+                // The debugging link sometimes loses a promise the page still holds (see runInPage in
+                // smoke-shell.mjs). That is no answer, so the page is asked again.
+                if (/promise was garbage collected/i.test(error?.message ?? '')) return 'the answer was lost';
+                throw error;
+            });
             if (value === true) return;
             if (performance.now() >= deadline) break;
             await delay(Math.min(interval, deadline - performance.now()));

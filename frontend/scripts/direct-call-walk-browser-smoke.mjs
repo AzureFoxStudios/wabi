@@ -85,6 +85,50 @@ try {
 		await lab.ended(ann, bob);
 		await lab.connect(ann, bob); await ann.hangUp(); await lab.ended(ann, bob);
 	});
+	await step('somebody rings while the own call is just starting: that ring is not lost', async () => {
+		// Bob's microphone takes a second to start, and ann rings in that second.
+		await bob.page.evaluate(() => {
+			const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			navigator.mediaDevices.getUserMedia = async (wanted) => { navigator.mediaDevices.getUserMedia = open; await new Promise((resolve) => setTimeout(resolve, 1000)); return open(wanted); };
+		});
+		const starting = bob.ring(ann).catch(() => undefined);
+		await ann.ring(bob);
+		await starting;
+		await ringing(bob, ann); await state(ann, { outgoing: 'ringing', incoming: null }, 'after ringing somebody who was about to call');
+		await until('the microphone of bob is off again', async () => (await bob.state()).microphone === 0);
+		await bob.answer();
+		await ann.sees(bob, { sound: true }, 'after bob answered'); await bob.sees(ann, { sound: true }, 'after bob answered');
+		await ann.hangUp(); await lab.ended(ann, bob);
+	});
+	await step('hanging up in the middle of an agreement: the next call connects', async () => {
+		// The browser never finishes a step on a connection that is closed under it.
+		for (const [one, other, during] of [[ann, bob, 'setLocalDescription'], [bob, ann, 'setRemoteDescription']]) {
+			await one.page.evaluate(async (during) => {
+				const { endCall } = await import('/src/lib/calling.ts'), socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+				const real = RTCPeerConnection.prototype[during];
+				RTCPeerConnection.prototype[during] = function (...args) {
+					RTCPeerConnection.prototype[during] = real;
+					const answer = real.apply(this, args);
+					endCall(socket);
+					return answer;
+				};
+			}, during);
+			await ann.ring(bob); await bob.answer();
+			await lab.ended(ann, bob);
+			await lab.connect(ann, bob); await other.camera();
+			await one.sees(other, { camera: 'moving', sound: true }, `in the call after ${one.name} hung up during ${during}`);
+			await one.hangUp(); await lab.ended(ann, bob);
+		}
+	});
+	await step('a screen shown in one call can be shown in the next', async () => {
+		for (let call = 1; call <= 2; call++) {
+			await lab.connect(ann, bob);
+			await ann.call('startScreenShare');
+			await bob.sees(ann, { screen: true, sound: true }, `in call ${call}`);
+			await (call === 1 ? ann : bob).hangUp(); await lab.ended(ann, bob);
+			for (const one of [ann, bob]) await until(`${one.name} has closed every connection`, () => one.page.evaluate(() => window.__peers.every((pc) => pc.connectionState === 'closed')));
+		}
+	});
 	await step('reloading during a call ends it for both', async () => {
 		await lab.connect(ann, bob);
 		await bob.page.reload(); await bob.ready();

@@ -3255,6 +3255,14 @@ async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
             client.events.clear();
         }
     }
+    // A device that is busy with another call refuses only for itself.
+    caller.emit("call-initiate", json!({"channelId": group, "requestId": "busy"})).await;
+    phone.event("call-incoming").await;
+    laptop.event("call-incoming").await;
+    phone.emit("call-reject", json!({"callerId": me, "channelId": group, "reason": "busy"})).await;
+    caller.event("group-call-invite-cleared").await;
+    laptop.barrier().await;
+    assert!(!laptop.events.iter().any(|event| event[0] == "call-cancelled"), "the other device stopped ringing");
 }
 
 #[tokio::test]

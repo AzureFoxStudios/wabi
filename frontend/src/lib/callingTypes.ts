@@ -124,6 +124,8 @@ export interface PeerConnectionState {
 	remoteCamera?: boolean;
 	remoteCertificate?: string;
 	offerWaiting?: boolean;
+	closed?: Promise<never>;
+	close?: () => void;
 	answerTimer?: ReturnType<typeof setTimeout>;
 	recoveryTimer?: ReturnType<typeof setTimeout>;
 }

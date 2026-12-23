@@ -1662,6 +1662,8 @@ export class SocketManager {
 						pending?.channelId ? { channelId: pending.channelId } : plan ? { plan } : {}
 						);
 				} catch (error) {
+					// The call ended meanwhile, and perhaps another one has begun: nothing to end here.
+					if (error instanceof DOMException && error.name === 'AbortError' && sock.connected) return;
 					// Admission already linked both accounts. Tell the other side when
 					// our media setup fails so it does not wait in a silent call.
 					if (sock.connected) sock.emit('call-end', { participants: [targetId] });

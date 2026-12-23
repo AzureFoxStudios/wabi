@@ -39,6 +39,19 @@ try {
 		await ann.hangUp(); await lab.ended(ann);
 		for (const one of [bob, cat]) await quiet(one, 'after ann hung up');
 	});
+	await step('two devices of one person answer at the same moment: nobody is left behind in the call', async () => {
+		const other = await person('team_bob', { account: bob.account });
+		await start(ann);
+		for (const one of [bob, other]) await ringing(one, ann);
+		// Not with the button: on the slower device it is gone as soon as the other one has answered.
+		await Promise.all([bob, other].map((one) => one.call('answerCall', ann.stable, false, { channelId, channelName: 'Walk group' })));
+		for (const one of [bob, other]) await inCall(one, 'after answering on both devices');
+		await inCall(ann, 'after bob answered twice'); await ann.hearsInGroup(bob, true, 'after bob answered twice');
+		for (const one of [bob, other]) await one.hangUp();
+		await until('ann is alone', async () => !(await ann.inGroup(channelId)).includes(bob.stable) || await ann.inGroup(channelId));
+		await ann.hangUp(); await lab.ended(ann); await other.context.close();
+		for (const one of [cat, dan]) if ((await one.state()).incoming) await decline(one);
+	});
 	await step('a group rings everybody; one declines, two answer, three talk', async () => {
 		await start(ann);
 		for (const one of [bob, cat, dan]) await ringing(one, ann);

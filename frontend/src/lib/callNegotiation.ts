@@ -42,6 +42,23 @@ export interface NegotiatedPeer {
 	remoteCertificate?: string;
 	/** Another offer has to follow when the one under way is answered. */
 	offerWaiting?: boolean;
+	/** Fails when this side closes the connection. */
+	closed?: Promise<never>;
+	close?: () => void;
+}
+
+/** Lets `whileOpen` end what still runs on this connection when `close` is called. */
+export function watchClosing(peer: NegotiatedPeer): void {
+	peer.closed = new Promise((_, reject) => { peer.close = () => reject(new DOMException('The connection was closed', 'AbortError')); });
+	peer.closed.catch(() => undefined);
+}
+
+/**
+ * Work on one connection. A browser never answers what was asked of a connection that is closed
+ * meanwhile, so without this the queue of that person would wait for ever, also in the next call.
+ */
+export function whileOpen<T>(peer: NegotiatedPeer, work: () => Promise<T>): Promise<T> {
+	return peer.closed ? Promise.race([work(), peer.closed]) : work();
 }
 
 function certificateOf(sdp: string | undefined): string {
