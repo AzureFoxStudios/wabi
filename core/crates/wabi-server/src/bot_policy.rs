@@ -57,6 +57,9 @@ pub struct AuditEvent {
     /// `sponsor_set`, `sponsor_cleared` (the owner's mark for who pays),
     /// `sponsor_shared`, `sponsor_unshared` (with one Project), `sponsors_reset`,
     /// `created` (a new bot),
+    /// `member_ai_approved`, `member_ai_retired` (a member's own AI),
+    /// `member_ai_paused`, `member_ai_resumed` (by its keeper or the owner; a
+    /// `channel_revoked` can also be staff who took it out of a room),
     /// `forum_thread_created`, `forum_post_created`, `forum_post_edited`,
     /// `forum_post_deleted`, `forum_solution_marked`, `wiki_page_created`,
     /// `wiki_page_edited`, `wiki_page_deleted`, `card_created`, `card_edited`,
@@ -68,7 +71,7 @@ pub struct AuditEvent {
     pub message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
-    /// The owner, for owner actions.
+    /// The owner, for owner actions; otherwise the person who did it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor_user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

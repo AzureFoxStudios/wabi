@@ -144,6 +144,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     // Moved out of require_announcement_poster (564a1ad), unchanged: a rank >= 1
     // threshold, no peer switch; a held bot credential ranks 0 without this call.
     ("channel_access.rs", "announcement_poster", ".staff_rank(", Strict),
+    // An AI account ranks as its keeper; no peer switch reaches one.
+    ("member_ai.rs", "staff_refusal", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_assign_badge", ".outranks(", Strict),
     ("socketio/badges_ops.rs", "handle_remove_badge", ".outranks(", Strict),
     ("socketio/breakout_ops.rs", "on_close_breakout_rooms", ".outranks_or_peer(", Peer("VoiceModeration")),

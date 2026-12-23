@@ -93,9 +93,42 @@ impl AppState {
         self.owner_bot_operation_inner(actor, Some(stepup_token), operation).await
     }
 
+    /// The same for a registered member who acts on their own AI: every check of
+    /// `owner_bot_operation` except being the owner. A `stepup_token` is checked
+    /// when there is one; the operation decides whose AI it is. The owner's lock is
+    /// not held here, so the operation may ask who the owner is.
+    pub(crate) async fn keeper_bot_operation<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.bot_operation(actor, false, stepup_token, operation).await
+    }
+
     async fn owner_bot_operation_inner<T, F, Fut>(
         self: &Arc<Self>,
         actor: AuthUser,
+        stepup_token: Option<String>,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<AppState>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        self.bot_operation(actor, true, stepup_token, operation).await
+    }
+
+    async fn bot_operation<T, F, Fut>(
+        self: &Arc<Self>,
+        actor: AuthUser,
+        owner_only: bool,
         stepup_token: Option<String>,
         operation: F,
     ) -> Result<T>
@@ -110,13 +143,13 @@ impl AppState {
         self.instance_operations
             .spawn(async move {
                 let guard = revocations.read_owned().await;
-                let owner = state.owner_user_id.read().await;
+                let owner = if owner_only { Some(state.owner_user_id.read().await) } else { None };
                 if actor.user_id <= 0
                     || actor.is_bot
                     || actor.is_guest
                     || actor.iat < 0
                     || actor.exp.saturating_add(60) < chrono::Utc::now().timestamp()
-                    || *owner != Some(actor.user_id)
+                    || owner.as_ref().is_some_and(|owner| **owner != Some(actor.user_id))
                     || guard.is_revoked(&actor.jti, actor.user_id, actor.iat)
                 {
                     return Err(denied());
@@ -127,6 +160,9 @@ impl AppState {
                     .await
                     .ok_or_else(|| AppError::Internal("Ban enforcement unavailable".into()))?;
                 if blacklist.is_user_banned(actor.user_id).await.is_some() {
+                    return Err(denied());
+                }
+                if !owner_only && !crate::bot_sponsor::is_member_in_good_standing(&state, actor.user_id as u64).await? {
                     return Err(denied());
                 }
                 if let Some(token) = stepup_token {

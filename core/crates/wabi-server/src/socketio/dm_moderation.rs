@@ -47,6 +47,11 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         }
     };
 
+    if let Some(refusal) = crate::member_ai::private_chat_refusal(&state.app, my_user_id as u64, parsed_target_user_id as u64).await {
+        let _ = socket.emit("dm-error", &json!({"error": refusal}));
+        return;
+    }
+
     let my_stable_id = format!("user-{}", my_user_id);
     let target_stable_id = format!("user-{}", parsed_target_user_id);
 

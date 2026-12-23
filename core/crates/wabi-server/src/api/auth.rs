@@ -238,6 +238,37 @@ fn account_handle(raw: &str) -> Result<String> {
     Ok(handle)
 }
 
+/// Refuse a name for a new account that is taken, or looks like another account's
+/// name while the owner's rule against that is on. In the words people know from
+/// registration.
+pub(super) async fn refuse_taken_names(state: &AppState, names: &[(&str, &str)]) -> Result<()> {
+    state.sync_name_rule().await;
+    let rule = state.wdb.name_rule();
+    let accounts = state.wdb.list_users().await?;
+    for (name, field) in names {
+        use wabidb::projections::users::Clash;
+        let clashes: Vec<Clash> = accounts
+            .iter()
+            .flat_map(|user| {
+                std::iter::once(user.username.as_str())
+                    .chain(user.handle.as_deref())
+                    .filter_map(|other| rule.clash(name, user.user_id, &user.username, other))
+            })
+            .collect();
+        // Relaxed, only the owner's and the service bot's names still refuse a
+        // look-alike. It is answered like a copy, so it does not say so.
+        if clashes.contains(&Clash::Exact) || (rule.relaxed() && !clashes.is_empty()) {
+            return Err(AppError::BadRequest(format!("{field} already taken")));
+        }
+        if !clashes.is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "{field} looks too much like another account's name"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Register a new user
 async fn handle_register(
     State(state): State<Arc<AppState>>,
@@ -367,30 +398,7 @@ async fn handle_register(
     // Same rule as the WabiDB identity preflight, checked before an invite is
     // redeemed so a predictable name clash cannot burn the grant. The
     // preflight stays the authoritative check against concurrent admission.
-    state.sync_name_rule().await;
-    let rule = state.wdb.name_rule();
-    let accounts = state.wdb.list_users().await?;
-    for (name, field) in [(&username, "Username"), (&handle, "Handle")] {
-        use wabidb::projections::users::Clash;
-        let clashes: Vec<Clash> = accounts
-            .iter()
-            .flat_map(|user| {
-                std::iter::once(user.username.as_str())
-                    .chain(user.handle.as_deref())
-                    .filter_map(|other| rule.clash(name, user.user_id, &user.username, other))
-            })
-            .collect();
-        // Relaxed, only the owner's and the service bot's names still refuse a
-        // look-alike. It is answered like a copy, so it does not say so.
-        if clashes.contains(&Clash::Exact) || (rule.relaxed() && !clashes.is_empty()) {
-            return Err(AppError::BadRequest(format!("{field} already taken")));
-        }
-        if !clashes.is_empty() {
-            return Err(AppError::BadRequest(format!(
-                "{field} looks too much like another account's name"
-            )));
-        }
-    }
+    refuse_taken_names(&state, &[(&username, "Username"), (&handle, "Handle")]).await?;
 
     // Redeem once before durable account creation. A failure can burn this
     // grant; retrying admission must never reuse it after a crash.

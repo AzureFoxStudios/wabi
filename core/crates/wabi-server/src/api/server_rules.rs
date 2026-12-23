@@ -63,8 +63,9 @@ const ELSEWHERE: &[(&str, &str, &str, &[&str])] = &[
     ("room_ai_marks", "per_item", "admin:ai", &["ai_spaces.json#rooms"]),
     ("bot_rooms", "per_item", "admin:ai", &["bot_post_policy.json"]),
     ("bot_sponsors", "per_item", "none", &["bot_ai_sponsors.json"]),
-    // A member's AI is that member's own sign-in to one of these; there is no
-    // server-wide setting for members' AIs.
+    ("member_ais", "per_item", "none", &["bot_requests.json"]),
+    // Members sign their AI apps in to one of these; there is no server-wide
+    // setting for that.
     ("ai_connections", "per_item", "admin:ai", &["ai_connections.json"]),
     ("invitations", "per_item", "settings:admin", &["join-invites-v1.json"]),
     ("lore_roles", "per_item", "lore", &["lore_roles.json#roles"]),

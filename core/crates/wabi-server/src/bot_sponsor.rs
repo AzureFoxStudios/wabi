@@ -5,6 +5,9 @@
 //! they share the bot with that Project. The owner cannot share it in their place.
 //! A bot without a mark is the server's own and works for every Project it is in.
 //!
+//! The AI of a member (`crate::member_ai`) is always paid for by its keeper. That is
+//! not written here a second time (`payer_of`); only what the keeper shared is.
+//!
 //! This covers Assistant requests and nothing else: a marked bot in a chat room
 //! still answers there when it is called. Wabi sees no key and no bill, so the
 //! mark says who may start work, not what that costs.
@@ -28,6 +31,7 @@ pub const FILE: &str = "bot_ai_sponsors.json";
 const MAX_SHARES: usize = 256;
 
 pub const UNREADABLE: &str = "Who pays for which bot cannot be read right now, so no Assistant work can start. The server owner can repair this on the Project's Assistant page";
+pub const WHOSE_UNREADABLE: &str = "Whose AI each bot is cannot be read right now (bot_requests.json), so no Assistant work can start. The server owner has to repair that file";
 pub const NOT_SHARED: &str = "This bot is marked as paid for by a member, who has not shared it with this Project";
 /// What a request says that was stopped for this reason.
 pub const WAITING: &str = "Waiting: the member who is marked as paying for this bot has not shared it with this Project";
@@ -82,11 +86,12 @@ impl BotSponsors {
         Self(SidecarStore::open(data_dir, FILE))
     }
 
-    pub fn sponsor_of(&self, bot: u64) -> std::result::Result<Option<u64>, SidecarError> {
+    fn marked(&self, bot: u64) -> std::result::Result<Option<u64>, SidecarError> {
         Ok(self.0.get()?.bots.get(&bot).map(|mark| mark.sponsor_user_id))
     }
 
-    pub fn list(&self) -> std::result::Result<Vec<Shown>, SidecarError> {
+    /// The marks as they are stored. `shown` is what counts.
+    fn list(&self) -> std::result::Result<Vec<Shown>, SidecarError> {
         Ok(self.0.get()?.bots.iter().map(|(bot, mark)| Shown {
             bot: *bot,
             sponsor: mark.sponsor_user_id,
@@ -110,9 +115,13 @@ impl BotSponsors {
     }
 
     /// `sponsor` shares their bot with a Project they joined at `joined_at`.
-    /// False when it was shared already.
-    pub fn share(&self, bot: u64, sponsor: u64, project: &str, joined_at: i64) -> std::result::Result<std::result::Result<bool, ShareRefusal>, SidecarError> {
+    /// False when it was shared already. For the AI they keep (`own_ai`) the line
+    /// is made when it is not there, and replaced when it names somebody else.
+    pub fn share(&self, bot: u64, sponsor: u64, own_ai: bool, project: &str, joined_at: i64) -> std::result::Result<std::result::Result<bool, ShareRefusal>, SidecarError> {
         self.0.update(|marks| {
+            if own_ai && marks.bots.get(&bot).is_none_or(|mark| mark.sponsor_user_id != sponsor) {
+                marks.bots.insert(bot, by(sponsor, sponsor as i64));
+            }
             let mark = marks.bots.get_mut(&bot).ok_or(ShareRefusal::NotMarked)?;
             if mark.sponsor_user_id != sponsor {
                 return Err(ShareRefusal::NotTheirs);
@@ -170,11 +179,46 @@ impl BotSponsors {
         self.0.replace_unreadable(Marks { bots })
     }
 
-    /// The marked member and their share of `bot` with `project`; `None` for a
-    /// bot without a mark.
-    fn looked_up(&self, bot: u64, project: &str) -> std::result::Result<Option<(u64, Option<Share>)>, SidecarError> {
-        Ok(self.0.get()?.bots.get(&bot).map(|mark| (mark.sponsor_user_id, mark.shared_projects.get(project).cloned())))
+    /// What `sponsor` shared of `bot` with `project`. A line that names somebody
+    /// else shares nothing.
+    fn share_of(&self, bot: u64, sponsor: u64, project: &str) -> std::result::Result<Option<Share>, SidecarError> {
+        Ok(self.0.get()?.bots.get(&bot).filter(|mark| mark.sponsor_user_id == sponsor).and_then(|mark| mark.shared_projects.get(project).cloned()))
     }
+}
+
+/// Who pays for a bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Payer {
+    /// The server: everybody in its Projects may use it.
+    Server,
+    /// The member the owner marked.
+    Marked(u64),
+    /// The member whose own AI it is.
+    Keeper(u64),
+    /// A member's AI that was retired: nobody uses it any more.
+    Retired,
+}
+
+pub fn payer_of(state: &AppState, bot: u64) -> Result<Payer> {
+    let unknown = |_| AppError::ServiceUnavailable(WHOSE_UNREADABLE.into());
+    if let Some(ai) = state.member_ais.of(bot).map_err(unknown)? {
+        return Ok(if ai.retired { Payer::Retired } else { Payer::Keeper(ai.keeper) });
+    }
+    Ok(state.bot_sponsors.marked(bot).map_err(unreadable)?.map_or(Payer::Server, Payer::Marked))
+}
+
+/// Every bot a member pays for: the owner's marks, and the members' own AIs.
+pub fn shown(state: &AppState) -> Result<Vec<Shown>> {
+    let stored = state.bot_sponsors.list().map_err(unreadable)?;
+    let own = state.member_ais.all().map_err(|_| AppError::ServiceUnavailable(WHOSE_UNREADABLE.into()))?;
+    let mut shown = Vec::new();
+    for ai in own.iter().filter(|ai| ai.status == crate::member_ai::Status::Approved) {
+        let Some(bot) = ai.bot_user_id else { continue };
+        let line = stored.iter().find(|line| line.bot == bot && line.sponsor == ai.member_user_id);
+        shown.push(Shown { bot, sponsor: ai.member_user_id, shares: line.map(|line| line.shares.clone()).unwrap_or_default() });
+    }
+    shown.extend(stored.into_iter().filter(|line| !own.iter().any(|ai| ai.bot_user_id == Some(line.bot))));
+    Ok(shown)
 }
 
 fn by(sponsor: u64, actor: i64) -> Mark {
@@ -215,9 +259,12 @@ pub async fn joined_at(state: &AppState, user: u64, room: &str) -> Result<Option
 /// Project now. Call it under the membership gate and right before the write.
 /// Reads memory; safe while a bot credential is held.
 pub async fn may_use(state: &AppState, bot: u64, asked_by: u64, project: &str) -> Result<bool> {
-    let Some((sponsor, share)) = state.bot_sponsors.looked_up(bot, project).map_err(unreadable)? else {
-        return Ok(true);
+    let sponsor = match payer_of(state, bot)? {
+        Payer::Server => return Ok(true),
+        Payer::Retired => return Ok(false),
+        Payer::Marked(member) | Payer::Keeper(member) => member,
     };
+    let share = state.bot_sponsors.share_of(bot, sponsor, project).map_err(unreadable)?;
     if !is_member_in_good_standing(state, sponsor).await? {
         return Ok(false);
     }

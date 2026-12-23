@@ -17,6 +17,7 @@ pub const NAMES: &[&str] = &[
     "blob_registry.json",
     "bot_ai_sponsors.json",
     "bot_post_policy.json",
+    "bot_requests.json",
     "bots.json",
     "channel_retention.json",
     "community_roster.json",

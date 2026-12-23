@@ -174,7 +174,7 @@ Not a rule, so without a row. The page names these under "Also set elsewhere":
 | Reason | Means | What |
 |---|---|---|
 | `content` | text, pictures or an address, not a rule | `server_identity`, `translator` |
-| `per_item` | set for one room, person, bot, machine or invitation | `room_gates`, `community_roles`, `room_retention`, `voice_rooms`, `room_ai_marks`, `bot_rooms`, `bot_sponsors`, `ai_connections`, `invitations`, `lore_roles`, `service_roles`, `private_access_devices`, `payment_blocks`, `community_entry_points`, `personal_choices` |
+| `per_item` | set for one room, person, bot, machine or invitation | `room_gates`, `community_roles`, `room_retention`, `voice_rooms`, `room_ai_marks`, `bot_rooms`, `bot_sponsors`, `member_ais`, `ai_connections`, `invitations`, `lore_roles`, `service_roles`, `private_access_devices`, `payment_blocks`, `community_entry_points`, `personal_choices` |
 | `server_machine` | set where the server runs | `server_machine` |
 | `not_enforced` | saved, and nothing in the server acts on it | `size_limits`, `community_nodes`, `runtime_tuning`, `filter_flag_room`, `donations` |
 

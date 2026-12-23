@@ -11,6 +11,8 @@
 //!   chats masked unless the owner's setting keeps them
 //! - /api/bot/sponsor, /sponsor/share, /sponsors, /sponsors/reset — which member
 //!   pays for a bot; see `super::bot_sponsors`
+//! - /api/bot/member-ai/… — members' own AIs; see `super::member_ai`. No route
+//!   gives anybody a new key for one of those, and a retired one gets no room
 //! - GET  /api/bot/rooms — bot keys only, the community rooms this key opens now
 //!
 //! Create, rotate and a grant (`allow: true`) also need the owner's password
@@ -68,6 +70,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/send-message", axum::routing::post(handle_send_message))
         .route("/may-answer", axum::routing::get(handle_may_answer))
         .merge(super::bot_sponsors::routes())
+        .nest("/member-ai", super::member_ai::routes())
         .with_state(state)
 }
 
@@ -100,7 +103,7 @@ struct BotRotateResponse {
 /// The caller's X-Stepup-Token (question 11). Its owner, age and revocation
 /// are checked later, under the owner operation's revocation reader. The
 /// token is never logged.
-fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
+pub(super) fn stepup_header(headers: &axum::http::HeaderMap) -> Result<String> {
     headers
         .get(STEPUP_HEADER)
         .and_then(|value| value.to_str().ok())
@@ -156,6 +159,7 @@ async fn handle_create(
                 .wdb
                 .create_user(&username, Some(&username.to_lowercase()), &dummy_password)
                 .await?;
+            state.member_ais.forget_reused(user_id);
             let (bot_token, _record) = state.bot_registry.create(user_id).await?;
             Ok(Json(BotCreateResponse {
                 bot_user_id: user_id,
@@ -186,6 +190,13 @@ async fn handle_rotate(
 
     let result = state
         .owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+            // With its key the owner could write as the member's AI, and a
+            // switched-off one would be on again.
+            match state.member_ais.of(req.bot_user_id) {
+                Ok(None) => {}
+                Ok(Some(_)) => return Err(AppError::Conflict("This AI belongs to a member: nobody gets a key for it. If it was retired or switched off, approve a new request instead".into())),
+                Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+            }
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -391,6 +402,19 @@ pub(super) async fn refuse_human_space(state: &AppState, channel: &wabidb::domai
     Ok(())
 }
 
+/// Take a bot out of a community room; false when it was not in it. A later grant
+/// starts trigger-only again. Call it under the writer of the membership gate.
+pub(super) async fn take_out(state: &Arc<AppState>, bot: u64, channel_id: &str) -> Result<bool> {
+    let member = crate::channel_access::is_member(state, bot as i64, channel_id).await?;
+    if member {
+        state.wdb.remove_channel_member(channel_id, bot).await?;
+        crate::socketio::announce_hidden_after_loss(state, vec![channel_id.to_owned()], Some(bot as i64), Default::default());
+    }
+    state.bot_policy.set_unprompted(bot, channel_id, false).await
+        .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+    Ok(member)
+}
+
 async fn set_bot_channel_access(
     state: Arc<AppState>,
     auth: AuthUser,
@@ -431,19 +455,18 @@ async fn set_bot_channel_access(
     // get. Taking one out always works.
     if req.allow {
         refuse_human_space(&state, &channel).await?;
+        match state.member_ais.of(req.bot_user_id) {
+            Ok(Some(ai)) if ai.retired => return Err(AppError::Conflict("This AI was retired; approve a new request instead".into())),
+            Ok(_) => {}
+            Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
+        }
     }
     let member = crate::channel_access::is_member(&state, req.bot_user_id as i64, &req.channel_id).await?;
     if req.allow && !member {
         state.wdb.add_channel_member(&req.channel_id, req.bot_user_id, wabidb::domain::MemberRole::Member).await?;
         crate::socketio::announce_new_shared_members(&state, &req.channel_id, req.bot_user_id as i64);
-    } else if !req.allow && member {
-        state.wdb.remove_channel_member(&req.channel_id, req.bot_user_id).await?;
-        crate::socketio::announce_hidden_after_loss(&state, vec![req.channel_id.clone()], Some(req.bot_user_id as i64), Default::default());
-    }
-    if !req.allow {
-        // A later re-grant starts trigger-only again.
-        state.bot_policy.set_unprompted(req.bot_user_id, &req.channel_id, false).await
-            .map_err(|error| AppError::Internal(format!("bot post policy: {error}")))?;
+    } else if !req.allow {
+        take_out(&state, req.bot_user_id, &req.channel_id).await?;
     }
     Ok(Json(json!({ "botUserId": req.bot_user_id, "channelId": req.channel_id, "allowed": req.allow })))
     };
@@ -860,6 +883,7 @@ pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
         .await
         .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
     drop(grants_guard);
+    state.member_ais.forget_reused(user_id);
     let (_token, _) = state.bot_registry.create(user_id).await?;
     state.bot_policy.record(AuditEvent::new(user_id, "created")).await;
     tracing::info!(
@@ -901,7 +925,7 @@ async fn require_unfiltered(state: &AppState, member: i64, content: &str, privat
 
 /// The word filters for a bot that posts with its own key: as for a member's
 /// message, whoever made the bot. Gives back the rule of a post that is only
-/// flagged. A timeout or ban is the bot's own; staff lift it like a person's.
+/// flagged. A timeout or ban is the bot's own; staff end the timeout like a person's.
 ///
 /// Call it before the bot's credential is held: ending what the bot has open asks
 /// more than that allows. A room the server cannot read is never looked at.

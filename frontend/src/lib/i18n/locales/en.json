@@ -9528,6 +9528,7 @@
     "other_room_ai_marks": "Rooms with their own AI setting",
     "other_bot_rooms": "The rooms each bot may open, and where it may post without being called",
     "other_bot_sponsors": "Which member pays for which bot, and the Projects it is shared with (Project, Assistant page)",
+    "other_member_ais": "Members' own AIs: who asked for one, whose each is, and which are paused",
     "other_ai_connections": "Connected AI apps, members' own AIs included",
     "other_invitations": "Invitations",
     "other_lore_roles": "Lore roles",

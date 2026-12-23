@@ -52,6 +52,7 @@ pub mod listener;
 pub mod login_guard;
 pub mod mdns;
 pub mod media;
+pub mod member_ai;
 pub(crate) mod message_content;
 pub mod metrics;
 pub mod nodes;

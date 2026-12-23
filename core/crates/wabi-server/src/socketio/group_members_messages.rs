@@ -150,7 +150,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     // author that cannot be resolved is left to the owner.
     if !owns_message {
         let allowed = match author {
-            Some(author) => state.app.outranks(my_user_id, author).await,
+            // Its words are the AI's own; deleting them is another matter.
+            Some(author) => crate::member_ai::staff_refusal(&state.app, my_user_id, author).await.is_none() && state.app.outranks(my_user_id, author).await,
             None => state.app.is_owner(my_user_id).await,
         };
         if !allowed {
