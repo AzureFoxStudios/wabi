@@ -984,3 +984,50 @@ async fn a_board_save_and_a_message_in_one_dm_do_not_wait_for_each_other() {
         .expect("the board save and the message wait for each other");
     assert_eq!(status, StatusCode::OK, "{answer}");
 }
+
+/// The record of a direct call follows the DM of its two people: who deleted the
+/// DM does not read an earlier call any more, and when both did nobody does.
+#[tokio::test]
+async fn an_ended_direct_call_is_not_read_after_its_dm_was_deleted() {
+    let s = Server::start().await;
+    let dm = s.dm(s.anna, s.ben).await;
+    let id = format!("dm:{}", dm.strip_prefix("dm-").unwrap().replacen("-user-", ":user-", 1));
+    let start = json!({"session_id": id, "channel_id": dm, "call_type": "audio-call", "max_participants": 2, "transport": "wabidb"});
+    let paths = [format!("/calls/sessions/{id}"), format!("/calls/sessions/{id}/participants")];
+    let read = |who: u64| { let (s, paths) = (&s, &paths); async move {
+        let mut found = vec![];
+        for path in paths { found.push(s.get(path, who).await); }
+        found
+    }};
+    let unused = s.get("/calls/sessions/channel:never-used", s.anna).await;
+    assert_eq!(unused.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.call("POST", "/calls/sessions", s.anna, start.clone()).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/{id}/join"), s.anna, json!({"stable_user_id": user(s.anna)})).await.0, StatusCode::OK);
+    assert_eq!(s.call("POST", &format!("/calls/sessions/{id}/end"), s.anna, Value::Null).await.0, StatusCode::OK);
+    for who in [s.anna, s.ben] {
+        assert!(read(who).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    }
+
+    let mut anna = s.socket(s.anna).await;
+    let mut ben = s.socket(s.ben).await;
+    delete(&mut anna, &dm).await;
+    assert_eq!(read(s.anna).await, [unused.clone(), unused.clone()], "she deleted the DM");
+    assert!(read(s.ben).await.iter().all(|answer| answer.0 == StatusCode::OK), "he keeps it");
+    open(&mut anna, s.ben).await;
+    assert_eq!(read(s.anna).await, [unused.clone(), unused.clone()], "opening it again brings nothing back");
+
+    // A new call is there for both, also one that nobody ended, until both delete the DM.
+    assert_eq!(s.call("POST", "/calls/sessions", s.ben, start.clone()).await.0, StatusCode::OK);
+    assert!(read(s.anna).await.iter().all(|answer| answer.0 == StatusCode::OK));
+    delete(&mut anna, &dm).await;
+    delete(&mut ben, &dm).await;
+    for who in [s.anna, s.ben] {
+        assert_eq!(read(who).await, [unused.clone(), unused.clone()], "both deleted it");
+    }
+    open(&mut anna, s.ben).await;
+    for who in [s.anna, s.ben] {
+        assert_eq!(read(who).await, [unused.clone(), unused.clone()], "a new DM starts without it");
+    }
+    assert_eq!(s.call("POST", "/calls/sessions", s.anna, start).await.0, StatusCode::OK);
+    assert!(read(s.ben).await.iter().all(|answer| answer.0 == StatusCode::OK));
+}

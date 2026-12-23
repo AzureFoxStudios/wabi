@@ -149,7 +149,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                     Ok(Incoming::SubscribeCall { session_id, since }) => {
                         let membership = state.membership_gate.read().await;
                         let _guard = state.call_session_locks.lock(&session_id).await;
-                        let session = require_session(&state, auth.user_id, &session_id).await;
+                        let session = require_readable_session(&state, auth.user_id, &session_id).await;
                         if session.is_err() || (!subscriptions.contains_key(&session_id) && subscriptions.len() >= 64) {
                             subscriptions.remove(&session_id);
                             drop(_guard);

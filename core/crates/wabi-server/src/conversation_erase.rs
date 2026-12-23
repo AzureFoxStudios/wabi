@@ -105,6 +105,7 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize) -> Result<Tu
         return Ok(Turn::More);
     }
     state.upload_state.drop_channel(channel_id).await?;
+    crate::call_access::end_with_dm(state, channel_id, actor).await?;
     crate::socketio::evict_channel_games(channel_id);
     crate::api::e2ee::forget_albums_agreement(&state.config.data_dir, channel_id)?;
     crate::api::workspace::unlink_channel(state, channel_id).await?;

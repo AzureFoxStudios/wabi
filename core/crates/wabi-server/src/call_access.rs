@@ -138,6 +138,38 @@ fn is_live(pair: [u64; 2]) -> bool {
     crate::socketio::dm_link_exists(&format!("user-{}", pair[0]), &format!("user-{}", pair[1]))
 }
 
+/// `require_session` for showing the record. That of a direct call belongs to
+/// the DM of the two: once the caller deleted the DM, or it was erased, an
+/// earlier call is not there any more. One that is running stays readable.
+pub async fn require_readable_session(state: &AppState, uid: i64, id: &str) -> Result<CallSession> {
+    let session = require_session(state, uid, id).await?;
+    let Some(pair) = direct_pair(id)? else { return Ok(session) };
+    let dm = chat_of(id)?;
+    let deleted = state.conversation_hidden.mark(&dm, uid)
+        .map_err(crate::channel_access::marks_unreadable)?
+        .is_some_and(|mark| session.started_at_micros < mark.hidden_before_micros);
+    let gone = if session.active {
+        deleted && !is_live(pair)
+    } else {
+        deleted || state.wdb.get_channel(&dm).await?.is_none_or(|dm| session.started_at_micros < dm.created_at_micros)
+    };
+    if gone { Err(session_not_found()) } else { Ok(session) }
+}
+
+/// Close the record of a direct call that nobody ended, when the DM of its two
+/// people is erased; from then on it is not readable.
+pub(crate) async fn end_with_dm(state: &AppState, dm: &str, actor: u64) -> Result<()> {
+    let Some(pair) = dm.strip_prefix("dm-user-").and_then(|pair| pair.split_once("-user-")) else { return Ok(()) };
+    let id = format!("dm:user-{}:user-{}", pair.0, pair.1);
+    // A DM under another kind of id has no direct call.
+    let Ok(Some(pair)) = direct_pair(&id) else { return Ok(()) };
+    let _guard = state.call_session_locks.lock(&id).await;
+    if !is_live(pair) && state.wdb.get_call_session(&id).await?.is_some_and(|session| session.active) {
+        state.wdb.end_call_session(id, actor).await?;
+    }
+    Ok(())
+}
+
 pub fn not_in_call() -> AppError {
     AppError::Forbidden("Active call participation required".into())
 }

@@ -235,7 +235,7 @@ async fn get_session(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     Ok(Json(
-        serde_json::json!({"session": require_session(&state, auth.user_id, &id).await?}),
+        serde_json::json!({"session": require_readable_session(&state, auth.user_id, &id).await?}),
     ))
 }
 async fn join_session(
@@ -350,7 +350,7 @@ async fn list_participants(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
-    require_session(&state, auth.user_id, &id).await?;
+    require_readable_session(&state, auth.user_id, &id).await?;
     Ok(Json(
         serde_json::json!({"participants": state.wdb.get_call_participants(&id).await?}),
     ))
