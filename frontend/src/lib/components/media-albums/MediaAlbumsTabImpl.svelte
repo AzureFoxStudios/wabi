@@ -1066,7 +1066,7 @@
 									{deletingItemId}
 									canDeleteItem={canDeleteItem}
 									on:open={() => void openSelectedAlbumViewerAtItem(item)}
-									on:delete={() => void removeItem(item.id)}
+									onDelete={() => void removeItem(item.id)}
 									on:dragstart={() => (draggingItemId = item.id)}
 									on:dragend={() => (draggingItemId = null)}
 									on:drop={() => void handleItemDrop(item.id)}
