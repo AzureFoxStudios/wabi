@@ -22,7 +22,7 @@ It ends with "6 of 6 passed" or names what failed, shows the last lines and says
 | `server` | The server, the database, the terminal client | Rust (picked by `rust-toolchain.toml`), about 10 GB of free disk |
 | `lore` | The server with Lore | Rust |
 | `power-loss` | The database when the power goes | Rust |
-| `browser` | The real app in a real browser, against empty servers of its own | all of the above, Playwright's Chromium, on Linux `xvfb` |
+| `browser` | The size of the first visit, then the real app in a real browser, against empty servers of its own | all of the above, Playwright's Chromium, on Linux `xvfb` |
 
 The first six are the quick ones.
 

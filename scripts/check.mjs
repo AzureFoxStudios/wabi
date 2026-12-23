@@ -51,6 +51,7 @@ const CHECKS = {
 		const env = { WABI_SOURCE_REVISION: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), STATIC_BUILD: '1' };
 		return [
 			web(['npm', 'run', 'build'], env),
+			web(['node', 'scripts/check-first-visit.mjs']),
 			{ command: ['cargo', 'build', '--locked', '-p', 'wabi-server', '--bin', 'wabi-server'], env },
 			web(['node', 'scripts/run-browser-checks.mjs'], env)
 		];
