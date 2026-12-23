@@ -87,7 +87,7 @@ impl WdbAdapter {
             None,
         )
         .await?;
-        if pinned { self.note_pinned(&record.channel_id, message_id).await; }
+        if pinned { self.note_pinned(&record.channel_id, message_id); }
         Ok(Some(pinned))
     }
 }

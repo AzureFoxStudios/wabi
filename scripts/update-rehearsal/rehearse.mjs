@@ -156,6 +156,8 @@ if (wanted.includes('update')) {
 
 /** The people go on using the server: every door that writes, once, for those who may. */
 async function stillWorks(title, people, server) {
+	// The old version says that a staff room is closed, the new one that there is no such room.
+	const closed = server.program === older ? 403 : 404;
 	const { owner, member_01, member_02, guest, bot_helper, bot_news } = people.people;
 	const { rooms: R, ids: I } = people;
 	const checks = {
@@ -173,8 +175,8 @@ async function stillWorks(title, people, server) {
 		'wiki, forum and cards take changes': async () => { await member_02.post(`/api/forum/${R.forum}/threads/${I.thread}/posts`, { body: 'after the change' }); await member_01.post(`/api/wiki/${R.wiki}/pages`, { title: 'After the change', body: 'x' }); await member_01.post(`/api/projects/${R.project}/tasks`, { operationId: crypto.randomUUID(), title: 'After', status: 'todo', priority: 'low' }); },
 		'a timed-out member cannot write': async () => { const { member_05 } = people.people; await member_05.connect(); await member_05.enter(R.lobby); await assert.rejects(member_05.say(R.lobby, 'should not pass'), /timed out/i); },
 		'a member with a room ban cannot enter': async () => { const { member_10 } = people.people; await member_10.connect(); await assert.rejects(member_10.enter(R.lobby), /access denied/); assert.equal((await member_10.call(`/api/messages/${R.lobby}`)).status, 403); },
-		'a member does not get into staff rooms': async () => { for (const room of [R.mods_only, R.admins_only]) { assert.equal((await people.people.member_25.call(`/api/channels/${room}/join`, { method: 'POST' })).status, 403); assert.equal((await people.people.member_25.call(`/api/messages/${room}`)).status, 403); } },
-		'a moderator does not get into the room of the admins': async () => assert.equal((await people.people.moderator.call(`/api/messages/${R.admins_only}`)).status, 403),
+		'a member does not get into staff rooms': async () => { for (const room of [R.mods_only, R.admins_only]) { assert.equal((await people.people.member_25.call(`/api/channels/${room}/join`, { method: 'POST' })).status, closed); assert.equal((await people.people.member_25.call(`/api/messages/${room}`)).status, closed); } },
+		'a moderator does not get into the room of the admins': async () => assert.equal((await people.people.moderator.call(`/api/messages/${R.admins_only}`)).status, closed),
 		'a bot stays out of a human space': async () => { const { status } = await bot_helper.call(`/api/messages/${R.human}`); assert.ok(status === 403 || status === 404, String(status)); assert.ok((await owner.call('/api/bot/channel-access', { method: 'POST', headers: await owner.proven(), body: { botUserId: bot_helper.id, channelId: R.human, allow: true } })).status >= 400); },
 		'a bot that was switched off stays off': async () => assert.equal((await people.people.bot_off.call('/api/bot/rooms')).status, 401),
 		'only the two of them open a private chat': async () => { for (const name of ['owner', 'member_03']) assert.equal((await people.people[name].call(`/api/messages/${R.dm_secret}`)).status, 403, name); },
@@ -370,10 +372,12 @@ if (wanted.includes('secrets')) {
 	await owner.connect(); await owner.enter(room.id ?? room.channel.id);
 	const id = await owner.say(room.id ?? room.channel.id, 'kept with a key from outside');
 	owner.disconnect(); await stop(server);
-	for (const [title, env] of [['with both keys', keys], ['without the sign-in key', { WABIDB_ROOT_KEY: keys.WABIDB_ROOT_KEY }], ['without the root key', { WABI_JWT_KEY: keys.WABI_JWT_KEY }], ['with another root key', { ...keys, WABIDB_ROOT_KEY: newSecret() }]]) {
-		const copy = await copyHome(home, join(root, 'keys-try'));
+	for (const [title, env] of [['with both keys', keys], ['without the sign-in key', { WABIDB_ROOT_KEY: keys.WABIDB_ROOT_KEY }], ['without the root key', { WABI_JWT_KEY: keys.WABI_JWT_KEY }], ['with another root key', { ...keys, WABIDB_ROOT_KEY: newSecret() }], ['with the right keys again', keys]]) {
+		// The last one takes the data the wrong key was tried on: that try changed nothing.
+		const copy = title === 'with the right keys again' ? join(root, 'keys-try') : await copyHome(home, join(root, 'keys-try'));
 		const next = await open(newer, copy, { env });
-		expect(`${title} the new version ${title.startsWith('without') ? 'does not start' : 'starts'}`, Boolean(next.refusal) === title.startsWith('without'), next.refusal ?? 'it starts');
+		const refuses = title !== 'with both keys' && title !== 'with the right keys again';
+		expect(`${title} the new version ${refuses ? 'does not start' : 'starts'}`, Boolean(next.refusal) === refuses, next.refusal ?? 'it starts');
 		if (next.refusal) { console.log(`    ${title}: does not start: ${next.refusal.slice(-400)}`); report.files[title] = next.refusal.slice(-400); }
 		else {
 			const same = owner.on(next);
@@ -386,7 +390,7 @@ if (wanted.includes('secrets')) {
 			report.files[title] = `starts; sign-in from before: ${signedIn}; the message is there: ${found}`;
 			console.log(`    ${title}: ${report.files[title]}`);
 		}
-		await throwAway(copy);
+		if (title !== 'with another root key') await throwAway(copy);
 	}
 }
 

@@ -109,9 +109,10 @@ What gets the owner in, surest first:
 2. Any device used before.
 3. The server's own address on the home network, past the proxy: a different address
    for the count.
-4. A recovery code always restores ownership, but no screen in the apps sends one yet.
-   It is a request made by hand, it signs everybody out, and the proof it returns has
-   to be sent by hand as well.
+4. A recovery code: "I run this server and lost my password" on the sign-in page. It sets
+   a new password, signs everybody out, and the app keeps the proof it returns. (Since 23
+   December; before, it was a request made by hand that left the password as it was. The
+   password is hashed only after the code was found right, in the line of signed-in people.)
 
 More limits behind a shared address:
 - A stranger who sends more than 10 requests a second to the sign-in route, naming

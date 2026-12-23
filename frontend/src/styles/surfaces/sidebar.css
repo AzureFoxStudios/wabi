@@ -890,6 +890,12 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 6px;
 }
+/* Two columns leave a phone no room for the names and hints. */
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
 :root .create-channel-dialog .create-kind {
 	display: grid;
 	grid-template-columns: 16px 20px minmax(0, 1fr);
@@ -943,6 +949,11 @@
 	font: 400 calc(12px * var(--w-fs, 1)) / calc(16px * var(--w-fs, 1)) var(--w-sans);
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+@media (max-width: 480px) {
+	:root .create-channel-dialog .create-kind-hint {
+		white-space: normal;
+	}
 }
 :root .create-channel-dialog .create-nested {
 	margin-top: 8px;

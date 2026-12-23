@@ -34,7 +34,7 @@
 	let creating = $state(false);
 	let ais = $state.raw<string[]>([]), letAiIn = $state(false);
 
-	const TYPES: CreateableChannelType[] = ['text', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
+	const TYPES: CreateableChannelType[] = ['text', 'announcement', 'voice', 'forum', 'gallery', 'wiki', 'stage', 'planning'];
 	const isOwner = $derived($currentUser?.highestRole === 'owner');
 	const isStaff = $derived(['owner', 'admin'].includes($currentUser?.highestRole || ''));
 	const ordinary = $derived(
@@ -152,6 +152,7 @@
 					{#each TYPES as type}<option value={type}>{$_(getChannelTypeLabelKey(type))}</option>{/each}
 				</select>
 			</label>
+			{#if newType === 'announcement'}<p class="cc-kind-hint">{$_('cch.hint_announcement')}</p>{/if}
 			{#if hasChannelGate(newType)}
 				<label class="cc-field cc-type"><span>{$_('channel_access.col_who')}</span>
 					<select class="w-field" bind:value={newRole} aria-label={$_('channel_access.col_who')}>

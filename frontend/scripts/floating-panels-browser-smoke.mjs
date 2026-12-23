@@ -205,10 +205,22 @@ try {
 	});
 	const chatDock = page.locator('.right-panel'), chatFloat = page.locator('.float[data-panel-id^="channel:"]');
 	const field = place => place.locator('.composer__input');
+	// The row of a message sent here stays when the server confirms it: built again, it would lose
+	// the pointer, the focus and a click that was on its way.
+	await field(chatDock).waitFor();
+	const removedRows = await page.evaluateHandle(() => {
+		const removed = [];
+		new MutationObserver(changes => {
+			for (const change of changes) for (const node of change.removedNodes) if (node.classList?.contains('message')) removed.push(node.className);
+		}).observe(document.querySelector('.right-panel'), { childList: true, subtree: true });
+		return removed;
+	});
 	await field(chatDock).fill('What goes in first?');
 	await field(chatDock).press('Enter');
 	const asked = chatDock.locator('.message').filter({ hasText: 'What goes in first?' }).first();
 	await asked.waitFor();
+	await chatDock.locator('.message[data-message-id^="msg_"]:not(.is-sending)').filter({ hasText: 'What goes in first?' }).waitFor();
+	assert.deepEqual(await removedRows.evaluate(rows => rows), [], 'the row of a sent message stays on the page');
 	await asked.hover();
 	await asked.getByRole('button', { name: /more/i }).first().click();
 	await page.getByRole('menuitem', { name: 'Reply', exact: true }).click();

@@ -15,7 +15,7 @@
  * - text glyphs (⋯ ▲ ☆ ◇ ✕ +) and emoji never stand in for an entry.
  *
  * Meanings fixed by the contract (§6) and the reference mockups: `book` Wiki · `forum` Forum ·
- * `voice` voice room · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
+ * `voice` voice room · `megaphone` Announcements · `dm` DMs · `chat` the phone nav's Chat destination · `users` People ·
  * `note` Notes and Scratchpad · `pages` Documents · `sheet` Sheets · `present` Present ·
  * `calendarCheck` My Planner · `bell` Activity · `lockOpen` Server-readable · `hourglass`
  * Encryption pending · `lock` Experimental encryption · `clock` retention · `headphones`
@@ -30,6 +30,7 @@ export const ICONS = {
 	bookOpen: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
 	forum: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
 	voice: '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+	megaphone: '<path d="m3 11 18-5v12L3 14zM11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
 	dm: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>',
 	chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 	users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',

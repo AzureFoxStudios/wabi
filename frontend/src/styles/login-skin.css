@@ -272,6 +272,15 @@ html[data-theme='light'] .login-container .login-logo-invert {
 	text-align: center;
 }
 
+/* For one person on the whole server, so it stays quiet. */
+.login-container .owner-recovery-link {
+	margin-top: 8px;
+}
+.login-container .owner-recovery-link .auth-link {
+	color: var(--w-mute);
+	font-weight: 400;
+}
+
 .login-container .auth-link {
 	display: inline;
 	padding: 4px 0;

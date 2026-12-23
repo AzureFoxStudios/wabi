@@ -66,6 +66,7 @@
 	import { showToast } from '$lib/toast';
 	import { confirmAction } from '$lib/confirm';
 	import { _, currentLocale } from '$lib/i18n';
+	import { createMessageRowKeys } from '$lib/messageRowKeys';
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { computeStreamMarks, type StreamMark } from './message/streamMarks';
 	import Icon from './ui/Icon.svelte';
@@ -2039,6 +2040,9 @@
 		}
 	}
 
+	const keysOfRows = createMessageRowKeys();
+	$: rowKeys = keysOfRows(visibleMessages);
+
 	// Day rules, the unread rule and grouping for the rows actually drawn (§7.17, streamMarks.ts).
 	// They render inside the keyed #each below; keys are untouched.
 	let streamMarks: StreamMark[] = [];
@@ -2248,7 +2252,7 @@
 	</div>
 {/if}
 
-{#each visibleMessages as message, localIndex ((message.id && !String(message.id).startsWith('optimistic:') ? message.id : null) || message.clientMessageId || message.id || message.clientNonce || `__missing_${localIndex}`)}
+{#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
 	{@const author = getUserByMessageAuthor(message)}
 	{@const displayUsername = getMessageDisplayUsername(message, author)}

@@ -1921,7 +1921,20 @@
     "edits_still_here": "Your edits are still here.",
     "unsaved_region_aria": "Unsaved profile changes",
     "preview_kicker": "How others see you",
-    "name_taken": "That name is taken or looks too much like another account's name."
+    "name_taken": "That name is taken or looks too much like another account's name.",
+    "issue_name_short": "Use at least 2 characters.",
+    "issue_name_long": "Shorten your name. Emoji and some letters count as more than one.",
+    "issue_status_long": "Shorten your status. Emoji and some letters count as more than one.",
+    "issue_bio_long": "Shorten About me. Emoji and some letters count as more than one.",
+    "cause_connect": "Connect to your server first.",
+    "cause_check": "Check your profile after reconnecting before you try again.",
+    "cause_sign_in": "Sign in again, then save.",
+    "cause_name": "The server did not accept that display name.",
+    "cause_status": "The server did not accept that status message.",
+    "cause_bio": "The server did not accept that About me.",
+    "cause_other": "The server did not save it. Try again in a moment.",
+    "not_confirmed": "Not confirmed.",
+    "not_saved": "Not saved."
   },
   "jump_palette": {
     "ph_channels": "Search channels",
@@ -3872,7 +3885,9 @@
     "kind_wiki": "Wiki",
     "kind_gallery": "Gallery",
     "kind_project": "Project",
-    "ai": "AI can use this channel ({names})"
+    "ai": "AI can use this channel ({names})",
+    "hint_announcement": "Everyone can read, only moderators and above post",
+    "ph_announcement": "announcements"
   },
   "cdm": {
     "note": "New conversations start encryption-pending",
@@ -5750,7 +5765,7 @@
   "pc": {
     "botlog_label": "Bot activity log: show which private chat",
     "botlog_hint": "Off (the default): when a bot posts or is refused in a DM or group, the log you read says only that it was a private chat, without the chat’s id or message ids. The time, what happened and the refusal reason stay visible. On: the log shows those ids, for earlier entries too. A DM’s id contains both people’s account numbers. Either way the server’s log file keeps the ids, and whoever runs the machine can read that file.",
-    "botlog_no_screen": "No screen shows this log yet. The setting decides what the owner gets when asking the server for it.",
+    "botlog_no_screen": "The log is in Admin › AI, under “What a bot did”.",
     "botlog_hint_admin": "Set by the server owner. It decides whether the owner’s bot activity log shows which DM or group an entry belongs to. Admins cannot read that log.",
     "botlog_on": "On",
     "botlog_off": "Off",
@@ -9172,7 +9187,8 @@
     "r_notTried": "It was not tried after the problem above.",
     "discard_title": "Leave {name} without saving?",
     "discard_body": "The ticks you changed are not saved yet.",
-    "discard": "Leave without saving"
+    "discard": "Leave without saving",
+    "switched_off": "{name} (switched off)"
   },
   "connect_ai": {
     "own_heading": "Connect {app} to your AI {name}?",
@@ -9934,7 +9950,9 @@
     "status_saved": "saved",
     "status_kept": "kept as it is",
     "unsaved_saving": "Saving is under way. What was already sent may still be saved; the rest is not. What is in force is in {place}.",
-    "moved": "The set-up closed because the server or account changed. What was not saved there is lost."
+    "moved": "The set-up closed because the server or account changed. What was not saved there is lost.",
+    "part_recovery": "If you lose your password",
+    "recovery_intro": "You can skip this and do it later in {place}."
   },
   "staff_resets": {
     "title": "Password resets by staff",
@@ -10103,6 +10121,83 @@
     "why_no_writing": "You cannot write in this room right now.",
     "why_not_joined": "You are not in this room.",
     "why_other": "The server does not allow it.",
-    "working": "Saving…"
+    "working": "Saving…",
+    "did_created": "Was made",
+    "did_new_key": "Got a new key; the old one stopped working",
+    "did_unprompted": "May write in a room without being asked",
+    "did_prompted": "May write in a room only when asked",
+    "did_sponsor": "The note about who pays for it was changed"
+  },
+  "recovery_codes": {
+    "title": "Your recovery codes",
+    "hint": "If you ever lose your password, one of these codes lets you choose a new one on the sign-in page and makes you the owner again. Without a code, only somebody at the server machine itself can help you.",
+    "rules": "You get five codes. They are shown only once, each works once, and new codes end all older ones.",
+    "left": "{count, plural, =0 {You have no recovery codes.} one {You have # unused code.} other {You have # unused codes.}}",
+    "unknown": "Could not check whether you have unused codes.",
+    "old_server": "This server is too old to make codes here. Update it first.",
+    "make": "Make recovery codes",
+    "make_new": "Make new codes",
+    "make_title": "Make recovery codes?",
+    "make_body": "Any codes you made before stop working.",
+    "password": "Your password",
+    "password_wrong": "That password is not right.",
+    "new_label": "Your new recovery codes",
+    "shown_once": "Save or write these down now. They are shown only this once.",
+    "once": "Each code works once. New codes end all older ones.",
+    "keep": "Keep them away from this computer, for example on paper or a USB stick in a drawer. Whoever has a code can take over this server.",
+    "save": "Save as a text file",
+    "copy": "Copy codes",
+    "done": "I have put them away",
+    "copied": "Copied. Paste them somewhere safe, away from this computer.",
+    "copy_failed": "They could not be copied. Select them and copy them by hand, or save the file.",
+    "file_saved": "The file wabi-recovery-codes.txt is on this computer. Move it somewhere else and delete it here.",
+    "save_failed": "It is not certain that the file was saved. Copy the codes or write them down.",
+    "put_away": "Good. The codes are no longer shown.",
+    "file_title": "Recovery codes for the owner of {server}",
+    "file_how": "Lost the password? On the sign-in page choose “I run this server and lost my password” and type one code.",
+    "refused": "The server said no: {reason}",
+    "not_sent": "Nothing was changed: the server could not be reached.",
+    "unsure": "It is not clear whether new codes were made. Make them again: until you have new ones in your hands, do not count on the old ones.",
+    "former": "A former owner still has recovery codes and can take this server back with one. Making new codes ends them.",
+    "unseen": "New codes were made here, but the page was closed before you said that you have them. If you do not have them, make new ones: the older ones have ended.",
+    "after_password": "{count, plural, one {# recovery code still works.} other {# recovery codes still work.}} If somebody knew your old password, make new ones in Admin › People."
+  },
+  "owner_recovery": {
+    "link": "I run this server and lost my password",
+    "title": "Back in with a recovery code",
+    "what": "A recovery code is one of the five long codes the owner of a server can make in Admin › People and keep on paper or in a file. With one of them you choose a new password here.",
+    "none": "No codes? Then it takes a command on the server machine; the Wabi guide “Lost password” shows it. Members ask the people who run the server.",
+    "code": "Recovery code",
+    "code_hint": "Dashes, spaces and capital letters do not matter.",
+    "password": "New password",
+    "again": "New password again",
+    "effect": "This uses up the code and signs everybody out of the server, you included. Nothing else is lost.",
+    "submit": "Set the new password",
+    "working": "Setting the password…",
+    "back": "Back to sign in",
+    "done": "Your new password is set. Press the button to sign in. Afterwards, look in Admin › People at how many codes you have left.",
+    "password_long": "That password is too long. Choose a shorter one.",
+    "err_wrong": "That code does not work here. It may be mistyped, used before, or ended by newer codes. Nothing was changed.",
+    "err_password": "The server does not take that password. Choose another one. The code was not used up.",
+    "err_old": "This server is too old to do that here. Whoever runs the server machine has to update it.",
+    "err_unsure": "It is not clear whether that worked. Try to sign in with the new password first. If that fails, try the same code here again."
+  },
+  "bot_log": {
+    "title": "What a bot did",
+    "hint": "Newest first: when, what and where. What was written is never kept here.",
+    "masked": "A private chat is only called that; the log does not say which one.",
+    "kept": "You chose in Admin › Privacy & retention that private chats are shown with their number.",
+    "loading": "Loading…",
+    "failed": "The log could not be loaded.",
+    "list_failed": "The list of bots could not be loaded.",
+    "old": "This server is older than the app and cannot do this yet.",
+    "none": "This server has no bots.",
+    "empty": "Nothing is written down about this bot yet.",
+    "more": "Show more",
+    "end": "These are the newest {count} lines. Older ones are only in the server’s own file.",
+    "by": "by {name}",
+    "by_you": "by you",
+    "room_gone": "in a room that is not in your list ({id})",
+    "unnamed": "Bot {id}"
   }
 }
