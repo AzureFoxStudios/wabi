@@ -212,17 +212,17 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/lore.rs:499` | API | `(nested)` | `/guest-access` | GET | `guest_access` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/lore.rs:500` | API | `(nested)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/api/lore.rs:502` | API | `(nested)` | `/recordings` | POST | `upload_recording` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:88` | API | `/media` | `/rooms` | POST | `create_room` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:89` | API | `/media` | `/rooms` | GET | `list_rooms` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:90` | API | `/media` | `/rooms/{room_id}` | GET | `get_room` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:91` | API | `/media` | `/rooms/by-channel/{channel_id}` | GET | `find_by_channel` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:92` | API | `/media` | `/rooms/{room_id}/assign` | POST | `assign_room` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/media.rs:93` | API | `/media` | `/rooms/{room_id}/active` | POST | `mark_active` | authentication helper |
-| `core/crates/wabi-server/src/api/media.rs:94` | API | `/media` | `/rooms/{room_id}/close` | POST | `close_room` | AuthUser bearer, channel_access module, owner |
-| `core/crates/wabi-server/src/api/media.rs:95` | API | `/media` | `/rooms/{room_id}/endpoint` | GET | `get_endpoint` | AuthUser bearer, channel policy, channel_access module |
-| `core/crates/wabi-server/src/api/media.rs:96` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
-| `core/crates/wabi-server/src/api/media.rs:97` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
-| `core/crates/wabi-server/src/api/media.rs:98` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | AuthUser bearer, gate |
+| `core/crates/wabi-server/src/api/media.rs:87` | API | `/media` | `/rooms` | POST | `create_room` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:88` | API | `/media` | `/rooms` | GET | `list_rooms` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:89` | API | `/media` | `/rooms/{room_id}` | GET | `get_room` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:90` | API | `/media` | `/rooms/by-channel/{channel_id}` | GET | `find_by_channel` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:91` | API | `/media` | `/rooms/{room_id}/assign` | POST | `assign_room` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/media.rs:92` | API | `/media` | `/rooms/{room_id}/active` | POST | `mark_active` | authentication helper |
+| `core/crates/wabi-server/src/api/media.rs:93` | API | `/media` | `/rooms/{room_id}/close` | POST | `close_room` | AuthUser bearer, channel_access module, owner |
+| `core/crates/wabi-server/src/api/media.rs:94` | API | `/media` | `/rooms/{room_id}/endpoint` | GET | `get_endpoint` | AuthUser bearer, channel policy, channel_access module |
+| `core/crates/wabi-server/src/api/media.rs:95` | API | `/media` | `/livekit/token` | POST | `create_livekit_token` | AuthUser bearer, channel policy, channel_access module, membership gate, gate |
+| `core/crates/wabi-server/src/api/media.rs:96` | API | `/media` | `/turn-credentials` | GET | `handle_turn_credentials` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/media.rs:97` | API | `/media` | `/runtime` | GET | `media_runtime_snapshot` | AuthUser bearer, gate |
 | `core/crates/wabi-server/src/api/member_ai.rs:43` | API | `(nested)` | `/request` | POST | `request` | AuthUser bearer, membership gate, gate |
 | `core/crates/wabi-server/src/api/member_ai.rs:44` | API | `(nested)` | `/mine` | GET | `mine` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/member_ai.rs:45` | API | `(nested)` | `/requests` | GET | `requests` | AuthUser bearer, owner |

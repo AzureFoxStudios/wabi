@@ -25,7 +25,7 @@ use wabidb::{
 
 use crate::{
     api::{
-        media_node_catalog,
+        media_node_catalog::MediaNodeCatalog,
         media_permissions::{livekit_account_prefix, livekit_sign_in_tag},
     },
     instance_operations::InstanceOperations,
@@ -288,6 +288,7 @@ pub struct LivekitRemovals {
     jobs: JobQueue,
     rooms: MediaRoomRegistry,
     nodes: NodeRegistry,
+    media_nodes: MediaNodeCatalog,
     operations: InstanceOperations,
     data_dir: String,
 }
@@ -298,6 +299,7 @@ impl AppState {
             jobs: self.job_queue.clone(),
             rooms: self.media_registry.clone(),
             nodes: self.node_registry.clone(),
+            media_nodes: self.media_nodes.clone(),
             operations: self.instance_operations.clone(),
             data_dir: self.config.data_dir.clone(),
         }
@@ -548,12 +550,11 @@ impl LivekitRemovals {
     /// Group LiveKit rooms by node. The number says how many no job can reach.
     async fn reachable(&self, rooms: Vec<Room>) -> (BTreeMap<String, Vec<Room>>, usize) {
         let nodes = self.nodes.list_nodes().await;
-        let catalog = media_node_catalog::global(&self.data_dir);
         let mut by_node: BTreeMap<String, Vec<Room>> = BTreeMap::new();
         let mut lost = 0;
         for room in rooms {
             let status = nodes.iter().find(|node| node.node_id == room.node_id).map(|node| &node.status);
-            let provider = catalog.get(&room.node_id).await.map(|record| record.advertisement.provider);
+            let provider = self.media_nodes.get(&room.node_id).await.map(|record| record.advertisement.provider);
             match (status, provider.as_deref()) {
                 // Revoking a node also forgets what kind of node it was, and so does
                 // a damaged media_nodes.json. It may have been a LiveKit node.

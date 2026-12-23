@@ -315,6 +315,27 @@ async fn advertised_livekit_node(state: &AppState, app: &Router) -> String {
     node.node.node_id
 }
 
+#[tokio::test]
+async fn every_server_keeps_its_own_list_of_media_nodes() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let first = server(one.path()).await;
+    let node = advertised_livekit_node(&first, &create_api_router(first.clone()).with_state(first.clone())).await;
+    assert!(std::fs::read_to_string(one.path().join("media_nodes.json")).unwrap().contains(&node));
+
+    let second = server(two.path()).await;
+    let app = create_api_router(second.clone()).with_state(second.clone());
+    let (owner, _) = owner_voice_channel(&second).await;
+    let bearer = token(&second, owner, "access", false);
+    let (status, body) = request(&app, "GET", "/nodes/media-advertisements", Some(&bearer), json!({})).await;
+    assert_eq!((status, &body["mediaNodes"]), (StatusCode::OK, &json!([])));
+
+    // The first server's folder goes away; the second one saves in its own.
+    drop(first);
+    drop(one);
+    let node = advertised_livekit_node(&second, &app).await;
+    assert!(std::fs::read_to_string(two.path().join("media_nodes.json")).unwrap().contains(&node));
+}
+
 async fn media_snapshot(state: &AppState) -> Value {
     let mut rooms = state.media_registry.list_rooms().await;
     rooms.sort_by(|a, b| a.room_id.cmp(&b.room_id));

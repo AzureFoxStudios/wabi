@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 use tokio::sync::RwLock;
 
+use crate::error::AppError;
 use crate::nodes::{HelperNode, NodeCapability, NodeReachability, NodeStatus};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -92,16 +93,13 @@ pub struct MediaNodeCatalog {
     inner: Arc<RwLock<CatalogData>>,
 }
 
-static GLOBAL_CATALOG: OnceLock<MediaNodeCatalog> = OnceLock::new();
-
-pub fn global(data_dir: &str) -> &'static MediaNodeCatalog {
-    GLOBAL_CATALOG.get_or_init(|| {
-        MediaNodeCatalog::new_persistent(PathBuf::from(data_dir).join("media_nodes.json"))
-    })
-}
-
 impl MediaNodeCatalog {
-    pub fn new_persistent(path: impl Into<PathBuf>) -> Self {
+    /// The list of the server that keeps its data in `data_dir`.
+    pub fn open(data_dir: &str) -> Self {
+        Self::new_persistent(PathBuf::from(data_dir).join("media_nodes.json"))
+    }
+
+    fn new_persistent(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let data = std::fs::read_to_string(&path)
             .ok()
@@ -117,8 +115,8 @@ impl MediaNodeCatalog {
         &self,
         node_id: &str,
         advertisement: MediaNodeAdvertisement,
-    ) -> Result<MediaNodeAdvertisementRecord, String> {
-        let advertisement = validate_advertisement(advertisement)?;
+    ) -> Result<MediaNodeAdvertisementRecord, AppError> {
+        let advertisement = validate_advertisement(advertisement).map_err(AppError::BadRequest)?;
         let record = MediaNodeAdvertisementRecord {
             node_id: node_id.to_string(),
             advertisement,
@@ -127,7 +125,7 @@ impl MediaNodeCatalog {
         let mut data = self.inner.write().await;
         data.advertisements
             .insert(node_id.to_string(), record.clone());
-        self.persist_locked(&data).await?;
+        self.persist_locked(&data).await.map_err(AppError::Internal)?;
         Ok(record)
     }
 
