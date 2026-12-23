@@ -385,17 +385,17 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/anchor.rs:1530` | other | `(root/helper/test)` | `/socket.io/` | GET | `close_with_reason` | no handler-level token — REVIEW |
 | `core/crates/wabi-server/src/anchor.rs:1560` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/anchor.rs:1607` | other | `(root/helper/test)` | `/socket.io/` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
-| `core/crates/wabi-server/src/app_router.rs:547` | other | `(root/helper/test)` | `/.well-known/oauth-protected-resource/mcp/{id}` | GET | `ai::resource_metadata` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:548` | other | `(root/helper/test)` | `/.well-known/oauth-authorization-server/mcp/{id}` | GET | `ai::server_metadata` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:549` | other | `(root/helper/test)` | `/mcp/{id}` | POST | `ai::mcp` | AuthUser (body) |
-| `core/crates/wabi-server/src/app_router.rs:550` | other | `(root/helper/test)` | `/mcp/{id}/register` | POST | `ai::register` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:551` | other | `(root/helper/test)` | `/mcp/{id}/token` | POST | `ai::token` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:552` | other | `(root/helper/test)` | `/mcp/{id}/revoke` | POST | `ai::revoke` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1125` | other | `(root/helper/test)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1127` | other | `(root/helper/test)` | `/livez` | GET | `liveness_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1129` | other | `(root/helper/test)` | `/readyz` | GET | `readiness_check` | no handler-level token — REVIEW |
-| `core/crates/wabi-server/src/app_router.rs:1132` | other | `(root/helper/test)` | `/metrics` | GET | `metrics_handler` | admin_auth (legacy admin extractor) |
-| `core/crates/wabi-server/src/app_router.rs:1149` | other | `(root/helper/test)` | `/uploads/{filename}` | GET/HEAD | `serve_upload, head_upload` | AuthUser bearer |
+| `core/crates/wabi-server/src/app_router.rs:550` | other | `(root/helper/test)` | `/.well-known/oauth-protected-resource/mcp/{id}` | GET | `ai::resource_metadata` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:551` | other | `(root/helper/test)` | `/.well-known/oauth-authorization-server/mcp/{id}` | GET | `ai::server_metadata` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:552` | other | `(root/helper/test)` | `/mcp/{id}` | POST | `ai::mcp` | AuthUser (body) |
+| `core/crates/wabi-server/src/app_router.rs:553` | other | `(root/helper/test)` | `/mcp/{id}/register` | POST | `ai::register` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:554` | other | `(root/helper/test)` | `/mcp/{id}/token` | POST | `ai::token` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:555` | other | `(root/helper/test)` | `/mcp/{id}/revoke` | POST | `ai::revoke` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1128` | other | `(root/helper/test)` | `/health` | GET | `health_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1130` | other | `(root/helper/test)` | `/livez` | GET | `liveness_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1132` | other | `(root/helper/test)` | `/readyz` | GET | `readiness_check` | no handler-level token — REVIEW |
+| `core/crates/wabi-server/src/app_router.rs:1135` | other | `(root/helper/test)` | `/metrics` | GET | `metrics_handler` | admin_auth (legacy admin extractor) |
+| `core/crates/wabi-server/src/app_router.rs:1152` | other | `(root/helper/test)` | `/uploads/{filename}` | GET/HEAD | `serve_upload, head_upload` | AuthUser bearer |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:235` | other | `(root/helper/test)` | `/livez` | GET | `(inline closure)` | inline closure — REVIEW (usually a test/router fixture) |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:236` | other | `(root/helper/test)` | `/api/v1/sync/status` | GET | `status` | AuthUser bearer |
 | `core/crates/wabi-server/src/bin/wabi-db-replica-dev.rs:237` | other | `(root/helper/test)` | `/api/v1/sync/push` | POST | `push` | no handler-level token — REVIEW |
