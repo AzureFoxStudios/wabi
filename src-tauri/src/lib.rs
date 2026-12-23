@@ -29,6 +29,7 @@ pub fn run() {
             }
         })
         .plugin(own_page::never_show_files())
+        .plugin(phone_share::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init());
 
@@ -99,6 +100,13 @@ pub fn run() {
             commands::open_model_viewer,
             pop_out::open_panel_window,
             recording::save_call_recording,
+            phone_share::phone_share_waiting,
+            phone_share::phone_media_pick,
+            phone_share::phone_staged_read,
+            phone_share::phone_staged_drop,
+            phone_share::phone_share_begin,
+            phone_share::phone_share_add,
+            phone_share::phone_share_open,
             workspace_export::workspace_export_file,
             tailcat::tailcat_register_key,
             tailcat::tailcat_connect,
@@ -196,6 +204,7 @@ mod viewer;
 
 mod hosting;
 mod personal_planner;
+mod phone_share;
 
 mod voice;
 mod workspace_export;

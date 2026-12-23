@@ -3,6 +3,8 @@
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
+	import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
+	import { toast } from '$lib/toast';
 	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
 	import MediaViewer from './message/MediaViewer.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -130,14 +132,19 @@
 	function reverseSearch(): void {
 		if (shown && !local) window.open(buildReverseImageSearchUrl(shown, getReverseImageSearchProvider()), '_blank', 'noopener,noreferrer');
 	}
+	/** The picture itself, never its address: that is a file link of this server. */
 	async function share(): Promise<void> {
 		if (!shown || local) return;
+		if (!hasShareSheet()) return copyLink();
 		try {
-			if (navigator.share) return await navigator.share({ url: shown, title: name });
-		} catch {
-			// Dismissed, or this link cannot be shared: the link is copied instead.
+			const response = await fetchUpload(shown);
+			if (!response.ok) throw new Error(`Failed to fetch image (${response.status})`);
+			const blob = await response.blob();
+			await shareOutAndSay({ files: [new File([blob], name, { type: blob.type })] });
+		} catch (error) {
+			console.warn('Failed to share image:', error);
+			toast($_('phone_share.file_failed'), { tone: 'error' });
 		}
-		await copyLink();
 	}
 </script>
 

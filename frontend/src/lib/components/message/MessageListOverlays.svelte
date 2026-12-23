@@ -8,6 +8,7 @@
 	import { offeredRemoval, type AiRemoval } from '$lib/aiRoomRemoval';
 	import { askAndRemoveAi } from '$lib/aiRoomRemovalPrompt';
 	import { roomAiListOf } from '$lib/roomAiPlace';
+	import { hasShareSheet, shareMessage } from '$lib/share/shareOut';
 	import ForwardDialog from '../ForwardDialog.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import ImageLightbox from '../ImageLightbox.svelte';
@@ -94,6 +95,11 @@
 		contextMenuVisible = false;
 		void askAndRemoveAi(removal, reportChannelId);
 	}
+	function handleShareOut() {
+		const message = contextMenuMessage;
+		contextMenuVisible = false;
+		if (message) void shareMessage(message, reportChannelId);
+	}
 	function closeReport() {
 		showReportDialog = false;
 		reportMessage = null;
@@ -151,6 +157,7 @@
 		onCopyQuote={handleCopyQuote}
 		onCopyMessageLink={handleCopyMessageLink}
 		onForward={handleForward}
+		onShareOut={hasShareSheet() ? handleShareOut : undefined}
 		onAddReaction={handleAddReaction}
 		onTranslate={handleTranslate}
 		onReport={handleReport}

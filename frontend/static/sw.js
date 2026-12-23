@@ -71,6 +71,12 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
+  // Another app shares something into the installed app (share_target in the manifest)
+  if (request.method === 'POST' && request.mode === 'navigate' && url.origin === self.location.origin && url.pathname === '/' && url.searchParams.has('wabiShare')) {
+    event.respondWith(receiveShare(request));
+    return;
+  }
+
   // Navigation / HTML — network first, fallback to cached shell or offline page
   if (request.mode === 'navigate') {
     event.respondWith(navigationHandler(request, event));
@@ -157,6 +163,40 @@ async function navigationHandler(request, event) {
 
     // Last resort — styled inline page (should rarely hit if offline.html precached)
     return offlineFallbackResponse();
+  }
+}
+
+/**
+ * Keep what another app shares on this device and open Wabi, which asks for the room
+ * (src/lib/share/sharedInbox.ts reads the same database). Any website can send this form too,
+ * so it is only ever kept, in a page of its own and never in a frame: nothing here opens it,
+ * sends it to the server or picks a room. When it cannot be kept the page says so.
+ */
+async function receiveShare(request) {
+  const open = (result) => Response.redirect(new URL(`/?wabiShare=${result}`, self.location.origin).href, 303);
+  if (request.destination === 'iframe' || request.destination === 'frame') return open('failed');
+  try {
+    const form = await request.formData();
+    const words = (name) => { const value = form.get(name); return typeof value === 'string' ? value : ''; };
+    const item = {
+      id: crypto.randomUUID(), at: Date.now(), title: words('title'), text: words('text'), url: words('url'),
+      files: form.getAll('files').filter((entry) => typeof entry !== 'string' && (entry.name || entry.size)),
+    };
+    await new Promise((resolve, reject) => {
+      const opening = indexedDB.open('wabi-shared-in', 1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore('items', { keyPath: 'id' });
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const db = opening.result;
+        const change = db.transaction('items', 'readwrite');
+        change.objectStore('items').put(item);
+        change.oncomplete = () => { db.close(); resolve(); };
+        change.onabort = () => { db.close(); reject(change.error); };
+      };
+    });
+    return open(item.id);
+  } catch {
+    return open('failed');
   }
 }
 

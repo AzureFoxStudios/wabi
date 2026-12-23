@@ -22,24 +22,20 @@ export function revokePreviewUrl(url: string): void {
 	}
 }
 
+/** The first `maxImages` pictures and every other file, in the order they were chosen. */
 export function enforcePreviewBudget(
 	previews: FilePreview[],
 	files: File[],
 	maxImages: number
-): { previews: FilePreview[]; files: File[] } {
-	const imagePreviews = previews.filter((p) => p.file.type.startsWith('image/'));
-	const nonImagePreviews = previews.filter((p) => !p.file.type.startsWith('image/'));
-	if (imagePreviews.length > maxImages) {
-		const excess = imagePreviews.slice(maxImages);
-		for (const item of excess) {
-			revokePreviewUrl(item.preview);
-		}
-		return {
-			previews: [...imagePreviews.slice(0, maxImages), ...nonImagePreviews],
-			files: [...imagePreviews.slice(0, maxImages), ...nonImagePreviews].map((p) => p.file)
-		};
-	}
-	return { previews, files };
+): { previews: FilePreview[]; files: File[]; dropped: number } {
+	let images = 0;
+	const kept = previews.filter((entry) => {
+		if (!entry.file.type.startsWith('image/') || ++images <= maxImages) return true;
+		revokePreviewUrl(entry.preview);
+		return false;
+	});
+	const dropped = previews.length - kept.length;
+	return dropped ? { previews: kept, files: kept.map((entry) => entry.file), dropped } : { previews, files, dropped };
 }
 
 export function formatFileMb(bytes: number): string {
