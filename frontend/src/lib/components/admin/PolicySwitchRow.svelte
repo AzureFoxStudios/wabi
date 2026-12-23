@@ -57,7 +57,7 @@
 		await tick();
 		row?.querySelector<HTMLElement>('[role=switch]')?.focus();
 	}
-	function confirm(event: SubmitEvent): void {
+	function sendPassword(event: SubmitEvent): void {
 		event.preventDefault();
 		// Used once and never kept.
 		const typed = password;
@@ -114,7 +114,7 @@
 		<p>{$_('policy_switch.changed', { values: { name: changedBy || '?', when: changedAt || '?' } })}</p>
 	{/if}
 	{#if asking}
-		<form onsubmit={confirm}>
+		<form onsubmit={sendPassword}>
 			<label for={`${id}-password`}>{$_('rnp.peer_password')}</label>
 			<input bind:this={passwordInput} id={`${id}-password`} class="w-field" type="password" autocomplete="current-password" bind:value={password} disabled={saving} required />
 			<div class="choices">
