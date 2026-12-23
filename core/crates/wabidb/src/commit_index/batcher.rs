@@ -364,7 +364,24 @@ async fn seal_file(fs: FileState, dir_path: &PathBuf) -> Result<()> {
 /// Flush the buffer to disk.
 ///
 /// Returns `(highest_commit_seq, did_rotate)`.
+///
+/// After an error the file is let go as it is. Its last entry may be there by
+/// half, so nothing may follow it, neither an entry nor the seal of a clean
+/// stop: a reader takes half an entry for the end only in an unsealed file.
 async fn flush_batch(
+    dir_path: &PathBuf,
+    buffer: &mut Vec<CommitIndexEntry>,
+    file: &mut Option<FileState>,
+    current_widx_number: &mut u32,
+) -> Result<(u64, bool)> {
+    let flushed = write_batch(dir_path, buffer, file, current_widx_number).await;
+    if flushed.is_err() {
+        *file = None;
+    }
+    flushed
+}
+
+async fn write_batch(
     dir_path: &PathBuf,
     buffer: &mut Vec<CommitIndexEntry>,
     file: &mut Option<FileState>,
@@ -397,6 +414,12 @@ async fn flush_batch(
     // Append each entry (already contains length-prefix + CRC).
     for entry in &entries {
         let encoded = entry.encode();
+        #[cfg(test)]
+        if crate::stream_log::segment_writer::test_full_disk::takes_effect(&dir_path.join("x.widx")) {
+            fs.handle.write_all(&encoded[..encoded.len() / 2]).await?;
+            fs.handle.flush().await?;
+            return Err(WabiError::Io(std::io::Error::from_raw_os_error(28)));
+        }
         fs.handle.write_all(&encoded).await?;
     }
 

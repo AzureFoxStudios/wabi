@@ -88,6 +88,8 @@ mod tests {
             replication_config: None,
             sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            commit_seq_floor: 0,
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
         crate::commands::call_session_create::create_call_session(

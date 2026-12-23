@@ -33,6 +33,8 @@ fn bench_run_command(c: &mut Criterion, payload_size: usize) {
                 replication_config: None,
                 sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            commit_seq_floor: 0,
             };
             let engine = rt.block_on(WabiDbEngine::open(config)).unwrap();
             // Register the stream key so the command reaches the durable

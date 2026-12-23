@@ -18,6 +18,8 @@ async fn open_test_adapter(data_dir: &Path) -> WdbAdapter {
         replication_config: None,
         sync_transport: None,
             test_boot_wallclock_override: None,
+            accept_unmatched_root_key: false,
+            commit_seq_floor: 0,
     };
     WdbAdapter::open_with_config(config).await.unwrap()
 }

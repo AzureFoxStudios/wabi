@@ -24,6 +24,8 @@ async fn setup_engine() -> (tempfile::TempDir, WabiDbEngine) {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        commit_seq_floor: 0,
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
     (dir, engine)

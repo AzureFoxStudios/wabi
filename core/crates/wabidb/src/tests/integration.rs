@@ -53,6 +53,8 @@ async fn engine_starts_and_serves_a_command() {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        commit_seq_floor: 0,
     };
 
     // Open the engine. This creates the lock file, manifest, and all subsystems.
@@ -175,6 +177,8 @@ async fn two_engines_cannot_share_a_data_dir() {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        commit_seq_floor: 0,
     };
 
     // First engine opens successfully.
@@ -201,6 +205,8 @@ async fn two_engines_cannot_share_a_data_dir() {
         replication_config: None,
         sync_transport: None,
         test_boot_wallclock_override: None,
+        accept_unmatched_root_key: false,
+        commit_seq_floor: 0,
     };
     let _engine2 = super::reopen_after_drop(config2, None).await.unwrap();
 }
