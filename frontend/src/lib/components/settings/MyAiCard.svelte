@@ -15,6 +15,7 @@
 	import { myAiProblem } from '$lib/myAiProblem';
 	import { isCurrentTailcatProxy } from '$lib/tailcatConnection';
 	import Icon from '../ui/Icon.svelte';
+	import Segmented from '../ui/Segmented.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import MyAiLog from './MyAiLog.svelte';
 
@@ -299,7 +300,7 @@
 
 <section class="settings-block ai" aria-labelledby="{uid}-name">
 	<h3 class="settings-block__title"><button type="button" class="w-disclosure" aria-expanded={open} aria-controls="{uid}-body" onclick={toggle}><Icon name="chevRight" size={16} /><bdi id="{uid}-name">{ai.username}</bdi></button></h3>
-	<p class="state" class:is-stopped={!works}>{$_(`my_ai.state_${status}`)}</p>
+	<p class="state" class:is-stopped={!works}><span class={['w-dot', works ? 'w-dot--ok' : status === 'off' ? 'w-dot--off' : 'w-dot--warn']}></span><span>{$_(`my_ai.state_${status}`)}</span></p>
 	<div id="{uid}-body" class="body" hidden={!open}>
 		{#if ai.note}<p class="said"><bdi>{ai.note}</bdi></p>{/if}
 
@@ -338,13 +339,13 @@
 				<p>{ai.lastUsedAt ? say('used', { date: new Date(ai.lastUsedAt / 1000).toLocaleString($currentLocale || undefined, { dateStyle: 'medium', timeStyle: 'short' }) }) : $_('my_ai.not_used')}</p>
 
 				{#if works || connections.length}
-					<p id="{uid}-pick" class="strong">{$_('my_ai.app_pick')}</p>
-					<div class="choices" role="group" aria-labelledby="{uid}-pick">
-						{#each APPS as entry (entry)}<button type="button" class="w-btn" aria-pressed={app === entry} onclick={() => { app = entry; note = null; }}>{shownApp(entry)}</button>{/each}
+					<div class="pick">
+						<p id="{uid}-pick" class="w-label">{$_('my_ai.app_pick')}</p>
+						<Segmented mode="pressed" labelledby="{uid}-pick" options={APPS.map((entry) => ({ value: entry, label: shownApp(entry) }))} bind:value={app} onchange={() => { note = null; }} />
 					</div>
 					{#if connection}
 						<details open={!connection.signedIn.length}>
-						<summary class="strong" id="{uid}-steps">{say('app_steps', { app: shownApp(app) })}</summary>
+						<summary class="w-disclosure" id="{uid}-steps"><Icon name="chevRight" size={16} />{say('app_steps', { app: shownApp(app) })}</summary>
 						{#if (app === 'claude' || app === 'chatgpt') && !reachableFromTheWeb(connection.url)}<p role="note">{$_('pai.private_address', { values: { app: shownApp(app) } })}</p>{/if}
 						<ol aria-labelledby="{uid}-steps">
 							<li>
@@ -375,7 +376,7 @@
 			{#if roomsProblem}{@render problemLine(roomsProblem, loadRooms)}
 			{:else if !rooms}<p role="status">{$_('my_ai.log_loading')}</p>
 			{:else}
-				{#if !rooms.mayPlace}<p class="strong" role="note">{$_('my_ai.rooms_off')}</p>{/if}
+				{#if !rooms.mayPlace}<p class="held" role="note">{$_('my_ai.rooms_off')}</p>{/if}
 				<p>{$_('my_ai.rooms_count', { values: { count: inRooms } })}</p>
 				{#if !rooms.open.length}<p>{$_('my_ai.rooms_none')}</p>
 				{:else}
@@ -392,7 +393,7 @@
 				{/if}
 				{#if rooms.closed.length}
 					<details>
-						<summary>{$_('my_ai.rooms_closed', { values: { count: rooms.closed.length } })}</summary>
+						<summary class="w-disclosure"><Icon name="chevRight" size={16} />{$_('my_ai.rooms_closed', { values: { count: rooms.closed.length } })}</summary>
 						<ul class="closed">{#each rooms.closed as room (room.id)}<li><b>{roomLabel(room)}</b><small>{$_(`my_ai.why_${room.why}`)}</small></li>{/each}</ul>
 					</details>
 				{/if}
@@ -403,8 +404,8 @@
 		<div class="part" role="group" aria-labelledby="{uid}-wake-title">
 			<h4 id="{uid}-wake-title">{$_('my_ai.wake_title')}</h4>
 			<p>{say('wake_hint')}</p>
-			{#if aisMayTalk === false}<p class="strong" role="note">{$_('my_ai.wake_talk_off')}</p>{/if}
-			{#if wakeSetByOwner}<p class="strong" role="note">{$_('my_ai.wake_owner')}</p>{/if}
+			{#if aisMayTalk === false}<p class="held" role="note">{$_('my_ai.wake_talk_off')}</p>{/if}
+			{#if wakeSetByOwner}<p class="held" role="note">{$_('my_ai.wake_owner')}</p>{/if}
 			<div class="w-srows">
 				{#each WAKE_ROWS as row (row)}
 					<div class="w-srow">
@@ -426,52 +427,55 @@
 </section>
 
 <style>
-	.ai { padding: 6px 18px 14px; border: var(--w-bw, 1px) solid var(--w-line); border-radius: calc(14px * var(--w-rs, 1)); }
-	h3 { margin: 0; }
-	h3 .w-disclosure { min-height: 44px; height: auto; font: inherit; }
+	/* One AI is a section between rules, not a box; its parts are divided the same way. */
+	h3 .w-disclosure { min-height: 44px; height: auto; padding: 0; font: inherit; }
 	h3 bdi { min-width: 0; overflow-wrap: anywhere; }
-	h4 { margin: 0; font: 600 calc(14.5px * var(--w-fs, 1))/1.4 var(--w-sans); color: var(--w-text); }
+	h4 { margin: 0; color: var(--w-text); font: var(--w-t-label); }
 	h4:focus { outline: none; }
-	p { margin: 0; color: var(--w-mute); overflow-wrap: anywhere; }
-	.state { padding-inline-start: 24px; }
-	.is-stopped, .strong { font-weight: 600; color: var(--w-text); }
-	.is-error { color: var(--w-danger); }
-	.body { display: grid; gap: 20px; margin-top: 12px; }
+	p:not(:global(.w-srow__label), :global(.w-label)) { margin: 0; color: var(--w-mute); font: var(--w-t-small); overflow-wrap: anywhere; }
+	.state { display: flex; align-items: baseline; gap: 8px; padding-inline-start: 24px; }
+	.state > .w-dot { flex: none; }
+	p.is-stopped, p.held { color: var(--w-text); }
+	/* Something the owner decided stands beside a rule, not in bold. */
+	.held { padding: 2px 0 2px 12px; border-inline-start: 2px solid var(--w-warn); }
+	p.is-error { color: var(--w-danger); }
+	.body { display: grid; margin-top: 12px; }
 	.body[hidden] { display: none; }
 	.body > * { min-width: 0; }
-	.said { white-space: pre-line; padding-inline-start: 12px; border-inline-start: 3px solid var(--w-line); }
-	.part { display: grid; gap: 10px; }
+	.said { white-space: pre-line; padding-inline-start: 12px; border-inline-start: 2px solid var(--w-line-strong); }
+	.body > .said { margin-bottom: 16px; }
+	.body > .news { padding-top: 10px; }
+	.part { display: grid; gap: 12px; padding: 20px 0; }
+	.part + .part { border-top: var(--w-bw) solid var(--w-line); }
+	.part:last-child { padding-block: 8px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.part > * { min-width: 0; }
 	.news:not(:has(p)) { display: none; }
-	.choices { display: flex; flex-wrap: wrap; gap: 8px; }
-	.choices [aria-pressed='true'] { border-color: var(--w-accent); box-shadow: inset 0 0 0 1px var(--w-accent); }
-	ol { display: grid; gap: 8px; margin: 0; padding-inline-start: 1.4em; }
+	.pick { min-width: 0; margin-top: 4px; }
+	summary { list-style: none; }
+	ol { display: grid; gap: 8px; margin: 4px 0 12px; padding-inline-start: 1.4em; color: var(--w-text); font: var(--w-t-small); }
 	ol li { min-width: 0; padding-inline-start: 4px; }
-	details ol { margin: 6px 0 10px; }
-	.address { display: flex; gap: 8px; margin-top: 6px; }
-	.address input { flex: 1; min-width: 0; font-family: var(--w-mono); }
+	.address { display: flex; gap: 8px; margin-top: 8px; }
+	.address input { flex: 1; min-width: 0; font: var(--w-t-mono); }
 	.apps, .closed { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 	.apps li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 	.apps span { min-width: 0; flex: 1 1 12rem; }
-	.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 14px; max-height: 24rem; overflow-y: auto; }
-	.rooms label { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 9px 8px; border-radius: calc(8px * var(--w-rs, 1)); cursor: pointer; }
+	.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 16px; max-height: 24rem; margin-inline-start: -8px; overflow-y: auto; }
+	.rooms label { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 8px; border-radius: var(--radius-md); cursor: pointer; }
 	.rooms label:hover { background: var(--w-raise); }
 	.rooms label:has(:focus-visible) { outline: 2px solid var(--w-accent); outline-offset: -2px; }
-	.rooms label:has(:disabled) { cursor: default; opacity: 0.7; }
+	.rooms label:has(:disabled) { cursor: default; opacity: 0.6; }
 	.w-check { margin-top: 2px; }
 	.rooms span, .closed li { display: grid; min-width: 0; overflow-wrap: anywhere; }
-	b { font-weight: 600; }
-	small { font: var(--w-t-small); color: var(--w-mute); }
+	b { color: var(--w-text); font: var(--w-t-ui); }
+	small { color: var(--w-mute); font: var(--w-t-small); }
 	.search { max-width: 30rem; }
-	summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--w-mute); border-radius: calc(6px * var(--w-rs, 1)); }
-	summary:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	.closed { margin-top: 6px; }
+	.closed { padding: 4px 0 4px 24px; }
 	@media (max-width: 640px) {
-		.ai { padding: 4px 12px 12px; }
-		.rooms label { min-height: 44px; box-sizing: border-box; }
-		summary { padding: 12px 0; }
+		.rooms label { align-items: center; min-height: 44px; box-sizing: border-box; }
+		.w-check { margin-top: 0; }
+		.pick > :global(.w-seg) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.pick > :global(.w-seg > button) { height: 44px; }
 		.address { flex-direction: column; }
 		.address input { flex: none; min-height: 44px; }
-		.choices > button, .address button { min-height: 44px; }
 	}
 </style>
