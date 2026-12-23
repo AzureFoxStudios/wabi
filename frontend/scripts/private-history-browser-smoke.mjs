@@ -319,6 +319,22 @@ try {
 			await text('secret 60');
 			await app.picture(page, `private-${name}-beginning`);
 			await page.locator(`${CENTER} .pins`).getByText('secret 8', { exact: true }).waitFor();
+			// Written here: the row drawn while it is being sent is still the same one once it is confirmed.
+			await page.evaluate((box) => {
+				window.__sent = null;
+				const found = document.querySelector(box);
+				const look = () => { window.__sent ??= found.querySelector('[data-message-id^="optimistic:"]'); };
+				new MutationObserver(look).observe(found, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-message-id'] });
+			}, CENTER);
+			await page.locator('.dm-conversation .composer__field textarea').fill(`sealed on ${name}`);
+			await page.keyboard.press('Enter');
+			await text(`sealed on ${name}`);
+			await page.waitForFunction(() => window.__sent && !window.__sent.dataset.messageId.startsWith('optimistic:'));
+			await page.waitForTimeout(300);
+			assert.deepEqual(await page.evaluate((words) => [window.__sent.isConnected, window.__sent.innerText.includes(words)], `sealed on ${name}`), [true, true], 'the row of a sent message stays');
+			const mine = (await view.rows()).filter((row) => row.words.includes(`sealed on ${name}`));
+			assert.equal(mine.length, 1);
+			secrets.push(mine[0].id);
 			await page.evaluate(async () => (await import('/src/lib/layoutStore.ts')).layoutStore.closeCenterDm());
 			await follow(sealed, secrets[60]);
 			await view.standsAt(secrets[60], `${name}: a link`);
@@ -346,8 +362,8 @@ try {
 		await fresh.open(sealed);
 		await until(fresh.page, 'the messages say that they cannot be read', async () => (await view.rows()).length >= 50 && await fresh.page.locator(`${CENTER} .unreadable-row`).count() >= 50);
 		await toTheBeginning(fresh.page, view, 'new device');
-		assert.equal((await view.rows()).length, SEALED);
-		assert.equal(await fresh.page.locator(`${CENTER} .unreadable-row`).count(), SEALED);
+		assert.equal((await view.rows()).length, secrets.length);
+		assert.equal(await fresh.page.locator(`${CENTER} .unreadable-row`).count(), secrets.length);
 		await app.picture(fresh.page, 'private-new-device');
 		await fresh.close();
 		console.log('PASS a new device says what it cannot read');
