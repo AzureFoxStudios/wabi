@@ -297,6 +297,8 @@ impl RateLimitState {
 pub fn trusted_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
     TrustedProxyConfig::from_env()
         .client_ip(headers, peer)
+        // A server that listens on both kinds of addresses sees an old one in a new coat.
+        .to_canonical()
         .to_string()
 }
 

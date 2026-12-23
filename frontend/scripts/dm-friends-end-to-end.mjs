@@ -10,6 +10,7 @@ import { io } from 'socket.io-client';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { openDmConversation, openDmHub, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -196,7 +197,7 @@ try {
 		page.setDefaultTimeout(30000); page.setDefaultNavigationTimeout(90_000);
 		await page.goto(app, { waitUntil: 'domcontentloaded' });
 		await waitForAppShell(page);
-		await page.waitForFunction(async (channelId) => {
+		await waitForState(page, async (channelId) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let state;
 			channels.subscribe((value) => { state = value; })();
@@ -617,7 +618,7 @@ try {
 	const groupId = group.channelId;
 	assert.equal((await api(`/api/e2ee/channels/${groupId}`, 'GET', null, alice.accessToken)).pendingDefault, true, 'new group starts pending encryption');
 	for (const page of [desktop, mobile]) {
-		await page.waitForFunction(async (id) => {
+		await waitForState(page, async (id) => {
 			const { channels } = await import('/src/lib/channelStore.ts');
 			let value;
 			channels.subscribe((next) => { value = next; })();

@@ -20,7 +20,7 @@ For a normal Docker/Podman deployment, the important host paths are:
 | `plugins/` | Installed runtime plugin packages/configuration if plugin mode is used |
 | optional helper config/certs | TURN, reverse-proxy, tunnel, or other operator-managed files needed by your deployment |
 
-The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file, the server starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)).
+The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file. The version that is live on 23 December 2026 starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)). The audit branch refuses to start instead: see [the wrong root key](#the-wrong-root-key).
 
 JWT material is also sensitive. Losing/rotating it is primarily a session/login problem; losing the WabiDB root key is a data-recovery problem. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
 
@@ -49,7 +49,7 @@ Two mistakes around this moment were repaired. In older versions an entry writte
 
 *On the audit branch only, 23 December 2026.*
 
-Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy, never switches something on, and never lets somebody in who was kept out. Admin › Rules overview names every damaged file to the owner and admins.
+Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
 **These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
@@ -67,7 +67,28 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
 
-**A missing file is not a damaged one:** Wabi begins a new one, as on a new server. If `blacklist.txt` is missing on a server that has accounts, everybody who was banned can come in again; the log warns about it. After a restore, check that the small files are there.
+**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `upload_links.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
+
+- The first six are put back as a file that cannot be read (an empty one for `blacklist.txt`), and what is said about a damaged one holds: `upload_links.json`, for example, then opens no plain link. If even that cannot be written, on a full disk for example, only the owner is let in, as below.
+- Without `server_center.json` or `channel_retention.json` **only the owner is let in** and nobody can join. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
+- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than 24 hours, and that cannot be undone. Set the rooms that keep their messages first.
+
+| What happened | What Wabi does |
+|---|---|
+| A new server, or a setting that was never saved | Starts as ever |
+| The first start with this version | Remembers the files that are there. One that was lost before that is not noticed |
+| The whole data folder is copied or restored | The list comes along and fits |
+| A backup from before this version is restored | There is no list: starts as ever, and makes one |
+| `seen_files.json` is gone or damaged too | Starts as ever. Damage is said in the log |
+| Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
+| `server_center.json` or `channel_retention.json` is put back while the server runs | It is neither read nor written over, and settings in it cannot be saved. Restart the server |
+| The owner already saved settings in a new one, and then the old file is put back | Wabi cannot tell the two apart and still lets in only the owner, who chooses "Go on without it"; the file that was put back holds |
+| Back to an older version while one of the first six was put back as unreadable | It is a damaged file for that version too. Put the backup back first |
+| You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
+
+Other files are not watched. Without `file_offer_policy.json`, for example, everybody's choice who may offer them files is back to accepted friends.
+
+A file is remembered within a minute after it is first saved. Wabi replaces its files whole, so it never leaves half of one; if another program cuts `blacklist.txt` off between two lines, nobody can see that. After such an accident put the backup back.
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
@@ -281,7 +302,9 @@ On the audit branch only (23 December 2026), not in `main` yet. `upload_links.js
 | The file is missing, or nothing was saved | yes | at most 12 hours |
 | The file cannot be read | **no**, only signed in or with a signed link | at most 1 hour |
 
-**After a restore, look at Admin › Storage.** A backup without this file, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; a copy of the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
+If the server had the file before and it is gone at a start, that counts as "cannot be read" (see "A damaged small file").
+
+**After a restore, look at Admin › Storage.** A backup without this file and without `seen_files.json`, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; a copy of the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
 
 **Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 

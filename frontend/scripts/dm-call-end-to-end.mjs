@@ -11,6 +11,7 @@ import net from 'node:net';
 import { createServer } from './browser-check-setup.mjs';
 import { chromium } from 'playwright';
 import { waitForAppShell } from './smoke-shell.mjs';
+import { waitForState as until } from './office-state-wait.mjs';
 import { coturnVersion, SKIPPED, SKIP_TEXT, startCoturn } from '../../scripts/lib/local-coturn.mjs';
 
 const frontendRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -44,14 +45,6 @@ authority.stderr.pipe(log);
 let vite;
 let browser;
 const contexts = [];
-
-/** For a check that is async: page.waitForFunction takes its promise for a yes. */
-async function until(page, check, arg) {
-	for (const end = Date.now() + 30_000; !(await page.evaluate(check, arg));) {
-		if (Date.now() > end) throw new Error('Timeout: a condition in the page did not come true within 30 s');
-		await page.waitForTimeout(200);
-	}
-}
 
 async function api(path, body) {
 	const response = await fetch(`${origin}${path}`, {

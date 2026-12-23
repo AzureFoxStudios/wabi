@@ -255,7 +255,7 @@ So nothing is lost at once, but the way to recover is gone, and nobody is told. 
 - What people see on their screens. The comparison is of what the server answers; the browser was used only for the first visit.
 - `fsync` and power loss. "Killed hard" means the program was killed, not the machine.
 - Groups and DMs with thousands of messages, and a server with more than 500 members.
-- Damaged side files, and what an attacker could do with the update: another chat (`claude/whole-review`) looks at that.
+- Damaged side files, and what an attacker could do with the update: [the review of the whole branch](2026-12-23-whole-branch-review.md) did that.
 
 ## Doing it again
 

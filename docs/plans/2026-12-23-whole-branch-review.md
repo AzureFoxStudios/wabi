@@ -241,3 +241,21 @@ the field pilot, volunteer boosters while running, a presentation while running,
 Server, on the code merged with the audit branch at `bcd2dec`: 2299 passed, 13 failed, 16 ignored. The 13 are, by name, the ones that always fail in this kind of sandbox (no IPv6, root user, no built app in the server).
 With the Lore add-on: 920 passed, 5 failed, all five among the 13.
 Frontend: 4338 passed; the one failure is the file that needs the package `xlsx`, which cannot be downloaded here. The other packages of the workspace, the browser checks and the terminal client were not run.
+
+## The review of the repairs in "Rooms and handovers"
+
+An independent AI agent attacked those repairs (hidden rooms, handovers, waiting, address blocks). It found no way to keep power after
+a handover and no way to lock the owner out. It proved five smaller things, all repaired with a test:
+
+- The file store named the private chat or hidden room of a file to anybody who had the same file (older).
+- A chat linked to a hidden Lore room named that room and its folder to everybody in the chat.
+- A moderator could tell an admins-only room from a missing one by moving rooms in the list.
+- One person with Lore rights could push everybody else's Lore changes back by sending many.
+- A blocked address was not recognised in its IPv6 spelling (`::ffff:…`) (older).
+
+Left: a crash in the moment between storing a new hidden room and its role leaves it open (read, not tried; in `SECURITY-MODEL.md`).
+
+A second look at these repairs found four small leftovers, repaired the same way: a deleted hidden room was named again by a stored file or a Lore link;
+people lost the name of their own upload once they were out of its room; an attempt to put a file into Lore told that a chat is linked
+to a hidden room; and a moderator could check a guess about which hidden room one of their rooms stands in. Since then a list of moved rooms with one room in
+it that the sender is not shown is refused as a whole. Two older tests let a moderator move such rooms; they now use somebody who sees them.

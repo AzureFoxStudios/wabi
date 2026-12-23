@@ -392,16 +392,16 @@ impl ReqwestTransport {
                         .body(bytes),
                 )?;
                 let answer = request.send().await.map_err(|error| Self::io_error("sidecar copy", error))?;
-                if answer.status() == reqwest::StatusCode::BAD_REQUEST {
+                budget -= sent_len;
+                if answer.status() == reqwest::StatusCode::BAD_REQUEST && instance_sidecars::is_new(name) {
                     // An older receiver does not know this name. The others are
                     // copied all the same.
                     tracing::warn!(name, "replication: the receiver refuses this file; update it to the version of this server");
                     continue;
                 }
                 if !answer.status().is_success() {
-                    return Err(invalid_peer_data("peer did not take a sidecar"));
+                    return Err(WabiError::Io(std::io::Error::other(format!("WabiDB replication sidecar copy returned HTTP {}", answer.status()))));
                 }
-                budget -= sent_len;
             } else if remote.contains_key(*name) {
                 // `jwt_secret` is not in NAMES, so it is never sent or deleted here.
                 Self::checked_response(

@@ -110,7 +110,7 @@ pub async fn damaged(state: &AppState) -> Vec<&'static str> {
     // small and an admin asks rarely, so give way between them instead.
     let mut names = Vec::new();
     for file in FILES {
-        if (file.is_damaged)(state) {
+        if state.seen_files.waits_for(file.name) || (file.is_damaged)(state) {
             names.push(file.name);
         }
         tokio::task::yield_now().await;

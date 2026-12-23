@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { assertAdminTextContrast } from './admin-polish-checks.mjs';
 import { resizeWindow, waitForAppShell } from './smoke-shell.mjs';
+import { waitForState } from './office-state-wait.mjs';
 
 // Called only by the headful workspace harness, with its throwaway local server.
 // No live account, provider payment, host restart, or production data is involved.
@@ -220,7 +221,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
       await openAdmin('People');
       await row(member.user.username).getByRole('button', { name: `Message ${member.user.username}`, exact: true }).click();
       await admin.waitFor({ state: 'hidden' });
-      await page.waitForFunction(async expected => {
+      await waitForState(page, async expected => {
         const get = store => { let value; const unsubscribe = store.subscribe(next => { value = next; }); unsubscribe(); return value; };
         const layout = await import('/src/lib/layoutStoreStates.ts');
         return get(layout.selectedDmChannelId) && get(layout.dmOtherUser)?.dbUserId === expected && get(layout.centerPanelView) === 'chat';
@@ -340,7 +341,7 @@ export async function runAdminActionsChecks(page, scratch, { backend, account, m
         await openAdmin('Channels');
         await openChannel(channel).click();
         await admin.waitFor({ state: 'hidden' });
-        await page.waitForFunction(async id => {
+        await waitForState(page, async id => {
           const { currentChannel } = await import('/src/lib/channelStore.ts');
           let selected; const stop = currentChannel.subscribe(value => { selected = value; }); stop();
           return selected === id;

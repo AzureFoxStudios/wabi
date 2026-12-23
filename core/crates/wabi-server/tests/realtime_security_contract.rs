@@ -1089,6 +1089,25 @@ async fn moderator_reorder_cannot_change_voice_parent_links_but_still_organizes_
             .is_err()
     );
 
+    // A room inside one they may not open is not shown to them, so it is not theirs to move.
+    moderator
+        .emit("reorder-channels", json!({"channels": [{"id": child, "position": 3, "parentId": parent}]}))
+        .await;
+    assert_eq!(reorder_outcome(&mut moderator).await, "reorder-channels-error");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/server-center/channel-gates/{parent}"))
+                .header("authorization", format!("Bearer {owner_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"minRole": null}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    state.wdb.add_channel_member(&parent, moderator_id, MemberRole::Member).await.unwrap();
+
     // Reordering that echoes the current parents, and moving ordinary channels
     // between categories, still works for moderators.
     moderator
@@ -3204,6 +3223,65 @@ async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
             "a socket with no call relationship received the recorder's direct-call recording state"
         );
     }
+}
+
+/// Answering or declining on one device ends the ringing on the person's other devices, for direct
+/// and group calls. Only those devices hear it, and it never ends the call that was just answered.
+#[tokio::test]
+async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let third = state.wdb.create_user("third", None, "registered-test-hash").await.unwrap();
+    let group = state.wdb.create_channel("team", ChannelKind::GroupDm, owner, false).await.unwrap();
+    for uid in [owner, member, third] {
+        state.wdb.add_channel_member(&group, uid, MemberRole::Member).await.unwrap();
+    }
+    let app = app(&state);
+    let mut caller = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let member_token = jwt(&state, &claims(member, false));
+    let mut phone = SocketClient::connect(&app, &member_token).await;
+    let mut laptop = SocketClient::connect(&app, &member_token).await;
+    let mut other = SocketClient::connect(&app, &jwt(&state, &claims(third, false))).await;
+    let (me, them) = (format!("user-{owner}"), format!("user-{member}"));
+
+    for (kind, answer) in [("direct", true), ("direct", false), ("group", true), ("group", false)] {
+        let what = format!("{kind}, {}", if answer { "answered" } else { "declined" });
+        let (start, mut reply) = if kind == "direct" {
+            (json!({"targetUserId": them, "requestId": what}), json!({"callerId": me}))
+        } else {
+            (json!({"channelId": group, "requestId": what}), json!({"callerId": me, "channelId": group, "requestId": what}))
+        };
+        caller.emit("call-initiate", start).await;
+        phone.event("call-incoming").await;
+        laptop.event("call-incoming").await;
+        if !answer { reply["reason"] = json!("declined"); }
+        phone.emit(if answer { "call-answer" } else { "call-reject" }, reply).await;
+        let stopped = laptop.event("call-cancelled").await;
+        assert_eq!(stopped["userId"], me, "{what}");
+        assert_eq!(stopped["channelId"], if kind == "group" { json!(group) } else { Value::Null }, "{what}");
+        for client in [&mut phone, &mut caller, &mut other] {
+            client.barrier().await;
+            assert!(!client.events.iter().any(|event| event[0] == "call-cancelled"), "{what}: told somebody else");
+        }
+        if kind == "direct" {
+            caller.emit("call-end", json!({"participants": [them]})).await;
+        } else {
+            for client in [&mut phone, &mut caller] { client.emit("group-call-leave", json!({"channelId": group})).await; }
+        }
+        for client in [&mut caller, &mut phone, &mut laptop, &mut other] {
+            client.barrier().await;
+            client.events.clear();
+        }
+    }
+    // A device that is busy with another call refuses only for itself.
+    caller.emit("call-initiate", json!({"channelId": group, "requestId": "busy"})).await;
+    phone.event("call-incoming").await;
+    laptop.event("call-incoming").await;
+    phone.emit("call-reject", json!({"callerId": me, "channelId": group, "reason": "busy"})).await;
+    caller.event("group-call-invite-cleared").await;
+    laptop.barrier().await;
+    assert!(!laptop.events.iter().any(|event| event[0] == "call-cancelled"), "the other device stopped ringing");
 }
 
 #[tokio::test]

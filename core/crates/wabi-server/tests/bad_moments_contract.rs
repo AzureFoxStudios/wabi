@@ -326,9 +326,11 @@ async fn a_ban_list_cut_off_in_its_last_line_lets_nobody_in() {
         }
     }
     // Somebody's own edit without a line break at the end is fine.
-    let dir = copy_of(s.dir.path());
-    std::fs::write(dir.path().join("blacklist"), format!("user|{ben}|spam|0")).unwrap();
-    assert!(start(dir.path()).await.is_ok());
+    for ends in ["0", "1700000000"] {
+        let dir = copy_of(s.dir.path());
+        std::fs::write(dir.path().join("blacklist"), format!("user|{ben}|spam|{ends}")).unwrap();
+        assert!(start(dir.path()).await.is_ok(), "{ends}");
+    }
 }
 
 /// Repaired on the disk while the server runs: it still lets in the owner only,
@@ -527,4 +529,170 @@ async fn a_backup_does_not_wait_for_an_unfinished_live_request() {
     assert!(!slow.is_finished(), "it went on during the backup");
     drop(backup);
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), slow).await.unwrap().unwrap(), "ok");
+}
+
+/// A file that closed something and is gone does not open it again. A server that
+/// never had it, and one without the list of what it had, start as ever.
+#[tokio::test]
+async fn a_missing_file_opens_nothing_that_was_closed() {
+    let first = Server::start().await;
+    first.state.get_blacklist().await.unwrap().add_user(first.ben as i64, "spam", None).await.unwrap();
+    for (name, text) in [("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#), ("channel_retention.json", r#"{"channels":{"ch_staff":"1h"}}"#),
+        ("ai_spaces.json", "{}"), ("voice_policies.json", "{}")] {
+        std::fs::write(first.file(name), text).unwrap();
+    }
+    // The next start sees them all; a list from then on says so.
+    let had = first.after_a_crash().await;
+    for name in ["server_center.json", "channel_retention.json"] {
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+        let s = had.on(dir).await;
+        assert!(s.get("/channels", s.owner).await.0.is_success(), "{name}: the owner is let in");
+        assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}: nobody else is");
+        let rules = s.get("/admin/server-rules", s.owner).await.1;
+        assert_eq!((&rules["unreadableFiles"], &rules["startAgainFiles"]), (&json!([name]), &json!([name])));
+        // It waits over a restart, also when the server wrote a new one meanwhile.
+        if name == "server_center.json" {
+            let rules = json!({"text": "Be kind", "requireAckBeforePosting": false, "materialChange": false});
+            assert_eq!(s.call("PUT", "/server-center/rules", s.owner, rules).await.0, StatusCode::OK);
+        } else {
+            wabi_server::api::retention_policy::set(&s.state.config.data_dir, "ch_staff", "1h").unwrap();
+        }
+        let s = s.after_a_crash().await;
+        assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}");
+        let word = json!({"file": name});
+        assert_eq!(s.call("POST", AGAIN, s.admin, word.clone()).await.0.is_success(), false);
+        assert_eq!(s.call("POST", AGAIN, s.owner, word.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(confirmed(&s, AGAIN, word).await.0, StatusCode::OK);
+        assert!(s.get("/channels", s.anna).await.0.is_success());
+        assert!(!s.get("/channels", s.ben).await.0.is_success(), "the ban list holds");
+        let s = s.after_a_crash().await;
+        assert!(s.get("/channels", s.anna).await.0.is_success(), "{name}: said once");
+        // Put back while the server was stopped: nothing to ask.
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+        let s = had.on(dir).await;
+        let dir = copy_of(s.dir.path());
+        std::fs::copy(had.file(name), dir.path().join(name)).unwrap();
+        assert!(had.on(dir).await.get("/channels", s.anna).await.0.is_success(), "{name}: put back");
+    }
+    // These take the strict side of a damaged file.
+    for name in ["admin_policies.json", "ai_spaces.json", "voice_policies.json", "blacklist.txt"] {
+        let dir = copy_of(had.dir.path());
+        std::fs::remove_file(dir.path().join(if name == "blacklist.txt" { "blacklist" } else { name })).unwrap();
+        let state = start(dir.path()).await.unwrap();
+        assert_eq!(wabi_server::small_files::damaged(&state).await, [name]);
+        assert!(state.get_blacklist().await.unwrap().is_user_banned(had.ben as i64).await.is_some());
+    }
+    // Without the list: as before.
+    let dir = copy_of(had.dir.path());
+    for name in ["seen_files.json", "server_center.json"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    assert!(had.on(dir).await.get("/channels", had.anna).await.0.is_success());
+}
+
+/// A server that had `name` with `text` in it, and starts without it.
+async fn without(name: &str, text: &str, before: impl AsyncFnOnce(&Server)) -> Server {
+    let s = Server::start().await;
+    std::fs::write(s.file(name), text).unwrap();
+    before(&s).await;
+    let s = s.after_a_crash().await;
+    let dir = copy_of(s.dir.path());
+    std::fs::remove_file(dir.path().join(name)).unwrap();
+    s.on(dir).await
+}
+
+async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
+    let mut request = Request::post(path).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 4000))));
+    s.app.clone().oneshot(request).await.unwrap().status()
+}
+
+/// Until the file is back or the owner has spoken nobody knows how long a room
+/// keeps its messages, so none is deleted for its age.
+#[tokio::test]
+async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
+    use wabi_server::api::retention_policy::sweep_expired_channel;
+    let s = without("channel_retention.json", r#"{"channels":{"ch_kept":"forever"}}"#, async |_| {}).await;
+    let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let message = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
+    let in_two_days = chrono::Utc::now().timestamp_micros() + 2 * 86_400_000_000;
+    let there = async || !s.state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted;
+    assert!(sweep_expired_channel(&s.state, &room, in_two_days, 100).await.is_err());
+    assert!(there().await);
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "channel_retention.json"})).await.0, StatusCode::OK);
+    assert_eq!(sweep_expired_channel(&s.state, &room, in_two_days, 100).await.unwrap(), 1);
+    assert!(!there().await);
+}
+
+/// Files that opened only for people who are signed in still do.
+#[tokio::test]
+async fn a_missing_upload_links_file_opens_no_plain_link() {
+    let s = without("upload_links.json", r#"{"plainLinksWork":false}"#, async |s| {
+        assert!(s.state.upload_links.policy().plain_links_work, "written behind its back");
+    }).await;
+    assert!(!s.state.upload_links.policy().plain_links_work);
+    assert_eq!(wabi_server::small_files::damaged(&s.state).await, ["upload_links.json"]);
+}
+
+/// Raid mode is in the file that is gone. And what the server saves meanwhile is
+/// not the old file, also when it stops right after the save.
+#[tokio::test]
+async fn nobody_joins_while_a_file_is_missing_and_a_save_does_not_end_the_wait() {
+    let policy = r#"{"auth_policy":{"mode":"open","allowRegister":true,"allowGuest":true}}"#;
+    let s = without("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#, async |s| std::fs::write(s.file("admin_policies.json"), policy).unwrap()).await;
+    let new = json!({"username": "carla", "password": "a-long-enough-pass-1"});
+    assert_eq!(sign_up(&s, "/auth/register", new.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(sign_up(&s, "/auth/guest", json!({"username": "visitor"})).await, StatusCode::FORBIDDEN);
+
+    let rules = json!({"text": "Be kind", "requireAckBeforePosting": false, "materialChange": false});
+    assert_eq!(s.call("PUT", "/server-center/rules", s.owner, rules).await.0, StatusCode::OK);
+    assert!(s.file("server_center.json").exists());
+    let s = s.after_a_crash().await;
+    assert!(!s.get("/channels", s.anna).await.0.is_success(), "still waiting");
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "server_center.json"})).await.0, StatusCode::OK);
+    assert!(s.get("/channels", s.anna).await.0.is_success());
+    assert!(sign_up(&s, "/auth/register", new).await.is_success());
+}
+
+/// The server has not read it, so it neither goes on without it nor writes over it.
+#[tokio::test]
+async fn a_file_put_back_while_the_server_runs_is_not_written_over() {
+    let old = r#"{"channelMinRoles":{"ch_staff":"admin"}}"#;
+    let s = without("server_center.json", old, async |_| {}).await;
+    std::fs::write(s.file("server_center.json"), old).unwrap();
+    let rules = json!({"text": "Be kind", "requireAckBeforePosting": false, "materialChange": false});
+    assert_eq!(s.call("PUT", "/server-center/rules", s.owner, rules).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "server_center.json"})).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(std::fs::read_to_string(s.file("server_center.json")).unwrap(), old);
+    assert!(!s.get("/channels", s.anna).await.0.is_success());
+    assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "read at the start");
+}
+
+/// The strict file could not be put in the place of the missing one, on a full
+/// disk for example. The owner can end that wait too.
+#[tokio::test]
+async fn the_owner_can_end_every_wait() {
+    for name in ["admin_policies.json", "ai_spaces.json", "upload_links.json", "blacklist.txt"] {
+        let s = Server::start().await;
+        std::fs::write(s.file("seen_files.json"), json!({"seen": [name], "waiting": {name: false}}).to_string()).unwrap();
+        // There again, but who wrote it nobody knows.
+        std::fs::write(s.file(if name == "blacklist.txt" { "blacklist" } else { name }), if name == "blacklist.txt" { "# new\n" } else { "{}" }).unwrap();
+        let s = s.after_a_crash().await;
+        assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}");
+        assert_eq!(s.get("/admin/server-rules", s.owner).await.1["startAgainFiles"], json!([name]));
+        assert!(!s.state.upload_links.policy().plain_links_work || name != "upload_links.json");
+        assert_eq!(confirmed(&s, AGAIN, json!({"file": name})).await.0, StatusCode::OK, "{name}");
+        assert!(s.get("/channels", s.anna).await.0.is_success(), "{name}");
+        assert!(s.after_a_crash().await.get("/channels", s.anna).await.0.is_success(), "{name}: said once");
+    }
+    // Not even an empty one was written meanwhile.
+    let s = Server::start().await;
+    s.state.seen_files.note();
+    let s = s.after_a_crash().await;
+    std::fs::write(s.file("seen_files.json"), r#"{"waiting":{"admin_policies.json":false}}"#).unwrap();
+    let s = s.after_a_crash().await;
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": "admin_policies.json"})).await.0, StatusCode::OK);
+    assert!(s.get("/channels", s.anna).await.0.is_success());
 }
