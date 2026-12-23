@@ -195,11 +195,43 @@ impl CreateChannelRequest {
 
 fn default_channel_type() -> String { "text".to_string() }
 
+///
+/// The open breakout rooms of a voice room follow it.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
     channel_id: &str,
     raw_label: &str,
 ) -> Result<String> {
+    let label = apply_to_one_channel(state, channel_id, raw_label).await?;
+    let breakouts = state.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).get(channel_id).cloned();
+    for room in breakouts.into_iter().flatten() {
+        apply_to_one_channel(state, &room, &label).await?;
+    }
+    Ok(label)
+}
+
+/// How long this channel keeps its chat now. Rooms from before exact labels have
+/// only a number of days, or nothing, which means a day.
+pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Result<String> {
+    if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
+        return Ok(current);
+    }
+    Ok(match state.wdb.get_channel_retention(channel_id).await? {
+        Some(policy) if policy.days == 0 => "forever".to_string(),
+        Some(policy) => format!("{}d", policy.days),
+        None => "24h".to_string(),
+    })
+}
+
+/// A deleted room has no rule about its chat any more.
+pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
+    let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
+    state.channel_auto_delete_ms.write().await.remove(channel_id);
+    state.channel_auto_delete_label.write().await.remove(channel_id);
+    state.fast_retention_channels.write().await.remove(channel_id);
+}
+
+async fn apply_to_one_channel(state: &AppState, channel_id: &str, raw_label: &str) -> Result<String> {
     let _guard = state.retention_policy_lock.lock().await;
     let raw = raw_label.trim().to_ascii_lowercase();
     let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
@@ -208,15 +240,7 @@ pub(crate) async fn apply_channel_retention(
             .filter(|ms| *ms > 0 && *ms <= 365 * 86_400_000)
             .ok_or_else(|| AppError::BadRequest("Unsupported retention duration".into()))?)
     };
-    let previous_label = if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
-        current
-    } else {
-        match state.wdb.get_channel_retention(channel_id).await? {
-            Some(policy) if policy.days == 0 => "forever".to_string(),
-            Some(policy) => format!("{}d", policy.days),
-            None => "24h".to_string(),
-        }
-    };
+    let previous_label = retention_label(state, channel_id).await?;
     crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
         Ok(!wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
             &state.wdb.engine().projection_state(), channel_id, from, through, 1,
@@ -697,22 +721,7 @@ async fn delete_channel(
                     break;
                 }
                 gone.insert(channel_id.clone());
-                let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
-                state
-                    .channel_auto_delete_ms
-                    .write()
-                    .await
-                    .remove(channel_id);
-                state
-                    .channel_auto_delete_label
-                    .write()
-                    .await
-                    .remove(channel_id);
-                state
-                    .fast_retention_channels
-                    .write()
-                    .await
-                    .remove(channel_id);
+                forget_channel_retention(&state, channel_id).await;
             }
             deleted_ids.retain(|channel_id| gone.contains(channel_id));
             {

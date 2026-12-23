@@ -66,7 +66,7 @@ const ROUTES: &[Line] = &[
     (Admin, "GET", "/server-center/channel-gates", ""),
     (Admin, "PUT", "/server-center/channel-gates/{channel_id}", r#"{"minRole":"mod"}"#),
     (Admin, "GET", "/server-center/privacy", ""),
-    (Admin, "PUT", "/server-center/privacy", r#"{"analyticsMode":"off","defaultRetention":"24h","externalProcessing":"off","privateContentAutomation":false,"reportEvidencePreservation":"24h"}"#),
+    (Admin, "PUT", "/server-center/privacy", r#"{"analyticsMode":"off","defaultRetention":"24h","externalProcessing":"none","privateContentAutomation":false,"reportEvidencePreservation":"explicit_report"}"#),
     (Admin, "GET", "/server-center/safety", ""),
     (Admin, "PUT", "/server-center/safety", r#"{"enabled":true,"rules":[]}"#),
     (Admin, "PUT", "/server-center/rules", r#"{"materialChange":true,"requireAckBeforePosting":false,"text":"t"}"#),
@@ -231,8 +231,8 @@ async fn no_account_below_the_rank_a_route_belongs_to_gets_in() {
     let person = |name, rank, id| Caller { name, rank, credential: w.person(id), proof: Some(stepup(&w, id, 0)) };
     let callers = [
         Caller { name: "guest", rank: None, credential: w.as_guest(guest), proof: Some(stepup(&w, guest, 0)) },
-        Caller { name: "guest sign-in with an admin's number", rank: None, credential: w.as_guest(w.admin), proof: None },
-        Caller { name: "guest sign-in with the owner's number", rank: None, credential: w.as_guest(w.owner), proof: None },
+        Caller { name: "guest sign-in with an admin's number", rank: None, credential: w.as_guest(w.admin), proof: Some(stepup(&w, w.admin, 0)) },
+        Caller { name: "guest sign-in with the owner's number", rank: None, credential: w.as_guest(w.owner), proof: Some(stepup(&w, w.owner, 0)) },
         Caller { name: "bot", rank: None, credential: bot.key.clone(), proof: None },
         Caller { name: "member's AI", rank: None, credential: ai.key.clone(), proof: None },
         Caller { name: "admin's password proof with a bot key", rank: None, credential: bot.key.clone(), proof: Some(stepup(&w, w.admin, 0)) },

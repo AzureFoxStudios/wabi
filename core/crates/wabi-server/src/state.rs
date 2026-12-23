@@ -111,6 +111,9 @@ pub struct AppState {
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
     pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
+    /// Voice room -> its open breakout rooms, which keep chat as long as it does.
+    /// In memory like the breakouts themselves; held only for a moment.
+    pub(crate) open_breakouts: Arc<std::sync::Mutex<HashMap<String, Vec<String>>>>,
     /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
     pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
@@ -904,6 +907,7 @@ impl AppState {
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::Mutex::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
+            open_breakouts: Default::default(),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),

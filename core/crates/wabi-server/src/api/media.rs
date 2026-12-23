@@ -186,6 +186,15 @@ async fn ensure_media_room(
         .create_room(channel_id, max_participants.max(1))
         .await
         .map_err(MediaApiError::from)?;
+    // A helper revoked while a room was being given to it, or before rooms were
+    // given back at all.
+    if let Some(node_id) = room.assigned_node_id.clone() {
+        let nodes = state.node_registry.list_nodes().await;
+        if nodes.iter().any(|node| node.node_id == node_id && node.status == NodeStatus::Revoked) {
+            state.media_registry.release_node(&node_id).await;
+            room = state.media_registry.get_room(&room.room_id).await.ok_or(MediaApiError::NotFound)?;
+        }
+    }
 
     let mut assigned_now = false;
     if room.status == MediaRoomStatus::Pending {

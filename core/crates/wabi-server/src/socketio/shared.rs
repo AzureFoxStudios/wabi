@@ -1646,6 +1646,16 @@ async fn resolve_identity_under(
         return None;
     };
 
+    // What is drawn from the list of connected people shows that name too. Only
+    // tried: whoever holds the list may be waiting for what is held here.
+    let socket_id = socket.id.to_string();
+    let renamed = state.connected_users.try_read().is_ok_and(|connected| connected.get(&socket_id).is_some_and(|user| user.username != username));
+    if renamed {
+        if let Ok(mut connected) = state.connected_users.try_write() {
+            if let Some(user) = connected.get_mut(&socket_id) { user.username = username.clone(); }
+        }
+    }
+
     // Banned users are rejected at the socket-event level too (not just REST).
     let Some(blacklist) = state.app.get_blacklist().await else {
         let _ = socket.emit("auth-revoked", &json!({ "reason": "Ban enforcement unavailable" }));

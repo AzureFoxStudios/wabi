@@ -869,6 +869,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // A disconnected account ends only its own direct calls. A global event
     // used to end unrelated calls whenever anybody left the server.
     for peer in direct_call_peers {
+        empty_dm_media_room(&io, &departed_stable, &peer);
         let _ = io.to(peer).emit("call-ended", &json!({ "userId": departed_stable })).await;
     }
 }

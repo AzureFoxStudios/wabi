@@ -432,22 +432,22 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
     // Their chat is kept as long as that of the voice room, and not at all when
     // it is Live there. Before anybody is let in.
     if prepared {
-        let label = match state.app.channel_auto_delete_label.read().await.get(&parent_channel_id).cloned() {
-            Some(label) => Ok(label),
-            None => crate::api::server_center::privacy_default_retention(&state.app.config.data_dir),
-        };
-        match label {
-            Ok(label) => for room in &children {
-                if let Err(error) = crate::api::channels::apply_channel_retention(&state.app, room, &label).await {
-                    warn!("[sio] create-breakout-rooms could not set how long {room} keeps its chat: {error}");
-                    prepared = false;
-                    break;
+        // Listed first, so a change of the voice room's rule meanwhile reaches them too.
+        state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).insert(parent_channel_id.clone(), children.clone());
+        let kept = async {
+            let mut label = crate::api::channels::retention_label(&state.app, &parent_channel_id).await?;
+            loop {
+                for room in &children {
+                    crate::api::channels::apply_channel_retention(&state.app, room, &label).await?;
                 }
-            },
-            Err(error) => {
-                warn!("[sio] create-breakout-rooms could not read how long chat is kept: {error}");
-                prepared = false;
+                let now = crate::api::channels::retention_label(&state.app, &parent_channel_id).await?;
+                if now == label { return Ok::<_, crate::error::AppError>(()); }
+                label = now;
             }
+        }.await;
+        if let Err(error) = kept {
+            warn!("[sio] create-breakout-rooms could not set how long chat is kept: {error}");
+            prepared = false;
         }
     }
     if prepared {
@@ -461,7 +461,12 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         }
     }
     if !prepared {
-        for room in &created { let _ = state.app.wdb.delete_channel(&room.id, actor).await; }
+        state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).remove(&parent_channel_id);
+        for room in &created {
+            if state.app.wdb.delete_channel(&room.id, actor).await.is_ok() {
+                crate::api::channels::forget_channel_retention(&state.app, &room.id).await;
+            }
+        }
         let _ = socket.emit("breakout-rooms-error", &json!({ "error": "Could not initialize breakout access; no rooms were published" }));
         return;
     }
@@ -683,10 +688,14 @@ async fn on_close_breakout_rooms(socket: SocketRef, data: Value, state: SioState
         emit_voice_channel_state(&state, &io, &room.id).await;
     }
     let actor = identity.user_id as u64;
+    state.app.open_breakouts.lock().unwrap_or_else(|held| held.into_inner()).remove(&parent_channel_id);
     for room in &rooms {
         if let Err(e) = state.app.wdb.delete_channel(&room.id, actor).await {
             warn!("[sio] close-breakout-rooms failed to delete {}: {e}", room.id);
+            continue;
         }
+        crate::api::channels::forget_channel_retention(&state.app, &room.id).await;
+        state.app.session_messages.write().await.remove(&room.id);
     }
 
     let closed: Vec<Value> = rooms.iter().map(breakout_room_view).collect();

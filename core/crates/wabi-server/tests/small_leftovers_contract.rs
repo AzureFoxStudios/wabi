@@ -37,6 +37,10 @@ async fn what_somebody_writes_after_a_rename_goes_under_their_name_of_today() {
     let shown = reader.event("message").await;
     assert_eq!(shown["message"]["user"], "hana-the-second", "{shown}");
 
+    old.emit("call-initiate", json!({"targetUserId": format!("user-{}", w.owner), "requestId": "c"})).await;
+    let ring = reader.event("call-incoming").await;
+    assert!(ring.to_string().contains("hana-the-second"), "{ring}");
+
     // And with the old token over HTTP: what staff read about who reported it.
     let message = w.state.wdb.send_message(&room, w.owner, "hello", false, &[]).await.unwrap();
     let report = json!({"channelId": room, "messageId": message, "reason": "other"});
@@ -132,6 +136,12 @@ async fn a_revoked_helper_keeps_no_room() {
     let (freed, kept) = (rooms.get_room(&one).await.unwrap(), rooms.get_room(&two).await.unwrap());
     assert_eq!((freed.assigned_node_id, freed.sfu_endpoint, json!(freed.status)), (None, None, json!("pending")));
     assert_eq!(kept.assigned_node_id, Some(good), "another helper's room stays");
+    // A room that landed on the revoked helper all the same is given back when it is asked for.
+    rooms.assign_room(&one, &bad, None).await.unwrap();
+    let body = json!({"channelId": freed.channel_id, "maxParticipants": 5});
+    let (status, asked) = w.call(Method::POST, "/media/rooms", &w.person(w.hana), body).await;
+    assert_eq!(status, 200, "{asked}");
+    assert_ne!(asked["room"]["assignedNodeId"], json!(bad), "{asked}");
 }
 
 /// payments-2#1: the log names who lifted the block, not the person it was on.
@@ -168,7 +178,37 @@ async fn breakout_rooms_keep_chat_as_long_as_their_voice_room() {
             assert_eq!(status, 200);
             assert_eq!(w.state.wdb.list_messages(room, 10).await.unwrap().is_empty(), kept == "live", "{kept}");
         }
+        // A later change reaches the open ones, and closing leaves no rule behind.
+        assert_eq!(w.call(Method::PUT, &format!("/channels/{voice}/retention"), &w.person(w.admin), json!({"retention": "1h"})).await.0, 200);
+        let rules = || std::fs::read_to_string(w.file("channel_retention.json")).unwrap();
+        for room in made["rooms"].as_array().unwrap() {
+            let room = room["id"].as_str().unwrap();
+            let (_, said) = w.call(Method::GET, &format!("/channels/{room}/retention"), &w.person(w.hana), Value::Null).await;
+            assert_eq!(said["epochs"].as_array().unwrap().last().unwrap()["label"], "1h", "{said}");
+            assert!(rules().contains(&format!("\"{room}\"")));
+        }
+        admin.emit("close-breakout-rooms", json!({"parentChannelId": voice})).await;
+        admin.event("breakout-rooms-closed").await;
+        for room in made["rooms"].as_array().unwrap() {
+            assert!(!rules().contains(&format!("\"{}\"", room["id"].as_str().unwrap())), "{}", rules());
+        }
     }
+}
+
+/// A voice room from before exact rules keeps chat for a day, whatever new rooms do.
+#[tokio::test]
+async fn breakouts_of_an_old_voice_room_keep_what_it_keeps() {
+    let w = world().await;
+    let policy = json!({"analyticsMode": "off", "defaultRetention": "forever", "externalProcessing": "none", "privateContentAutomation": false, "reportEvidencePreservation": "explicit_report"});
+    assert_eq!(w.proven(Method::PUT, "/server-center/privacy", policy).await.0, 200);
+    let app = with_sockets(&w);
+    let mut admin = Client::connect(&app, &w.person(w.admin)).await;
+    let voice = w.room("old", ChannelKind::Voice, &[w.admin]).await;
+    admin.emit("create-breakout-rooms", json!({"parentChannelId": voice, "roomCount": 1})).await;
+    let made = admin.event("breakout-rooms-created").await;
+    let room = made["rooms"][0]["id"].as_str().unwrap();
+    let (_, said) = w.call(Method::GET, &format!("/channels/{room}/retention"), &w.person(w.admin), Value::Null).await;
+    assert_eq!(said["epochs"].as_array().unwrap().last().unwrap()["label"], "24h", "{said}");
 }
 
 /// sio-media-reactions-signaling-1#1: after a direct call the other side's device
@@ -199,9 +239,22 @@ async fn an_ended_direct_call_leaves_no_device_in_its_media_room() {
 
     hana.emit("call-end", json!({"participants": [b]})).await;
     milo.event("call-ended").await;
-    hana.emit("join-wabidb-call", join).await;
+    hana.emit("join-wabidb-call", join.clone()).await;
     hana.settle().await;
     hana.emit("wabidb-media", sound(6)).await;
+    hana.settle().await;
+    assert!(!milo.saw("wabidb-media").await, "{:?}", milo.events);
+
+    // Taking a call back ends it as well.
+    milo.emit("join-wabidb-call", join.clone()).await;
+    milo.settle().await;
+    hana.emit("call-initiate", json!({"targetUserId": b, "requestId": "c2"})).await;
+    hana.event("call-ringing").await;
+    hana.emit("call-cancel", json!({"targetUserId": b})).await;
+    milo.event("call-cancelled").await;
+    hana.emit("join-wabidb-call", join).await;
+    hana.settle().await;
+    hana.emit("wabidb-media", sound(7)).await;
     hana.settle().await;
     assert!(!milo.saw("wabidb-media").await, "{:?}", milo.events);
 }
