@@ -8,7 +8,8 @@
 //!
 //! No key is made, changed or shown here, and nothing switches an AI on. The
 //! address opens nothing: Allow does, and asks for the keeper's password. To
-//! everybody but the keeper, the owner included, it is an address that does not exist.
+//! everybody but the keeper, the owner included, the page answers as for an address
+//! that does not exist. (An AI app that has the address finds the sign-in there.)
 
 use std::sync::Arc;
 
@@ -78,7 +79,9 @@ pub(super) async fn confirm(state: &AppState, credential: &CurrentAuthorizationG
 /// The address in such a connection was given by its keeper. Under any other name
 /// of this server it is not served: a keeper could have written another website
 /// there, and somebody's AI app would be sent to it from here. A name that only
-/// a proxy uses for this machine says nothing about that.
+/// a proxy uses for this machine says nothing about that; that there is a proxy
+/// shows in the headers it adds, which an AI app does not send. Only names are
+/// compared: a proxy may leave the port out.
 pub(super) fn asked_elsewhere(connection: &Connection, headers: &HeaderMap) -> bool {
     if connection.reach != Reach::OwnAi {
         return false;
@@ -90,12 +93,15 @@ pub(super) fn asked_elsewhere(connection: &Connection, headers: &HeaderMap) -> b
         return false;
     }
     let Some(asked) = given(header::HOST.as_str()) else { return false };
-    let hides_the_name = match asked.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+    let is_local = |host: &str| match host.parse::<std::net::IpAddr>() {
+        // 100.64.0.0/10 as well: private access gives such addresses.
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
         Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
-        Err(_) => !asked.contains('.'),
+        Err(_) => !host.contains('.'),
     };
-    asked != own && !hides_the_name
+    let behind_a_proxy = ["x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "cf-connecting-ip"]
+        .iter().any(|name| headers.contains_key(*name));
+    asked != own && !(is_local(&asked) && (is_local(&own) || behind_a_proxy))
 }
 
 /// The connections for this AI, with who is signed in.
@@ -103,6 +109,12 @@ async fn of(state: &AppState, bot: u64) -> Vec<(Connection, Vec<Session>)> {
     let mut all = state.ai_connections.reaching(&Reach::OwnAi).await;
     all.retain(|(connection, _)| connection.bot_user_id == bot);
     all
+}
+
+/// Whether there is an address for this AI that its keeper made. It says that an AI
+/// is a member's also when `bot_requests.json` was lost.
+pub(super) async fn was_signed_in_by_a_keeper(state: &AppState, bot: u64) -> bool {
+    !of(state, bot).await.is_empty()
 }
 
 /// The AI was retired: its addresses go too.
@@ -233,14 +245,16 @@ mod tests {
         let headers = |pairs: &[(&'static str, &str)]| pairs.iter().map(|(name, value)| (header::HeaderName::from_static(name), value.parse().unwrap())).collect::<HeaderMap>();
         let own = connection(Reach::OwnAi, "https://wabi.example");
         for fine in [
-            &[("host", "wabi.example")][..], &[("host", "WABI.example:443")], &[("host", "localhost:3001")], &[("host", "wabi:3001")],
-            &[("host", "10.0.0.5:3001")], &[("host", "[::1]:3001")], &[], &[("host", "inner.example"), ("x-forwarded-host", "wabi.example, inner.example")],
+            &[("host", "wabi.example")][..], &[("host", "WABI.example:443")], &[("host", "localhost:3001"), ("x-forwarded-for", "8.8.8.8")],
+            &[("host", "wabi:3001"), ("x-real-ip", "8.8.8.8")], &[("host", "100.80.1.2:3001"), ("x-forwarded-proto", "https")], &[], &[("host", "inner.example"), ("x-forwarded-host", "wabi.example, inner.example")],
         ] {
             assert!(!asked_elsewhere(&own, &headers(fine)), "{fine:?}");
         }
-        for other in [&[("host", "real.example")][..], &[("host", "8.8.8.8")], &[("host", "wabi.example.evil.example")], &[("host", "real.example"), ("x-forwarded-host", "real.example")]] {
+        for other in [&[("host", "real.example")][..], &[("host", "8.8.8.8")], &[("host", "localhost:3001")], &[("host", "10.0.0.5:3001")], &[("host", "wabi:3001")], &[("host", "wabi.example.evil.example")], &[("host", "real.example"), ("x-forwarded-host", "real.example")]] {
             assert!(asked_elsewhere(&own, &headers(other)), "{other:?}");
         }
+        let home = connection(Reach::OwnAi, "http://192.168.1.4:3001");
+        assert!(!asked_elsewhere(&home, &headers(&[("host", "localhost:3001")])));
         assert!(!asked_elsewhere(&connection(Reach::WholeServer, "https://wabi.example"), &headers(&[("host", "real.example")])));
     }
 }

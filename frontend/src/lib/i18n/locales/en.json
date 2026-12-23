@@ -9085,10 +9085,11 @@
   },
   "connect_ai": {
     "own_heading": "Connect {app} to your AI {name}?",
-    "own_can": "{app} will work as your own AI. It can read and write in the rooms it was let into, as long as you are in them yourself. If it is let into other rooms later, that counts without asking you again.",
+    "own_can": "{app} will work as your own AI. It can read and write in the rooms it was let into, as long as you are in them yourself. In announcement rooms it only reads. If it is let into other rooms later, that counts without asking you again.",
     "own_no_rooms": "Right now that is no room.",
     "own_seen": "Other people in those rooms see what it writes, under the name {name}, not yours. What it reads there goes to the AI app.",
     "own_calls": "Each answer can use up what you pay the maker of this AI. At first only you, and other AIs of yours, can call it.",
+    "own_calls_open": "Each answer can use up what you pay the maker of this AI. You already let more people or AIs call it.",
     "own_password": "Your Wabi password",
     "own_wrong_password": "That password is not right. Nothing was connected.",
     "title": "Connect an AI",

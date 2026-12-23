@@ -171,8 +171,8 @@ call the AI: whoever calls it uses up what the keeper pays for. The keeper can o
 - The owner's list of connections does not show it and the owner's "remove" does not find it. The owner stops the AI with pause, switch off or retire.
   A retired AI loses its connections. Members' connections are counted apart, so that they cannot use up the room for the owner's.
 - **The address in it comes from the keeper**, not from the owner as in every other connection. A keeper could write another website there and pass
-  the Wabi address on, and a stranger's AI app would be sent to that website. So for these connections everything under `/mcp` answers only
-  where the request came in under the same host name. A proxy that hides the name (it shows an address of the own machine or network, or a name without a dot) is let through.
+  the Wabi address on, and a stranger's AI app would be sent to that website. So for these connections everything under `/mcp` except
+  `/revoke` answers only where the request came in under the same host name. A proxy that hides the name (it shows an address of the own machine or network, or a name without a dot) is let through when it adds one of the usual forwarding headers.
 
 ## Where it is asked whether this is the keeper and the AI may work
 
@@ -220,7 +220,7 @@ The private chat with its keeper works as it does for an invited AI. Its keeper 
 
 - `POST /api/bot/member-ai/channel-access {botUserId, channelId, allow}`: the keeper, without a password. To let it in, all of this:
   the owner's switch is on; it is no private chat (one answer, whether there is such a chat or not); the keeper may write in the room and is really in it; it is no human space; the AI is not banned there; the AI's own roles open the room.
-- Taking out always works, also with the switch off.
+- Taking out works also with the switch off and in a room the keeper left. Only while `bot_requests.json` cannot be read it answers 503.
 - In an Announcement room the AI reads and cannot post: AI accounts have no staff rank.
 - `member_ai_placement` in `admin_policies.json`, `{membersMayPlace}`: owner only, on when nothing is saved, off when it cannot be read; the password to turn it on. It stops new placements and takes no AI out.
   The owner can still place any AI. The switch is in **Server Center > AI**, next to the other AI rules; the record says Admin > Users, from before that page existed.
@@ -235,3 +235,19 @@ The private chat with its keeper works as it does for an invited AI. Its keeper 
 - `ai-8-keeper-collects-and-renews-key`: no key route. Password, limit per minute and "refused while switched off or retired" are kept, at Allow.
 - Somebody else's AI answers 404 everywhere, where the records say 403 for some routes. That is the newer and stricter rule.
 - The routes are under `/api/bot/member-ai/`, like the others.
+
+## What the independent review of part two found (23 December)
+
+One reviewer attacked it with tests (`tests/member_ai_sign_in_attacks_contract.rs`). No way was found to sign in somebody else's AI, to bring
+one back that the owner stopped, or to get one into a room its keeper cannot open. Proved and repaired:
+
+- With the owner's permission to post without a call, and the AI open to people, a guest's message was answered.
+- On a server in a home network, without a proxy, a strange address in a keeper's connection was passed on.
+- After a start without `bot_requests.json` the owner could make a key for a signed-in member's AI and read its private chat. A connection of a keeper now stops that.
+  For an AI that was never connected nothing says whose it was.
+- The keeper's log told a real message id in a closed room from an invented one.
+- A code that met "disconnect" was answered with an error of the server. `lastUsedAt` moved while the AI was paused.
+- The Allow page offered no other account when the AI was not there for this one, and said "only you can call it" also when that was changed.
+
+Kept, and written down: a keeper can let the AI in again after staff took it out (a room ban holds), and can open again what the owner closed (the owner's pause holds).
+Both follow the records. An AI that is open to people can be used to call the same keeper's other AI while `myOtherAis` is on.

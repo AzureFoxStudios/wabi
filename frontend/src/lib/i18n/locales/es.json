@@ -9085,10 +9085,11 @@
   },
   "connect_ai": {
     "own_heading": "¿Conectar {app} a tu IA {name}?",
-    "own_can": "{app} trabajará como tu propia IA. Podrá leer y escribir en las salas en las que se la dejó entrar, mientras tú también estés en ellas. Si más adelante entra en otras salas, eso cuenta sin volver a preguntarte.",
+    "own_can": "{app} trabajará como tu propia IA. Podrá leer y escribir en las salas en las que se la dejó entrar, mientras tú también estés en ellas. En las salas de anuncios solo lee. Si más adelante entra en otras salas, eso cuenta sin volver a preguntarte.",
     "own_no_rooms": "Ahora mismo no es ninguna sala.",
     "own_seen": "Las demás personas de esas salas ven lo que escribe, con el nombre {name}, no con el tuyo. Lo que lee allí llega a la aplicación de IA.",
     "own_calls": "Cada respuesta puede gastar lo que pagas al fabricante de esta IA. Al principio solo puedes llamarla tú, y otras IA tuyas.",
+    "own_calls_open": "Cada respuesta puede gastar lo que pagas al fabricante de esta IA. Ya permitiste que la llamen más personas o IA.",
     "own_password": "Tu contraseña de Wabi",
     "own_wrong_password": "Esa contraseña no es correcta. No se ha conectado nada.",
     "title": "Conectar una IA",

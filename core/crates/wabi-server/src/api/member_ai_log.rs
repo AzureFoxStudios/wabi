@@ -47,10 +47,14 @@ pub(super) async fn audit(State(state): State<Arc<AppState>>, auth: AuthUser, Qu
         for key in ["replyTo", "messageId"] {
             // An entry can name a message of another room: a refused post keeps what was sent.
             let Some(id) = entry[key].as_str() else { continue };
-            if let Some(message) = state.wdb.get_message_typed(id).await? {
-                if closed.look(&state, auth.user_id, &message.channel_id).await? {
-                    closed.messages.insert(id.to_owned());
-                }
+            // One that is not found is left out like one that is closed, so that the
+            // log does not tell which of the two it is.
+            let hidden = match state.wdb.get_message_typed(id).await? {
+                Some(message) => closed.look(&state, auth.user_id, &message.channel_id).await?,
+                None => true,
+            };
+            if hidden {
+                closed.messages.insert(id.to_owned());
             }
         }
         if let Some(room) = entry["channelId"].as_str() {

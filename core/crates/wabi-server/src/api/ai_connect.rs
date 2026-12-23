@@ -480,6 +480,9 @@ async fn review(State(state): State<Arc<AppState>>, auth: AuthUser, Path(id): Pa
         "wholeServer": checked.connection.reach == Reach::WholeServer,
         // For one's own AI Allow also needs `X-Stepup-Token`.
         "ownAi": checked.connection.reach == Reach::OwnAi,
+        // Whether its keeper let more than themselves and their own AIs call it.
+        "openToOthers": checked.connection.reach == Reach::OwnAi
+            && matches!(state.member_ais.of(checked.connection.bot_user_id), Ok(Some(ai)) if ai.wake.people || ai.wake.other_members_ais),
         "rooms": rooms,
         "botName": bot_username(&state, &checked.connection).await?,
         "app": checked.connection.app,
@@ -704,7 +707,12 @@ pub(crate) async fn token(State(state): State<Arc<AppState>>, Path(id): Path<Str
             if let Some(reply) = stopped_reply(&state, &connection, &probe).await? {
                 return Ok(reply);
             }
-            Ok(token_reply(&connection, state.ai_connections.open(approval).await.map_err(internal)?))
+            match state.ai_connections.open(approval).await {
+                Ok(tokens) => Ok(token_reply(&connection, tokens)),
+                // Ended in this very moment.
+                Err(_) if state.ai_connections.connection(&id).await.is_none() => Ok(refused()),
+                Err(error) => Err(internal(error)),
+            }
         }
         "refresh_token" => {
             let old = field("refresh_token");
@@ -762,7 +770,9 @@ pub(crate) async fn mcp(State(state): State<Arc<AppState>>, Path(id): Path<Strin
     // Counted before a tool asks about the pause: a pause either refuses the
     // tool or waits for this answer.
     let _running = state.bot_requests.enter();
-    state.member_ai_use.note(connection.bot_user_id);
+    if member.keeps.is_some() && matches!(standing(&state, connection.bot_user_id, member.id).await?, Standing::Works) {
+        state.member_ai_use.note(connection.bot_user_id);
+    }
     // The tools act as the connection's bot, never as the member.
     let bot = AuthUser {
         user_id: connection.bot_user_id as i64,

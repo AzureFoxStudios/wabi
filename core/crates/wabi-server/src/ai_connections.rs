@@ -1,6 +1,7 @@
 //! AI connections: what an AI app may use, and who allowed it.
 //!
-//! The owner makes one connection for one AI app (with a password step-up), for
+//! A member makes connections for their own AI (`api/member_ai_connect.rs`). All
+//! others are the owner's: the owner makes one connection for one AI app (with a password step-up), for
 //! one Project or for the whole server (`Reach`). It has its own bot, whose key
 //! is thrown away when it is made: nobody ever holds it. A member then signs an
 //! AI app in by pressing Allow in Wabi. Each Allow is one session, recorded
@@ -119,7 +120,8 @@ pub struct Connection {
     /// Fingerprint of the bot key this connection was made with. Rotating or
     /// disabling the bot therefore ends the connection too.
     pub bot_key: String,
-    /// The address the owner's own browser used; never read from a request.
+    /// The address in the browser of the owner, or for `OwnAi` of the keeper, as
+    /// their app sent it. Never taken from the headers of a request.
     pub origin: String,
     pub created_by: i64,
     pub created_at: i64,

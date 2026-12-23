@@ -11,13 +11,13 @@
 	import { initializeTheme } from '$lib/theme/initTheme';
 	import '../../../styles/components/desktop-hosting.css';
 
-	type Review = { project: string | null; wholeServer?: boolean; ownAi?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
+	type Review = { project: string | null; wholeServer?: boolean; ownAi?: boolean; openToOthers?: boolean; rooms?: string[] | null; botName?: string; app: string; place: string; returnAddress: string; account: string; refuseUrl: string };
 	let step: 'loading' | 'sign-in' | 'review' | 'done' | 'stopped' = $state('loading');
 	let review: Review | null = $state(null);
 	let username = $state(''), password = $state(''), error = $state(''), ownPassword = $state(''), busy = $state(false);
 	const name = $derived(aiAppName(review?.app ?? ''));
 	// This page belongs to the server that opened it, whatever server the app last used.
-	let server = '';
+	let server = $state('');
 	// Signing in here is for this one Allow. Kept off the browser's storage, it cannot change
 	// or mix with the account the app itself is using.
 	let signedInHere: string | null = null;
@@ -104,7 +104,7 @@
 			{:else}<p>{$_('connect_ai.own_no_rooms')}</p>{/if}
 			<p>{$_('connect_ai.server_never')}</p>
 			<p>{$_('connect_ai.own_seen', { values: { name: `@${review.botName}` } })}</p>
-			<p>{$_('connect_ai.own_calls')}</p>
+			<p>{$_(review.openToOthers ? 'connect_ai.own_calls_open' : 'connect_ai.own_calls')}</p>
 		{:else if review.wholeServer}
 			<h1>{$_('connect_ai.server_heading', { values: { app: name, server: location.host } })}</h1>
 			<p>{$_('connect_ai.server_can', { values: { app: name } })}</p>
@@ -126,7 +126,11 @@
 		<p class="small">{$_('connect_ai.signed_in_as', { values: { name: review.account } })} <button class="link" onclick={() => { review = null; ownPassword = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>
 		<p class="small muted">{$_('connect_ai.returns_to')} <code>{review.returnAddress}</code></p>
 	{:else if step === 'done'}<p role="status">{$_('connect_ai.back')}</p>
-	{:else}<h1>{$_('connect_ai.stopped')}</h1>{/if}
+	{:else}
+		<h1>{$_('connect_ai.stopped')}</h1>
+		<!-- Somebody's own AI is not there for their other account. -->
+		{#if server}<p class="small"><button class="link" onclick={() => { error = ''; step = 'sign-in'; }}>{$_('connect_ai.not_you')}</button></p>{/if}
+	{/if}
 	{#if error}<p class="notice error" role="alert">{error}</p>{/if}
 </main>
 

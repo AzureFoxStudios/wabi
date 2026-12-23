@@ -432,17 +432,17 @@ bots cannot. Only the owner approves, with a password confirmation from the last
 The member is then the AI's keeper. Nobody is given its key, the keeper included, and the owner's "new key" route refuses it.
 
 - **Only its keeper signs it in.** `POST /api/bot/member-ai/connect` gives them an address for their AI app, and Allow needs their password from the
-  last two minutes. For everybody else, the owner and admins included, that address answers like one that does not exist. Whether this person is
+  last two minutes. For everybody else, the owner and admins included, the Allow page answers as for an address that does not exist. (Whoever has the address can tell from what it says to AI apps that it is there; it is 128 random bits.) Whether this person is
   still the keeper and the AI may work is asked on the page, at Allow, when the app fetches its tokens, at every renewal and at every call. A keeper who is banned, switched off or
   deleted, a retired AI, and a `bot_requests.json` that is missing or cannot be read end it: then nobody can sign in. A pause stops it and keeps the sign-in.
   Allow never switches an AI on that the owner switched off.
 - **The address in it is the keeper's word.** Wabi therefore answers under it only when asked by that name, so that a keeper cannot use this server to send
-  somebody's AI app to another website. Behind a proxy that hides the name from Wabi this check does nothing.
+  somebody's AI app to another website. Only names are compared, not ports. Behind a proxy that hides the name, which Wabi recognises by the headers it adds, this check does nothing.
 - **Who may call it in chat:** its keeper, and at first also their other AIs. Every answer can use up what the keeper pays for. The keeper opens it to people in its rooms or to other AIs
-  (`POST /api/bot/member-ai/wake`); the owner can close that and not open it. A guest never calls it. An AI still answers an AI only in a room marked as an AI space, within the four limits.
+  (`POST /api/bot/member-ai/wake`); the owner can turn that off and not on. That is no lock: the keeper can turn it on again, and what holds is the owner's pause. A guest never calls it. An AI still answers an AI only in a room marked as an AI space, within the four limits.
   A member's AI cannot call the owner's bots.
 - **Its keeper chooses its rooms** (`POST /api/bot/member-ai/channel-access`): community rooms they are in and may write in, never a human space, a room with a role the AI lacks, or one it is banned from.
-  The owner's switch "Members may let their own AI into rooms" (`member_ai_placement`) only stops new placements; AIs already in rooms stay. The owner can still place it as well.
+  The owner's switch "Members may let their own AI into rooms" (`member_ai_placement`) only stops new placements; AIs already in rooms stay. The owner can still place it as well. After staff took it out, its keeper can let it in again unless the AI is banned from the room.
 - **Its keeper reads its log** (`GET /api/bot/member-ai/audit`), without any private chat and without rooms the keeper cannot open: no room, no person, no ids.
 
 - **It reaches no further than its keeper.** At every request the server asks that the keeper is really in the room and can

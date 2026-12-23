@@ -197,6 +197,10 @@ async fn handle_rotate(
                 Ok(Some(_)) => return Err(AppError::Conflict("This AI belongs to a member: nobody gets a key for it. If it was retired or switched off, approve a new request instead".into())),
                 Err(_) => return Err(AppError::ServiceUnavailable(crate::member_ai::STAFF_UNREADABLE.into())),
             }
+            // The request file is lost, but somebody signed it in as their own.
+            if super::member_ai_connect::was_signed_in_by_a_keeper(&state, req.bot_user_id).await {
+                return Err(AppError::Conflict("A member signed this AI in as their own, but bot_requests.json does not name it: put back the right copy of that file. Nobody gets a key for it".into()));
+            }
             let bot_token = state
                 .bot_registry
                 .rotate(req.bot_user_id)
@@ -1195,6 +1199,13 @@ async fn require_trigger<'a>(
     if unprompted {
         if let Some(why) = not_theirs {
             return refuse(why);
+        }
+        // Nor may a guest use up what a member pays for, or an author who is gone.
+        if !by_bot && !matches!(state.member_ais.of(bot_user_id), Ok(None)) {
+            let author = state.wdb.get_user(trigger.author_user_id).await?;
+            if author.is_none_or(|author| crate::guest_departure::is_guest_row(&author)) {
+                return refuse("A guest's message cannot call a bot");
+            }
         }
         return Ok(if by_bot { Call::UnlimitedAnswerToAi(reply_to) } else { Call::None });
     }

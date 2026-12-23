@@ -3,7 +3,9 @@
 //!
 //! No password: the AI reads only what its keeper reads already
 //! (`member_ai::require_keeper_here`). The owner can stop new placements with
-//! `member_ai_placement` in the settings; taking out always works.
+//! `member_ai_placement` in the settings; taking out works all the same. A room ban
+//! of the AI keeps it out; without one its keeper can let it in again after staff
+//! took it out.
 
 use std::sync::Arc;
 
