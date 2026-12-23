@@ -50,7 +50,11 @@ export function moveTo(world, server) {
 	const moved = { ...world, secret, people: Object.fromEntries(Object.entries(world.people).map(([name, person]) => [name, person.on(server).lasting(secret)])) };
 	if (server.child && !server.guests) {
 		const guests = Object.entries(world.people).filter(([name]) => name.startsWith('guest')).map(([, person]) => person.on(server).lasting(secret));
-		server.guests = Promise.all(guests.map(guest => guest.connect().catch(() => {})));
+		server.guests = Promise.all(guests.map(async guest => {
+			for (let attempt = 1; attempt <= 3; attempt++) {
+				try { await guest.connect(); guest.socket.on('disconnect', why => { if (!server.stopping) console.log(`    ${guest.name} was cut off while others looked: ${why}`); }); return; } catch (error) { console.log(`    ${guest.name} could not stay connected (attempt ${attempt}): ${error.message}`); guest.disconnect(); }
+			}
+		}));
 		server.leaving = () => { for (const guest of guests) guest.disconnect(); };
 	}
 	return moved;
@@ -413,7 +417,10 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	// The room that forgets after a minute has forgotten before anybody compares.
 	const since = Date.now();
 	while ((await owner.enter(R.minute)).length && Date.now() - since < 180_000) await pause(2000);
-	for (const person of people(world)) person.disconnect();
+	// The server removes a guest whose last connection ends, so they stay until it has stopped.
+	server.leaving = () => { for (const person of people(world)) person.disconnect(); };
+	for (const [name, person] of Object.entries(P)) if (!name.startsWith('guest')) person.disconnect();
+	if (!P.guest_two.socket) await P.guest_two.connect();
 	return world;
 }
 

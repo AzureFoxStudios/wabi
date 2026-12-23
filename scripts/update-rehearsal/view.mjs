@@ -124,6 +124,8 @@ export function missingFromPicture(world, seen) {
 		has(`message ${key} ${gone.includes(key) ? 'is still there' : 'is not there'}`, there === !(gone.includes(key) || ['live', 'minute'].includes(room)));
 	}
 	has('an edited text', lobby[M.question.id]?.text === 'Who brings the big cake?');
+	for (const who of ['owner', 'admin_one', 'moderator', 'member_01', 'member_05', 'member_10', 'member_25', 'guest']) if (seen[who]) has(`${who}, with a live connection,`, seen[who].live.connected);
+	has('the guest, who can open the lobby,', seen.guest.live.rooms?.lobby?.count > 10);
 	has('two pins', Object.values(lobby).filter(message => message.isPinned).length === 2);
 	has('three reactions', JSON.stringify(seen.member_01[`/api/channels/${R.lobby}/reactions`]).split(M.question.id).length === 4);
 	has('a quoted message', JSON.stringify(lobby[M.answer.id]?.replyTo ?? '').includes(M.question.id));

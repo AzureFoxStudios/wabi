@@ -103,8 +103,7 @@ async function picture_(program, from, name, people, { viewers, keep, before } =
 const pictures = {};
 const oldPicture = async name => pictures[name] ??= (await picture_(older, base(name), `old-${name}`, { full: world, plain, large }[name], { viewers: name === 'large' ? LARGE_VIEWERS : undefined })).seen;
 {
-	const missing = missingFromPicture(world, await oldPicture('full'));
-	assert.deepEqual(missing, [], 'the old version shows everything that was put in');
+	for (const [name, people] of [['full', world], ['plain', plain]]) assert.deepEqual(missingFromPicture(people, await oldPicture(name)), [], `the old version shows everything that was put in (${name})`);
 	say('the old version shows everything that was put in, so a loss can be noticed');
 }
 
@@ -206,6 +205,16 @@ if (wanted.includes('snapshot')) {
 	report.closed['full, without its snapshot: first start of the new version'] = Math.round(server.readyMs);
 	compare('updated without the snapshot', world, await oldPicture('full'), await look(moveTo(world, server), server), announced.update);
 	await stop(server);
+	if (large) {
+		// And everything read again from the log, the longest a start can take.
+		const home = await copyHome(base('large'), join(root, 'no-snapshot-large'));
+		for (const name of await readdir(`${home}/data/wabidb/projections`)) await rm(`${home}/data/wabidb/projections/${name}`);
+		const server = await start(newer, home);
+		report.closed['large, everything read again from the log: first start of the new version'] = Math.round(server.readyMs);
+		await stop(server);
+		compareRows('large, everything read again from the log', await storedRows(base('large')), await rowsWrittenBy(newer, home), announcedRows.update);
+		await throwAway(home);
+	}
 }
 
 // ---------------------------------------------------------------- going back, and forward again

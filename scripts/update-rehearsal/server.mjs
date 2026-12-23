@@ -123,6 +123,7 @@ export async function start(program, home, options) {
 export async function stop(server) {
 	// In its first instants a server does not listen for the signal yet and ends as in a crash.
 	if (performance.now() - server.since < 500) await pause(500);
+	server.stopping = true;
 	const began = performance.now();
 	server.child.kill('SIGTERM');
 	const hung = setTimeout(() => server.child.kill('SIGKILL'), 60_000);
@@ -135,6 +136,7 @@ export async function stop(server) {
 
 /** The hard way: no chance to finish anything. */
 export async function killHard(server) {
+	server.stopping = true;
 	server.child.kill('SIGKILL');
 	await server.exited;
 	server.leaving?.();
