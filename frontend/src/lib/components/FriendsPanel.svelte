@@ -2,6 +2,7 @@
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { getAuthToken } from '$lib/authSession';
+	import { confirmAction } from '$lib/confirm';
 	import { currentUser, serverMembers, users } from '$lib/socket';
 	import type { User } from '$lib/socket-types';
 	import { buildDmDirectoryUsers } from '$lib/dmUserDirectory';
@@ -97,9 +98,14 @@
 		dispatch('message', userFromPerson(person));
 	}
 
-	function confirmRemove(person: FriendPerson) {
-		if (!window.confirm($_('friends.confirm_remove', { values: { name: person.username } }))) return;
-		void runAction(`remove-${person.user_id}`, () => removeFriendship(person.user_id), $_('friends.removed'));
+	async function confirmRemove(person: FriendPerson) {
+		const agreed = await confirmAction({
+			title: $_('friends.confirm_remove', { values: { name: person.username } }),
+			confirm: $_('friends.remove'),
+			cancel: $_('common.cancel'),
+			danger: true
+		});
+		if (agreed) await runAction(`remove-${person.user_id}`, () => removeFriendship(person.user_id), $_('friends.removed'));
 	}
 </script>
 

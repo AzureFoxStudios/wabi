@@ -2,6 +2,7 @@
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -443,7 +444,10 @@
 		(e.currentTarget as HTMLElement | null)?.blur?.();
 		handleChannelClick(id);
 	}
-	function handleCreateThread(ch: Channel) { const n = window.prompt($_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), $_('chan_sidebar.thread_default', { values: { name: ch.name } }))?.trim(); if (n) createThread(ch.id, n); }
+	async function handleCreateThread(ch: Channel) {
+		const name = await askText({ title: $_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), label: $_('ask.name'), value: $_('chan_sidebar.thread_default', { values: { name: ch.name } }), confirm: $_('ask.create'), cancel: $_('common.cancel') });
+		if (name) createThread(ch.id, name);
+	}
 	function getVoiceMembers(id: string) { return $voiceChannelMembers[id] || []; }
 	function isConnectedToVoice(id: string) { return connectedVoiceChannelIds.has(id); }
 	function isPrimaryVoiceChannel(id: string) { return primaryVoiceChannelId === id; }
@@ -474,7 +478,7 @@
 		setVoiceTransmitMode(mode);
 	}
 	async function handleLeaveVoice() {
-		if (!confirmLeaveWhileRecording()) return;
+		if (!(await confirmLeaveWhileRecording())) return;
 		try {
 			if (primaryVoiceChannelId) await leaveVoiceChannel(primaryVoiceChannelId);
 			else for (const id of connectedVoiceChannelIds) await unsubscribeVoiceChannel(id);

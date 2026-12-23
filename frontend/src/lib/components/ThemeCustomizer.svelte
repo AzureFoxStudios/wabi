@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { showToast } from '$lib/toast';
 	import { get } from 'svelte/store';
 	import { themeStore, currentTheme } from '$lib/theme/themeStore';
 	import { saveThemePreferences, resetThemePreferences } from '$lib/theme/themeApi';
@@ -189,7 +190,7 @@
 			isExpanded = false;
 		} catch (error) {
 			console.error('Failed to save custom theme:', error);
-			alert($_('theme_c.save_failed', { values: { detail: error instanceof Error ? error.message : $_('theme_c.try_again') } }));
+			showToast($_('theme_c.save_failed', { values: { detail: error instanceof Error ? error.message : $_('theme_c.try_again') } }), 'error');
 		} finally {
 			isSaving = false;
 		}
@@ -208,7 +209,7 @@
 			showResetConfirm = false;
 		} catch (error) {
 			console.error('Failed to reset theme:', error);
-			alert($_('theme_c.reset_failed'));
+			showToast($_('theme_c.reset_failed'), 'error');
 		} finally {
 			isSaving = false;
 		}
@@ -290,7 +291,7 @@
 					isExpanded = true;
 				}
 			} catch (error) {
-				alert($_('theme_c.import_failed'));
+				showToast($_('theme_c.import_failed'), 'error');
 			}
 		};
 		reader.readAsText(file);

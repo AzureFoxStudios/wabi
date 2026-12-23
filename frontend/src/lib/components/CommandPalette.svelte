@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { _ } from '$lib/i18n';
 	import { getMatchingCommands, type Command } from '$lib/commands';
 
 	export let input: string = '';
@@ -33,6 +34,13 @@
 		}
 	}
 
+	/** The arrows can walk past the edge of the list. */
+	function keepInView(node: HTMLElement, chosen: boolean) {
+		const update = (now: boolean) => { if (now) node.scrollIntoView({ block: 'nearest' }); };
+		update(chosen);
+		return { update };
+	}
+
 	export function handleKeyDown(key: string) {
 		if (!isVisible || matchingCommands.length === 0) return;
 
@@ -55,21 +63,19 @@
 </script>
 
 {#if isVisible && matchingCommands.length > 0}
-	<div class="command-palette">
-		{#each matchingCommands as command, index}
+	<div class="command-palette" role="listbox" aria-label={$_('chat.compose.commands')}>
+		{#each matchingCommands as command, index (command.name)}
 			<button
-				class="command-item"
-				class:selected={index === selectedIndex}
+				type="button"
+				role="option"
+				aria-selected={index === selectedIndex}
+				tabindex="-1"
+				use:keepInView={index === selectedIndex}
 				on:click={() => handleSelect(command)}
 			>
-				<div class="command-name">
-					/{command.name}
-					{#if command.aliases?.length}
-						<span class="aliases">({command.aliases.join(', ')})</span>
-					{/if}
-				</div>
-				<div class="command-desc">{command.description}</div>
-				<div class="command-usage">{command.usage}</div>
+				<span class="command">/{command.name}</span>
+				<span class="does">{command.description}</span>
+				{#if command.usage && command.usage !== `/${command.name}`}<span class="usage">{command.usage.replace(`/${command.name}`, '').trim()}</span>{/if}
 			</button>
 		{/each}
 	</div>
@@ -78,76 +84,67 @@
 <style>
 	.command-palette {
 		position: absolute;
-		bottom: 100%;
-		left: 0;
-		right: 0;
-		background: var(--surface-base, #1a1a2e);
-		border: 1px solid var(--border-subtle, #24243e);
-		border-bottom: none;
-		border-radius: var(--radius-md, 8px) var(--radius-md, 8px) 0 0;
-		max-height: var(--popover-max-height, 300px);
-		overflow-y: auto;
 		z-index: var(--z-popover, 500);
-		box-shadow: var(--shadow-top, 0 -4px 12px rgba(0, 0, 0, 0.25));
+		right: 0;
+		bottom: calc(100% + 8px);
+		left: 0;
+		box-sizing: border-box;
+		max-height: min(320px, 50dvh);
+		padding: 6px;
+		overflow-y: auto;
+		border: var(--w-bw) solid var(--w-line-strong);
+		border-radius: var(--radius-lg);
+		background: var(--w-bg);
+		box-shadow: var(--w-shadow);
+		overscroll-behavior: contain;
 	}
-
-	.command-item {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1, 4px);
+	button {
+		display: grid;
+		grid-template-columns: 11ch minmax(0, 1fr) minmax(0, auto);
+		align-items: baseline;
+		gap: 12px;
 		width: 100%;
-		padding: var(--space-3, 12px) var(--space-4, 16px);
-		background: transparent;
-		border: none;
-		border-bottom: 1px solid var(--border-subtle, #24243e);
-		color: var(--text-heading, #e0e0ff);
+		min-height: 34px;
+		padding: 7px 10px;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: none;
+		color: var(--w-text);
 		text-align: left;
 		cursor: pointer;
-		transition: background var(--duration-fast, 150ms) ease;
 	}
-
-	.command-item:last-child {
-		border-bottom: none;
+	button:hover,
+	button[aria-selected='true'] {
+		background: var(--w-raise);
 	}
-
-	.command-item:hover,
-	.command-item.selected {
-		background: var(--surface-raised, #24243e);
+	.command {
+		font: var(--w-t-mono);
+		font-weight: 600;
 	}
-
-	.command-item:active {
-		background: var(--surface-active, #0f0c29);
+	[aria-selected='true'] .command {
+		color: var(--w-sig);
 	}
-
-	.command-name {
-		font-weight: var(--font-weight-semibold, 600);
-		font-size: var(--text-base, 14px);
-		color: var(--color-info, #3b82f6);
-		display: flex;
-		gap: var(--space-2, 8px);
-		align-items: center;
+	.does {
+		overflow: hidden;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-
-	.aliases {
-		font-weight: var(--font-weight-regular, 400);
-		font-size: var(--text-sm, 13px);
-		color: var(--text-secondary, #b3b3ff);
+	.usage {
+		overflow: hidden;
+		color: var(--w-faint);
+		font: var(--w-t-mono);
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-
-	.command-desc {
-		font-size: var(--text-sm, 13px);
-		color: var(--text-secondary, #b3b3ff);
-	}
-
-	.command-usage {
-		font-size: var(--text-xs, 11px);
-		color: var(--text-muted, #9999ff);
-		font-family: var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, Monaco, monospace);
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.command-item {
-			transition: none;
+	@media (max-width: 640px) {
+		button {
+			grid-template-columns: 11ch minmax(0, 1fr);
+			min-height: 44px;
+		}
+		.usage {
+			display: none;
 		}
 	}
 </style>

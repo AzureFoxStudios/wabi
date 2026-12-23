@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { confirmAction as ask } from '$lib/confirm';
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import type { LoreFileInfo } from '$lib/api/lore';
 	import { LoreConflictError, downloadLoreFileText, getSignedLoreUrl, saveLoreFileContent } from '$lib/api/lore';
@@ -21,6 +22,7 @@
 	import { java } from '@codemirror/lang-java';
 	import { go } from '@codemirror/lang-go';
 	import LoreIcon from './LoreIcon.svelte';
+	import { styleNonce } from '$lib/styleNonce';
 
 	interface Props {
 		filePath: string; fileContent: string | null; fileInfo: LoreFileInfo | null; loading: boolean;
@@ -98,7 +100,7 @@
 		if (editing) extensions.push(history(), keymap.of([
 			{ key: 'Mod-s', run: () => { void saveRevision(); return true; }, preventDefault: true }, ...defaultKeymap, ...historyKeymap
 		]), EditorView.updateListener.of(update => { if (update.docChanged) draft = update.state.doc.toString(); }));
-		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions }) });
+		const view = new EditorView({ parent: node, state: EditorState.create({ doc: untrack(() => editing ? draft : content), extensions: [EditorView.cspNonce.of(styleNonce()), ...extensions] }) });
 		editor = view;
 		if (range && !editing) {
 			const line = view.state.doc.line(Math.min(Math.max(1, range.start), view.state.doc.lines));
@@ -120,7 +122,8 @@
 	}
 	async function saveRevision(replaceConflict = false) {
 		if (!token || channelId === undefined || busy || mode !== 'edit' || !editor || (!dirty && !conflict)) return;
-		if (replaceConflict && !window.confirm($_('lore_viewer.replace_confirm'))) return;
+		if (replaceConflict && !(await ask({ title: $_('lore_viewer.replace_confirm'), confirm: $_('lore_viewer.replace_now'), cancel: $_('common.cancel'), danger: true }))) return;
+		if (busy || !editor) return;
 		const content = editor.state.doc.toString();
 		const expected = replaceConflict ? conflict?.currentEtag ?? null : baselineEtag;
 		const request = requests.begin(); busy = true; error = ''; notice = '';
@@ -141,8 +144,9 @@
 			else error = e instanceof Error ? e.message : $_('lore_viewer.save_failed');
 		} finally { if (requests.current(request)) busy = false; }
 	}
-	function finishEditing() {
-		if (busy || (dirty && !window.confirm($_('lore_viewer.discard_confirm')))) return;
+	const mayDiscard = (title: string) => ask({ title, confirm: $_('common.discard'), cancel: $_('common.cancel'), danger: true });
+	async function finishEditing() {
+		if (busy || (dirty && !(await mayDiscard($_('lore_viewer.discard_confirm'))))) return;
 		mode = 'read'; conflict = null; error = '';
 	}
 	function linkSelectedLines() {
@@ -154,7 +158,7 @@
 		const end = doc.lineAt(to > from && doc.lineAt(to).from === to ? to - 1 : to).number;
 		onLinkLines(start, Math.max(start, end));
 	}
-	function close() { if (!busy && (!dirty || window.confirm($_('lore_viewer.discard_close_confirm')))) onClose(); }
+	async function close() { if (!busy && (!dirty || await mayDiscard($_('lore_viewer.discard_close_confirm')))) onClose(); }
 	async function download() {
 		if (!token || channelId === undefined) return;
 		const request = filePath;

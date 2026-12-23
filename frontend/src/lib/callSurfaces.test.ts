@@ -29,7 +29,8 @@ mock.module('./calling', () => ({
 }));
 mock.module('./socketConnection', () => ({ getSocket: () => ({ connected: true }) }));
 mock.module('./calling_impl_core', () => ({ revokeGroupCall: () => {} }));
-mock.module('./callRecording', () => ({ confirmLeaveWhileRecording: () => true }));
+let mayLeave = true;
+mock.module('./callRecording', () => ({ confirmLeaveWhileRecording: async () => mayLeave }));
 mock.module('./workspaceNavigationState', () => ({ selectWorkspaceView: () => {} }));
 mock.module('./toast', () => ({ showToast: (message: string) => toasts.push(message) }));
 
@@ -96,10 +97,19 @@ describe('Silence this call', () => {
 });
 
 describe('leaveCall', () => {
+	it('stays in the call until the recording question is answered with leave', async () => {
+		const lounge = room('lounge', 'transmit');
+		mayLeave = false;
+		try {
+			expect(await leaveCall(lounge, 'Studio lounge')).toBe(false);
+		} finally { mayLeave = true; }
+		expect(toasts).toEqual([]);
+	});
+
 	it('says which room could not be left instead of failing silently', async () => {
 		const lounge = room('lounge', 'transmit');
 		leaveFails = true;
-		expect(leaveCall(lounge, 'Studio lounge')).toBe(true);
+		expect(await leaveCall(lounge, 'Studio lounge')).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(toasts).toEqual(["Couldn't leave Studio lounge. Try again."]);
 	});
