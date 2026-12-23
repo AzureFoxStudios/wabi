@@ -340,6 +340,19 @@ anybody but the owner. It changes no rule. The screen saves each rule through th
 route, which checks the owner and, where it always did, the password. There is no route that
 saves several rules at once.
 
+**What began before a stop does not end after it (audit branch only, 23 December 2026).** A
+sign-in is checked before a request's body arrives, and asked again when the body is there
+(`signed_in_body_middleware` in `auth_extractor.rs`), for people and bot keys on every route under
+`/api` that needs a sign-in. So a request held open over a ban, a sign-out or a new bot key is refused. A part of
+an upload shows no sign-in: a ban ends the upload, a sign-in that runs out does not. A body that
+is not there after 30 seconds ends the request. What the server was already
+writing when the ban was saved is written. Contract: `tests/whole_branch_review_contract.rs`.
+
+**No server ban keeps the owner out (same branch).** A ban line for whoever is the owner now
+does not count. A banned account cannot be made the owner, and its old recovery codes do not
+work. The former owner's bot keys are not changed by a handover: the new owner should
+renew the keys of the server's bots.
+
 **The password proof from the desktop app (same branch).** The desktop app's page is another
 origin, and the server did not list `X-Stepup-Token` among the headers such a page may send, so
 every change that asks for the password again failed there. It is listed now. Which pages may
