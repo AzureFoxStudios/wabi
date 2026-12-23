@@ -60,6 +60,7 @@ Composite keys use length-prefixed components (u64 length + bytes), enabling pre
 | message_versions (SQLite table) | channel, creation time, commit sequence, message ID | by channel in time order |
 | wiki_pages | `encode_key(channel_id, page_id)` | by channel_id |
 | forum_posts | `encode_key(channel_id, thread_id, post_id)` | by channel_id then thread_id |
+| forum_votes | the post's key, then the voter's id (8 bytes, big-endian) | by post |
 | incidents | `encode_key(channel_id, incident_id)` | by channel_id |
 | albums | `encode_key(scope_type, scope_id, album_id)` | by scope |
 | album_by_id | raw `album_id` bytes → composite `albums` key | exact ID lookup |
@@ -84,7 +85,7 @@ Composite keys use length-prefixed components (u64 length + bytes), enabling pre
 | call_signals | CallSignalsProjection | call_signal_emitted |
 | wiki_pages | WikiProjection | wiki_page_created, wiki_page_edited, wiki_page_deleted |
 | wiki_revisions | WikiRevisionProjection | wiki_revision_created |
-| forum_posts | ForumProjection | forum_thread_created, forum_post_created, forum_post_edited, forum_post_deleted |
+| forum_posts, forum_votes | ForumProjection | forum_thread_created, forum_post_created, forum_post_edited, forum_post_deleted, forum_post_voted, forum_post_solution_set, forum_thread_meta_updated. Its way of counting has a version: raise it in `engine/core_projections.rs` when the handler counts differently (STORAGE_FORMAT.md §4.2) |
 | incidents | IncidentProjection | incident_created, incident_updated, incident_resolved |
 | gallery_works | GalleryWorkProjection | gallery_work_uploaded, gallery_work_edited, gallery_work_deleted |
 | gallery_feedback | GalleryFeedbackProjection | gallery_feedback_added, gallery_feedback_deleted |

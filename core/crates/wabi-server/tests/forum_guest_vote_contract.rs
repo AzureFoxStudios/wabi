@@ -1,8 +1,5 @@
 //! Question 6 (owner, 2026-12-10): guests cannot vote on forum posts. A
 //! guest's vote is refused with 403 and not counted; members still vote.
-#[path = "fixtures/guardrail_world.rs"]
-mod guardrail_world;
-
 use std::{path::Path, sync::Arc};
 
 use axum::{
@@ -172,27 +169,4 @@ async fn guest_forum_vote_is_refused_and_not_counted() {
         .unwrap()
         .unwrap();
     assert_eq!(post.votes_up, 1);
-}
-
-/// Owner's answer K4: the vote of an AI account waits until one vote per account
-/// exists. The bot still reads the votes of people.
-#[tokio::test]
-async fn a_bot_vote_is_refused_and_not_counted() {
-    let w = guardrail_world::world().await;
-    let forum = w.room("Forum", ChannelKind::Forum, &[w.owner, w.milo]).await;
-    let bot = w.bot("ai", &[&forum]).await;
-    let thread = w.state.wdb.create_forum_thread(&forum, "Words", w.milo, Some("T"), None, None).await.unwrap();
-    let posts = format!("/forum/{forum}/threads/{thread}/posts");
-    let vote = format!("{posts}/{thread}/vote");
-    for direction in ["up", "down"] {
-        let (status, why) = w.call(Method::POST, &vote, &bot.key, json!({"direction": direction})).await;
-        assert!(status == 403 && why.to_string().contains("AI accounts cannot vote"), "{status} {why}");
-    }
-    let counted = |answer: Value| (answer["posts"][0]["votes_up"].clone(), answer["posts"][0]["votes_down"].clone());
-    let (status, seen) = w.call(Method::GET, &posts, &bot.key, json!({})).await;
-    assert_eq!((status, counted(seen)), (200, (json!(0), json!(0))));
-    assert_eq!(w.call(Method::POST, &vote, &w.person(w.milo), json!({"direction": "up"})).await.1["votes_up"], 1);
-    // A path the bot made up leaves nothing in the owner's log.
-    assert_eq!(w.call(Method::POST, "/forum/ANYTEXT/threads/X/posts/Y/vote", &bot.key, json!({"direction": "up"})).await.0, 404);
-    assert!(w.log(bot.id).await.is_empty());
 }

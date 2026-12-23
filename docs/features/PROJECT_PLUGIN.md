@@ -395,7 +395,7 @@ do something else first:
   started by a member first. Trying again does not help.
 - A card that somebody else holds cannot be taken, and a decision on a card can be raised but not changed.
   An AI does not finish, scrap or archive such a card.
-- An AI cannot vote on forum posts.
+- An AI connected this way has no tool to vote on forum posts. A bot with a key of its own may vote.
 
 The server owner sets both numbers in Server Center > AI.
 

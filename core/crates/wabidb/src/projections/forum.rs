@@ -98,6 +98,33 @@ pub fn decode_record(buf: &[u8]) -> Result<ForumPostRecord> {
     versioned::decode_v1(&FORMAT, buf)
 }
 
+/// One account's vote on one post, a row of the index `forum_votes`. Its key is
+/// the post's key ([`encode_key`]) followed by the voter as 8 big-endian bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumVoteRecord {
+    pub voter_user_id: u64,
+    /// `up` or `down`.
+    pub direction: String,
+    /// The commit that set this direction.
+    pub commit_seq: u64,
+}
+
+/// Versioned durable layout of [`ForumVoteRecord`]; see `format::versioned`.
+/// Never written without a version, so there are no legacy bytes.
+const VOTER_FORMAT: RecordFormat = RecordFormat::new(*b"FVTR", "forum voter row");
+
+pub fn encode_voter(r: &ForumVoteRecord) -> Vec<u8> {
+    versioned::encode_v1(&VOTER_FORMAT, r)
+}
+
+pub fn decode_voter(buf: &[u8]) -> Result<ForumVoteRecord> {
+    versioned::decode_v1(&VOTER_FORMAT, buf)
+}
+
+fn voter_key(post_key: &[u8], voter_user_id: u64) -> Vec<u8> {
+    [post_key, &voter_user_id.to_be_bytes()].concat()
+}
+
 pub fn encode_key(channel_id: &str, thread_id: &str, post_id: &str) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
@@ -170,8 +197,69 @@ impl ForumProjection {
         newest
     }
 
-    /// Remove all soft-deleted records from the `forum_posts` index.
+    /// Whether there is any post whose votes could be counted another way. A
+    /// saved score of 0 says nothing: an older build let an edit that was
+    /// written beside a vote put the score back.
+    pub(crate) fn holds_posts(state: &ProjectionState) -> bool {
+        state.index_len("forum_posts") > 0
+    }
+
+    /// Whether posts rebuilt from the log are the saved ones, but for their
+    /// scores. A saved post with votes that has none in the log means that votes
+    /// are missing from the log, so that counts as a difference too. The other
+    /// way round the log knows more, see [`Self::holds_posts`].
+    pub(crate) fn only_votes_differ(
+        saved: &ProjectionState,
+        rebuilt: &ProjectionState,
+    ) -> std::result::Result<(), String> {
+        let mut problem = None;
+        let mut found = 0;
+        saved.for_each("forum_posts", |key, value| {
+            if problem.is_some() {
+                return;
+            }
+            let ours = decode_record(value);
+            let theirs = rebuilt.get("forum_posts", key).map(|value| decode_record(&value));
+            let (Ok(ours), Some(Ok(theirs))) = (ours, theirs) else {
+                problem = Some("a saved post is not in the log, or cannot be read".to_string());
+                return;
+            };
+            found += 1;
+            let voted = |post: &ForumPostRecord| post.votes_up + post.votes_down > 0;
+            if voted(&ours) && !voted(&theirs) {
+                problem = Some(format!("the votes on {} are not in the log", ours.post_id));
+            } else if (ForumPostRecord { votes_up: ours.votes_up, votes_down: ours.votes_down, ..theirs }) != ours {
+                problem = Some(format!("{} is not the same in the log", ours.post_id));
+            }
+        });
+        if problem.is_none() && found != rebuilt.index_len("forum_posts") {
+            problem = Some("the log holds posts that were not saved".to_string());
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// Every account's vote on one post, by voter. Votes counted before voters
+    /// were recorded, and not recounted since, are in the score only.
+    pub fn votes_on(state: &ProjectionState, channel_id: &str, thread_id: &str, post_id: &str) -> Vec<ForumVoteRecord> {
+        let mut votes = Vec::new();
+        state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |_key, value| {
+            votes.extend(decode_voter(value).ok());
+        });
+        votes
+    }
+
+    /// Remove all soft-deleted records from the `forum_posts` index, and the
+    /// votes on them.
     pub fn compact(state: &ProjectionState) -> usize {
+        let mut removed = Vec::new();
+        state.for_each("forum_posts", |key, value| {
+            if decode_record(value).is_ok_and(|post| post.is_deleted) {
+                removed.push(key.to_vec());
+            }
+        });
+        for post in removed {
+            state.compact_index("forum_votes", |key, _value| key.starts_with(&post));
+        }
         state.compact_index("forum_posts", |_key, value| {
             decode_record(value)
                 .ok()
@@ -203,11 +291,9 @@ impl Projection for ForumProjection {
         match event.event_type.as_str() {
             "forum_thread_created" => self.apply_thread_created(event, state),
             "forum_post_created" => self.apply_post_created(event, state),
-            "forum_post_edited" => self.apply_post_edited(event, state),
-            "forum_post_deleted" => self.apply_post_deleted(event, state),
+            "forum_post_edited" | "forum_post_deleted" | "forum_thread_meta_updated" => self.apply_whole_post(event, state),
             "forum_post_voted" => self.apply_post_voted(event, state),
             "forum_post_solution_set" => self.apply_post_solution_set(event, state),
-            "forum_thread_meta_updated" => self.apply_thread_meta_updated(event, state),
             _ => Ok(()),
         }
     }
@@ -235,36 +321,50 @@ impl ForumProjection {
         Ok(())
     }
 
-    fn apply_post_edited(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let record: ForumPostRecord = decode_record(&event.payload)?;
+    /// An edit, a removal and new thread details carry the whole post, with the
+    /// score it had when they were written. Only votes change a score, so a post
+    /// that is already here keeps its own.
+    fn apply_whole_post(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
+        let mut record: ForumPostRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
+        if let Some(Ok(stored)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) {
+            (record.votes_up, record.votes_down) = (stored.votes_up, stored.votes_down);
+        }
+        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
         Ok(())
     }
 
-    fn apply_post_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let record: ForumPostRecord = decode_record(&event.payload)?;
-        let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
-        Ok(())
-    }
-
+    /// One vote per account and post: the same way again changes nothing, the
+    /// other way moves it. The log still holds repeats from builds that counted
+    /// every press, so this decides, not the route.
     fn apply_post_voted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let v = decode_vote(&event.payload)?;
-        let key = encode_key(&v.channel_id, &v.thread_id, &v.post_id);
-        if let Some(bytes) = state.get("forum_posts", &key) {
-            if let Ok(mut record) = decode_record(&bytes) {
-                match v.direction.as_str() {
-                    "up" => record.votes_up += 1,
-                    "down" => record.votes_down += 1,
-                    _ => {}
-                }
-                let value = encode_record(&record);
-                state.insert("forum_posts", key, value, event.commit_seq);
-            }
+        if !matches!(v.direction.as_str(), "up" | "down") {
+            return Ok(());
         }
+        let key = encode_key(&v.channel_id, &v.thread_id, &v.post_id);
+        let Some(Ok(mut record)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) else {
+            return Ok(());
+        };
+        let voter_key = voter_key(&key, v.actor_user_id);
+        // A row this build cannot read (a newer build's) is counted anew; the
+        // recount of that start puts it right (`engine::core_projections`).
+        let before = state.get("forum_votes", &voter_key).and_then(|bytes| decode_voter(&bytes).ok());
+        match before.as_ref().map(|vote| vote.direction.as_str()) {
+            Some(same) if same == v.direction => return Ok(()),
+            Some("up") => record.votes_up = record.votes_up.saturating_sub(1),
+            Some("down") => record.votes_down = record.votes_down.saturating_sub(1),
+            _ => {}
+        }
+        let count = if v.direction == "up" { &mut record.votes_up } else { &mut record.votes_down };
+        *count = count.saturating_add(1);
+        let vote = ForumVoteRecord {
+            voter_user_id: v.actor_user_id,
+            direction: v.direction,
+            commit_seq: event.commit_seq,
+        };
+        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
+        state.insert("forum_votes", voter_key, encode_voter(&vote), event.commit_seq);
         Ok(())
     }
 
@@ -299,13 +399,6 @@ impl ForumProjection {
                 state.insert("forum_posts", key, value, event.commit_seq);
             }
         }
-        Ok(())
-    }
-
-    fn apply_thread_meta_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let record: ForumPostRecord = decode_record(&event.payload)?;
-        let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        state.insert("forum_posts", key, event.payload.clone(), event.commit_seq);
         Ok(())
     }
 }
@@ -894,5 +987,80 @@ mod tests {
         }
         let results = proj.query(&state, &ForumFilter { channel_id: Some("ch_forum".into()), limit: Some(2), ..Default::default() }).unwrap();
         assert_eq!(results.len(), 2);
+    }
+
+    fn cast(proj: &ForumProjection, state: &ProjectionState, seq: u64, voter: u64, direction: &str) {
+        let vote = VotePayload {
+            post_id: "post_1".into(),
+            thread_id: "post_1".into(),
+            channel_id: "ch_forum".into(),
+            direction: direction.into(),
+            actor_user_id: voter,
+        };
+        let event = DurableEvent {
+            commit_seq: seq,
+            stream_id: "ch_forum".into(),
+            event_type: "forum_post_voted".into(),
+            payload: encode_vote(&vote),
+        };
+        proj.apply(&event, state).unwrap();
+    }
+
+    fn voted_thread() -> (ForumProjection, ProjectionState) {
+        let (proj, state) = (ForumProjection, ProjectionState::new());
+        let starter = ForumPostRecord { votes_up: 0, votes_down: 0, ..thread_starter() };
+        proj.apply(&make_event(1, "forum_thread_created", &starter), &state).unwrap();
+        (proj, state)
+    }
+
+    fn stored(state: &ProjectionState) -> ForumPostRecord {
+        ForumProjection::get_post(state, "ch_forum", "post_1", "post_1").unwrap().unwrap()
+    }
+
+    #[test]
+    fn an_accounts_vote_counts_once_and_can_be_switched() {
+        let (proj, state) = voted_thread();
+        let mut seq = 1;
+        let mut after = |voter, direction| {
+            seq += 1;
+            cast(&proj, &state, seq, voter, direction);
+            (stored(&state).votes_up, stored(&state).votes_down)
+        };
+        assert_eq!(after(11, "up"), (1, 0));
+        assert_eq!(after(11, "up"), (1, 0));
+        assert_eq!(after(12, "up"), (2, 0));
+        assert_eq!(after(11, "down"), (1, 1));
+        assert_eq!(after(11, "down"), (1, 1));
+        assert_eq!(after(11, "sideways"), (1, 1));
+        let votes = ForumProjection::votes_on(&state, "ch_forum", "post_1", "post_1");
+        assert_eq!(votes.iter().map(|vote| (vote.voter_user_id, vote.direction.as_str(), vote.commit_seq)).collect::<Vec<_>>(), [(11, "down", 5), (12, "up", 4)]);
+    }
+
+    /// The score in the payload of an edit is the one of the moment it was
+    /// written, by a build that may have counted repeats.
+    #[test]
+    fn only_votes_change_a_score() {
+        let (proj, state) = voted_thread();
+        cast(&proj, &state, 2, 11, "up");
+        for (seq, event_type) in [(3, "forum_post_edited"), (4, "forum_thread_meta_updated"), (5, "forum_post_deleted")] {
+            let edited = ForumPostRecord { body: event_type.into(), votes_up: 50, votes_down: 7, ..stored(&state) };
+            proj.apply(&make_event(seq, event_type, &edited), &state).unwrap();
+            let post = stored(&state);
+            assert_eq!((post.votes_up, post.votes_down, post.body.as_str()), (1, 0, event_type));
+        }
+    }
+
+    #[test]
+    fn compact_takes_the_votes_on_a_removed_post_along() {
+        let (proj, state) = voted_thread();
+        proj.apply(&make_event(2, "forum_thread_created", &thread_starter()), &state).unwrap();
+        cast(&proj, &state, 3, 11, "up");
+        cast(&proj, &state, 4, 12, "down");
+        assert_eq!(ForumProjection::compact(&state), 0);
+        assert_eq!(state.index_len("forum_votes"), 2);
+        let removed = ForumPostRecord { is_deleted: true, ..stored(&state) };
+        proj.apply(&make_event(5, "forum_post_deleted", &removed), &state).unwrap();
+        assert_eq!(ForumProjection::compact(&state), 1);
+        assert_eq!((state.index_len("forum_votes"), state.index_len("forum_posts")), (0, 1));
     }
 }

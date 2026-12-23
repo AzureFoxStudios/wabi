@@ -140,7 +140,7 @@ Built on 23 December on `claude/member-ai-screens`. Everything about AIs stays i
   screen reads it: the member's page needed the reasons too, see part three).
 - **`canRemove` comes from the server** and not from ranks worked out in the app, as the record had it: one rule, asked twice.
 - **The request list is under AI, not under Users**, so that everything about AIs is in one place.
-- **The record wanted "one more forum vote" said at approval.** AI accounts are refused a vote now, so it would be untrue. It is not said.
+- **The record wanted "one more forum vote" said at approval.** AI accounts were refused a vote then, so it would have been untrue. Since the forum votes were built the same day it is true: all AIs of a member together have one vote next to the member's own. The approval page still does not say it.
 - A name's hidden characters are written out, and letters of a second alphabet are pointed out.
 - After an AI left the room or was retired, its old messages say only "Bot". Saying more would need the server to tell whose an account is that shares no
   room with the reader.
