@@ -441,8 +441,11 @@ async fn no_route_tells_a_hidden_room_from_one_that_is_not_there() {
     }
 }
 
-/// Everything this event is answered with, about `room`.
-async fn event_about(client: &mut socket_client::Client, name: &str, room: &str) -> std::collections::BTreeSet<String> {
+/// Everything this event is answered with, about `room`, within `time`. What is still on its way
+/// from the question before gets the same time first, so that it does not count here.
+async fn event_about(client: &mut socket_client::Client, name: &str, room: &str, time: std::time::Duration) -> std::collections::BTreeSet<String> {
+    client.settle().await;
+    tokio::time::sleep(time).await;
     client.settle().await;
     client.events.clear();
     let mut body = json!({
@@ -456,7 +459,7 @@ async fn event_about(client: &mut socket_client::Client, name: &str, room: &str)
     body["boardId"] = json!(format!("whiteboard:{room}"));
     client.emit(name, body).await;
     client.settle().await;
-    tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+    tokio::time::sleep(time).await;
     client.settle().await;
     let number = i64::from_str_radix(room.trim_start_matches("ch_"), 16).unwrap();
     // How other people are doing is about no room.
@@ -467,6 +470,7 @@ async fn event_about(client: &mut socket_client::Client, name: &str, room: &str)
 #[tokio::test(flavor = "multi_thread")]
 async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
     use wabidb::domain::ChannelKind::*;
+    let times = [3, 50, 300, 1000].map(std::time::Duration::from_millis);
     let w = std::sync::Arc::new(world().await);
     let open = chat_room(&w, "open", &[w.owner, w.milo]).await;
     // Else guests are signed out.
@@ -497,14 +501,15 @@ async fn no_live_event_tells_a_hidden_room_from_one_that_is_not_there() {
             asking.push(tokio::spawn(async move {
                 let mut told = vec![];
                 for name in names.iter().skip(part).step_by(4) {
-                    let missing = event_about(&mut client, name, "ch_fe").await;
+                    let missing = event_about(&mut client, name, "ch_fe", times[0]).await;
                     for room in rooms.iter() {
                         let mut same = false;
                         let (mut hidden, mut missing) = (Default::default(), missing.clone());
-                        // Something else may have been said at the same moment.
-                        for turn in 0..3 {
-                            if turn > 0 { missing = event_about(&mut client, name, "ch_fe").await; }
-                            hidden = event_about(&mut client, name, room).await;
+                        // Something else may have been said at the same moment, and on a
+                        // busy machine an answer can take longer.
+                        for (turn, time) in times.into_iter().enumerate() {
+                            if turn > 0 { missing = event_about(&mut client, name, "ch_fe", time).await; }
+                            hidden = event_about(&mut client, name, room, time).await;
                             same = hidden == missing;
                             if same { break; }
                         }
