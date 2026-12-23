@@ -4,8 +4,10 @@
  */
 import type { Message } from './socket-types';
 
-/** Messages asked for in one step of reading back or on. */
-export const HISTORY_PAGE = 50;
+/** Messages asked for in one step of reading back or on: drawing them must not be felt while scrolling. */
+export const HISTORY_PAGE = 30;
+/** Messages a room opens with, at its end or around one message: more than a tall screen shows. */
+export const OPENING_PAGE = 50;
 /** Rows kept while somebody reads far back. What falls off is loaded again when it is needed. */
 export const WINDOW_ROWS = 300;
 /** New messages may take the window this far past WINDOW_ROWS before it is cut again. */

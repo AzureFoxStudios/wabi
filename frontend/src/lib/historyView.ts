@@ -6,6 +6,7 @@ interface HistoryViewOptions {
 	following: () => boolean;
 	follow: (latest: boolean) => void;
 	gathers?: () => boolean;
+	endSearch?: () => void;
 }
 
 const HIGHLIGHT_MS = 2000;
@@ -31,6 +32,23 @@ function inView(container: HTMLElement): { id: string; top: number }[] {
 	return seen;
 }
 
+/**
+ * Do it now and again in the next two frames: a long message is folded, and a picture gets its
+ * size, just after it is drawn. Stops as soon as the reader scrolls.
+ */
+function overNextFrames(container: HTMLElement, place: () => void, done = () => {}): void {
+	place();
+	let stood = container.scrollTop;
+	let frames = 2;
+	const again = () => {
+		if (container.scrollTop !== stood || frames-- === 0) { done(); return; }
+		place();
+		stood = container.scrollTop;
+		requestAnimationFrame(again);
+	};
+	requestAnimationFrame(again);
+}
+
 export function createHistoryView(options: HistoryViewOptions): HistoryView {
 	return {
 		place() {
@@ -44,17 +62,17 @@ export function createHistoryView(options: HistoryViewOptions): HistoryView {
 			const seen = inView(container);
 			// The browser's own anchoring would move the rows a second time.
 			container.style.overflowAnchor = 'none';
-			return () => {
+			const put = () => {
 				const edge = container.getBoundingClientRect().top;
 				const now = new Map(rowsIn(container).map((row) => [idOf(row), row]));
 				// The first of them that is still there: the one above it may just have been removed.
-				const kept = seen.find((row) => now.has(row.id));
-				if (kept) {
-					const moved = now.get(kept.id)!.getBoundingClientRect().top - edge - kept.top;
-					if (moved) container.scrollTop += moved;
-				}
-				requestAnimationFrame(() => requestAnimationFrame(() => { container.style.overflowAnchor = ''; }));
+				// One that begins above the edge may change its height there, unseen, so it comes last.
+				const kept = seen.find((row) => row.top >= 0 && now.has(row.id)) ?? seen.find((row) => now.has(row.id));
+				if (!kept) return;
+				const moved = now.get(kept.id)!.getBoundingClientRect().top - edge - kept.top;
+				if (moved) container.scrollTop += moved;
 			};
+			return () => overNextFrames(container, put, () => { container.style.overflowAnchor = ''; });
 		},
 		stopFollowing() { options.follow(false); },
 		show(messageId) {
@@ -74,9 +92,9 @@ export function createHistoryView(options: HistoryViewOptions): HistoryView {
 			// The pane of the room before stands above this one until it has faded, and then lets go of its room.
 			const settle = (frames: number) => {
 				if (panesIn(container).length > 1 && frames > 0) requestAnimationFrame(() => settle(frames - 1));
-				else if (row.isConnected) bring();
+				else if (row.isConnected) overNextFrames(container, bring);
 			};
-			if (panesIn(container).length > 1) settle(60);
+			settle(60);
 			row.classList.add('highlighted');
 			setTimeout(() => row.classList.remove('highlighted'), HIGHLIGHT_MS);
 			// Keyboard and screen reader go on from the message, not from the button that led here.
@@ -84,6 +102,7 @@ export function createHistoryView(options: HistoryViewOptions): HistoryView {
 			row.focus({ preventScroll: true });
 			return true;
 		},
-		gathers: options.gathers
+		gathers: options.gathers,
+		endSearch: options.endSearch
 	};
 }

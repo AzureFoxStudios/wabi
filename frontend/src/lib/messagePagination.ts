@@ -13,7 +13,7 @@ import { writable, get, type Writable } from 'svelte/store';
 import { tick } from 'svelte';
 import { getSocket } from './socketConnection';
 import { channelMessages, onOwnMessageShown } from './messageStore';
-import { cutWindow, HISTORY_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
+import { cutWindow, HISTORY_PAGE, OPENING_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
 import type { Message } from './socket-types';
 
 // ============================================================================
@@ -83,7 +83,12 @@ export interface HistoryView {
 	show(messageId: string | null): boolean;
 	/** A search is gathering the whole room: nothing is let go of. */
 	gathers?(): boolean;
+	/** End that search, because a message is to be shown among the others. */
+	endSearch?(): void;
 }
+
+/** `hidden`: it is there, but expired this moment or kept off the screen by the reader's own filter. */
+export type MissingReason = 'gone' | 'failed' | 'hidden';
 
 /** Longer than any answer that is still coming. */
 const HISTORY_TIMEOUT_MS = 20_000;
@@ -92,7 +97,7 @@ const newestMessageIds = new Map<string, string | null>();
 const historyViews = new Map<string, Set<HistoryView>>();
 /** A message to show once a view of its room is there. */
 const waitingToShow = new Map<string, string | null>();
-const missingListeners = new Set<(reason: 'gone' | 'failed', channelId: string, messageId: string) => void>();
+const missingListeners = new Set<(reason: MissingReason, channelId: string, messageId: string) => void>();
 let historyRequestSequence = 0;
 
 // ============================================================================
@@ -147,20 +152,16 @@ function setRows(channelId: string, rows: Message[]): void {
 export function withoutMoving(channelId: string, change: () => void): void {
 	const back = viewsOf(channelId).map((view) => view.hold());
 	change();
-	if (back.length) void tick().then(() => { for (const put of back) put(); });
+	// Twice: long messages are folded once they are drawn and measured. Nothing is painted in between.
+	if (back.length) void tick().then(tick).then(() => { for (const put of back) put(); });
 }
 
-/** Take rows off the end nobody is looking at. Two readers of one room keep all of it. */
-function cut(channelId: string, keep: 'oldest' | 'newest'): void {
-	const views = viewsOf(channelId);
-	if (views.length !== 1 || views[0].gathers?.()) return;
-	const rows = rowsOf(channelId).filter((row) => !isLocalRow(row));
-	const place = views[0].place();
-	const at = place ? rows.findIndex((row) => row.id === place) : -1;
-	// Never up to where somebody reads: the page just cut off would be asked for again at once.
-	const near = at < 0 ? 0 : (keep === 'oldest' ? at + 1 : rows.length - at) + HISTORY_PAGE;
-	const result = cutWindow(rowsOf(channelId), keep, Math.max(WINDOW_ROWS, near));
+/** Take rows off one end. A page on its way to that end would leave a gap, so it is not waited for. */
+function cutEnd(channelId: string, keep: 'oldest' | 'newest', max = WINDOW_ROWS): void {
+	const result = cutWindow(rowsOf(channelId), keep, max);
 	if (!result.cut) return;
+	const kind = keep === 'oldest' ? 'after' : 'before';
+	for (const request of pendingOf(channelId)) if (request.kind === kind) drop(request);
 	setRows(channelId, result.rows);
 	const stored = result.rows.filter(isStoredRow);
 	if (keep === 'oldest') {
@@ -172,13 +173,25 @@ function cut(channelId: string, keep: 'oldest' | 'newest'): void {
 	}
 }
 
+/** Cut the end nobody is looking at. Two readers of one room keep all of it. */
+function cut(channelId: string, keep: 'oldest' | 'newest'): void {
+	const views = viewsOf(channelId);
+	if (views.length !== 1 || views[0].gathers?.()) return;
+	const rows = rowsOf(channelId).filter((row) => !isLocalRow(row));
+	const place = views[0].place();
+	const at = place ? rows.findIndex((row) => row.id === place) : -1;
+	// Never up to where somebody reads: the page just cut off would be asked for again at once.
+	const near = at < 0 ? 0 : (keep === 'oldest' ? at + 1 : rows.length - at) + OPENING_PAGE;
+	cutEnd(channelId, keep, Math.max(WINDOW_ROWS, near));
+}
+
 /** The rows reach the latest message again. */
 function attach(channelId: string): void {
 	setFor(channelHasNewerHistory, channelId, false);
 	setFor(channelMissedMessages, channelId, undefined);
 }
 
-function missing(reason: 'gone' | 'failed', channelId: string, messageId: string): void {
+function missing(reason: MissingReason, channelId: string, messageId: string): void {
 	for (const listener of missingListeners) listener(reason, channelId, messageId);
 }
 
@@ -186,9 +199,9 @@ function missing(reason: 'gone' | 'failed', channelId: string, messageId: string
 function show(channelId: string, messageId: string | null): void {
 	const views = viewsOf(channelId);
 	if (!views.length) { waitingToShow.set(channelId, messageId); return; }
-	void tick().then(() => {
+	void tick().then(tick).then(() => {
 		const shown = views.map((view) => view.show(messageId)).some(Boolean);
-		if (!shown && messageId) missing('gone', channelId, messageId);
+		if (!shown && messageId) missing(rowsOf(channelId).some((row) => row.id === messageId) ? 'hidden' : 'gone', channelId, messageId);
 	});
 }
 
@@ -202,6 +215,8 @@ export function loadHistory(channelId: string, options?: HistoryOptions, purpose
 	if (same) { Object.assign(same.purpose, purpose); return; }
 	const kind: HistoryKind = options?.beforeMessageId ? 'before' : options?.afterMessageId ? 'after'
 		: options?.aroundMessageId ? 'around' : options?.limit === 1 ? 'preview' : 'latest';
+	// Nobody asked to leave the place where somebody reads (a second view of the room was opened).
+	if (kind === 'latest' && purpose.show === undefined && renewAroundReader(channelId)) return;
 	// These two decide which part of the room is shown; an older question has no answer to give then.
 	if (kind === 'latest' || kind === 'around') for (const old of pendingOf(channelId)) drop(old);
 
@@ -234,7 +249,7 @@ export function loadOlderHistory(channelId: string): void {
 	const views = viewsOf(channelId);
 	for (const view of views) view.stopFollowing();
 	const gathers = views.some((view) => view.gathers?.());
-	loadHistory(channelId, { beforeMessageId: oldest, limit: gathers ? 100 : views.length ? HISTORY_PAGE : 30 });
+	loadHistory(channelId, { beforeMessageId: oldest, limit: gathers ? 100 : HISTORY_PAGE });
 }
 
 export function loadNewerHistory(channelId: string): void {
@@ -246,7 +261,7 @@ export function loadNewerHistory(channelId: string): void {
 
 /** Go to the end of the room, from wherever the rows shown stand. */
 export function loadLatestHistory(channelId: string): void {
-	loadHistory(channelId, { limit: HISTORY_PAGE }, { show: null });
+	loadHistory(channelId, { limit: OPENING_PAGE }, { show: null });
 }
 
 /** Ask again for the page that failed. */
@@ -260,14 +275,35 @@ export function retryHistory(channelId: string): void {
 /** Bring a message of a room on screen, from however far back. The room must be open or opening. */
 export function showMessage(channelId: string, messageId: string): void {
 	const views = viewsOf(channelId);
+	if (views.some((view) => view.gathers?.())) {
+		// Among the results of a search it would not be seen.
+		keepAround(channelId, rowsOf(channelId).some((row) => row.id === messageId) ? messageId : null);
+		for (const view of views) view.endSearch?.();
+		void tick().then(() => showMessage(channelId, messageId));
+		return;
+	}
 	if (views.length && views.map((view) => view.show(messageId)).some(Boolean)) return;
-	loadHistory(channelId, { aroundMessageId: messageId, limit: HISTORY_PAGE }, { show: messageId });
+	loadHistory(channelId, { aroundMessageId: messageId, limit: OPENING_PAGE }, { show: messageId });
 }
 
 /** Hear about a message that was to be shown and cannot be. */
-export function onMessageMissing(listener: (reason: 'gone' | 'failed', channelId: string, messageId: string) => void): () => void {
+export function onMessageMissing(listener: (reason: MissingReason, channelId: string, messageId: string) => void): () => void {
 	missingListeners.add(listener);
 	return () => missingListeners.delete(listener);
+}
+
+/** Rooms whose rows were let go of when their reader left. */
+const letGo = new Set<string>();
+
+/** Nobody looks at the room any more. The next visit starts at its latest message. */
+function left(channelId: string): void {
+	waitingToShow.delete(channelId);
+	for (const request of pendingOf(channelId)) if (!request.preview) drop(request);
+	if (get(channelHasNewerHistory)[channelId]) {
+		setRows(channelId, rowsOf(channelId).filter(isLocalRow));
+		_forgetHistory(channelId);
+		letGo.add(channelId);
+	} else cutEnd(channelId, 'newest');
 }
 
 /** Call while a view of the room is mounted. Returns the way to take it back. */
@@ -275,6 +311,7 @@ export function registerHistoryView(channelId: string, view: HistoryView): () =>
 	const views = historyViews.get(channelId) ?? new Set();
 	views.add(view);
 	historyViews.set(channelId, views);
+	if (letGo.delete(channelId)) loadHistory(channelId, { limit: OPENING_PAGE });
 	if (waitingToShow.has(channelId)) {
 		const messageId = waitingToShow.get(channelId) ?? null;
 		waitingToShow.delete(channelId);
@@ -282,7 +319,9 @@ export function registerHistoryView(channelId: string, view: HistoryView): () =>
 	}
 	return () => {
 		views.delete(view);
-		if (!views.size && historyViews.get(channelId) === views) historyViews.delete(channelId);
+		if (views.size || historyViews.get(channelId) !== views) return;
+		historyViews.delete(channelId);
+		left(channelId);
 	};
 }
 
@@ -292,19 +331,8 @@ export function keepAround(channelId: string, messageId: string | null): void {
 	const stored = rows.filter((row) => !isLocalRow(row));
 	const at = messageId ? stored.findIndex((row) => row.id === messageId) : stored.length - 1;
 	if (viewsOf(channelId).length !== 1 || stored.length <= WINDOW_ROWS || at < 0) return;
-	if (messageId) {
-		const after = cutWindow(rows, 'oldest', at + 1 + WINDOW_ROWS / 2);
-		if (after.cut) {
-			setRows(channelId, after.rows);
-			newestMessageIds.set(channelId, after.rows.filter(isStoredRow).at(-1)?.id ?? null);
-			setFor(channelHasNewerHistory, channelId, true);
-		}
-	}
-	const before = cutWindow(rowsOf(channelId), 'newest');
-	if (!before.cut) return;
-	setRows(channelId, before.rows);
-	setFor(channelOldestMessageId, channelId, before.rows.find(isStoredRow)?.id ?? null);
-	setFor(channelHasMoreHistory, channelId, true);
+	if (messageId) cutEnd(channelId, 'oldest', at + 1 + WINDOW_ROWS / 2);
+	cutEnd(channelId, 'newest');
 }
 
 /** Cut a room that new messages made too long, at the end its reader is not looking at. */
@@ -420,10 +448,17 @@ function fail(request: PendingHistoryRequest, gone = false): void {
 	const { channelId, kind, purpose, options } = request;
 	drop(request);
 	if (request.preview) return;
+	if (gone && purpose.renew && options.aroundMessageId) {
+		// The message at the top of the screen was removed meanwhile: go by the next one.
+		const id = options.aroundMessageId;
+		withoutMoving(channelId, () => setRows(channelId, rowsOf(channelId).filter((row) => row.id !== id)));
+		void tick().then(() => { if (!renewAroundReader(channelId)) loadLatestHistory(channelId); });
+		return;
+	}
 	if (purpose.show && kind === 'around') {
 		missing(gone ? 'gone' : 'failed', channelId, purpose.show);
 		// The room was being opened for this message: it still has to show something.
-		if ((purpose.owed && !renewAroundReader(channelId)) || !rowsOf(channelId).length) loadHistory(channelId, { limit: HISTORY_PAGE });
+		if ((purpose.owed && !renewAroundReader(channelId)) || !rowsOf(channelId).length) loadHistory(channelId, { limit: OPENING_PAGE });
 		return;
 	}
 	if (gone && kind === 'around') { loadLatestHistory(channelId); return; }
@@ -440,6 +475,8 @@ function fail(request: PendingHistoryRequest, gone = false): void {
 		} else loadLatestHistory(channelId);
 		return;
 	}
+	// A private chat has no way to read on, so it must not stop taking new messages.
+	if (!viewsOf(channelId).length) return;
 	if (purpose.fill || purpose.renew) {
 		// What came in meanwhile is not known. Say so instead of showing a room with a hole.
 		setFor(channelHasNewerHistory, channelId, true);
@@ -482,9 +519,14 @@ export function _snapshotApplied(channelId: string, messages: Message[], hasMore
 	attach(channelId);
 }
 
+/** A message is in the room now, also one of our own: a page read just before does not have it. */
+export function _noteArrival(channelId: string, messageId: string): void {
+	for (const request of pendingOf(channelId)) request.arrived.add(messageId);
+}
+
 /** A new message came. False when it must not be added, because rows before it are not shown. */
 export function _acceptsNewMessage(channelId: string, messageId: string): boolean {
-	for (const request of pendingOf(channelId)) request.arrived.add(messageId);
+	_noteArrival(channelId, messageId);
 	if (!get(channelHasNewerHistory)[channelId]) return true;
 	channelMissedMessages.update((state) => ({ ...state, [channelId]: (state[channelId] || 0) + 1 }));
 	return false;
@@ -506,6 +548,13 @@ export function _failHistoryRequests(channelId: string): void {
 	setFor(channelHistoryLoading, channelId, false);
 }
 
+/** The connection is new: what was asked on the old one has no answer any more. */
+export function _restartHistoryRequests(): void {
+	const wanted = [...pendingHistoryRequests.values()].filter((request) => request.purpose.show);
+	_resetHistoryRequests();
+	for (const { channelId, options, purpose } of wanted) loadHistory(channelId, options, purpose);
+}
+
 export function _resetHistoryRequests(): void {
 	for (const request of [...pendingHistoryRequests.values()]) if (request.timer) clearTimeout(request.timer);
 	pendingHistoryRequests.clear();
@@ -520,6 +569,7 @@ export function _forgetHistory(channelId?: string): void {
 		for (const store of [channelHasMoreHistory, channelOldestMessageId, channelHasNewerHistory, channelMissedMessages]) store.set({});
 		newestMessageIds.clear();
 		waitingToShow.clear();
+		letGo.clear();
 		return;
 	}
 	for (const request of pendingOf(channelId)) drop(request);

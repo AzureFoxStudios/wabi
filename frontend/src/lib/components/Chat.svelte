@@ -221,15 +221,15 @@
 		const channelId = searchedChannelId;
 		searchedChannelId = '';
 		keepAround(channelId, null);
+		// The results stood elsewhere in the room; the stream goes on at its end.
+		if (channelId === viewChannelId) { followLatestMessages = true; void scrollToBottom(true); }
 	}
 	/** A result, shown among the messages it stands in. */
-	async function showResult(message: Message): Promise<void> {
-		const channelId = viewChannelId;
+	const showResult = (messageId: string): void => showMessage(viewChannelId, messageId);
+	function endSearch(): void {
+		if (companion) return;
 		searchedChannelId = '';
-		keepAround(channelId, message.id);
 		setChatSearchQuery('');
-		await tick();
-		showMessage(channelId, message.id);
 	}
 
 	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit());
@@ -264,7 +264,8 @@
 		container: () => chatContainer,
 		following: () => followLatestMessages,
 		follow: (latest) => { followLatestMessages = latest; },
-		gathers: () => Boolean(searchInput.trim())
+		gathers: () => Boolean(searchInput.trim()),
+		endSearch
 	});
 	let leaveHistory = () => {};
 	let historyChannelId = '';
@@ -315,6 +316,8 @@
 		fullHistorySearchPagesLoaded = 0;
 		fullHistorySearchStatus = get(_)('chat.search.status.scanning');
 		try {
+			// Somebody far back holds a part from the middle: a search begins at the latest message.
+			if ($channelHasNewerHistory[channelId]) { loadLatestHistory(channelId); await waitForHistoryIdle(channelId); }
 			for (let i = 0; i < MAX_FULL_HISTORY_SEARCH_PAGES; i += 1) {
 				if (fullHistorySearchAbortRequested) { fullHistorySearchStatus = get(_)('chat.search.status.stopped'); return; }
 				if (viewChannelId !== channelId || searchInput.trim() !== querySnapshot) { fullHistorySearchStatus = get(_)('chat.search.status.changed'); return; }

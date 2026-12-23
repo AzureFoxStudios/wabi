@@ -448,7 +448,8 @@
       "failed": "No se cargó el mensaje.",
       "no_room": "No puedes abrir la sala a la que lleva este enlace.",
       "show_in_room": "Mostrar en la conversación",
-      "quoted": "Mensaje citado. Pulsa para verlo."
+      "quoted": "Mensaje citado. Pulsa para verlo.",
+      "hidden": "Ese mensaje no se muestra: acaba de caducar o tu filtro de palabras lo oculta."
     },
     "confirm": {
       "delete_title": "¿Eliminar este mensaje?",

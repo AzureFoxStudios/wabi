@@ -40,7 +40,7 @@ import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
 import { channelMessages, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete } from './messageStore';
 import {
-	loadDmPreview, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _resetHistoryRequests, _forgetHistory,
+	loadDmPreview, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
 import { isPrivateConversationType } from './privacy/privacyState';
@@ -733,7 +733,7 @@ export class SocketManager {
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
 		}) => {
-			_resetHistoryRequests();
+			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
@@ -1065,6 +1065,7 @@ export class SocketManager {
 			const channelId = payload.channelId;
 			const message = scopedMessageCorrelation(payload.message);
 			const known = (get(channelMessages)[channelId] || []).some((candidate) => isSameMessageRow(candidate, message));
+			if (known) _noteArrival(channelId, message.id);
 			// Not added below older rows while the ones between are not shown; still counted as unread.
 			const shown = known || _acceptsNewMessage(channelId, message.id);
 			let inserted = !shown;
@@ -1092,6 +1093,7 @@ export class SocketManager {
 			const payload = parseMessageAcceptance(raw);
 			if (!payload) return;
 			messageDeliveries.settle(sock, payload);
+			_noteArrival(payload.channelId, payload.messageId);
 			const patch: Partial<Message> = {
 				id: payload.messageId,
 				timestamp: payload.timestamp,

@@ -80,7 +80,7 @@ try {
 		peer.emit('message', { channelId: room, text, type: 'text', clientMessageId, ...more });
 	});
 	const said = [];
-	for (let n = 0; n < COUNT; n++) said.push(await say(long, n % 7 ? `line ${n}` : `line ${n}\n${'a longer one '.repeat(n % 5 * 6)}`));
+	for (let n = 0; n < COUNT; n++) said.push(await say(long, n % 40 === 15 ? `line ${n}\n${'one of very many lines\n'.repeat(40)}` : n % 7 ? `line ${n}` : `line ${n}\n${'a longer one '.repeat(n % 5 * 6)}`));
 	await say(short, 'the only one here');
 	peer.emit('join-channel', long);
 	await new Promise((resolve) => peer.once('channel-messages', resolve));

@@ -448,7 +448,8 @@
       "failed": "The message did not load.",
       "no_room": "You cannot open the room this link points to.",
       "show_in_room": "Show in conversation",
-      "quoted": "Quoted message. Press to show it."
+      "quoted": "Quoted message. Press to show it.",
+      "hidden": "That message is not shown: it has just expired, or your word filter hides it."
     },
     "confirm": {
       "delete_title": "Delete this message?",

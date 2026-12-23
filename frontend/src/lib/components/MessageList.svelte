@@ -129,7 +129,7 @@
 	/** The rows are a bounded part of the room (historyWindow.ts), so all of them are drawn. */
 	export let windowed = false;
 	/** While searching: show a result among the messages it stands in. */
-	export let onShowResult: ((message: Message) => void) | null = null;
+	export let onShowResult: ((messageId: string) => void) | null = null;
 	export let onReply: (message: Message) => void = () => {};
 	export let onQuickMention: (message: Message) => void = () => {};
 	export let firstUnreadMessageId: string | null = null;
@@ -2210,7 +2210,7 @@
 		// Prefer server-side history loading
 		// Pressed by keyboard it may be far above what is on screen: go there, or nothing seems to happen.
 		if (windowed) olderButton?.scrollIntoView({ block: 'nearest' });
-		if (historyFailure) retryHistory(activeChannelId);
+		if (historyFailure === 'before') retryHistory(activeChannelId);
 		else if (hasMoreServerHistory && !isLoadingServerHistory) {
 			loadOlderHistory(activeChannelId);
 		} else if (hasMoreMessages && !isLoadingOlder) {
@@ -2420,7 +2420,7 @@
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
 			</div>
 		{/if}
 	{/if}

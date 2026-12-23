@@ -232,3 +232,107 @@ describe('the window', () => {
 		expect(replaceWindow([...run(0, 9), mine], run(20, 22)).map((message) => message.id)).toEqual(['m20', 'm21', 'optimistic:1']);
 	});
 });
+
+const noHole = () => { const now = ids(); expect(now.slice(1).filter((n, at) => n !== now[at] + 1)).toEqual([]); };
+
+describe('what an attack on the first version found', () => {
+	const detached = () => { snapshot(run(400, 450)); pages.showMessage(ROOM, 'm120'); answer(run(100, 150), { hasMore: true, hasNewer: true }); };
+
+	test('a search cleared while an older page loads leaves no hole', () => {
+		snapshot(run(500, 1000));
+		pages.loadOlderHistory(ROOM);
+		pages.keepAround(ROOM, null);
+		answer(run(400, 500), { hasMore: true });
+		noHole();
+		pages.loadOlderHistory(ROOM);
+		expect(asked.at(-1)!.beforeMessageId).toBe('m700');
+	});
+
+	test('nor do new messages that cut the window meanwhile', () => {
+		snapshot(run(600, 1000));
+		pages.loadOlderHistory(ROOM);
+		live(row(1000)); pages.boundHistory(ROOM);
+		answer(run(550, 600), { hasMore: true });
+		noHole();
+	});
+
+	test('a room that was read far back opens at its latest message the next time', () => {
+		detached();
+		place = 'm120';
+		leave(); leave = () => {};
+		expect(ids()).toEqual([]);
+		leave = pages.registerHistoryView(ROOM, view());
+		expect(get(pages.channelHistoryLoading)[ROOM]).toBe(true);
+		expect(snapshot(run(450, 500))).toBe(true);
+	});
+
+	test('a jump whose room was left does not take over a later visit', async () => {
+		snapshot(run(400, 450));
+		pages.showMessage(ROOM, 'm20');
+		leave(); leave = () => {};
+		shown = [];
+		answer(run(0, 50), { hasNewer: true }, asked[0]);
+		leave = pages.registerHistoryView(ROOM, view());
+		expect(snapshot(run(400, 450))).toBe(true);
+		await settled();
+		expect(shown).toEqual([]);
+	});
+
+	test('an own message that the latest page was read without is asked for', () => {
+		detached();
+		channelMessages.update((all) => ({ ...all, [ROOM]: [...all[ROOM], row(450, { id: 'optimistic:1', deliveryState: 'sending' } as Partial<Message>)] }));
+		pages.loadLatestHistory(ROOM);
+		pages._noteArrival(ROOM, 'm450');
+		channelMessages.update((all) => ({ ...all, [ROOM]: all[ROOM].map((message) => message.id === 'optimistic:1' ? row(450) : message) }));
+		answer(run(400, 450), { hasMore: true });
+		expect(asked.at(-1)!.afterMessageId).toBe('m449');
+	});
+
+	test('a private chat goes on taking new messages when a page after them fails', () => {
+		leave(); leave = () => {};
+		channelMessages.set({ [ROOM]: run(0, 50) });
+		pages.loadHistory(ROOM, { limit: 50 });
+		live(row(250));
+		answer(run(200, 250), { hasMore: true });
+		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'failed');
+		live(row(251));
+		expect(ids()).toContain(251);
+	});
+
+	test('older messages load after going to the latest failed', () => {
+		detached();
+		pages.loadLatestHistory(ROOM);
+		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'failed');
+		pages.loadOlderHistory(ROOM);
+		expect(asked.at(-1)!.beforeMessageId).toBe('m100');
+	});
+
+	test('a jump outlives the connection it was asked on', () => {
+		snapshot(run(400, 450));
+		pages.showMessage(ROOM, 'm20');
+		const first = asked.at(-1)!;
+		pages._restartHistoryRequests();
+		expect(asked.at(-1)!.aroundMessageId).toBe('m20');
+		expect(asked.at(-1)!.requestId).not.toBe(first.requestId);
+		expect(snapshot(run(400, 450))).toBe(false);
+	});
+
+	test('the message at the top of the screen was removed while away: the next one marks the place', async () => {
+		detached();
+		place = 'm120';
+		snapshot(run(500, 550));
+		place = 'm121';
+		pages._refuseHistoryRequest(ROOM, asked.at(-1)!.requestId, 'gone');
+		await settled();
+		expect(asked.at(-1)!.aroundMessageId).toBe('m121');
+	});
+
+	test('a second view of the room does not take the first one from its place', () => {
+		detached();
+		place = 'm120';
+		const second = pages.registerHistoryView(ROOM, { ...view(), place: () => null });
+		pages.loadHistory(ROOM, { limit: 50 });
+		second();
+		expect(asked.at(-1)!.aroundMessageId).toBe('m120');
+	});
+});

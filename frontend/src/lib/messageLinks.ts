@@ -37,7 +37,7 @@ export function openMessage(channelId: string, messageId: string): void {
 export function startMessageLinks(): () => void {
 	const stops: (() => void)[] = [];
 	stops.push(onMessageMissing((reason, channelId, messageId) => {
-		if (reason === 'gone') toast(get(_)('messages.jump.gone'));
+		if (reason !== 'failed') toast(get(_)(`messages.jump.${reason}`));
 		else toast(get(_)('messages.jump.failed'), { tone: 'error', action: get(_)('messages.pagination.try_again'), onAction: () => showMessage(channelId, messageId) });
 	}));
 

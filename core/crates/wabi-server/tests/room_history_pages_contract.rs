@@ -159,6 +159,11 @@ async fn the_pinned_messages_of_a_room_are_found_however_old_they_are() {
     s.state.wdb.delete_message(&said[3], s.anna).await.unwrap();
     let (_, answer) = ben.ask("load-pins", json!({"channelId": room_id}), &["pins-loaded", "pins-error"]).await;
     assert_eq!(ids(&answer), [said[1].clone()]);
+    // A live room shows nothing stored, so no stored pin either.
+    s.state.channel_auto_delete_label.write().await.insert(room_id.clone(), "live".into());
+    let (_, live) = ben.ask("load-pins", json!({"channelId": room_id}), &["pins-loaded", "pins-error"]).await;
+    assert!(ids(&live).is_empty(), "{live}");
+    s.state.channel_auto_delete_label.write().await.remove(&room_id);
 
     let mut outsider = s.socket(s.outsider).await;
     s.state.get_blacklist().await.unwrap().restrict_channel(&room_id, s.outsider as i64, "test", None).await.unwrap();

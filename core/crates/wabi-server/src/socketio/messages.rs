@@ -586,6 +586,11 @@ async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, 
 async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "pins-error").await else { return; };
+    if channel_is_live(&state.app, &channel_id).await {
+        // Nothing stored is shown in a live room.
+        let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": [] }));
+        return;
+    }
     let read = async {
         let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
         let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
