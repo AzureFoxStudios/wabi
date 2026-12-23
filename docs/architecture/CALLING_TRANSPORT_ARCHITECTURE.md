@@ -295,6 +295,8 @@ place; it is not built anew when a camera goes on or off. The rules are in
   restart, the other side asks for one a second later. A plan with a server
   fallback still moves to the relay after five seconds.
 - Each direction of a screen share has its own connection.
+- Known limit: offers are addressed to an account, not a device. In a group call
+  set to direct-only, two devices of one account cannot both take part.
 
 On the relay a camera or screen that stops sends one `wabidb-media` envelope
 with `ended: true` and no payload. Older receivers pass it over and keep the

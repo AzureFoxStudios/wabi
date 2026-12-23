@@ -366,6 +366,13 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 	const socketId = socket.id;
 	const current = () => directRouteContext === context && directCallCurrent(peerId) &&
 		directRoutes.routeFor(peerId) === 'wabidb' && socket.connected && socket.id === socketId;
+	/** The server connection went away in the middle: try once more over the next one, now or when it comes. */
+	const interrupted = () => {
+		if (directRouteContext !== context || !directCallCurrent(peerId) || directRoutes.routeFor(peerId) !== 'wabidb') return;
+		relayMoveWaits = peerId;
+		const next = liveSocket(context.socket);
+		if (next.connected && (next !== socket || next.id !== socketId)) finishRelayMove(next);
+	};
 	if (!current()) return;
 	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
 	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
@@ -374,7 +381,7 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
 	try {
 		await connectWabidbCall(socket, peerId, displayName, undefined, peerId);
-		if (!current()) return;
+		if (!current()) return interrupted();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
 		const stream = get(localStream);
 		const cameraTracks = stream?.getVideoTracks() ?? [];
@@ -387,7 +394,7 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 		isVideoOff.set(true);
 		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
 	} catch (error) {
-		if (!current()) return;
+		if (!current()) return interrupted();
 		console.error('[Calling] Relay fallback failed:', error);
 		await disconnectWabidbChannel(peerId).catch(() => {});
 		if (!current()) return;
@@ -1039,6 +1046,9 @@ async function applyCamera(key: string, socket: Socket | undefined, wanted: () =
 			// does its own camera show again after it was off. So it gets one each time.
 			const older = !state.answersOffer && !state.keepsConnection && camera !== null;
 			if (socket) await tellPeer(key, state, socket, { offer: older });
+		}).catch(error => {
+			// Closed meanwhile, for example because the call moves to the server: that takes the camera along.
+			if (peerConnections.get(key) === state) throw error;
 		});
 	});
 }
@@ -2223,9 +2233,9 @@ export async function startCall(
 		if (isVideoCall && !stream.getVideoTracks()[0]) {
 			const cameraStream = await requestCameraStream();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
-			if (cameraTrack) {
-				stream.addTrack(cameraTrack);
-			}
+			// Not added when this start is refused below: nobody would switch it off again.
+			if (cameraTrack && !taken()) stream.addTrack(cameraTrack);
+			else cameraTrack?.stop();
 		}
 		// Somebody rang while the microphone started. Going on would hide that call, and the other
 		// person would hear it ring with nobody there.
@@ -2300,7 +2310,7 @@ export async function startCall(
 	} catch (error) {
 		if (overtaken) {
 			// The microphone goes off again unless another call or its answer has it now.
-			if (!answersUnderWay && !groupCallRun && !get(activeCallSessionId) && !get(outgoingCall) && !activeVoiceChannelId && !get(listeningVoiceChannels).length) {
+			if (!answersUnderWay && !groupCallRun && !get(activeCallSessionId) && !get(outgoingCall) && !activeVoiceChannelId && !pendingVoiceJoins.size && !get(listeningVoiceChannels).length) {
 				get(localStream)?.getTracks().forEach(track => track.stop());
 				localStream.set(null);
 				clearActiveAudioCaptureSession();
@@ -3172,6 +3182,8 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 	if (!scope?.current()) return Promise.resolve();
 	const groupOwner = groupCallRun;
 	const stream = get(localStream);
+	// This call, not the next one with the same person.
+	const mine = () => scope.current() && get(localStream) === stream;
 	const cameraPeers = () => [...peerConnections].filter(([, state]) => state.type === 'call' &&
 		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId)).map(([key]) => key);
 	const promise = (async () => {
@@ -3192,7 +3204,7 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				wabidbStopVideoSource('camera', destination);
 				for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
 				if (scope.current()) isVideoOff.set(true);
-				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, scope.current, null, stream)));
+				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
 				return;
 			}
 			captured = await requestCameraStream();
@@ -3208,16 +3220,16 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				if (!await wabidbStartVideo('camera', relayStream, destination, scope.current)) throw new Error('Camera relay could not start');
 			} else {
 				isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
-				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, scope.current, camera, stream)));
+				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, camera, stream)));
 			}
-			if (scope.current()) isVideoOff.set(false);
+			if (mine()) isVideoOff.set(false);
 			else { stream.removeTrack(camera); camera.stop(); }
 		} catch (error) {
 			if (captured) for (const track of captured.getTracks()) { stream?.removeTrack(track); track.stop(); }
-			if (scope.current()) {
+			if (mine()) {
 				isVideoOff.set(!stream?.getVideoTracks().length);
 				// Some of a group may have got it already: take it back there, and say so.
-				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, scope.current, null, stream)));
+				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
 				console.error('[Calling] Camera toggle failed:', error);
 				handleMediaError(error as DOMException, 'starting');
 			}

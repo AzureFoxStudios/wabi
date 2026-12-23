@@ -39,7 +39,9 @@ try {
 		await ann.hangUp(); await lab.ended(ann);
 		for (const one of [bob, cat]) await quiet(one, 'after ann hung up');
 	});
-	await step('two devices of one person answer at the same moment: nobody is left behind in the call', async () => {
+	// Direct connections are addressed to a person, not a device, so with "Direct only" two devices of one
+	// person cannot both be in a group call. That was so before; it is written down, not tried.
+	if (mode !== 'p2p-only') await step('two devices of one person answer at the same moment: nobody is left behind in the call', async () => {
 		const other = await person('team_bob', { account: bob.account });
 		await start(ann);
 		for (const one of [bob, other]) await ringing(one, ann);

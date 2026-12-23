@@ -533,7 +533,7 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
         .map(String::from)
     {
         // Group call reject
-        let (recipients, username, initiator) = {
+        let (recipients, username, initiator, over) = {
             let mut sessions = state.group_call_sessions.write().await;
             let session = match sessions.get_mut(&channel_id) {
                 Some(s) => s,
@@ -555,10 +555,11 @@ async fn on_call_reject(socket: SocketRef, data: Value, state: SioState, io: Soc
                 sessions.remove(&channel_id);
             }
 
-            (recipients, my_stable_id.clone(), initiator)
+            (recipients, my_stable_id.clone(), initiator, should_cleanup)
         };
-        // A device that is busy with another call refuses for itself; the phone in the pocket rings on.
-        if data.get("reason").and_then(Value::as_str) != Some("busy") {
+        // A device that is busy with another call refuses for itself; the phone in the pocket rings on,
+        // unless that ended the call.
+        if over || data.get("reason").and_then(Value::as_str) != Some("busy") {
             stop_ringing_elsewhere(&socket, &my_stable_id, &initiator, Some(&channel_id)).await;
         }
 

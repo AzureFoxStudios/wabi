@@ -120,6 +120,37 @@ try {
 			await one.hangUp(); await lab.ended(ann, bob);
 		}
 	});
+	if (mode === 'auto') await step('the server connection breaks while the call moves to the server: it still arrives there', async () => {
+		// Another tab keeps ann present, as her old connection does until the server notices.
+		const tab = await secondTab(ann);
+		await lab.connect(ann, bob);
+		await ann.page.evaluate(async () => {
+			const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+			socket.emit = () => socket; // nothing she says gets through any more
+			setTimeout(() => socket.io.engine.close(), 1000);
+		});
+		for (const [one, other] of [[ann, bob], [bob, ann]]) await one.page.evaluate(async (id) => (await import('/src/lib/calling_impl_core.ts')).handleDirectRouteChange(id, 'wabidb'), other.stable);
+		await ann.sees(bob, { sound: true }, 'through the server', 40_000); await bob.sees(ann, { sound: true }, 'through the server', 40_000);
+		await state(ann, { route: 'wabidb' }, 'after the move');
+		await ann.hangUp(); await lab.ended(ann, bob); await tab.context.close();
+	});
+	await step('a video call that was refused leaves no camera on', async () => {
+		await ann.page.evaluate(() => {
+			const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+			window.__cameras = [];
+			navigator.mediaDevices.getUserMedia = async (wanted) => {
+				if (wanted.video) { navigator.mediaDevices.getUserMedia = open; await new Promise((resolve) => setTimeout(resolve, 3000)); }
+				const stream = await open(wanted); window.__cameras.push(...stream.getVideoTracks()); return stream;
+			};
+		});
+		const starting = ann.ring(eve, true).catch(() => undefined);
+		await ann.page.waitForTimeout(500);
+		await bob.ring(ann); await ringing(ann, bob); await ann.answer();
+		await starting;
+		await bob.sees(ann, { camera: 'none', sound: true }, 'after her own video call was refused');
+		assert.deepEqual(await ann.page.evaluate(() => window.__cameras.map((track) => track.readyState)), ['ended'], 'the camera is off');
+		await ann.hangUp(); await lab.ended(ann, bob);
+	});
 	await step('a screen shown in one call can be shown in the next', async () => {
 		for (let call = 1; call <= 2; call++) {
 			await lab.connect(ann, bob);

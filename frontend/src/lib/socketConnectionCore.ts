@@ -1666,7 +1666,8 @@ export class SocketManager {
 					if (error instanceof DOMException && error.name === 'AbortError' && sock.connected) return;
 					// Admission already linked both accounts. Tell the other side when
 					// our media setup fails so it does not wait in a silent call.
-					if (sock.connected) sock.emit('call-end', { participants: [targetId] });
+					const working = sock.connected ? sock : this.socketInstance; // the app may have reconnected meanwhile
+					if (working?.connected) working.emit('call-end', { participants: [targetId] });
 					handleDirectCallFailure(targetId, 'error', 'Could not connect the call. Check your connection and try again.');
 					throw error;
 				}
