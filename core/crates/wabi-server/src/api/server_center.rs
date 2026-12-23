@@ -225,6 +225,7 @@ impl ServerCenterStore {
     fn persist(&self) -> anyhow::Result<()> {
         // Readers wait for this store until the change is complete.
         crate::room_news::changed();
+        crate::seen_files::before_a_save(&self.path)?;
         use std::io::Write;
         if let Some(parent) = self.path.parent() { std::fs::create_dir_all(parent)?; }
         let bytes = serde_json::to_vec_pretty(&self.data)?;

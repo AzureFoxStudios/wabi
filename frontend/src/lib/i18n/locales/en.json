@@ -9476,7 +9476,7 @@
     "file_gone": "The file was there before and is gone. Only the owner can come in now, so that nothing it closed is open. Whoever runs the server machine should put it back from a backup and restart the server. Or the owner sets the rooms again first and then lets everybody in here.",
     "go_on_without": "Go on without it",
     "go_on_without_title": "Go on without this file?",
-    "go_on_without_body": "Everybody can come in again. What the file held is lost: which rooms are closed, or how long rooms keep messages. Set that again before you go on.",
+    "go_on_without_body": "Everybody can come in again. What the file held is lost: which rooms are closed, or how long rooms keep messages. Set that again before you go on: rooms without a time of their own delete messages older than 24 hours for good.",
     "nobody_banned": "Nobody is banned",
     "nobody_banned_title": "Say that nobody is banned?",
     "nobody_banned_body": "Everybody can come in again, also somebody who was banned before. Put a backup back instead if you had banned people.",

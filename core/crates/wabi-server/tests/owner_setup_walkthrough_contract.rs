@@ -192,7 +192,10 @@ async fn an_older_server_is_not_interrupted_and_a_backup_brings_back_what_it_hol
     ] {
         match saved {
             Some(bytes) => std::fs::write(&file, bytes).unwrap(),
-            None => std::fs::remove_file(&file).unwrap(),
+            // Never had one: a server that had it and lost it lets nobody join.
+            None => for gone in [&file, &dir.path().join("seen_files.json")] {
+                std::fs::remove_file(gone).unwrap();
+            },
         }
         let s = open(dir.path(), false).await;
         assert_eq!(s.told(&owner).await, Some(expected), "{what}");
