@@ -202,7 +202,9 @@ try {
 	const theirs = hanaPage.locator('.run').filter({ hasText: 'Only the person who asked, or staff above them' }).filter({ hasText: 'club-bot' });
 	await theirs.waitFor();
 	await theirs.screenshot({ path: `${shots}/5-move.png` });
-	for (const menu of await theirs.locator('[aria-haspopup=menu]').all()) {
+	const theirMenus = await theirs.locator('[aria-haspopup=menu]').all();
+	assert.ok(theirMenus.length, 'the request has a menu to look in');
+	for (const menu of theirMenus) {
 		await choices(hanaPage, menu, async (items) => assert.equal(await items.filter({ hasText: 'Porch' }).count(), 0));
 	}
 	assert.equal((await move(milo)).status, 200);

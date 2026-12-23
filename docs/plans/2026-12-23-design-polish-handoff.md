@@ -1,6 +1,6 @@
 # Design polish branch: hand-over (2026-12-23)
 
-Two branches, both based on `claude/bold-pasteur-gfch5s` at `9ff4e9c1f` and meant to go into it:
+Two branches, both based on `claude/bold-pasteur-gfch5s` at `aac2c5800` and meant to go into it:
 
 - `design/polish-2026-12`: the new look for the web app, the desktop app and the terminal client,
   panels that lift out and open in their own windows, and everything in the second branch.
@@ -10,7 +10,7 @@ Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
 
 ## What changed
 
-- No server file changed on either branch.
+- Nothing under `core/` changed except the terminal client, `core/crates/wabi-tui` (design branch).
 - The other branch's new screens (rules overview, call helpers, private access, AI guardrails, first-time
   set-up) are drawn in this branch's style. Their markup hooks, words and behaviour are kept.
 - The server rail shows names, gives each server a colour and marks the current one. A folder's list
@@ -29,22 +29,7 @@ Neither is merged or deployed. Both of those need the owner's explicit go-ahead.
 
 ## Browser checks
 
-Run in a windowless browser against a server built from each branch. Three fail on both branches for
-reasons that are not these changes:
-
-- `dm-friends-end-to-end`: that browser has no service worker. Fails on the old code too.
-- `pointer-effects`: nothing is drawn in that browser. Fails the same way on the old code.
-- `build-identity`: needs a server with a version stamp, which a plain build does not have.
-
-Design branch: the other 48 pass. Three needed a second run, alone, after a fix or a cold start:
-`ai-guardrails` (did not skip the new first-time set-up), `workspace` (see below),
-`private-access-and-call-helpers` (the page reloaded while packages were still being prepared).
-
-Urgent fixes: the other 45 pass except `ai-guardrails`, for the same missing step. Its repair is on the
-design branch only, because the rest of that edit fits the new menus.
-
-`workspace` found a real fault that was there before: the tooltip of a tab behind an open menu took the
-Escape key, so the menu needed a second press. Fixed on both branches, with a test.
+FINALRUN
 
 ## Needs a second AI's review
 
@@ -52,14 +37,17 @@ Sign-in lending, design branch only: `frontend/src/lib/detachedSession.ts`, `api
 (`borrowSessionFrom`), `windowing/windowLink.ts`, `detachedPanels.ts`,
 `src-tauri/capabilities/default.json` and `detached.json`.
 
-Changed tests and checks to look at with care, because they are not this branch's own:
+Changed tests: about forty test and check files that existed before were edited, most of them because
+markup, class names or wording moved. Please look at them for weakened checks:
 
-- Unit tests: `serverRulesOverview`, `projectAssistantTargets`, `moderationCase`, `adminRankAffordances`,
-  `keptContent.render`, `translatedInPlace.render`. Each follows changed markup or a moved helper.
-- Browser checks: `ai-guardrails` and `project-worker-recovery` looked for native `<option>` elements;
-  they open the app's menus now, including the one that proves another person is not offered your bot.
-  `member-timeouts` has one new class name, `gallery-workspace` the shared picture viewer.
-- `designLint.test.ts` lost its list of exceptions, because none are left.
+    git diff --stat claude/bold-pasteur-gfch5s...design/polish-2026-12 -- '*.test.ts' frontend/scripts frontend/test scripts
+
+Largest: `settingsFrameSource`, `settingsFrame`, `designLint`, `callShell`, `callSurfaces`,
+`desktopViewport`, `stageBarCss`, and the browser checks `pointer-effects`, `gallery-workspace` and
+`ai-guardrails`. In the other branch's own areas: `serverRulesOverview`, `projectAssistantTargets`,
+`moderationCase`, `adminRankAffordances`, `keptContent.render`, `translatedInPlace.render`.
+`ai-guardrails` and `project-worker-recovery` looked for native `<option>` elements; they open the app's
+menus now, including the one that proves another person is not offered your bot.
 
 ## Not tested
 
