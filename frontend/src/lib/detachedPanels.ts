@@ -48,6 +48,13 @@ function makeDetachedTitle(state: DetachedPanelState): string {
 	return `${brandName} - Detached Panel`;
 }
 
+/**
+ * Whether a window of its own can open. The desktop app does not let its page
+ * make windows, and a new window there would not know a sign-in that is not
+ * remembered, so its menus do not offer one.
+ */
+export const canOpenDetachedPanel = (): boolean => !isDesktopTauri();
+
 export async function openDetachedPanel(state: DetachedPanelState): Promise<void> {
 	if (!browser) return;
 

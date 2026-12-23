@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { confirmAction, splitQuestion } from '$lib/confirm';
+	import { canLaunchSteam } from '$lib/desktopEmbeds';
+  import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
   import { onMount, untrack } from 'svelte';
   import { get } from 'svelte/store';
@@ -167,7 +168,7 @@
               <div class="chips">{#if game.rotation}<span>{$_('games_ws.in_rotation')}</span>{/if}{#if game.favorite}<span>{$_('games_ws.favorite')}</span>{/if}{#if game.invitations}<span>{$_('games_ws.open_invitations')}</span>{/if}{#each game.tags as tag}<span>{tag}</span>{/each}</div>
               {#if game.note}<p class="game-note">{game.note}</p>{/if}
             {/if}
-            <footer>{#if steamStoreUrl(game.key)}<a href={steamStoreUrl(game.key)!} target="_blank" rel="noopener noreferrer">{$_('games_ws.view_on_steam')} ↗</a><button onclick={()=>launch(game.key)}>{$_('games_ws.launch_game')}</button>{/if}<button onclick={()=>copy(game.key)}>{$_('games_ws.copy_game_code')}</button></footer>
+            <footer>{#if steamStoreUrl(game.key)}<a href={steamStoreUrl(game.key)!} target="_blank" rel="noopener noreferrer">{$_('games_ws.view_on_steam')} ↗</a>{#if canLaunchSteam()}<button onclick={()=>launch(game.key)}>{$_('games_ws.launch_game')}</button>{/if}{/if}<button onclick={()=>copy(game.key)}>{$_('games_ws.copy_game_code')}</button></footer>
           </article>
         {/each}
       </div>

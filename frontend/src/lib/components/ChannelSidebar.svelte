@@ -93,7 +93,7 @@
 	import { getServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { getAuthToken } from '$lib/authSession';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
-	import { openDetachedPanel } from '$lib/detachedPanels';
+	import { canOpenDetachedPanel, openDetachedPanel } from '$lib/detachedPanels';
 	import { openChannel } from '$lib/channelNavigation';
 	import { openChannelInDock } from '$lib/channelDockPanels';
 	import { isTextLikeChannelType } from '$lib/channelTypes';
@@ -1088,7 +1088,7 @@
 			}
 			items.push(
 				{ id: 'open-floating-panel', label: $_('chan_sidebar.open_float'), icon: 'chat', onSelect: () => openChannelFloatingPanel(ch) },
-				{ id: 'open-os-window', label: $_('chan_sidebar.open_window'), icon: 'externalLink', onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: ch.id, channelName: ch.name }) }
+				...(canOpenDetachedPanel() ? [{ id: 'open-os-window', label: $_('chan_sidebar.open_window'), icon: 'externalLink' as const, onSelect: () => openDetachedPanel({ kind: 'channel-chat', channelId: ch.id, channelName: ch.name }) }] : [])
 			);
 			// The hover tray's whiteboard key, reachable on touch too (the tray is hidden there).
 			if (isVoiceRoom) {
