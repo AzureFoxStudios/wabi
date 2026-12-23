@@ -114,6 +114,34 @@ pub fn chat_of(scope: &str) -> Result<String> {
     })
 }
 
+/// May the caller have a direct call with the other of `pair`? An account that
+/// does not exist, one that is switched off and, for a guest, a person it may
+/// not know about get the same answer as a call that is not there.
+pub(crate) async fn require_callable(state: &AppState, auth: &crate::auth_extractor::AuthUser, pair: [u64; 2]) -> Result<()> {
+    let other = pair[if pair[0] == auth.user_id as u64 { 1 } else { 0 }];
+    if !state.wdb.get_user(other).await?.is_some_and(|user| user.is_active) {
+        return Err(session_not_found());
+    }
+    if !crate::guest_visibility::is_guest_viewer(state, auth.user_id, auth.is_guest).await
+        || crate::guest_visibility::guest_sees(state, auth.user_id, other as i64).await?
+    {
+        return Ok(());
+    }
+    // The other one called the guest: the call is there, or was answered just now.
+    let id = format!("dm:user-{}:user-{}", pair[0], pair[1]);
+    let running = state.wdb.get_call_session(&id).await?.is_some_and(|session| session.active);
+    if running || is_live(pair) { Ok(()) } else { Err(session_not_found()) }
+}
+
+/// The two are in a direct call right now.
+fn is_live(pair: [u64; 2]) -> bool {
+    crate::socketio::dm_link_exists(&format!("user-{}", pair[0]), &format!("user-{}", pair[1]))
+}
+
+pub fn not_in_call() -> AppError {
+    AppError::Forbidden("Active call participation required".into())
+}
+
 pub async fn require_participant(state: &AppState, session: &CallSession, uid: u64) -> Result<()> {
     if !session.active
         || !state
@@ -123,9 +151,7 @@ pub async fn require_participant(state: &AppState, session: &CallSession, uid: u
             .iter()
             .any(|p| p.user_id == uid && p.left_at_micros.is_none())
     {
-        return Err(AppError::Forbidden(
-            "Active call participation required".into(),
-        ));
+        return Err(not_in_call());
     }
     Ok(())
 }

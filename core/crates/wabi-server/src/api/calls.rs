@@ -177,9 +177,7 @@ async fn create_session(
     }
     let pair = direct_pair(&req.session_id)?;
     if let Some(pair) = pair {
-        for uid in pair {
-            require_principal(&state, uid as i64).await?;
-        }
+        require_callable(&state, &auth, pair).await?;
     }
     crate::api::conversation_bots::admit_call(&state, auth.user_id, &chat_of(&scope)?, "call_start").await?;
     if let Some(existing) = state.wdb.get_call_session(&req.session_id).await? {
@@ -378,10 +376,15 @@ async fn emit_signal(
         ));
     }
     if let Some(target) = req.target_user_id {
-        let target = i64::try_from(target)
+        // One answer for whoever is not in this call now: outside the chat, not
+        // allowed there any more, or no account at all.
+        let id_of = i64::try_from(target)
             .map_err(|_| AppError::BadRequest("Invalid signal target".into()))?;
-        require_session(&state, target, &id).await?;
-        require_participant(&state, &session, target as u64).await?;
+        require_participant(&state, &session, target).await?;
+        require_session(&state, id_of, &id).await.map_err(|error| match error {
+            error @ (AppError::Internal(_) | AppError::ServiceUnavailable(_)) => error,
+            _ => not_in_call(),
+        })?;
     }
     // Ordered, persisted IDs survive restart and deterministic-key reuse. The
     // session lock covers allocation, command completion and live publication.
