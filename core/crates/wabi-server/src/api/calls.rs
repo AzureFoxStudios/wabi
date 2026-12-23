@@ -132,7 +132,7 @@ async fn refuse_timed_out(state: &AppState, user: i64, channel_id: &str) -> Resu
         return Ok(());
     }
     match crate::channel_access::active_timeout(state, channel_id, user).await? {
-        None => Ok(()),
+        None => crate::channel_access::require_unrestricted_keeper(state, user, channel_id).await,
         Some(timeout) => Err(timeout.refusal()),
     }
 }

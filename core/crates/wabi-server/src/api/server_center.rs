@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
-use crate::{auth_extractor::AuthUser, error::AppError, guest_departure::Departure, state::{AppState, PeerAction}};
+use crate::{auth_extractor::AuthUser, error::AppError, guest_departure::Departure, member_ai::StaffRefusal, state::{AppState, PeerAction}};
 use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,6 +425,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/members/{user_id}/roles", put(put_member_roles))
         .route("/members/{user_id}/timeouts", get(get_member_timeouts))
         .route("/members/{user_id}/timeouts/lift", post(lift_member_timeouts))
+        .route("/ai-accounts/{bot_user_id}/remove-from-room", post(super::member_ai::remove_from_room))
         .route("/reaction-roles/{message_id}", put(put_reaction_roles))
         .route("/storage", get(list_storage))
         .route("/storage/{filename}", delete(delete_storage_file))
@@ -458,7 +459,7 @@ fn json_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-async fn staff_auth(headers: &HeaderMap, state: &Arc<AppState>) -> Result<(i64, String), Response> {
+pub(super) async fn staff_auth(headers: &HeaderMap, state: &Arc<AppState>) -> Result<(i64, String), Response> {
     let auth = crate::api::payments::authenticate_account(headers, state).await?;
     if auth.is_guest { return Err(json_error(StatusCode::FORBIDDEN, "Staff access required")); }
     let role = state.get_user_highest_role(auth.user_id).await.to_ascii_lowercase();
@@ -1166,7 +1167,7 @@ async fn get_reception(
             }
         };
         // An AI account is not shown rooms it may not open.
-        if auth.is_bot && crate::ai_spaces::is_human_space(&state, &channel).await { continue; }
+        if auth.is_bot && (crate::ai_spaces::is_human_space(&state, &channel).await || crate::member_ai::room_is_closed(&state, auth.user_id, &channel).await) { continue; }
         // Owner's answer 41: a room behind a role is named to people who can open it, and to
         // members who may pick that role here themselves.
         if !(can_pick && pickable.contains(role_id.as_str())) {
@@ -1484,7 +1485,7 @@ async fn list_role_holders(
     // Role reactions in a room the caller cannot open are not theirs to see.
     let mut reaction_roles = HashMap::new();
     for (message_id, entry) in reactions {
-        if auth.is_bot && crate::ai_spaces::is_human_space_id(&state, &entry.channel_id).await { continue; }
+        if auth.is_bot && (crate::ai_spaces::is_human_space_id(&state, &entry.channel_id).await || crate::member_ai::room_id_is_closed(&state, auth.user_id, &entry.channel_id).await) { continue; }
         if matches!(crate::channel_access::channel_role_allows(&state, auth.user_id, &entry.channel_id).await, Ok(true)) {
             reaction_roles.insert(message_id, entry);
         }
@@ -1783,6 +1784,11 @@ fn is_own_case(report: &ModerationReport, caller: i64, caller_is_owner: bool) ->
 
 const OWN_REPORT_REFUSAL: &str = "A report about your own message is handled by someone else";
 
+/// Why staff may not act on an account that is an AI (`crate::member_ai`).
+fn ai_refused(refusal: StaffRefusal) -> Response {
+    json_error(if refusal == StaffRefusal::Unknown { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::FORBIDDEN }, refusal.text())
+}
+
 async fn list_my_reports(State(state): State<Arc<AppState>>, auth: AuthUser, Extension(store): Extension<Arc<RwLock<ServerCenterStore>>>) -> Response {
     let mut reports: Vec<_> = store.read().await.data.reports.iter()
         .filter(|report| report.reporter_user_id == auth.user_id).cloned().collect();
@@ -1790,7 +1796,7 @@ async fn list_my_reports(State(state): State<Arc<AppState>>, auth: AuthUser, Ext
     if auth.is_bot {
         let mut open = Vec::with_capacity(reports.len());
         for report in reports {
-            if !crate::ai_spaces::is_human_space_id(&state, &report.channel_id).await { open.push(report); }
+            if !crate::ai_spaces::is_human_space_id(&state, &report.channel_id).await && !crate::member_ai::room_id_is_closed(&state, auth.user_id, &report.channel_id).await { open.push(report); }
         }
         reports = open;
     }
@@ -1823,8 +1829,12 @@ async fn add_staff_comment(
     if subject > 0 && subject == user_id && !subject_is_owner {
         return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
     }
+    let ai_refusal = crate::member_ai::staff_refusal(&state, user_id, subject).await;
+    if ai_refusal == Some(StaffRefusal::Own) {
+        return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL);
+    }
     let is_admin = state.is_admin(user_id).await;
-    let outranks = subject <= 0 || subject_is_owner || state.outranks(user_id, subject).await;
+    let outranks = subject <= 0 || subject_is_owner || (ai_refusal.is_none() && state.outranks(user_id, subject).await);
     let mut guard = store.write().await;
     let may_move = outranks && still_may_handle(&state, is_admin).await;
     let before = guard.data.clone();
@@ -1861,6 +1871,11 @@ async fn update_report_status(
     }
     if !may_handle_reports(&state, user_id).await {
         return json_error(StatusCode::FORBIDDEN, ADMINS_HANDLE_REPORTS);
+    }
+    match crate::member_ai::staff_refusal(&state, user_id, subject).await {
+        None => {}
+        Some(StaffRefusal::Own) => return json_error(StatusCode::FORBIDDEN, OWN_REPORT_REFUSAL),
+        Some(refusal) => return ai_refused(refusal),
     }
     if subject > 0 && subject != user_id && !state.outranks(user_id, subject).await {
         return json_error(StatusCode::FORBIDDEN, "A report about a member of your rank or above is handled by a higher rank");
@@ -1915,6 +1930,9 @@ async fn apply_report_action(
     }
     if state.is_owner(target_user_id).await {
         return json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted");
+    }
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state, actor_user_id, target_user_id).await {
+        return ai_refused(refusal);
     }
     // Channel restrictions also reach a different admin while the owner's
     // "Admins can act on other admins" switch is on. Server bans never do.
@@ -2161,6 +2179,9 @@ async fn member_timeout_access(state: &AppState, actor: i64, target: i64, peer: 
     }
     if state.is_owner(target).await {
         return Err(json_error(StatusCode::FORBIDDEN, "The server owner cannot be restricted"));
+    }
+    if let Some(refusal) = crate::member_ai::staff_refusal(state, actor, target).await {
+        return Err(ai_refused(refusal));
     }
     if state.outranks(actor, target).await {
         return Ok(false);

@@ -187,6 +187,8 @@ pub struct AppState {
     pub conversation_bots: crate::api::conversation_bots::ConversationBots,
     /// Which member pays for which bot (`crate::bot_sponsor`). Read from memory.
     pub bot_sponsors: crate::bot_sponsor::BotSponsors,
+    /// Whose AI each AI account is (`bot_requests.json`).
+    pub member_ais: crate::member_ai::MemberAis,
     /// Forum, wiki and card writes of AI accounts in the last minute.
     pub bot_write_budget: crate::bot_surface_limits::WriteBudget,
     /// Who may send a person direct file offers.
@@ -607,6 +609,7 @@ impl AppState {
         let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
+        let member_ais = crate::member_ai::MemberAis::open(&config.data_dir);
         let file_offers = crate::api::file_offers::FileOffers::open(&config.data_dir);
         let bot_policy = crate::bot_policy::BotPolicy::load(PathBuf::from(&config.data_dir))?;
         let ai_connections = crate::ai_connections::AiConnections::load(
@@ -874,6 +877,7 @@ impl AppState {
             conversation_hidden,
             conversation_bots,
             bot_sponsors,
+            member_ais,
             bot_write_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
@@ -1141,11 +1145,20 @@ impl AppState {
     /// except that the owner outranks an unknown target that is not itself:
     /// rank 3 comes only from `owner`, never from a role row, so the owner may
     /// still act on, and repair, an account whose stored role is unreadable.
+    ///
+    /// The AI of a member ranks as its keeper here, and nobody but the owner
+    /// outranks an AI while it cannot be read whose it is. The owner's own AIs
+    /// rank 0; what staff may do to such an account is `member_ai::staff_refusal`.
     pub async fn outranks_with_owner(&self, owner: Option<i64>, actor: i64, target: i64) -> bool {
         let actor_rank = self.staff_rank_with_owner(owner, actor).await.unwrap_or(0);
         if actor_rank == 3 && owner != Some(target) {
             return true;
         }
+        // A member's AI stands where its keeper does.
+        let target = match crate::member_ai::behind(self, target).await {
+            Ok(ai) => ai.map_or(target, |ai| ai.keeper as i64),
+            Err(crate::member_ai::Unknown) => return false,
+        };
         actor_rank > self.staff_rank_with_owner(owner, target).await.unwrap_or(3)
     }
 
@@ -1418,8 +1431,8 @@ impl AppState {
     /// used without its bot key (an upload in progress, a signed link). Only a
     /// bot account can be refused.
     pub(crate) async fn refuse_paused_bot_account(&self, user_id: i64) -> Result<(), crate::error::AppError> {
-        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await && self.bots_paused().await {
-            return Err(crate::auth_extractor::bots_paused_refusal());
+        if user_id > 0 && self.bot_registry.is_bot(user_id as u64).await {
+            crate::auth_extractor::refuse_stopped_bot(self, user_id as u64).await?;
         }
         Ok(())
     }

@@ -622,6 +622,12 @@ pub async fn handle_admin_ban_user(socket: SocketRef, data: Value, state: &SioSt
         return;
     }
 
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        drop(revocations);
+        let _ = socket.emit("admin-ban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
+        return;
+    }
+
     // Strict rank, as `handle_assign_role`: a non-owner admin may not ban
     // another admin, or an account whose stored role does not decode (an
     // unknown rank fails closed); the owner may ban anyone else including
@@ -715,6 +721,11 @@ pub async fn handle_admin_unban_user(socket: SocketRef, data: Value, state: &Sio
     if !matches!(state.app.wdb.get_user(target_user_id as u64).await,
         Ok(Some(user)) if !user.password_hash.is_empty() && user.is_active) {
         let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": "Unbans can only be applied to active registered members" }));
+        return;
+    }
+
+    if let Some(refusal) = crate::member_ai::staff_refusal(&state.app, caller_id, target_user_id).await {
+        let _ = socket.emit("admin-unban-error", &json!({ "requestId": request_id, "targetUserId": target_user_id, "error": refusal.text() }));
         return;
     }
 

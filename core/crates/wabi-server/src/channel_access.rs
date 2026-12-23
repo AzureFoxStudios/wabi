@@ -148,7 +148,7 @@ pub async fn is_private_chat_id(state: &AppState, channel_id: &str) -> Result<bo
 }
 
 /// `private_chat_hidden_from`, and for an AI account also a human space it was
-/// never let into, or a room that is gone. A route that finds something by
+/// never let into, a room its keeper cannot open, or a room that is gone. A route that finds something by
 /// another id answers these like an id that does not exist.
 pub async fn room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) -> Result<bool> {
     if private_chat_hidden_from(state, user_id, channel_id).await? {
@@ -158,7 +158,8 @@ pub async fn room_hidden_from(state: &AppState, user_id: i64, channel_id: &str) 
         return Ok(false);
     }
     let Some(channel) = state.wdb.get_channel(channel_id).await? else { return Ok(true) };
-    Ok(closed_to_ai_account(state, user_id, &channel).await && !is_member(state, user_id, channel_id).await?)
+    Ok(closed_to_ai_account(state, user_id, &channel).await && !is_member(state, user_id, channel_id).await?
+        || crate::member_ai::room_is_closed(state, user_id, &channel).await)
 }
 
 /// Persisted Server Center role gate for ordinary channels. Existing channel
@@ -254,7 +255,17 @@ async fn own_channel_role_allows(state: &AppState, user_id: i64, channel_id: &st
 
 /// Require a live channel and its current authorization. Never infer membership
 /// from dm-* IDs: doing so resurrects access after removal/deletion/replay.
+///
+/// The AI of a member also needs its keeper to be in the room and able to open it.
 pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
+    let channel = open_to_account(state, user_id, channel_id).await?;
+    crate::member_ai::require_keeper_here(state, user_id, &channel).await?;
+    Ok(channel)
+}
+
+/// `require_access` for this account alone, without asking whose AI it is. Only
+/// `require_access` and `member_ai` use it.
+pub(crate) async fn open_to_account(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {
     let channel = match state.wdb.get_channel(channel_id).await? {
         Some(channel) => channel,
         // DM ids are deterministic: a missing one answers like someone else's,
@@ -375,7 +386,8 @@ pub async fn shown_in_room_list(
             return Ok(false);
         }
     }
-    Ok(!closed_to_ai_account(state, user_id, channel).await)
+    Ok(!closed_to_ai_account(state, user_id, channel).await
+        && !crate::member_ai::room_is_closed(state, user_id, channel).await)
 }
 
 /// Whether a room somebody was banned from just now was open to them until
@@ -426,6 +438,23 @@ async fn require_rules_for_mutation(
         ));
     }
     Ok(())
+}
+
+/// The other half of `require_unrestricted` for a member's AI: its keeper is not
+/// timed out or muted here. The AI is not told which.
+pub(crate) async fn require_unrestricted_keeper(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
+    let Some(keeper) = keeper_of(state, user_id).await? else { return Ok(()) };
+    if active_timeout(state, channel_id, keeper).await?.is_some() || mute_stops_writing(state, channel_id, keeper).await? {
+        return Err(AppError::Forbidden(crate::member_ai::KEEPER_CANNOT_WRITE.into()));
+    }
+    Ok(())
+}
+
+async fn keeper_of(state: &AppState, user_id: i64) -> Result<Option<i64>> {
+    crate::member_ai::behind(state, user_id)
+        .await
+        .map(|ai| ai.map(|ai| ai.keeper as i64))
+        .map_err(|_| AppError::ServiceUnavailable(crate::member_ai::BOTS_REFUSED_UNREADABLE.into()))
 }
 
 /// A timeout that stops somebody in the channel that was asked about.
@@ -546,7 +575,7 @@ pub async fn mute_stops_writing(state: &AppState, channel_id: &str, user_id: i64
 }
 
 /// The caller's own timeout, then their mute (nothing else): what stops a write
-/// here although they may read.
+/// here although they may read. For a member's AI then the same of its keeper.
 pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &str) -> Result<()> {
     if let Some(timeout) = active_timeout(state, channel_id, user_id).await? {
         return Err(timeout.refusal());
@@ -554,7 +583,7 @@ pub async fn require_unrestricted(state: &AppState, user_id: i64, channel_id: &s
     if mute_stops_writing(state, channel_id, user_id).await? {
         return Err(AppError::Restricted { code: "muted", message: MUTED_TEXT.into(), until: None });
     }
-    Ok(())
+    require_unrestricted_keeper(state, user_id, channel_id).await
 }
 
 /// `require_participation` for an account other than the caller, such as the
@@ -565,7 +594,8 @@ pub async fn require_participation_of_other(state: &AppState, user_id: i64, chan
         AppError::Restricted { .. } => AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into()),
         // A ban reads the same, or the difference would tell them apart. Reasons
         // about the room, such as a human space, stay.
-        AppError::Forbidden(reason) if reason == BANNED_TEXT => {
+        // And what stops the keeper of an AI is nobody else's to know.
+        AppError::Forbidden(reason) if [BANNED_TEXT, crate::member_ai::KEEPER_NOT_HERE, crate::member_ai::KEEPER_CANNOT_WRITE].contains(&reason.as_str()) => {
             AppError::Forbidden(OTHER_CANNOT_TAKE_PART.into())
         }
         other => other,
@@ -582,6 +612,13 @@ pub async fn require_participation(state: &AppState, user_id: i64, channel_id: &
     // write path. The order is fixed: timeout, mute, rules.
     require_unrestricted(state, user_id, channel_id).await?;
     require_rules_for_mutation(state, user_id, channel.channel_kind).await?;
+    // Nor does a member's AI write before its keeper has accepted the rules.
+    if let Some(keeper) = keeper_of(state, user_id).await? {
+        require_rules_for_mutation(state, keeper, channel.channel_kind).await.map_err(|error| match error {
+            AppError::Forbidden(_) => AppError::Forbidden(crate::member_ai::KEEPER_CANNOT_WRITE.into()),
+            other => other,
+        })?;
+    }
     Ok(channel)
 }
 

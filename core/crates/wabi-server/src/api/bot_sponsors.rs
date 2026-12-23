@@ -6,6 +6,9 @@
 //! - GET  /api/bot/sponsors      the owner gets every mark, a member their own
 //! - POST /api/bot/sponsors/reset the owner starts again after a damaged file
 //!
+//! A member's own AI (`crate::member_ai`) is paid for by its keeper: the owner
+//! cannot mark it, and the keeper shares it as a marked member shares a bot.
+//!
 //! Every change takes the writer of the membership gate. A request, a claim or a
 //! step that was let in under the old answer has then finished, and none is let
 //! in under it after the change was answered.
@@ -20,7 +23,7 @@ use super::bots::require_owner;
 use crate::{
     auth_extractor::AuthUser,
     bot_policy::AuditEvent,
-    bot_sponsor::{self, unreadable, ShareRefusal},
+    bot_sponsor::{self, unreadable, Payer, ShareRefusal},
     error::{AppError, Result},
     state::AppState,
 };
@@ -51,6 +54,9 @@ async fn mark(State(state): State<Arc<AppState>>, auth: AuthUser, Json(request):
         let _membership = membership;
         if !state.bot_registry.is_bot(bot).await {
             return Err(AppError::NotFound("Bot not found".into()));
+        }
+        if matches!(bot_sponsor::payer_of(&state, bot)?, Payer::Keeper(_) | Payer::Retired) {
+            return Err(AppError::Conflict("This AI belongs to a member, who pays for it; retire it instead".into()));
         }
         if let Some(sponsor) = sponsor {
             if !bot_sponsor::is_member_in_good_standing(&state, sponsor).await? {
@@ -87,7 +93,11 @@ async fn share(State(state): State<Arc<AppState>>, auth: AuthUser, Json(request)
     let actor = auth.user_id;
     let membership = state.membership_gate.clone().write_owned().await;
     let credential = auth.admit_current(&state).await?;
-    let sponsor = state.bot_sponsors.sponsor_of(bot).map_err(unreadable)?;
+    let (sponsor, own_ai) = match bot_sponsor::payer_of(&state, bot)? {
+        Payer::Marked(member) => (Some(member), false),
+        Payer::Keeper(member) => (Some(member), true),
+        Payer::Server | Payer::Retired => (None, false),
+    };
     let not_marked = || AppError::NotFound("This bot is not marked as paid for by a member".into());
     let theirs = sponsor == Some(actor as u64);
     // Whether a bot is marked, and that somebody else pays for it, is told only
@@ -110,7 +120,7 @@ async fn share(State(state): State<Arc<AppState>>, auth: AuthUser, Json(request)
         if !bot_sponsor::is_member_in_good_standing(&state, actor as u64).await? {
             return Err(AppError::Forbidden("Your account cannot share a bot right now".into()));
         }
-        let changed = state.bot_sponsors.share(bot, actor as u64, &project, joined_at).map_err(unreadable)?.map_err(|refusal| match refusal {
+        let changed = state.bot_sponsors.share(bot, actor as u64, own_ai, &project, joined_at).map_err(unreadable)?.map_err(|refusal| match refusal {
             ShareRefusal::NotMarked => not_marked(),
             ShareRefusal::NotTheirs => AppError::Forbidden(bot_sponsor::NOT_SHARED.into()),
             ShareRefusal::TooMany => AppError::BadRequest("This bot is shared with too many Projects; take one back first".into()),
@@ -141,7 +151,7 @@ async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json
     let _credential = auth.admit_current(&state).await?;
     let owner = state.is_owner(auth.user_id).await;
     let mut sponsors = Vec::new();
-    for shown in state.bot_sponsors.list().map_err(unreadable)? {
+    for shown in bot_sponsor::shown(&state)? {
         if !owner && shown.sponsor != auth.user_id as u64 {
             continue;
         }
@@ -162,7 +172,8 @@ async fn reset(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Jso
     let membership = state.membership_gate.clone().write_owned().await;
     let bots = state.owner_bot_operation(auth, move |state| async move {
         let _membership = membership;
-        let bots = state.bot_registry.ids();
+        // Whose a member's own AI is stands elsewhere and is not lost.
+        let bots: Vec<u64> = state.bot_registry.ids().into_iter().filter(|bot| !matches!(state.member_ais.of(*bot), Ok(Some(_)))).collect();
         if !state.bot_sponsors.reset(bots.iter().copied(), actor).map_err(unreadable)? {
             return Err(AppError::Conflict("These settings can be read; there is nothing to repair".into()));
         }

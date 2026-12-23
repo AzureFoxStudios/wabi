@@ -1461,9 +1461,11 @@ async fn promote_from_message(
     }).await
 }
 
-/// Whether the caller is an AI account and the repository's room is a human space.
+/// Whether the caller is an AI account and the repository's room is a human space,
+/// or one the keeper of this AI cannot open.
 async fn closed_repo(state: &AppState, auth: &AuthUser, repo_channel_id: i64) -> bool {
-    auth.is_bot && crate::ai_spaces::is_human_space_id(state, &format!("ch_{repo_channel_id:x}")).await
+    let room = format!("ch_{repo_channel_id:x}");
+    auth.is_bot && (crate::ai_spaces::is_human_space_id(state, &room).await || crate::member_ai::room_id_is_closed(state, auth.user_id, &room).await)
 }
 
 /// GET /promotes/{message_id} — promote state for a message's attachments

@@ -118,6 +118,9 @@ async fn get_channel(
                 AppError::NotFound(format!("Channel {id} not found"))
             });
         }
+        if crate::member_ai::room_is_closed(&state, auth.user_id, &channel).await {
+            return Err(AppError::NotFound(format!("Channel {id} not found")));
+        }
         if !crate::channel_access::channel_role_allows(&state, auth.user_id, &id).await? {
             return Err(AppError::Forbidden("Channel requires a role you have not chosen or been assigned".into()));
         }

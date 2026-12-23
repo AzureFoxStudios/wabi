@@ -37,6 +37,7 @@ pub mod media_permissions;
 pub(crate) mod voice_policy;
 pub(crate) mod voice_self_state;
 pub(crate) mod media_node_catalog;
+pub mod member_ai;
 pub mod messages;
 pub mod nodes;
 pub mod operator;

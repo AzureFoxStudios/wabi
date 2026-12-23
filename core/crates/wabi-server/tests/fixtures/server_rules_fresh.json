@@ -57,6 +57,11 @@
       "reason": "per_item"
     },
     {
+      "home": "none",
+      "id": "member_ais",
+      "reason": "per_item"
+    },
+    {
       "home": "admin:ai",
       "id": "ai_connections",
       "reason": "per_item"

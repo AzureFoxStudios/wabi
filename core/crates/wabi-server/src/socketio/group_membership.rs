@@ -51,6 +51,14 @@ async fn require_group_user(state: &SioState, id: u64) -> GroupResult<()> {
     }
 }
 
+/// Only its keeper brings a member's AI into a group (`crate::member_ai`).
+async fn require_keeper_for_private_chat(state: &SioState, actor: u64, id: u64) -> GroupResult<()> {
+    match crate::member_ai::private_chat_refusal(&state.app, actor, id).await {
+        Some(refusal) => Err(("INVALID_MEMBER", refusal)),
+        None => Ok(()),
+    }
+}
+
 fn group_revision(state: &SioState, id: &str) -> GroupResult<u64> {
     wabidb::projections::channel_members::ChannelMembersProjection::revision(
         &state.app.wdb.engine().projection_state(),
@@ -157,6 +165,7 @@ async fn create_group_admitted(
     for value in requested {
         let uid = group_user_id(Some(value))?;
         require_group_user(state, uid).await?;
+        require_keeper_for_private_chat(state, actor, uid).await?;
         if !members.contains(&uid) {
             members.push(uid);
         }
@@ -297,6 +306,7 @@ async fn change_group_admitted(
     };
     let (add, remove) = if operation == "add" {
         require_group_user(state, target).await?;
+        require_keeper_for_private_chat(state, actor, target).await?;
         if members.iter().any(|m| m.user_id == target) {
             return Err(("ALREADY_MEMBER", "User is already a member"));
         }

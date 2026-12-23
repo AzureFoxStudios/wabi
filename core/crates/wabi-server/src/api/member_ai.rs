@@ -1,0 +1,356 @@
+//! Members' own AIs over HTTP. What an AI of a member may do is decided in
+//! `crate::member_ai`.
+//!
+//! - POST /api/bot/member-ai/request {username, note?}   a registered member asks
+//! - GET  /api/bot/member-ai/mine                        their own requests
+//! - GET  /api/bot/member-ai/requests                    the owner: every request
+//! - POST /api/bot/member-ai/approve {requestId}         the owner, with step-up
+//! - POST /api/bot/member-ai/deny {requestId}            the owner
+//! - POST /api/bot/member-ai/pause {botUserId, paused}   its keeper or the owner;
+//!   to resume needs step-up
+//! - POST /api/bot/member-ai/retire {botUserId}          the owner, for good
+//! - POST /api/server-center/ai-accounts/{botUserId}/remove-from-room {channelId, reason}
+//!   staff above the keeper
+//!
+//! Nobody is given a key: an approved AI has none that anybody knows.
+
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, State},
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use wabidb::engine::wabi_store::WabiStore;
+
+use super::bots::{require_owner, stepup_header, take_out};
+use crate::{
+    auth_extractor::AuthUser,
+    bot_policy::AuditEvent,
+    bot_sponsor::is_member_in_good_standing,
+    error::{AppError, Result},
+    member_ai::{Refused, Request, StaffRefusal, Status, Unknown, MAX_NOTE, UNREADABLE},
+    sidecar_store::SidecarError,
+    state::AppState,
+};
+
+pub(super) fn routes() -> Router<Arc<AppState>> {
+    use axum::routing::{get, post};
+    Router::new()
+        .route("/request", post(request))
+        .route("/mine", get(mine))
+        .route("/requests", get(requests))
+        .route("/approve", post(approve))
+        .route("/deny", post(deny))
+        .route("/pause", post(pause))
+        .route("/retire", post(retire))
+}
+
+fn unreadable() -> AppError {
+    AppError::ServiceUnavailable(UNREADABLE.into())
+}
+
+fn not_changed(error: SidecarError) -> AppError {
+    tracing::error!(%error, "members' AIs");
+    match error {
+        SidecarError::Unreadable(_) => unreadable(),
+        SidecarError::NotSaved(_) => AppError::Internal("the change could not be saved to bot_requests.json".into()),
+    }
+}
+
+fn all(state: &AppState) -> Result<Vec<Request>> {
+    state.member_ais.refresh();
+    state.member_ais.all().map_err(|Unknown| unreadable())
+}
+
+/// Only a registered person has requests. Guests and bots are told so.
+async fn require_member(state: &AppState, auth: &AuthUser) -> Result<()> {
+    if auth.is_bot || auth.is_guest || auth.user_id <= 0 || !is_member_in_good_standing(state, auth.user_id as u64).await? {
+        return Err(AppError::Forbidden("Only registered members can have an AI of their own".into()));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Ask {
+    username: String,
+    #[serde(default)]
+    note: String,
+}
+
+async fn request(State(state): State<Arc<AppState>>, auth: AuthUser, Json(ask): Json<Ask>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    // Held to the end: a sign-out or a ban saved before this line is seen.
+    let _credential = auth.admit_current(&state).await?;
+    all(&state)?;
+    let name = super::user::account_username(&ask.username).map_err(AppError::BadRequest)?;
+    let note = super::user::profile_text(&json!(ask.note), "Note", MAX_NOTE, true).map_err(AppError::BadRequest)?;
+    super::auth::refuse_taken_names(&state, &[(&name, "Username")]).await?;
+    match state.member_ais.ask(auth.user_id as u64, &name, &note).map_err(not_changed)? {
+        Ok(id) => Ok(Json(json!({ "requestId": id, "status": Status::Open }))),
+        Err(_) => Err(AppError::Conflict("You already have a request waiting".into())),
+    }
+}
+
+async fn mine(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    let own: Vec<Value> = all(&state)?.iter()
+        .filter(|request| request.member_user_id == auth.user_id as u64)
+        .map(view)
+        .collect();
+    Ok(Json(json!({ "requests": own })))
+}
+
+fn view(request: &Request) -> Value {
+    json!({
+        "requestId": request.request_id,
+        "username": request.username,
+        "note": request.note,
+        "status": request.status,
+        "createdAt": request.created_at,
+        "decidedAt": request.decided_at,
+        "botUserId": request.bot_user_id,
+        "pausedByKeeper": request.paused_by_keeper,
+        "pausedByOwner": request.paused_by_owner,
+        "retiredAt": request.retired_at,
+    })
+}
+
+async fn requests(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<Value>> {
+    require_owner(&state, &auth).await?;
+    let all = all(&state)?;
+    let mut rows = Vec::with_capacity(all.len());
+    for request in &all {
+        let member = request.member_user_id;
+        let mut row = view(request);
+        row["memberUserId"] = json!(member);
+        row["memberName"] = json!(state.wdb.get_user(member).await?.map(|user| user.username));
+        // Whether the member could keep an AI today.
+        row["memberInGoodStanding"] = json!(is_member_in_good_standing(&state, member).await?);
+        row["keptByMember"] = json!(all.iter().filter(|other| other.member_user_id == member && other.status == Status::Approved).count());
+        // A letter of another alphabet can look like a plain one.
+        row["nonAsciiCodepoints"] = json!(request.username.chars().filter(|c| !c.is_ascii()).map(|c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>());
+        rows.push(row);
+    }
+    Ok(Json(json!({ "requests": rows })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Which {
+    request_id: String,
+}
+
+fn not_open(refused: Refused) -> AppError {
+    match refused {
+        Refused::NotFound => AppError::NotFound("No such request".into()),
+        _ => AppError::Conflict("This request was already answered".into()),
+    }
+}
+
+async fn approve(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(which): Json<Which>) -> Result<Json<Value>> {
+    require_owner(&state, &auth).await?;
+    let stepup = stepup_header(&headers)?;
+    // As for every bot: no password can match it.
+    let dummy = bcrypt::hash(uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)?;
+    let actor = auth.user_id;
+    // The order of bot creation: names, then the owner's credentials.
+    let grants = super::invites::GRANTS.lock().await;
+    let made = state.owner_bot_operation_stepped_up(auth, stepup, move |state| async move {
+        // Two approvals at once: the second finds the request answered.
+        let _deciding = state.member_ais.deciding.lock().await;
+        let request = all(&state)?.into_iter().find(|request| request.request_id == which.request_id).ok_or_else(|| not_open(Refused::NotFound))?;
+        if request.status != Status::Open {
+            return Err(not_open(Refused::Decided));
+        }
+        if !is_member_in_good_standing(&state, request.member_user_id).await? {
+            return Err(AppError::Conflict("This member can no longer keep an AI".into()));
+        }
+        let name = request.username;
+        super::auth::refuse_taken_names(&state, &[(&name, "Username")]).await?;
+        let bot = state.wdb.create_user(&name, Some(&name.to_lowercase()), &dummy).await?;
+        // The key is dropped here, unseen.
+        state.bot_registry.create(bot).await?;
+        match state.member_ais.decide(&request.request_id, Some(bot), actor) {
+            Ok(Ok(())) => Ok((request.request_id, bot, name)),
+            failed => {
+                // Nobody has its key. Off as well, so that it is plain what it is.
+                if let Err(error) = state.bot_registry.disable(bot).await {
+                    tracing::error!(%error, bot, "an AI account of a failed approval could not be switched off");
+                }
+                if let Err(error) = failed {
+                    tracing::error!(%error, bot, "an approval could not be saved");
+                }
+                Err(AppError::Internal("The approval was not saved; the new AI account was switched off".into()))
+            }
+        }
+    }).await;
+    drop(grants);
+    let (request_id, bot, name) = made?;
+    state.bot_policy.record(AuditEvent::new(bot, "member_ai_approved").actor(actor)).await;
+    Ok(Json(json!({ "requestId": request_id, "botUserId": bot, "username": name })))
+}
+
+async fn deny(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Which>) -> Result<Json<Value>> {
+    require_owner(&state, &auth).await?;
+    let actor = auth.user_id;
+    state.owner_bot_operation(auth, move |state| async move {
+        let _deciding = state.member_ais.deciding.lock().await;
+        state.member_ais.decide(&which.request_id, None, actor).map_err(not_changed)?.map_err(not_open)?;
+        Ok(Json(json!({ "requestId": which.request_id, "status": Status::Denied })))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Pause {
+    bot_user_id: u64,
+    paused: bool,
+}
+
+/// The keeper and the owner each have a pause of their own, and the AI works only
+/// without either.
+async fn pause(State(state): State<Arc<AppState>>, auth: AuthUser, headers: HeaderMap, Json(change): Json<Pause>) -> Result<Json<Value>> {
+    require_member(&state, &auth).await?;
+    let stepup = if change.paused {
+        None
+    } else {
+        Some(stepup_header(&headers).map_err(|_| AppError::Unauthorized("Confirm your password again to resume this AI".into()))?)
+    };
+    let (actor, bot, paused) = (auth.user_id, change.bot_user_id, change.paused);
+    // What was let in before the pause has finished when this answers.
+    let membership = state.membership_gate.clone().write_owned().await;
+    let by_owner = state.keeper_bot_operation(auth, stepup, move |state| async move {
+        let _membership = membership;
+        let _deciding = state.member_ais.deciding.lock().await;
+        // The same answer for somebody else's AI and for none.
+        let not_yours = || AppError::NotFound("No such AI of yours".into());
+        state.member_ais.refresh();
+        let ai = state.member_ais.of(bot).map_err(|Unknown| unreadable())?.ok_or_else(not_yours)?;
+        let by_owner = ai.keeper as i64 != actor;
+        if by_owner && !state.is_owner(actor).await {
+            return Err(not_yours());
+        }
+        state.member_ais.pause(bot, by_owner, paused).map_err(not_changed)?.map_err(|refused| match refused {
+            Refused::Decided if by_owner => AppError::Conflict("This AI was already retired".into()),
+            _ => not_yours(),
+        })?;
+        Ok(by_owner)
+    }).await?;
+    let event = if paused { "member_ai_paused" } else { "member_ai_resumed" };
+    state.bot_policy.record(AuditEvent::new(bot, event).actor(actor)).await;
+    let ai = state.member_ais.all().ok().into_iter().flatten().find(|request| request.bot_user_id == Some(bot));
+    Ok(Json(json!({
+        "botUserId": bot,
+        "paused": paused,
+        "by": if by_owner { "owner" } else { "keeper" },
+        "pausedByKeeper": ai.as_ref().map(|ai| ai.paused_by_keeper),
+        "pausedByOwner": ai.as_ref().map(|ai| ai.paused_by_owner),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Retire {
+    bot_user_id: u64,
+}
+
+/// Only takes away, so it asks for no password. It works also while it cannot be
+/// read whose AI this is: then the AI is switched off and leaves its rooms, and
+/// the mark that says "retired" has to wait for the repair.
+async fn retire(State(state): State<Arc<AppState>>, auth: AuthUser, Json(which): Json<Retire>) -> Result<Json<Value>> {
+    require_owner(&state, &auth).await?;
+    let (actor, bot) = (auth.user_id, which.bot_user_id);
+    let membership = state.membership_gate.clone().write_owned().await;
+    let (rooms, marked) = state.owner_bot_operation(auth, move |state| async move {
+        let _membership = membership;
+        let _deciding = state.member_ais.deciding.lock().await;
+        if !state.bot_registry.is_bot(bot).await {
+            return Err(AppError::NotFound("No such AI".into()));
+        }
+        state.member_ais.refresh();
+        let known = match state.member_ais.of(bot) {
+            Ok(None) => return Err(AppError::NotFound("This is not a member's AI; switch it off instead".into())),
+            Ok(Some(ai)) if ai.retired => return Err(AppError::Conflict("This AI was already retired".into())),
+            Ok(Some(_)) => true,
+            Err(Unknown) => false,
+        };
+        // First its key, so that it has stopped whatever happens next.
+        state.bot_registry.disable(bot).await?;
+        let mut rooms = Vec::new();
+        for channel in state.wdb.list_channels(Some(bot)).await? {
+            if !crate::channel_access::is_conversation(channel.channel_kind) && take_out(&state, bot, &channel.channel_id).await? {
+                rooms.push(channel.channel_id);
+            }
+        }
+        if known {
+            state.member_ais.retire(bot).map_err(not_changed)?.map_err(|_| AppError::Conflict("This AI was already retired".into()))?;
+        }
+        Ok((rooms, known))
+    }).await?;
+    let event = if marked { "member_ai_retired" } else { "disabled" };
+    state.bot_policy.record(AuditEvent::new(bot, event).actor(actor)).await;
+    for room in &rooms {
+        state.bot_policy.record(AuditEvent::new(bot, "channel_revoked").channel(room).actor(actor)).await;
+    }
+    let mut answer = json!({ "botUserId": bot, "retired": marked, "switchedOff": true, "roomsLeft": rooms.len() });
+    if !marked {
+        answer["note"] = json!("The AI is switched off and out of its rooms. bot_requests.json cannot be read, so it is not marked as retired yet: retire it again after the repair");
+    }
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct TakeOut {
+    channel_id: String,
+    reason: String,
+}
+
+/// Staff take a member's AI out of a community room they can open themselves.
+/// Only a channel ban keeps it out: it can be let in again.
+pub(super) async fn remove_from_room(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(bot): Path<u64>, Json(input): Json<TakeOut>) -> Response {
+    let (actor, _) = match super::server_center::staff_auth(&headers, &state).await {
+        Ok(staff) => staff,
+        Err(response) => return response,
+    };
+    match take_out_as_staff(state, actor, bot, input).await {
+        Ok(removed) => Json(json!({ "removed": removed })).into_response(),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+async fn take_out_as_staff(state: Arc<AppState>, actor: i64, bot: u64, input: TakeOut) -> Result<bool> {
+    let reason = super::user::profile_text(&json!(input.reason), "Reason", 280, false).map_err(AppError::BadRequest)?;
+    if i64::try_from(bot).is_err() || !state.bot_registry.is_bot(bot).await {
+        return Err(AppError::NotFound("Not an AI account".into()));
+    }
+    // An id shaped like a private chat gets one answer, whether there is one or not.
+    let room = input.channel_id;
+    if crate::channel_access::is_private_chat_id(&state, &room).await? {
+        return Err(AppError::BadRequest("Staff have no power inside private chats".into()));
+    }
+    let membership = state.membership_gate.clone().write_owned().await;
+    let (worker, room_id) = (state.clone(), room.clone());
+    // A task of its own: a caller who hangs up leaves no half of it.
+    let removed = state.instance_operations.spawn(async move {
+        let _membership = membership;
+        // Asked under the gate, so the rank is that of this moment.
+        if let Some(refusal) = crate::member_ai::staff_refusal(&worker, actor, bot as i64).await {
+            return Err(match refusal {
+                StaffRefusal::Unknown => AppError::ServiceUnavailable(refusal.text().into()),
+                _ => AppError::Forbidden(refusal.text().into()),
+            });
+        }
+        crate::channel_access::require_access(&worker, actor, &room_id).await?;
+        take_out(&worker, bot, &room_id).await
+    }).await.map_err(|_| AppError::Internal("taking an AI out of a room failed".into()))??;
+    if removed {
+        state.bot_policy.record(AuditEvent::new(bot, "channel_revoked").channel(&room).actor(actor).reason(&reason)).await;
+    }
+    Ok(removed)
+}
