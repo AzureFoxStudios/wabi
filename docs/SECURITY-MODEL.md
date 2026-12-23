@@ -144,11 +144,12 @@ in [the plan](plans/2026-12-22-room-news.md); the tests are in
   Admin role. Other registered accounts get `lore-roles-changed {}`, and guests
   get nothing. The role catalogue leaves out what each role may do in Lore for
   everybody else.
+- **A closed parent is not named.** A visible room inside a closed one looks as if
+  it stood by itself, in the room list, on its own route and in the first live
+  state. A moderator who sorts such a room does not take it out of there
+  (`room_details_contract.rs`).
 - **What still shows:** positions of rooms have gaps where a hidden room stands,
-  in the room list as in the live event. Where a visible room stands inside a
-  closed one, the room list still carries the closed room's id as its parent
-  (folders are never closed, so this needs a room placed inside another room).
-  Saving the community roles sends every
+  in the room list as in the live event. Saving the community roles sends every
   account a signal with a number and no room. Whoever runs the machine reads
   everything.
 
@@ -779,6 +780,11 @@ Every JWT now carries a **`jti`** (unique ID) and the token is validated against
 the `RevocationStore` (`state.rs:120`) on every authenticated request
 (`auth_extractor.rs`). Revocation is persisted to `<data_dir>/revocations.json`.
 
+A live connection whose sign-in ends is cut at once, also when its owner has stopped
+reading and its outgoing queue is full: it leaves every room at once, and is closed when
+the queue has a free place or a ping stays unanswered (`cut_off` in `socketio/shared.rs`,
+audit branch only).
+
 Revocation kinds:
 - **single token** — by `jti` (`revoke_token_with_exp`).
 - **whole user** — `revoke_user(user_id)` force-logs out every token for that
@@ -1336,7 +1342,8 @@ plain links are on or off.
 - **The file is refused, not erased from the disk.** Whoever runs the machine can
   still read it, and backups keep it.
 - Messages that run out by retention, a cleared channel and a deleted account
-  close no file.
+  close no file. Whether running out should is an open question for the owner
+  ([small gaps, second round](plans/2026-12-23-small-gaps-2.md#9-files-of-messages-that-ran-out)).
 - A forward keeps the file open. When the last message with it is deleted by
   somebody who did not upload it to that room, the file stays open too.
 - In an encrypted room the server knows a message's files from the addresses it
