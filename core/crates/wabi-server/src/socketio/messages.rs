@@ -610,6 +610,14 @@ async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
     }
 }
 
+/// Whether a delete also erases the files, while the owner's rule is on. That
+/// cannot be undone, so a peer's delete only closes them, and so does one of
+/// staff in a room that is not known to be a community room.
+async fn may_erase_files(app: &AppState, deleter: i64, author: i64, community: bool) -> bool {
+    (author == deleter || community && app.outranks(deleter, author).await)
+        && app.deleted_message_files_are_erased().await == Some(true)
+}
+
 #[allow(dead_code)]
 async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: SocketIo) -> Option<DeletedMessage> {
     let channel_id = match cmd.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return None };
@@ -688,11 +696,8 @@ async fn on_delete_message(socket: SocketRef, cmd: Value, state: SioState, io: S
     // Without a known author no file can be matched, and none is.
     let author = author.filter(|_| !files.is_empty());
     let community = matches!(state.app.wdb.get_channel_kind(&channel_id).await.as_deref(), Some(kind) if kind != "dm" && kind != "group");
-    // Erasing cannot be undone: a peer's delete only closes the files, and so does
-    // one of staff in a room whose kind cannot be read.
     let erase = match author {
-        Some(author) => (author == user_id || community && state.app.outranks(user_id, author).await)
-            && state.app.deleted_message_files_are_erased().await == Some(true),
+        Some(author) => may_erase_files(&state.app, user_id, author, community).await,
         None => false,
     };
     let closing = author.map(|author| crate::upload_uses::Closing {

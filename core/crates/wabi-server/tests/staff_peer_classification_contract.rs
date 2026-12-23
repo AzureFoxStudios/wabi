@@ -159,9 +159,8 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks(", Peer("CommunityContent")),
     ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks_or_peer(", Peer("CommunityContent")),
     ("socketio/messages.rs", "on_delete_message", ".outranks(", Peer("CommunityContent")),
-    // Whether the delete may also erase the files: never for a peer.
-    ("socketio/messages.rs", "on_delete_message", ".outranks(", Strict),
     ("socketio/messages.rs", "on_delete_message", ".outranks_or_peer(", Peer("CommunityContent")),
+    ("socketio/messages.rs", "may_erase_files", ".outranks(", Strict),
     ("socketio/voice_channels.rs", "on_voice_channel_kick", "voice_moderator_outranks(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_deafen", ".outranks(", Peer("VoiceModeration")),
     ("socketio/voice_moderation.rs", "on_voice_deafen", "voice_moderator_outranks(", Peer("VoiceModeration")),
