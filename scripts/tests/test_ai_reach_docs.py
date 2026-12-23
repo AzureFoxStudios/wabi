@@ -18,7 +18,10 @@ class AiReachDocs(unittest.TestCase):
         text = text[begin:text.index("## Voice rooms", begin)]
         for words in ("### What a keeper decides", "**above the keeper**", "Can only turn things off", "Rooms they are really in",
                       "Word filters act on every AI's chat posts", "breakout room takes no AI along", "timed out or muted",
-                      "Files fetched by fingerprint", "does not cover AIs", "audit branch only"):
+                      "Files fetched by fingerprint", "audit branch only",
+                      # What admins may do to each other's AIs while the owner's switch is on, and what not.
+                      "the AI that another admin keeps", "what the owner placed stays the owner's", "server bans, sign-outs",
+                      "nobody reaches their own AI or an AI of the owner this way", "chosen by the agent, the owner can change it"):
             self.assertIn(words, text)
 
     def test_the_owners_switch(self):

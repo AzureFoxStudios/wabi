@@ -37,7 +37,6 @@
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
 	import { fileDropZone } from './chat/fileDropZone';
 	import ChatMessagesPane from './chat/ChatMessagesPane.svelte';
-	import { _ } from '$lib/i18n';
 	import { filterMessages } from './chat/search';
 	import { createHistoryReader } from '$lib/historyView';
 	import { isNearMessageBottom } from '$lib/messageViewport';
