@@ -1,7 +1,7 @@
 # Members' own AIs: design (round 8j, server side)
 
 Written on 23 December 2026, before building. Branch `claude/members-own-ai`. Not in `main`, not live.
-The screens of round 8k were added later on `claude/member-ai-screens`, see [the screens](#the-screens-round-8k). Built from the tasks `ai-7-*`, `ai-8-keeper-bot-operation`,
+The screens of round 8k were added later on `claude/member-ai-screens` and merged into the audit branch, see [the screens](#the-screens-round-8k). Built from the tasks `ai-7-*`, `ai-8-keeper-bot-operation`,
 `ai-8-keeper-pauses-ai`, `ai-9-*` and `ai-20-*` in
 `docs/audits/evidence/2026-12-authz/results/round8-build-order.json`.
 
