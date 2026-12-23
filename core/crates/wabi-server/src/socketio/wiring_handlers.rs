@@ -421,6 +421,8 @@ async fn close_rooms_after_role_change(state: &SioState, io: &SocketIo, user_id:
             evict_channel_user_seen(io, &state.app, &channel_id, user_id, seen).await;
         }
     }
+    crate::api::server_center::evict_inherited_voice_policy(io, &state.app, Some(user_id), seen).await;
+    leave_rooms_without_access(io, &state.app, user_id).await;
     refresh_unsure(io, seen);
     emit_staff_action(io, user_id, "channel-access-policy-updated", &json!({ "roleChangedUserId": user_id }));
 }
@@ -844,7 +846,13 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
         _ => false,
     };
     // Who sees the rooms until now, worked out before anybody has to wait.
-    let (rooms, seen) = if writer_wanted { rooms_before_relink(state, io, [channel_id.clone()]).await } else { (vec![], None) };
+    // A move can also close a room to AI accounts, whatever its kind.
+    let moves = settings.get("parentId").is_some_and(|parent| parent.is_string() || parent.is_null());
+    let admin = match socket.extensions.get::<SioIdentity>().filter(|handshake| !handshake.is_guest).map(|handshake| handshake.user_id) {
+        Some(user_id) if moves => state.app.is_admin(user_id).await,
+        _ => false,
+    };
+    let (rooms, seen) = if admin { rooms_before_relink(state, io, [channel_id.clone()]).await } else { (vec![], None) };
     let (_shared_membership, relink_membership) = if writer_wanted {
         (None, Some(state.app.membership_gate.write().await))
     } else {
@@ -1004,6 +1012,7 @@ pub async fn handle_update_channel_settings(socket: SocketRef, data: Value, stat
     }
     drop(relink_membership);
     crate::ai_spaces::after_moves(&state.app, ai_spaces, caller_id, seen.as_ref()).await;
+    if let (true, Some(seen)) = (relink, &seen) { emit_rooms_gained(io, &state.app, seen, &rooms).await; }
 
     let mut payload = json!({
         "channelId": channel_id,

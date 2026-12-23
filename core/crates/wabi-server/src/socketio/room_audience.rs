@@ -108,14 +108,30 @@ pub async fn emit_to_viewers_of_change(
     }
 }
 
+/// Rooms that opened to somebody because voice rooms moved: their app does not
+/// know them yet, so it is told once to ask for its list.
+async fn emit_rooms_gained(io: &SocketIo, state: &AppState, before: &RoomsSeen, rooms: &[String]) {
+    let after = rooms_seen(state, io, None, rooms.to_vec()).await;
+    for device in io.sockets() {
+        let Some(user_id) = device.extensions.get::<SioIdentity>().map(|identity| identity.user_id) else { continue };
+        let gained = rooms.iter().find(|room| before.sight(user_id, room) == Sight::Hidden && after.sight(user_id, room) == Sight::Seen);
+        if let Some(room) = gained { let _ = device.emit("channel-access-policy-updated", &json!({ "channelId": room })); }
+    }
+}
+
 /// `channels-reordered` for each device but the caller's: only the rooms its
 /// account sees, and nothing when none of those is in `moved`. The owner gets
 /// the whole batch.
+///
+/// Where a room stands inside one the account does not see, `parentId` is left
+/// out: apps then keep what they have. A null would say that it stands at the
+/// top, and a moderator's app sends that back with its next sorting. If such a
+/// room moved, the app is asked to load its list.
 async fn emit_channels_reordered(
     io: &SocketIo, state: &AppState, seen: &RoomsSeen, skip_socket: Option<&str>, entries: &[Value], moved: &HashSet<String>,
 ) {
     let owner = *state.owner_user_id.read().await;
-    let mut payloads: HashMap<i64, Option<Value>> = HashMap::new();
+    let mut payloads: HashMap<i64, Option<(Value, bool)>> = HashMap::new();
     for device in io.sockets() {
         if skip_socket.is_some_and(|skip| device.id.to_string() == skip) { continue; }
         let Some(user_id) = device.extensions.get::<SioIdentity>().map(|identity| identity.user_id) else { continue };
@@ -128,12 +144,17 @@ async fn emit_channels_reordered(
             let sees = |id: &Value| id.as_str().is_some_and(|id| seen.sight(user_id, id) == Sight::Seen);
             let mut rooms: Vec<Value> = entries.iter().filter(|entry| sees(&entry["id"])).cloned().collect();
             if !rooms.iter().any(|entry| entry["id"].as_str().is_some_and(|id| moved.contains(id))) { return None; }
-            for entry in rooms.iter_mut().filter(|entry| !sees(&entry["parentId"])) {
-                entry["parentId"] = Value::Null;
+            let mut reload = false;
+            for entry in rooms.iter_mut().filter(|entry| !entry["parentId"].is_null() && !sees(&entry["parentId"])) {
+                reload |= entry["id"].as_str().is_some_and(|id| moved.contains(id));
+                if let Some(entry) = entry.as_object_mut() { entry.remove("parentId"); }
             }
-            Some(json!({ "channels": rooms }))
+            Some((json!({ "channels": rooms }), reload))
         });
-        if let Some(payload) = payload { let _ = device.emit("channels-reordered", payload); }
+        if let Some((payload, reload)) = payload {
+            let _ = device.emit("channels-reordered", &*payload);
+            if *reload { emit_bare_refresh(&device); }
+        }
     }
 }
 

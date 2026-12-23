@@ -265,7 +265,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
             return;
         }
     }
-    let seen = match seen { Some(seen) => seen, None => rooms_seen(&state.app, &io, None, rooms).await };
+    let seen = match seen { Some(seen) => seen, None => rooms_seen(&state.app, &io, None, rooms.clone()).await };
     // Held from the loop check through the last write: an opposing move from
     // another socket must check against this batch's tree, not the one before.
     let tree = state.app.channel_tree_lock.lock().await;
@@ -354,10 +354,12 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
         })
     }).collect();
 
-    let _ = socket.emit("channels-reordered", &json!({"channels": reordered}));
     drop(_shared_membership);
     // The caller sees every room it sent. Everybody else hears of their own.
     // Only a voice link changes who sees a room, so only then is it asked again.
+    if !relinked.is_empty() { emit_rooms_gained(&io, &state.app, &seen, &rooms).await; }
     let sees = if relinked.is_empty() { seen } else { seen_after_change(seen, &state.app, &io, breakout_ids(&state.app).await.into_iter().chain(relinked)).await };
     emit_channels_reordered(&io, &state.app, &sees, Some(&socket.id.to_string()), &reordered, &moved).await;
+    // Last, so that its answer means everybody was told.
+    let _ = socket.emit("channels-reordered", &json!({"channels": reordered}));
 }

@@ -997,7 +997,7 @@ pub(crate) async fn announce_ai_spaces(
             Ok(bots) => for (bot, name) in bots {
                 state.bot_policy.record(crate::bot_policy::AuditEvent::new(bot, event).channel(room).actor(actor)).await;
                 if let (crate::ai_spaces::SpaceMode::Human, Some(io)) = (now.mode, state.socket_io()) {
-                    crate::socketio::evict_channel_user(&io, state, room, bot as i64).await;
+                    crate::socketio::evict_ai_account(&io, state, room, bot as i64, seen).await;
                 }
                 affected.insert(bot, name);
             },
@@ -2001,6 +2001,14 @@ async fn apply_report_action(
         }
     }
 
+    // Who is banned a second time, or from a room that is closed to them, does
+    // not see it: note that before the ban.
+    let io = state.socket_io();
+    let seen = if matches!(input.kind, CaseActionKind::ChannelBan) {
+        let mut rooms = vec![report.channel_id.clone()];
+        rooms.extend(crate::socketio::breakout_ids(&state).await);
+        crate::socketio::note_rooms(&state, &io, Some(target_user_id), &rooms).await
+    } else { None };
     let mut lifted = 0;
     let mut result = match input.kind {
             CaseActionKind::ServerBan => blacklist.add_user(target_user_id, &reason, None).await,
@@ -2041,7 +2049,10 @@ async fn apply_report_action(
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::ChannelBan) {
         crate::api::livekit_removal::channel_banned(&state, target_user_id, &report.channel_id);
-        if let Some(io) = state.socket_io() { crate::socketio::evict_channel_user(&io, &state, &report.channel_id, target_user_id).await; }
+        if let (Some(io), Some(seen)) = (&io, &seen) {
+            crate::socketio::evict_channel_user_seen(io, &state, &report.channel_id, target_user_id, seen).await;
+            crate::socketio::refresh_unsure(io, seen);
+        }
     }
     if result.is_ok() && matches!(action.kind, CaseActionKind::LiftChannelBan) {
         crate::api::livekit_removal::channel_ban_lifted(&state, target_user_id, &report.channel_id);

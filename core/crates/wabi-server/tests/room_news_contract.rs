@@ -287,7 +287,10 @@ async fn a_voice_room_moved_under_another_is_revoked_only_from_people_who_had_it
     all.of("owner").emit("update-channel-settings", settings(json!(null))).await;
     all.of("owner").event("channel-settings-updated").await;
     let updated = json!(["channel-updated", {"channelId": loose, "id": loose}]);
-    all.heard_exactly("moved out", &[(&EVERYBODY, vec![updated.clone()])]).await;
+    // Whoever could not see it so far is also told to load the list again.
+    all.heard_exactly("moved out", &[
+        (&EVERYBODY, vec![updated.clone()]), (&["moderator", "holder", "bot", "ai"], vec![policy(&loose)]),
+    ]).await;
     all.of("owner").emit("update-channel-settings", settings(json!(staff))).await;
     all.of("owner").event("channel-settings-updated").await;
     all.heard_exactly("moved under the staff room", &[

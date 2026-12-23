@@ -34,6 +34,28 @@ pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Changes that are being stored: somebody may read them a moment before
+/// `changed` counts them, so no note holds meanwhile.
+static STORING: AtomicU64 = AtomicU64::new(0);
+
+/// Held from before a change is stored until it can be read, also when the
+/// request is given up in between.
+pub(crate) struct Storing;
+
+impl Storing {
+    pub(crate) fn begin() -> Self {
+        STORING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Storing {
+    fn drop(&mut self) {
+        changed();
+        STORING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Stored events that `channel_access::shown_in_room_list` depends on.
 pub(crate) fn concerns(event_type: &str) -> bool {
     matches!(
@@ -104,7 +126,7 @@ impl RoomsSeen {
     /// Whether nothing changed since that could make this note wrong for these
     /// rooms.
     pub(crate) fn holds_for(&self, rooms: &[String]) -> bool {
-        self.revision == current() && rooms.iter().all(|room| self.asked.contains(room))
+        STORING.load(Ordering::SeqCst) == 0 && self.revision == current() && rooms.iter().all(|room| self.asked.contains(room))
     }
 
     /// These answers, and for every room they leave out those of `before`.

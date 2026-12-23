@@ -576,6 +576,7 @@ async fn delete_channel(
                 // Deeper rooms keep theirs: a breakout stays under its voice
                 // room, whose membership and bans still guard it.
                 let mut moved_out = Vec::new();
+                let mut failed = None;
                 for channel_id in deleted_ids.iter().skip(1) {
                     let direct_child = all_channels.iter().any(|channel| {
                         channel.channel_id == *channel_id
@@ -585,14 +586,18 @@ async fn delete_channel(
                     if !direct_child {
                         continue;
                     }
-                    state
+                    if let Err(error) = state
                         .wdb
                         .update_channel(
                             channel_id,
                             &serde_json::json!({ "parent_id": null, "position": root_position }),
                             auth.user_id as u64,
                         )
-                        .await?;
+                        .await
+                    {
+                        failed = Some(error);
+                        break;
+                    }
                     moved_out.push((channel_id.clone(), root_position));
                     root_position += 1;
                 }
@@ -600,9 +605,12 @@ async fn delete_channel(
                 if let (Some(io), Some(seen)) = (&io, &seen) {
                     crate::socketio::emit_rooms_moved_out(io, &state, seen, &moved_out).await;
                 }
+                if let Some(error) = failed {
+                    return Err(error.into());
+                }
                 deleted_ids.truncate(1);
             }
-            let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None).await;
+            let guests_saw = crate::socketio::guests_sharing(&state, &deleted_ids, None, &Default::default()).await;
             // Innermost first: should one fail, no room is left without its parent.
             let mut failed = None;
             let mut gone = std::collections::HashSet::new();

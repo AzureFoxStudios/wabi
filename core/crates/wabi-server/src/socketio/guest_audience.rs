@@ -162,18 +162,23 @@ async fn member_views_with_presence(state: &SioState, members: &HashSet<i64>) ->
 
 /// Whom each connected guest shares these rooms with. Before they lose a room,
 /// or right after; `announce_hidden_since` then looks who is still shared.
-pub(crate) async fn guests_sharing(app: &AppState, channel_ids: &[String], lost_by: Option<i64>) -> HashMap<i64, HashSet<i64>> {
+/// A guest that does not see a room is left out, or it would learn who is in
+/// it: `had` names the guests that lost it only now.
+pub(crate) async fn guests_sharing(
+    app: &AppState, channel_ids: &[String], lost_by: Option<i64>, had: &HashSet<(i64, String)>,
+) -> HashMap<i64, HashSet<i64>> {
     let mut sharing: HashMap<i64, HashSet<i64>> = HashMap::new();
     let (Some(io), Some(blacklist)) = (app.socket_io(), app.get_blacklist().await) else { return sharing };
     let guests = connected_guests(&io);
     if guests.is_empty() { return sharing; }
     for channel_id in channel_ids {
         let Ok(members) = app.wdb.list_channel_members(channel_id).await else { continue };
+        let Ok(Some(channel)) = app.wdb.get_channel(channel_id).await else { continue };
         let mut people: HashSet<i64> = members.iter().map(|member| member.user_id as i64).collect();
         people.extend(lost_by);
         for guest in guests.intersection(&people) {
-            // A guest banned from the room earlier learns nothing new about it.
-            if lost_by != Some(*guest) && blacklist.is_channel_banned(channel_id, *guest).await.is_some() { continue; }
+            if !had.contains(&(*guest, channel_id.clone()))
+                && !matches!(crate::channel_access::shown_in_room_list(app, &blacklist, *guest, &channel).await, Ok(true)) { continue; }
             sharing.entry(*guest).or_default().extend(&people);
         }
     }
@@ -208,12 +213,12 @@ async fn send_hidden(app: &AppState, io: &SocketIo, guest: i64, candidates: Hash
 /// Runs on its own, because callers may hold locks that room access reads.
 /// `lost_by` is the account that lost it, or `None` when a gate closed it to
 /// everyone who lacks the role.
-pub(crate) fn announce_hidden_after_loss(app: &AppState, channel_ids: Vec<String>, lost_by: Option<i64>) {
+pub(crate) fn announce_hidden_after_loss(app: &AppState, channel_ids: Vec<String>, lost_by: Option<i64>, had: HashSet<(i64, String)>) {
     let (Some(state), Some(io)) = (live_state(app), app.socket_io()) else { return };
     if connected_guests(&io).is_empty() { return; }
     let operations = state.app.instance_operations.clone();
     operations.spawn(async move {
-        for (guest, people) in guests_sharing(&state.app, &channel_ids, lost_by).await {
+        for (guest, people) in guests_sharing(&state.app, &channel_ids, lost_by, &had).await {
             send_hidden(&state.app, &io, guest, people).await;
         }
     });

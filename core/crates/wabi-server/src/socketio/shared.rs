@@ -78,6 +78,8 @@ async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_i
         })
     };
     let root_was_open = was_open(channel_id, None, &mut unsure).await;
+    let mut had = HashSet::from([(user_id, channel_id.to_string())]);
+    if !root_was_open { had.clear(); }
     evict_channel_user_rooms(io, state, channel_id, user_id, root_was_open).await;
     // Existing breakouts inherit a Voice parent's policy (channel_role_allows),
     // so a parent ban must also revoke their receive rooms. Fail closed for
@@ -107,6 +109,7 @@ async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_i
             if !matches!(crate::channel_access::channel_role_allows(state, user_id, &child.channel_id).await, Ok(true)) {
                 evicted.insert(child.channel_id.clone());
                 let child_was_open = was_open(&child.channel_id, Some((&parent, parent_was_open)), &mut unsure).await;
+                if child_was_open { had.insert((user_id, child.channel_id.clone())); }
                 evict_channel_user_rooms(io, state, &child.channel_id, user_id, child_was_open).await;
                 pending.push((child.channel_id.clone(), child_was_open));
             }
@@ -117,7 +120,44 @@ async fn evict_account(io: &SocketIo, state: &AppState, channel_id: &str, user_i
             if device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { emit_bare_refresh(&device); }
         }
     }
-    announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id));
+    announce_hidden_after_loss(state, evicted.into_iter().collect(), Some(user_id), had);
+}
+
+/// A room became a human space: an AI account's devices leave it. The people
+/// in it, and a game they play, are not touched. It is told only when it saw
+/// the room; `None` when the caller tells every account to refresh.
+pub async fn evict_ai_account(io: &SocketIo, state: &AppState, channel_id: &str, bot: i64, before: Option<&RoomsSeen>) {
+    if !io.sockets().iter().any(|device| device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == bot)) { return; }
+    close_channel_for_user(io, state, channel_id, bot, false, before.is_some_and(|before| before.tell_lost(bot, channel_id))).await;
+}
+
+/// Everything this person still receives and may no longer open: a former
+/// admin was let into rooms without joining them. Rooms that stay in the room
+/// list are not announced as lost; the person can join them.
+async fn leave_rooms_without_access(io: &SocketIo, state: &AppState, user_id: i64) {
+    let mut rooms: HashSet<String> = HashSet::new();
+    for device in io.sockets() {
+        if !device.extensions.get::<SioIdentity>().is_some_and(|identity| identity.user_id == user_id) { continue; }
+        for room in device.rooms() {
+            rooms.insert(match room.strip_prefix("wb:") {
+                Some(board) => board_to_channel_id(board).to_string(),
+                None => room.strip_prefix("wabidb-call-channel:").or(room.strip_prefix("game:")).unwrap_or(&room).to_string(),
+            });
+        }
+    }
+    let roster = state.voice_channels.read().expect("voice roster handle lock poisoned").clone()
+        .and_then(|voice| voice.downcast_ref::<VoiceChannels>().cloned());
+    if let Some(roster) = roster {
+        let stable = format!("user-{user_id}");
+        rooms.extend(roster.read().await.iter().filter(|(_, people)| people.iter().any(|p| p.stable_id == stable)).map(|(id, _)| id.clone()));
+    }
+    for room in rooms {
+        // Not every live room is a channel: `user-…` and the device's own are not.
+        if matches!(state.wdb.get_channel(&room).await, Ok(None)) { continue; }
+        if crate::channel_access::require_access(state, user_id, &room).await.is_err() {
+            close_channel_for_user(io, state, &room, user_id, false, false).await;
+        }
+    }
 }
 
 /// Remove an account's sockets from one channel's realtime rooms. The devices
@@ -126,9 +166,9 @@ async fn evict_channel_user_rooms(io: &SocketIo, state: &AppState, channel_id: &
     close_channel_for_user(io, state, channel_id, user_id, true, announce).await;
 }
 
-/// `evict_channel_user_rooms`; `revoked` is false when the person deleted a DM
-/// themself, and nobody took the access away.
-async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, revoked: bool, announce: bool) {
+/// `evict_channel_user_rooms`; `end_games` is false when nobody was thrown out,
+/// as when the person deleted a DM themself: the others play on.
+async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &str, user_id: i64, end_games: bool, announce: bool) {
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
@@ -143,10 +183,8 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
             crate::api::voice_policy::remove_admission(&state.config.data_dir, channel_id, &device.id.to_string());
             crate::api::voice_self_state::remove(channel_id, &device.id.to_string());
             evict_channel_whiteboards(&device, channel_id);
-            if revoked {
-                evict_channel_games(channel_id);
-                if announce { let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id })); }
-            }
+            if end_games { evict_channel_games(channel_id); }
+            if announce { let _ = device.emit("channel-access-revoked", &json!({ "channelId": channel_id })); }
         }
     }
     // A banned account leaves a group call in progress as group removal does:
@@ -184,7 +222,9 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
 pub async fn evict_channel_disallowed(io: &SocketIo, state: &AppState, channel_id: &str, before: &RoomsSeen) {
     // Members who are not connected lose the room too, so this does not wait
     // for the devices below. It runs on its own.
-    announce_hidden_after_loss(state, vec![channel_id.to_string()], None);
+    let had = connected_guests(io).into_iter()
+        .filter(|guest| before.sight(*guest, channel_id) == Sight::Seen).map(|guest| (guest, channel_id.to_string())).collect();
+    announce_hidden_after_loss(state, vec![channel_id.to_string()], None, had);
     // The same save may have opened the room to people it was closed to.
     announce_room_shared_again(state, channel_id);
     let media_room = format!("wabidb-call-channel:{channel_id}");

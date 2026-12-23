@@ -6533,8 +6533,8 @@ async fn unlinking_a_breakout_cannot_shed_a_main_room_mute() {
         assert_ne!(stored.name, "renamed", "a refused request changed the room");
         // Only reordering, with the same parent, is not an unlink.
         admin_c.emit("reorder-channels", json!({"channels": [{"id": child, "position": 1, "parentId": parent}]})).await;
-        // The sender hears its own reorder twice.
-        for _ in 0..2 { reordered(&mut admin_c, &child, json!(parent)).await; }
+        // The sender hears its own reorder once; everybody else hears of their rooms.
+        reordered(&mut admin_c, &child, json!(parent)).await;
         if deafen { state.wdb.undeafen_user(&parent, owner, admin).await.unwrap(); }
         else { state.wdb.unmute_user(&parent, owner, admin).await.unwrap(); }
     }
