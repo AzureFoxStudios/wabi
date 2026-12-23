@@ -748,6 +748,10 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                             .cloned()
                             .collect()
                     };
+                    // Said at the start; not again for every room.
+                    if state.seen_files.waits_for("channel_retention.json") {
+                        return;
+                    }
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
                         if let Err(error) = api::retention_policy::sweep_expired_channel(

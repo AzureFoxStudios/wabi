@@ -254,3 +254,8 @@ a handover and no way to lock the owner out. It proved five smaller things, all 
 - A blocked address was not recognised in its IPv6 spelling (`::ffff:…`) (older).
 
 Left: a crash in the moment between storing a new hidden room and its role leaves it open (read, not tried; in `SECURITY-MODEL.md`).
+
+A second look at these repairs found four small leftovers, repaired the same way: a deleted hidden room was named again by a stored file or a Lore link;
+people lost the name of their own upload once they were out of its room; an attempt to put a file into Lore told that a chat is linked
+to a hidden room; and a moderator could check a guess about which hidden room one of their rooms stands in. Since then a list of moved rooms with one room in
+it that the sender is not shown is refused as a whole. Two older tests let a moderator move such rooms; they now use somebody who sees them.

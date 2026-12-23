@@ -3,6 +3,7 @@
 // Real browser pages, made-up cameras and microphones and an empty server of its own.
 //   node scripts/group-call-walk-browser-smoke.mjs
 // WABI_CALL_TEST_TRANSPORT picks the Call route of everybody (default: auto, as in a new app).
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
@@ -14,7 +15,7 @@ try {
 	const ann = await person('team_ann'), bob = await person('team_bob'), cat = await person('team_cat'), dan = await person('team_dan');
 	const team = [ann, bob, cat];
 	const { channelId } = await ann.request('create-group', { groupName: 'Walk group', userIds: [bob.stable, cat.stable, dan.stable] }, 'group-operation-result');
-	const start = (one, video = false) => one.call('startGroupCall', channelId, 'Walk group', video, { invitees: everybody.filter((other) => other !== one).map((other) => ({ stableUserId: other.stable, username: other.name })) });
+	const start = (one, video = false) => one.call('startGroupCall', channelId, 'Walk group', video, { invitees: [...new Map(everybody.map((other) => [other.stable, other.name]))].filter(([id]) => id !== one.stable).map(([stableUserId, username]) => ({ stableUserId, username })) });
 	const inCall = (one, why) => state(one, { inCall: true, mode: 'group', session: `group:${channelId}` }, why);
 	const hears = (one, others, why) => Promise.all(others.map((other) => one.hearsInGroup(other, true, why)));
 	for (const one of [...team, dan]) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => {
@@ -38,6 +39,27 @@ try {
 		await state(bob, { incoming: ann.stable }, 'who still rings');
 		await ann.hangUp(); await lab.ended(ann);
 		for (const one of [bob, cat]) await quiet(one, 'after ann hung up');
+	});
+	await step('somebody leaves while another one is still asked for the microphone: they do not come back on screen', async () => {
+		await start(ann);
+		for (const one of [bob, cat, dan]) await ringing(one, ann);
+		await decline(bob); await dan.answer();
+		for (const one of [ann, dan]) await inCall(one, 'after dan answered');
+		await cat.page.evaluate(() => {
+			const media = navigator.mediaDevices, ask = media.getUserMedia.bind(media);
+			media.getUserMedia = async (...wanted) => { await new Promise((allow) => { window.__allow = allow; }); media.getUserMedia = ask; return ask(...wanted); };
+		});
+		await cat.answer();
+		await until('cat is asked for the microphone', () => cat.page.evaluate(() => Boolean(window.__allow)));
+		await until('dan reaches out to cat', () => dan.page.evaluate(() => window.__peers.some((pc) => pc.signalingState === 'have-local-offer')));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await dan.hangUp(); await lab.ended(dan);
+		await until('ann sees dan leave', async () => !(await ann.inGroup(channelId)).includes(dan.stable) || await ann.inGroup(channelId));
+		await cat.page.evaluate(() => window.__allow());
+		await inCall(cat, 'after allowing the microphone');
+		await cat.hearsInGroup(ann, true, 'after allowing the microphone'); await ann.hearsInGroup(cat, true, 'after cat came in');
+		for (const one of [ann, cat]) assert.ok(!(await one.inGroup(channelId)).includes(dan.stable), `${one.name} still shows dan`);
+		await cat.hangUp(); await ann.hangUp(); await lab.ended(ann, cat);
 	});
 	// Direct connections are addressed to a person, not a device, so with "Direct only" two devices of one
 	// person cannot both be in a group call. That was so before; it is written down, not tried.

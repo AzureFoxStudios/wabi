@@ -210,18 +210,17 @@ async fn with_hidden_parents(state: &SioState, user_id: i64, channels: &[Value])
 }
 
 /// Whether every room in the list, and every new place in the tree, are ones this person
-/// is shown. A parent that only repeats where a room stands is not asked about: it may be
-/// one that `with_hidden_parents` filled in.
-async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Value]) -> bool {
+/// is shown. Only a parent that `with_hidden_parents` filled in, of the rooms in `filled_in`,
+/// is not asked about; one that is gone is for the other checks.
+async fn moves_only_what_is_shown(state: &SioState, user_id: i64, channels: &[Value], filled_in: &HashSet<String>) -> bool {
     let Some(blacklist) = state.app.get_blacklist().await else { return false };
     for entry in channels {
         let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
         // One that is not there is for the other checks.
         let Ok(Some(channel)) = state.app.wdb.get_channel(id).await else { continue };
         let parent = entry.get("parentId").and_then(Value::as_str);
-        let moved = parent != channel.parent_id.as_deref();
         let mut concerned = vec![channel];
-        if let Some(parent) = parent.filter(|_| moved) {
+        if let Some(parent) = parent.filter(|_| !filled_in.contains(id)) {
             concerned.extend(state.app.wdb.get_channel(parent).await.ok().flatten());
         }
         for channel in &concerned {
@@ -275,7 +274,7 @@ async fn on_reorder_channels(socket: SocketRef, data: Value, state: SioState, io
     };
     let seen = match seen { Some(seen) => Some(confirm_seen(seen, &state.app, &io, &rooms).await), None => None };
     let (shared_only, relinked) = reorder_batch_links(&state, channels).await;
-    let shown = moves_only_what_is_shown(&state, asked_by, channels).await;
+    let shown = moves_only_what_is_shown(&state, asked_by, channels, &parents_not_shown).await;
 
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let caller_id = identity.user_id;
