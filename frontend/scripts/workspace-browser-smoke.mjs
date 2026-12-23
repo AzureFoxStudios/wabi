@@ -168,8 +168,11 @@ try {
 		await moreMenu.waitFor({ state: 'hidden' });
 		assert.equal(await more.getAttribute('aria-expanded'), 'false', 'outside press dismisses More');
 		await more.click();
+		await moreMenu.waitFor();
+		await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]')); // the menu takes focus
 		await page.screenshot({ path: `${scratch}/more-desktop.png` });
 		await page.keyboard.press('Escape');
+		await moreMenu.waitFor({ state: 'hidden' }); // it covers the bar while it is open
 		const callsTab = folio.locator('[role="tab"][data-view="voice"]');
 		const hoverBounds = await callsTab.boundingBox();
 		await callsTab.hover();
@@ -225,6 +228,8 @@ try {
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await page.evaluate(async () => (await import('/src/lib/theme/themeStore.ts')).themeStore.setThemeId('light'));
 		await more.click();
+		await moreMenu.waitFor();
+		await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'));
 		await page.screenshot({ path: `${scratch}/more-light.png` });
 		assert.ok(await more.evaluate(node => getComputedStyle(node).transitionDuration.split(',').every(duration => parseFloat(duration) <= 0.001)), 'reduced motion honored (including the global near-zero override)');
 		await page.keyboard.press('Escape');
@@ -260,6 +265,13 @@ try {
 	console.log(JSON.stringify({ status: 'passed', evidence: scratch, parts: requested.length ? requested : Object.keys(parts) }));
 } catch (error) {
 	await page?.screenshot({ path: `${scratch}/failure.png` }).catch(() => {});
+	// What could have taken a key or a press: an open menu, a visible tooltip, the focused element.
+	const seen = await page?.evaluate(() => ({
+		menus: [...document.querySelectorAll('[role="menu"]')].map((menu) => menu.getAttribute('aria-label')),
+		tooltips: [...document.querySelectorAll('.w-tip:not([hidden])')].map((tip) => tip.textContent),
+		focus: document.activeElement?.outerHTML.slice(0, 160)
+	})).catch(() => null);
+	console.error(`On screen: ${JSON.stringify(seen)}`);
 	console.error(`Evidence: ${scratch}`);
 	throw error;
 } finally {
