@@ -6,7 +6,7 @@ export async function runComposerSettingsChecks(page) {
   await choose('chat');
   const composer = page.locator('.chat-container .composer__input');
   await composer.fill('Unsent draft survives workspace navigation');
-  await page.locator('.chat-container .composer input[type="file"]').setInputFiles({ name: 'draft-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Local disposable draft') });
+  await page.locator('.chat-container .composer input[type="file"]:not([data-media-input])').setInputFiles({ name: 'draft-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Local disposable draft') });
   await page.locator('.staged-file__name').filter({ hasText: 'draft-fixture.txt' }).waitFor();
   for (const label of ['planner', 'notes', 'files', 'project', 'whiteboard', 'calls']) {
     await choose(label); await choose('chat');
