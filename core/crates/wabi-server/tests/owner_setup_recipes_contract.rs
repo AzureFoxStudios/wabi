@@ -26,24 +26,34 @@ async fn rules(s: &Server) -> Map<String, Value> {
 
 struct Step {
     rule: String,
+    method: String,
     path: String,
     bodies: Map<String, Value>,
     with_password: Vec<String>,
 }
 
 fn steps() -> Vec<Step> {
-    table()["steps"].as_array().unwrap().iter().map(|step| Step {
-        rule: step["ruleId"].as_str().unwrap().into(),
-        path: format!("/admin/policies/{}", step["policyKey"].as_str().unwrap()),
-        bodies: step["bodies"].as_object().unwrap().clone(),
-        with_password: serde_json::from_value(step["stepupFor"].clone()).unwrap(),
+    table()["steps"].as_array().unwrap().iter().map(|step| {
+        let rule: String = step["ruleId"].as_str().unwrap().into();
+        let (method, path) = match (step["policyKey"].as_str(), step["route"].as_object()) {
+            (Some(key), None) => ("POST".into(), format!("/admin/policies/{key}")),
+            (None, Some(route)) => (route["method"].as_str().unwrap().into(), route["path"].as_str().unwrap().into()),
+            _ => panic!("{rule} needs a policyKey or a route, and not both"),
+        };
+        Step {
+            rule,
+            method,
+            path,
+            bodies: step["bodies"].as_object().unwrap().clone(),
+            with_password: serde_json::from_value(step["stepupFor"].clone()).unwrap(),
+        }
     }).collect()
 }
 
 impl Step {
     async fn save(&self, s: &Server, who: u64, choice: &str, password: bool) -> StatusCode {
         let stepup = password.then(|| s.stepup(0));
-        s.call_stepped_up("POST", &self.path, &s.bearer(who), stepup.as_deref(), self.bodies[choice].clone()).await.0
+        s.call_stepped_up(&self.method, &self.path, &s.bearer(who), stepup.as_deref(), self.bodies[choice].clone()).await.0
     }
 
     async fn now(&self, s: &Server) -> Value {
@@ -120,7 +130,9 @@ async fn the_strict_side_is_what_the_server_does_without_its_file() {
     let mut strict = Map::new();
     for step in steps() {
         let s = Server::start().await;
-        std::fs::write(s.dir.path().join("admin_policies.json"), "not json").unwrap();
+        for file in ["admin_policies.json", "ai_spaces.json"] {
+            std::fs::write(s.dir.path().join(file), "not json").unwrap();
+        }
         let row = rules(&s).await.remove(&step.rule).unwrap();
         assert_eq!(row["state"], "unreadable", "{}", step.rule);
         assert!(row["values"].as_array().unwrap().contains(&row["value"]), "{}", step.rule);

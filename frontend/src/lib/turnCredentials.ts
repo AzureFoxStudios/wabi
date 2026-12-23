@@ -37,15 +37,21 @@ export function stunUrl(endpoint: TurnEndpoint): string | null {
 	return endpoint.useTurns ? null : `stun:${endpoint.server}:${endpoint.port}`;
 }
 
+/** `expiresAt` in the result is on this device's clock. The server says how many
+ * seconds the password lasts, so a device whose clock is wrong by hours neither throws a
+ * good password away nor keeps an old one. A server from before that field is read by its
+ * end time, as before. `nowSeconds` is when the question was asked. */
 export function readTurnCredentials(payload: unknown, nowSeconds: number): TurnCredential | null {
-	const turn = (payload as { turn?: Partial<TurnCredential> } | null)?.turn;
+	const turn = (payload as { turn?: Partial<TurnCredential> & { expiresInSeconds?: unknown } } | null)?.turn;
 	if (!turn) return null;
 	const endpoint = readTurnEndpoint(turn.server, turn.port, turn.useTurns);
 	if (!endpoint || typeof turn.username !== 'string' || !turn.username.trim() ||
 		typeof turn.credential !== 'string' || !turn.credential.trim() ||
-		typeof turn.expiresAt !== 'number' || !Number.isFinite(turn.expiresAt) ||
-		turn.expiresAt - nowSeconds <= REFRESH_SKEW_SECONDS) return null;
-	return { ...endpoint, username: turn.username, credential: turn.credential, expiresAt: turn.expiresAt };
+		typeof turn.expiresAt !== 'number' || !Number.isFinite(turn.expiresAt)) return null;
+	const lasts = turn.expiresInSeconds;
+	const expiresAt = typeof lasts === 'number' && Number.isFinite(lasts) && lasts > 0 ? nowSeconds + lasts : turn.expiresAt;
+	if (expiresAt - nowSeconds <= REFRESH_SKEW_SECONDS) return null;
+	return { ...endpoint, username: turn.username, credential: turn.credential, expiresAt };
 }
 
 function scopeKey(scope: TurnCredentialScope | null): string | null {
@@ -59,12 +65,15 @@ export function createTurnCredentialSource(deps: {
 	context: () => TurnCredentialScope | null;
 	request: (url: string, token: string, signal: AbortSignal) => Promise<Response>;
 	now?: () => number;
+	/** Seconds that only ever go forward; unlike `now`, nobody can set them back. */
+	uptime?: () => number;
 	timeoutMs?: number;
 }) {
 	const now = deps.now ?? (() => Date.now() / 1000);
+	const uptime = deps.uptime ?? (() => performance.now() / 1000);
 	let selectedKey: string | null = null;
 	let revision = 0;
-	let cached: TurnCredential | null = null;
+	let cached: { credential: TurnCredential; uptimeEnd: number } | null = null;
 	let flight: { revision: number; controller: AbortController; promise: Promise<void> } | null = null;
 	function reset() {
 		revision++;
@@ -80,7 +89,14 @@ export function createTurnCredentialSource(deps: {
 	}
 	function get(): TurnCredential | null {
 		reconcile();
-		return cached && cached.expiresAt - now() > REFRESH_SKEW_SECONDS ? { ...cached } : null;
+		// Both clocks: the uptime may stand still while a laptop sleeps, the other can be set back.
+		return cached && cached.credential.expiresAt - now() > REFRESH_SKEW_SECONDS && cached.uptimeEnd - uptime() > REFRESH_SKEW_SECONDS
+			? { ...cached.credential } : null;
+	}
+	/** Where the relay is, also after the password ran out: finding one's own address there needs none. */
+	function endpoint(): TurnEndpoint | null {
+		reconcile();
+		return cached ? { server: cached.credential.server, port: cached.credential.port, useTurns: cached.credential.useTurns } : null;
 	}
 	function prefetch(): Promise<void> {
 		const current = reconcile();
@@ -103,12 +119,15 @@ export function createTurnCredentialSource(deps: {
 		// Promise.race also bounds transports/fixtures that ignore AbortSignal.
 		const work = Promise.resolve().then(async () => {
 			if (controller.signal.aborted) return null;
+			const asked = now();
+			const uptimeAsked = uptime();
 			const response = await deps.request(url.href, scope.token, controller.signal);
-			return response.ok ? readTurnCredentials(await response.json(), now()) : null;
+			const credential = response.ok ? readTurnCredentials(await response.json(), asked) : null;
+			return credential && { credential, uptimeEnd: uptimeAsked + credential.expiresAt - asked };
 		});
-		const promise = Promise.race([work, cancelled]).then(credential => {
+		const promise = Promise.race([work, cancelled]).then(answer => {
 			reconcile();
-			if (!controller.signal.aborted && revision === capturedRevision && credential) cached = credential;
+			if (!controller.signal.aborted && revision === capturedRevision && answer) cached = answer;
 		}).catch(() => {
 			// Disabled TURN, denied credentials and outages retain the explicit static
 			// fallback, never another session's credential or a fabricated success.
@@ -120,5 +139,5 @@ export function createTurnCredentialSource(deps: {
 		flight = { revision: capturedRevision, controller, promise };
 		return promise;
 	}
-	return { get, prefetch, reconcile, invalidate: reset };
+	return { get, endpoint, prefetch, reconcile, invalidate: reset };
 }

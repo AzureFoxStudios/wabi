@@ -521,3 +521,148 @@ async fn lower_route_and_operator_limits_keep_413_after_json_budget_wrapping() {
         assert_eq!(polled.load(Ordering::SeqCst), 2);
     }
 }
+
+const MIB: usize = 1024 * 1024;
+
+/// A form whose one file is `megabytes` long and arrives a megabyte at a time.
+fn form_file(field: &str, megabytes: usize) -> (Body, Arc<AtomicUsize>) {
+    let mut chunks = vec![Bytes::from(format!(
+        "--edge\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"big.png\"\r\nContent-Type: image/png\r\n\r\n"
+    ))];
+    chunks.extend(std::iter::repeat_n(Bytes::from(vec![7u8; MIB]), megabytes));
+    chunks.push(Bytes::from_static(b"\r\n--edge--\r\n"));
+    streamed_bytes(chunks)
+}
+
+/// A file in a form is refused as soon as it is larger than its own limit. The
+/// rest is never read: the server's ceiling for a request is 50 GiB, and a form
+/// that is collected first and measured afterwards takes that much memory.
+#[tokio::test]
+async fn a_file_in_a_form_is_not_read_further_than_its_own_limit() {
+    let (_directory, state, app, token, uid) = authenticated_fixture(None).await;
+    let room = state
+        .wdb
+        .create_channel("pictures", wabidb::domain::ChannelKind::Text, uid, false)
+        .await
+        .unwrap();
+    for (path, field, limit) in [
+        ("/api/upload".to_owned(), "file", 25),
+        ("/api/upload-background-image".to_owned(), "backgroundImage", 25),
+        ("/api/upload-profile-media".to_owned(), "file", 10),
+        ("/api/upload-profile-picture".to_owned(), "profilePicture", 10),
+        (format!("/api/whiteboard/boards/channel:{room}/images"), "file", 10),
+        (format!("/api/whiteboard/boards/channel:{room}/fonts"), "font", 10),
+    ] {
+        let (body, polled) = form_file(field, 60);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(&path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "multipart/form-data; boundary=edge")
+                    .extension(peer())
+                    .body(body)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let answer = to_bytes(response.into_body(), 4096).await.unwrap();
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(
+            matches!(status, StatusCode::PAYLOAD_TOO_LARGE | StatusCode::BAD_REQUEST),
+            "{path}: {status} {answer}"
+        );
+        assert!(answer.contains(&format!("{limit} MB")), "{path} names its limit: {answer}");
+        let read = polled.load(Ordering::SeqCst);
+        assert!(read <= limit + 4, "{path} read {read} MB of a file that may have {limit}");
+    }
+    let stored = std::fs::read_dir(&state.config.uploads_dir)
+        .map(|entries| entries.filter(|entry| entry.as_ref().unwrap().path().is_file()).count())
+        .unwrap_or(0);
+    assert_eq!(stored, 0, "nothing of a refused file is kept");
+}
+
+fn bytes_under(directory: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else { return 0 };
+    entries
+        .map(|entry| entry.unwrap().path())
+        .map(|path| if path.is_dir() { bytes_under(&path) } else { path.metadata().map_or(0, |m| m.len()) })
+        .sum()
+}
+
+/// The shared file store takes files up to the operator's own ceiling, so it
+/// writes them to disk as they come in and never holds a whole one in memory.
+#[tokio::test]
+async fn a_shared_file_goes_to_disk_while_it_arrives_and_leaves_nothing_when_it_breaks_off() {
+    let (_directory, state, app, token, _uid) = authenticated_fixture(None).await;
+    let blobs = Path::new(&state.config.data_dir).join("blobs");
+    for breaks_off in [true, false] {
+        let on_disk = Arc::new(AtomicUsize::new(0));
+        let (seen, folder) = (Arc::clone(&on_disk), blobs.clone());
+        let body = Body::from_stream(futures::stream::iter(0..12u8).map(move |part| {
+            seen.fetch_max(bytes_under(&folder) as usize, Ordering::SeqCst);
+            if breaks_off && part == 11 {
+                return Err(std::io::Error::other("the sender went away"));
+            }
+            Ok(Bytes::from(vec![part; MIB]))
+        }));
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/blobs/upload?originalName=film.bin")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/octet-stream")
+                    .extension(peer())
+                    .body(body)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let answer = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(
+            on_disk.load(Ordering::SeqCst) >= 9 * MIB,
+            "only {} bytes were on disk before the last part came",
+            on_disk.load(Ordering::SeqCst)
+        );
+        if breaks_off {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(state.blob_registry.list_blobs().await.is_empty());
+            assert_eq!(bytes_under(&blobs), 0, "a file that broke off leaves nothing");
+        } else {
+            assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&answer));
+            let hash = serde_json::from_slice::<serde_json::Value>(&answer).unwrap()["hash"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let stored = std::fs::read(state.blob_registry.blob_path(&hash)).unwrap();
+            assert_eq!(stored.len(), 12 * MIB);
+            assert!(stored.chunks(MIB).zip(0u8..).all(|(part, n)| part.iter().all(|byte| *byte == n)));
+            assert_eq!(bytes_under(&blobs), 12 * MIB as u64, "and no second copy");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                let ordinary = blobs.join("ordinary");
+                std::fs::write(&ordinary, b"").unwrap();
+                assert_eq!(mode(&state.blob_registry.blob_path(&hash)), mode(&ordinary), "readable like any other file");
+            }
+        }
+    }
+}
+
+/// A server that is killed while a file arrives leaves a part of it behind.
+#[tokio::test]
+async fn an_unfinished_shared_file_is_gone_after_the_next_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let receiving = directory.path().join("blobs/.receiving");
+    std::fs::create_dir_all(&receiving).unwrap();
+    std::fs::write(receiving.join("part-left-behind"), vec![1u8; 4096]).unwrap();
+    let kept = directory.path().join("blobs/ab/abcdef");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, b"a stored file").unwrap();
+    let _state = AppState::new(config(directory.path(), None)).await.unwrap();
+    assert_eq!(bytes_under(&receiving), 0);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"a stored file");
+}

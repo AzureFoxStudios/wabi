@@ -58,7 +58,10 @@ class SetupDocs(unittest.TestCase):
         names = {
             "call_helper_machines": "Call helper machines", "report_handling": "Reports",
             "word_filters_for_admins": "Word filters on what admins write",
-            "guest_profile_images": "Guests' own picture and banner", "bot_blob_downloads": "Bot downloads by fingerprint",
+            "guest_profile_images": "Guests' own picture and banner",
+            "ai_spaces_default": "Rooms without their own AI setting",
+            "ai_space_marking": "Who may mark rooms as human or AI spaces",
+            "bot_blob_downloads": "Bot downloads by fingerprint",
         }
         self.assertEqual({rule for rule, value in strict.items() if fresh[rule] != value}, set(names))
         for name in names.values():

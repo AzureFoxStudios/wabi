@@ -139,14 +139,11 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(cmd): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move {
-                        let closing = {
-                            let _membership = s.app.membership_gate.clone().read_owned().await;
-                            on_delete_message(socket, cmd, s.clone(), io.clone()).await
-                        };
-                        // Without the gate: a ban waits for it, and everybody behind the ban.
-                        if let Some(closing) = closing { closing.finish(&s, &io).await }
-                    })
+                    let (state, live) = (s.clone(), io.clone());
+                    scoped_socket_event_then(s.app.instance_operations.clone(), socket.clone(), async move {
+                        let _membership = state.app.membership_gate.clone().read_owned().await;
+                        on_delete_message(socket, cmd, state.clone(), live).await
+                    }, move |closing| async move { closing.finish(&s, &io).await })
                 }
             });
 
@@ -306,7 +303,16 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move { let membership = s.app.membership_gate.clone().write_owned().await; on_delete_dm(socket, data, s, io, membership).await })
+                    let app = s.app.clone();
+                    scoped_socket_event_then(app.instance_operations.clone(), socket.clone(), async move {
+                        let _membership = s.app.membership_gate.clone().write_owned().await;
+                        on_delete_dm(socket, data, s, io).await
+                    }, move |channel_id| async move {
+                        // A big chat is erased in short turns, and everybody else gets on in between.
+                        if let Err(error) = crate::conversation_erase::finish_in_turns(&app, &channel_id).await {
+                            warn!("[sio] delete-dm: {} is not completely erased yet: {}", channel_id, error);
+                        }
+                    })
                 }
             });
 
@@ -485,13 +491,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move {
-                        let app = s.app.clone();
-                        let stored = { let _membership = app.membership_gate.clone().read_owned().await; on_add_emoji_reaction(socket, data, s, io).await };
-                        // A role reaction changes who may open rooms: it takes the gate as a writer, after the reader above is gone.
-                        if let Some(reaction) = stored {
-                            crate::api::server_center::apply_reaction_role(&app, reaction.user_id, &reaction.channel_id, &reaction.message_id, &reaction.emoji_id, true).await;
-                        }
+                    let app = s.app.clone();
+                    // A role reaction changes who may open rooms: it takes the gate as a writer, after the reader here is gone.
+                    scoped_socket_event_then(app.instance_operations.clone(), socket.clone(), async move {
+                        let _membership = s.app.membership_gate.clone().read_owned().await;
+                        on_add_emoji_reaction(socket, data, s, io).await
+                    }, move |reaction| async move {
+                        crate::api::server_center::apply_reaction_role(&app, reaction.user_id, &reaction.channel_id, &reaction.message_id, &reaction.emoji_id, true).await;
                     })
                 }
             });
@@ -500,13 +506,13 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 let s = state.clone(); let io = io.clone();
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
-                    scoped_socket_event(s.app.instance_operations.clone(), socket.clone(), async move {
-                        let app = s.app.clone();
-                        let stored = { let _membership = app.membership_gate.clone().read_owned().await; on_remove_emoji_reaction(socket, data, s, io).await };
-                        // A role reaction changes who may open rooms: it takes the gate as a writer, after the reader above is gone.
-                        if let Some(reaction) = stored {
-                            crate::api::server_center::apply_reaction_role(&app, reaction.user_id, &reaction.channel_id, &reaction.message_id, &reaction.emoji_id, false).await;
-                        }
+                    let app = s.app.clone();
+                    // A role reaction changes who may open rooms: it takes the gate as a writer, after the reader here is gone.
+                    scoped_socket_event_then(app.instance_operations.clone(), socket.clone(), async move {
+                        let _membership = s.app.membership_gate.clone().read_owned().await;
+                        on_remove_emoji_reaction(socket, data, s, io).await
+                    }, move |reaction| async move {
+                        crate::api::server_center::apply_reaction_role(&app, reaction.user_id, &reaction.channel_id, &reaction.message_id, &reaction.emoji_id, false).await;
                     })
                 }
             });

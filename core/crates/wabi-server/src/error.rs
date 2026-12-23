@@ -43,6 +43,10 @@ pub enum AppError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
+    /// More than this door takes. The text names the limit and is sent.
+    #[error("Too large: {0}")]
+    TooLarge(String),
+
     /// A check the answer depends on cannot be read right now. The text is sent.
     #[error("Unavailable: {0}")]
     ServiceUnavailable(String),
@@ -156,6 +160,7 @@ impl IntoResponse for AppError {
             Self::Forbidden(_) | Self::Restricted { .. } => "Forbidden",
             Self::NotFound(_) => "NotFound",
             Self::Conflict(_) => "Conflict",
+            Self::TooLarge(_) => "TooLarge",
             Self::ServiceUnavailable(_) => "ServiceUnavailable",
             Self::Jwt(_) => "Jwt",
             Self::Wdb(wabidb::error::WabiError::Validation { command, .. })
@@ -178,6 +183,7 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
+            AppError::TooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
             AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Jwt(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),
             AppError::Wdb(wabidb::error::WabiError::Validation { command, .. })

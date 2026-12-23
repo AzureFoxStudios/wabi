@@ -9,6 +9,7 @@ use crate::{
 };
 use axum::{
     extract::{Path, Query, State},
+    response::IntoResponse,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -34,14 +35,25 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .with_state(state)
 }
 
+/// The largest body read for a call request. A session description fits many
+/// times; the server's own limit for JSON is the same.
+const MAX_CALL_BODY: usize = 2 * 1024 * 1024;
+
 // Acquired once, before any per-session lock; includes reads and publication.
+// The whole body is here before that: somebody who never sends its last byte
+// would keep the gate, and with it every ban and everybody behind the ban.
 async fn membership_read(
     State(state): State<Arc<AppState>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let (parts, body) = request.into_parts();
+    let body = match axum::body::to_bytes(body, MAX_CALL_BODY).await {
+        Ok(body) => body,
+        Err(_) => return AppError::BadRequest("The request did not arrive whole, or is too large".into()).into_response(),
+    };
     let _membership = state.membership_gate.read().await;
-    next.run(request).await
+    next.run(axum::extract::Request::from_parts(parts, body.into())).await
 }
 
 #[derive(Deserialize)]

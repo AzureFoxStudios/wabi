@@ -3,6 +3,7 @@
 // language at desktop and phone width, and closing it when the server cannot note that. It starts empty
 // servers of its own with made-up accounts. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,9 +165,25 @@ try {
 	await status(second, 'guests', 'looked at');
 
 	// ---- The two editors ---------------------------------------------------------------------------
+	// What rooms are for AI accounts, and who may mark one, in the Bots part.
 	await tab(page, 'bots').click();
+	await panel(page).getByText('4 of 6: Bots and AI').waitFor();
+	const rooms = rule(page, 'Rooms without their own AI setting');
+	const marking = rule(page, 'Who may mark rooms as human or AI spaces');
+	const aiSpaces = async () => { const { body } = await api('/server-center/ai-spaces', { token: owner.token }); return [body.default, body.adminsMayMark]; };
+	assert.ok(await rooms.getByLabel('AI space').isChecked() && await marking.getByLabel('The owner and admins').isChecked(), 'both start on what holds today');
 	await button(page, 'Keep as it is, next part').click();
 	await status(page, 'bots', 'kept as it is');
+	assert.ok(!existsSync(join(server.data, 'ai_spaces.json')) && !('ai_space_marking' in await policies()), 'keeping it writes nothing');
+	await tab(page, 'bots').click();
+	await rooms.getByLabel('Human space').check();
+	await rooms.getByText('Every room without a mark of its own becomes a human space').waitFor();
+	await marking.getByLabel('The owner alone').check();
+	assert.deepEqual(await aiSpaces(), ['ai', true], 'nothing is saved by choosing');
+	await picture(page, 'desktop-4-ai-spaces');
+	await button(page, 'Save this part').click();
+	await status(page, 'bots', 'saved');
+	assert.deepEqual(await aiSpaces(), ['human', false]);
 	assert.equal(await focused(page), '5 of 6: Rules for members');
 	await panel(page).locator('textarea').fill('Be kind to each other.');
 	await status(page, 'rules', 'not saved yet');
@@ -204,7 +221,7 @@ try {
 				const found = await setup(second).evaluate((screen) => ({
 					wide: [...screen.querySelectorAll('*')].filter((element) => element.getClientRects().length && element.getBoundingClientRect().right > screen.getBoundingClientRect().left + screen.clientWidth + 1).map((element) => `${element.tagName}.${element.className}`).slice(0, 3),
 					sideways: screen.scrollWidth > screen.clientWidth,
-					keys: screen.textContent.match(/\b(owner_setup|rules_overview|rnp|ast|bot_blob|acn|infra|mod)\.[a-z_]+/g),
+					keys: screen.textContent.match(/\b(owner_setup|rules_overview|ai_space|rnp|ast|bot_blob|acn|infra|mod)\.[a-z_]+/g),
 					small: [...screen.querySelectorAll('[role=tab]')].filter((element) => element.getBoundingClientRect().height < 44).length
 				}));
 				assert.deepEqual(found, { wide: [], sideways: false, keys: null, small: 0 }, `${name} ${code} ${id}`);
@@ -307,10 +324,26 @@ try {
 	await page.getByRole('button', { name: 'Review set-up choices' }).click();
 	await setup(page).getByText('The server cannot read its settings file').waitFor();
 	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 0);
+	await tab(page, 'bots').click();
+	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 1, 'what rooms are is in a file of its own');
 	await picture(page, 'desktop-8-unreadable-settings');
 	await button(page, 'Close set-up').click();
 	await page.locator('.rules .top').waitFor();
 	await writeFile(file, good);
+
+	// Only the AI settings cannot be read: the rest of the set-up goes on.
+	const aiFile = join(server.data, 'ai_spaces.json');
+	const goodAi = await readFile(aiFile);
+	await writeFile(aiFile, 'not json');
+	await page.getByRole('button', { name: 'Review set-up choices' }).click();
+	await tab(page, 'bots').click();
+	await panel(page).getByText('They can be reset under Admin › AI.', { exact: false }).waitFor();
+	assert.equal(await setup(page).getByText('The server cannot read its settings file').count(), 0);
+	assert.equal(await panel(page).locator('fieldset:not(:disabled)').count(), 2);
+	await picture(page, 'desktop-9-unreadable-ai-settings');
+	await button(page, 'Close set-up').click();
+	await page.locator('.rules .top').waitFor();
+	await writeFile(aiFile, goodAi);
 
 	// The rules cannot be loaded at all: try again, or close.
 	await page.route('**/api/admin/server-rules', (route) => route.fulfill({ status: 500, json: {} }));
